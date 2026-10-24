@@ -271,8 +271,8 @@ func containsString(values []string, target string) bool {
 func effectiveOpenCodeConfiguration(target store.Settings, model managedopencode.ModelRef) store.Settings {
 	modelName := model.ProviderID + "/" + model.ID
 	var variant *string
-	if model.Variant != "" {
-		variant = stringCopy(&model.Variant)
+	if canonical := canonicalOpenCodeVariant(model.Variant); canonical != "" {
+		variant = &canonical
 	}
 	observed := time.Now().UTC().Format(time.RFC3339Nano)
 	return store.Settings{

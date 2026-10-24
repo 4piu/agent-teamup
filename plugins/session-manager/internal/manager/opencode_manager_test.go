@@ -50,6 +50,7 @@ type fakeOpenCodeController struct {
 	moveErr           error
 	moveEffectOnError bool
 	moveStaysOld      bool
+	echoNativeDefault bool
 	drainFn           func(context.Context, string) error
 	releaseEvents     []string
 	sessionList       func(*string) (managedopencode.SessionListPage, error)
@@ -132,7 +133,11 @@ func (controller *fakeOpenCodeController) SwitchModel(_ context.Context, session
 		return managedopencode.Session{}, controller.switchErr
 	}
 	controller.model = &model
-	controller.observedModel = &model
+	observed := model
+	if controller.echoNativeDefault && observed.Variant == "" {
+		observed.Variant = "default"
+	}
+	controller.observedModel = &observed
 	return controller.session(sessionID), nil
 }
 func (controller *fakeOpenCodeController) Done() <-chan struct{} { return controller.done }
@@ -528,12 +533,13 @@ func TestOpenCodeConfigureFallsBackToDefaultWhenModelDoesNotShareCurrentVariant(
 	// A model with no named variant is usable with Default, and refuses a named level.
 	plain := "provider/plain"
 	empty := ""
+	runtime.controllers[0].echoNativeDefault = true
 	toPlain := successfulProjection(t, manager.Configure(authorizedContext(), ConfigureRequest{
 		CommandID: "cmd_opencode_variant_plain", InputDigest: testDigest("opencode-variant-plain"),
 		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: changed.Revision, Model: &plain, ReasoningEffort: &empty},
 	}))
-	if toPlain.RequestedSettings.ReasoningEffort != nil {
-		t.Fatalf("Default was not kept for a model without variants: %+v", toPlain.RequestedSettings)
+	if toPlain.RequestedSettings.ReasoningEffort != nil || toPlain.EffectiveSettings.ReasoningEffort != nil {
+		t.Fatalf("Default was not kept for a model without variants: requested=%+v effective=%+v", toPlain.RequestedSettings, toPlain.EffectiveSettings)
 	}
 	high := "high"
 	named := manager.Configure(authorizedContext(), ConfigureRequest{
