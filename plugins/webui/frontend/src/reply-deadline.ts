@@ -16,10 +16,25 @@ export function formatReplyDeadline(value: string, options: DeadlineFormatOption
   return `${date}, ${time}`;
 }
 
-export function replyRecipientState(entry: ReadState, replyBy: string | null | undefined, now = Date.now()): string | undefined {
+export function replyRecipientState(entry: ReadState, replyBy: string | null | undefined, now = Date.now(), senderID?: string): string | undefined {
+  if (entry.member_id === senderID) return undefined;
   if (entry.reply_state === "replied") return "Replied";
   if (replyBy && Date.parse(replyBy) <= now) return "Overdue";
   return undefined;
+}
+
+/** Schedules the one presentation boundary; long platform-limited waits are continued without polling. */
+export function scheduleReplyDeadline(replyBy: string | null | undefined, refresh: () => void): () => void {
+  const due = replyBy ? Date.parse(replyBy) : Number.NaN;
+  if (!Number.isFinite(due) || due <= Date.now()) return () => undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    const remaining = due - Date.now();
+    if (remaining <= 0) { refresh(); return; }
+    timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
+  };
+  schedule();
+  return () => { if (timer !== undefined) clearTimeout(timer); };
 }
 
 function overdueState(notice: Extract<Notice, {kind: "reply_overdue"}>): string {

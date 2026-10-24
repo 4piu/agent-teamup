@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
-import {describe, expect, it} from "vitest";
+import {afterEach, describe, expect, it, vi} from "vitest";
 import {ReadReceipts, replyNoticeText} from "./app";
-import {replyRecipientState} from "./reply-deadline";
+import {replyRecipientState, scheduleReplyDeadline} from "./reply-deadline";
 import {MessageRow} from "./message-row";
 import type {Message, Notice} from "./types";
 
@@ -17,6 +17,7 @@ const message: Message = {
 };
 
 describe("reply deadline presentation", () => {
+  afterEach(() => vi.useRealTimers());
   it("shows today's deadline on the message meta line", () => {
     const markup = renderToStaticMarkup(<MessageRow message={message} senderName="Owner" recipientNames="Late, Done" continued={false}
       time="08:30" fullTime="24 October" receipts={null} composeLocked={false} onReply={() => undefined} now={Date.parse(now)} timeZone="UTC" />);
@@ -46,7 +47,54 @@ describe("reply deadline presentation", () => {
       read_state: "unread", activity_status: "unavailable", activity_reason: "maintenance"};
     expect(replyNoticeText({kind: "reply_overdue", body} as unknown as Exclude<Notice, {kind: "delivery_closed"}>, {now: Date.parse(now), timeZone: "UTC"})).toContain("They're offline.");
     expect(replyNoticeText({kind: "reply_overdue", body: {...body, presence: "online"}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>, {now: Date.parse(now), timeZone: "UTC"})).toContain("They're paused.");
-    expect(replyNoticeText({kind: "reply_overdue", body: {...body, presence: "online", paused: false, activity_reason: null}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
+  });
+
+  it("omits the unavailable reason separator when the reason is empty", () => {
+    const body = {recipient_label: "Worker", reply_by: "2026-10-24T09:00:00Z", presence: "online", paused: false,
+      read_state: "read", activity_status: "unavailable", activity_reason: null};
+    expect(replyNoticeText({kind: "reply_overdue", body} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
       {now: Date.parse(now), timeZone: "UTC"})).toContain("They're unavailable.");
+  });
+
+  it("puts unread ahead of idle", () => {
+    const body = {recipient_label: "Worker", reply_by: "2026-10-24T09:00:00Z", presence: "online", paused: false,
+      read_state: "unread", activity_status: "idle", activity_reason: null};
+    expect(replyNoticeText({kind: "reply_overdue", body: {...body, presence: "online", paused: false, read_state: "unread", activity_status: "idle"}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
+      {now: Date.parse(now), timeZone: "UTC"})).toContain("They haven't read it.");
+  });
+
+  it("groups read busy and waiting as still working", () => {
+    const body = {recipient_label: "Worker", reply_by: "2026-10-24T09:00:00Z", presence: "online", paused: false,
+      read_state: "read", activity_status: "busy", activity_reason: null};
+    for (const activity_status of ["busy", "waiting"] as const) expect(replyNoticeText({kind: "reply_overdue", body: {...body, activity_status}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
+      {now: Date.parse(now), timeZone: "UTC"})).toContain("They read it and are still working.");
+  });
+
+  it("excludes unread not-yet-due and self-addressed deadline rows", () => {
+    const future = {...message, sender_member_id: "sender", reply_by: "2026-10-24T13:00:00Z", read_state: [
+      {member_id: "unread", state: "unread", reply_state: null, replied_at: null},
+      {member_id: "sender", state: "unread", reply_state: null, replied_at: null},
+    ]} satisfies Message;
+    expect(renderToStaticMarkup(<ReadReceipts message={future} memberByID={new Map()} now={Date.parse(now)} />)).toBe("");
+    const past = {...future, reply_by: "2026-10-24T09:00:00Z"};
+    const markup = renderToStaticMarkup(<ReadReceipts message={past} memberByID={new Map()} now={Date.parse(now)} />);
+    expect(markup).toContain("unread");
+    expect(markup).not.toContain("sender");
+    expect(replyRecipientState(past.read_state[1], past.reply_by, Date.parse(now), past.sender_member_id)).toBeUndefined();
+  });
+
+  it("re-renders once at reply_by without another snapshot", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-10-24T08:59:59Z");
+    const timed = {...message, reply_by: "2026-10-24T09:00:00Z", read_state: [{member_id: "late", state: "unread", reply_state: null, replied_at: null}]} satisfies Message;
+    let state = replyRecipientState(timed.read_state[0], timed.reply_by, Date.now());
+    const cancel = scheduleReplyDeadline(timed.reply_by, () => { state = replyRecipientState(timed.read_state[0], timed.reply_by, Date.now()); });
+    expect(state).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(state).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state).toBe("Overdue");
+    cancel();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -46,7 +46,7 @@ import "./styles.css";
 import {Button, Input, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText} from "./failure";
-import {replyNoticeText, replyRecipientState} from "./reply-deadline";
+import {replyNoticeText, replyRecipientState, scheduleReplyDeadline} from "./reply-deadline";
 export {replyNoticeText} from "./reply-deadline";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
@@ -901,14 +901,18 @@ export function ReadReceipts({message, memberByID, showReceipts = true, hideMemb
   const {closed} = all;
   const narrow = useNarrow();
   const [sheet, setSheet] = useState(false);
+  const [deadlineNow, setDeadlineNow] = useState(() => now ?? Date.now());
+  useEffect(() => now === undefined ? scheduleReplyDeadline(message.reply_by, () => setDeadlineNow(Date.now())) : undefined, [message.reply_by, now]);
+  const currentTime = now ?? deadlineNow;
   const visible = [...all.readers.map((entry) => ({entry, state: "Read", at: entry.acknowledged_at})),
     ...all.seen.map((entry) => ({entry, state: "Seen", at: entry.seen_at}))];
   if (message.reply_by) for (const entry of message.read_state ?? []) {
     if (entry.state === "closed" || visible.some((person) => person.entry.member_id === entry.member_id)) continue;
-    visible.push({entry, state: entry.state === "acknowledged" ? "Read" : entry.seen_at ? "Seen" : "Unread", at: entry.acknowledged_at ?? entry.seen_at});
+    const deadlineState = replyRecipientState(entry, message.reply_by, currentTime, message.sender_member_id);
+    if (deadlineState !== undefined) visible.push({entry, state: "Unread", at: undefined});
   }
-  const people = visible.map(({entry, state, at}) => ({id: entry.member_id, state: replyRecipientState(entry, message.reply_by, now) ?? state, at,
-    deadlineState: replyRecipientState(entry, message.reply_by, now)}))
+  const people = visible.map(({entry, state, at}) => ({id: entry.member_id, state: replyRecipientState(entry, message.reply_by, currentTime, message.sender_member_id) ?? state, at,
+    deadlineState: replyRecipientState(entry, message.reply_by, currentTime, message.sender_member_id)}))
     .filter((entry) => entry.id !== hideMemberID && (showReceipts || entry.deadlineState !== undefined));
   if (people.length === 0 && closed.length === 0) return null;
   const label = people.length === 1 ? `Seen by ${memberName(memberByID, people[0].id)}` : `Seen by ${people.length}`;
