@@ -230,9 +230,8 @@ func (r *room) expectManagedOnline(w worker, label string) {
 		r.t.Fatalf("%s: the worker isn't managed, ready and online: %s", label, compact(r.inspect(w), workerFields...))
 	}
 	member := r.member(w.memberID)
-	data := strings.ToLower(compact(member, "kind", "runtime", "presence", "state", "managed", "source"))
-	if !strings.Contains(data, "managed") || !strings.Contains(data, "online") {
-		r.t.Errorf("%s: the room shows the worker as %s, not a managed agent online", label, data)
+	if member["control_mode"] != "managed" || member["presence"] != "online" {
+		r.t.Errorf("%s: the room shows the worker as %s, not a managed agent online", label, compact(member, "kind", "control_mode", "presence", "activity"))
 	}
 }
 
