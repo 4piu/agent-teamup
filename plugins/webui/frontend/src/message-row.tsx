@@ -7,6 +7,7 @@ import type {RoomController} from "./state";
 import {MentionMarkdown, MentionPreview} from "./mentions";
 import {useMessageReactions} from "./reactions";
 import {Badge, Button, OverflowActions, TruncatedText, type MenuItem} from "./ui";
+import {formatReplyDeadline} from "./reply-deadline";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
 const foldLines = 12;
@@ -48,6 +49,9 @@ export interface MessageRowProps {
   lowUnread?: boolean;
   composeLocked: boolean;
   onReply: (message: Message, all: boolean) => void;
+  /** Injectable only for deterministic presentation tests. */
+  now?: number;
+  timeZone?: string;
   mentionContext?: {members:Map<string,Member>;channels:Channel[];selfID?:string;controller:RoomController;onChannel:(id:string)=>void};
 }
 
@@ -59,7 +63,7 @@ export interface MessageRowProps {
  * document); the footer holds only read receipts. The header exposes the four
  * message actions directly so they remain discoverable to pointer and keyboard.
  */
-export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, lowUnread, composeLocked, onReply, mentionContext}: MessageRowProps) {
+export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, lowUnread, composeLocked, onReply, mentionContext, now, timeZone}: MessageRowProps) {
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -108,7 +112,8 @@ export function MessageRow({message, senderName, recipientNames, continued, time
         </OverflowActions>
         {copied && <span role="status">{copied}</span>}
       </div>
-      <span className="recipients" title={recipientNames}><span aria-hidden="true">→ </span><span className="visually-hidden">to </span><TruncatedText text={recipientNames || "no recipients"} /></span>
+      <span className="recipients"><span className="recipient-address" title={recipientNames}><span aria-hidden="true">→ </span><span className="visually-hidden">to </span><TruncatedText text={recipientNames || "no recipients"} /></span>
+        {message.reply_by && <span className="reply-deadline">Reply by {formatReplyDeadline(message.reply_by, {now, timeZone})}</span>}</span>
     </header>
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>

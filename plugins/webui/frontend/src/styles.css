@@ -374,7 +374,9 @@ button.danger:disabled { opacity: .6; }
 .message-ident .sender { flex: 0 1 auto; min-width: 0; }
 .message-ident > :not(.sender) { flex: none; }
 .message-row .recipients { grid-column: 1 / -1; display: flex; gap: var(--space-1); min-width: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
-.message-row[data-continued="true"] .recipients { display: none; }
+.message-row[data-continued="true"] .recipient-address { display: none; }
+.message-row .recipient-address { display: flex; gap: var(--space-1); min-width: 0; }
+.message-row .reply-deadline { flex: none; white-space: nowrap; }
 .message-row[data-highlight="true"] { background: var(--primary-soft); transition: background var(--duration-slow); }
 .actions-anchor { position: relative; flex: none; grid-column: 2; grid-row: 1; }
 .actions-toggle { opacity: 0; min-width: 1.75rem; min-height: 1.75rem; }

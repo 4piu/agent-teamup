@@ -46,6 +46,8 @@ import "./styles.css";
 import {Button, Input, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText} from "./failure";
+import {replyNoticeText, replyRecipientState} from "./reply-deadline";
+export {replyNoticeText} from "./reply-deadline";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
@@ -894,13 +896,20 @@ function useDocumentVisible(): boolean {
 
 // ReadReceipts (contract UI-2 §2): the footer is one line, "Seen by N", with a stack of up to three pictures. It opens the names and
 // times, in a popover (a sheet on a phone). Entries that closed unread keep their warning on the same line.
-export function ReadReceipts({message, memberByID, showReceipts = true, hideMemberID}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean; hideMemberID?: string}) {
+export function ReadReceipts({message, memberByID, showReceipts = true, hideMemberID, now}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean; hideMemberID?: string; now?: number}) {
   const all = readReceipts(message);
   const {closed} = all;
   const narrow = useNarrow();
   const [sheet, setSheet] = useState(false);
-  const people = showReceipts ? [...all.readers.map((entry) => ({id: entry.member_id, state: "Read", at: entry.acknowledged_at})),
-    ...all.seen.map((entry) => ({id: entry.member_id, state: "Seen", at: entry.seen_at}))].filter((entry) => entry.id !== hideMemberID) : [];
+  const visible = [...all.readers.map((entry) => ({entry, state: "Read", at: entry.acknowledged_at})),
+    ...all.seen.map((entry) => ({entry, state: "Seen", at: entry.seen_at}))];
+  if (message.reply_by) for (const entry of message.read_state ?? []) {
+    if (entry.state === "closed" || visible.some((person) => person.entry.member_id === entry.member_id)) continue;
+    visible.push({entry, state: entry.state === "acknowledged" ? "Read" : entry.seen_at ? "Seen" : "Unread", at: entry.acknowledged_at ?? entry.seen_at});
+  }
+  const people = visible.map(({entry, state, at}) => ({id: entry.member_id, state: replyRecipientState(entry, message.reply_by, now) ?? state, at,
+    deadlineState: replyRecipientState(entry, message.reply_by, now)}))
+    .filter((entry) => entry.id !== hideMemberID && (showReceipts || entry.deadlineState !== undefined));
   if (people.length === 0 && closed.length === 0) return null;
   const label = people.length === 1 ? `Seen by ${memberName(memberByID, people[0].id)}` : `Seen by ${people.length}`;
   const list = <ul className="receipt-list">{people.map((entry) => <li key={entry.id}><Avatar memberID={entry.id} size={20} /><span className="receipt-name">{memberName(memberByID, entry.id)}</span>
@@ -933,7 +942,9 @@ function NoticePanel({notices, room, controller}: {notices: Notice[]; room: Room
     <h2 id="notices-heading">Notices</h2>
     {error && <p role="alert">{error}</p>}
     <ul>{notices.map((notice) => <li key={notice.id}>
-      <p>⚠ Your message in # {notice.body.channel_name} to {notice.body.recipient_label} was not read: {closedReasonLabel(notice.body.closed_reason)}.</p>
+      <p>{notice.kind === "delivery_closed"
+        ? <>⚠ Your message in # {notice.body.channel_name} to {notice.body.recipient_label} was not read: {closedReasonLabel(notice.body.closed_reason)}.</>
+        : replyNoticeText(notice)}</p>
       <blockquote>{notice.body.excerpt}</blockquote>
       <Button variant="ghost" type="button" disabled={Boolean(room.noticeActions?.[notice.id])} onClick={async () => {
         setError(undefined);
