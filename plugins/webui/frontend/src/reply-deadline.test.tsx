@@ -9,6 +9,8 @@ import {MessageRow} from "./message-row";
 import type {Message, Notice} from "./types";
 
 const now = "2026-10-24T12:00:00Z";
+const actEnvironment = globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT?: boolean};
+const priorActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
 const message: Message = {
   id: "msg_deadline", accepted_sequence: 1, sender_member_id: "sender", channel_id: "channel",
   recipient_member_ids: ["late", "done"], content: {format: "text/plain", text: "Return the result"},
@@ -20,7 +22,12 @@ const message: Message = {
 };
 
 describe("reply deadline presentation", () => {
-  afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.replaceChildren();
+    if (priorActEnvironment === undefined) delete actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+    else actEnvironment.IS_REACT_ACT_ENVIRONMENT = priorActEnvironment;
+  });
   it("shows today's deadline on the message meta line", () => {
     const markup = renderToStaticMarkup(<MessageRow message={message} senderName="Owner" recipientNames="Late, Done" continued={false}
       time="08:30" fullTime="24 October" receipts={null} composeLocked={false} onReply={() => undefined} now={Date.parse(now)} timeZone="UTC" />);
@@ -116,7 +123,7 @@ describe("reply deadline presentation", () => {
   it("wires ReadReceipts to the deadline refresh effect", async () => {
     vi.useFakeTimers();
     vi.setSystemTime("2026-10-24T08:59:59Z");
-    (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
     const timed = {...message, reply_by: "2026-10-24T09:00:00Z", read_state: [{member_id: "late", state: "unread", reply_state: null, replied_at: null}]} satisfies Message;
     const host = document.createElement("div");
     document.body.append(host);
@@ -127,5 +134,9 @@ describe("reply deadline presentation", () => {
     expect(host.querySelector(".receipt-trigger")).not.toBeNull();
     await act(async () => root.unmount());
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("restores the shared React act environment after the DOM case", () => {
+    expect(actEnvironment.IS_REACT_ACT_ENVIRONMENT).toBe(priorActEnvironment);
   });
 });
