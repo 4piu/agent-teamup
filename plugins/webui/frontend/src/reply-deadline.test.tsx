@@ -1,4 +1,7 @@
+// @vitest-environment jsdom
 import {renderToStaticMarkup} from "react-dom/server";
+import {act} from "react";
+import {createRoot} from "react-dom/client";
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {ReadReceipts, replyNoticeText} from "./app";
 import {replyRecipientState, scheduleReplyDeadline} from "./reply-deadline";
@@ -17,7 +20,7 @@ const message: Message = {
 };
 
 describe("reply deadline presentation", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
   it("shows today's deadline on the message meta line", () => {
     const markup = renderToStaticMarkup(<MessageRow message={message} senderName="Owner" recipientNames="Late, Done" continued={false}
       time="08:30" fullTime="24 October" receipts={null} composeLocked={false} onReply={() => undefined} now={Date.parse(now)} timeZone="UTC" />);
@@ -51,15 +54,15 @@ describe("reply deadline presentation", () => {
 
   it("omits the unavailable reason separator when the reason is empty", () => {
     const body = {recipient_label: "Worker", reply_by: "2026-10-24T09:00:00Z", presence: "online", paused: false,
-      read_state: "read", activity_status: "unavailable", activity_reason: null};
+      read_state: "read", activity_status: "unavailable", activity_reason: ""};
     expect(replyNoticeText({kind: "reply_overdue", body} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
       {now: Date.parse(now), timeZone: "UTC"})).toContain("They're unavailable.");
   });
 
-  it("puts unread ahead of idle", () => {
+  it("puts unread ahead of idle and busy", () => {
     const body = {recipient_label: "Worker", reply_by: "2026-10-24T09:00:00Z", presence: "online", paused: false,
       read_state: "unread", activity_status: "idle", activity_reason: null};
-    expect(replyNoticeText({kind: "reply_overdue", body: {...body, presence: "online", paused: false, read_state: "unread", activity_status: "idle"}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
+    for (const activity_status of ["idle", "busy"] as const) expect(replyNoticeText({kind: "reply_overdue", body: {...body, activity_status}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
       {now: Date.parse(now), timeZone: "UTC"})).toContain("They haven't read it.");
   });
 
@@ -95,6 +98,34 @@ describe("reply deadline presentation", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(state).toBe("Overdue");
     cancel();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("cancels the pending deadline without refreshing", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-10-24T08:59:59Z");
+    const refresh = vi.fn();
+    const cancel = scheduleReplyDeadline("2026-10-24T09:00:00Z", refresh);
+    expect(vi.getTimerCount()).toBe(1);
+    cancel();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("wires ReadReceipts to the deadline refresh effect", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-10-24T08:59:59Z");
+    (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+    const timed = {...message, reply_by: "2026-10-24T09:00:00Z", read_state: [{member_id: "late", state: "unread", reply_state: null, replied_at: null}]} satisfies Message;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => root.render(<ReadReceipts message={timed} memberByID={new Map()} />));
+    expect(host.querySelector(".receipt-trigger")).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(host.querySelector(".receipt-trigger")).not.toBeNull();
+    await act(async () => root.unmount());
     expect(vi.getTimerCount()).toBe(0);
   });
 });
