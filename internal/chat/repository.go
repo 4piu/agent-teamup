@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/4piu/agent-teamup/internal/activity"
 	"io"
+	"log"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -49,11 +50,13 @@ type Repository struct {
 	// wakes is each member's batch timer; pendingBatches are the members
 	// whose batch the current write transaction changed, recomputed after it
 	// commits.
-	wakes              map[string]*wakeState
-	wakeLeaseTimers    map[string]LiveTimer
-	wakeLeaseAfter     func(time.Duration, func()) LiveTimer
-	replyDeadlineTimer LiveTimer
-	pendingBatches     []string
+	wakes                    map[string]*wakeState
+	wakeLeaseTimers          map[string]LiveTimer
+	wakeLeaseAfter           func(time.Duration, func()) LiveTimer
+	replyDeadlineTimer       LiveTimer
+	replyDeadlineAfter       LiveAfterFunc
+	reportReplyDeadlineError func(error)
+	pendingBatches           []string
 	// pendingUnlinks are attachment files a transaction removed or deleted
 	// with its rows; they are unlinked only after it commits.
 	pendingUnlinks []string
@@ -102,13 +105,15 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		store: store, sessions: sessions, clock: config.Clock, rateClock: config.RateClock,
 		entropy: config.Entropy,
 		live:    live, pendingTerminals: make(map[string]session.Session),
-		rates:            newCommandRateLimiter(config.RateLimits),
-		deletingChannels: make(map[string]struct{}),
-		settings:         selected,
-		gate:             config.Gate,
-		wakes:            make(map[string]*wakeState),
-		wakeLeaseTimers:  make(map[string]LiveTimer),
-		wakeLeaseAfter:   func(delay time.Duration, callback func()) LiveTimer { return time.AfterFunc(delay, callback) },
+		rates:                    newCommandRateLimiter(config.RateLimits),
+		deletingChannels:         make(map[string]struct{}),
+		settings:                 selected,
+		gate:                     config.Gate,
+		wakes:                    make(map[string]*wakeState),
+		wakeLeaseTimers:          make(map[string]LiveTimer),
+		wakeLeaseAfter:           func(delay time.Duration, callback func()) LiveTimer { return time.AfterFunc(delay, callback) },
+		replyDeadlineAfter:       live.config.AfterFunc,
+		reportReplyDeadlineError: func(err error) { log.Printf("teamup: reply deadline scheduler: %v", err) },
 	}
 	if err := repository.reconcileStartup(ctx); err != nil {
 		return nil, err
@@ -379,7 +384,7 @@ WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
 		return ErrForbidden
 	}
 	if actor.Role == session.RoleOperator {
-		return r.reconcileReplyDeadlinesTx(ctx, tx)
+		return nil
 	}
 	if operatorOnly || actor.Role != session.RoleAgent || actor.MemberID == "" {
 		return ErrForbidden

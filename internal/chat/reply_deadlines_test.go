@@ -1,14 +1,19 @@
 package chat
 
 import (
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func TestReplyDeadlineOfflineCreatesExactlyOneReminderAndOverdueNotice(t *testing.T) {
-	room := newRoomFixture(t)
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
 	recipient, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/local", Value: "reply-offline"}, "Offline worker", "")
 	if err != nil {
 		t.Fatal(err)
@@ -37,19 +42,22 @@ func TestReplyDeadlineOfflineCreatesExactlyOneReminderAndOverdueNotice(t *testin
 }
 
 func TestReplyDeadlineValidation(t *testing.T) {
-	room := newRoomFixture(t)
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}})
 	zero := int64(0)
+	tooLarge := int64(1 << 53)
 	future := testEpoch.Add(time.Minute).Format(time.RFC3339)
 	for _, tc := range []struct {
 		name, by string
 		within   *int64
 		reason   string
 	}{
-		{"both", future, &zero, "both_given"}, {"past", testEpoch.Add(-time.Second).Format(time.RFC3339), nil, "in_past"}, {"bad", "tomorrow", nil, "invalid_time"}, {"zero", "", &zero, "invalid_duration"},
+		{"both", future, &zero, "both_given"}, {"past", testEpoch.Add(-time.Second).Format(time.RFC3339), nil, "in_past"}, {"bad", "tomorrow", nil, "invalid_time"}, {"empty", "", nil, "invalid_time"}, {"zero", "", &zero, "invalid_duration"}, {"large", "", &tooLarge, "out_of_range"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := basicMessageRequest(room, "invalid-"+tc.name, []string{room.boot.Human.ID})
-			req.ReplyBy = tc.by
+			if tc.name != "zero" && tc.name != "large" {
+				req.ReplyBy = &tc.by
+			}
 			req.ReplyWithinMS = tc.within
 			_, err := room.repo.SendMessage(room.ctx, room.actor, req)
 			var target *ReplyDeadlineError
@@ -61,7 +69,7 @@ func TestReplyDeadlineValidation(t *testing.T) {
 }
 
 func TestReplyDeadlineVolume200ByThree(t *testing.T) {
-	config := Config{RateLimits: RateLimits{CreateActorBurst: 1000, CreateActorPerMinute: 1000, CreateProjectBurst: 1000, CreateProjectPerMinute: 1000, CommandAgentBurst: 64, CommandAgentPerMinute: 600, CommandProjectBurst: 256, CommandProjectPerMinute: 4096}}
+	config := Config{Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}, RateLimits: RateLimits{CreateActorBurst: 1000, CreateActorPerMinute: 1000, CreateProjectBurst: 1000, CreateProjectPerMinute: 1000, CommandAgentBurst: 64, CommandAgentPerMinute: 600, CommandProjectBurst: 256, CommandProjectPerMinute: 4096}}
 	room := newRoomFixtureWithConfig(t, config)
 	var recipients []string
 	for i := 0; i < 3; i++ {
@@ -85,4 +93,253 @@ func TestReplyDeadlineVolume200ByThree(t *testing.T) {
 	}
 	assertCount(t, room.store.DB(), `SELECT count(*) FROM mailbox_notices WHERE kind='reply_requested'`, 600)
 	assertCount(t, room.store.DB(), `SELECT count(*) FROM mailbox_notices WHERE kind='reply_overdue'`, 600)
+}
+
+func TestReplyBeforeDeadlineRetiresHandlingAndSelfAddressStaysNull(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	agent := mustAttachAgent(t, room, "reply-before")
+	within := int64(1000)
+	req := basicMessageRequest(room, "reply-before-request", []string{agent.Member.ID, room.boot.Human.ID})
+	req.ReplyWithinMS = &within
+	sent := mustSend(t, room, req)
+	reply := basicMessageRequest(room, "reply-before-return", []string{room.boot.Human.ID})
+	reply.ReplyToMessageID = sent.Message.ID
+	if _, err := room.repo.SendMessage(room.ctx, ActorFromSession(agent.Issued.Session), reply); err != nil {
+		t.Fatal(err)
+	}
+	selfReply := basicMessageRequest(room, "self-addressed-reply", []string{agent.Member.ID})
+	selfReply.ReplyToMessageID = sent.Message.ID
+	if _, err := room.repo.SendMessage(room.ctx, room.actor, selfReply); err != nil {
+		t.Fatal(err)
+	}
+	room.clock.Advance(time.Second)
+	if err := room.repo.ReconcileReplyDeadlines(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertString(t, room.store.DB(), `SELECT reply_state FROM mailbox_entries WHERE message_id=? AND recipient_member_id=?`, "replied", sent.Message.ID, agent.Member.ID)
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM mailbox_entries WHERE message_id=? AND recipient_member_id=? AND reply_state IS NULL AND replied_at_us IS NULL`, 1, sent.Message.ID, room.boot.Human.ID)
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM mailbox_notices WHERE identity_key LIKE 'reply_%:'||?||':%'`, 0, sent.Message.ID)
+}
+
+func TestReplyDuringGraceAcknowledgesReminderAndSuppressesOverdue(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	agent := mustAttachAgent(t, room, "reply-grace")
+	mustPublishReadyAgent(t, room, agent)
+	within := int64(1000)
+	req := basicMessageRequest(room, "reply-grace-request", []string{agent.Member.ID})
+	req.ReplyWithinMS = &within
+	sent := mustSend(t, room, req)
+	room.clock.Advance(time.Second)
+	if err := room.repo.ReconcileReplyDeadlines(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertString(t, room.store.DB(), `SELECT reply_state FROM mailbox_entries WHERE message_id=?`, "reminded", sent.Message.ID)
+	reply := basicMessageRequest(room, "reply-in-grace", []string{room.boot.Human.ID})
+	reply.ReplyToMessageID = sent.Message.ID
+	if _, err := room.repo.SendMessage(room.ctx, ActorFromSession(agent.Issued.Session), reply); err != nil {
+		t.Fatal(err)
+	}
+	assertString(t, room.store.DB(), `SELECT state FROM mailbox_notices WHERE identity_key=?`, "acknowledged", "reply_requested:"+sent.Message.ID+":"+agent.Member.ID)
+	room.clock.Advance(time.Minute)
+	if err := room.repo.ReconcileReplyDeadlines(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM mailbox_notices WHERE kind='reply_overdue' AND identity_key LIKE '%'||?||'%'`, 0, sent.Message.ID)
+}
+
+func TestReplyGraceZeroAndReplayAfterDeadline(t *testing.T) {
+	selected := settings.Defaults()
+	selected.ReplyGraceMS = 0
+	room := newRoomFixtureWithConfig(t, Config{Settings: &selected, Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}})
+	agent := mustAttachAgent(t, room, "reply-zero")
+	mustPublishReadyAgent(t, room, agent)
+	within := int64(1)
+	req := basicMessageRequest(room, "reply-zero-request", []string{agent.Member.ID})
+	req.ReplyWithinMS = &within
+	sent := mustSend(t, room, req)
+	room.clock.Advance(time.Millisecond)
+	if err := room.repo.ReconcileReplyDeadlines(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM mailbox_notices WHERE identity_key LIKE 'reply_%:'||?||':%'`, 2, sent.Message.ID)
+	replayed, err := room.repo.SendMessage(room.ctx, room.actor, req)
+	if err != nil || !replayed.Replayed || replayed.Message.ID != sent.Message.ID {
+		t.Fatalf("replay=%#v err=%v", replayed, err)
+	}
+}
+
+func TestDismissedRecipientCannotRearmDeadlineTimer(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	agent := mustAttachAgent(t, room, "reply-dismissed")
+	within := int64(1)
+	req := basicMessageRequest(room, "reply-dismissed-request", []string{agent.Member.ID})
+	req.ReplyWithinMS = &within
+	sent := mustSend(t, room, req)
+	before := scheduler.Count()
+	if _, err := dismissMember(room, room.actor, agent.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	room.clock.Advance(time.Millisecond)
+	scheduler.Fire(before - 1)
+	if scheduler.Count() != before {
+		t.Fatalf("removed recipient re-armed timer: before=%d after=%d", before, scheduler.Count())
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM mailbox_notices WHERE identity_key LIKE 'reply_%:'||?||':%'`, 0, sent.Message.ID)
+}
+
+func TestReplyDeadlineTimerFailureIsReportedAndRearmed(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	agent := mustAttachAgent(t, room, "reply-timer-fail")
+	within := int64(1)
+	req := basicMessageRequest(room, "reply-timer-fail-request", []string{agent.Member.ID})
+	req.ReplyWithinMS = &within
+	mustSend(t, room, req)
+	deadlineTimer := scheduler.Count() - 1
+	room.clock.Advance(time.Millisecond)
+	if _, err := room.store.DB().Exec(`CREATE TRIGGER fail_reply_deadline BEFORE UPDATE OF reply_state ON mailbox_entries BEGIN SELECT RAISE(ABORT,'deadline failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	var reported error
+	room.repo.reportReplyDeadlineError = func(err error) { reported = err }
+	scheduler.Fire(deadlineTimer)
+	if reported == nil || scheduler.Count() < 2 {
+		t.Fatalf("reported=%v timers=%d", reported, scheduler.Count())
+	}
+}
+
+func TestReplyDeadlineTimerQueryFailureIsReportedAndRearmed(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	var reported error
+	room.repo.reportReplyDeadlineError = func(err error) { reported = err }
+	if err := room.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	room.repo.mu.Lock()
+	room.repo.scheduleReplyDeadline()
+	room.repo.mu.Unlock()
+	if reported == nil || scheduler.Count() != 1 {
+		t.Fatalf("reported=%v timers=%d", reported, scheduler.Count())
+	}
+}
+
+func TestReplyDeadlineTimerRunsDuePass(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	recipient, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/local", Value: "reply-timer"}, "Timer worker", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	within := int64(1)
+	req := basicMessageRequest(room, "reply-timer-request", []string{recipient.ID})
+	req.ReplyWithinMS = &within
+	sent := mustSend(t, room, req)
+	deadlineTimer := scheduler.Count() - 1
+	room.clock.Advance(time.Millisecond)
+	scheduler.Fire(deadlineTimer)
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM mailbox_notices WHERE identity_key LIKE 'reply_%:'||?||':%'`, 2, sent.Message.ID)
+}
+
+func TestReplyDeadlineStartupReconcilesDurableDueWork(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	recipient, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/local", Value: "reply-restart"}, "Restart worker", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	within := int64(1)
+	req := basicMessageRequest(room, "reply-restart-request", []string{recipient.ID})
+	req.ReplyWithinMS = &within
+	sent := mustSend(t, room, req)
+	room.clock.Advance(time.Millisecond)
+	restarted, err := New(room.ctx, room.store, room.sessions, Config{Clock: room.clock, Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted == nil {
+		t.Fatal("restart returned nil repository")
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM mailbox_notices WHERE identity_key LIKE 'reply_%:'||?||':%'`, 2, sent.Message.ID)
+}
+
+func TestReplyAndDuePassRaceCreatesAtMostOneOfEachNotice(t *testing.T) {
+	for i := 0; i < 8; i++ {
+		room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}})
+		agent := mustAttachAgent(t, room, fmt.Sprintf("reply-race-%d", i))
+		within := int64(1)
+		req := basicMessageRequest(room, fmt.Sprintf("reply-race-request-%d", i), []string{agent.Member.ID})
+		req.ReplyWithinMS = &within
+		sent := mustSend(t, room, req)
+		room.clock.Advance(time.Millisecond)
+		reply := basicMessageRequest(room, fmt.Sprintf("reply-race-return-%d", i), []string{room.boot.Human.ID})
+		reply.ReplyToMessageID = sent.Message.ID
+		errs := make(chan error, 2)
+		go func() {
+			_, err := room.repo.SendMessage(room.ctx, ActorFromSession(agent.Issued.Session), reply)
+			errs <- err
+		}()
+		go func() { errs <- room.repo.ReconcileReplyDeadlines(room.ctx) }()
+		for j := 0; j < 2; j++ {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+		var reminders, count int
+		if err := room.store.DB().QueryRow(`SELECT count(*) FROM mailbox_notices WHERE kind='reply_requested' AND identity_key LIKE '%'||?||'%'`, sent.Message.ID).Scan(&reminders); err != nil || reminders > 1 {
+			t.Fatalf("reminders=%d err=%v", reminders, err)
+		}
+		if err := room.store.DB().QueryRow(`SELECT count(*) FROM mailbox_notices WHERE identity_key LIKE 'reply_%:'||?||':%'`, sent.Message.ID).Scan(&count); err != nil || count > 2 {
+			t.Fatalf("notices=%d err=%v", count, err)
+		}
+	}
+}
+
+func TestReplyDeadlineDueIndexContainsOnlyDeadlineMessages(t *testing.T) {
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}})
+	recipient, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/local", Value: "reply-index"}, "Index worker", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustSend(t, room, basicMessageRequest(room, "ordinary-index", []string{recipient.ID}))
+	within := int64(1000)
+	deadline := basicMessageRequest(room, "deadline-index", []string{recipient.ID})
+	deadline.ReplyWithinMS = &within
+	mustSend(t, room, deadline)
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM messages INDEXED BY messages_by_reply_due WHERE reply_by_us IS NOT NULL`, 1)
+}
+
+func TestHistoricalActivityIsReportedUnknown(t *testing.T) {
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}})
+	agent := mustAttachAgent(t, room, "reply-historical")
+	within := int64(1000)
+	req := basicMessageRequest(room, "reply-historical-request", []string{agent.Member.ID})
+	req.ReplyWithinMS = &within
+	sent := mustSend(t, room, req)
+	member := agent.Member
+	member.Presence = "online"
+	member.Activity = &MemberActivity{Status: "busy", Reason: reason("working", "old turn"), Historical: true}
+	item := deadlineItem{messageID: sent.Message.ID, recipientID: agent.Member.ID, senderID: room.boot.Human.ID, channelID: room.boot.Global.ID, channelName: room.boot.Global.Name, text: req.ContentText, replyBy: sent.Message.ReplyBy.UnixMicro(), seen: sql.NullInt64{Valid: true, Int64: room.clock.Now().UnixMicro()}}
+	room.repo.mu.Lock()
+	writeErr := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error {
+		return room.repo.createReplyOverdueTx(room.ctx, tx, item, member, true, sent.Message.ReplyBy.Format(time.RFC3339Nano), req.ContentText, room.clock.Now().UnixMicro())
+	})
+	room.repo.mu.Unlock()
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	var raw string
+	if err := room.store.DB().QueryRow(`SELECT body_json FROM mailbox_notices WHERE identity_key=?`, "reply_overdue:"+sent.Message.ID+":"+agent.Member.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var body ReplyOverdueNotice
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.ActivityStatus != "unknown" || body.ActivityReason != nil || body.ActivityObservedAt != nil {
+		t.Fatalf("historical body=%+v", body)
+	}
 }

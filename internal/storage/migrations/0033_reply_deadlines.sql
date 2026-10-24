@@ -2,6 +2,7 @@ ALTER TABLE messages ADD COLUMN reply_by_us INTEGER CHECK(reply_by_us IS NULL OR
 ALTER TABLE mailbox_entries ADD COLUMN reply_state TEXT CHECK(reply_state IS NULL OR reply_state IN ('reminded','notified','replied'));
 ALTER TABLE mailbox_entries ADD COLUMN replied_at_us INTEGER CHECK(replied_at_us IS NULL OR replied_at_us >= 0);
 CREATE INDEX messages_by_reply_author ON messages(reply_to_message_id, sender_member_id, created_at_us) WHERE reply_to_message_id IS NOT NULL;
+CREATE INDEX messages_by_reply_due ON messages(reply_by_us, message_id) WHERE reply_by_us IS NOT NULL;
 CREATE INDEX mailbox_entries_reply_due ON mailbox_entries(reply_state, state, message_id, recipient_member_id);
 
 DROP TRIGGER mailbox_notices_never_replaced;

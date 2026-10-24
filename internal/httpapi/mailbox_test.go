@@ -104,6 +104,23 @@ func admitMailboxMessage(t *testing.T, f mailboxAPIFixture, key string) messageA
 	return d
 }
 
+func TestReplyDeadlineHTTPDistinguishesEmptyInvalidAndOversized(t *testing.T) {
+	f := newMailboxAPIFixture(t)
+	for _, tc := range []struct{ name, field, reason string }{
+		{"empty", `,"reply_by":""`, "invalid_time"},
+		{"oversized", `,"reply_within_ms":9223372036854775808`, "out_of_range"},
+		{"fraction", `,"reply_within_ms":1.5`, "invalid_duration"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.TrimSuffix(messageBody(f, "deadline-"+tc.name), "}") + tc.field + "}"
+			response := f.api.request(http.MethodPost, "/v1/messages", body, f.operator, map[string]string{"Idempotency-Key": "deadline-" + tc.name})
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_reply_deadline"`) || !strings.Contains(response.Body.String(), `"reason":"`+tc.reason+`"`) {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
 type inboxPageDocument struct {
 	Messages          []messageDocument `json:"messages"`
 	Notices           []noticeDocument  `json:"notices"`

@@ -17,7 +17,7 @@ type deadlineItem struct {
 func (r *Repository) recordReplyTx(ctx context.Context, tx *sql.Tx, authorID, targetID string, now time.Time) error {
 	var state, entryState string
 	var requested sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(e.reply_state,''), e.state, n.notice_id FROM mailbox_entries e JOIN messages m ON m.message_id=e.message_id LEFT JOIN mailbox_notices n ON n.identity_key='reply_requested:'||e.message_id||':'||e.recipient_member_id WHERE e.message_id=? AND e.recipient_member_id=? AND e.state<>'closed' AND m.reply_by_us IS NOT NULL`, targetID, authorID).Scan(&state, &entryState, &requested)
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(e.reply_state,''), e.state, n.notice_id FROM mailbox_entries e JOIN messages m ON m.message_id=e.message_id LEFT JOIN mailbox_notices n ON n.identity_key='reply_requested:'||e.message_id||':'||e.recipient_member_id WHERE e.message_id=? AND e.recipient_member_id=? AND e.state<>'closed' AND m.reply_by_us IS NOT NULL AND m.sender_member_id<>e.recipient_member_id`, targetID, authorID).Scan(&state, &entryState, &requested)
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -56,7 +56,7 @@ func (r *Repository) reconcileReplyDeadlinesTx(ctx context.Context, tx *sql.Tx) 
 	now := r.now()
 	nowUS := now.UnixMicro()
 	graceUS := r.settings.ReplyGraceMS * 1000
-	rows, err := tx.QueryContext(ctx, `SELECT e.message_id,e.recipient_member_id,m.sender_member_id,m.channel_id,c.name,m.content_text,m.reply_by_us,e.reply_state,e.seen_at_us,e.acknowledged_at_us FROM mailbox_entries e JOIN messages m ON m.message_id=e.message_id JOIN channels c ON c.channel_id=m.channel_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND ((e.reply_state IS NULL AND m.reply_by_us<=?) OR (e.reply_state='reminded' AND m.reply_by_us+?<=?)) ORDER BY m.reply_by_us,e.message_id,e.recipient_member_id`, nowUS, graceUS, nowUS)
+	rows, err := tx.QueryContext(ctx, `SELECT e.message_id,e.recipient_member_id,m.sender_member_id,m.channel_id,c.name,m.content_text,m.reply_by_us,e.reply_state,e.seen_at_us,e.acknowledged_at_us FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id JOIN channels c ON c.channel_id=m.channel_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND ((e.reply_state IS NULL AND m.reply_by_us<=?) OR (e.reply_state='reminded' AND m.reply_by_us+?<=?)) ORDER BY m.reply_by_us,e.message_id,e.recipient_member_id`, nowUS, graceUS, nowUS)
 	if err != nil {
 		return fmt.Errorf("list due reply deadlines: %w", err)
 	}
@@ -78,6 +78,9 @@ func (r *Repository) reconcileReplyDeadlinesTx(ctx context.Context, tx *sql.Tx) 
 		recipient, err := getMemberTx(ctx, tx, v.recipientID, "")
 		if err != nil {
 			if err == ErrNotFound || err == ErrMemberDismissed {
+				if _, updateErr := tx.ExecContext(ctx, `UPDATE mailbox_entries SET reply_state='notified' WHERE message_id=? AND recipient_member_id=? AND reply_state IS NOT 'replied'`, v.messageID, v.recipientID); updateErr != nil {
+					return updateErr
+				}
 				continue
 			}
 			return err
@@ -136,7 +139,7 @@ func (r *Repository) createReplyOverdueTx(ctx context.Context, tx *sql.Tx, v dea
 	status := "unknown"
 	var reason *Reason
 	var observed *string
-	if recipient.Activity != nil {
+	if recipient.Activity != nil && !recipient.Activity.Historical {
 		status = recipient.Activity.Status
 		if status == "" {
 			status = "unknown"
@@ -156,24 +159,45 @@ func (r *Repository) createReplyOverdueTx(ctx context.Context, tx *sql.Tx, v dea
 }
 
 func (r *Repository) scheduleReplyDeadline() {
-	// Injected clocks are advanced explicitly by tests; a wall-clock timer
-	// would race their temporary stores and would not follow the injected time.
-	if _, productionClock := r.clock.(systemClock); !productionClock {
-		return
-	}
 	if r.replyDeadlineTimer != nil {
 		r.replyDeadlineTimer.Stop()
 		r.replyDeadlineTimer = nil
 	}
 	var due sql.NullInt64
 	grace := r.settings.ReplyGraceMS * 1000
-	err := r.store.DB().QueryRow(`SELECT min(CASE WHEN e.reply_state='reminded' THEN m.reply_by_us+? ELSE m.reply_by_us END) FROM mailbox_entries e JOIN messages m ON m.message_id=e.message_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND coalesce(e.reply_state,'') NOT IN ('replied','notified')`, grace).Scan(&due)
-	if err != nil || !due.Valid {
+	err := r.store.DB().QueryRow(`SELECT min(CASE WHEN e.reply_state='reminded' THEN m.reply_by_us+? ELSE m.reply_by_us END) FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND coalesce(e.reply_state,'') NOT IN ('replied','notified')`, grace).Scan(&due)
+	if err != nil {
+		r.reportReplyDeadlineError(err)
+		r.armReplyDeadlineRetry()
+		return
+	}
+	if !due.Valid {
 		return
 	}
 	delay := fromUnixMicro(due.Int64).Sub(r.clock.Now())
 	if delay < 0 {
 		delay = 0
 	}
-	r.replyDeadlineTimer = r.wakeLeaseAfter(delay, func() { _ = r.ReconcileReplyDeadlines(context.Background()) })
+	r.replyDeadlineTimer = r.replyDeadlineAfter(delay, func() {
+		if err := r.ReconcileReplyDeadlines(context.Background()); err != nil {
+			r.reportReplyDeadlineError(err)
+			r.mu.Lock()
+			r.armReplyDeadlineRetry()
+			r.mu.Unlock()
+		}
+	})
+}
+
+func (r *Repository) armReplyDeadlineRetry() {
+	if r.replyDeadlineTimer != nil {
+		r.replyDeadlineTimer.Stop()
+	}
+	r.replyDeadlineTimer = r.replyDeadlineAfter(time.Second, func() {
+		if err := r.ReconcileReplyDeadlines(context.Background()); err != nil {
+			r.reportReplyDeadlineError(err)
+			r.mu.Lock()
+			r.armReplyDeadlineRetry()
+			r.mu.Unlock()
+		}
+	})
 }

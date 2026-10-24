@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -483,7 +484,7 @@ type messageCreateRequest struct {
 	Priority           messagePriority                 `json:"priority"`
 	Content            contentRequest                  `json:"content"`
 	ReplyToMessageID   string                          `json:"reply_to_message_id,omitempty"`
-	ReplyBy            string                          `json:"reply_by,omitempty"`
+	ReplyBy            *string                         `json:"reply_by,omitempty"`
 	ReplyWithinMS      *replyWithinMS                  `json:"reply_within_ms,omitempty"`
 	// QuestionBatch is decoded strictly by chat.ParseQuestionBatch.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
@@ -496,6 +497,10 @@ type replyWithinMS int64
 func (value *replyWithinMS) UnmarshalJSON(data []byte) error {
 	var decoded int64
 	if err := json.Unmarshal(data, &decoded); err != nil {
+		integer := new(big.Int)
+		if integer.UnmarshalJSON(data) == nil {
+			return &chat.ReplyDeadlineError{Reason: "out_of_range"}
+		}
 		return &chat.ReplyDeadlineError{Reason: "invalid_duration"}
 	}
 	*value = replyWithinMS(decoded)

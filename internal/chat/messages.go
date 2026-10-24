@@ -54,7 +54,7 @@ type canonicalMessageRequest struct {
 	ContentText      string          `json:"content_text"`
 	Priority         string          `json:"priority"`
 	ReplyToMessageID string          `json:"reply_to_message_id"`
-	ReplyBy          string          `json:"reply_by,omitempty"`
+	ReplyBy          *string         `json:"reply_by,omitempty"`
 	ReplyWithinMS    *int64          `json:"reply_within_ms,omitempty"`
 	Selector         json.RawMessage `json:"selector_provenance,omitempty"`
 	CorrelationID    string          `json:"correlation_id"`
@@ -380,12 +380,15 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 }
 
 func replyDeadline(request SendMessageRequest, now time.Time) (*time.Time, error) {
-	if request.ReplyBy != "" && request.ReplyWithinMS != nil {
+	if request.ReplyBy != nil && request.ReplyWithinMS != nil {
 		return nil, &ReplyDeadlineError{Reason: "both_given"}
 	}
 	var value time.Time
-	if request.ReplyBy != "" {
-		parsed, err := time.Parse(time.RFC3339Nano, request.ReplyBy)
+	if request.ReplyBy != nil {
+		if *request.ReplyBy == "" {
+			return nil, &ReplyDeadlineError{Reason: "invalid_time"}
+		}
+		parsed, err := time.Parse(time.RFC3339Nano, *request.ReplyBy)
 		if err != nil {
 			return nil, &ReplyDeadlineError{Reason: "invalid_time"}
 		}

@@ -418,6 +418,11 @@ together; `0` delivers at once.
 | `service_change_rate_per_s` | 100 | 1–10000 |
 | `service_change_burst` | 500 | 1–100000 |
 | `event_batch_window_ms` | 100 | 0–2000 |
+| `reply_grace_ms` | 60000 | 0–604800000 |
+
+`reply_grace_ms` is how long a remindable recipient has to reply after its
+reply deadline reminder before the sender receives an overdue notice. `0`
+creates both notices at the deadline. Changes take effect after restart.
 
 When a managed Codex worker's turn fails for a temporary reason (the model is at capacity, a rate limit, a
 connection failure), its activity shows Unavailable with the retry time, and the connector starts a turn with a wake

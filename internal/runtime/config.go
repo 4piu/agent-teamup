@@ -325,6 +325,8 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.ServiceChangeBurst
 	case "event_batch_window_ms":
 		return &s.EventBatchWindowMS
+	case "reply_grace_ms":
+		return &s.ReplyGraceMS
 	default:
 		return nil
 	}

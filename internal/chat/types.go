@@ -299,7 +299,7 @@ type SendMessageRequest struct {
 	ContentText        string
 	Priority           string
 	ReplyToMessageID   string
-	ReplyBy            string
+	ReplyBy            *string
 	ReplyWithinMS      *int64
 	AcknowledgeIDs     []string
 	SelectorProvenance json.RawMessage

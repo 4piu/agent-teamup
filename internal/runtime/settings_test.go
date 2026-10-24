@@ -39,6 +39,7 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 		MaxAttachmentBytes: 1 << 20, MaxMessageAttachments: 9,
 		NormalDelayMS: 90000, LowDelayMS: -1, AmendMS: 5000, MaxAmendments: 7,
 		ServiceChangeRatePerS: 200, ServiceChangeBurst: 700, EventBatchWindowMS: 200,
+		ReplyGraceMS: 45000,
 	}
 	config.Settings = &chosen
 	config.explicitSettings = nil // This programmatic write explicitly selects the full set.
@@ -68,6 +69,18 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 	got, err := readConfig(path)
 	if err != nil || *got.Settings != settings.Defaults() {
 		t.Fatalf("omitted settings=%+v err=%v", got, err)
+	}
+}
+
+func TestReplyGraceSettingFieldIsWritable(t *testing.T) {
+	var value settings.Settings
+	field := settingField(&value, "reply_grace_ms")
+	if field == nil {
+		t.Fatal("reply_grace_ms is not a runtime config field")
+	}
+	*field = 1234
+	if value.ReplyGraceMS != 1234 {
+		t.Fatalf("reply_grace_ms=%d", value.ReplyGraceMS)
 	}
 }
 
@@ -163,7 +176,7 @@ func TestProjectSettingsStrictDecodeAndWriteValidation(t *testing.T) {
 	for name, defaultValue := range fields {
 		t.Run(name, func(t *testing.T) {
 			for _, value := range []string{"null", "0", "-1", "true", `"1"`, "1.5", "1e4", "9223372036854775808"} {
-				if (name == "normal_delay_ms" || name == "amend_ms" || name == "max_amendments" || name == "low_delay_ms" || name == "event_batch_window_ms" || name == "wake_inbox_bytes") && value == "0" {
+				if (name == "normal_delay_ms" || name == "amend_ms" || name == "max_amendments" || name == "low_delay_ms" || name == "event_batch_window_ms" || name == "wake_inbox_bytes" || name == "reply_grace_ms") && value == "0" {
 					continue // 0 is a valid delay, amendment or cap.
 				}
 				if name == "low_delay_ms" && value == "-1" {
