@@ -200,10 +200,6 @@ func TestPauseUnsupportedAdaptersDoNotWriteIntentOrFence(t *testing.T) {
 			manager, state, _ := cursorManagerFixture(t)
 			return manager, state
 		}},
-		{"opencode", "opencode", "opencode", func(t *testing.T) (*NativeManager, *store.Store) {
-			manager, state, _ := openCodeManagerFixture(t)
-			return manager, state
-		}},
 		{"grok", "candidate", "candidate", func(t *testing.T) (*NativeManager, *store.Store) {
 			manager, state, _ := candidateACPManagerFixture(t, config.GrokAdapterID, true)
 			return manager, state

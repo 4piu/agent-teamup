@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -663,6 +664,36 @@ func TestOpenCodeDirectSpawnCanReacquirePinnedConversationWithoutPreset(t *testi
 	}))
 	if acquired.BindingID != spawned.BindingID || acquired.ProfileID != directProfileID || len(runtime.controllers) != 2 {
 		t.Fatalf("direct OpenCode binding was not reacquired exactly: %+v", acquired)
+	}
+}
+
+func TestOpenCodePauseDrainsTheExactManagedSessionThenResumesIt(t *testing.T) {
+	manager, state, runtime := openCodeManagerFixture(t)
+	fences := &fakePauseFence{}
+	manager.SetPauseFenceClient(fences)
+	spawned := successfulProjection(t, manager.Spawn(authorizedContext(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-pause-spawn"),
+		Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
+	}))
+	pausing := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
+		CommandID: "cmd_opencode_pause", InputDigest: testDigest("opencode-pause"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
+	}))
+	if pausing.PauseState != "pausing" || fences.fence.State != "fenced" {
+		t.Fatalf("pause admission=%+v fence=%+v", pausing, fences.fence)
+	}
+	manager.reconcilePauses(authorizedContext())
+	paused, err := state.Get(authorizedContext(), spawned.BindingID)
+	if err != nil || paused.PauseState != "paused" || paused.ControllerState != "none" ||
+		!reflect.DeepEqual(runtime.controllers[0].releaseEvents, []string{"drain", "close"}) {
+		t.Fatalf("paused=%+v events=%v err=%v", paused, runtime.controllers[0].releaseEvents, err)
+	}
+	resumed := successfulProjection(t, manager.Mutate(authorizedContext(), MutationRequest{
+		CommandID: "cmd_opencode_resume", InputDigest: testDigest("opencode-resume"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: paused.ID, ExpectedRevision: paused.Revision},
+	}))
+	if resumed.PauseState != "none" || resumed.ControllerState != "ready" || fences.fence.State != "released" || len(runtime.controllers) != 2 {
+		t.Fatalf("resumed=%+v fence=%+v controllers=%d", resumed, fences.fence, len(runtime.controllers))
 	}
 }
 

@@ -170,9 +170,9 @@ func (manager *NativeManager) pause(ctx context.Context, request MutationRequest
 	if err != nil {
 		return storeFailure(err)
 	}
-	// Only these two adapters currently implement the complete Pause workflow.
-	// Other adapters' graceful release support does not imply Pause support.
-	if binding.AdapterID != codex.AdapterID && binding.AdapterID != claude.AdapterID {
+	// Pause is enabled only where the adapter supplies an exact managed-delivery
+	// drain acknowledgement and a post-drain native idle observation.
+	if binding.AdapterID != codex.AdapterID && binding.AdapterID != claude.AdapterID && binding.AdapterID != managedopencode.AdapterID {
 		return failure("unsupported_operation", "Pause requires connector drain evidence; this managed harness does not provide it yet")
 	}
 	binding, journal, replay, err := manager.store.ReservePause(ctx, store.MutationRequest{
@@ -344,7 +344,7 @@ func (manager *NativeManager) reconcilePauseError(ctx context.Context, bindingID
 	defer unlock()
 	binding, err := manager.store.Get(ctx, bindingID)
 	if err != nil || binding.PauseState != "error" || binding.ActiveCommandID != "" || manager.fences == nil ||
-		(binding.AdapterID != codex.AdapterID && binding.AdapterID != claude.AdapterID) {
+		(binding.AdapterID != codex.AdapterID && binding.AdapterID != claude.AdapterID && binding.AdapterID != managedopencode.AdapterID) {
 		return
 	}
 	fence, err := manager.fences.DeliveryFence(ctx, binding.MemberID)
@@ -380,6 +380,7 @@ func (manager *NativeManager) cleanupExitedPauseControl(ctx context.Context, bin
 	manager.mu.Lock()
 	codexControl := manager.controls[binding.ID]
 	claudeControl := manager.claudeControls[binding.ID]
+	openCodeControl := manager.openCodeControls[binding.ID]
 	manager.mu.Unlock()
 	var captured *store.ControlRelease
 	var closePlane func() error
@@ -415,6 +416,21 @@ func (manager *NativeManager) cleanupExitedPauseControl(ctx context.Context, bin
 				}
 			}
 		}
+	case managedopencode.AdapterID:
+		if openCodeControl != nil {
+			if !channelClosed(openCodeControl.controller.Done()) {
+				return false
+			}
+			captured = openCodeControl.owner
+			remove = func() {
+				manager.mu.Lock()
+				defer manager.mu.Unlock()
+				if manager.openCodeControls[binding.ID] == openCodeControl {
+					delete(manager.openCodeControls, binding.ID)
+					delete(manager.pauseDrained, binding.ID)
+				}
+			}
+		}
 	}
 	record, recorded, err := manager.store.NativeProcess(ctx, binding.ID)
 	if err != nil || (!recorded && closePlane == nil) {
@@ -440,6 +456,8 @@ func (manager *NativeManager) cleanupExitedPauseControl(ctx context.Context, bin
 		if closePlane() != nil {
 			return false
 		}
+	}
+	if remove != nil {
 		remove()
 	}
 	if captured == nil && binding.ControlOwner != nil && binding.ControlOwner.ControlMode == "managed" {
@@ -750,6 +768,20 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 		if openCodeControl == nil {
 			return errors.New("OpenCode controller absent")
 		}
+		manager.mu.Lock()
+		alreadyDrained := manager.pauseDrained[binding.ID]
+		manager.mu.Unlock()
+		if !alreadyDrained {
+			drainCtx, cancel := boundedContext(ctx, releaseStepTimeout)
+			err := openCodeControl.controller.DrainManaged(drainCtx, binding.NativeLocator)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("OpenCode managed delivery drain unconfirmed: %w", err)
+			}
+			manager.mu.Lock()
+			manager.pauseDrained[binding.ID] = true
+			manager.mu.Unlock()
+		}
 		idle, err := manager.pauseNativeIdle(ctx, binding)
 		if err != nil || !idle {
 			return errors.New("OpenCode task state is not idle")
@@ -768,8 +800,12 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 			manager.mu.Lock()
 			manager.openCodeControls[binding.ID] = openCodeControl
 			manager.mu.Unlock()
+			return err
 		}
-		return err
+		manager.mu.Lock()
+		delete(manager.pauseDrained, binding.ID)
+		manager.mu.Unlock()
+		return nil
 	default:
 		if candidateControl == nil || candidateControl.descriptor.AdapterID != binding.AdapterID {
 			return errors.New("candidate controller absent")

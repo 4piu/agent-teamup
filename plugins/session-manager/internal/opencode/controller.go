@@ -435,10 +435,22 @@ func (controller *Controller) SwitchModel(ctx context.Context, sessionID string,
 	if err != nil {
 		return Session{}, &ModelSwitchError{err: errors.New("OpenCode model switch could not be verified")}
 	}
-	if observed.Model == nil || *observed.Model != model {
+	if observed.Model == nil || !sameModelSelection(*observed.Model, model) {
 		return Session{}, &ModelSwitchError{err: errors.New("OpenCode persisted a different model selection")}
 	}
 	return observed, nil
+}
+
+func sameModelSelection(observed, requested ModelRef) bool {
+	return observed.ProviderID == requested.ProviderID && observed.ID == requested.ID &&
+		normalizeDefaultVariant(observed.Variant) == normalizeDefaultVariant(requested.Variant)
+}
+
+func normalizeDefaultVariant(variant string) string {
+	if variant == "default" {
+		return ""
+	}
+	return variant
 }
 
 func (controller *Controller) AttachManaged(ctx context.Context, sessionID string, managed teamup.ManagedContext) (Attachment, error) {

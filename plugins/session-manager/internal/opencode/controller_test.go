@@ -292,6 +292,38 @@ func TestSwitchModelClassifiesHTTPRejectionAsDefiniteNoEffect(t *testing.T) {
 	}
 }
 
+// OpenCode 2.0.32 persists an omitted variant as its native "default"
+// sentinel. The exact provider and model still have to match; only those two
+// representations of the no-variant selection are equivalent.
+func TestSwitchModelAcceptsNativeDefaultForAnOmittedVariant(t *testing.T) {
+	const sessionID = "ses_0123456789abcdefghijklmnop"
+	const workspace = "/tmp/opencode-work"
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.Method {
+		case http.MethodPost:
+			writer.WriteHeader(http.StatusNoContent)
+		case http.MethodGet:
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": Session{
+				ID: sessionID, ProjectID: "project", Location: Location{Directory: workspace},
+				Model: &ModelRef{ProviderID: "provider", ID: "plain", Variant: "default"},
+			}})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	parsed, err := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := &Controller{workspace: workspace, baseURL: parsed, password: "secret", client: server.Client()}
+	observed, err := controller.SwitchModel(context.Background(), sessionID, ModelRef{ProviderID: "provider", ID: "plain"})
+	if err != nil || observed.Model == nil || observed.Model.Variant != "default" {
+		t.Fatalf("native Default was not verified: observed=%#v err=%v", observed, err)
+	}
+}
+
 func TestSwitchModelTreatsServerFailureAsUncertain(t *testing.T) {
 	const sessionID = "ses_0123456789abcdefghijklmnop"
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
