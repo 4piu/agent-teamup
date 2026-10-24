@@ -563,6 +563,10 @@ func TestOpenCodeSpawnAcceptsDefaultForAModelWithVariants(t *testing.T) {
 
 func TestOpenCodeSpawnAllowsNativeDefaultVariant(t *testing.T) {
 	manager, _, runtime := openCodeManagerFixture(t)
+	// OpenCode 2.0.32 reports the omitted variant as the native sentinel
+	// "default" in the created session, including for a model with no named
+	// variants. That observation is the same Default selection Teamup sent.
+	runtime.nextObservedModel = &managedopencode.ModelRef{ProviderID: "provider", ID: "plain", Variant: "default"}
 	profile := manager.config.Profiles["opencode"]
 	profile.Model = "provider/plain"
 	profile.ReasoningEffort = ""

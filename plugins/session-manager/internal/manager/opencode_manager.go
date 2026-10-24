@@ -480,8 +480,8 @@ func effectiveOpenCodeSettings(session managedopencode.Session, profile config.P
 	if session.Model != nil {
 		model = session.Model.ProviderID + "/" + session.Model.ID
 		modelPointer = &model
-		if session.Model.Variant != "" {
-			effort = session.Model.Variant
+		if variant := canonicalOpenCodeVariant(session.Model.Variant); variant != "" {
+			effort = variant
 			effortPointer = &effort
 		} else {
 			effortPointer = nil
@@ -502,7 +502,19 @@ func requestedOpenCodeSettings(profile config.Profile) store.Settings {
 }
 
 func sameOpenCodeModel(observed, requested *managedopencode.ModelRef) bool {
-	return observed != nil && requested != nil && observed.ProviderID == requested.ProviderID && observed.ID == requested.ID && observed.Variant == requested.Variant
+	return observed != nil && requested != nil && observed.ProviderID == requested.ProviderID && observed.ID == requested.ID &&
+		canonicalOpenCodeVariant(observed.Variant) == canonicalOpenCodeVariant(requested.Variant)
+}
+
+// OpenCode may report an omitted variant as "default" in the native session.
+// Teamup's Default setting deliberately sends no variant, so both native
+// representations describe the same selection. Named variants remain exact
+// and are never substituted.
+func canonicalOpenCodeVariant(variant string) string {
+	if variant == "default" {
+		return ""
+	}
+	return variant
 }
 
 func decodeOpenCodeProfileSnapshot(raw json.RawMessage) (config.Profile, error) {
