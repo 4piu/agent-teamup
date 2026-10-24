@@ -379,7 +379,19 @@ func TestReplyDeadlineDueIndexContainsOnlyDeadlineMessages(t *testing.T) {
 	mustSend(t, room, deadline)
 	assertCount(t, room.store.DB(), `SELECT count(*) FROM messages INDEXED BY messages_by_reply_due WHERE reply_by_us IS NOT NULL`, 1)
 	assertCount(t, room.store.DB(), `SELECT count(*) FROM sqlite_schema WHERE type='index' AND name='mailbox_entries_reply_due'`, 0)
-	rows, err := room.store.DB().Query(`EXPLAIN QUERY PLAN SELECT e.message_id FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND ((e.reply_state IS NULL AND m.reply_by_us<=?) OR (e.reply_state='reminded' AND m.reply_by_us+?<=?))`, room.clock.Now().Add(time.Second).UnixMicro(), int64(60000000), room.clock.Now().Add(time.Minute).UnixMicro())
+	if !strings.Contains(replyDeadlineDueQuery, "INDEXED BY messages_by_reply_due") {
+		t.Fatal("production due query lost forced deadline index")
+	}
+	if !strings.Contains(replyDeadlineMinQuery, "INDEXED BY messages_by_reply_due") {
+		t.Fatal("production min query lost forced deadline index")
+	}
+	assertReplyDeadlineQueryUsesIndex(t, room, "EXPLAIN QUERY PLAN "+replyDeadlineDueQuery, room.clock.Now().Add(time.Second).UnixMicro(), int64(60000000), room.clock.Now().Add(time.Minute).UnixMicro())
+	assertReplyDeadlineQueryUsesIndex(t, room, "EXPLAIN QUERY PLAN "+replyDeadlineMinQuery, int64(60000000))
+}
+
+func assertReplyDeadlineQueryUsesIndex(t *testing.T, room *roomFixture, query string, args ...any) {
+	t.Helper()
+	rows, err := room.store.DB().Query(query, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +408,7 @@ func TestReplyDeadlineDueIndexContainsOnlyDeadlineMessages(t *testing.T) {
 		}
 	}
 	if !used {
-		t.Fatal("due query plan did not use messages_by_reply_due")
+		t.Fatal("production reply-deadline query plan did not use messages_by_reply_due")
 	}
 }
 

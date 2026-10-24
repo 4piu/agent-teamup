@@ -14,6 +14,10 @@ type deadlineItem struct {
 	seen, acknowledged                                             sql.NullInt64
 }
 
+const replyDeadlineDueQuery = `SELECT e.message_id,e.recipient_member_id,m.sender_member_id,m.channel_id,c.name,m.content_text,m.reply_by_us,e.reply_state,e.seen_at_us,e.acknowledged_at_us FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id JOIN channels c ON c.channel_id=m.channel_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND ((e.reply_state IS NULL AND m.reply_by_us<=?) OR (e.reply_state='reminded' AND m.reply_by_us+?<=?)) ORDER BY m.reply_by_us,e.message_id,e.recipient_member_id`
+
+const replyDeadlineMinQuery = `SELECT min(CASE WHEN e.reply_state='reminded' THEN m.reply_by_us+? ELSE m.reply_by_us END) FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND coalesce(e.reply_state,'') NOT IN ('replied','notified')`
+
 func (r *Repository) recordReplyTx(ctx context.Context, tx *sql.Tx, authorID, targetID string, now time.Time) error {
 	var state, entryState string
 	var requested sql.NullString
@@ -56,7 +60,7 @@ func (r *Repository) reconcileReplyDeadlinesTx(ctx context.Context, tx *sql.Tx) 
 	now := r.now()
 	nowUS := now.UnixMicro()
 	graceUS := r.settings.ReplyGraceMS * 1000
-	rows, err := tx.QueryContext(ctx, `SELECT e.message_id,e.recipient_member_id,m.sender_member_id,m.channel_id,c.name,m.content_text,m.reply_by_us,e.reply_state,e.seen_at_us,e.acknowledged_at_us FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id JOIN channels c ON c.channel_id=m.channel_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND ((e.reply_state IS NULL AND m.reply_by_us<=?) OR (e.reply_state='reminded' AND m.reply_by_us+?<=?)) ORDER BY m.reply_by_us,e.message_id,e.recipient_member_id`, nowUS, graceUS, nowUS)
+	rows, err := tx.QueryContext(ctx, replyDeadlineDueQuery, nowUS, graceUS, nowUS)
 	if err != nil {
 		return fmt.Errorf("list due reply deadlines: %w", err)
 	}
@@ -159,7 +163,7 @@ func (r *Repository) scheduleReplyDeadline() {
 	}
 	var due sql.NullInt64
 	grace := r.settings.ReplyGraceMS * 1000
-	err := r.store.DB().QueryRow(`SELECT min(CASE WHEN e.reply_state='reminded' THEN m.reply_by_us+? ELSE m.reply_by_us END) FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND coalesce(e.reply_state,'') NOT IN ('replied','notified')`, grace).Scan(&due)
+	err := r.store.DB().QueryRow(replyDeadlineMinQuery, grace).Scan(&due)
 	if err != nil {
 		r.reportReplyDeadlineError(err)
 		r.armReplyDeadlineRetry()
