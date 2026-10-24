@@ -770,6 +770,14 @@ func (manager *NativeManager) observeOpenCodeControlExit(bindingID string, contr
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
 		binding, err := manager.store.Get(ctx, bindingID)
+		if err == nil && (binding.PauseState == "fencing" || binding.PauseState == "pausing" || binding.PauseState == "error") {
+			// Pause owns retryable managed-delivery cleanup. Retain this exact
+			// generation so cleanupExitedPauseControl can clear its drain marker;
+			// otherwise a replacement controller could inherit the stale marker.
+			cancel()
+			manager.mu.Unlock()
+			return
+		}
 		if err == nil && binding.ControllerState == "none" && binding.ActiveCommandID == "" {
 			delete(manager.openCodeControls, bindingID)
 			cancel()
