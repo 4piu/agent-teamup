@@ -77,12 +77,6 @@ func (r *Repository) reconcileReplyDeadlinesTx(ctx context.Context, tx *sql.Tx) 
 	for _, v := range items {
 		recipient, err := getMemberTx(ctx, tx, v.recipientID, "")
 		if err != nil {
-			if err == ErrNotFound || err == ErrMemberDismissed {
-				if _, updateErr := tx.ExecContext(ctx, `UPDATE mailbox_entries SET reply_state='notified' WHERE message_id=? AND recipient_member_id=? AND reply_state IS NOT 'replied'`, v.messageID, v.recipientID); updateErr != nil {
-					return updateErr
-				}
-				continue
-			}
 			return err
 		}
 		if err := r.projectMemberLocked(ctx, tx, &recipient); err != nil {
