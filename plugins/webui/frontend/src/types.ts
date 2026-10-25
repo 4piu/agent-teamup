@@ -436,19 +436,7 @@ export interface DeliveryClosedNotice {
   body: {message_id: string; channel_id: string; channel_name: string; recipient_member_id: string; recipient_label: string;
     closed_reason: ClosedReason; excerpt: string; excerpt_of_bytes: number};
 }
-export interface ReplyRequestedNotice {
-  id: string; sequence: number; kind: "reply_requested"; created_at: string; state: "unread" | "acknowledged"; acknowledged_at?: string;
-  body: {message_id: string; channel_id: string; channel_name: string; sender_member_id: string; sender_label: string;
-    reply_by: string; excerpt: string; text_bytes: number};
-}
-export interface ReplyOverdueNotice {
-  id: string; sequence: number; kind: "reply_overdue"; created_at: string; state: "unread" | "acknowledged"; acknowledged_at?: string;
-  body: {message_id: string; channel_id: string; channel_name: string; recipient_member_id: string; recipient_label: string;
-    reply_by: string; excerpt: string; text_bytes: number; reminded: boolean; read_state: "unread" | "read";
-    presence: "online" | "offline"; paused: boolean; activity_status: "idle" | "busy" | "waiting" | "unavailable" | "unknown";
-    activity_reason: string | null; activity_observed_at: string | null};
-}
-export type Notice = DeliveryClosedNotice | ReplyRequestedNotice | ReplyOverdueNotice;
+export type Notice = DeliveryClosedNotice;
 export interface InboxPage {
   messages: Message[];
   notices: Notice[];

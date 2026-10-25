@@ -1,4 +1,4 @@
-import type {Notice, ReadState} from "./types";
+import type {ReadState} from "./types";
 
 export interface DeadlineFormatOptions {now?: string | number | Date; timeZone?: string}
 
@@ -35,21 +35,4 @@ export function scheduleReplyDeadline(replyBy: string | null | undefined, refres
   };
   schedule();
   return () => { if (timer !== undefined) clearTimeout(timer); };
-}
-
-function overdueState(notice: Extract<Notice, {kind: "reply_overdue"}>): string {
-  const body = notice.body;
-  if (body.presence === "offline") return "They're offline";
-  if (body.paused) return "They're paused";
-  if (body.activity_status === "unavailable") return body.activity_reason ? `They're unavailable: ${body.activity_reason}` : "They're unavailable";
-  if (body.read_state === "unread") return "They haven't read it";
-  if (body.activity_status === "busy" || body.activity_status === "waiting") return "They read it and are still working";
-  if (body.activity_status === "idle") return "They read it and stopped without replying";
-  return "Their state is unknown";
-}
-
-export function replyNoticeText(notice: Exclude<Notice, {kind: "delivery_closed"}>, options: DeadlineFormatOptions = {}): string {
-  const deadline = formatReplyDeadline(notice.body.reply_by, options);
-  if (notice.kind === "reply_requested") return `${notice.body.sender_label} asked for a reply by ${deadline}.`;
-  return `No reply from ${notice.body.recipient_label} by ${deadline}. ${overdueState(notice)}.`;
 }

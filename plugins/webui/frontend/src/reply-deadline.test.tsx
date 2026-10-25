@@ -3,10 +3,10 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {act} from "react";
 import {createRoot} from "react-dom/client";
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {ReadReceipts, replyNoticeText} from "./app";
+import {ReadReceipts} from "./app";
 import {replyRecipientState, scheduleReplyDeadline} from "./reply-deadline";
 import {MessageRow} from "./message-row";
-import type {Message, Notice} from "./types";
+import type {Message} from "./types";
 
 const now = "2026-10-24T12:00:00Z";
 const actEnvironment = globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT?: boolean};
@@ -42,42 +42,6 @@ describe("reply deadline presentation", () => {
     expect(markup).toContain('aria-label="Seen by 2; show who"');
     expect(replyRecipientState(message.read_state![0], message.reply_by, Date.parse(now))).toBe("Overdue");
     expect(replyRecipientState(message.read_state![1], message.reply_by, Date.parse(now))).toBe("Replied");
-  });
-
-  it("uses the exact reminder and overdue strings", () => {
-    const requested = {kind: "reply_requested", body: {sender_label: "Reviewer", reply_by: "2026-10-24T09:00:00Z"}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>;
-    expect(replyNoticeText(requested, {now: Date.parse(now), timeZone: "UTC"})).toBe("Reviewer asked for a reply by 09:00.");
-    const overdue = {kind: "reply_overdue", body: {recipient_label: "Codex", reply_by: "2026-10-25T09:00:00Z", presence: "online", paused: false,
-      read_state: "read", activity_status: "idle", activity_reason: null}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>;
-    expect(replyNoticeText(overdue, {now: Date.parse(now), timeZone: "UTC"})).toBe("No reply from Codex by Oct 25, 09:00. They read it and stopped without replying.");
-  });
-
-  it("applies overdue state precedence and the unavailable empty-reason wording", () => {
-    const body = {recipient_label: "Worker", reply_by: "2026-10-24T09:00:00Z", presence: "offline", paused: true,
-      read_state: "unread", activity_status: "unavailable", activity_reason: "maintenance"};
-    expect(replyNoticeText({kind: "reply_overdue", body} as unknown as Exclude<Notice, {kind: "delivery_closed"}>, {now: Date.parse(now), timeZone: "UTC"})).toContain("They're offline.");
-    expect(replyNoticeText({kind: "reply_overdue", body: {...body, presence: "online"}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>, {now: Date.parse(now), timeZone: "UTC"})).toContain("They're paused.");
-  });
-
-  it("omits the unavailable reason separator when the reason is empty", () => {
-    const body = {recipient_label: "Worker", reply_by: "2026-10-24T09:00:00Z", presence: "online", paused: false,
-      read_state: "read", activity_status: "unavailable", activity_reason: ""};
-    expect(replyNoticeText({kind: "reply_overdue", body} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
-      {now: Date.parse(now), timeZone: "UTC"})).toContain("They're unavailable.");
-  });
-
-  it("puts unread ahead of idle and busy", () => {
-    const body = {recipient_label: "Worker", reply_by: "2026-10-24T09:00:00Z", presence: "online", paused: false,
-      read_state: "unread", activity_status: "idle", activity_reason: null};
-    for (const activity_status of ["idle", "busy"] as const) expect(replyNoticeText({kind: "reply_overdue", body: {...body, activity_status}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
-      {now: Date.parse(now), timeZone: "UTC"})).toContain("They haven't read it.");
-  });
-
-  it("groups read busy and waiting as still working", () => {
-    const body = {recipient_label: "Worker", reply_by: "2026-10-24T09:00:00Z", presence: "online", paused: false,
-      read_state: "read", activity_status: "busy", activity_reason: null};
-    for (const activity_status of ["busy", "waiting"] as const) expect(replyNoticeText({kind: "reply_overdue", body: {...body, activity_status}} as unknown as Exclude<Notice, {kind: "delivery_closed"}>,
-      {now: Date.parse(now), timeZone: "UTC"})).toContain("They read it and are still working.");
   });
 
   it("excludes unread not-yet-due and self-addressed deadline rows", () => {

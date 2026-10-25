@@ -46,8 +46,7 @@ import "./styles.css";
 import {Button, Input, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText} from "./failure";
-import {replyNoticeText, replyRecipientState, scheduleReplyDeadline} from "./reply-deadline";
-export {replyNoticeText} from "./reply-deadline";
+import {replyRecipientState, scheduleReplyDeadline} from "./reply-deadline";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
@@ -946,9 +945,7 @@ function NoticePanel({notices, room, controller}: {notices: Notice[]; room: Room
     <h2 id="notices-heading">Notices</h2>
     {error && <p role="alert">{error}</p>}
     <ul>{notices.map((notice) => <li key={notice.id}>
-      <p>{notice.kind === "delivery_closed"
-        ? <>⚠ Your message in # {notice.body.channel_name} to {notice.body.recipient_label} was not read: {closedReasonLabel(notice.body.closed_reason)}.</>
-        : replyNoticeText(notice)}</p>
+      <p>⚠ Your message in # {notice.body.channel_name} to {notice.body.recipient_label} was not read: {closedReasonLabel(notice.body.closed_reason)}.</p>
       <blockquote>{notice.body.excerpt}</blockquote>
       <Button variant="ghost" type="button" disabled={Boolean(room.noticeActions?.[notice.id])} onClick={async () => {
         setError(undefined);
