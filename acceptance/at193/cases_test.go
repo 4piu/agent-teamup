@@ -35,6 +35,11 @@ package at193
 //     milliseconds: whichever wins, the sender never gets a notice, the recipient
 //     never has more than one reminder, and a reminder that exists is retired by
 //     the reply (C8).
+//  8. A person is not held to a deadline (A3, AS-7): an agent sends one request
+//     with a deadline to the room's owner and to an idle worker, and neither
+//     replies. The message shows the deadline to both; only the worker is
+//     reminded, and the sender is told about the worker only. The owner gets no
+//     reminder, no sender notice, no reply state and nothing else.
 
 import (
 	"strings"
@@ -344,5 +349,63 @@ func TestRepliesRacingTheDeadlineNeverNotifyTheSender(t *testing.T) {
 		if state := r.show(id).replyState(t, recipient.member); state != "replied" {
 			t.Fatalf("reply_state %q for %s, expected replied", state, id)
 		}
+	}
+}
+
+// 8. A person is not a deadline recipient: only the idle worker is reminded and
+// reported; the owner receives nothing.
+func TestPersonIsNotHeldToADeadlineOnlyTheWorkerIs(t *testing.T) {
+	r, sender, worker := pair(t, 8000)
+	owner := r.memberByName("Owner")
+	if owner.ID == "" || owner.Presence != "offline" {
+		t.Fatalf("FIXTURE: the room's owner is %+v, expected the human member, offline", owner)
+	}
+	id := sender.send([]string{owner.ID, worker.member}, "AT-193 case 8: please reply", map[string]any{"reply_within_ms": 3000})
+	r.requireGrace()
+	replyBy := r.replyBy(id) // the deadline is stored once, on the message both recipients see
+	graceEnd := replyBy.Add(8 * time.Second)
+	worker.wake(10*time.Second, "the request itself")
+	worker.turn() // reads the request, ends the turn without replying
+	// A person is outside the deadline: no reply state and no reply time, from
+	// the start (A3 item 1).
+	if state := r.show(id).of(t, owner.ID); state.ReplyState != nil || state.RepliedAt != nil {
+		t.Fatalf("the owner has reply_state %v and replied_at %v, expected neither", state.ReplyState, state.RepliedAt)
+	}
+	waitFor(t, 3*time.Second+dueBound, "the worker's reminder", func() bool { return len(r.noticesOf("reply_requested", id, worker.member)) > 0 })
+	exactly(t, r, 1, "reply_requested", id, worker.member)
+	exactly(t, r, 0, "reply_requested", id, owner.ID) // nothing for the owner
+	worker.wake(15*time.Second, "the reminder")
+	worker.turn() // reads the reminder too, still no reply
+	sender.drain()
+	waitFor(t, time.Until(graceEnd)+dueBound, "the sender's notice about the worker", func() bool { return len(r.noticesOf("reply_overdue", id, worker.member)) > 0 })
+	overdue := exactly(t, r, 1, "reply_overdue", id, worker.member)[0]
+	within(t, "sender notice", overdue.Created, graceEnd.Add(-time.Second), graceEnd.Add(dueBound))
+	if overdue.Owner != sender.member {
+		t.Fatalf("the notice about the worker belongs to %s, expected the sender", overdue.Owner)
+	}
+	sender.wake(15*time.Second, "the sender's notice")
+	time.Sleep(3 * time.Second)
+	for range 3 {
+		sender.inbox()
+		worker.inbox()
+	}
+	// Whole-message totals: one reminder and one sender notice, both about the
+	// worker; the owner owns no notice of any kind and has no overdue entry.
+	exactly(t, r, 1, "reply_requested", id, "")
+	exactly(t, r, 1, "reply_overdue", id, "")
+	exactly(t, r, 0, "reply_overdue", id, owner.ID)
+	for _, n := range r.notices() {
+		if n.Owner == owner.ID {
+			t.Fatalf("the owner was given a %s notice: %+v", n.Kind, n)
+		}
+	}
+	if state := r.show(id).of(t, owner.ID); state.ReplyState != nil || state.RepliedAt != nil {
+		t.Fatalf("after the grace period the owner has reply_state %v and replied_at %v, expected neither", state.ReplyState, state.RepliedAt)
+	}
+	if state := r.show(id).replyState(t, worker.member); state != "notified" {
+		t.Fatalf("the worker's reply_state %q, expected notified", state)
+	}
+	if extra := sender.wakesWithin(2 * time.Second); len(extra) != 0 {
+		t.Fatalf("the sender was woken %d more times", len(extra))
 	}
 }
