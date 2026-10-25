@@ -116,32 +116,38 @@ type renderSearchExcerpt struct {
 	CutAfter  bool    `json:"cut_after"`
 }
 
+type renderActivityReason struct {
+	Code    string     `json:"code"`
+	Summary string     `json:"summary"`
+	RetryAt *time.Time `json:"retry_at"`
+}
+
 type renderNotice struct {
 	ID       string    `json:"id"`
 	Sequence int64     `json:"sequence"`
 	Kind     string    `json:"kind"`
 	Created  time.Time `json:"created_at"`
 	Body     struct {
-		MessageID      string     `json:"message_id"`
-		ChannelID      string     `json:"channel_id"`
-		ChannelName    string     `json:"channel_name"`
-		RecipientID    string     `json:"recipient_member_id"`
-		RecipientLabel string     `json:"recipient_label"`
-		SenderID       string     `json:"sender_member_id"`
-		SenderLabel    string     `json:"sender_label"`
-		Reason         string     `json:"closed_reason"`
-		Excerpt        string     `json:"excerpt"`
-		FullBytes      int        `json:"excerpt_of_bytes"`
-		ReplyBy        time.Time  `json:"reply_by"`
-		TextBytes      *int       `json:"text_bytes"`
-		Reminded       *bool      `json:"reminded"`
-		ReadState      string     `json:"read_state"`
-		Presence       string     `json:"presence"`
-		Paused         *bool      `json:"paused"`
-		ActivityStatus string     `json:"activity_status"`
-		ActivityReason *string    `json:"activity_reason"`
-		ActivityAt     *time.Time `json:"activity_observed_at"`
-		Kind           string     `json:"kind"`
+		MessageID      string                `json:"message_id"`
+		ChannelID      string                `json:"channel_id"`
+		ChannelName    string                `json:"channel_name"`
+		RecipientID    string                `json:"recipient_member_id"`
+		RecipientLabel string                `json:"recipient_label"`
+		SenderID       string                `json:"sender_member_id"`
+		SenderLabel    string                `json:"sender_label"`
+		Reason         string                `json:"closed_reason"`
+		Excerpt        string                `json:"excerpt"`
+		FullBytes      int                   `json:"excerpt_of_bytes"`
+		ReplyBy        time.Time             `json:"reply_by"`
+		TextBytes      *int                  `json:"text_bytes"`
+		Reminded       *bool                 `json:"reminded"`
+		ReadState      string                `json:"read_state"`
+		Presence       string                `json:"presence"`
+		Paused         *bool                 `json:"paused"`
+		ActivityStatus string                `json:"activity_status"`
+		ActivityReason *renderActivityReason `json:"activity_reason"`
+		ActivityAt     *time.Time            `json:"activity_observed_at"`
+		Kind           string                `json:"kind"`
 	} `json:"body"`
 }
 
@@ -576,8 +582,8 @@ func replyOverdueState(notice *renderNotice) string {
 		return "They're paused"
 	}
 	if body.ActivityStatus == "unavailable" {
-		if body.ActivityReason != nil && singleLine(*body.ActivityReason) != "" {
-			return "They're unavailable: " + singleLine(*body.ActivityReason)
+		if body.ActivityReason != nil && singleLine(body.ActivityReason.Summary) != "" {
+			return "They're unavailable: " + singleLine(body.ActivityReason.Summary)
 		}
 		return "They're unavailable"
 	}

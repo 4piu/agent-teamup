@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/4piu/agent-teamup/internal/chat"
 )
 
 func renderTestMessage(id string, sequence int64, channel, timestamp, body string) map[string]any {
@@ -28,17 +30,22 @@ func renderTestReplyNotice(id string, sequence int64, kind string) map[string]an
 		body["sender_member_id"] = "mem_sender"
 		body["sender_label"] = "Sender snapshot"
 	} else {
-		body["recipient_member_id"] = "mem_other"
-		body["recipient_label"] = "Other snapshot"
-		body["reminded"] = true
-		body["read_state"] = "read"
-		body["presence"] = "online"
-		body["paused"] = false
-		body["activity_status"] = "idle"
-		body["activity_reason"] = nil
-		body["activity_observed_at"] = "2026-10-25T08:59:00Z"
+		return renderTestCoreReplyOverdueNotice(id, sequence, &chat.Reason{Code: "working", Summary: "Working"})
 	}
 	return map[string]any{"id": id, "sequence": sequence, "kind": kind, "created_at": "2026-10-25T09:00:01Z", "state": "unread", "body": body}
+}
+
+func renderTestCoreReplyOverdueNotice(id string, sequence int64, reason *chat.Reason) map[string]any {
+	body := chat.ReplyOverdueNotice{Kind: "reply_overdue", MessageID: "msg_reply", ChannelID: "chn_a", ChannelName: "alpha", RecipientMemberID: "mem_other", RecipientLabel: "Other snapshot", ReplyBy: "2026-10-25T09:00:00Z", Excerpt: "please reply", TextBytes: 20, Reminded: true, ReadState: "read", Presence: "online", ActivityStatus: "idle", ActivityReason: reason}
+	data, err := json.Marshal(body)
+	if err != nil {
+		panic(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		panic(err)
+	}
+	return map[string]any{"id": id, "sequence": sequence, "kind": "reply_overdue", "created_at": "2026-10-25T09:00:01Z", "state": "unread", "body": document}
 }
 
 func renderTestPresentation() MailboxPresentation {
@@ -365,11 +372,12 @@ func TestRenderMailboxReplyOverdueStatePrecedence(t *testing.T) {
 		set  map[string]any
 		want string
 	}{
-		{"offline", map[string]any{"presence": "offline", "paused": true, "activity_status": "unavailable", "activity_reason": "away", "read_state": "unread"}, "They're offline"},
-		{"paused", map[string]any{"presence": "online", "paused": true, "activity_status": "unavailable", "activity_reason": "away", "read_state": "unread"}, "They're paused"},
-		{"unavailable reason", map[string]any{"activity_status": "unavailable", "activity_reason": "away", "read_state": "unread"}, "They're unavailable: away"},
-		{"unavailable empty reason", map[string]any{"activity_status": "unavailable", "activity_reason": "", "read_state": "unread"}, "They're unavailable"},
+		{"offline", map[string]any{"presence": "offline", "paused": true, "activity_status": "unavailable", "activity_reason": map[string]any{"code": "away", "summary": "away"}, "read_state": "unread"}, "They're offline"},
+		{"paused", map[string]any{"presence": "online", "paused": true, "activity_status": "unavailable", "activity_reason": map[string]any{"code": "away", "summary": "away"}, "read_state": "unread"}, "They're paused"},
+		{"unavailable reason", map[string]any{"activity_status": "unavailable", "activity_reason": map[string]any{"code": "away", "summary": "away"}, "read_state": "unread"}, "They're unavailable: away"},
+		{"unavailable empty reason", map[string]any{"activity_status": "unavailable", "activity_reason": map[string]any{"code": "away", "summary": ""}, "read_state": "unread"}, "They're unavailable"},
 		{"unread", map[string]any{"activity_status": "idle", "read_state": "unread"}, "They haven't read it"},
+		{"unread before busy", map[string]any{"activity_status": "busy", "read_state": "unread"}, "They haven't read it"},
 		{"busy", map[string]any{"activity_status": "busy", "read_state": "read"}, "They read it and are still working"},
 		{"waiting", map[string]any{"activity_status": "waiting", "read_state": "read"}, "They read it and are still working"},
 		{"idle", map[string]any{"activity_status": "idle", "read_state": "read"}, "They read it and stopped without replying"},
@@ -390,6 +398,21 @@ func TestRenderMailboxReplyOverdueStatePrecedence(t *testing.T) {
 	}
 }
 
+func TestRenderMailboxReplyOverdueStructuredActivityReason(t *testing.T) {
+	notice := renderTestCoreReplyOverdueNotice("ntc_reason", 1, &chat.Reason{Code: "away", Summary: "Back after lunch"})
+	notice["body"].(map[string]any)["activity_status"] = "unavailable"
+	result, err := RenderFullNotice(notice, renderTestPresentation())
+	if err != nil || !strings.Contains(result.Text, "They're unavailable: Back after lunch.") {
+		t.Fatalf("text=%q err=%v", result.Text, err)
+	}
+	notice = renderTestCoreReplyOverdueNotice("ntc_empty_reason", 2, &chat.Reason{Code: "away"})
+	notice["body"].(map[string]any)["activity_status"] = "unavailable"
+	result, err = RenderFullNotice(notice, renderTestPresentation())
+	if err != nil || !strings.Contains(result.Text, "They're unavailable.") {
+		t.Fatalf("text=%q err=%v", result.Text, err)
+	}
+}
+
 func TestRenderMailboxReplyNoticeDifferentDayAndRequiredFields(t *testing.T) {
 	p := renderTestPresentation()
 	notice := renderTestReplyNotice("ntc_date", 1, "reply_requested")
@@ -404,5 +427,45 @@ func TestRenderMailboxReplyNoticeDifferentDayAndRequiredFields(t *testing.T) {
 		if _, err := RenderFullNotice(broken, p); err == nil {
 			t.Fatalf("missing %s was accepted", remove)
 		}
+	}
+}
+
+func TestRenderMailboxReplyOverdueRejectsMalformedFields(t *testing.T) {
+	p := renderTestPresentation()
+	for _, tc := range []struct {
+		name   string
+		remove string
+		set    map[string]any
+	}{
+		{name: "kind", remove: "kind"},
+		{name: "kind mismatch", set: map[string]any{"kind": "reply_requested"}},
+		{name: "recipient label", remove: "recipient_label"},
+		{name: "reply by", remove: "reply_by"},
+		{name: "reminded", remove: "reminded"},
+		{name: "paused", remove: "paused"},
+		{name: "read state missing", remove: "read_state"},
+		{name: "read state", set: map[string]any{"read_state": "seen"}},
+		{name: "presence missing", remove: "presence"},
+		{name: "presence", set: map[string]any{"presence": "unknown"}},
+		{name: "activity status missing", remove: "activity_status"},
+		{name: "activity status", set: map[string]any{"activity_status": "done"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notice := renderTestReplyNotice("ntc_malformed", 1, "reply_overdue")
+			body := notice["body"].(map[string]any)
+			delete(body, tc.remove)
+			for key, value := range tc.set {
+				body[key] = value
+			}
+			if _, err := RenderFullNotice(notice, p); err == nil {
+				t.Fatal("malformed reply_overdue was accepted")
+			}
+		})
+	}
+	unknown := renderTestReplyNotice("ntc_unknown", 2, "reply_overdue")
+	unknown["kind"] = "mystery"
+	unknown["body"].(map[string]any)["kind"] = "mystery"
+	if _, err := RenderFullNotice(unknown, p); err == nil {
+		t.Fatal("unknown notice kind was accepted")
 	}
 }

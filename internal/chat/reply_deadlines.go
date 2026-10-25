@@ -14,14 +14,14 @@ type deadlineItem struct {
 	seen, acknowledged                                             sql.NullInt64
 }
 
-const replyDeadlineDueQuery = `SELECT e.message_id,e.recipient_member_id,m.sender_member_id,m.channel_id,c.name,m.content_text,m.reply_by_us,e.reply_state,e.seen_at_us,e.acknowledged_at_us FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id JOIN channels c ON c.channel_id=m.channel_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND ((e.reply_state IS NULL AND m.reply_by_us<=?) OR (e.reply_state='reminded' AND m.reply_by_us+?<=?)) ORDER BY m.reply_by_us,e.message_id,e.recipient_member_id`
+const replyDeadlineDueQuery = `SELECT e.message_id,e.recipient_member_id,m.sender_member_id,m.channel_id,c.name,m.content_text,m.reply_by_us,e.reply_state,e.seen_at_us,e.acknowledged_at_us FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id JOIN members recipient ON recipient.member_id=e.recipient_member_id AND recipient.kind='agent' JOIN channels c ON c.channel_id=m.channel_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND ((e.reply_state IS NULL AND m.reply_by_us<=?) OR (e.reply_state='reminded' AND m.reply_by_us+?<=?)) ORDER BY m.reply_by_us,e.message_id,e.recipient_member_id`
 
-const replyDeadlineMinQuery = `SELECT min(CASE WHEN e.reply_state='reminded' THEN m.reply_by_us+? ELSE m.reply_by_us END) FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND coalesce(e.reply_state,'') NOT IN ('replied','notified')`
+const replyDeadlineMinQuery = `SELECT min(CASE WHEN e.reply_state='reminded' THEN m.reply_by_us+? ELSE m.reply_by_us END) FROM messages m INDEXED BY messages_by_reply_due JOIN mailbox_entries e ON e.message_id=m.message_id JOIN members recipient ON recipient.member_id=e.recipient_member_id AND recipient.kind='agent' WHERE m.reply_by_us IS NOT NULL AND e.state<>'closed' AND e.recipient_member_id<>m.sender_member_id AND coalesce(e.reply_state,'') NOT IN ('replied','notified')`
 
 func (r *Repository) recordReplyTx(ctx context.Context, tx *sql.Tx, authorID, targetID string, now time.Time) error {
 	var state, entryState string
 	var requested sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(e.reply_state,''), e.state, n.notice_id FROM mailbox_entries e JOIN messages m ON m.message_id=e.message_id LEFT JOIN mailbox_notices n ON n.identity_key='reply_requested:'||e.message_id||':'||e.recipient_member_id WHERE e.message_id=? AND e.recipient_member_id=? AND e.state<>'closed' AND m.reply_by_us IS NOT NULL AND m.sender_member_id<>e.recipient_member_id`, targetID, authorID).Scan(&state, &entryState, &requested)
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(e.reply_state,''), e.state, n.notice_id FROM mailbox_entries e JOIN messages m ON m.message_id=e.message_id JOIN members recipient ON recipient.member_id=e.recipient_member_id AND recipient.kind='agent' LEFT JOIN mailbox_notices n ON n.identity_key='reply_requested:'||e.message_id||':'||e.recipient_member_id WHERE e.message_id=? AND e.recipient_member_id=? AND e.state<>'closed' AND m.reply_by_us IS NOT NULL AND m.sender_member_id<>e.recipient_member_id`, targetID, authorID).Scan(&state, &entryState, &requested)
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -119,7 +119,7 @@ func (r *Repository) reconcileReplyDeadlinesTx(ctx context.Context, tx *sql.Tx) 
 
 func (r *Repository) createReplyOverdueTx(ctx context.Context, tx *sql.Tx, v deadlineItem, recipient Member, reminded bool, replyBy, excerpt string, nowUS int64) error {
 	var active int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM members WHERE member_id=? AND status='active'`, v.senderID).Scan(&active); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM members WHERE member_id=? AND kind='agent' AND status='active'`, v.senderID).Scan(&active); err != nil {
 		return err
 	}
 	if active == 0 {
