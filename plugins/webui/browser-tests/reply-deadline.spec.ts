@@ -35,7 +35,9 @@ async function load(page: Page, expectedIDs: string[]) {
   await page.clock.install({time: new Date(now)});
   await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  const seeded = await page.request.get(new URL("api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=40", page.url()).href);
+  const pairedCookie = (await page.context().cookies(mock)).find((cookie) => cookie.name === "teamup_fixture");
+  expect(pairedCookie?.path).toMatch(/^\/test-launch\/c\/[^/]+\/$/);
+  const seeded = await page.request.get(new URL(`${pairedCookie!.path}api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=40`, mock).href);
   expect(seeded.ok()).toBe(true);
   expect(((await seeded.json()) as {messages: Array<{id: string}>}).messages.map((item) => item.id)).toEqual(expectedIDs);
 }
