@@ -335,6 +335,7 @@ const instructions = tools.get("read_instructions").input;
 if (instructions.not.properties.room.const !== true || instructions.not.anyOf.map(item => item.required[0]).sort().join(",") !== "after_channel_id,channel_id,revision") throw new Error("room selector exclusions missing");
 const send = tools.get("send");
 if (!send.input.properties.reply_to_message_id || send.input.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
+if (send.input.properties.reply_by.type.join(",") !== "string,null" || send.input.properties.reply_within_ms.type.join(",") !== "integer,null" || send.input.properties.reply_within_ms.minimum !== 1 || send.input.required.includes("reply_by") || send.input.required.includes("reply_within_ms")) throw new Error("optional reply deadline fields missing");
 if (send.input.properties.priority.type !== "string" || "enum" in send.input.properties.priority || tools.get("history").input.properties.priority.type !== "string" || "enum" in tools.get("history").input.properties.priority) throw new Error("priority is validated locally");
 const sendTargets = [];
 for (const target of ["", "msg_parent"]) {

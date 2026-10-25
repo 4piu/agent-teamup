@@ -209,6 +209,7 @@ const sendFields = {
 	recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" },
 	format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string" },
 	reply_to_message_id: { type: "string" },
+	reply_by: { type: ["string", "null"] }, reply_within_ms: { type: ["integer", "null"], minimum: 1 },
 }
 
 export default function teamup(amp: PluginAPI) {

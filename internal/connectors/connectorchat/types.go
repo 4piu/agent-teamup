@@ -71,6 +71,8 @@ type SendRequest struct {
 	Format             string              `json:"format,omitempty" jsonschema:"text/markdown or text/plain; defaults to text/markdown"`
 	Priority           string              `json:"priority,omitempty" jsonschema:"urgent, normal or low; defaults to normal. Urgent requests best-effort steering; low waits for another wake/read or its due reminder"`
 	ReplyToMessageID   string              `json:"reply_to_message_id,omitempty" jsonschema:"optional message ID to reply to; recipients and channel remain explicit"`
+	ReplyBy            *string             `json:"reply_by,omitempty" jsonschema:"optional RFC 3339 reply deadline"`
+	ReplyWithinMS      *int64              `json:"reply_within_ms,omitempty" jsonschema:"optional positive reply deadline duration in milliseconds"`
 	AcknowledgeIDs     AcknowledgmentIDs   `json:"acknowledge_ids,omitempty" jsonschema:"optional message or private-notice IDs handled by this reply; acknowledged atomically only when the send is accepted"`
 	AttachmentPaths    []string            `json:"attachment_paths,omitempty" jsonschema:"optional absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments; a refusal names the limit. A retry with the same idempotency_key must attach the same unchanged files"`
 	QuestionBatch      *QuestionBatchInput `json:"question_batch,omitempty" jsonschema:"optional questions for one recipient, answered all at once with question_batch_submit; the questions share max_message_bytes with the text"`

@@ -532,7 +532,7 @@ func TestRouterToolsOverMCP(t *testing.T) {
 		if !found {
 			t.Fatalf("%s does not require session_id: %s", tool.Name, schema)
 		}
-		if tool.Name == "send" && (!bytes.Contains(schema, []byte(`"idempotency_key"`)) || !bytes.Contains(schema, []byte(`"recipient_member_ids"`))) {
+		if tool.Name == "send" && (!bytes.Contains(schema, []byte(`"idempotency_key"`)) || !bytes.Contains(schema, []byte(`"recipient_member_ids"`)) || !bytes.Contains(schema, []byte(`"reply_by"`)) || !bytes.Contains(schema, []byte(`"reply_within_ms"`)) || !bytes.Contains(schema, []byte(`"minimum":1`))) {
 			t.Fatalf("send schema lost the shared fields: %s", schema)
 		}
 	}

@@ -229,6 +229,8 @@ const sendFields = {
 	format: Type.Optional(Type.Union([Type.Literal("text/plain"), Type.Literal("text/markdown")])),
 	priority: Type.Optional(Type.String()),
 	reply_to_message_id: Type.Optional(Type.String()),
+	reply_by: Type.Optional(Type.Union([Type.String(), Type.Literal(null)])),
+	reply_within_ms: Type.Optional(Type.Union([Type.Integer({ minimum: 1 }), Type.Literal(null)])),
 };
 
 export default function teamup(pi: ExtensionAPI) {

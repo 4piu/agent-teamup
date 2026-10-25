@@ -290,17 +290,20 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		Name: "send", Meta: mcp.Meta{"threadId": threadID},
 		Arguments: map[string]any{
 			"idempotency_key": "codex-blackbox-reply", "reply_to_message_id": sent.Message.ID, "channel_id": channelID,
-			"recipient_member_ids": []string{ownerID}, "text": "Acknowledged through Teamup.",
+			"recipient_member_ids": []string{ownerID}, "text": "Acknowledged through Teamup.", "reply_within_ms": 60000,
 		},
 	})
 	if err != nil || replied.IsError {
 		t.Fatalf("reply failed: err=%v result=%+v", err, replied)
 	}
+	if text := externalMailboxMCPText(t, replied); !strings.Contains(text, `"reply_by":"`) {
+		t.Fatalf("reply deadline was not forwarded: %s", text)
+	}
 	replayedReply, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "send", Meta: mcp.Meta{"threadId": threadID},
 		Arguments: map[string]any{
 			"idempotency_key": "codex-blackbox-reply", "reply_to_message_id": sent.Message.ID, "channel_id": channelID,
-			"recipient_member_ids": []string{ownerID}, "text": "Acknowledged through Teamup.",
+			"recipient_member_ids": []string{ownerID}, "text": "Acknowledged through Teamup.", "reply_within_ms": 60000,
 		},
 	})
 	var replayedJSON []byte

@@ -152,6 +152,7 @@ if (tools.get("teamup_read_instructions").inputSchema.properties.room.type !== "
 for (const name of ["status", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave"]) if (!tools.has("teamup_" + name)) throw new Error("missing common tool " + name)
 const send = tools.get("teamup_send")
 if (!send.inputSchema.properties.reply_to_message_id || send.inputSchema.required.includes("reply_to_message_id")) throw new Error("optional reply target missing")
+if (send.inputSchema.properties.reply_by.type.join(",") !== "string,null" || send.inputSchema.properties.reply_within_ms.type.join(",") !== "integer,null" || send.inputSchema.properties.reply_within_ms.minimum !== 1 || send.inputSchema.required.includes("reply_by") || send.inputSchema.required.includes("reply_within_ms")) throw new Error("optional reply deadline fields missing")
 for (const target of ["", "msg_parent"]) {
   await send.execute({ idempotency_key: "send-" + target, channel_id: "chn_global", recipient_member_ids: ["mem_peer"], text: "hello", ...(target ? { reply_to_message_id: target } : {}) }, { thread })
 }

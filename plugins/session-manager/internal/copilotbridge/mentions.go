@@ -63,5 +63,9 @@ func sendToolSchema[T any]() *jsonschema.Schema {
 			occurrence.Minimum = &one
 		}
 	}
+	if within := schema.Properties["reply_within_ms"]; within != nil {
+		one := 1.0
+		within.Minimum = &one
+	}
 	return schema
 }

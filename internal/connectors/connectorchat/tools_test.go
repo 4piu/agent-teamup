@@ -75,13 +75,31 @@ func TestChatToolListHasSingleSendWithOptionalReplyTarget(t *testing.T) {
 		if err := json.Unmarshal(data, &schema); err != nil {
 			t.Fatal(err)
 		}
-		if schema.Properties["reply_to_message_id"] == nil {
-			t.Fatalf("reply target absent: %s", data)
+		if schema.Properties["reply_to_message_id"] == nil || schema.Properties["reply_by"] == nil || schema.Properties["reply_within_ms"] == nil {
+			t.Fatalf("reply fields absent: %s", data)
 		}
 		for _, required := range schema.Required {
-			if required == "reply_to_message_id" {
-				t.Fatal("reply target must be optional")
+			if required == "reply_to_message_id" || required == "reply_by" || required == "reply_within_ms" {
+				t.Fatalf("%s must be optional", required)
 			}
+		}
+		within, _ := schema.Properties["reply_within_ms"].(map[string]any)
+		by, _ := schema.Properties["reply_by"].(map[string]any)
+		hasTypes := func(value map[string]any, wanted ...string) bool {
+			types, _ := value["type"].([]any)
+			for _, want := range wanted {
+				found := false
+				for _, got := range types {
+					found = found || got == want
+				}
+				if !found {
+					return false
+				}
+			}
+			return true
+		}
+		if within == nil || within["minimum"] != float64(1) || !hasTypes(within, "integer", "null") || !hasTypes(by, "string", "null") {
+			t.Fatalf("reply_within_ms schema = %v", within)
 		}
 	}
 }

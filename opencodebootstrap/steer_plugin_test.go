@@ -249,7 +249,7 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 		"inbox": "after_sequence,channel_id,limit", "message": "id", "acknowledge": "ids", "room_snapshot": "cursor",
 		"read_instructions": "after_channel_id,channel_id,revision,room", "status": "",
 		"history": "after_sequence,at_or_before_sequence,channel_id,limit,priority,query,recipient_member_id,reply_to_message_id,sender_member_id",
-		"send":    "acknowledge_ids,attachment_paths,channel_id,format,idempotency_key,mentions,priority,question_batch,recipient_member_ids,reply_to_message_id,text", "join": "idempotency_key,session_id",
+		"send":    "acknowledge_ids,attachment_paths,channel_id,format,idempotency_key,mentions,priority,question_batch,recipient_member_ids,reply_by,reply_to_message_id,reply_within_ms,text", "join": "idempotency_key,session_id",
 		"leave":                   "idempotency_key",
 		"create_channel":          "description,idempotency_key,name",
 		"update_channel":          "channel_id,description,expected_revision,name",
@@ -276,6 +276,10 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 		if property(tool, "additionalProperties") != false {
 			t.Errorf("%s accepts unknown properties", tool)
 		}
+	}
+	sendSchema, _ := json.Marshal(result.Schemas["send"])
+	if !strings.Contains(string(sendSchema), `"reply_by":{"type":["string","null"]}`) || !strings.Contains(string(sendSchema), `"reply_within_ms":{"minimum":1,"type":["integer","null"]}`) || property("send", "properties", "reply_within_ms", "minimum") != float64(1) {
+		t.Fatal("send reply deadline schema is not string/positive integer")
 	}
 	if len(result.Schemas) != 28 {
 		t.Errorf("tools = %d, want 28", len(result.Schemas))

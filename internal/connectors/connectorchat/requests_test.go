@@ -42,11 +42,12 @@ func TestHistorySearchQueryPreservesRawTextAndFilters(t *testing.T) {
 }
 
 func TestEncodeSendAppliesStableDefaults(t *testing.T) {
+	replyBy, replyWithin := "2026-10-25T01:02:03Z", int64(1234)
 	body, key, err := EncodeSend(SendRequest{
 		IdempotencyKey: "send_1", ChannelID: "chn_example",
-		RecipientMemberIDs: []string{"mem_example"}, Text: "hello",
+		RecipientMemberIDs: []string{"mem_example"}, Text: "hello", ReplyBy: &replyBy, ReplyWithinMS: &replyWithin,
 	})
-	if err != nil || key != "send_1" || !json.Valid(body) || !strings.Contains(string(body), `"format":"text/markdown"`) || !strings.Contains(string(body), `"priority":"normal"`) || strings.Contains(string(body), `agent_delivery`) {
+	if err != nil || key != "send_1" || !json.Valid(body) || !strings.Contains(string(body), `"format":"text/markdown"`) || !strings.Contains(string(body), `"priority":"normal"`) || !strings.Contains(string(body), `"reply_by":"2026-10-25T01:02:03Z"`) || !strings.Contains(string(body), `"reply_within_ms":1234`) || strings.Contains(string(body), `agent_delivery`) {
 		t.Fatalf("body=%s key=%q err=%v", body, key, err)
 	}
 	if _, _, err = EncodeSend(SendRequest{IdempotencyKey: "bad key", ChannelID: "c", RecipientMemberIDs: []string{"m"}, Text: "x"}); err == nil {

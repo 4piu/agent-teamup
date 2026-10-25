@@ -171,6 +171,7 @@ if (!tools.get("history").parameters.properties.at_or_before_sequence || !tools.
 if (tools.get("acknowledge").parameters.properties.ids.minItems !== 1 || tools.get("acknowledge").parameters.properties.ids.maxItems !== 100) throw new Error("wrong acknowledgment batch bound");
 const send = tools.get("send");
 if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
+if (!JSON.stringify(send.parameters.properties.reply_by).includes('"string"') || !JSON.stringify(send.parameters.properties.reply_by).includes('"const":null') || !JSON.stringify(send.parameters.properties.reply_within_ms).includes('"minimum":1') || !JSON.stringify(send.parameters.properties.reply_within_ms).includes('"const":null') || send.parameters.required.includes("reply_by") || send.parameters.required.includes("reply_within_ms")) throw new Error("optional reply deadline fields missing");
 for (const priority of [send.parameters.properties.priority, tools.get("history").parameters.properties.priority]) if (priority.type !== "string" || "enum" in priority || "anyOf" in priority) throw new Error("priority is validated locally");
 if (!tools.get("inbox").description.includes("complete:true") || !send.description.includes("urgent requests") || !send.description.includes("low waits")) throw new Error("stale mailbox descriptions");
 if (send.parameters.properties.recipient_member_ids.maxItems !== 128) throw new Error("send differs from the server recipient maximum");

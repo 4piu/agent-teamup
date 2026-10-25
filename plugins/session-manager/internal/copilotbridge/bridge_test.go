@@ -84,11 +84,11 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 				Properties map[string]any
 				Required   []string
 			}
-			if json.Unmarshal(data, &schema) != nil || schema.Properties["reply_to_message_id"] == nil || schema.Properties["question_batch"] == nil || schema.Properties["mentions"] == nil {
+			if json.Unmarshal(data, &schema) != nil || schema.Properties["reply_to_message_id"] == nil || schema.Properties["reply_by"] == nil || schema.Properties["reply_within_ms"] == nil || schema.Properties["question_batch"] == nil || schema.Properties["mentions"] == nil {
 				t.Fatalf("send schema missing optional reply target: %s", data)
 			}
 			for _, required := range schema.Required {
-				if required == "reply_to_message_id" || required == "attachment_paths" || required == "question_batch" || required == "mentions" {
+				if required == "reply_to_message_id" || required == "reply_by" || required == "reply_within_ms" || required == "attachment_paths" || required == "question_batch" || required == "mentions" {
 					t.Fatalf("%s is required", required)
 				}
 			}
