@@ -122,14 +122,26 @@ type renderNotice struct {
 	Kind     string    `json:"kind"`
 	Created  time.Time `json:"created_at"`
 	Body     struct {
-		MessageID      string `json:"message_id"`
-		ChannelID      string `json:"channel_id"`
-		ChannelName    string `json:"channel_name"`
-		RecipientID    string `json:"recipient_member_id"`
-		RecipientLabel string `json:"recipient_label"`
-		Reason         string `json:"closed_reason"`
-		Excerpt        string `json:"excerpt"`
-		FullBytes      int    `json:"excerpt_of_bytes"`
+		MessageID      string     `json:"message_id"`
+		ChannelID      string     `json:"channel_id"`
+		ChannelName    string     `json:"channel_name"`
+		RecipientID    string     `json:"recipient_member_id"`
+		RecipientLabel string     `json:"recipient_label"`
+		SenderID       string     `json:"sender_member_id"`
+		SenderLabel    string     `json:"sender_label"`
+		Reason         string     `json:"closed_reason"`
+		Excerpt        string     `json:"excerpt"`
+		FullBytes      int        `json:"excerpt_of_bytes"`
+		ReplyBy        time.Time  `json:"reply_by"`
+		TextBytes      *int       `json:"text_bytes"`
+		Reminded       *bool      `json:"reminded"`
+		ReadState      string     `json:"read_state"`
+		Presence       string     `json:"presence"`
+		Paused         *bool      `json:"paused"`
+		ActivityStatus string     `json:"activity_status"`
+		ActivityReason *string    `json:"activity_reason"`
+		ActivityAt     *time.Time `json:"activity_observed_at"`
+		Kind           string     `json:"kind"`
 	} `json:"body"`
 }
 
@@ -238,11 +250,30 @@ func decodeRenderEntries(page MailboxPage, after int64) ([]renderedEntry, error)
 		if err := decodeRenderDocument(document, &notice); err != nil {
 			return nil, err
 		}
-		if notice.ID == "" || notice.Kind != "delivery_closed" || notice.Created.IsZero() || notice.Body.MessageID == "" || notice.Body.ChannelID == "" || notice.Body.RecipientID == "" || notice.Body.FullBytes < len(notice.Body.Excerpt) {
+		if notice.ID == "" || notice.Created.IsZero() || notice.Body.MessageID == "" || notice.Body.ChannelID == "" {
 			return nil, errors.New("Teamup notice omitted its presentation identity, timestamp or body")
 		}
-		if notice.Body.Reason != "recipient_dismissed" && notice.Body.Reason != "channel_deleted" {
-			return nil, errors.New("Teamup notice has an unsupported closing reason")
+		switch notice.Kind {
+		case "delivery_closed":
+			if notice.Body.RecipientID == "" || notice.Body.FullBytes < len(notice.Body.Excerpt) {
+				return nil, errors.New("Teamup notice omitted its presentation identity, timestamp or body")
+			}
+			if notice.Body.Reason != "recipient_dismissed" && notice.Body.Reason != "channel_deleted" {
+				return nil, errors.New("Teamup notice has an unsupported closing reason")
+			}
+		case "reply_requested":
+			if notice.Body.Kind != notice.Kind || notice.Body.SenderID == "" || notice.Body.SenderLabel == "" || notice.Body.ReplyBy.IsZero() || notice.Body.TextBytes == nil || *notice.Body.TextBytes < len(notice.Body.Excerpt) {
+				return nil, errors.New("Teamup notice omitted its presentation identity, timestamp or body")
+			}
+		case "reply_overdue":
+			if notice.Body.Kind != notice.Kind || notice.Body.RecipientID == "" || notice.Body.RecipientLabel == "" || notice.Body.ReplyBy.IsZero() || notice.Body.TextBytes == nil || *notice.Body.TextBytes < len(notice.Body.Excerpt) || notice.Body.Reminded == nil || notice.Body.Paused == nil {
+				return nil, errors.New("Teamup notice omitted its presentation identity, timestamp or body")
+			}
+			if (notice.Body.ReadState != "unread" && notice.Body.ReadState != "read") || (notice.Body.Presence != "online" && notice.Body.Presence != "offline") || !containsString([]string{"idle", "busy", "waiting", "unavailable", "unknown"}, notice.Body.ActivityStatus) {
+				return nil, errors.New("Teamup reply overdue notice has invalid recipient state")
+			}
+		default:
+			return nil, errors.New("Teamup notice has an unsupported kind")
 		}
 		entries = append(entries, renderedEntry{id: notice.ID, sequence: notice.Sequence, created: notice.Created.UTC(), notice: &notice})
 	}
@@ -377,16 +408,27 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 				channel = "notices"
 			}
 			fmt.Fprintf(&text, "[%s] %s Notice · re %s\n", notice.ID, entry.created.Format("15:04"), notice.Body.MessageID)
-			reason := "the recipient was dismissed"
-			if notice.Body.Reason == "channel_deleted" {
-				reason = "the channel was deleted"
+			switch notice.Kind {
+			case "delivery_closed":
+				reason := "the recipient was dismissed"
+				if notice.Body.Reason == "channel_deleted" {
+					reason = "the channel was deleted"
+				}
+				fmt.Fprintf(&text, "Your message in #%s %s to %s was not acknowledged before %s.\n", singleLine(notice.Body.ChannelName), notice.Body.ChannelID, labels[notice.Body.RecipientID], reason)
+			case "reply_requested":
+				fmt.Fprintf(&text, "%s asked for a reply by %s.\n", labels[notice.Body.SenderID], noticeReplyTime(notice))
+			case "reply_overdue":
+				fmt.Fprintf(&text, "No reply from %s by %s. %s.\n", labels[notice.Body.RecipientID], noticeReplyTime(notice), replyOverdueState(notice))
 			}
-			fmt.Fprintf(&text, "Your message in #%s %s to %s was not acknowledged before %s.\n", singleLine(notice.Body.ChannelName), notice.Body.ChannelID, labels[notice.Body.RecipientID], reason)
 			text.WriteString(notice.Body.Excerpt)
 			text.WriteString("\n")
-			if len(notice.Body.Excerpt) < notice.Body.FullBytes {
+			fullBytes := notice.Body.FullBytes
+			if notice.Body.TextBytes != nil {
+				fullBytes = *notice.Body.TextBytes
+			}
+			if len(notice.Body.Excerpt) < fullBytes {
 				result.Complete = false
-				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; original message %s]\n", notice.Body.FullBytes, notice.Body.MessageID)
+				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; original message %s]\n", fullBytes, notice.Body.MessageID)
 			}
 		}
 		text.WriteString("\n")
@@ -464,9 +506,13 @@ func mailboxLabels(entries []renderedEntry, p MailboxPresentation) (map[string]s
 				used[state.MemberID] = true
 			}
 		} else {
-			used[entry.notice.Body.RecipientID] = true
-			if names[entry.notice.Body.RecipientID] == "" {
-				names[entry.notice.Body.RecipientID] = singleLine(entry.notice.Body.RecipientLabel)
+			id, label := entry.notice.Body.RecipientID, entry.notice.Body.RecipientLabel
+			if entry.notice.Kind == "reply_requested" {
+				id, label = entry.notice.Body.SenderID, entry.notice.Body.SenderLabel
+			}
+			used[id] = true
+			if names[id] == "" {
+				names[id] = singleLine(label)
 			}
 		}
 	}
@@ -510,6 +556,41 @@ func mailboxLabels(entries []renderedEntry, p MailboxPresentation) (map[string]s
 		seenLabels[labels[id]] = true
 	}
 	return labels, ids
+}
+
+func noticeReplyTime(notice *renderNotice) string {
+	replyBy := notice.Body.ReplyBy.UTC()
+	created := notice.Created.UTC()
+	if replyBy.Year() == created.Year() && replyBy.YearDay() == created.YearDay() {
+		return replyBy.Format("15:04")
+	}
+	return replyBy.Format("Jan 2, 15:04")
+}
+
+func replyOverdueState(notice *renderNotice) string {
+	body := notice.Body
+	if body.Presence == "offline" {
+		return "They're offline"
+	}
+	if *body.Paused {
+		return "They're paused"
+	}
+	if body.ActivityStatus == "unavailable" {
+		if body.ActivityReason != nil && singleLine(*body.ActivityReason) != "" {
+			return "They're unavailable: " + singleLine(*body.ActivityReason)
+		}
+		return "They're unavailable"
+	}
+	if body.ReadState == "unread" {
+		return "They haven't read it"
+	}
+	if body.ActivityStatus == "busy" || body.ActivityStatus == "waiting" {
+		return "They read it and are still working"
+	}
+	if body.ActivityStatus == "idle" {
+		return "They read it and stopped without replying"
+	}
+	return "Their state is unknown"
 }
 
 func uniqueSuffix(id string, group []string, width int) bool {
