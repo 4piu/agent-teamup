@@ -22,19 +22,22 @@ const message = (id: string, sequence: number, text: string, replyBy: string, re
   read_state: readState,
 });
 
-async function seed(request: APIRequestContext, history: unknown[]) {
+async function seed(request: APIRequestContext, history: Array<{id: string}>) {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {
-    messages: [], notices: [], has_more: false, next_after_sequence: 202,
+    messages: [], notices: [], has_more: false, next_after_sequence: 200,
     unread_total: 0, unread_priority: 0, unread_notices: 0,
   }}});
 }
 
-async function load(page: Page) {
+async function load(page: Page, expectedIDs: string[]) {
   await page.clock.install({time: new Date(now)});
   await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  const seeded = await page.request.get(new URL("api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=40", page.url()).href);
+  expect(seeded.ok()).toBe(true);
+  expect(((await seeded.json()) as {messages: Array<{id: string}>}).messages.map((item) => item.id)).toEqual(expectedIDs);
 }
 
 async function expectFits(page: Page, target: ReturnType<Page["locator"]>) {
@@ -45,16 +48,16 @@ async function expectFits(page: Page, target: ReturnType<Page["locator"]>) {
 test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
 test("A3 reply deadline state applies only to agent recipients on desktop and phone in light and dark", async ({page, request}, testInfo) => {
-  const due = message("msg_deadline_due", 201, "Return the review result", sameDayReplyBy, [
+  const due = message("msg_deadline_due", 199, "Return the review result", sameDayReplyBy, [
     {member_id: "human_peer", state: "acknowledged", acknowledged_at: "2026-10-24T08:39:00Z", reply_state: null, replied_at: null},
     {member_id: "mem_codex", state: "acknowledged", acknowledged_at: "2026-10-24T08:40:00Z", reply_state: "notified", replied_at: null},
     {member_id: "mem_claude", state: "acknowledged", acknowledged_at: "2026-10-24T08:41:00Z", reply_state: "replied", replied_at: "2026-10-24T08:50:00Z"},
   ]);
-  const later = message("msg_deadline_later", 202, "Return tomorrow's plan", laterReplyBy, [
+  const later = message("msg_deadline_later", 200, "Return tomorrow's plan", laterReplyBy, [
     {member_id: "mem_codex", state: "unread", reply_state: null, replied_at: null},
   ]);
   await seed(request, [due, later]);
-  await load(page);
+  await load(page, [due.id, later.id]);
 
   const dueRow = page.locator('[data-message-id="msg_deadline_due"]');
   const laterRow = page.locator('[data-message-id="msg_deadline_later"]');
