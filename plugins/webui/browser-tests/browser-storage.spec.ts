@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const scoped=(name:string)=>`teamup.webui.v1:${JSON.stringify(["prj_browser_test","/test-launch/",name])}`;
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
 

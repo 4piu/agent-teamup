@@ -5,7 +5,7 @@ import {channelEditControl, openChannelDetails} from "./message-actions";
 
 // The owner's order for the channel and member lists, saved as one revisioned
 // document and shown in every browser. Drag, channel-details and Alt+↑/↓ moves.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const demoChannels = ["# global", "# ops", "# p3b-manager", "# reviews", "# webui"];
 
 async function load(page: Page) {

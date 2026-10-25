@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {actionControl, messageAction} from "./message-actions";
 
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const input = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
 const retarget = (page: Page) => page.locator(".draft-retarget");
 async function channel(page: Page, name: string) {

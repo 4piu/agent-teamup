@@ -4,7 +4,7 @@ import {expect, test, type Page} from "@playwright/test";
 
 // Phase 5 of the Web UI polish plan: channel details and settings from the
 // conversation header, and a new channel from the channel list.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadDemo(page: Page) {
   await openPaired(page);
@@ -62,7 +62,7 @@ test("Cancel in Channel details restores every saved value without a write", asy
   await expect(settings.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
   await expect(settings.getByRole("button", {name: "Cancel", exact: true})).toHaveCount(0);
   // Nothing was written: the snapshot still holds the saved channel.
-  const snapshot = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const snapshot = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   expect(snapshot.channels.some((channel: {name: string}) => channel.name === "renamed-channel")).toBe(false);
 });
 
@@ -129,7 +129,7 @@ test("New channel has a Cancel that closes it, and a refusal is explained in the
   await expect(page.getByRole("button", {name: page.viewportSize()!.width < 600 ? "Channels" : "New channel", exact: true})).toBeFocused();
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await newChannel.click();
-  await page.request.post("http://127.0.0.1:4179/test/reject-next-channel-create");
+  await page.request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reject-next-channel-create`);
   await dialog.getByRole("textbox", {name: "Name"}).fill("global");
   await dialog.getByRole("button", {name: "Create", exact: true}).click();
   const alert = dialog.getByRole("alert");

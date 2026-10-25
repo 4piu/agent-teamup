@@ -1,7 +1,7 @@
 import {expect,test} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 import {clearDefaultRecipients,chooseRecipient} from "./composer-helpers";
-const mock="http://127.0.0.1:4179";
+const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const trigger=(page:import("@playwright/test").Page)=>page.getByRole("button",{name:"Add recipient",exact:true});
 const popup=(page:import("@playwright/test").Page)=>page.getByRole("dialog",{name:"Add recipient",exact:true});
 test.beforeEach(async({page,request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await clearDefaultRecipients(page);});

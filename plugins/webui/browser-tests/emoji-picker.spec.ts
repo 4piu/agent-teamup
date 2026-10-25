@@ -4,7 +4,7 @@ import {expect, test, type Page} from "@playwright/test";
 import {messageAction, touchDevice} from "./message-actions";
 
 // AT-61: the reaction picker by category, as an anchored, non-modal popover that closes like any popup.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const count = 30;
 const id = (index: number) => `msg_p${String(index).padStart(2, "0")}`;
 const message = (index: number) => ({id: id(index), accepted_sequence: index, sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"],

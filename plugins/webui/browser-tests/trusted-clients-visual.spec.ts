@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect,test,type Page}from "@playwright/test";
-const mock="http://127.0.0.1:4179",prefix="/test-launch/";
+const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`,prefix="/test-launch/";
 async function code(page:Page){return(await(await page.request.get(`${mock}/test/auth`)).json()).code;}
 async function pair(page:Page){await page.goto(`${mock}${prefix}`);await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(await code(page));await page.getByRole("button",{name:"Verify",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Current browser");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");}
 async function settings(page:Page){await page.getByRole("button",{name:"Settings",exact:true}).click();await page.getByRole("tab",{name:"Access",exact:true}).click();await expect(page.getByRole("region",{name:"Trusted browsers",exact:true})).toBeVisible();}

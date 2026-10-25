@@ -4,7 +4,7 @@ import {expect, test, type Page} from "@playwright/test";
 import {closeMemberCard, memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // AT-46: the presence dot, the activity line, the profile card and the limit bars.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const claude = "Claude 98d7fe32";
 
 async function load(page: Page) {

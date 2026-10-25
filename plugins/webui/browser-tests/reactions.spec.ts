@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Locator, type Page} from "@playwright/test";
 import {actionControl, messageAction, touchDevice} from "./message-actions";
 
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const summary = (emoji: string, count: number, own = false) => ({emoji, count, reacted_by_caller: own, member_ids: ["human_peer"], more_members: Math.max(0, count - 1)});
 const reactors = ["Ada", "Bob", "Cyd", "Dee"].map((display_name, index) => ({member_id: `mem_${display_name.toLowerCase()}`, display_name,
   membership: index === 3 ? "dismissed" : "active", created_at: `2026-10-15T00:00:0${index}Z`}));

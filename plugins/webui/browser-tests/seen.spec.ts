@@ -6,7 +6,7 @@ import {receiptList, receiptsTrigger} from "./message-actions";
 // "Seen by X" (owner-approved design, 2026-10-13): a recipient whose client
 // presented the message but who has not acknowledged it is shown as seen;
 // acknowledgment turns it into "Read by X", and a seen time is never erased.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const at = "2026-10-12T10:41:00Z";
 const message = (readState: unknown) => ({id: "msg_seen", accepted_sequence: 81, sender_member_id: "human_self", channel_id: "chn_global",
   recipient_member_ids: ["mem_codex"], content: {format: "text/markdown", text: "Please review the seen design"}, priority: "normal",

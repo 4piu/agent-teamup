@@ -65,8 +65,8 @@ test.beforeEach(async ({page, request}, testInfo) => {
       override disconnect() { this.observed.clear(); super.disconnect(); }
     };
   }, isolateConversationResize);
-  await request.post("http://127.0.0.1:4179/test/reset");
-  await request.post("http://127.0.0.1:4179/test/seed-demo");
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reset`);
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/seed-demo`);
   await openPaired(page);
   await expect(input(page)).toBeVisible();
 });

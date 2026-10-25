@@ -4,7 +4,7 @@ import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 
 // AT-40: Settings → Access (pairing code, trusted browsers, expiry presets),
 // the General text boxes, and avatars in the recipient picker.
-const mock = "http://127.0.0.1:4179", prefix = "/test-launch/";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix = "/test-launch/";
 async function pair(page: Page, name = "My browser") {
   const state = await (await page.request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
   await page.goto(`${mock}${prefix}`);

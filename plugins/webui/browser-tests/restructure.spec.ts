@@ -6,7 +6,7 @@ import {expect, test, type Page} from "@playwright/test";
 // Runtime / Workers drawers. Channel settings live in Channel details;
 // person settings and worker controls in each person's menu; Add agent in
 // the People header; plugins in Settings, with internals under Diagnostics.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadDemo(page: Page) {
   await openPaired(page);

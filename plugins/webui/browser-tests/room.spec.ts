@@ -15,15 +15,15 @@ async function expectAccessible(page: Page) {
   expect(results.violations).toEqual([]);
 }
 
-test.beforeEach(async ({request}) => { await request.post("http://127.0.0.1:4179/test/reset"); });
+test.beforeEach(async ({request}) => { await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reset`); });
 
 test("room dismissal retains the native conversation and offers no deletion", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
-  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const worker = {id: "mem_dismiss", kind: "agent", display_name: "Dismiss worker", membership: "active", authority_epoch: 1,
     presence: "online", runtime: null, activity: {status: "idle", reason: null, observed_at: "2026-10-11T12:00:00Z", historical: false}, delivery_paused: false, last_online_at: null, control_mode: "managed", revision: 1,
     created_at: "2026-10-11T12:00:00Z", updated_at: "2026-10-11T12:00:00Z"};
-  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, members: [...original.members, worker]}});
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, members: [...original.members, worker]}});
   await loadRoom(page);
   // Removal lives in the person's menu and is confirmed in a dialog.
   const person = page.locator("#roster-panel .person").filter({hasText: "Dismiss worker"});
@@ -47,14 +47,14 @@ test("proxy response loss after admission keeps the exact browser send", async (
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: "Remote Boss"});
   await page.getByRole("textbox", {name: "Message"}).fill("Only one admission");
-  await request.post("http://127.0.0.1:4179/test/lose-next-message-response");
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/lose-next-message-response`);
   await page.getByRole("button", {name: "Send message"}).click();
   await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
   await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("Only one admission");
   await expect(page.getByRole("button", {name: "Send message"})).toBeDisabled();
   await page.getByRole("button", {name: "Retry exact request"}).click();
   await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Only one admission")).toBeVisible();
-  const observed = await (await request.get("http://127.0.0.1:4179/test/message-attempts")).json();
+  const observed = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/message-attempts`)).json();
   expect(observed.admissions).toBe(1);
   expect(observed.attempts).toHaveLength(2);
   expect(observed.attempts[0].key).toMatch(/^[0-9a-f-]{36}$/);
@@ -63,31 +63,31 @@ test("proxy response loss after admission keeps the exact browser send", async (
 
 test("an archived channel cannot silently retarget an unsent draft", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
-  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
-  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 1, channels: [...original.channels, build]}});
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, through_sequence: 1, channels: [...original.channels, build]}});
   await loadRoom(page);
   await page.locator(".channel-button").filter({hasText: "# build"}).click();
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: "Remote Boss"});
   await page.getByRole("textbox", {name: "Message"}).fill("Keep this exact draft");
   const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
-  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 2,
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, through_sequence: 2,
     channels: [...original.channels, {...build, status: "archived", archived_at: "2026-09-21T12:00:01Z", revision: 2}]}});
   await refreshed;
   await expect(page.getByText(/This draft was started in # build/)).toBeVisible();
   await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("Keep this exact draft");
   await expect(page.locator(".recipient-chips")).toContainText("Remote Boss");
   await expect(page.getByRole("button", {name: "Send message"})).toBeDisabled();
-  expect(await (await request.get("http://127.0.0.1:4179/test/last-message")).json()).toBeNull();
+  expect(await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json()).toBeNull();
   await page.getByRole("button", {name: "Retarget draft to # global"}).click();
   await page.getByRole("button", {name: "Send message"}).click();
-  await expect.poll(async () => await (await request.get("http://127.0.0.1:4179/test/last-message")).json()).toMatchObject({channel_id: "chn_global", recipient_member_ids: ["human_peer"], content: {text: "Keep this exact draft"}});
+  await expect.poll(async () => await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json()).toMatchObject({channel_id: "chn_global", recipient_member_ids: ["human_peer"], content: {text: "Keep this exact draft"}});
 });
 
 test("lost channel creation retries its exact request after refresh and navigation without clearing a newer draft", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop administration flow");
-  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const attempts: Array<{key: string; body: string | null}> = [];
   let admissions = 0;
   await page.route("**/api/v1/channels", async (route) => {
@@ -98,7 +98,7 @@ test("lost channel creation retries its exact request after refresh and navigati
       created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
     if (attempts.length === 1) {
       admissions++;
-      await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 1, channels: [...original.channels, channel]}});
+      await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, through_sequence: 1, channels: [...original.channels, channel]}});
       return route.fulfill({status: 502, headers: {"Content-Type": "application/json", "X-Teamup-Proxy-Admission": "unknown"}, body: JSON.stringify({error: {code: "upstream_unavailable"}})});
     }
     expect(attempts[1]).toEqual(attempts[0]);
@@ -125,7 +125,7 @@ test("lost channel creation retries its exact request after refresh and navigati
   await expect(admin.getByRole("textbox", {name: "Name", exact: true}).first()).toHaveValue("newer-draft");
   await expect(admin.getByRole("textbox", {name: "Description", exact: true}).first()).toHaveValue("Newer description");
   await expect(admin.getByRole("button", {name: "Create", exact: true})).toBeEnabled();
-  const stored = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const stored = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   expect(stored.channels.filter((channel: {name: string}) => channel.name === "original-name")).toHaveLength(1);
   expect(stored.channels.some((channel: {name: string}) => channel.name === "newer-draft")).toBe(false);
   expect(admissions).toBe(1);
@@ -136,7 +136,7 @@ test("lost channel creation retries its exact request after refresh and navigati
 
 test("empty instruction submits one ordinary update and refreshes its announcement without a message wake", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop administration flow");
-  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const updates: unknown[] = [];
   let messagePosts = 0;
   await page.route("**/api/v1/messages", async (route) => {
@@ -150,7 +150,7 @@ test("empty instruction submits one ordinary update and refreshes its announceme
     const instruction = {...original.instructions[0], text: body.text, revision: body.expected_revision + 1, updated_at: "2026-09-21T12:00:01Z"};
     // The existing instruction-update announcement invalidates the snapshot;
     // it does not submit an ordinary message or start a native task.
-    await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 1, instructions: [instruction]}});
+    await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, through_sequence: 1, instructions: [instruction]}});
     return route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(instruction)});
   });
   await loadRoom(page);
@@ -160,33 +160,33 @@ test("empty instruction submits one ordinary update and refreshes its announceme
   await card.getByRole("textbox", {name: "Instruction", exact: true}).fill("");
   await expect(card.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
   await card.getByRole("button", {name: "Save", exact: true}).click();
-  await expect.poll(async () => (await (await request.get("http://127.0.0.1:4179/test/snapshot")).json()).instructions[0]).toMatchObject({text: "", revision: 2});
+  await expect.poll(async () => (await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json()).instructions[0]).toMatchObject({text: "", revision: 2});
   await expect(card.getByRole("textbox", {name: "Instruction", exact: true})).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(page.locator(".instruction")).toHaveCount(0);
   expect(updates).toEqual([{expected_revision: 1, text: ""}]);
   expect(messagePosts).toBe(0);
-  expect(await (await request.get("http://127.0.0.1:4179/test/last-message")).json()).toBeNull();
+  expect(await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json()).toBeNull();
 });
 
 test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fields", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
-  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
   const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:null,control_mode:"byoc",revision:1, created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
   const prepared = {...original, through_sequence: 1, channels: [...original.channels, build], members: [...original.members, worker]};
-  await request.post("http://127.0.0.1:4179/test/snapshot", {data: prepared});
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: prepared});
   await loadRoom(page);
   await page.locator(".channel-button").filter({hasText: "# build"}).click();
   await page.getByRole("button", {name: "Edit channel", exact: true}).click();
   const card = page.getByRole("dialog", {name: "# build"});
   await card.getByRole("checkbox", {name: "Worker"}).check();
   const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
-  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...prepared, through_sequence: 2}});
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...prepared, through_sequence: 2}});
   await refreshed;
   await expect(card.getByRole("checkbox", {name: "Worker"})).toBeChecked();
   const changed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
-  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...prepared, through_sequence: 3,
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...prepared, through_sequence: 3,
     channels: [...original.channels, {...build, revision: 2}]}});
   await changed;
   await expect(card.getByRole("checkbox", {name: "Worker"})).toBeChecked();
@@ -195,7 +195,7 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   await expect(card.getByRole("button", {name: "Keep my selection", exact: true})).toHaveCount(0);
   await card.getByRole("button", {name: "Keep mine", exact: true}).click();
   await expect(card.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
-  await request.post("http://127.0.0.1:4179/test/reject-next-channel-create");
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reject-next-channel-create`);
   await page.keyboard.press("Escape");
   await page.getByRole("button", {name: "New channel"}).click();
   const admin = page.getByRole("dialog", {name: "New channel"});
@@ -208,7 +208,7 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   await expect(admin.getByRole("textbox", {name: "Description"}).first()).toHaveValue("draft-description");
   await admin.getByRole("button", {name: "Create"}).click();
   await expect(admin).toHaveCount(0);
-  const created = await (await request.get("http://127.0.0.1:4179/test/last-channel-create")).json();
+  const created = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-channel-create`)).json();
   expect(created.body).toEqual({name: "draft-name", description: "draft-description"});
   expect(created.idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
 });
@@ -229,7 +229,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   const send = page.getByRole("button", {name: "Send message"});
   await send.focus(); await page.keyboard.press("Enter");
 	await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Browser keyboard proof")).toBeVisible();
-  const recorded = await (await request.get("http://127.0.0.1:4179/test/last-message")).json();
+  const recorded = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json();
   expect(recorded).toEqual({channel_id: "chn_global", recipient_member_ids: ["human_peer"], priority:"normal", content:{format:"text/markdown",text:"Browser keyboard proof"},reply_to_message_id:null,selector_provenance:null,mentions:[]});
 
   const admin = page.getByRole("button", {name: "Settings"});
@@ -255,10 +255,10 @@ test("managed Pause and separate Stop task require current adapter inspection", 
   // This exercises the cold inspection gates; keep automatic Members
   // preparation off, rather than racing it against the manual inspection.
   await page.setViewportSize({width: 390, height: 844});
-  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"online",runtime: null, activity:{status:"unknown",reason:null,observed_at:null,historical:false},delivery_paused:false,last_online_at:null,control_mode:"managed",revision:1,
     created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
-  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, members: [...original.members, worker]}});
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, members: [...original.members, worker]}});
   const now = "2026-09-21T12:00:00Z";
   const binding = {binding_id: "bnd_00000000000000000000000000", origin_command_id: "cmd_00000000000000000000000000", revision: 1,
     binding_state: "managed", pause_state: "none", profile_id: "default", member_id: worker.id, conversation_state: "available",
@@ -375,7 +375,7 @@ test("phone exposes one keyboard-safe drawer without overflow", async ({page}, t
 });
 
 test("canonical busy-plus-Pause and unavailable/offline recipients remain addressable",async({page,request})=>{
-  const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const original=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const now="2026-09-21T12:00:00Z";
   const agents=[
     {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",presence:"online",runtime:{harness:null,plan:null,credits:null,session_cost:null,cwd:null,model:{id:"gpt-x",effort:"high",observed_at:now,source:"codex.rollout.turn_context",historical:false},context:{used_tokens:103360,window_tokens:258400,observed_at:now,source:"codex.rollout.token_count",historical:false},limits:[{bucket_id:"codex",bucket_label:null,slot:"primary",kind:"weekly",window_minutes:10080,used_percent:87,resets_at:now,observed_at:now,source:"codex.rollout.token_count",historical:false}],branch:{name:"main",observed_at:now,source:"codex.rollout.session_meta",historical:false},subagents:{running:2,observed_at:now,source:"claude.hook.subagent",historical:false},compaction:{in_progress:true,last_finished_at:null,observed_at:now,source:"claude.hook.compact",historical:false},title:{text:"Release review",kind:"custom",observed_at:now,source:"claude.hook.session_start",historical:false}}, activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:true,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
@@ -383,7 +383,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
     {id:"agent_unavailable",kind:"agent",display_name:"Quota worker",membership:"active",presence:"online",runtime: null, activity:{status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,historical:false},delivery_paused:false,last_online_at:now,control_mode:"managed",revision:1,created_at:now,updated_at:now}
   ];
   const members=[...original.members,...agents];
-  await request.post("http://127.0.0.1:4179/test/snapshot",{data:{...original,members,live:{...original.live,members}}});
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`,{data:{...original,members,live:{...original.live,members}}});
   await loadRoom(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button",{name:"Members",exact:true}).click();
   const roster=page.locator("#roster-panel");
@@ -433,7 +433,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   // Unread recipients show nothing; the old per-delivery labels and actions are gone.
   await expect(article.locator(".read-state")).toHaveCount(0);
   for(const removed of ["Queued in Teamup","Recipient actions","Redeliver","Outcome unknown"]) await expect(page.getByText(removed)).toHaveCount(0);
-  const body=await(await request.get("http://127.0.0.1:4179/test/last-message")).json();
+  const body=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json();
   expect(body.priority).toBe("urgent");
   expect(Object.keys(body).sort()).toEqual(["channel_id","content","mentions","priority","recipient_member_ids","reply_to_message_id","selector_provenance"]);
 });
@@ -446,7 +446,7 @@ test("read avatars, unread badge, presentation acknowledgment and an explicit no
   const unread=message("msg_unread",2,[{member_id:"human_self",state:"unread"},{member_id:"human_peer",state:"acknowledged",acknowledged_at:now}]);
   const notice={id:"ntc_browser",sequence:3,kind:"delivery_closed",created_at:now,state:"unread",body:{message_id:"msg_lost",channel_id:"chn_old",channel_name:"old",
     recipient_member_id:"human_peer",recipient_label:"Remote Boss",closed_reason:"channel_deleted",excerpt:"Lost words",excerpt_of_bytes:10}};
-  await request.post("http://127.0.0.1:4179/test/mailbox",{data:{
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox`,{data:{
     history:[message("msg_untracked",1,null),unread],
     inbox:{messages:[unread],notices:[notice],has_more:false,next_after_sequence:3,unread_total:2,unread_priority:0,unread_notices:1}}});
   await loadRoom(page);
@@ -457,7 +457,7 @@ test("read avatars, unread badge, presentation acknowledgment and an explicit no
   await page.keyboard.press("Escape");
   // No room-wide unread total in the top bar; channels carry their own counts.
   await expect(page.locator(".unread-total")).toHaveCount(0);
-  await expect.poll(async()=>(await(await request.get("http://127.0.0.1:4179/test/mailbox-calls")).json()))
+  await expect.poll(async()=>(await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox-calls`)).json()))
     .toEqual([{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["msg_unread"]}]);
   await expect(receipts).toHaveAttribute("aria-label", "Seen by 2; show who");
   await receipts.click();
@@ -468,7 +468,7 @@ test("read avatars, unread badge, presentation acknowledgment and an explicit no
   await expect(notices.getByText("Lost words")).toBeVisible();
   await notices.getByRole("button",{name:"Dismiss"}).click();
   await expect(notices).toHaveCount(0);
-  const calls=await(await request.get("http://127.0.0.1:4179/test/mailbox-calls")).json();
+  const calls=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox-calls`)).json();
   expect(calls.slice(1)).toEqual([{path:"/api/v1/session:use"},{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["ntc_browser"]}]);
   await expect(page.getByRole("button",{name:"Clear pending queue"})).toHaveCount(0);
   await expectAccessible(page);
@@ -476,11 +476,11 @@ test("read avatars, unread badge, presentation acknowledgment and an explicit no
 
 test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",async({page,request},testInfo)=>{
   test.skip(testInfo.project.name!=="desktop","desktop control flow");
-  const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const original=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const now="2026-09-21T12:00:00Z";
   const agent={id:"agent_byoc",kind:"agent",display_name:"BYOC worker",membership:"active",presence:"online",runtime: null, activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now};
   const members=[...original.members,agent];let current={...original,members,live:{...original.live,members}};
-  await request.post("http://127.0.0.1:4179/test/snapshot",{data:current});
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`,{data:current});
   let fence={member_id:agent.id,state:"released",revision:0,operation_token:""};
   const posts:Array<{path:string;body:Record<string,unknown>}>=[];
   await page.route("**/api/v1/members/agent_byoc**",async route=>{
@@ -493,7 +493,7 @@ test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
     const changed={...agent,delivery_paused:paused};
     const updatedMembers=[...original.members,changed];
     current={...current,members:updatedMembers,live:{...current.live,members:updatedMembers}};
-    await request.post("http://127.0.0.1:4179/test/snapshot",{data:current});
+    await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`,{data:current});
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({fence,replayed:false})});
   });
   await loadRoom(page);
@@ -521,10 +521,10 @@ test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
 
 test("late send receipt stays in its original channel and preserves a newer draft",async({page,request},testInfo)=>{
   test.skip(testInfo.project.name!=="desktop","desktop navigation flow");
-  const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const original=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const now="2026-09-21T12:00:00Z";
   const build={id:"chn_build",name:"build",global:false,status:"active",revision:1,created_at:now,updated_at:now};
-  await request.post("http://127.0.0.1:4179/test/snapshot",{data:{...original,channels:[...original.channels,build]}});
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`,{data:{...original,channels:[...original.channels,build]}});
   let entered=false;
   let release!:()=>void;
   const barrier=new Promise<void>(resolve=>{release=resolve;});
@@ -557,13 +557,13 @@ test("late send receipt stays in its original channel and preserves a newer draf
 test("a stopped room shows the disconnected banner and reconnects when it returns", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
-  await request.post("http://127.0.0.1:4179/test/core-down");
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/core-down`);
   const banner = page.getByRole("alert").filter({hasText: "Disconnected."});
   await expect(banner).toBeVisible();
   await expect(banner).toContainText("The room returned an error.");
   await expect(banner.getByRole("button", {name: "Retry", exact: true})).toBeVisible();
   await expect(page.getByText("The room stopped.")).toHaveCount(0);
-  await request.post("http://127.0.0.1:4179/test/core-up");
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/core-up`);
   await expect(page.locator('.connection[data-state="connected"]')).toBeVisible({timeout: 15_000});
   await expect(banner).toHaveCount(0);
 });
@@ -571,6 +571,6 @@ test("a stopped room shows the disconnected banner and reconnects when it return
 test("an observed stop says the room stopped", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
-  await request.post("http://127.0.0.1:4179/test/core-stopping");
+  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/core-stopping`);
   await expect(page.getByRole("alert").filter({hasText: "The room stopped."})).toBeVisible();
 });

@@ -4,7 +4,7 @@ import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // Contract A5 item 4 (artboards 5 and 6): at 390 px the header Channels and Members buttons and every sheet's Close are at
 // least 44 x 44, and nothing scrolls sideways.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const size = async (locator: Locator) => { const box = (await locator.boundingBox())!; return {width: Math.round(box.width), height: Math.round(box.height)}; };
 const sideways = (page: import("@playwright/test").Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 

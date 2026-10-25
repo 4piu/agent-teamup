@@ -4,7 +4,7 @@ import {expect, test, type Page} from "@playwright/test";
 
 // Phase 4 of the Web UI polish plan: the runtime panel organised around
 // workers, launch forms in disclosures, and the inline dismiss confirmation.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function openWorkers(page: Page) {
   await openPaired(page);

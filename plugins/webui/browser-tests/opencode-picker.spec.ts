@@ -11,7 +11,7 @@ import {fileURLToPath} from "node:url";
 // sign-in on 2026-10-22 (68 models, two providers, same-named models under
 // both). The server end of this flow runs against the real OpenCode in
 // acceptance/opencode (C-1 to C-8).
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const catalog = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "opencode-catalog.json"), "utf8")) as {
   models: Array<{model: string; reasoning_efforts: string[]}>;
 };

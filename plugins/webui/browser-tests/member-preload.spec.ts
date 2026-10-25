@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const worker = "claude-live 6b4ffc41";
 const commands = async (request: APIRequestContext) =>
   (await (await request.get(`${mock}/test/room/api/v1/service-commands`)).json()).commands as Array<{operation_id: string; arguments: Record<string, unknown>}>;

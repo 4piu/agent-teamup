@@ -8,7 +8,7 @@ import {channelEditControl, openChannelDetails, receiptList, receiptsTrigger} fr
 // Owner round 4: one channel form, usable sizing and feedback, real avatars,
 // viewport-safe tooltips and notification controls. Check rendered geometry
 // and successful image decoding, not merely the existence of CSS/classes.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 async function loadDemo(page: Page) {
   await openPaired(page);

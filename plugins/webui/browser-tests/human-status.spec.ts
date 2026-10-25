@@ -2,7 +2,7 @@ import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import {chooseStatus} from "./preference-controls";
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function settings(page: Page) {
   const picker = await profile(page); await picker.click();
   const panel = page.getByRole("dialog", {name: "Choose your status", exact: true});

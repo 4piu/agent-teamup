@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect,test,type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 
-const mock="http://127.0.0.1:4179";
+const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function settings(page:Page){await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await page.getByRole("button",{name:"Settings",exact:true}).click();return page.getByRole("dialog",{name:"Settings",exact:true});}
 test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 

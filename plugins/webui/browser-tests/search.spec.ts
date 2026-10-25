@@ -2,7 +2,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const panel = (page: Page) => page.getByRole("dialog", {name: "Search messages", exact: true});
 const field = (page: Page) => page.getByRole("combobox", {name: "Search messages"});
 const results = (page: Page) => panel(page).locator(".search-result");

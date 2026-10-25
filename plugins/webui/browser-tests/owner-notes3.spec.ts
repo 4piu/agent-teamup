@@ -9,7 +9,7 @@ import {actionControl, messageAction, touchDevice} from "./message-actions";
 // heading actions, no unread total, a theme override, resizable panels,
 // menus that close on outside clicks, one-line names, a visible missing-
 // recipient error, plain hints and a single Add agent dialog.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadDemo(page: Page) {
   await openPaired(page);

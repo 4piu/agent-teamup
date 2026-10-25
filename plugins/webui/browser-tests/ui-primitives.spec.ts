@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect,test,webkit} from "@playwright/test";
 
-const url="http://127.0.0.1:4179/test-launch/?ui-primitives=1";
+const url=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test-launch/?ui-primitives=1`;
 const tags=["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"];
 test.beforeEach(async({page})=>{await page.goto(url);await expect(page.getByRole("heading",{name:"Web UI primitives"})).toBeVisible();});
 

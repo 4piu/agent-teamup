@@ -10,7 +10,7 @@ import {expect, test, type APIRequestContext, type Locator, type Page} from "@pl
 // 09f05835 found controls that still changed a pending entry. Alternative:
 // unit tests only, which prove the state, not the browser's actual inputs.
 // Cost: four test hooks in the mock manager; Chromium only.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 type Step = {operation_id: string; state?: string; terminal_code?: string; terminal_summary?: string; hold?: boolean; lose?: boolean};
 
 async function load(page: Page) {

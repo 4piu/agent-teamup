@@ -1,7 +1,7 @@
 import {channels} from "../frontend/src/color";
 import {expect, test, type Locator} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const style = (element: Locator) => element.evaluate(node => {
   const value = getComputedStyle(node);
   return {color:value.color,background:value.backgroundColor,border:value.borderColor,borderWidth:value.borderWidth,radius:value.borderRadius,padding:value.padding,font:value.font,opacity:value.opacity};

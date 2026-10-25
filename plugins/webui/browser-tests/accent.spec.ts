@@ -4,7 +4,7 @@ import {expect, test, type Page} from "@playwright/test";
 
 // AT-62 C1 (with AT-57's presets): the Appearance setting, six accent presets in both themes, and the semantic colours
 // that must not move with them.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 // The scoped preference key (AT-45): project ID, public prefix and name.
 const scoped = (projectID: string, publicPrefix: string) => `teamup.webui.v1:${JSON.stringify([projectID, publicPrefix, "accent"])}`;
 const thisProject = scoped("prj_browser_test", "/test-launch/");

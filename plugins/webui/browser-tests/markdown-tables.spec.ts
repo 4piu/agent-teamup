@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {actionControl, messageAction} from "./message-actions";
 
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const script = "<script>window.teamupTableScriptRan = true</script>";
 const smallTable = `| Channel | Purpose | Example |\n| --- | --- | --- |\n| **webui** | UI reviews | ${script} |\n| core | Storage & API | \`revision\` |`;
 const wideTable = [

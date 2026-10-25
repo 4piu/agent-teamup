@@ -7,7 +7,7 @@ import {touchDevice} from "./message-actions";
 // another element, and show a focus indicator; the walk must come back
 // round (no trap outside a dialog); and the core tasks must be doable
 // without a pointer.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const sizes = [{width: 1440, height: 900}, {width: 850, height: 900}, {width: 833, height: 700}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}];
 
 async function loadDemo(page: Page) {

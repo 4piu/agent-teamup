@@ -4,7 +4,7 @@ import {expect, test, type Page} from "@playwright/test";
 import {closeMemberCard, memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // Phase 3 of the Web UI polish plan: people as structured status cards.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadDemo(page: Page) {
   await openPaired(page);

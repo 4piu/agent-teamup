@@ -9,7 +9,7 @@ import {openProjectRename} from "./preference-controls";
 // sound cross asynchronous boundaries. Alternative: DOM-only smoke tests
 // miss stale saves and silent chimes. Cost: a recording audio/notification
 // stand-in; this proves scheduling, not audible hardware output or Safari.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function load(page: Page) {
   await openPaired(page);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();

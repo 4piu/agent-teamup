@@ -11,7 +11,7 @@ import {expect, test, type APIRequestContext, type Page} from "@playwright/test"
 // the focus, the keyboard and the two views over one draft. Alternative:
 // unit tests only. Cost: a mock with Q&A routes, no real-core claim (the real
 // core has its own opt-in spec).
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const questions = [
   {id: "q1", prompt: "Which default?", multi_select: false, choices: [{id: "a", label: "last_state", recommended: true}, {id: "b", label: "off", recommended: false}]},
   {id: "q2", prompt: "Which platforms?", multi_select: true, choices: [{id: "x", label: "Linux", recommended: false}, {id: "y", label: "Linux", recommended: false}, {id: "z", label: "macOS", recommended: false}]},

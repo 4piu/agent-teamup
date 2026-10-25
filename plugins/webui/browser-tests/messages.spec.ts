@@ -5,7 +5,7 @@ import {actionControl} from "./message-actions";
 
 // Phase 2 of the Web UI polish plan: compact message rows, formatting,
 // folding, the per-message actions disclosure and composer keys.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadDemo(page: Page) {
   await openPaired(page);

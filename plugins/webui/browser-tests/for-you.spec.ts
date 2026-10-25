@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 function message(index: number, patch: Record<string, unknown> = {}) {
   return {id: `msg_for_${index}`, accepted_sequence: 100 + index, sender_member_id: "mem_codex",
     channel_id: index % 2 ? "chn_ops" : "chn_global", recipient_member_ids: ["human_self"],

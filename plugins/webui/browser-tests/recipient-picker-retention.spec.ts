@@ -4,7 +4,7 @@ import {clearDefaultRecipients} from "./composer-helpers";
 
 // The recipient picker keeps no nodes or listeners after 50 open and close cycles (the Web UI's retention oracle, as for
 // the menus and the emoji picker). repro/base-ui-combobox/DECISION.md is why this picker stays custom: Base UI's Combobox does not pass it.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 test("50 opens and closes of the recipient picker retain no DOM nodes or listeners", async ({page, request, browserName}, info) => {
   test.skip(browserName !== "chromium" || info.project.name !== "desktop", "Chromium exposes the DOM and listener counters");

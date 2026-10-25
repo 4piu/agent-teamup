@@ -2,7 +2,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const payload = '  λ & <tag> "quoted" \\path\t\n\n';
 const markdown = `Prose before.\n\n\`\`\`txt\n${payload}\`\`\`\n\nOther prose.\n\n\`\`\`js\nsecond();\n\`\`\`\n\n    indented & code\n`;
 async function append(request: APIRequestContext, text = markdown) {

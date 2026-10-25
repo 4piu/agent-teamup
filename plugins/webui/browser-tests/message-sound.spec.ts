@@ -2,7 +2,7 @@ import {openPaired} from "./auth-helpers";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 import {togglePreference} from "./preference-controls";
 
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 type AudioProbe = {starts: number[]; shown: string[]; setHidden: (value: boolean) => void};
 async function recordAudio(page: Page) {
   await page.addInitScript(() => {

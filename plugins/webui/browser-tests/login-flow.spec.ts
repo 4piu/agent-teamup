@@ -1,5 +1,5 @@
 import {expect, test} from "@playwright/test";
-const mock = "http://127.0.0.1:4179", prefix = "/test-launch/";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix = "/test-launch/";
 const fixture = async (request: import("@playwright/test").APIRequestContext) => (await request.get(`${mock}/test/auth`)).json();
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 test("one raw code verification precedes naming and retains the ordinary URL through reload", async ({page, request}) => {

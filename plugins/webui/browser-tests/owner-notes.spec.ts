@@ -10,7 +10,7 @@ import {actionControl, touchDevice} from "./message-actions";
 // tooltips, a floating connection notice, a plain composer with a recipient
 // picker, reply quotes that link to the original, a jump-to-latest button,
 // the per-agent action menu and the notification bell.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadDemo(page: Page) {
   await openPaired(page);

@@ -4,7 +4,7 @@ import {expect, test, type Page} from "@playwright/test";
 // AT-51: the composer offers Low, Normal and Urgent; the selected option's
 // effect is the field's tooltip and accessible description; the priority
 // returns to Normal after a successful send and is kept for an exact retry.
-const mock = "http://127.0.0.1:4179";
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const texts = {
   low: "No immediate wake; seen on the next read or wake, or when its configured delay expires",
   normal: "Wakes agents within about a minute",
