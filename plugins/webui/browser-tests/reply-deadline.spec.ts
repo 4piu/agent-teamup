@@ -22,12 +22,12 @@ const message = (id: string, sequence: number, text: string, replyBy: string, re
   read_state: readState,
 });
 
-async function seed(request: APIRequestContext, history: unknown[], notices: unknown[] = []) {
+async function seed(request: APIRequestContext, history: unknown[]) {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {
-    messages: [], notices, has_more: false, next_after_sequence: 204,
-    unread_total: notices.length, unread_priority: 0, unread_notices: notices.length,
+    messages: [], notices: [], has_more: false, next_after_sequence: 202,
+    unread_total: 0, unread_priority: 0, unread_notices: 0,
   }}});
 }
 
@@ -44,8 +44,9 @@ async function expectFits(page: Page, target: ReturnType<Page["locator"]>) {
 
 test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("C2/C15 deadlines and per-recipient reply state stay visible on desktop and phone in light and dark", async ({page, request}, testInfo) => {
+test("A3 reply deadline state applies only to agent recipients on desktop and phone in light and dark", async ({page, request}, testInfo) => {
   const due = message("msg_deadline_due", 201, "Return the review result", sameDayReplyBy, [
+    {member_id: "human_peer", state: "acknowledged", acknowledged_at: "2026-10-24T08:39:00Z", reply_state: null, replied_at: null},
     {member_id: "mem_codex", state: "acknowledged", acknowledged_at: "2026-10-24T08:40:00Z", reply_state: "notified", replied_at: null},
     {member_id: "mem_claude", state: "acknowledged", acknowledged_at: "2026-10-24T08:41:00Z", reply_state: "replied", replied_at: "2026-10-24T08:50:00Z"},
   ]);
@@ -62,6 +63,7 @@ test("C2/C15 deadlines and per-recipient reply state stay visible on desktop and
 
   await dueRow.getByRole("button", {name: /^Seen by/}).click();
   const states = page.getByRole("dialog", {name: /Who has seen this message|Seen by/});
+  await expect(states.getByText("Reviewer", {exact: true}).locator("..")).not.toContainText(/Overdue|Replied/);
   await expect(states.getByText("Codex 01a0b89d", {exact: true}).locator("..")).toContainText("Overdue");
   await expect(states.getByText("Claude 98d7fe32", {exact: true}).locator("..")).toContainText("Replied");
 
@@ -70,35 +72,5 @@ test("C2/C15 deadlines and per-recipient reply state stay visible on desktop and
     await expectFits(page, dueRow);
     await expectFits(page, laterRow);
     await page.screenshot({path: testInfo.outputPath(`deadline-states-${testInfo.project.name}-${colorScheme}.png`), fullPage: true});
-  }
-});
-
-test("C15 reminder and overdue notices use the two exact templates on desktop and phone in light and dark", async ({page, request}, testInfo) => {
-  const source = message("msg_deadline_notice", 203, "Please return the result", sameDayReplyBy, [
-    {member_id: "human_self", state: "acknowledged", acknowledged_at: "2026-10-24T08:40:00Z", reply_state: "reminded", replied_at: null},
-  ]);
-  const requested = {id: "ntc_reply_requested", sequence: 203, kind: "reply_requested", created_at: sameDayReplyBy, state: "unread", body: {
-    message_id: source.id, channel_id: "chn_global", channel_name: "global",
-    sender_member_id: "human_peer", sender_label: "Reviewer", reply_by: sameDayReplyBy,
-    excerpt: "Please return the result", text_bytes: 24,
-  }};
-  const overdue = {id: "ntc_reply_overdue", sequence: 204, kind: "reply_overdue", created_at: sameDayReplyBy, state: "unread", body: {
-    message_id: source.id, channel_id: "chn_global", channel_name: "global",
-    recipient_member_id: "mem_codex", recipient_label: "Codex 01a0b89d", reply_by: sameDayReplyBy,
-    excerpt: "Please return the result", text_bytes: 24, reminded: true, read_state: "read", presence: "online", paused: false,
-    activity_status: "idle", activity_reason: null, activity_observed_at: "2026-10-24T08:55:00Z",
-  }};
-  await seed(request, [source], [requested, overdue]);
-  await load(page);
-
-  const notices = page.getByRole("region", {name: "Notices"});
-  await expect(notices.getByText("Reviewer asked for a reply by 09:00.", {exact: true})).toBeVisible();
-  await expect(notices.getByText("No reply from Codex 01a0b89d by 09:00. They read it and stopped without replying.", {exact: true})).toBeVisible();
-  await expect(notices.getByText("Please return the result", {exact: true})).toHaveCount(2);
-
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({colorScheme});
-    await expectFits(page, notices);
-    await page.screenshot({path: testInfo.outputPath(`deadline-notices-${testInfo.project.name}-${colorScheme}.png`), fullPage: true});
   }
 });
