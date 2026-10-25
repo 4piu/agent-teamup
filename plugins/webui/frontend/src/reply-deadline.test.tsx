@@ -36,12 +36,27 @@ describe("reply deadline presentation", () => {
 
   it("shows Replied and Overdue in recipient rows", () => {
     const names = new Map([
-      ["late", {display_name: "Late recipient"}], ["done", {display_name: "Done recipient"}],
+      ["late", {display_name: "Late recipient", kind: "agent"}], ["done", {display_name: "Done recipient", kind: "agent"}],
     ]) as never;
     const markup = renderToStaticMarkup(<ReadReceipts message={message} memberByID={names} now={Date.parse(now)} />);
     expect(markup).toContain('aria-label="Seen by 2; show who"');
-    expect(replyRecipientState(message.read_state![0], message.reply_by, Date.parse(now))).toBe("Overdue");
-    expect(replyRecipientState(message.read_state![1], message.reply_by, Date.parse(now))).toBe("Replied");
+    expect(replyRecipientState(message.read_state![0], message.reply_by, Date.parse(now), "agent")).toBe("Overdue");
+    expect(replyRecipientState(message.read_state![1], message.reply_by, Date.parse(now), "agent")).toBe("Replied");
+  });
+
+  it("shows deadline state only for agent recipients in a mixed audience", () => {
+    const mixed = {...message, recipient_member_ids: ["person", "late"], read_state: [
+      {member_id: "person", state: "unread", reply_state: "notified", replied_at: null},
+      {member_id: "late", state: "unread", reply_state: "notified", replied_at: null},
+    ]} satisfies Message;
+    const members = new Map([
+      ["person", {display_name: "Human recipient", kind: "human"}],
+      ["late", {display_name: "Agent recipient", kind: "agent"}],
+    ]) as never;
+    const markup = renderToStaticMarkup(<ReadReceipts message={mixed} memberByID={members} showReceipts={false} now={Date.parse(now)} />);
+    expect(markup).not.toContain("Human recipient");
+    expect(markup).toContain('aria-label="Seen by Agent recipient; show who"');
+    expect(markup).not.toContain('aria-label="Seen by 2; show who"');
   });
 
   it("excludes unread not-yet-due and self-addressed deadline rows", () => {
@@ -49,20 +64,22 @@ describe("reply deadline presentation", () => {
       {member_id: "unread", state: "unread", reply_state: null, replied_at: null},
       {member_id: "sender", state: "unread", reply_state: null, replied_at: null},
     ]} satisfies Message;
-    expect(renderToStaticMarkup(<ReadReceipts message={future} memberByID={new Map()} now={Date.parse(now)} />)).toBe("");
+    const members = new Map([["unread", {kind: "agent", display_name: "Unread"}], ["sender", {kind: "agent", display_name: "Sender"}]]) as never;
+    expect(renderToStaticMarkup(<ReadReceipts message={future} memberByID={members} now={Date.parse(now)} />)).toBe("");
     const past = {...future, reply_by: "2026-10-24T09:00:00Z"};
-    const markup = renderToStaticMarkup(<ReadReceipts message={past} memberByID={new Map()} now={Date.parse(now)} />);
-    expect(markup).toContain("unread");
+    const markup = renderToStaticMarkup(<ReadReceipts message={past} memberByID={members} now={Date.parse(now)} />);
+    expect(markup).toContain('aria-label="Seen by Unread; show who"');
     expect(markup).not.toContain("sender");
-    expect(replyRecipientState(past.read_state[1], past.reply_by, Date.parse(now), past.sender_member_id)).toBeUndefined();
+    expect(replyRecipientState(past.read_state[0], past.reply_by, Date.parse(now), "agent", past.sender_member_id)).toBe("Overdue");
+    expect(replyRecipientState(past.read_state[1], past.reply_by, Date.parse(now), "agent", past.sender_member_id)).toBeUndefined();
   });
 
   it("re-renders once at reply_by without another snapshot", async () => {
     vi.useFakeTimers();
     vi.setSystemTime("2026-10-24T08:59:59Z");
     const timed = {...message, reply_by: "2026-10-24T09:00:00Z", read_state: [{member_id: "late", state: "unread", reply_state: null, replied_at: null}]} satisfies Message;
-    let state = replyRecipientState(timed.read_state[0], timed.reply_by, Date.now());
-    const cancel = scheduleReplyDeadline(timed.reply_by, () => { state = replyRecipientState(timed.read_state[0], timed.reply_by, Date.now()); });
+    let state = replyRecipientState(timed.read_state[0], timed.reply_by, Date.now(), "agent");
+    const cancel = scheduleReplyDeadline(timed.reply_by, () => { state = replyRecipientState(timed.read_state[0], timed.reply_by, Date.now(), "agent"); });
     expect(state).toBeUndefined();
     await vi.advanceTimersByTimeAsync(999);
     expect(state).toBeUndefined();
@@ -92,7 +109,7 @@ describe("reply deadline presentation", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    await act(async () => root.render(<ReadReceipts message={timed} memberByID={new Map()} />));
+    await act(async () => root.render(<ReadReceipts message={timed} memberByID={new Map([["late", {kind: "agent", display_name: "Late recipient"}]]) as never} />));
     expect(host.querySelector(".receipt-trigger")).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(1_000));
     expect(host.querySelector(".receipt-trigger")).not.toBeNull();

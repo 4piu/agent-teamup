@@ -1,4 +1,4 @@
-import type {ReadState} from "./types";
+import type {Member, ReadState} from "./types";
 
 export interface DeadlineFormatOptions {now?: string | number | Date; timeZone?: string}
 
@@ -16,8 +16,8 @@ export function formatReplyDeadline(value: string, options: DeadlineFormatOption
   return `${date}, ${time}`;
 }
 
-export function replyRecipientState(entry: ReadState, replyBy: string | null | undefined, now = Date.now(), senderID?: string): string | undefined {
-  if (entry.member_id === senderID) return undefined;
+export function replyRecipientState(entry: ReadState, replyBy: string | null | undefined, now = Date.now(), recipientKind?: Member["kind"], senderID?: string): string | undefined {
+  if (recipientKind !== "agent" || entry.member_id === senderID) return undefined;
   if (entry.reply_state === "replied") return "Replied";
   if (replyBy && Date.parse(replyBy) <= now) return "Overdue";
   return undefined;
