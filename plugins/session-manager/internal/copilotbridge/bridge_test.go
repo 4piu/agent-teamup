@@ -100,6 +100,9 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 			if priority, _ := schema.Properties["priority"].(map[string]any); priority == nil || priority["enum"] != nil {
 				t.Fatalf("send schema validates priority locally: %s", data)
 			}
+			if within, _ := schema.Properties["reply_within_ms"].(map[string]any); within == nil || within["minimum"] != float64(1) {
+				t.Fatalf("send schema reply_within_ms minimum is not 1: %s", data)
+			}
 			if !strings.Contains(tool.Description, "urgent requests") || !strings.Contains(tool.Description, "low waits") {
 				t.Fatalf("send description is stale: %s", tool.Description)
 			}
@@ -148,7 +151,9 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	for _, target := range []string{"", "msg_parent", "asking"} {
 		arguments := map[string]any{"idempotency_key": "bridge-send-" + target, "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "message"}
-		if target == "asking" {
+		if target == "" {
+			arguments["reply_within_ms"] = 1
+		} else if target == "asking" {
 			arguments["question_batch"] = map[string]any{"answerer_member_id": "mem_other", "questions": []any{map[string]any{"id": "q1", "prompt": "Which?", "choices": []any{map[string]any{"id": "a", "label": "A"}}}}}
 		} else if target != "" {
 			arguments["reply_to_message_id"] = target
@@ -206,6 +211,7 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	var targets []string
 	var batches []bool
+	var replyWithinMS []*int64
 	leaves := 0
 	adminCount := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
@@ -223,6 +229,7 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 			}
 			targets = append(targets, input.ReplyToMessageID)
 			batches = append(batches, input.QuestionBatch != nil)
+			replyWithinMS = append(replyWithinMS, input.ReplyWithinMS)
 		}
 		if frame.Method == "leave" {
 			leaves++
@@ -248,6 +255,9 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	if batches[0] || batches[1] || !batches[2] {
 		t.Fatalf("forwarded question batches=%v", batches)
+	}
+	if len(replyWithinMS) != 3 || replyWithinMS[0] == nil || *replyWithinMS[0] != 1 || replyWithinMS[1] != nil || replyWithinMS[2] != nil {
+		t.Fatalf("forwarded reply_within_ms=%v", replyWithinMS)
 	}
 	if leaves != 1 {
 		t.Fatalf("leave forwarded %d times", leaves)
