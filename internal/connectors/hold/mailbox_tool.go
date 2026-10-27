@@ -18,8 +18,9 @@ type mailboxToolRoom interface {
 	EnsureConnected(context.Context) error
 }
 
-// holdProjectSettings reads the project at the working directory, the same
-// project the hold's room discovers.
+// holdProjectSettings is the policy used before a room is attached: the
+// documented defaults. It reads no file. Once the room is attached, the
+// serving settings come from its snapshot, which config.changed refreshes.
 var holdProjectSettings = func(context.Context) (settings.Settings, error) {
 	return settings.Defaults(), nil
 }

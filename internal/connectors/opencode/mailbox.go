@@ -75,7 +75,9 @@ func encodePolicyHint(encoder *bridgeEncoder, prompt string) error {
 	return encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "room.instructions.changed", Payload: payload})
 }
 
-// opencodeProjectSettings reads the bound project's effective settings.
+// opencodeProjectSettings is the policy used before a room is attached: the
+// documented defaults. It reads no file. The attached room's snapshot, which
+// config.changed refreshes, supplies the serving settings.
 var opencodeProjectSettings = func(context.Context, string) (settings.Settings, error) {
 	return settings.Defaults(), nil
 }

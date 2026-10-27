@@ -89,8 +89,8 @@ type Connector struct {
 	ctx             context.Context
 	expectedSubject string
 	factory         RoomFactory
-	// settings reads the project's effective settings for result budgets;
-	// nil reads them from the project at the working directory.
+	// settings supplies the result budgets when no room is attached; nil
+	// means the documented defaults. Nothing reads a settings file.
 	settings func(context.Context) (settings.Settings, error)
 	// presentMu serializes instruction presentation across results.
 	presentMu sync.Mutex
@@ -955,8 +955,9 @@ func (connector *Connector) projectSettings(ctx context.Context) (settings.Setti
 	return defaultProjectSettings(ctx)
 }
 
-// defaultProjectSettings reads the project at the working directory, where
-// Claude starts its MCP server.
+// defaultProjectSettings is the policy used when no room is attached: the
+// documented defaults. It reads no file. An attached room's snapshot, which
+// config.changed refreshes, supplies the serving settings.
 var defaultProjectSettings = func(context.Context) (settings.Settings, error) {
 	return settings.Defaults(), nil
 }

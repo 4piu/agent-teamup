@@ -227,7 +227,9 @@ func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]
 	return response, nil
 }
 
-// copilotProjectSettings reads the bound project's effective settings.
+// copilotProjectSettings is the policy used before a room is attached: the
+// documented defaults. It reads no file. The attached room's snapshot, which
+// config.changed refreshes, supplies the serving settings.
 var copilotProjectSettings = func(context.Context, string) (settings.Settings, error) {
 	return settings.Defaults(), nil
 }

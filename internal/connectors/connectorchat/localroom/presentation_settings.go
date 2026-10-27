@@ -12,8 +12,9 @@ import (
 // generation's settings into connectorchat's operation context.
 func (*Room) OperationSettingsBound() {}
 
-// PresentationSettings reads the policy of this room's project, without
-// starting the server or acquiring an activity hold.
+// PresentationSettings returns the settings the current session was served: its
+// bootstrap snapshot, replaced when config.changed refreshes it. It makes no
+// request, starts no server and reads no file.
 func (room *Room) PresentationSettings(ctx context.Context) (settings.Settings, error) {
 	if err := ctx.Err(); err != nil {
 		return settings.Settings{}, err
