@@ -68,18 +68,22 @@ func TestReattachNeverCreatesOrRestores(t *testing.T) {
 	_ = member
 }
 
-func TestReattachRefusesSecondSessionAndLeavesItUntouched(t *testing.T) {
+func TestReattachReplacesSecondSession(t *testing.T) {
 	room := newRoomFixture(t)
 	mustEnroll(t, room, testJoin("single", "join-1"))
 	first, err := room.repo.ReattachAgentSession(room.ctx, testAgentRequest("single"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.ReattachAgentSession(room.ctx, testAgentRequest("single")); !errors.Is(err, ErrMemberAlreadyOnline) {
+	second, err := room.repo.ReattachAgentSession(room.ctx, testAgentRequest("single"))
+	if err != nil {
 		t.Fatalf("second reattach = %v", err)
 	}
-	if _, err := room.repo.Heartbeat(room.ctx, first.Issued.Handle); err != nil {
-		t.Fatalf("live session disturbed: %v", err)
+	if _, err := room.repo.Heartbeat(room.ctx, first.Issued.Handle); !errors.Is(err, session.ErrSessionReplaced) {
+		t.Fatalf("old session = %v", err)
+	}
+	if _, err := room.repo.Heartbeat(room.ctx, second.Issued.Handle); err != nil {
+		t.Fatalf("new session = %v", err)
 	}
 }
 

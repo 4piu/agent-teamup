@@ -23,6 +23,7 @@ type Profile struct {
 type BootstrapResponse struct {
 	RoomInstructions *RoomInstructions `json:"room_instructions"`
 	SessionHandle    string            `json:"session_handle"`
+	ConnectionID     string            `json:"connection_id"`
 	Session          struct {
 		ID string `json:"id"`
 	} `json:"session"`

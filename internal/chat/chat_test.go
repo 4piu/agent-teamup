@@ -196,15 +196,12 @@ func TestNativeConversationIdentitySurvivesAdapterChange(t *testing.T) {
 
 	managed := byoc
 	managed.AdapterID = "codex-app-server"
-	if _, err := room.attachAgent(managed); !errors.Is(err, ErrMemberAlreadyOnline) {
-		t.Fatalf("second controller of the same native conversation was admitted: %v", err)
-	}
-	if _, err := room.repo.CloseSession(room.ctx, first.Issued.Handle); err != nil {
-		t.Fatal(err)
-	}
 	second, err := room.attachAgent(managed)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := room.repo.Heartbeat(room.ctx, first.Issued.Handle); !errors.Is(err, session.ErrSessionReplaced) {
+		t.Fatalf("replaced controller heartbeat = %v", err)
 	}
 	if second.Member.ID != first.Member.ID || second.Issued.Session.ID == first.Issued.Session.ID {
 		t.Fatalf("adapter change split the native conversation: first=%s second=%s", first.Member.ID, second.Member.ID)
@@ -246,9 +243,14 @@ func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
 	if len(attached.ChannelIDs) != 1 || attached.ChannelIDs[0] != room.boot.Global.ID {
 		t.Fatalf("default onboarding channels = %v", attached.ChannelIDs)
 	}
-	if _, err := room.attachAgent(request); !errors.Is(err, ErrMemberAlreadyOnline) {
-		t.Fatalf("duplicate attach = %v", err)
+	replacement, err := room.attachAgent(request)
+	if err != nil {
+		t.Fatalf("replacement attach = %v", err)
 	}
+	if _, err := room.repo.Heartbeat(room.ctx, attached.Issued.Handle); !errors.Is(err, session.ErrSessionReplaced) {
+		t.Fatalf("old handle = %v", err)
+	}
+	attached = replacement
 
 	room.clock.Advance(30 * time.Second)
 	heartbeat, err := room.repo.Heartbeat(room.ctx, attached.Issued.Handle)
@@ -352,22 +354,20 @@ func TestConcurrentAgentAttachHasOneCurrentSession(t *testing.T) {
 	wait.Wait()
 	close(results)
 	close(errs)
-	var winner AgentAttachment
 	wins := 0
+	memberID := ""
 	for attached := range results {
-		winner = attached
+		memberID = attached.Member.ID
 		wins++
 	}
-	if wins != 1 {
-		t.Fatalf("successful attaches = %d, want 1", wins)
+	if wins != contenders {
+		t.Fatalf("successful attaches = %d, want %d", wins, contenders)
 	}
 	for err := range errs {
-		if !errors.Is(err, ErrMemberAlreadyOnline) {
-			t.Errorf("losing attach = %v", err)
-		}
+		t.Errorf("attach = %v", err)
 	}
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM logical_sessions
-WHERE acting_member_id = ? AND status = 'active'`, 1, winner.Member.ID)
+WHERE acting_member_id = ? AND status = 'active'`, 1, memberID)
 }
 
 func TestHumanPresenceTracksMultipleOperatorSessions(t *testing.T) {

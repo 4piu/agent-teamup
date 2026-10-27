@@ -28,16 +28,16 @@ func (registration LiveRegistration) DurableWake() <-chan struct{} { return regi
 func (registration LiveRegistration) Done() <-chan struct{}        { return registration.done }
 
 type liveHub struct {
-	mu             sync.Mutex
-	clock          Clock
-	config         LiveConfig
-	members        map[string]liveMemberState
-	statuses       map[string]*agentStatusRecord
-	statusBytes    int
-	runtime        LiveRuntime
-	nextSequence   uint64
-	nextToken      uint64
-	subscribers    map[uint64]*liveSubscriber
+	mu           sync.Mutex
+	clock        Clock
+	config       LiveConfig
+	members      map[string]liveMemberState
+	statuses     map[string]*agentStatusRecord
+	statusBytes  int
+	runtime      LiveRuntime
+	nextSequence uint64
+	nextToken    uint64
+	subscribers  map[uint64]*liveSubscriber
 	// serverBuild is this process's build; connectorBuilds are what each
 	// member's current external connector reported when it attached.
 	serverBuild     buildinfo.Identity
@@ -75,13 +75,14 @@ type bufferedLiveEvent struct {
 }
 
 type liveSubscriber struct {
-	sessionID   string
-	wake        chan struct{}
-	durableWake chan struct{}
-	buffer      []bufferedLiveEvent
-	bytes       int
-	done        chan struct{}
-	terminal    error
+	sessionID          string
+	wake               chan struct{}
+	durableWake        chan struct{}
+	buffer             []bufferedLiveEvent
+	bytes              int
+	done               chan struct{}
+	terminal           error
+	terminalAfterDrain error
 }
 
 func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
@@ -114,7 +115,7 @@ func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
 		clock: clock, config: config, members: make(map[string]liveMemberState),
 		statuses: make(map[string]*agentStatusRecord),
 		runtime:  LiveRuntime{State: "ready"}, subscribers: make(map[uint64]*liveSubscriber),
-		serverBuild:    buildinfo.CurrentIdentity(), connectorBuilds: make(map[string]connectorBuildRecord),
+		serverBuild: buildinfo.CurrentIdentity(), connectorBuilds: make(map[string]connectorBuildRecord),
 	}, nil
 }
 
@@ -326,7 +327,7 @@ func (hub *liveHub) notifyDurable() {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	for _, subscriber := range hub.subscribers {
-		if subscriber.terminal != nil {
+		if subscriber.terminal != nil || subscriber.terminalAfterDrain != nil {
 			continue
 		}
 		select {
@@ -403,11 +404,42 @@ func (hub *liveHub) drain(registration LiveRegistration) ([]LiveEvent, error) {
 	}
 	subscriber.buffer = nil
 	subscriber.bytes = 0
+	terminal := subscriber.terminalAfterDrain
+	subscriber.terminalAfterDrain = nil
 	select {
 	case <-subscriber.wake:
 	default:
 	}
+	if terminal != nil {
+		hub.terminateSubscriberLocked(subscriber, terminal)
+	}
 	return events, nil
+}
+
+// replaceSession queues the exact terminal connection event and only closes
+// the subscriber after its next drain has taken that event.
+func (hub *liveHub) replaceSession(sessionID string) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	event := LiveEvent{Kind: "connection.closed", Connection: &ConnectionEvent{Type: "connection.closed", Reason: "replaced"}}
+	encoded, _ := json.Marshal(event.Connection)
+	hub.nextSequence++
+	for _, subscriber := range hub.subscribers {
+		if subscriber.sessionID != sessionID || subscriber.terminal != nil {
+			continue
+		}
+		subscriber.buffer = []bufferedLiveEvent{{sequence: hub.nextSequence, event: cloneLiveEvent(event), bytes: len(encoded), sessionScoped: true}}
+		subscriber.bytes = len(encoded)
+		subscriber.terminalAfterDrain = ErrLiveSessionEnded
+		select {
+		case <-subscriber.durableWake:
+		default:
+		}
+		select {
+		case subscriber.wake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (hub *liveHub) cancelSession(sessionID string) {
@@ -470,7 +502,7 @@ func (hub *liveHub) emitLocked(event LiveEvent) {
 		return
 	}
 	for _, subscriber := range hub.subscribers {
-		if subscriber.terminal != nil {
+		if subscriber.terminal != nil || subscriber.terminalAfterDrain != nil {
 			continue
 		}
 		if len(subscriber.buffer)+1 > hub.config.MaxBufferEvents || subscriber.bytes+len(encoded) > hub.config.MaxBufferBytes {
@@ -598,6 +630,10 @@ func cloneLiveEvent(event LiveEvent) LiveEvent {
 	if event.Runtime != nil {
 		runtime := *event.Runtime
 		result.Runtime = &runtime
+	}
+	if event.Connection != nil {
+		connection := *event.Connection
+		result.Connection = &connection
 	}
 	return result
 }

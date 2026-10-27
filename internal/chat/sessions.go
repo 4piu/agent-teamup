@@ -67,6 +67,7 @@ func (r *Repository) issueAgentSession(ctx context.Context, request AgentSession
 	defer r.mu.Unlock()
 	var attachment AgentAttachment
 	var issued session.Issued
+	var replacedSessionID string
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
 		member, err := resolve(tx)
 		if err != nil {
@@ -75,9 +76,7 @@ func (r *Repository) issueAgentSession(ctx context.Context, request AgentSession
 		if member.Membership == MemberDismissed {
 			return ErrMemberDismissed
 		}
-		if member.CurrentSessionID != "" {
-			return ErrMemberAlreadyOnline
-		}
+		replacedSessionID = member.CurrentSessionID
 		if err := r.authorizeControlAttachmentTx(ctx, tx, member.ID, request.ManagedOwner); err != nil {
 			return err
 		}
@@ -93,7 +92,7 @@ func (r *Repository) issueAgentSession(ctx context.Context, request AgentSession
 			return err
 		}
 		updated, err := tx.ExecContext(ctx, `UPDATE agent_members SET current_session_id = ?
-WHERE member_id = ? AND current_session_id IS NULL`, issued.Session.ID, member.ID)
+WHERE member_id = ? AND (current_session_id IS NULL OR current_session_id = ?)`, issued.Session.ID, member.ID, nullableText(replacedSessionID))
 		if err != nil {
 			return fmt.Errorf("attach current agent session: %w", err)
 		}
@@ -103,6 +102,11 @@ WHERE member_id = ? AND current_session_id IS NULL`, issued.Session.ID, member.I
 		}
 		if count != 1 {
 			return ErrMemberAlreadyOnline
+		}
+		if replacedSessionID != "" {
+			if err := terminalizeDurableSessionByID(ctx, tx, replacedSessionID, r.now().UnixMicro(), "replaced"); err != nil {
+				return err
+			}
 		}
 		attachment.Member, err = getMemberTx(ctx, tx, member.ID, "")
 		if err != nil {
@@ -120,6 +124,10 @@ WHERE member_id = ? AND current_session_id IS NULL`, issued.Session.ID, member.I
 			_, _ = r.sessions.Revoke(issued.Handle)
 		}
 		return AgentAttachment{}, err
+	}
+	if replacedSessionID != "" {
+		_, _ = r.sessions.ReplaceID(replacedSessionID)
+		r.live.replaceSession(replacedSessionID)
 	}
 	r.live.setConnectorBuild(attachment.Member.ID, issued.Session.ID, request.ConnectorBuild)
 	r.applyOnlineAfterCommitLocked(ctx, &attachment.Member)

@@ -511,7 +511,42 @@ func TestLiveAllowsMoreThanFourStreamsPerSessionAndKeepsRoomLimit(t *testing.T) 
 	if _, _, err := room.repo.RegisterLive(room.ctx, room.operator.Handle); !errors.Is(err, ErrResourceLimit) {
 		t.Fatalf("stream 65 = %v", err)
 	}
-	for _, registration := range registrations { room.repo.UnregisterLive(registration) }
+	for _, registration := range registrations {
+		room.repo.UnregisterLive(registration)
+	}
+}
+
+func TestReplacementDrainsFinalConnectionClosedBeforeEndingStream(t *testing.T) {
+	room := newRoomFixture(t)
+	first := mustAttachAgent(t, room, "replacement-stream")
+	stream, _, err := room.repo.RegisterLive(room.ctx, first.Issued.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.CaptureLive(room.ctx, stream); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.attachAgent(testAgentRequest("replacement-stream")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stream.Wake():
+	default:
+		t.Fatal("replacement did not wake the old stream")
+	}
+	events, err := room.repo.DrainLive(stream)
+	if err != nil || len(events) != 1 || events[0].Kind != "connection.closed" || events[0].Connection == nil ||
+		events[0].Connection.Type != "connection.closed" || events[0].Connection.Reason != "replaced" {
+		t.Fatalf("replacement terminal events = %#v, %v", events, err)
+	}
+	select {
+	case <-stream.Done():
+	default:
+		t.Fatal("old stream remained open after its terminal event was drained")
+	}
+	if _, err := room.repo.DrainLive(stream); !errors.Is(err, ErrLiveSessionEnded) {
+		t.Fatalf("post-drain terminal error = %v", err)
+	}
 }
 
 func TestReadLiveSnapshotConsumesNoRegistrationCapacity(t *testing.T) {

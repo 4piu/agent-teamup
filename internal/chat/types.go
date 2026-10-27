@@ -512,10 +512,16 @@ type LiveSnapshot struct {
 }
 
 type LiveEvent struct {
-	Kind    string       `json:"kind"`
-	Member  *LiveMember  `json:"member,omitempty"`
-	Runtime *LiveRuntime `json:"runtime,omitempty"`
-	Wake    *MailboxWake `json:"wake,omitempty"`
+	Kind       string           `json:"kind"`
+	Member     *LiveMember      `json:"member,omitempty"`
+	Runtime    *LiveRuntime     `json:"runtime,omitempty"`
+	Wake       *MailboxWake     `json:"wake,omitempty"`
+	Connection *ConnectionEvent `json:"connection,omitempty"`
+}
+
+type ConnectionEvent struct {
+	Type   string `json:"type"`
+	Reason string `json:"reason"`
 }
 
 // MailboxWake is the content-free wake-up frame. It is live

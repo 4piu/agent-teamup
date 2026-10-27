@@ -679,6 +679,7 @@ type sessionDocument struct {
 
 type operatorBootstrapResponse struct {
 	SessionHandle string          `json:"session_handle"`
+	ConnectionID  string          `json:"connection_id"`
 	Session       sessionDocument `json:"session"`
 	Member        *memberDocument `json:"member,omitempty"`
 }
@@ -686,6 +687,7 @@ type operatorBootstrapResponse struct {
 type agentBootstrapResponse struct {
 	RoomInstructions roomInstructionsDocument `json:"room_instructions"`
 	SessionHandle    string                   `json:"session_handle"`
+	ConnectionID     string                   `json:"connection_id"`
 	Session          sessionDocument          `json:"session"`
 	Member           memberDocument           `json:"member"`
 	ChannelIDs       []string                 `json:"channel_ids"`
@@ -717,7 +719,7 @@ func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *htt
 		return
 	}
 	response := operatorBootstrapResponse{
-		SessionHandle: string(issued.Handle), Session: sessionToDocument(issued.Session),
+		SessionHandle: string(issued.Handle), ConnectionID: issued.Session.ConnectionID, Session: sessionToDocument(issued.Session),
 	}
 	if issued.Session.ActingMemberID != "" {
 		member, err := server.repository.GetMember(request.Context(), issued.Session.ActingMemberID)
@@ -820,6 +822,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 	response := agentBootstrapResponse{
 		RoomInstructions: roomInstructionsToDocument(attachment.RoomInstructions),
 		SessionHandle:    string(attachment.Issued.Handle),
+		ConnectionID:     attachment.Issued.Session.ConnectionID,
 		Session:          sessionToDocument(attachment.Issued.Session),
 		Member:           memberToDocument(attachment.Member),
 		ChannelIDs:       nonNilStrings(attachment.ChannelIDs),

@@ -4,6 +4,7 @@ package session
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,7 @@ var (
 	ErrSessionClosed        = errors.New("session is closed")
 	ErrSessionRevoked       = errors.New("session is revoked")
 	ErrSessionExpired       = errors.New("session is expired")
+	ErrSessionReplaced      = errors.New("session was replaced")
 )
 
 type Role string
@@ -45,10 +47,11 @@ const (
 type Status string
 
 const (
-	StatusActive  Status = "active"
-	StatusClosed  Status = "closed"
-	StatusRevoked Status = "revoked"
-	StatusExpired Status = "expired"
+	StatusActive   Status = "active"
+	StatusClosed   Status = "closed"
+	StatusRevoked  Status = "revoked"
+	StatusExpired  Status = "expired"
+	StatusReplaced Status = "replaced"
 )
 
 // Clock permits deterministic lease tests without changing process time.
@@ -76,6 +79,7 @@ type Credential string
 // Session is a snapshot of logical session state.
 type Session struct {
 	ID               string
+	ConnectionID     string
 	ServerInstanceID string
 	Role             Role
 	ActingMemberID   string
@@ -233,9 +237,14 @@ func (m *Manager) Issue(request IssueRequest) (Issued, error) {
 		if _, exists := m.byID[id]; exists {
 			continue
 		}
+		connectionRaw := make([]byte, 16)
+		if _, err := io.ReadFull(m.entropy, connectionRaw); err != nil {
+			return Issued{}, fmt.Errorf("generate connection ID: %w", err)
+		}
 		now := m.clock.Now().UTC()
 		snapshot := Session{
 			ID:               id,
+			ConnectionID:     hex.EncodeToString(connectionRaw),
 			ServerInstanceID: m.serverInstanceID,
 			Role:             request.Role,
 			ActingMemberID:   request.ActingMemberID,
@@ -318,6 +327,21 @@ func (m *Manager) RevokeID(sessionID string) (Session, error) {
 	return m.transitionRecord(m.byHandle[handle], StatusRevoked), nil
 }
 
+// ReplaceID terminalizes a known active handle because a newer connection
+// with the same client key took ownership.
+func (m *Manager) ReplaceID(sessionID string) (Session, error) {
+	if err := identity.Validate(sessionID, "ses"); err != nil {
+		return Session{}, ErrUnauthenticated
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	handle, ok := m.byID[sessionID]
+	if !ok {
+		return Session{}, ErrUnauthenticated
+	}
+	return m.transitionRecord(m.byHandle[handle], StatusReplaced), nil
+}
+
 func (m *Manager) Expire(credential Credential) (Session, error) {
 	return m.transition(credential, StatusExpired)
 }
@@ -380,6 +404,8 @@ func statusError(status Status) error {
 		return ErrSessionRevoked
 	case StatusExpired:
 		return ErrSessionExpired
+	case StatusReplaced:
+		return ErrSessionReplaced
 	default:
 		return ErrUnauthenticated
 	}

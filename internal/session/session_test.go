@@ -62,7 +62,8 @@ func TestIssueIsDeterministic(t *testing.T) {
 		handleRaw[index] = byte(index)
 	}
 	idRaw := make([]byte, 16)
-	manager := newTestManager(t, "instance-a", clock, bytes.NewReader(append(handleRaw, idRaw...)))
+	connectionRaw := make([]byte, 16)
+	manager := newTestManager(t, "instance-a", clock, bytes.NewReader(append(append(handleRaw, idRaw...), connectionRaw...)))
 
 	issued, err := manager.Issue(IssueRequest{Role: RoleAgent, ActingMemberID: testActingMember, MemberEpoch: 3})
 	if err != nil {
@@ -206,6 +207,26 @@ func TestRevokeBySessionIDWithoutBearerRecovery(t *testing.T) {
 	unknown := "ses_00000000000000000000000001"
 	if _, err := manager.RevokeID(unknown); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("unknown ID revoke = %v", err)
+	}
+}
+
+func TestReplacementKeepsOldHandleDistinctAndIssuesConnectionID(t *testing.T) {
+	manager, err := NewManager("instance-replacement", Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := manager.Issue(IssueRequest{Role: RoleOperator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Session.ConnectionID) != 32 {
+		t.Fatalf("connection_id = %q", first.Session.ConnectionID)
+	}
+	if _, err := manager.ReplaceID(first.Session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Lookup(first.Handle); !errors.Is(err, ErrSessionReplaced) {
+		t.Fatalf("old handle error = %v", err)
 	}
 }
 
@@ -384,10 +405,12 @@ func newTestManager(t *testing.T, instance string, clock Clock, entropy *bytes.R
 }
 
 func deterministicEntropy(sessions int) *bytes.Reader {
-	data := make([]byte, sessions*(handleBytes+16))
+	const perSession = handleBytes + 16 + 16
+	data := make([]byte, sessions*perSession)
 	for index := 0; index < sessions; index++ {
-		data[index*(handleBytes+16)] = byte(index)
-		data[index*(handleBytes+16)+handleBytes] = byte(index)
+		data[index*perSession] = byte(index)
+		data[index*perSession+handleBytes] = byte(index)
+		data[index*perSession+handleBytes+16] = byte(index)
 	}
 	return bytes.NewReader(data)
 }
