@@ -3,6 +3,7 @@ package chat
 import (
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"reflect"
 	"strings"
 	"testing"
@@ -152,7 +153,7 @@ func TestSendAcknowledgmentsBudgetRefusalIsAtomic(t *testing.T) {
 	for i := 0; i < 99; i++ {
 		request.AcknowledgeIDs = append(request.AcknowledgeIDs, fmt.Sprintf("msg_%025d0", i))
 	}
-	room.repo.settings.MaxToolResultBytes = 4000
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxToolResultBytes = 4000 })
 	_, err := room.repo.SendMessage(room.ctx, room.actor, request)
 	var tooLarge *ErrMessageTooLarge
 	if !errors.As(err, &tooLarge) || tooLarge.Setting != "max_tool_result_bytes" {

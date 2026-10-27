@@ -2,6 +2,7 @@ package chat
 
 import (
 	"errors"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"strings"
 	"testing"
 	"time"
@@ -188,7 +189,7 @@ func TestMentionBackfillPagesByEncodedSize(t *testing.T) {
 	if len(full.Items) != 6 {
 		t.Fatalf("full = %+v", full)
 	}
-	room.repo.settings.MaxToolResultBytes = 900
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxToolResultBytes = 900 })
 	preview, items := room.previewAll(t, currentNames(), 100)
 	if len(preview.Items) == 0 || len(preview.Items) >= 6 || len(items) != 6 {
 		t.Fatalf("first page %d items, all %d", len(preview.Items), len(items))
@@ -199,7 +200,7 @@ func TestMentionBackfillPagesByEncodedSize(t *testing.T) {
 		}
 	}
 	// One item larger than the budget is returned alone.
-	room.repo.settings.MaxToolResultBytes = 10
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxToolResultBytes = 10 })
 	alone := room.preview(t, BackfillRequest{Mapping: currentNames()})
 	if len(alone.Items) != 1 || alone.NextCursor == nil {
 		t.Fatalf("alone = %+v", alone)

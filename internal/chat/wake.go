@@ -179,16 +179,16 @@ func (r *Repository) batchDue(items []batchItem) (due int64, hasDue, urgent bool
 		case "urgent":
 			urgent = true
 		case "low":
-			if r.settings.LowDelayMS < 0 {
+			if r.settings.Get().LowDelayMS < 0 {
 				continue
 			}
-			delayMS = r.settings.LowDelayMS
+			delayMS = r.settings.Get().LowDelayMS
 		default:
-			delayMS = r.settings.NormalDelayMS
+			delayMS = r.settings.Get().NormalDelayMS
 		}
 		if item.priority != "urgent" {
 			later := int64(len(items) - 1 - index)
-			delayMS += r.settings.AmendMS * min(later, r.settings.MaxAmendments)
+			delayMS += r.settings.Get().AmendMS * min(later, r.settings.Get().MaxAmendments)
 		}
 		at := item.createdUS + delayMS*1000
 		if !hasDue || at < due {

@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"strings"
 	"testing"
 )
@@ -171,7 +172,9 @@ func TestMentionsShareTheContentBudget(t *testing.T) {
 	canonicalMention, _ := canonicalMentions(text, mentions)
 	request := basicMessageRequest(room.roomFixture, "budget", []string{human})
 	request.ContentText, request.QuestionBatch, request.Mentions = text, batch, mentions
-	room.repo.settings.MaxMessageBytes = int64(len(text) + len(canonicalBatch) + len(canonicalMention))
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) {
+		s.MaxMessageBytes = int64(len(text) + len(canonicalBatch) + len(canonicalMention))
+	})
 	sent, err := room.repo.SendMessage(room.ctx, room.askerActor, request)
 	if err != nil {
 		t.Fatalf("send at the limit = %v", err)
@@ -182,7 +185,7 @@ func TestMentionsShareTheContentBudget(t *testing.T) {
 	if _, err := room.repo.SendMessage(room.ctx, room.askerActor, over); !errors.As(err, &limit) || limit.Setting != "max_message_bytes" {
 		t.Fatalf("one byte over = %v", err)
 	}
-	room.repo.settings.MaxMessageBytes = 16
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = 16 })
 	if replay, err := room.repo.SendMessage(room.ctx, room.askerActor, request); err != nil || replay.Message.ID != sent.Message.ID {
 		t.Fatalf("replay after lowering = %+v, %v", replay, err)
 	}
@@ -386,7 +389,7 @@ func checkExcerpt(t *testing.T, plain []rune, excerpt *SearchExcerpt, spans [][2
 // Search returns text_start with the excerpt and never splits a mention.
 func TestSearchExcerptCarriesTextStart(t *testing.T) {
 	room := newQARoom(t)
-	room.repo.settings.ExcerptBytes = 24
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.ExcerptBytes = 24 })
 	human := room.boot.Human.ID
 	text := strings.Repeat("filler ", 6) + "@Owner please review the zebra change"
 	mentionSend(t, room, "search", text, memberSpan(t, text, "@Owner", human))

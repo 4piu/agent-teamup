@@ -58,9 +58,11 @@ type Config struct {
 	Entropy    io.Reader
 	RateLimits RateLimits
 	Live       LiveConfig
-	// Settings is copied and stored inertly until its owning implementation phases.
+	// Settings seeds the holder when SettingsHolder is nil.
 	// Nil selects project defaults; an explicit set must be fully valid.
 	Settings *settings.Settings
+	// SettingsHolder, when set, is the shared holder a reload updates; it wins over Settings.
+	SettingsHolder *settings.Holder
 	// Gate admits hold creators. Nil admits everything, for tests that build
 	// the repository alone.
 	Gate *activity.Gate

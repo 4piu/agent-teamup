@@ -435,7 +435,7 @@ func (r *Repository) PreviewMentionBackfill(ctx context.Context, actor Actor, re
 		if err != nil {
 			return BackfillPreview{}, err
 		}
-		if int64(len(encoded)) > r.settings.MaxToolResultBytes && len(preview.Items) > 0 {
+		if int64(len(encoded)) > r.settings.Get().MaxToolResultBytes && len(preview.Items) > 0 {
 			break
 		}
 		preview = candidate

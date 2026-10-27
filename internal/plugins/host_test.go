@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"net/http"
 	"os"
 	"os/exec"
@@ -744,8 +745,8 @@ func configurePublishedBindingManifest(t *testing.T, fixture *projectRepositoryF
 func TestServiceChangeRateBucketChargesEveryChange(t *testing.T) {
 	fixture, host, paths := newHostFixture(t, false, false)
 	configurePublishedBindingManifest(t, fixture)
-	fixture.repository.settings.ServiceChangeBurst = 3
-	fixture.repository.settings.ServiceChangeRatePerS = 1
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeBurst = 3 })
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeRatePerS = 1 })
 	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
@@ -773,8 +774,8 @@ func TestServiceChangeRateBucketChargesEveryChange(t *testing.T) {
 func TestRefusedServiceChangeBatchesDoNotSpendTokens(t *testing.T) {
 	fixture, host, paths := newHostFixture(t, false, false)
 	configurePublishedBindingManifest(t, fixture)
-	fixture.repository.settings.ServiceChangeBurst = 3
-	fixture.repository.settings.ServiceChangeRatePerS = 1
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeBurst = 3 })
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeRatePerS = 1 })
 	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
@@ -787,7 +788,7 @@ func TestRefusedServiceChangeBatchesDoNotSpendTokens(t *testing.T) {
 		t.Helper()
 		bucket := host.changeBuckets[document.ServiceID]
 		if bucket.updated.IsZero() {
-			return float64(fixture.repository.settings.ServiceChangeBurst)
+			return float64(fixture.repository.settings.Get().ServiceChangeBurst)
 		}
 		return bucket.tokens
 	}
@@ -847,8 +848,8 @@ func TestRefusedServiceChangeBatchesDoNotSpendTokens(t *testing.T) {
 func TestConcurrentServiceChangeAdmissionChargesOnlyTheCommittedBatch(t *testing.T) {
 	fixture, host, paths := newHostFixture(t, false, false)
 	configurePublishedBindingManifest(t, fixture)
-	fixture.repository.settings.ServiceChangeBurst = 1
-	fixture.repository.settings.ServiceChangeRatePerS = 1
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeBurst = 1 })
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeRatePerS = 1 })
 	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
@@ -903,8 +904,8 @@ func TestConcurrentServiceChangeAdmissionChargesOnlyTheCommittedBatch(t *testing
 func TestServiceChangeCommitFailureRefundsRealBucket(t *testing.T) {
 	fixture, host, paths := newHostFixture(t, false, false)
 	configurePublishedBindingManifest(t, fixture)
-	fixture.repository.settings.ServiceChangeBurst = 1
-	fixture.repository.settings.ServiceChangeRatePerS = 1
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeBurst = 1 })
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeRatePerS = 1 })
 	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}

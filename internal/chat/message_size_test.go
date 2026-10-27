@@ -28,7 +28,7 @@ func TestSendSizeLimitsNameTheSettingAndSpareReplays(t *testing.T) {
 		t.Fatalf("over the limit: %v", err)
 	}
 	// Lowering the limit never breaks the exact replay of an accepted message.
-	room.repo.settings.MaxMessageBytes = 1024
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = 1024 })
 	if replay, err := send("at-limit", strings.Repeat("a", 16384)); err != nil || !replay.Replayed {
 		t.Fatalf("replay after lowering: %#v %v", replay, err)
 	}
@@ -36,7 +36,7 @@ func TestSendSizeLimitsNameTheSettingAndSpareReplays(t *testing.T) {
 		t.Fatalf("new message after lowering: %v", err)
 	}
 	// Within the byte limit but escaping past one result: refused by the result cap.
-	room.repo.settings.MaxMessageBytes = 16384
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = 16384 })
 	if _, err := send("escapes", strings.Repeat("\x01", 16000)); !errors.As(err, &tooLarge) || tooLarge.Setting != "max_tool_result_bytes" {
 		t.Fatalf("escape-heavy message: %v", err)
 	}
@@ -106,16 +106,16 @@ func TestSendReceiptBoundaryAndReplayBeforeLoweredLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	room.repo.settings.MaxToolResultBytes = size
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxToolResultBytes = size })
 	request.IdempotencyKey = "receipt-boundar2" // same length, exact size
 	result = mustSend(t, room, request)
-	room.repo.settings.MaxToolResultBytes = size - 1
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxToolResultBytes = size - 1 })
 	request.IdempotencyKey = "receipt-boundar3"
 	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); err == nil {
 		t.Fatal("one-byte overflow admitted")
 	}
-	room.repo.settings.MaxMessageBytes = 1024
-	room.repo.settings.MaxToolResultBytes = 8192
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = 1024 })
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxToolResultBytes = 8192 })
 	request.IdempotencyKey = "receipt-boundar2"
 	replayed, err := room.repo.SendMessage(room.ctx, room.actor, request)
 	if err != nil || !replayed.Replayed || replayed.Message.ID != result.Message.ID {
@@ -182,7 +182,7 @@ func TestSendAdmissionCountsOnlyAnEmptyReactionsObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	room.repo.settings.MaxToolResultBytes = size
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxToolResultBytes = size })
 	request.IdempotencyKey = "reply-boundar2" // same length, exact size
 	second := mustSend(t, room, request)
 	for index, value := range emoticons(t, 10) {

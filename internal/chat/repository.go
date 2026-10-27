@@ -45,7 +45,7 @@ type Repository struct {
 	messageReadAfterEnvelope   func()
 	// cutoffFault fails the dismissal cutoff after a named step; tests only.
 	cutoffFault func(step string) error
-	settings    settings.Settings
+	settings    *settings.Holder
 	gate        *activity.Gate
 	// wakes is each member's batch timer; pendingBatches are the members
 	// whose batch the current write transaction changed, recomputed after it
@@ -68,7 +68,10 @@ type Repository struct {
 func (r *Repository) ProjectID() string { return r.store.ProjectID() }
 
 // Settings returns a copy of the validated, currently inert project policy.
-func (r *Repository) Settings() settings.Settings { return r.settings }
+func (r *Repository) Settings() settings.Settings { return r.settings.Get() }
+
+// SettingsHolder is the synchronized settings the room applies live.
+func (r *Repository) SettingsHolder() *settings.Holder { return r.settings }
 
 // NotifyDurableEventCommitted wakes event-stream readers after another
 // repository has atomically committed a row to the shared durable event log.
@@ -80,9 +83,15 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if store == nil || sessions == nil {
 		return nil, errors.New("chat store and session manager are required")
 	}
-	selected, err := settings.Resolve(config.Settings)
-	if err != nil {
-		return nil, err
+	holder := config.SettingsHolder
+	if holder == nil {
+		resolved, err := settings.Resolve(config.Settings)
+		if err != nil {
+			return nil, err
+		}
+		if holder, err = settings.NewHolder(resolved); err != nil {
+			return nil, err
+		}
 	}
 	if config.Clock == nil {
 		config.Clock = systemClock{}
@@ -107,7 +116,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		live:    live, pendingTerminals: make(map[string]session.Session),
 		rates:                    newCommandRateLimiter(config.RateLimits),
 		deletingChannels:         make(map[string]struct{}),
-		settings:                 selected,
+		settings:                 holder,
 		gate:                     config.Gate,
 		wakes:                    make(map[string]*wakeState),
 		wakeLeaseTimers:          make(map[string]LiveTimer),

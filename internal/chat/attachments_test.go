@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,7 +13,7 @@ import (
 
 func stage(t *testing.T, room *roomFixture, name string, data []byte) StagedAttachment {
 	t.Helper()
-	item, over, err := room.repo.StageAttachment(bytes.NewReader(data), name, "", room.repo.settings.MaxAttachmentBytes, true)
+	item, over, err := room.repo.StageAttachment(bytes.NewReader(data), name, "", room.repo.settings.Get().MaxAttachmentBytes, true)
 	if err != nil || over {
 		t.Fatalf("stage %s: over=%v err=%v", name, over, err)
 	}
@@ -48,7 +49,7 @@ func TestFailedAdmissionRemovesStoredFiles(t *testing.T) {
 	room := newRoomFixture(t)
 	request := basicMessageRequest(room, "too-big-receipt", []string{room.boot.Human.ID})
 	request.Attachments = []StagedAttachment{stage(t, room, "a.log", []byte("abc"))}
-	room.repo.settings.MaxToolResultBytes = 1000
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxToolResultBytes = 1000 })
 	_, err := room.repo.SendMessage(room.ctx, room.actor, request)
 	var limit *ErrMessageTooLarge
 	if !errors.As(err, &limit) || limit.Setting != "max_tool_result_bytes" {

@@ -40,6 +40,8 @@ type ProjectRepositoryConfig struct {
 	ServiceSessionManager   *session.Manager
 	// Settings is copied and stored inertly. Nil selects project defaults.
 	Settings *settings.Settings
+	// SettingsHolder, when set, is shared with the room so a reload applies live.
+	SettingsHolder *settings.Holder
 	// Gate admits hold creators (command claims and work holds). Nil admits
 	// everything, for tests that build the repository alone.
 	Gate *activity.Gate
@@ -97,7 +99,7 @@ type ProjectRepository struct {
 
 	mu       sync.Mutex
 	draining bool
-	settings settings.Settings
+	settings *settings.Holder
 	gate     *activity.Gate
 }
 
@@ -113,7 +115,7 @@ func (repository *ProjectRepository) CaptureShutdownChoice() AgentsAfterServerRe
 }
 
 // Settings returns a copy of the validated, currently inert project policy.
-func (repository *ProjectRepository) Settings() settings.Settings { return repository.settings }
+func (repository *ProjectRepository) Settings() settings.Settings { return repository.settings.Get() }
 
 func NewProjectRepository(
 	store *storage.Store,
@@ -127,9 +129,15 @@ func NewProjectRepository(
 	if serverInstanceID == "" {
 		return nil, errors.New("plugin project server instance ID is required")
 	}
-	selected, err := settings.Resolve(config.Settings)
-	if err != nil {
-		return nil, err
+	holder := config.SettingsHolder
+	if holder == nil {
+		resolved, err := settings.Resolve(config.Settings)
+		if err != nil {
+			return nil, err
+		}
+		if holder, err = settings.NewHolder(resolved); err != nil {
+			return nil, err
+		}
 	}
 	if config.Now == nil {
 		config.Now = time.Now
@@ -154,7 +162,7 @@ func NewProjectRepository(
 		serviceTerminalCodes:     make(map[string]string),
 		servicePins:              make(map[string]servicePin),
 		serviceLaunches:          make(map[string]launchRecord),
-		settings:                 selected,
+		settings:                 holder,
 		gate:                     config.Gate,
 		agentsAfterServerRestart: config.AgentsAfterServerRestart,
 		onSettingFailure:         config.OnSettingFailure,

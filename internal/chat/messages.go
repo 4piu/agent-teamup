@@ -360,8 +360,8 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 	if err != nil {
 		return SendMessageResult{}, err
 	}
-	if encoded > r.settings.MaxToolResultBytes {
-		return SendMessageResult{}, &ErrMessageTooLarge{Setting: "max_tool_result_bytes", Limit: r.settings.MaxToolResultBytes, Size: encoded}
+	if encoded > r.settings.Get().MaxToolResultBytes {
+		return SendMessageResult{}, &ErrMessageTooLarge{Setting: "max_tool_result_bytes", Limit: r.settings.Get().MaxToolResultBytes, Size: encoded}
 	}
 	if result.Acknowledgments != nil {
 		body, err := json.Marshal(sendAcknowledgmentReceipt{storedSendMessage(result.Message), result.Acknowledgments})
@@ -931,8 +931,8 @@ func admittedContentBytes(text string, structured ...json.RawMessage) int64 {
 // content. The full encoded receipt is checked inside admission, after its
 // document is built.
 func (r *Repository) checkMessageSize(size int64) error {
-	if size > r.settings.MaxMessageBytes {
-		return &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
+	if size > r.settings.Get().MaxMessageBytes {
+		return &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.Get().MaxMessageBytes, Size: size}
 	}
 	return nil
 }

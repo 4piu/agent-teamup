@@ -228,12 +228,12 @@ func (r *Repository) admitAttachmentsTx(ctx context.Context, tx *sql.Tx, message
 	if len(staged) == 0 {
 		return nil
 	}
-	if count := int64(len(staged)); count > r.settings.MaxMessageAttachments {
-		return &ErrMessageTooLarge{Setting: "max_message_attachments", Limit: r.settings.MaxMessageAttachments, Size: count}
+	if count := int64(len(staged)); count > r.settings.Get().MaxMessageAttachments {
+		return &ErrMessageTooLarge{Setting: "max_message_attachments", Limit: r.settings.Get().MaxMessageAttachments, Size: count}
 	}
 	for position, item := range staged {
-		if item.SizeBytes > r.settings.MaxAttachmentBytes {
-			return &ErrMessageTooLarge{Setting: "max_attachment_bytes", Limit: r.settings.MaxAttachmentBytes, Size: item.SizeBytes}
+		if item.SizeBytes > r.settings.Get().MaxAttachmentBytes {
+			return &ErrMessageTooLarge{Setting: "max_attachment_bytes", Limit: r.settings.Get().MaxAttachmentBytes, Size: item.SizeBytes}
 		}
 		if item.path == "" {
 			// Compared for a replay that is no longer one (its message was

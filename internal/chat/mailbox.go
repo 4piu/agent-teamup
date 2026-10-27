@@ -263,7 +263,7 @@ WHERE owner_member_id = ? AND state = 'unread' AND sequence > ? ORDER BY sequenc
 			if err != nil {
 				return InboxPage{}, err
 			}
-			complete := len(message.ContentText) <= int(r.settings.ExcerptBytes)
+			complete := len(message.ContentText) <= int(r.settings.Get().ExcerptBytes)
 			message.Complete = &complete
 			page.Messages = append(page.Messages, message)
 		}
@@ -610,7 +610,7 @@ WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread'`, reason, 
 		if err != nil {
 			return 0, err
 		}
-		excerpt := excerptText(value.text, int(r.settings.ExcerptBytes))
+		excerpt := excerptText(value.text, int(r.settings.Get().ExcerptBytes))
 		if err := r.createNoticeTx(ctx, tx, value.senderID, "delivery_closed:"+value.messageID+":"+value.recipientID,
 			DeliveryClosedNotice{MessageID: value.messageID, ChannelID: value.channelID, ChannelName: value.channelName,
 				RecipientMemberID: value.recipientID, RecipientLabel: label, ClosedReason: reason,

@@ -624,7 +624,7 @@ func TestRestartRecomputesFromDurableRows(t *testing.T) {
 			room := newBatchRoom(t, nil)
 			room.send(t, "before-restart", "normal")
 			room.clock.Advance(test.elapsed)
-			selected := room.repo.settings
+			selected := room.repo.settings.Get()
 			scheduler := &batchScheduler{clock: room.clock}
 			restarted, err := New(room.ctx, room.store, room.sessions, Config{Clock: room.clock, Settings: &selected, Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
 			if err != nil {

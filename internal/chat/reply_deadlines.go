@@ -59,7 +59,7 @@ func (r *Repository) ReconcileReplyDeadlines(ctx context.Context) error {
 func (r *Repository) reconcileReplyDeadlinesTx(ctx context.Context, tx *sql.Tx) error {
 	now := r.now()
 	nowUS := now.UnixMicro()
-	graceUS := r.settings.ReplyGraceMS * 1000
+	graceUS := r.settings.Get().ReplyGraceMS * 1000
 	rows, err := tx.QueryContext(ctx, replyDeadlineDueQuery, nowUS, graceUS, nowUS)
 	if err != nil {
 		return fmt.Errorf("list due reply deadlines: %w", err)
@@ -87,7 +87,7 @@ func (r *Repository) reconcileReplyDeadlinesTx(ctx context.Context, tx *sql.Tx) 
 			return err
 		}
 		replyBy := fromUnixMicro(v.replyBy).UTC().Format(time.RFC3339Nano)
-		excerpt := excerptText(v.text, int(r.settings.ExcerptBytes))
+		excerpt := excerptText(v.text, int(r.settings.Get().ExcerptBytes))
 		if v.replyState == "" {
 			senderLabel := v.senderID
 			if sender, e := getMemberTx(ctx, tx, v.senderID, ""); e == nil {
@@ -101,7 +101,7 @@ func (r *Repository) reconcileReplyDeadlinesTx(ctx context.Context, tx *sql.Tx) 
 				return err
 			}
 			remindable := recipient.Presence == "online" && !recipient.DeliveryPaused && (recipient.Activity == nil || recipient.Activity.Status != "unavailable")
-			if remindable && r.settings.ReplyGraceMS > 0 {
+			if remindable && r.settings.Get().ReplyGraceMS > 0 {
 				if _, err := tx.ExecContext(ctx, `UPDATE mailbox_entries SET reply_state='reminded' WHERE message_id=? AND recipient_member_id=? AND reply_state IS NULL`, v.messageID, v.recipientID); err != nil {
 					return err
 				}
@@ -162,7 +162,7 @@ func (r *Repository) scheduleReplyDeadline() {
 		r.replyDeadlineTimer = nil
 	}
 	var due sql.NullInt64
-	grace := r.settings.ReplyGraceMS * 1000
+	grace := r.settings.Get().ReplyGraceMS * 1000
 	err := r.store.DB().QueryRow(replyDeadlineMinQuery, grace).Scan(&due)
 	if err != nil {
 		r.reportReplyDeadlineError(err)

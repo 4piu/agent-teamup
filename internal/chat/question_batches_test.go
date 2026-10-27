@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"strings"
 	"sync"
 	"testing"
@@ -391,7 +392,7 @@ func TestQuestionBatchSizing(t *testing.T) {
 		}
 		request := basicMessageRequest(room.roomFixture, "at-limit", []string{room.boot.Human.ID})
 		request.QuestionBatch = batch
-		room.repo.settings.MaxMessageBytes = int64(len(request.ContentText) + len(canonical))
+		room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = int64(len(request.ContentText) + len(canonical)) })
 		sent, err := room.repo.SendMessage(room.ctx, room.askerActor, request)
 		if err != nil {
 			t.Fatalf("send at the limit = %v", err)
@@ -403,7 +404,7 @@ func TestQuestionBatchSizing(t *testing.T) {
 		if _, err := room.repo.SendMessage(room.ctx, room.askerActor, over); !errors.As(err, &limit) || limit.Setting != "max_message_bytes" {
 			t.Fatalf("send one byte over = %v", err)
 		}
-		room.repo.settings.MaxMessageBytes = 16
+		room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = 16 })
 		replay, err := room.repo.SendMessage(room.ctx, room.askerActor, request)
 		if err != nil || !replay.Replayed || replay.Message.ID != sent.Message.ID {
 			t.Fatalf("replay after lowering = %+v, %v", replay, err)
@@ -424,7 +425,7 @@ func TestQuestionBatchSizing(t *testing.T) {
 			t.Fatalf("terminal measure %d is not larger than open %d", closed, open)
 		}
 		// A limit that fits the open receipt but not the terminal one refuses.
-		room.repo.settings.MaxToolResultBytes = closed - 1
+		room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxToolResultBytes = closed - 1 })
 		var limit *ErrMessageTooLarge
 		if _, err := room.repo.SendMessage(room.ctx, room.askerActor, request); !errors.As(err, &limit) || limit.Setting != "max_tool_result_bytes" {
 			t.Fatalf("send = %v", err)
@@ -441,7 +442,7 @@ func TestQuestionBatchSizing(t *testing.T) {
 			}
 			answers := completeAnswers()
 			answers[0].Text = strings.Repeat("y", 900)
-			room.repo.settings.MaxMessageBytes = 800
+			room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = 800 })
 			var limit *ErrMessageTooLarge
 			if _, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, id, "big", answers); !errors.As(err, &limit) {
 				t.Fatalf("submit = %v", err)
@@ -460,7 +461,7 @@ func TestQuestionBatchSizing(t *testing.T) {
 		answers := []QuestionAnswer{{QuestionID: "q", ChoiceIDs: []string{"a"}}}
 		encoded, _ := json.Marshal(answers)
 		// The answers fit; the generated reply, with prompt and label, does not.
-		room.repo.settings.MaxMessageBytes = int64(len(encoded)) + 10
+		room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = int64(len(encoded)) + 10 })
 		var limit *ErrMessageTooLarge
 		if _, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, id, "long-reply", answers); !errors.As(err, &limit) {
 			t.Fatalf("submit = %v", err)
