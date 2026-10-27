@@ -282,6 +282,7 @@ func TestD3CursorEdges(t *testing.T) {
 		after int64
 	}{{"missing", -1}, {"beyond W", 1 << 40}, {"below floor", belowFloor}} {
 		name, after := edge.name, edge.after
+		opened := time.Now()
 		stream := f.openLedgerAt(f.socket(), conn.Handle, after, true)
 		tag := strings.ReplaceAll(name, " ", "-")
 		t.Cleanup(func() { stream.dump(filepath.Join(f.root, "d3-frames-"+tag+".log")) })
@@ -300,6 +301,14 @@ func TestD3CursorEdges(t *testing.T) {
 		}
 		if first.Event != "live.snapshot" || first.ID != sprintf("%d", doc.Cursor) {
 			t.Fatalf("%s: snapshot frame is event %q id %q, want live.snapshot with id %d", name, first.Event, first.ID, doc.Cursor)
+		}
+		// the senders must be active across the snapshot, not merely start after it
+		f.waitFor(5*time.Second, func() bool { return !time.Now().Before(first.At.Add(1500 * time.Millisecond)) }, name+": 1.5 s after the snapshot")
+		if before := sends.createdIn(opened.Add(-1500*time.Millisecond), first.At); before == 0 {
+			t.Fatalf("%s: no send began in the 1.5 s before the snapshot frame (opened %s, frame %s): the senders were not active across the snapshot", name, opened.Format("15:04:05.000000"), first.At.Format("15:04:05.000000"))
+		}
+		if after := sends.createdIn(first.At, first.At.Add(1500*time.Millisecond)); after == 0 {
+			t.Fatalf("%s: no send began in the 1.5 s after the snapshot frame at %s", name, first.At.Format("15:04:05.000000"))
 		}
 		f.waitFor(40*time.Second, func() bool { return len(durableSeqs(stream)) >= 20 }, name+": 20 live events after the snapshot (40 s budget)")
 		seqs := durableSeqs(stream)

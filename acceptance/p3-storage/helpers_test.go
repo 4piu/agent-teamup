@@ -501,6 +501,7 @@ type sendLog struct {
 	lines                      []string
 	attempts, created, limited int
 	other                      []string
+	createdAt                  []time.Time
 }
 
 func (s *sendLog) add(sender int, text string, attempt int, at time.Time, status int, id string, retry time.Duration, raw string, err error) {
@@ -514,6 +515,7 @@ func (s *sendLog) add(sender int, text string, attempt int, at time.Time, status
 		s.lines = append(s.lines, fmt.Sprintf("%s sender=%d msg=%s attempt=%d TRANSPORT-ERROR %v", stamp, sender, text, attempt, err))
 	case status == http.StatusCreated:
 		s.created++
+		s.createdAt = append(s.createdAt, at)
 		s.lines = append(s.lines, fmt.Sprintf("%s sender=%d msg=%s attempt=%d status=201 id=%s", stamp, sender, text, attempt, id))
 	case status == http.StatusTooManyRequests:
 		s.limited++
@@ -522,6 +524,19 @@ func (s *sendLog) add(sender int, text string, attempt int, at time.Time, status
 		s.other = append(s.other, fmt.Sprintf("%d %s", status, raw))
 		s.lines = append(s.lines, fmt.Sprintf("%s sender=%d msg=%s attempt=%d status=%d body=%s", stamp, sender, text, attempt, status, raw))
 	}
+}
+
+// createdIn counts successful sends whose request began in [from, to].
+func (s *sendLog) createdIn(from, to time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, at := range s.createdAt {
+		if !at.Before(from) && !at.After(to) {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *sendLog) dump(path string) {
