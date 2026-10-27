@@ -114,7 +114,7 @@ func Create(ctx context.Context, projectRoot, projectID, target string, now time
 		}
 	}
 	for _, rel := range []string{"project.json", "config", filepath.Join("data", "plugins")} {
-		if err = copyTree(state, staging, rel, &files); err != nil {
+		if err = copyTree(ctx, state, staging, rel, &files); err != nil {
 			return result, err
 		}
 	}
@@ -157,7 +157,7 @@ func referencedAttachments(ctx context.Context, snapshot string) ([]string, erro
 	return ids, rows.Err()
 }
 
-func copyTree(sourceRoot, targetRoot, rel string, files *[]File) error {
+func copyTree(ctx context.Context, sourceRoot, targetRoot, rel string, files *[]File) error {
 	source := filepath.Join(sourceRoot, rel)
 	info, err := os.Lstat(source)
 	if errors.Is(err, os.ErrNotExist) {
@@ -183,11 +183,32 @@ func copyTree(sourceRoot, targetRoot, rel string, files *[]File) error {
 		if entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
 			return fmt.Errorf("backup refuses non-regular project file %s", child)
 		}
-		if err := copyFile(path, filepath.Join(targetRoot, child)); err != nil {
+		target := filepath.Join(targetRoot, child)
+		if filepath.ToSlash(child) == "data/plugins/teamup.session-manager/state.sqlite3" {
+			if err := snapshotPluginDatabase(ctx, path, target); err != nil {
+				return err
+			}
+		} else if err := copyFile(path, target); err != nil {
 			return err
 		}
 		return addFile(targetRoot, filepath.ToSlash(child), files)
 	})
+}
+
+func snapshotPluginDatabase(ctx context.Context, source, target string) error {
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+	location := &url.URL{Scheme: "file", Path: source}
+	query := location.Query()
+	query.Set("mode", "ro")
+	location.RawQuery = query.Encode()
+	db, err := sql.Open("sqlite", location.String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return storage.SnapshotSQLite(ctx, db, target)
 }
 
 func copyFile(source, target string) error {

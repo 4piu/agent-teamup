@@ -95,6 +95,20 @@ func createPreMigrationBackup(ctx context.Context, db *sql.DB, databasePath, pro
 // SnapshotDatabase writes and validates a single-step online backup to target.
 // The target must not exist. Callers own publication and manifest handling.
 func SnapshotDatabase(ctx context.Context, db *sql.DB, target, projectID string) error {
+	if err := SnapshotSQLite(ctx, db, target); err != nil {
+		return err
+	}
+	if err := validateBackup(ctx, target, projectID); err != nil {
+		_ = os.Remove(target)
+		return err
+	}
+	return nil
+}
+
+// SnapshotSQLite writes a single-step, integrity-checked online backup of an
+// arbitrary SQLite database. It is used for plugin-owned stores whose schema
+// intentionally has no room project_metadata table.
+func SnapshotSQLite(ctx context.Context, db *sql.DB, target string) error {
 	if db == nil || target == "" {
 		return errors.New("SQLite snapshot requires a database and target")
 	}
@@ -142,14 +156,14 @@ func SnapshotDatabase(ctx context.Context, db *sql.DB, target, projectID string)
 		_ = os.Remove(target)
 		return err
 	}
-	if err := validateBackup(ctx, target, projectID); err != nil {
+	if err := validateSQLite(ctx, target); err != nil {
 		_ = os.Remove(target)
 		return err
 	}
 	return syncFile(target)
 }
 
-func validateBackup(ctx context.Context, path, projectID string) error {
+func validateSQLite(ctx context.Context, path string) error {
 	location := &url.URL{Scheme: "file", Path: path}
 	query := location.Query()
 	query.Set("mode", "ro")
@@ -177,6 +191,22 @@ func validateBackup(ctx context.Context, path, projectID string) error {
 	if err := foreignKeys.Err(); err != nil {
 		return fmt.Errorf("validate SQLite snapshot foreign keys: %w", err)
 	}
+	return nil
+}
+
+func validateBackup(ctx context.Context, path, projectID string) error {
+	if err := validateSQLite(ctx, path); err != nil {
+		return err
+	}
+	location := &url.URL{Scheme: "file", Path: path}
+	query := location.Query()
+	query.Set("mode", "ro")
+	location.RawQuery = query.Encode()
+	backupDB, err := sql.Open("sqlite", location.String())
+	if err != nil {
+		return fmt.Errorf("open SQLite snapshot for project validation: %w", err)
+	}
+	defer backupDB.Close()
 	var backupProject string
 	if err := backupDB.QueryRowContext(ctx,
 		"SELECT project_id FROM project_metadata WHERE singleton = 1",
