@@ -45,7 +45,7 @@ with another schema) is still planned.
 Alignment A10 (dev-notes `fde5f80`) and developer facts applied: manifest.json
 layout (M1), default init config for the session manager (H1), the manager's
 stderr log under `logs/plugins/` (H2), connector stderr (L1), a real backup
-overlap with seeded data (S1, `P3_S1_MB`, default 200), the room's exact update sentence on both attach routes (T1 as revised by A11); the candidate connector built with the `BuildProtocol=2` override is blocked, see below, a
+overlap with seeded data (S1, `P3_S1_MB`, default 1024), the room's exact update sentence on both attach routes (T1 as revised by A11); the candidate connector built with the `BuildProtocol=2` override is blocked, see below, a
 floor raised by create/post/delete of a channel (F1), and the `live.snapshot`
 frame with `id: W` and top-level `cursor_reset`/`cursor` (F2, revised 58752ee).
 

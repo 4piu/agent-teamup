@@ -81,6 +81,7 @@ func TestB1BackupAndRestore(t *testing.T) {
 	checkManifest(t, path, projectID)
 	integrityOK(t, filepath.Join(path, "data", "room.sqlite3"))
 
+	f.down()           // restore keeps the room ID, so the source room must not be running
 	g := newFixture(t) // fresh, stopped project
 	restoreInto(t, path, g.teamup())
 	g.up()
@@ -271,6 +272,7 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 	checkManifest(t, path, f.projectID())
 	integrityOK(t, filepath.Join(path, "data", "room.sqlite3"))
 
+	f.down() // restore keeps the room ID, so the source room must not be running
 	g := newFixture(t)
 	restoreInto(t, path, g.teamup())
 	g.up()
@@ -325,7 +327,7 @@ func TestB4SecondBackupWhileOneRuns(t *testing.T) {
 	op := f.sender()
 	memberID, _ := f.connectOrFatal("s1", "S1 Agent")
 	channel := f.channelID(op)
-	megabytes := 200
+	megabytes := 1024
 	if v := os.Getenv("P3_S1_MB"); v != "" {
 		fmt.Sscanf(v, "%d", &megabytes)
 	}

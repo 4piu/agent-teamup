@@ -461,3 +461,48 @@ func sha256Bytes(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
+
+// dump writes every frame the stream received, with arrival time, event name,
+// SSE id and the first 600 bytes of data, then how the stream ended.
+func (l *ledger) dump(path string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var b strings.Builder
+	for i, fr := range l.frames {
+		data := fr.Data
+		if len(data) > 600 {
+			data = data[:600] + "..."
+		}
+		fmt.Fprintf(&b, "%03d %s event=%s id=%s data=%s\n", i, fr.At.Format("15:04:05.000000"), fr.Event, fr.ID, data)
+	}
+	if l.endAt.IsZero() {
+		fmt.Fprintf(&b, "stream still open at dump; HTTP status %d; %d frames\n", l.status, len(l.frames))
+	} else {
+		fmt.Fprintf(&b, "stream ended by the server at %s; HTTP status %d; %d frames\n", l.endAt.Format("15:04:05.000000"), l.status, len(l.frames))
+	}
+	_ = os.WriteFile(path, []byte(b.String()), 0o600)
+}
+
+// sendLog is a mutex-guarded record of every send a background sender made.
+type sendLog struct {
+	mu      sync.Mutex
+	entries []string
+	errs    []error
+}
+
+func (s *sendLog) add(at time.Time, text string, m sentMessage, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		s.errs = append(s.errs, err)
+		s.entries = append(s.entries, fmt.Sprintf("%s %s ERROR %v", at.Format("15:04:05.000000"), text, err))
+		return
+	}
+	s.entries = append(s.entries, fmt.Sprintf("%s %s id=%s", at.Format("15:04:05.000000"), text, m.ID))
+}
+
+func (s *sendLog) dump(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = os.WriteFile(path, []byte(strings.Join(s.entries, "\n")+"\n"), 0o600)
+}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -229,7 +230,8 @@ func TestD3CursorEdges(t *testing.T) {
 	f.socketQuiet()
 	stop := make(chan struct{})
 	var flow sync.WaitGroup
-	var flowErr []error
+	sends := &sendLog{}
+	t.Cleanup(func() { sends.dump(filepath.Join(f.root, "d3-sends.log")) })
 	flow.Add(1)
 	go func() {
 		defer flow.Done()
@@ -238,9 +240,10 @@ func TestD3CursorEdges(t *testing.T) {
 			case <-stop:
 				return
 			case <-time.After(40 * time.Millisecond):
-				if _, err := f.postErr(op, channel, memberID, sprintf("d3-flow-%05d", i), nil); err != nil {
-					flowErr = append(flowErr, err)
-				}
+				text := sprintf("d3-flow-%05d", i)
+				at := time.Now()
+				m, err := f.postErr(op, channel, memberID, text, nil)
+				sends.add(at, text, m, err)
 			}
 		}
 	}()
@@ -252,6 +255,8 @@ func TestD3CursorEdges(t *testing.T) {
 	}{{"missing", -1}, {"beyond W", 1 << 40}, {"below floor", belowFloor}} {
 		name, after := edge.name, edge.after
 		stream := f.openLedgerAt(f.socket(), conn.Handle, after, true)
+		tag := strings.ReplaceAll(name, " ", "-")
+		t.Cleanup(func() { stream.dump(filepath.Join(f.root, "d3-frames-"+tag+".log")) })
 		f.waitFor(5*time.Second, func() bool { return stream.frameCount() > 0 }, name+": first frame")
 		stream.mu.Lock()
 		first := stream.frames[0]
@@ -298,8 +303,11 @@ func TestD3CursorEdges(t *testing.T) {
 	close(stop)
 	flow.Wait()
 	stop = make(chan struct{}) // the deferred close must not panic
-	if len(flowErr) > 0 {
-		t.Fatalf("sends failed while the streams were opened: %v", flowErr[0])
+	sends.mu.Lock()
+	failed := len(sends.errs)
+	sends.mu.Unlock()
+	if failed > 0 {
+		t.Fatalf("%d sends failed while the streams were open (see d3-sends.log)", failed)
 	}
 }
 
@@ -334,9 +342,13 @@ func TestD4ReconnectBackoff(t *testing.T) {
 	}()
 	time.Sleep(55 * time.Second)
 	mu.Lock()
+	cutoff := time.Now()
 	stamps := append([]time.Time{}, dials...)
 	mu.Unlock()
-	attempts, err := groupAttempts(stamps)
+	attempts, boundary, err := groupAttempts(stamps, cutoff)
+	if boundary != "" {
+		t.Logf("observation boundary: %s", boundary)
+	}
 	if err != nil {
 		t.Fatalf("%v; dial offsets (ms from the first): %v", err, offsetsMS(stamps))
 	}
@@ -368,25 +380,37 @@ const dialsPerAttempt = 2
 
 // groupAttempts turns raw dial times into attempt times. Dials are grouped by
 // the fixed count only: each group must be two dials close together (under
-// 100 ms), and any other shape fails. One trailing incomplete group is allowed
-// because the observation may end mid-attempt.
-func groupAttempts(stamps []time.Time) ([]time.Time, error) {
-	var attempts []time.Time
+// 100 ms), and any other shape fails. The one exception is the last group when
+// it starts within 1 s of the observation cutoff: the window ended while that
+// attempt was in progress, so it is not counted, and it is reported with its raw
+// timestamps and the cutoff. A malformed group anywhere else always fails.
+func groupAttempts(stamps []time.Time, cutoff time.Time) (attempts []time.Time, boundary string, err error) {
 	for i := 0; i < len(stamps); i += dialsPerAttempt {
-		if i+dialsPerAttempt > len(stamps) {
-			break
-		}
-		if d := stamps[i+1].Sub(stamps[i]); d > 100*time.Millisecond {
-			return nil, fmt.Errorf("dials %d and %d are %s apart: not one attempt of %d dials", i+1, i+2, d, dialsPerAttempt)
-		}
-		if i+dialsPerAttempt < len(stamps) {
-			if d := stamps[i+2].Sub(stamps[i+1]); d < 100*time.Millisecond {
-				return nil, fmt.Errorf("dials %d and %d are %s apart: a group larger than %d dials", i+2, i+3, d, dialsPerAttempt)
+		last := i+dialsPerAttempt >= len(stamps)
+		partial := i+dialsPerAttempt > len(stamps)
+		bad := ""
+		if !partial {
+			if d := stamps[i+1].Sub(stamps[i]); d > 100*time.Millisecond {
+				bad = fmt.Sprintf("dials %d and %d are %s apart: not one attempt of %d dials", i+1, i+2, d, dialsPerAttempt)
 			}
+			if bad == "" && !last {
+				if d := stamps[i+2].Sub(stamps[i+1]); d < 100*time.Millisecond {
+					bad = fmt.Sprintf("dials %d and %d are %s apart: a group larger than %d dials", i+2, i+3, d, dialsPerAttempt)
+				}
+			}
+		}
+		if partial || bad != "" {
+			if last && cutoff.Sub(stamps[i]) <= time.Second {
+				return attempts, fmt.Sprintf("last group (dial %d on) started %s before the cutoff %s at %s, not counted", i+1, cutoff.Sub(stamps[i]), cutoff.Format("15:04:05.000000"), stamps[i].Format("15:04:05.000000")), nil
+			}
+			if partial {
+				return nil, "", fmt.Errorf("an incomplete group of %d dial(s) at dial %d, %s before the cutoff", len(stamps)-i, i+1, cutoff.Sub(stamps[i]))
+			}
+			return nil, "", fmt.Errorf("%s", bad)
 		}
 		attempts = append(attempts, stamps[i])
 	}
-	return attempts, nil
+	return attempts, "", nil
 }
 
 func offsetsMS(stamps []time.Time) []int {
