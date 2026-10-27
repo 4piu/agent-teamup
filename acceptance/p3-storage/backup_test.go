@@ -64,7 +64,15 @@ func TestB1BackupAndRestore(t *testing.T) {
 	if r := f.do(http.MethodPut, "/v1/config/settings", op, map[string]any{"expected_revision": doc.Revision, "values": map[string]any{"excerpt_bytes": 321}}); r.Status != http.StatusOK {
 		t.Fatalf("fixture precondition: edit a setting: %d %s", r.Status, r.Body)
 	}
-	wantTexts := f.messageTexts(op)
+	wantList, _ := f.listMessages(op)
+	// The comparison must not be vacuous: the three sent messages must be in the source list.
+	if len(wantList) < 3 {
+		t.Fatalf("fixture precondition: the source list holds %d messages, want at least the 3 sent", len(wantList))
+	}
+	var wantTexts []string
+	for _, m := range wantList {
+		wantTexts = append(wantTexts, m.Text)
+	}
 	projectID := f.projectID()
 
 	out, code, path := f.backup()
@@ -86,9 +94,16 @@ func TestB1BackupAndRestore(t *testing.T) {
 	restoreInto(t, path, g.teamup())
 	g.up()
 	gop := g.sender()
-	if got := g.messageTexts(gop); strings.Join(got, "|") != strings.Join(wantTexts, "|") {
-		t.Fatalf("restored messages %v, want %v", got, wantTexts)
+	gotList, _ := g.listMessages(gop)
+	if len(gotList) != len(wantList) {
+		t.Fatalf("restored %d messages, want %d: %v", len(gotList), len(wantList), gotList)
 	}
+	for i := range wantList {
+		if gotList[i].ID != wantList[i].ID || gotList[i].Text != wantList[i].Text {
+			t.Fatalf("restored message %d is %+v, want %+v", i+1, gotList[i], wantList[i])
+		}
+	}
+	t.Logf("restored message list equals the source list: %d messages %v", len(gotList), wantTexts)
 	restored := filepath.Join(g.teamup(), "data", "attachments", withFile.Attachments[0])
 	if data, err := os.ReadFile(restored); err != nil || string(data) != string(file) {
 		t.Fatalf("restored attachment %s: %v", restored, err)
@@ -277,25 +292,16 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 	restoreInto(t, path, g.teamup())
 	g.up()
 	gop := g.sender()
-	raw := g.do(http.MethodGet, "/v1/messages?limit=500", gop, nil)
+	listedAll, rawPages := g.listMessages(gop)
 	listFile := filepath.Join(g.root, "b2-restored-list.txt")
-	_ = os.WriteFile(listFile, []byte(sprintf("GET /v1/messages?limit=500 as the restored room's human operator\nHTTP %d, %d bytes\n\n%s\n", raw.Status, len(raw.Body), raw.Body)), 0o600)
+	_ = os.WriteFile(listFile, []byte("every page of GET /v1/messages (limit 100, paged by after_sequence) as the restored room's human operator\n\n"+rawPages), 0o600)
 	// Correlate with the restored database: its message IDs against the list.
 	dbIDs := restoredMessageIDs(t, filepath.Join(g.teamup(), "data", "room.sqlite3"))
-	var listed struct {
-		Messages []struct {
-			ID      string `json:"id"`
-			Content struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"messages"`
-	}
-	_ = json.Unmarshal(raw.Body, &listed)
 	inList := map[string]bool{}
 	var got []string
-	for _, m := range listed.Messages {
+	for _, m := range listedAll {
 		inList[m.ID] = true
-		got = append(got, m.Content.Text)
+		got = append(got, m.Text)
 	}
 	missingFromList := 0
 	for _, id := range dbIDs {
@@ -303,9 +309,12 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 			missingFromList++
 		}
 	}
-	t.Logf("restored room: database holds %d messages, list returned HTTP %d with %d, %d database IDs absent from the list; full response in %s", len(dbIDs), raw.Status, len(listed.Messages), missingFromList, listFile)
+	t.Logf("restored room: database holds %d messages, the paged list returned %d, %d database IDs absent from the list; every page in %s", len(dbIDs), len(listedAll), missingFromList, listFile)
 	if len(dbIDs) > 0 && missingFromList > 0 {
-		t.Fatalf("the restored database holds %d messages but the list lacks %d of them (HTTP %d); see %s", len(dbIDs), missingFromList, raw.Status, listFile)
+		t.Fatalf("the restored database holds %d messages but the list lacks %d of them; see %s", len(dbIDs), missingFromList, listFile)
+	}
+	if len(listedAll) != len(dbIDs) {
+		t.Fatalf("the paged list has %d messages, the restored database %d; see %s", len(listedAll), len(dbIDs), listFile)
 	}
 	k := 0
 	for _, text := range got {

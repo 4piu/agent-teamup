@@ -148,21 +148,62 @@ func (f *fixture) postAttempt(handle, channel, to, text string, file []byte, pri
 	return m, resp.StatusCode, time.Duration(out.Error.Details.RetryAfterMS) * time.Millisecond, string(data), nil
 }
 
+type listedMessage struct {
+	ID   string
+	Seq  int64
+	Text string
+}
+
+// listMessages reads the whole message history with the page limit the room
+// accepts (1-100) and pages forward by after_sequence until a page is empty.
+// Any non-200 answer fails the test, so an empty list can never be a silent
+// read error. It returns the messages and the raw text of every page.
+func (f *fixture) listMessages(handle string) ([]listedMessage, string) {
+	f.t.Helper()
+	var all []listedMessage
+	var raw strings.Builder
+	cursor := int64(0)
+	for page := 1; page <= 200; page++ {
+		path := fmt.Sprintf("/v1/messages?limit=100&after_sequence=%d", cursor)
+		r := f.do(http.MethodGet, path, handle, nil)
+		fmt.Fprintf(&raw, "GET %s\nHTTP %d, %d bytes\n\n%s\n\n", path, r.Status, len(r.Body), r.Body)
+		if r.Status != http.StatusOK {
+			f.t.Fatalf("message list page %d (%s): HTTP %d %s", page, path, r.Status, r.Body)
+		}
+		var out struct {
+			Messages []struct {
+				ID      string `json:"id"`
+				Seq     int64  `json:"accepted_sequence"`
+				Content struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(r.Body, &out); err != nil {
+			f.t.Fatalf("message list page %d does not decode: %v\n%s", page, err, r.Body)
+		}
+		if len(out.Messages) == 0 {
+			return all, raw.String()
+		}
+		for _, m := range out.Messages {
+			if m.Seq <= cursor {
+				f.t.Fatalf("message list page %d does not move forward: sequence %d after cursor %d", page, m.Seq, cursor)
+			}
+			cursor = m.Seq
+			all = append(all, listedMessage{ID: m.ID, Seq: m.Seq, Text: m.Content.Text})
+		}
+	}
+	f.t.Fatal("message list did not end within 200 pages")
+	return nil, ""
+}
+
 // messageTexts lists the stored message texts oldest first.
 func (f *fixture) messageTexts(handle string) []string {
 	f.t.Helper()
-	var out struct {
-		Messages []struct {
-			Content struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"messages"`
-	}
-	r := f.do(http.MethodGet, "/v1/messages?limit=500", handle, nil)
-	r.decode(f.t, &out)
+	list, _ := f.listMessages(handle)
 	var texts []string
-	for _, m := range out.Messages {
-		texts = append(texts, m.Content.Text)
+	for _, m := range list {
+		texts = append(texts, m.Text)
 	}
 	return texts
 }
