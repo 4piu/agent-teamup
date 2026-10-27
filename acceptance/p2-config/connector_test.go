@@ -181,10 +181,12 @@ func TestC10RenderUsesLiveExcerptBytes(t *testing.T) {
 	}
 }
 
-// C-11, read through real tool results: after a hand edit plus reload the
-// room policy the connector reads (`read_instructions` with room:true,
-// structured output) has the new text and revision+1, and the next ordinary
-// tool result presents the new text once.
+// C-11, read through real tool results, per the connector's rendering
+// (developer facts msg_vzkyvwywz756mndkjpnze75y0w): `read_instructions
+// {room:true}` returns one text block, the JSON
+// {"room_instructions":{...,"text":T,"revision":N,...},"guidance":...}; the next
+// decorated tool result after a change carries
+// "<base>\n\n# Room instructions\n<that same JSON>" once, with the revision.
 func TestC11NextToolResultCarriesTheRevision(t *testing.T) {
 	f := newFixture(t)
 	f.must("connector", "claude", "install")
@@ -194,17 +196,26 @@ func TestC11NextToolResultCarriesTheRevision(t *testing.T) {
 	host.call("status", map[string]any{"session_id": claudeSessionID}) // consumes what is pending
 	before := host.roomPolicy()
 
-	f.writeConfig("instructions/room.md", "Bounded requests only.\nÜñî ✓\n")
+	const text = "Bounded requests only.\nÜñî ✓\n"
+	f.writeConfig("instructions/room.md", text)
 	f.must("config", "reload")
 	result := host.call("status", map[string]any{"session_id": claudeSessionID})
-	if !strings.Contains(result, "Bounded requests only.") {
-		t.Fatalf("the next tool result lacks the new instruction text:\n%s", result)
+	const marker = "\n\n# Room instructions\n"
+	at := strings.Index(result, marker)
+	if at < 0 {
+		t.Fatalf("the next tool result carries no `# Room instructions` block (a pending-update hint is a different outcome):\n%s", result)
 	}
-	after := host.roomPolicy()
-	if after.Revision != before.Revision+1 || after.Text != "Bounded requests only.\nÜñî ✓\n" {
-		t.Fatalf("room policy read through the connector: revision %d->%d text %q", before.Revision, after.Revision, after.Text)
+	presented, err := decodeRoomPolicy(result[at+len(marker):])
+	if err != nil {
+		t.Fatalf("the presented block is not the room policy JSON: %v\n%s", err, result[at:])
 	}
-	if again := host.call("status", map[string]any{"session_id": claudeSessionID}); strings.Contains(again, "Bounded requests only.") {
+	if presented.Revision != before.Revision+1 || presented.Text != text {
+		t.Fatalf("presented policy revision %d text %q, want revision %d text %q", presented.Revision, presented.Text, before.Revision+1, text)
+	}
+	if read := host.roomPolicy(); read.Revision != presented.Revision || read.Text != text {
+		t.Fatalf("explicit read after the change: %+v, presented %+v", read, presented)
+	}
+	if again := host.call("status", map[string]any{"session_id": claudeSessionID}); strings.Contains(again, marker) {
 		t.Fatalf("an already presented instruction was presented twice:\n%s", again)
 	}
 }
@@ -214,27 +225,31 @@ type roomPolicy struct {
 	Revision int64  `json:"revision"`
 }
 
-// roomPolicy reads the whole room policy through the connector's own tool and
-// decodes its structured result; a missing structured result is a fixture
-// failure, not a product finding.
+// decodeRoomPolicy decodes the room policy JSON block (a leading JSON value;
+// anything after it, such as other decoration, is ignored).
+func decodeRoomPolicy(block string) (roomPolicy, error) {
+	var doc struct {
+		RoomInstructions *struct {
+			Text     *string `json:"text"`
+			Revision *int64  `json:"revision"`
+		} `json:"room_instructions"`
+	}
+	if err := json.NewDecoder(strings.NewReader(strings.TrimPrefix(block, "[oversized result: exceeds max_tool_result_bytes; returned whole]\n"))).Decode(&doc); err != nil {
+		return roomPolicy{}, err
+	}
+	if doc.RoomInstructions == nil || doc.RoomInstructions.Text == nil || doc.RoomInstructions.Revision == nil {
+		return roomPolicy{}, fmt.Errorf("room_instructions lacks text or revision")
+	}
+	return roomPolicy{Text: *doc.RoomInstructions.Text, Revision: *doc.RoomInstructions.Revision}, nil
+}
+
+// roomPolicy reads the whole room policy through the connector's own tool.
 func (h *claudeHost) roomPolicy() roomPolicy {
 	h.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	result, err := h.session.CallTool(ctx, &mcp.CallToolParams{Name: "read_instructions", Arguments: map[string]any{"session_id": claudeSessionID, "room": true}})
-	if err != nil || result.IsError {
-		h.t.Fatalf("fixture precondition: read_instructions room:true: %v %+v", err, result)
+	out := h.call("read_instructions", map[string]any{"session_id": claudeSessionID, "room": true})
+	policy, err := decodeRoomPolicy(out)
+	if err != nil {
+		h.t.Fatalf("read_instructions room:true is not the room policy JSON: %v\n%s", err, out)
 	}
-	data, err := json.Marshal(result.StructuredContent)
-	if err != nil || result.StructuredContent == nil {
-		h.t.Fatalf("fixture precondition: read_instructions returned no structured content: %+v", result)
-	}
-	var policy struct {
-		Text     *string `json:"text"`
-		Revision *int64  `json:"revision"`
-	}
-	if json.Unmarshal(data, &policy) != nil || policy.Text == nil || policy.Revision == nil {
-		h.t.Fatalf("fixture precondition: read_instructions structured result lacks text and revision: %s", data)
-	}
-	return roomPolicy{Text: *policy.Text, Revision: *policy.Revision}
+	return policy
 }
