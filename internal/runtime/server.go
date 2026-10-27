@@ -437,7 +437,11 @@ func (server *childServer) initializeDomain() error {
 	if server.manualAtStart {
 		server.gate.SetManual(true)
 	}
-	manager, err := session.NewManager(server.nonce, session.Config{})
+	connectionTimeout := time.Duration(roomConfig.holder.Get().ConnectionTimeoutMS) * time.Millisecond
+	manager, err := session.NewManager(server.nonce, session.Config{
+		LeaseDuration: connectionTimeout, HeartbeatRecommendation: connectionTimeout / 3,
+		ReapInterval: min(time.Second, connectionTimeout/10),
+	})
 	if err != nil {
 		_ = store.Close()
 		return fmt.Errorf("create logical-session manager: %w", err)
@@ -453,6 +457,7 @@ func (server *childServer) initializeDomain() error {
 	}
 	repository.SetAllowDismissedRejoin(roomConfig.provider.Current().Room.AllowDismissedRejoin)
 	roomConfig.repository = repository
+	roomConfig.setConnectionTimeout = manager.SetConnectionTimeout
 	if missing := repository.MissingAttachmentFiles(); missing > 0 {
 		// Lands in the server's stderr log; the rows stay and read as missing.
 		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %d attachments have no file in .teamup/data/attachments; they read as unavailable\n", missing)

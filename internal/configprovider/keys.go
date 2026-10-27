@@ -51,6 +51,7 @@ var settingMeanings = map[string]string{
 	"wake_retry_max_ms":         "Longest delay between retries of a failed wake.",
 	"idle_timeout_ms":           "How long an unused room stays up before it stops.",
 	"dormant_probe_interval_ms": "How often a dormant connector looks for the room.",
+	"connection_timeout_ms":     "How long a silent connection stays online before the room closes it.",
 	"max_message_bytes":         "Largest message text, in UTF-8 bytes.",
 	"max_tool_result_bytes":     "Largest result shown to a model.",
 	"wake_inbox_bytes":          "Unread content carried by an idle-start wake; 0 turns content wakes off.",

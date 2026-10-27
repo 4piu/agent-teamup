@@ -20,6 +20,9 @@ type Settings struct {
 	// DormantProbeIntervalMS is how often a dormant connector looks for the
 	// server. Connectors read it each time they become dormant.
 	DormantProbeIntervalMS int64 `json:"dormant_probe_interval_ms"`
+	// ConnectionTimeoutMS is how long a room keeps a silent connection. Clients
+	// heartbeat every third of this value.
+	ConnectionTimeoutMS int64 `json:"connection_timeout_ms"`
 	// MaxMessageBytes bounds one new message's text, in UTF-8 bytes. A send
 	// over it fails with an error naming the limit.
 	MaxMessageBytes int64 `json:"max_message_bytes"`
@@ -73,7 +76,7 @@ const MaxAttachmentBytesCeiling = 1<<53 - 1
 func Defaults() Settings {
 	return Settings{
 		WakeRetryMinMS: 60000, WakeRetryMaxMS: 900000,
-		IdleTimeoutMS: 600000, DormantProbeIntervalMS: 2000,
+		IdleTimeoutMS: 600000, DormantProbeIntervalMS: 2000, ConnectionTimeoutMS: 90000,
 		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, WakeInboxBytes: 8192, ExcerptBytes: 2048,
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		NormalDelayMS: 60000, LowDelayMS: 1800000, AmendMS: 20000, MaxAmendments: 3,
@@ -104,6 +107,7 @@ func (s Settings) Validate() error {
 		{"wake_retry_max_ms", s.WakeRetryMaxMS, 60000, 86400000},
 		{"idle_timeout_ms", s.IdleTimeoutMS, 10000, 86400000},
 		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
+		{"connection_timeout_ms", s.ConnectionTimeoutMS, 10000, 600000},
 		{"max_message_bytes", s.MaxMessageBytes, 1024, MaxMessageBytesCeiling},
 		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, MaxToolResultBytesCeiling},
 		{"excerpt_bytes", s.ExcerptBytes, 64, 16384},

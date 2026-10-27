@@ -779,13 +779,19 @@ func (room *Room) noteReconnectFailure() {
 
 func (room *Room) heartbeat(ctx context.Context) {
 	ctx = connectorchat.Passive(ctx)
-	ticker := time.NewTicker(room.options.HeartbeatInterval)
-	defer ticker.Stop()
 	for {
+		room.mu.Lock()
+		interval := room.options.HeartbeatInterval
+		if timeout := room.session.settings.Values.ConnectionTimeoutMS; timeout > 0 && interval == defaultHeartbeat {
+			interval = time.Duration(timeout) * time.Millisecond / 3
+		}
+		room.mu.Unlock()
+		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			requestCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
 			err := room.do(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
 			if err == nil {

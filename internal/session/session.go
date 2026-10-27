@@ -169,13 +169,37 @@ func NewManager(serverInstanceID string, config Config) (*Manager, error) {
 
 func (m *Manager) ServerInstanceID() string { return m.serverInstanceID }
 
-func (m *Manager) LeaseDuration() time.Duration { return m.leaseDuration }
+func (m *Manager) LeaseDuration() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.leaseDuration
+}
 
 func (m *Manager) HeartbeatRecommendation() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.heartbeatRecommendation
 }
 
 func (m *Manager) ReapInterval() time.Duration { return m.reapInterval }
+
+// SetConnectionTimeout applies the room's live connection policy. Existing
+// active sessions keep their last-renewed instant and receive the new deadline.
+func (m *Manager) SetConnectionTimeout(timeout time.Duration) error {
+	if timeout < 10*time.Second || timeout > 10*time.Minute {
+		return errors.New("connection timeout is outside the supported bound")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.leaseDuration = timeout
+	m.heartbeatRecommendation = timeout / 3
+	for _, rec := range m.byHandle {
+		if rec.session.Status == StatusActive {
+			rec.session.ExpiresAt = rec.session.LastRenewedAt.Add(timeout)
+		}
+	}
+	return nil
+}
 
 // Snapshots returns process-local state without renewing or
 // otherwise transitioning leases. Callers must still compare ExpiresAt with

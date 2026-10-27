@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/configprovider"
@@ -28,7 +29,8 @@ type roomConfig struct {
 	repository *chat.Repository
 	// serviceTargets names the services whose own sections these sections
 	// touch; nil until the plugin repository exists.
-	serviceTargets func(ctx context.Context, sections []string) []string
+	serviceTargets       func(ctx context.Context, sections []string) []string
+	setConnectionTimeout func(time.Duration) error
 }
 
 func (c *roomConfig) targets(sections []string) []string {
@@ -80,6 +82,9 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 		}
 	}
 	report(c.holder.Set(running.Room.Settings))
+	if c.setConnectionTimeout != nil {
+		report(c.setConnectionTimeout(time.Duration(running.Room.Settings.ConnectionTimeoutMS) * time.Millisecond))
+	}
 	c.repository.SetAllowDismissedRejoin(saved.Room.AllowDismissedRejoin)
 	for _, section := range change.Sections {
 		if section == "instructions" {

@@ -14,7 +14,7 @@ const (
 	minimumHeartbeat        = time.Second
 	maximumHeartbeat        = 5 * time.Minute
 	defaultReconnectFloor   = 250 * time.Millisecond
-	defaultReconnectCeiling = 5 * time.Second
+	defaultReconnectCeiling = 10 * time.Second
 	// defaultDormantProbeInterval mirrors the core's dormant_probe_interval_ms
 	// default.
 	defaultDormantProbeInterval = 2 * time.Second

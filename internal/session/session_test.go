@@ -135,6 +135,33 @@ func TestRepeatedHeartbeatKeepsLongLivedSessionActive(t *testing.T) {
 	}
 }
 
+func TestConnectionTimeoutAppliesToExistingAndFutureSessions(t *testing.T) {
+	clock := &fakeClock{now: epoch}
+	manager := newTestManager(t, "instance-a", clock, deterministicEntropy(2))
+	first := mustIssue(t, manager, RoleAgent)
+	clock.Advance(2 * time.Second)
+	if _, err := manager.Heartbeat(first.Handle); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetConnectionTimeout(12 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if manager.LeaseDuration() != 12*time.Second || manager.HeartbeatRecommendation() != 4*time.Second {
+		t.Fatalf("timeout=%s heartbeat=%s", manager.LeaseDuration(), manager.HeartbeatRecommendation())
+	}
+	current, err := manager.Lookup(first.Handle)
+	if err != nil || current.ExpiresAt != epoch.Add(14*time.Second) {
+		t.Fatalf("existing expiry=%s err=%v", current.ExpiresAt, err)
+	}
+	second := mustIssue(t, manager, RoleOperator)
+	if second.Session.ExpiresAt != epoch.Add(14*time.Second) {
+		t.Fatalf("future expiry=%s", second.Session.ExpiresAt)
+	}
+	if err := manager.SetConnectionTimeout(9 * time.Second); err == nil {
+		t.Fatal("accepted timeout below the configured minimum")
+	}
+}
+
 func TestExpiryAndReapAreIdempotent(t *testing.T) {
 	clock := &fakeClock{now: epoch}
 	manager := newTestManager(t, "instance-a", clock, deterministicEntropy(2))
