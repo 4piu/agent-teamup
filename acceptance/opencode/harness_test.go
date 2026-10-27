@@ -175,8 +175,18 @@ func newRoom(t *testing.T, build productBuild) *room {
 		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"), "XDG_RUNTIME_DIR="+filepath.Join(root, "run"))
 	r.signInOpenCode()
 	r.must(build.teamup, "init", ".")
-	config := `{"format_version":1,"on_demand":true}`
-	if err := os.WriteFile(filepath.Join(r.path, ".teamup", "config.json"), []byte(config+"\n"), 0o600); err != nil {
+	// The candidate keeps on_demand in config/settings.json (P2 D1). The base
+	// build (OPENCODE_BASE_COMMIT) predates P2: it wrote .teamup/config.json
+	// at init and requires on_demand there, so a base room keeps its own file.
+	configPath := filepath.Join(r.path, ".teamup", "config", "settings.json")
+	config := `{"format_version":2,"on_demand":true}`
+	if _, err := os.Stat(filepath.Join(r.path, ".teamup", "config.json")); err == nil {
+		configPath, config = filepath.Join(r.path, ".teamup", "config.json"), `{"format_version":1,"on_demand":true}`
+	}
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(config+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.install(build)

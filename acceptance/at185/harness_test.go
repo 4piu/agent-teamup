@@ -93,22 +93,17 @@ func newRoomWithSettings(t *testing.T, settings map[string]any) *room {
 	r.must("init", r.path)
 	// Existing baseline keys only: an unknown new setting must not mask the
 	// first feature assertion on the pre-change server.
-	configPath := filepath.Join(r.path, ".teamup", "config.json")
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config map[string]any
-	if err := json.Unmarshal(data, &config); err != nil {
-		t.Fatal(err)
-	}
-	config["normal_delay_ms"] = 0
-	config["low_delay_ms"] = -1
+	// P2 D1: the settings live in config/settings.json (format_version 2).
+	config := map[string]any{"format_version": 2, "normal_delay_ms": 0, "low_delay_ms": -1}
 	for name, value := range settings {
 		config[name] = value
 	}
-	data, err = json.Marshal(config)
+	data, err := json.Marshal(config)
 	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(r.path, ".teamup", "config", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(configPath, data, 0600); err != nil {
@@ -141,7 +136,7 @@ func newRoomWithSettings(t *testing.T, settings map[string]any) *room {
 // Editing the stored file does not restart the serving generation.
 func (r *room) storeSetting(name string, value any) {
 	r.t.Helper()
-	path := filepath.Join(r.path, ".teamup", "config.json")
+	path := filepath.Join(r.path, ".teamup", "config", "settings.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		r.t.Fatal(err)

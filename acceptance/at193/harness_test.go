@@ -147,7 +147,7 @@ func (r *room) start() {
 	}
 	r.t.Logf("build refused reply_grace_ms at start: %s", strings.TrimSpace(output))
 	r.graceRefused = true
-	path := filepath.Join(r.path, ".teamup", "config.json")
+	path := filepath.Join(r.path, ".teamup", "config", "settings.json")
 	var config map[string]any
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -173,19 +173,23 @@ func (r *room) requireGrace() {
 
 func (r *room) config(values map[string]any) {
 	r.t.Helper()
-	path := filepath.Join(r.path, ".teamup", "config.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	var config map[string]any
-	if err := json.Unmarshal(data, &config); err != nil {
+	path := filepath.Join(r.path, ".teamup", "config", "settings.json")
+	config := map[string]any{"format_version": 2}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &config); err != nil {
+			r.t.Fatal(err)
+		}
+	} else if !os.IsNotExist(err) {
 		r.t.Fatal(err)
 	}
 	for key, value := range values {
 		config[key] = value
 	}
-	if data, err = json.Marshal(config); err != nil {
+	data, err := json.Marshal(config)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		r.t.Fatal(err)
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {

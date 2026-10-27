@@ -211,18 +211,33 @@ func buildAt(t *testing.T, commit string) string {
 
 var builtAt = map[string]string{}
 
+// setConfig edits one room setting. A room initialised by the build under
+// test keeps its settings in .teamup/config/settings.json (P2 D1). The
+// version-skew cases also initialise rooms with an OLD build (AT141_OLD_COMMIT)
+// that predates P2 and writes .teamup/config.json itself; to keep those
+// scenarios' intent (the old build must honour the setting) its own file is
+// edited in place. That is the historical build's file, never a P2 path and
+// never read by the build under test.
 func (r *room) setConfig(name string, value any) {
-	path := filepath.Join(r.path, ".teamup", "config.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		r.t.Fatal(err)
+	path := filepath.Join(r.path, ".teamup", "config", "settings.json")
+	document := map[string]any{"format_version": 2}
+	if _, err := os.Stat(filepath.Join(r.path, ".teamup", "config.json")); err == nil {
+		path = filepath.Join(r.path, ".teamup", "config.json")
+		document = nil
 	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &document); err != nil {
+			r.t.Fatal(err)
+		}
+	} else if !os.IsNotExist(err) {
 		r.t.Fatal(err)
 	}
 	document[name] = value
-	if data, err = json.Marshal(document); err != nil {
+	data, err := json.Marshal(document)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		r.t.Fatal(err)
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {

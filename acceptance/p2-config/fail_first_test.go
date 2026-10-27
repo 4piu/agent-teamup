@@ -16,6 +16,10 @@ import (
 // missing P1 entry installation.
 func TestC1StartsWithOnlySettingsFile(t *testing.T) {
 	f := newFixture(t)
+	// Deliberate historical deviation, kept: this recipe also runs on an
+	// unchanged pre-P2 baseline, where init left .teamup/config.json; removing
+	// it there lets the baseline reach the P2 assertion. On a P2 build the file
+	// does not exist and nothing is written or read.
 	if err := os.Remove(filepath.Join(f.project, ".teamup", "config.json")); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}

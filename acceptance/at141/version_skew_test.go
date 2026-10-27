@@ -35,6 +35,9 @@ func TestT5OldConnectorAcrossInstall(t *testing.T) {
 	baseline(t, r, c)
 	roomID := r.roomID()
 	r.mustRun(r.path, "server", "down")
+	// From here the project runs the build under test, which has no `server
+	// on-demand`: the same timeline steps are `config set on_demand` (P2 D9).
+	// Before the install the old build's own command is kept.
 	r.install(builtBinary)
 	migrate(t, roomID, r.path)
 	r.up()
@@ -93,7 +96,7 @@ func migrate(t *testing.T, roomID, projectPath string) {
 func TestT9InstallTimelineReplay(t *testing.T) {
 	old := buildAt(t, oldCommit())
 	r := newRoomWith(t, old, old)
-	r.mustRun(r.path, "server", "on-demand", "on")
+	r.mustRun(r.path, "config", "set", "on_demand", "true")
 	c := r.joinClaude("41000000-0000-4000-8000-000000000009")
 	baseline(t, r, c)
 	roomID := r.roomID()
@@ -101,19 +104,19 @@ func TestT9InstallTimelineReplay(t *testing.T) {
 	if v, err := strconv.Atoi(os.Getenv("AT141_OUTAGE")); err == nil && v > 0 {
 		outage = time.Duration(v) * time.Second
 	}
-	r.mustRun(r.path, "server", "on-demand", "off")
+	r.mustRun(r.path, "config", "set", "on_demand", "false")
 	r.mustRun(r.path, "server", "down")
 	time.Sleep(outage / 2)
 	r.install(builtBinary)
 	migrate(t, roomID, r.path)
 	time.Sleep(outage / 2)
-	r.mustRun(r.path, "server", "on-demand", "on")
+	r.mustRun(r.path, "config", "set", "on_demand", "true")
 	r.mustRun(r.path, "server", "ensure")
 	time.Sleep(50 * time.Second)
-	r.mustRun(r.path, "server", "on-demand", "off")
+	r.mustRun(r.path, "config", "set", "on_demand", "false")
 	r.mustRun(r.path, "server", "down")
 	time.Sleep(9 * time.Second)
-	r.mustRun(r.path, "server", "on-demand", "on")
+	r.mustRun(r.path, "config", "set", "on_demand", "true")
 	r.mustRun(r.path, "server", "ensure")
 	t.Logf("replayed the install timeline; the connector still runs %s", oldCommit())
 	time.Sleep(60 * time.Second) // idle
