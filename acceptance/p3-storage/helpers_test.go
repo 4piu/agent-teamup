@@ -154,17 +154,22 @@ type listedMessage struct {
 	Text string
 }
 
-// listMessages reads the whole message history with the page limit the room
-// accepts (1-100) and pages forward by after_sequence until a page is empty.
-// Any non-200 answer fails the test, so an empty list can never be a silent
-// read error. It returns the messages and the raw text of every page.
-func (f *fixture) listMessages(handle string) ([]listedMessage, string) {
+// listMessages reads the whole message history with an accepted page size
+// (1-100) and pages forward by after_sequence (route facts, exact product
+// ec7c0a0e: GET /v1/messages?limit=N&after_sequence=S, answer
+// {"messages":[...],"has_more":bool}, each message carrying accepted_sequence;
+// forward paging uses the last accepted_sequence). It follows has_more to the
+// end and fails the test on any non-200 answer, parse error, missing has_more,
+// page larger than the page size, a page that does not move forward, or a
+// has_more page that is not full. It returns the messages, the raw text of
+// every page, and the number of pages.
+func (f *fixture) listMessages(handle string, pageSize int) ([]listedMessage, string, int) {
 	f.t.Helper()
 	var all []listedMessage
 	var raw strings.Builder
 	cursor := int64(0)
-	for page := 1; page <= 200; page++ {
-		path := fmt.Sprintf("/v1/messages?limit=100&after_sequence=%d", cursor)
+	for page := 1; page <= 500; page++ {
+		path := fmt.Sprintf("/v1/messages?limit=%d&after_sequence=%d", pageSize, cursor)
 		r := f.do(http.MethodGet, path, handle, nil)
 		fmt.Fprintf(&raw, "GET %s\nHTTP %d, %d bytes\n\n%s\n\n", path, r.Status, len(r.Body), r.Body)
 		if r.Status != http.StatusOK {
@@ -178,29 +183,39 @@ func (f *fixture) listMessages(handle string) ([]listedMessage, string) {
 					Text string `json:"text"`
 				} `json:"content"`
 			} `json:"messages"`
+			HasMore *bool `json:"has_more"`
 		}
 		if err := json.Unmarshal(r.Body, &out); err != nil {
 			f.t.Fatalf("message list page %d does not decode: %v\n%s", page, err, r.Body)
 		}
-		if len(out.Messages) == 0 {
-			return all, raw.String()
+		if out.HasMore == nil {
+			f.t.Fatalf("message list page %d has no has_more field:\n%s", page, r.Body)
+		}
+		if len(out.Messages) > pageSize {
+			f.t.Fatalf("message list page %d holds %d messages, more than the page size %d", page, len(out.Messages), pageSize)
 		}
 		for _, m := range out.Messages {
-			if m.Seq <= cursor {
-				f.t.Fatalf("message list page %d does not move forward: sequence %d after cursor %d", page, m.Seq, cursor)
+			if m.ID == "" || m.Seq <= cursor {
+				f.t.Fatalf("message list page %d does not move forward: id %q sequence %d after cursor %d", page, m.ID, m.Seq, cursor)
 			}
 			cursor = m.Seq
 			all = append(all, listedMessage{ID: m.ID, Seq: m.Seq, Text: m.Content.Text})
 		}
+		if !*out.HasMore {
+			return all, raw.String(), page
+		}
+		if len(out.Messages) != pageSize {
+			f.t.Fatalf("message list page %d says has_more but holds %d of %d messages", page, len(out.Messages), pageSize)
+		}
 	}
-	f.t.Fatal("message list did not end within 200 pages")
-	return nil, ""
+	f.t.Fatal("message list did not end within 500 pages")
+	return nil, "", 0
 }
 
 // messageTexts lists the stored message texts oldest first.
 func (f *fixture) messageTexts(handle string) []string {
 	f.t.Helper()
-	list, _ := f.listMessages(handle)
+	list, _, _ := f.listMessages(handle, 100)
 	var texts []string
 	for _, m := range list {
 		texts = append(texts, m.Text)

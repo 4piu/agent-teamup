@@ -51,9 +51,10 @@ func TestB1BackupAndRestore(t *testing.T) {
 	memberID, _ := f.connectOrFatal("b1", "B1 Agent")
 	channel := f.channelID(op)
 	file := []byte("b1 attachment bytes\n")
-	f.post(op, channel, memberID, "b1 first", nil)
+	first := f.post(op, channel, memberID, "b1 first", nil)
 	withFile := f.post(op, channel, memberID, "b1 with file", file)
-	f.post(op, channel, memberID, "b1 last", nil)
+	last := f.post(op, channel, memberID, "b1 last", nil)
+	admitted := []string{first.ID, withFile.ID, last.ID}
 	if len(withFile.Attachments) != 1 {
 		t.Fatalf("fixture precondition: attachment was not admitted: %+v", withFile)
 	}
@@ -64,10 +65,24 @@ func TestB1BackupAndRestore(t *testing.T) {
 	if r := f.do(http.MethodPut, "/v1/config/settings", op, map[string]any{"expected_revision": doc.Revision, "values": map[string]any{"excerpt_bytes": 321}}); r.Status != http.StatusOK {
 		t.Fatalf("fixture precondition: edit a setting: %d %s", r.Status, r.Body)
 	}
-	wantList, _ := f.listMessages(op)
-	// The comparison must not be vacuous: the three sent messages must be in the source list.
-	if len(wantList) < 3 {
-		t.Fatalf("fixture precondition: the source list holds %d messages, want at least the 3 sent", len(wantList))
+	// Page size 2 forces several pages for the known messages. The comparison
+	// must not be vacuous: the three admitted message IDs must be in the source
+	// list, in the order they were sent.
+	wantList, _, wantPages := f.listMessages(op, 2)
+	if wantPages < 2 {
+		t.Fatalf("fixture precondition: the source list came in %d page(s) of 2, want several", wantPages)
+	}
+	pos := map[string]int{}
+	for i, m := range wantList {
+		pos[m.ID] = i
+	}
+	prev := -1
+	for _, id := range admitted {
+		at, ok := pos[id]
+		if !ok || at <= prev {
+			t.Fatalf("fixture precondition: admitted message %s is missing or out of order in the source list %v", id, wantList)
+		}
+		prev = at
 	}
 	var wantTexts []string
 	for _, m := range wantList {
@@ -94,7 +109,11 @@ func TestB1BackupAndRestore(t *testing.T) {
 	restoreInto(t, path, g.teamup())
 	g.up()
 	gop := g.sender()
-	gotList, _ := g.listMessages(gop)
+	gotList, gotRaw, gotPages := g.listMessages(gop, 2)
+	_ = os.WriteFile(filepath.Join(g.root, "b1-restored-list.txt"), []byte(gotRaw), 0o600)
+	if gotPages < 2 {
+		t.Fatalf("restored list came in %d page(s) of 2, want several", gotPages)
+	}
 	if len(gotList) != len(wantList) {
 		t.Fatalf("restored %d messages, want %d: %v", len(gotList), len(wantList), gotList)
 	}
@@ -292,9 +311,9 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 	restoreInto(t, path, g.teamup())
 	g.up()
 	gop := g.sender()
-	listedAll, rawPages := g.listMessages(gop)
+	listedAll, rawPages, restoredPages := g.listMessages(gop, 3)
 	listFile := filepath.Join(g.root, "b2-restored-list.txt")
-	_ = os.WriteFile(listFile, []byte("every page of GET /v1/messages (limit 100, paged by after_sequence) as the restored room's human operator\n\n"+rawPages), 0o600)
+	_ = os.WriteFile(listFile, []byte("every page of GET /v1/messages (limit 3, paged by after_sequence, has_more) as the restored room's human operator\n\n"+rawPages), 0o600)
 	// Correlate with the restored database: its message IDs against the list.
 	dbIDs := restoredMessageIDs(t, filepath.Join(g.teamup(), "data", "room.sqlite3"))
 	inList := map[string]bool{}
@@ -313,6 +332,9 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 	if len(dbIDs) > 0 && missingFromList > 0 {
 		t.Fatalf("the restored database holds %d messages but the list lacks %d of them; see %s", len(dbIDs), missingFromList, listFile)
 	}
+	if restoredPages < 2 {
+		t.Fatalf("the restored list came in %d page(s) of 3, want several; see %s", restoredPages, listFile)
+	}
 	if len(listedAll) != len(dbIDs) {
 		t.Fatalf("the paged list has %d messages, the restored database %d; see %s", len(listedAll), len(dbIDs), listFile)
 	}
@@ -327,6 +349,16 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 	}
 	if k < 5 {
 		t.Fatalf("restored only %d of the messages sent before the backup began: %v", k, got)
+	}
+	// The restored messages are the admitted ones: IDs equal the IDs the sends returned.
+	idOf := map[string]string{}
+	for _, m := range listedAll {
+		idOf[m.Text] = m.ID
+	}
+	for i := 0; i < k; i++ {
+		if want := results[i].id.ID; idOf[sprintf("b2-%03d", i+1)] != want {
+			t.Fatalf("restored message b2-%03d has ID %q, the send returned %q; see %s", i+1, idOf[sprintf("b2-%03d", i+1)], want, listFile)
+		}
 	}
 	for i := 0; i < k; i++ {
 		if results[i].file == nil {
