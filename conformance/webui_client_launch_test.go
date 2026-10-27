@@ -116,7 +116,7 @@ func TestR7BFirstPartyWebUILaunch(t *testing.T) {
 	}
 
 	disabledProject := harness.project(t, "client-on-demand-disabled")
-	harness.run(t, disabledProject, "server", "on-demand", "off")
+	harness.run(t, disabledProject, "config", "set", "on_demand", "false")
 	disabledOutput := filepath.Join(harness.root, "client-disabled.json")
 	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
 		entrypoint := document["entrypoint"].(map[string]any)

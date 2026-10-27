@@ -173,21 +173,24 @@ func (harness *conformanceHarness) project(t *testing.T, name string) string {
 
 func setProjectIntSetting(t *testing.T, project, name string, value int64) {
 	t.Helper()
-	path := filepath.Join(project, ".teamup", "config.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document map[string]any
-	if err = json.Unmarshal(data, &document); err != nil {
+	path := filepath.Join(project, ".teamup", "config", "settings.json")
+	document := map[string]any{"format_version": 2}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &document); err != nil {
+			t.Fatal(err)
+		}
+	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	document[name] = value
-	data, err = json.Marshal(document)
+	data, err := json.Marshal(document)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(path, data, 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

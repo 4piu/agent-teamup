@@ -135,7 +135,7 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 
 	runReleaseCommand(t, target, project, environment, "init", ".")
 	runReleaseCommand(t, target, project, environment, "install", bootstrap)
-	runReleaseCommand(t, target, project, environment, "server", "on-demand", "on")
+	runReleaseCommand(t, target, project, environment, "config", "set", "on_demand", "true")
 	dryRun := runReleaseCommand(t, target, project, environment, "connector", "codex", "install", "--dry-run")
 	if !bytes.Contains(dryRun, []byte("Dry run only")) {
 		t.Fatalf("connector dry run was not explicit:\n%s", dryRun)

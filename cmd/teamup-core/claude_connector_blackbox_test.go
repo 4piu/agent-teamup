@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -21,11 +22,41 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// configTreeSnapshot renders every file under the config folder as
+// "relative name, mode, content" lines in name order; a missing folder is the
+// empty snapshot.
+func configTreeSnapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		fmt.Fprintf(&b, "%s %v %q\n", rel, info.Mode(), data)
+		return nil
+	})
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return b.String()
+}
 
 func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if testing.Short() {
@@ -37,22 +68,17 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configPath, err := localruntime.ProjectConfigPath(selected.Root, selected.Binding.ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	configBefore, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The runtime config is the whole .teamup/config folder (P2 D1); the
+	// oracle compares every file in it, not one file that may be absent.
+	configDir := filepath.Join(selected.Root, ".teamup", "config")
+	configBefore := configTreeSnapshot(t, configDir)
 
 	dryRun := harness.mustRun(t, projectPath, "connector", "claude", "install", "--dry-run")
 	if !strings.Contains(dryRun, "Dry run only; no files were changed.") {
 		t.Fatalf("dry-run output = %s", dryRun)
 	}
-	configAfter, err := os.ReadFile(configPath)
-	if err != nil || !bytes.Equal(configAfter, configBefore) {
-		t.Fatalf("dry run changed project runtime config: %v", err)
+	if configAfter := configTreeSnapshot(t, configDir); configAfter != configBefore {
+		t.Fatalf("dry run changed project runtime config\nbefore=%s\nafter=%s", configBefore, configAfter)
 	}
 	if _, err := os.Stat(filepath.Join(projectPath, ".mcp.json")); !os.IsNotExist(err) {
 		t.Fatalf("dry run created Claude MCP config: %v", err)
@@ -66,10 +92,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 		!strings.Contains(installed, "review them with /mcp and /hooks in Claude") {
 		t.Fatalf("install output = %s", installed)
 	}
-	firstConfig, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	firstConfig := configTreeSnapshot(t, configDir)
 	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "installed")
 	firstMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
 	if err != nil || !bytes.Contains(firstMCP, []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`)) || !bytes.Contains(firstMCP, []byte(`"TEAMUP_EXPECTED_ROOM_ID": "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(firstMCP, []byte(`"command": "teamup"`)) {
@@ -93,11 +116,8 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if !strings.Contains(second, "Claude connector installed for project "+selected.Binding.ProjectID) {
 		t.Fatalf("second install output = %s", second)
 	}
-	secondConfig, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(secondConfig, firstConfig) {
+	secondConfig := configTreeSnapshot(t, configDir)
+	if secondConfig != firstConfig {
 		t.Fatalf("idempotent install changed runtime config\nfirst=%s\nsecond=%s", firstConfig, secondConfig)
 	}
 	secondMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))

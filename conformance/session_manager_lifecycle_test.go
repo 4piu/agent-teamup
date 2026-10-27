@@ -408,8 +408,8 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	intentionalAcquire := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, firstReleasedRevision)
 	harness.run(t, project, "service", "invoke", serviceID, "controller.acquire",
 		"--input", intentionalAcquire, "--idempotency-key", "r7a-acquire-before-intentional-down", "--yes", "--json")
-	if setting := harness.run(t, project, "server", "agents-after-restart"); !strings.Contains(string(setting), "last_state") {
-		t.Fatalf("default agents-after-restart = %q", setting)
+	if setting := harness.run(t, project, "config", "show"); !strings.Contains(string(setting), "agents_after_server_restart: last_state") {
+		t.Fatalf("default agents_after_server_restart = %q", setting)
 	}
 	resumesBeforeRetainedDown := countFixtureEvents(t, codexHome, "thread_resumed")
 	harness.run(t, project, "server", "down", "--force")
@@ -464,7 +464,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	// intent even though the exact conversation remains resumable. The
 	// earlier hard-crash cut proved the opposite path without an explicit
 	// acquire request.
-	harness.run(t, project, "server", "agents-after-restart", "off")
+	harness.run(t, project, "config", "set", "agents_after_server_restart", "off")
 	resumesBeforeIntentionalDown := countFixtureEvents(t, codexHome, "thread_resumed")
 	harness.run(t, project, "server", "down", "--force")
 	harness.run(t, project, "server", "up", "-d")

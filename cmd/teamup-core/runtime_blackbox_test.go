@@ -327,7 +327,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	}
 
 	onDemand := harness.newProject(t, "on-demand")
-	harness.mustRun(t, onDemand, "server", "on-demand", "off")
+	harness.mustRun(t, onDemand, "config", "set", "on_demand", "false")
 	held := harness.mustRun(t, onDemand, "server", "up", "-d")
 	heldPID := statusPID(t, held)
 	reusedWhileOff := harness.mustRun(t, onDemand, "server", "ensure")
@@ -338,7 +338,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if output, err := harness.run(onDemand, nil, "server", "ensure"); err == nil || !strings.Contains(output, "disabled") {
 		t.Fatalf("cold disabled ensure: err=%v output=%q", err, output)
 	}
-	harness.mustRun(t, onDemand, "server", "on-demand", "on")
+	harness.mustRun(t, onDemand, "config", "set", "on_demand", "true")
 	harness.mustRun(t, onDemand, "server", "ensure")
 	harness.mustRun(t, onDemand, "__test", "hold", "on")
 	time.Sleep(350 * time.Millisecond)
@@ -775,17 +775,22 @@ func waitForDescriptorState(t *testing.T, path string, want localruntime.Runtime
 
 // Reading the room or a status report is never activity: on a stopped
 // on-demand server these commands report that it is not running and leave it
-// stopped. A change to the room is a use and starts it.
+// stopped. A change to the room is a use and starts it. "chat settings" is
+// retired from the stopped-read list: the command and its room_settings route
+// are gone (P2 D14); "config show" reads files and works with the room
+// stopped by design (D9), and "config set" with it stopped writes the file
+// without starting the room, so the change-starts-the-room oracle now uses
+// "chat status".
 func TestReadOnlyCommandsNeverStartTheServer(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "read-only-passive")
 	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "server", "on-demand", "on")
+	harness.mustRun(t, projectPath, "config", "set", "on_demand", "true")
 	harness.mustRun(t, projectPath, "server", "ensure")
 	harness.mustRun(t, projectPath, "server", "down")
 	for _, command := range [][]string{
 		{"chat", "members"}, {"chat", "channels"}, {"chat", "snapshot"}, {"chat", "history"},
-		{"chat", "inbox"}, {"chat", "deliveries"}, {"chat", "settings"},
+		{"chat", "inbox"}, {"chat", "deliveries"},
 		{"plugin", "status", "teamup.session-manager"}, {"service", "operations", "teamup.session-manager"},
 	} {
 		output, err := harness.run(projectPath, nil, command...)
@@ -796,27 +801,31 @@ func TestReadOnlyCommandsNeverStartTheServer(t *testing.T) {
 			t.Fatalf("%v started the server (state %s): %s", command, state, output)
 		}
 	}
-	harness.mustRun(t, projectPath, "chat", "settings", "--allow-dismissed-rejoin", "off")
+	harness.mustRun(t, projectPath, "chat", "status", "available")
 	if state := statusField(harness.mustRun(t, projectPath, "server", "status"), "State"); state != "running" {
 		t.Fatalf("a settings change did not start the server: state %s", state)
 	}
 }
 
-// setConfigInt sets one integer key in a project's config file, keeping every
-// other key.
+// setConfigInt sets one integer key in a project's config/settings.json,
+// keeping every other key. A missing file starts from format_version 2.
 func setConfigInt(t *testing.T, projectPath, name string, value int64) {
 	t.Helper()
-	path := filepath.Join(projectPath, ".teamup", "config.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
+	path := filepath.Join(projectPath, ".teamup", "config", "settings.json")
+	document := map[string]any{"format_version": 2}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &document); err != nil {
+			t.Fatal(err)
+		}
+	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	document[name] = value
-	if data, err = json.Marshal(document); err != nil {
+	data, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
