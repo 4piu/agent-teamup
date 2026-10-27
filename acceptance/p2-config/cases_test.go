@@ -181,7 +181,7 @@ func TestC4InvalidReloadChangesNothing(t *testing.T) {
 			bad := settingsWith(pairs...)
 			f.writeConfig("settings.json", bad)
 			written := f.snapshot()
-			out := f.must("config", "reload")
+			out := f.refused("config", "reload")
 			if !strings.Contains(out, "Nothing applied.") {
 				t.Fatalf("reload must print `Nothing applied.`:\n%s", out)
 			}
@@ -613,7 +613,7 @@ func TestC13TemplatesFormatAndRoomSection(t *testing.T) {
 	bad := strings.Replace(good, `"codex-app-server"`, `"nope"`, 1)
 	f.writeConfig("templates.json", bad)
 	written := f.snapshot()
-	out := f.must("config", "reload")
+	out := f.refused("config", "reload")
 	if !strings.Contains(out, "Nothing applied.") || !strings.Contains(out, "templates.json: dev.adapter: ") {
 		t.Fatalf("format-invalid template must be refused with its line:\n%s", out)
 	}
@@ -700,10 +700,10 @@ func TestC15CommandLineWithRoomStopped(t *testing.T) {
 	if !strings.HasPrefix(shown, "The room isn't running. Showing saved values.") || !strings.Contains(shown, "normal_delay_ms") || !strings.Contains(shown, "—") {
 		t.Fatalf("stopped show (A4 item 3):\n%s", shown)
 	}
-	if out, errOut, code := f.run("config", "set", "no_such_key", "1"); code == 0 || !strings.Contains(out+errOut, "no_such_key") {
+	if out, errOut, code := f.run("config", "set", "no_such_key", "1"); code != 1 || !strings.Contains(out+errOut, "no_such_key") {
 		t.Fatalf("unknown key must be refused and named (exit %d):\n%s%s", code, out, errOut)
 	}
-	if _, _, code := f.run("config", "set", "excerpt_bytes", "1"); code == 0 {
+	if _, _, code := f.run("config", "set", "excerpt_bytes", "1"); code != 1 {
 		t.Fatal("an out-of-range stopped set must be refused")
 	}
 	if !strings.Contains(f.readConfig("settings.json"), "1100") {
@@ -766,7 +766,7 @@ func TestC3ServiceReceivesOnlyItsOwnAddressedCopy(t *testing.T) {
 
 	// a refused reload and an unchanged reload send it nothing
 	f.writeConfig("plugins/p2.fixture.json", "{ not json")
-	if out := f.must("config", "reload"); !strings.Contains(out, "Nothing applied.") {
+	if out := f.refused("config", "reload"); !strings.Contains(out, "Nothing applied.") {
 		t.Fatalf("refused reload:\n%s", out)
 	}
 	sf.expectAddressed(base, 1, 5*time.Second)
@@ -804,7 +804,7 @@ func TestC13HostReceivesTemplateChanges(t *testing.T) {
 	f.waitFor(actionTimeout, func() bool { return strings.Contains(host.section("templates"), "model-b") }, "the host's section to show the new model")
 
 	f.writeConfig("templates.json", template("model-c", "nope"))
-	out := f.must("config", "reload")
+	out := f.refused("config", "reload")
 	if !strings.Contains(out, "Nothing applied.") || !strings.Contains(out, "templates.json: dev.adapter: ") {
 		t.Fatalf("format-invalid template must be refused:\n%s", out)
 	}
@@ -812,4 +812,19 @@ func TestC13HostReceivesTemplateChanges(t *testing.T) {
 	if section := host.section("templates"); !strings.Contains(section, "model-b") || strings.Contains(section, "model-c") {
 		t.Fatalf("the host must keep the old templates, has %q", section)
 	}
+}
+
+// refused runs a command that the contract says is refused (A7): exit 1, and
+// for `config reload` the output begins `Nothing applied.`. It returns the
+// combined output; any other exit code is a failure of the oracle.
+func (f *fixture) refused(args ...string) string {
+	f.t.Helper()
+	out, errOut, code := f.run(args...)
+	if code != 1 {
+		f.t.Fatalf("%v: exit %d, want 1 (A7)\nstdout:\n%s\nstderr:\n%s", args, code, out, errOut)
+	}
+	if len(args) >= 2 && args[0] == "config" && args[1] == "reload" && !strings.HasPrefix(out, "Nothing applied.") {
+		f.t.Fatalf("refused reload output must begin `Nothing applied.`:\n%s", out)
+	}
+	return out + errOut
 }
