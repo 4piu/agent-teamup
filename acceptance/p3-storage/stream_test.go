@@ -375,7 +375,9 @@ func TestD4ReconnectBackoff(t *testing.T) {
 			time.Sleep(2 * time.Millisecond)
 		}
 	}()
+	stopBegan := time.Now()
 	f.down()
+	stopDone := time.Now()
 	select {
 	case <-bound:
 	case <-time.After(10 * time.Second):
@@ -403,7 +405,7 @@ func TestD4ReconnectBackoff(t *testing.T) {
 	mu.Lock()
 	stamps := append([]time.Time{}, dials...)
 	mu.Unlock()
-	t.Logf("recorder bound %s after the stop began; observation cutoff %s; dials recorded until %s", boundAt.Format("15:04:05.000000"), cutoff.Format("15:04:05.000000"), time.Now().Format("15:04:05.000000"))
+	t.Logf("room stop began %s, finished %s; recorder bound %s; observation cutoff %s; dials recorded until %s", stopBegan.Format("15:04:05.000000"), stopDone.Format("15:04:05.000000"), boundAt.Format("15:04:05.000000"), cutoff.Format("15:04:05.000000"), time.Now().Format("15:04:05.000000"))
 	attempts, boundary, err := groupAttempts(stamps, cutoff)
 	if boundary != "" {
 		t.Logf("observation boundary: %s", boundary)

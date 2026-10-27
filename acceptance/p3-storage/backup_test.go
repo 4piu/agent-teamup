@@ -278,8 +278,35 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 	g.up()
 	gop := g.sender()
 	raw := g.do(http.MethodGet, "/v1/messages?limit=500", gop, nil)
-	t.Logf("restored message list response: HTTP %d, %d bytes: %.3000s", raw.Status, len(raw.Body), raw.Body)
-	got := g.messageTexts(gop)
+	listFile := filepath.Join(g.root, "b2-restored-list.txt")
+	_ = os.WriteFile(listFile, []byte(sprintf("GET /v1/messages?limit=500 as the restored room's human operator\nHTTP %d, %d bytes\n\n%s\n", raw.Status, len(raw.Body), raw.Body)), 0o600)
+	// Correlate with the restored database: its message IDs against the list.
+	dbIDs := restoredMessageIDs(t, filepath.Join(g.teamup(), "data", "room.sqlite3"))
+	var listed struct {
+		Messages []struct {
+			ID      string `json:"id"`
+			Content struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	_ = json.Unmarshal(raw.Body, &listed)
+	inList := map[string]bool{}
+	var got []string
+	for _, m := range listed.Messages {
+		inList[m.ID] = true
+		got = append(got, m.Content.Text)
+	}
+	missingFromList := 0
+	for _, id := range dbIDs {
+		if !inList[id] {
+			missingFromList++
+		}
+	}
+	t.Logf("restored room: database holds %d messages, list returned HTTP %d with %d, %d database IDs absent from the list; full response in %s", len(dbIDs), raw.Status, len(listed.Messages), missingFromList, listFile)
+	if len(dbIDs) > 0 && missingFromList > 0 {
+		t.Fatalf("the restored database holds %d messages but the list lacks %d of them (HTTP %d); see %s", len(dbIDs), missingFromList, raw.Status, listFile)
+	}
 	k := 0
 	for _, text := range got {
 		if strings.HasPrefix(text, "b2-") {
@@ -396,4 +423,28 @@ func TestB4SecondBackupWhileOneRuns(t *testing.T) {
 		_ = first.Process.Kill()
 		t.Fatal("the first backup did not finish within 120 s")
 	}
+}
+
+// restoredMessageIDs lists the message IDs in a room database, read-only.
+func restoredMessageIDs(t *testing.T, db string) []string {
+	t.Helper()
+	conn, err := sql.Open("sqlite", "file:"+db+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	rows, err := conn.Query(`SELECT message_id FROM messages ORDER BY accepted_sequence`)
+	if err != nil {
+		t.Fatalf("read the restored database's messages: %v", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	return ids
 }
