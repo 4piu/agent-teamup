@@ -35,7 +35,7 @@ func TestLocalRuntimePinsResolvedExecutablesInPreparedProfile(t *testing.T) {
 
 func TestDefaultTeamupExecutableUsesSelectedRoomCoreNotPATH(t *testing.T) {
 	root := t.TempDir()
-	bin := filepath.Join(root, ".teamup", "bin")
+	bin := filepath.Join(root, ".teamup", "programs", "core")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}

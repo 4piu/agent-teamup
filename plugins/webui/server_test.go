@@ -79,7 +79,7 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 	switch {
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/sessions/operator":
 		data, _ := io.ReadAll(request.Body)
-		if string(data) != `{"attach_human":true}` || request.Header.Get("Authorization") != "" {
+		if string(data) != `{"attach_human":true,"connector_protocol":1}` || request.Header.Get("Authorization") != "" {
 			http.Error(writer, "bad bootstrap", http.StatusBadRequest)
 			return
 		}

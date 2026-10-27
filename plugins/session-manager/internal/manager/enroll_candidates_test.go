@@ -41,7 +41,7 @@ func openCodeOnPath(t *testing.T, workspace string) {
 	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte("#!/bin/sh\nprintf '2.0.22\\n'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	core := filepath.Join(workspace, ".teamup", "bin")
+	core := filepath.Join(workspace, ".teamup", "programs", "core")
 	if err := os.MkdirAll(core, 0o700); err != nil {
 		t.Fatal(err)
 	}
