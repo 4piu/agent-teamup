@@ -466,6 +466,26 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	}); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("destroy: configuration folder ownership: %w", err)
 	}
+	// Plugin data is project-owned runtime state. Plugins receive only their
+	// classified private directory and cannot place user files outside it.
+	pluginDataRoot := filepath.Join(state, "data", "plugins")
+	if err := filepath.WalkDir(pluginDataRoot, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(state, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			allowedDirs[rel] = true
+		} else {
+			allowedFiles[rel] = true
+		}
+		return nil
+	}); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("destroy: plugin data ownership: %w", err)
+	}
 	var pin *toolchain.Document
 	if doc, err := toolchain.Read(plan.Root); err == nil {
 		pin = &doc

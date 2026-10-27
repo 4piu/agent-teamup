@@ -559,7 +559,7 @@ func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *t
 	if _, err := plugininstall.InstallLocal(context.Background(), root, bundle); err != nil {
 		t.Fatal(err)
 	}
-	secret := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active", "token")
+	secret := filepath.Join(root, ".teamup", "data", "plugins", "fixture.service", "token")
 	writeTestFile(t, secret, "private credential")
 	plan, err := Preview(context.Background(), root)
 	if err != nil {
@@ -728,10 +728,10 @@ func TestRecognizedNameWithWrongTypeStopsDestroy(t *testing.T) {
 }
 
 // The Claude connector's per-session lifecycle and runtime records are
-// derived runtime state: destroy removes them, and still keeps a foreign file beside them.
+// derived runtime state: destroy removes them and the plugin-owned data beside them.
 func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 	root := testRoot(t)
-	directory := filepath.Join(root, ".teamup", "state", "claude")
+	directory := filepath.Join(root, ".teamup", "data", "plugins", "claude")
 	record := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.json")
 	lock := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.lock")
 	runtime := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.runtime.json")
@@ -750,7 +750,7 @@ func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 	if err != nil {
 		t.Fatalf("event records blocked destroy: %v", err)
 	}
-	if len(plan.Retained) != 1 || plan.Retained[0] != foreign {
+	if len(plan.Retained) != 0 {
 		t.Fatalf("retained = %v", plan.Retained)
 	}
 	if err := Execute(context.Background(), plan); err != nil {
@@ -761,7 +761,7 @@ func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 			t.Fatalf("event record %s remains: %v", path, err)
 		}
 	}
-	if contents, err := os.ReadFile(foreign); err != nil || string(contents) != "keep" {
-		t.Fatalf("foreign file was not kept: %q, %v", contents, err)
+	if _, err := os.Lstat(foreign); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("plugin data remains: %v", err)
 	}
 }
