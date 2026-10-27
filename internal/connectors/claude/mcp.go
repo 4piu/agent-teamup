@@ -55,6 +55,8 @@ func enrollmentRefusal(err error) (error, bool) {
 		return err, true
 	case errors.Is(err, localroom.ErrManagedOwned):
 		return fmt.Errorf("this Claude conversation's Teamup member is under managed control; BYOC tools cannot use it (%w)", err), true
+	case errors.Is(err, localroom.ErrReplaced):
+		return err, true
 	}
 	return err, false
 }
@@ -420,6 +422,12 @@ func (connector *Connector) receiptResultWithSettings(ctx context.Context, reque
 func (connector *Connector) present(room Room, rendered connectorchat.RenderedMailbox, presentation connectorchat.MailboxPresentation) (connectorchat.RenderedMailbox, error) {
 	connector.presentMu.Lock()
 	defer connector.presentMu.Unlock()
+	if cause := fenceCause(room); cause != nil {
+		if explained, refused := enrollmentRefusal(cause); refused {
+			return connectorchat.RenderedMailbox{}, explained
+		}
+		return connectorchat.RenderedMailbox{}, cause
+	}
 	decorated := rendered
 	var err error
 	if !rendered.RoomPolicyRead && rendered.PresentedRoomInstructions == nil {
@@ -1004,7 +1012,7 @@ func (connector *Connector) bindIntent(passive bool) (Room, error) {
 	room, err := connector.factory(roomCtx, connector.expectedSubject)
 	if explained, refused := enrollmentRefusal(err); refused {
 		connector.refusal, connector.refusalUntil = explained, time.Now().Add(refusalTTL)
-		if errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, connectorchat.ErrPinConflict) {
+		if errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, localroom.ErrReplaced) || errors.Is(err, connectorchat.ErrPinConflict) {
 			connector.refusalUntil = time.Time{}
 		}
 		return nil, explained
@@ -1083,7 +1091,7 @@ func (connector *Connector) detachFencedLocked(room Room, cause error) (context.
 	}
 	if refused {
 		connector.refusal, connector.refusalUntil = explained, time.Now().Add(refusalTTL)
-		if errors.Is(cause, localroom.ErrMemberDismissed) || errors.Is(cause, connectorchat.ErrPinConflict) {
+		if errors.Is(cause, localroom.ErrMemberDismissed) || errors.Is(cause, localroom.ErrReplaced) || errors.Is(cause, connectorchat.ErrPinConflict) {
 			connector.refusalUntil = time.Time{}
 		}
 	}

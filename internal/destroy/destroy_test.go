@@ -113,10 +113,11 @@ func TestPreviewAndExecuteInitOnlyProject(t *testing.T) {
 	}
 }
 
-func TestDestroyRemovesOwnedStartupDiagnosticButKeepsOtherLogFiles(t *testing.T) {
+func TestDestroyRemovesOwnedServerLogsButKeepsOtherLogFiles(t *testing.T) {
 	root := testRoot(t)
-	logPath := filepath.Join(root, ".teamup", "logs", "latest-startup.json")
-	writeTestFile(t, logPath, `{"room_id":"test"}`)
+	logPath := filepath.Join(root, ".teamup", "logs", "server.log")
+	writeTestFile(t, logPath, "current")
+	writeTestFile(t, filepath.Join(root, ".teamup", "logs", "server.previous.log"), "previous")
 	foreign := filepath.Join(root, ".teamup", "logs", "personal.txt")
 	writeTestFile(t, foreign, "keep")
 	plan, err := Preview(context.Background(), root)

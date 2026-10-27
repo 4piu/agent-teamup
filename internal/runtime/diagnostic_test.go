@@ -167,16 +167,16 @@ func TestStatusDoesNotClaimLiveDataFromUnreachableProcess(t *testing.T) {
 	}
 }
 
-func TestServerStderrLogReplacesASymlinkWithoutTouchingItsTarget(t *testing.T) {
+func TestServerLogRotatesAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.T) {
 	logDir := t.TempDir()
 	target := filepath.Join(t.TempDir(), "unrelated.txt")
 	if err := os.WriteFile(target, []byte("keep this unrelated file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, filepath.Join(logDir, serverStderrLog)); err != nil {
+	if err := os.Symlink(target, filepath.Join(logDir, serverLog)); err != nil {
 		t.Fatal(err)
 	}
-	file, err := openServerStderr(logDir)
+	file, err := openServerLog(logDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,12 +187,21 @@ func TestServerStderrLogReplacesASymlinkWithoutTouchingItsTarget(t *testing.T) {
 	if kept, _ := os.ReadFile(target); string(kept) != "keep this unrelated file" {
 		t.Fatalf("symlink target changed: %q", kept)
 	}
-	info, err := os.Lstat(filepath.Join(logDir, serverStderrLog))
+	info, err := os.Lstat(filepath.Join(logDir, serverLog))
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
 		t.Fatalf("log = %v, %v", info, err)
 	}
 	// The whole last line comes back, without the child's own prefix.
 	if got := serverStartupFailure(logDir); got != "server child: a long reason "+strings.Repeat("é", 3000) {
 		t.Fatalf("failure line has %d bytes", len(got))
+	}
+	file, err = openServerLog(logDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	previous, err := os.ReadFile(filepath.Join(logDir, serverPreviousLog))
+	if err != nil || !strings.Contains(string(previous), "server child: a long reason") {
+		t.Fatalf("previous log = %q, %v", previous, err)
 	}
 }

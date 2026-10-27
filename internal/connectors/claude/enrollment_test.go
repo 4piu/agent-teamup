@@ -72,6 +72,22 @@ type fencingRoom struct {
 	cause  error
 }
 
+type blockingMailboxFencingRoom struct {
+	*fencingRoom
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (room *blockingMailboxFencingRoom) Mailbox(ctx context.Context, request connectorchat.MailboxRequest) (connectorchat.MailboxPage, error) {
+	close(room.entered)
+	select {
+	case <-ctx.Done():
+		return connectorchat.MailboxPage{}, ctx.Err()
+	case <-room.release:
+		return room.fencingRoom.Mailbox(ctx, request)
+	}
+}
+
 func (room *fencingRoom) Fenced() <-chan struct{} { return room.fenced }
 func (room *fencingRoom) TerminalCause() error    { return room.cause }
 
@@ -212,6 +228,59 @@ func TestPullOnlyRoomIsRetiredWhenItFencesItself(t *testing.T) {
 	}
 	if n := factory.count(); n != 1 {
 		t.Fatalf("dismissed incarnation reattached %d times", n)
+	}
+}
+
+func TestReplacedFenceIsPermanentForLaterTools(t *testing.T) {
+	first := newFencingPullRoom()
+	factory := &countingFactory{room: first}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, factory.build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connector.Close(context.Background()) })
+	if _, err := connector.readyBYOC(); err != nil {
+		t.Fatal(err)
+	}
+	first.cause = localroom.ErrReplaced
+	close(first.fenced)
+	deadline := time.Now().Add(5 * time.Second)
+	for room, _, _ := connectorState(connector); room != nil; room, _, _ = connectorState(connector) {
+		if time.Now().After(deadline) {
+			t.Fatal("replaced room was not retired")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i := 0; i < 2; i++ {
+		_, _, err := connector.inbox(context.Background(), nil, connectorchat.MailboxRequest{})
+		if !errors.Is(err, localroom.ErrReplaced) || !strings.Contains(err.Error(), localroom.ErrReplaced.Error()) {
+			t.Fatalf("tool after replacement = %v", err)
+		}
+	}
+	if n := factory.count(); n != 1 {
+		t.Fatalf("replaced connector rebound %d times", n)
+	}
+}
+
+func TestInFlightToolReturnsReplacedFence(t *testing.T) {
+	room := &blockingMailboxFencingRoom{fencingRoom: newFencingPullRoom(), entered: make(chan struct{}), release: make(chan struct{})}
+	factory := &countingFactory{room: room}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, factory.build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connector.Close(context.Background()) })
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := connector.inbox(context.Background(), nil, connectorchat.MailboxRequest{})
+		result <- err
+	}()
+	<-room.entered
+	room.cause = localroom.ErrReplaced
+	close(room.fenced)
+	close(room.release)
+	if err := <-result; !errors.Is(err, localroom.ErrReplaced) || !strings.Contains(err.Error(), localroom.ErrReplaced.Error()) {
+		t.Fatalf("in-flight tool after replacement = %v", err)
 	}
 }
 

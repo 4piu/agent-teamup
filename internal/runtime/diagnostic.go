@@ -3,80 +3,33 @@
 package runtime
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
-// startupDiagnostic deliberately lists only non-secret startup facts. One
-// atomically replaced record gives the latest successful startup without a
-// growing command log or stale history after project moves.
-type startupDiagnostic struct {
-	Time              time.Time `json:"time"`
-	RoomID            string    `json:"room_id"`
-	ExecutableVersion string    `json:"executable_version"`
-	ProtocolVersion   int       `json:"protocol_version"`
-	OnDemand          bool      `json:"on_demand"`
-	ManualHold        bool      `json:"manual_hold"`
-	IdleGrace         string    `json:"idle_grace"`
-}
+const (
+	serverLog         = "server.log"
+	serverPreviousLog = "server.previous.log"
+)
 
-func writeStartupDiagnostic(logDir string, record startupDiagnostic) error {
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	if len(data) > 1024 {
-		return fmt.Errorf("startup diagnostic exceeds 1024 bytes")
-	}
-	temporary, err := os.CreateTemp(logDir, ".startup-*")
-	if err != nil {
-		return err
-	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if _, err := temporary.Write(append(data, '\n')); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Sync(); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(temporaryPath, filepath.Join(logDir, "latest-startup.json")); err != nil {
-		return err
-	}
-	directory, err := os.Open(logDir)
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
-}
-
-// serverStderrLog receives the server child's standard error. It is replaced
-// at each start, so it holds what the latest start printed, including optional
-// runtime diagnostics when explicitly enabled.
-const serverStderrLog = "server.stderr.log"
-
-// openServerStderr makes a new private file and renames it into place, so a
-// symlink or other entry at the log's name is replaced, never followed and
-// emptied.
-func openServerStderr(logDir string) (*os.File, error) {
+// openServerLog rotates the prior start and atomically installs a new private
+// current log. Renaming entries never follows a symlink at either name.
+func openServerLog(logDir string) (*os.File, error) {
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return nil, err
 	}
-	file, err := os.CreateTemp(logDir, ".server-stderr-*")
+	current := filepath.Join(logDir, serverLog)
+	previous := filepath.Join(logDir, serverPreviousLog)
+	if err := os.Rename(current, previous); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	file, err := os.CreateTemp(logDir, ".server-log-*")
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Rename(file.Name(), filepath.Join(logDir, serverStderrLog)); err != nil {
+	if err := os.Rename(file.Name(), current); err != nil {
 		file.Close()
 		os.Remove(file.Name())
 		return nil, err
@@ -88,7 +41,7 @@ func openServerStderr(logDir string) (*os.File, error) {
 // starter whose wait for readiness failed; empty when it printed nothing. The
 // latest start's diagnostic is read whole rather than cut to a budget.
 func serverStartupFailure(logDir string) string {
-	data, err := os.ReadFile(filepath.Join(logDir, serverStderrLog))
+	data, err := os.ReadFile(filepath.Join(logDir, serverLog))
 	if err != nil {
 		return ""
 	}

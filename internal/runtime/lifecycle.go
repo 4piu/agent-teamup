@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
@@ -501,7 +500,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	command.Stdout = nil
 	// The child's own error (an unsupported database, for one) is kept in a
 	// private log and reported if it never becomes ready.
-	stderrLog, err := openServerStderr(resolved.paths.StateDir)
+	stderrLog, err := openServerLog(resolved.paths.StateDir)
 	if err != nil {
 		return Status{}, nil, err
 	}
@@ -610,18 +609,6 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	if err := activator.Publish(descriptorValue); err != nil {
 		abortStarted(command, resolved.paths)
 		return Status{}, nil, err
-	}
-	if err := writeStartupDiagnostic(resolved.paths.StateDir, startupDiagnostic{
-		Time: time.Now().UTC(), RoomID: resolved.project.Binding.ProjectID,
-		ExecutableVersion: buildinfo.Current().Version,
-		ProtocolVersion:   localruntime.ProtocolVersion,
-		OnDemand:          resolved.config.OnDemand, ManualHold: options.manual,
-		IdleGrace: options.idleGrace.String(),
-	}); err != nil {
-		// A missing diagnostic must not turn a healthy room into an unavailable
-		// one. Keep the warning fixed so paths or sensitive filesystem details
-		// cannot escape through a connector's stderr.
-		_, _ = fmt.Fprintln(os.Stderr, "teamup: startup diagnostic unavailable")
 	}
 	status = statusFrom(resolved, descriptorValue, health)
 	if !options.foreground {
