@@ -26,14 +26,14 @@ func TestEnsurePluginConfigActiveCreatesOnlyPrivateOwnedTree(t *testing.T) {
 	if err := os.Mkdir(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	active := filepath.Join(state, "plugin-config", "teamup.session-manager", "active")
+	active := filepath.Join(state, "data", "plugins", "teamup.session-manager")
 	if err := ensurePluginConfigActive(root, "teamup.session-manager", active); err != nil {
 		t.Fatal(err)
 	}
 	if err := ensurePluginConfigActive(root, "teamup.session-manager", active); err != nil {
 		t.Fatalf("idempotent active directory: %v", err)
 	}
-	for _, directory := range []string{filepath.Dir(filepath.Dir(active)), filepath.Dir(active), active} {
+	for _, directory := range []string{filepath.Join(state, "data"), filepath.Dir(active), active} {
 		info, err := os.Lstat(directory)
 		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 			t.Fatalf("configuration directory %s = %v, %v", directory, info, err)

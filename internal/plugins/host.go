@@ -167,6 +167,7 @@ type bootstrapDocument struct {
 	PluginID            string `json:"plugin_id"`
 	ServiceID           string `json:"service_id"`
 	ConfigPath          string `json:"config_path,omitempty"`
+	DataPath            string `json:"data_path"`
 	SessionHandle       string `json:"session_handle"`
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
@@ -453,6 +454,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		ProtocolVersion: PluginProtocolVersion, ProjectID: host.projectID, SocketPath: host.socketPath,
 		PluginID: bootstrap.PluginID, ServiceID: bootstrap.ServiceID,
 		ConfigPath:          bootstrap.ConfigPath,
+		DataPath:            bootstrap.ConfigPath,
 		SessionHandle:       string(bootstrap.Issued.Handle),
 		ExpiresAt:           bootstrap.Issued.Session.ExpiresAt.UTC().Format(time.RFC3339Nano),
 		HeartbeatIntervalMS: host.repository.serviceSessions.HeartbeatRecommendation().Milliseconds(),
@@ -591,11 +593,11 @@ func ensurePluginConfigActive(projectRoot, pluginID, configPath string) error {
 		return err
 	}
 	state := filepath.Join(projectRoot, ".teamup")
-	active := filepath.Join(state, "plugin-config", pluginID, "active")
+	active := filepath.Join(state, "data", "plugins", pluginID)
 	if configPath != active {
 		return errors.New("plugin configuration path differs from the selected project directory")
 	}
-	for _, directory := range []string{state, filepath.Dir(filepath.Dir(active)), filepath.Dir(active), active} {
+	for _, directory := range []string{state, filepath.Join(state, "data"), filepath.Dir(active), active} {
 		if directory != state {
 			if err := os.Mkdir(directory, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 				return err

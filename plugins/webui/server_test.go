@@ -223,9 +223,10 @@ func testBootstrap(t *testing.T, socketPath string) ClientBootstrap {
 func testBootstrapFor(t *testing.T, socketPath, projectID string) ClientBootstrap {
 	t.Helper()
 	root := t.TempDir()
-	config := filepath.Join(root, ".teamup", "plugin-config", webUIPluginID, "active")
+	config := filepath.Join(root, ".teamup", "data", "plugins", webUIPluginID)
 	return ClientBootstrap{
 		ConfigPath:      &config,
+		DataPath:        config,
 		ProtocolVersion: supportedProtocolVersion,
 		ProjectID:       projectID,
 		ProjectRoot:     root,

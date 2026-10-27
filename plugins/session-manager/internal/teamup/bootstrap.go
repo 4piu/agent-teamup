@@ -42,6 +42,7 @@ type Bootstrap struct {
 	PluginID            string `json:"plugin_id"`
 	ServiceID           string `json:"service_id"`
 	ConfigPath          string `json:"config_path,omitempty"`
+	DataPath            string `json:"data_path"`
 	SessionHandle       string `json:"session_handle"`
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
@@ -127,8 +128,8 @@ func (document Bootstrap) Validate() error {
 	if document.PluginID != "teamup.session-manager" {
 		return fmt.Errorf("unexpected plugin identity %q", document.PluginID)
 	}
-	if document.SocketPath == "" || document.ConfigPath == "" || document.SessionHandle == "" {
-		return errors.New("bootstrap omits socket, config, or session authority")
+	if document.SocketPath == "" || document.DataPath == "" || document.SessionHandle == "" {
+		return errors.New("bootstrap omits socket, data, or session authority")
 	}
 	if document.SocketPath != fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), document.ProjectID) {
 		return errors.New("bootstrap socket_path is not the bound project abstract address")

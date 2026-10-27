@@ -46,6 +46,7 @@ type clientBootstrapDocument struct {
 	SocketPath      string  `json:"socket_path"`
 	PluginID        string  `json:"plugin_id"`
 	ConfigPath      *string `json:"config_path"`
+	DataPath        string  `json:"data_path"`
 }
 
 type clientProcess struct {
@@ -78,12 +79,13 @@ func RunRegisteredClient(
 		if err != nil {
 			return err
 		}
-		configPath := filepath.Join(launch.ProjectRoot, ".teamup", "plugin-config", manifest.PluginID, "active")
+		configPath := filepath.Join(launch.ProjectRoot, ".teamup", "data", "plugins", manifest.PluginID)
 		document := clientBootstrapDocument{
 			ProtocolVersion: PluginProtocolVersion,
 			ProjectID:       launch.ProjectID, ProjectRoot: launch.ProjectRoot,
 			SocketPath: launch.SocketPath, PluginID: manifest.PluginID,
 			ConfigPath: &configPath,
+			DataPath:   configPath,
 		}
 		payload, err := json.Marshal(document)
 		if err != nil || len(payload) == 0 || len(payload) > MaxBootstrapBytes {

@@ -11,9 +11,9 @@ import (
 
 func TestReadClientBootstrapIsStrictAndCanonical(t *testing.T) {
 	root := t.TempDir()
-	configPath := filepath.Join(root, ".teamup", "plugin-config", "teamup.webui", "active")
-	document := fmt.Sprintf(`{"protocol_version":2,"project_id":"prj_00000000000000000000000000","project_root":%q,"socket_path":%q,"plugin_id":"teamup.webui","config_path":%q}`,
-		root, fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), "prj_00000000000000000000000000"), configPath)
+	configPath := filepath.Join(root, ".teamup", "data", "plugins", "teamup.webui")
+	document := fmt.Sprintf(`{"protocol_version":2,"project_id":"prj_00000000000000000000000000","project_root":%q,"socket_path":%q,"plugin_id":"teamup.webui","config_path":%q,"data_path":%q}`,
+		root, fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), "prj_00000000000000000000000000"), configPath, configPath)
 	bootstrap, err := ReadClientBootstrap(strings.NewReader(document))
 	if err != nil {
 		t.Fatal(err)

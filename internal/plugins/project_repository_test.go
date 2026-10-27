@@ -154,7 +154,7 @@ func TestProjectRepositoryDerivesProjectConfigPathAndRejectsCallerPath(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(fixture.registry.root, ".teamup", "plugin-config", projectRepositoryPluginID, "active")
+	want := filepath.Join(fixture.registry.root, ".teamup", "data", "plugins", projectRepositoryPluginID)
 	if result.Enablement.ConfigPath != want {
 		t.Fatalf("config path = %q, want %q", result.Enablement.ConfigPath, want)
 	}

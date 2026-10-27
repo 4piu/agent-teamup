@@ -28,6 +28,7 @@ type ClientBootstrap struct {
 	SocketPath      string  `json:"socket_path"`
 	PluginID        string  `json:"plugin_id"`
 	ConfigPath      *string `json:"config_path"`
+	DataPath        string  `json:"data_path"`
 }
 
 func ReadClientBootstrap(reader io.Reader) (ClientBootstrap, error) {
@@ -51,7 +52,8 @@ func ReadClientBootstrap(reader io.Reader) (ClientBootstrap, error) {
 		bootstrap.PluginID != webUIPluginID || !validProjectID(bootstrap.ProjectID) ||
 		!canonicalAbsolutePath(bootstrap.ProjectRoot) ||
 		!validCoreEndpoint(bootstrap.ProjectID, bootstrap.SocketPath) || bootstrap.ConfigPath == nil ||
-		*bootstrap.ConfigPath != filepath.Join(bootstrap.ProjectRoot, ".teamup", "plugin-config", webUIPluginID, "active") {
+		bootstrap.DataPath != filepath.Join(bootstrap.ProjectRoot, ".teamup", "data", "plugins", webUIPluginID) ||
+		*bootstrap.ConfigPath != bootstrap.DataPath {
 		return bootstrap, errors.New("client bootstrap contains unsupported or invalid fields")
 	}
 	resolvedRoot, err := filepath.EvalSymlinks(bootstrap.ProjectRoot)

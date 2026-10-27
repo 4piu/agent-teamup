@@ -16,6 +16,7 @@ var validBootstrap = fmt.Sprintf(`{
   "plugin_id":"teamup.session-manager",
   "service_id":"svc_0123456789abcdefghjkmnpqrs",
   "config_path":"/tmp/manager.json",
+  "data_path":"/tmp/teamup-session-manager",
   "session_handle":"opaque-secret",
   "expires_at":"2030-01-02T03:04:05Z",
   "heartbeat_interval_ms":1000,

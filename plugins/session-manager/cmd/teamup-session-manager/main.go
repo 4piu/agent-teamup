@@ -463,7 +463,7 @@ func copilotHome() string {
 // workspace and state location, plus the sections the room handed over in the
 // bootstrap. The old session-manager.json is not read.
 func serviceDocument(bootstrap teamup.Bootstrap) (config.Document, error) {
-	base, err := config.Base(bootstrap.ConfigPath)
+	base, err := config.Base(bootstrap.DataPath)
 	if err != nil {
 		return config.Document{}, err
 	}

@@ -514,7 +514,7 @@ func (repository *ProjectRepository) enableLocked(
 	candidate := current
 	candidate.Enabled = true
 	candidate.DisabledAt = time.Time{}
-	candidate.ConfigPath = filepath.Join(repository.registry.root, ".teamup", "plugin-config", manifest.PluginID, "active")
+	candidate.ConfigPath = filepath.Join(repository.registry.root, ".teamup", "data", "plugins", manifest.PluginID)
 	candidate.RegistrationPath = registration.ManifestPath
 	candidate.RegistrationRevision = registration.Revision
 	if err := ValidateEnablementAgainst(candidate, registration, manifest); err != nil {

@@ -100,7 +100,7 @@ type trustedClientsView struct {
 }
 
 func (launcher *launcher) trustPath() string {
-	return filepath.Join(*launcher.bootstrap.ConfigPath, trustedClientsFile)
+	return filepath.Join(launcher.bootstrap.DataPath, trustedClientsFile)
 }
 
 // readTrust strictly reads the trust document. A missing file reports
