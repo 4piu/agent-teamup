@@ -3,10 +3,13 @@
 package p3storage
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -75,7 +78,7 @@ func TestB1BackupAndRestore(t *testing.T) {
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("backup folder %s mode: %v %v, want 0700", path, info, err)
 	}
-	checkManifest(t, path)
+	checkManifest(t, path, projectID)
 	integrityOK(t, filepath.Join(path, "data", "room.sqlite3"))
 
 	g := newFixture(t) // fresh, stopped project
@@ -142,7 +145,7 @@ func TestB1MissingAttachmentIsNeverSilent(t *testing.T) {
 	if info, err := os.Stat(m[1]); err != nil || !info.IsDir() {
 		t.Fatalf("backup folder %s was not kept: %v", m[1], err)
 	}
-	_, missing := checkManifest(t, m[1])
+	_, missing := checkManifest(t, m[1], f.projectID())
 	if len(missing) != 1 || !strings.Contains(missing[0], sent.Attachments[0]) {
 		t.Fatalf("manifest must mark %s missing, marked %v", sent.Attachments[0], missing)
 	}
@@ -265,7 +268,7 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	checkManifest(t, path)
+	checkManifest(t, path, f.projectID())
 	integrityOK(t, filepath.Join(path, "data", "room.sqlite3"))
 
 	g := newFixture(t)
@@ -309,4 +312,62 @@ func (f *fixture) memberQuiet(handle, id string) string {
 		}
 	}
 	return "missing"
+}
+
+// B4 (second backup while one runs): a real overlap with no seam. Enough
+// attachment data is seeded that one backup runs for several seconds; the
+// second `teamup backup` starts while the first process is still alive and is
+// refused with `A backup is already running.` (contract A10 S1). If the first
+// had already finished the precondition was not met and both runs are recorded.
+func TestB4SecondBackupWhileOneRuns(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	op := f.sender()
+	memberID, _ := f.connectOrFatal("s1", "S1 Agent")
+	channel := f.channelID(op)
+	megabytes := 200
+	if v := os.Getenv("P3_S1_MB"); v != "" {
+		fmt.Sscanf(v, "%d", &megabytes)
+	}
+	for i := 0; i < megabytes/10; i++ {
+		chunk := bytes.Repeat([]byte{byte(i), byte(i >> 8), 'x'}, (10<<20)/3)
+		if _, err := f.postErr(op, channel, memberID, sprintf("s1 seed %03d", i), chunk); err != nil {
+			t.Fatalf("fixture precondition: seed attachment %d of %d: %v", i+1, megabytes/10, err)
+		}
+	}
+	first := exec.Command(f.executable(), "backup")
+	first.Dir, first.Env = f.project, f.env
+	var firstOut bytes.Buffer
+	first.Stdout, first.Stderr = &firstOut, &firstOut
+	started := time.Now()
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- first.Wait() }()
+	time.Sleep(300 * time.Millisecond)
+	out, code, _ := f.backup()
+	var aliveAtRefusal bool
+	select {
+	case <-done:
+		done <- nil
+	default:
+		aliveAtRefusal = true
+	}
+	t.Logf("first backup alive at the second's refusal: %v (started %s ago); second exit %d: %s", aliveAtRefusal, time.Since(started), code, strings.TrimSpace(out))
+	if !aliveAtRefusal {
+		t.Fatalf("precondition not met: the first backup had already finished (%s). Enlarge P3_S1_MB (now %d). first:\n%s\nsecond:\n%s", time.Since(started), megabytes, firstOut.String(), out)
+	}
+	if code == 0 || !strings.Contains(out, "A backup is already running.") {
+		t.Fatalf("second backup while one runs: want `A backup is already running.` and a non-zero exit, got %d:\n%s", code, out)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the first backup did not finish cleanly: %v\n%s", err, firstOut.String())
+		}
+	case <-time.After(120 * time.Second):
+		_ = first.Process.Kill()
+		t.Fatal("the first backup did not finish within 120 s")
+	}
 }

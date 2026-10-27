@@ -4,6 +4,8 @@ package p3storage
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,34 +16,72 @@ const (
 	idleWindow   = 60 * time.Second
 )
 
+// presenceEvents counts operator-stream frames after cutoff that mention the
+// member and a presence or connection change.
+func presenceEvents(l *ledger, member string, cutoff time.Time) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, fr := range l.frames {
+		if fr.At.Before(cutoff) || !strings.Contains(fr.Data, member) {
+			continue
+		}
+		low := strings.ToLower(fr.Event + " " + fr.Data)
+		if strings.Contains(low, "presence") || strings.Contains(low, "connection") {
+			out = append(out, fr.Event+" "+fr.Data)
+		}
+	}
+	return out
+}
+
 // C2: two connector processes act as one member. The first is replaced, says
-// so in its log and next tool result, and stays down for 60 s (contract A8 C2).
+// so in its stderr and next tool result, and stays down for 60 s: no presence
+// or connection event for the member reaches an operator stream after the
+// replacement, and the first connector's stderr shows no reconnect attempt
+// (contract A10 C2).
 func TestC2ReplacedClientStaysDown(t *testing.T) {
 	f := newFixture(t)
 	f.up()
+	op := f.sender()
 	const session = "5a1c0de0-1111-4222-8333-944455566677"
 	first := f.startClaude(session)
 	first.join("p3-c2-first")
 	if text, isErr := first.inbox(); isErr {
 		t.Fatalf("fixture precondition: the first connector cannot read its inbox: %s", text)
 	}
+	watch := f.openLedger(op, f.through(op))
 	second := f.startClaude(session)
 	second.join("p3-c2-second")
 	if text, isErr := second.inbox(); isErr {
 		t.Fatalf("fixture precondition: the second connector cannot read its inbox: %s", text)
 	}
-	start := time.Now()
-	f.waitFor(10*time.Second, func() bool { return strings.Contains(first.log(), tookOverText) }, "the first connector's log line "+tookOverText)
+	f.waitFor(10*time.Second, func() bool { return strings.Contains(first.log(), tookOverText) }, "the first connector's stderr line "+tookOverText)
 	text, _ := first.inbox()
 	if !strings.Contains(text, tookOverText) {
 		t.Fatalf("the replaced connector's next tool result lacks %q:\n%s", tookOverText, text)
 	}
-	// 60 s of quiet: if the first had reconnected it would replace the second.
+	logAtTakeover := first.log()
+	var memberID string
+	for _, m := range f.members(op) {
+		if m.Kind == "agent" {
+			memberID = m.ID
+		}
+	}
+	settled := time.Now().Add(3 * time.Second) // the replacer's own events come first
+	time.Sleep(3 * time.Second)
+	start := time.Now()
 	for time.Since(start) < idleWindow {
 		time.Sleep(5 * time.Second)
 		if again, _ := second.inbox(); strings.Contains(again, tookOverText) {
 			t.Fatalf("after %s the first connector took the member back; the second was replaced:\n%s", time.Since(start), again)
 		}
+	}
+	if events := presenceEvents(watch, memberID, settled); len(events) > 0 {
+		t.Fatalf("%d presence/connection event(s) for the member in the 60 s after the replacement, want none:\n%s", len(events), strings.Join(events, "\n"))
+	}
+	tail := strings.TrimPrefix(first.log(), logAtTakeover)
+	if low := strings.ToLower(tail); strings.Contains(low, "reconnect") || strings.Contains(low, "connecting") {
+		t.Fatalf("the replaced connector's stderr shows a reconnect attempt:\n%s", tail)
 	}
 	if after, _ := first.inbox(); !strings.Contains(after, tookOverText) {
 		t.Fatalf("after 60 s the first connector no longer reports being replaced:\n%s", after)
@@ -49,6 +89,30 @@ func TestC2ReplacedClientStaysDown(t *testing.T) {
 	if strings.Count(second.log(), tookOverText) != 0 {
 		t.Fatalf("the second connector logged a takeover:\n%s", second.log())
 	}
+}
+
+// T1: a real old connector, the Claude connector built from base 15ac914f (it
+// sends no connector_protocol), is refused by the P3 room. Its next tool
+// result and its stderr carry the update text (contract A10 T1).
+// P3_OLD_CONNECTOR names that base build and P3_OLD_SHA256 pins its bytes.
+func TestC7OldConnectorToolResultAndLog(t *testing.T) {
+	old, want := os.Getenv("P3_OLD_CONNECTOR"), os.Getenv("P3_OLD_SHA256")
+	if !filepath.IsAbs(old) || want == "" {
+		t.Fatal("fixture precondition: P3_OLD_CONNECTOR (absolute path of the core built from base 15ac914f) and P3_OLD_SHA256 are required")
+	}
+	if got := sha256File(t, old); got != want {
+		t.Fatalf("fixture precondition: P3_OLD_CONNECTOR sha256 %s, expected %s", got, want)
+	}
+	f := newFixture(t)
+	f.up()
+	host := f.startClaudeWith(old, "0d0d0d0d-1111-4222-8333-944455566677")
+	joined, _ := host.try("join", map[string]any{"session_id": host.id, "idempotency_key": "p3-c7-old"})
+	next, _ := host.inbox()
+	const text = "Teamup was updated. Restart this app to reconnect."
+	if !strings.Contains(joined+"\n"+next, text) {
+		t.Fatalf("the old connector's tool results lack %q:\njoin: %s\ninbox: %s", text, joined, next)
+	}
+	f.waitFor(5*time.Second, func() bool { return strings.Contains(host.log(), text) }, "the old connector's stderr line "+text)
 }
 
 // C5: removing a connected member closes its connection at once, and the same

@@ -27,6 +27,7 @@ func TestE2SilentLoss(t *testing.T) {
 	hb := func() int {
 		return f.doVia(p.path, http.MethodPost, "/v1/session:heartbeat", conn.Handle)
 	}
+	hbSent := time.Now()
 	if s := hb(); s >= 400 {
 		t.Fatalf("fixture precondition: heartbeat refused: %d", s)
 	}
@@ -46,8 +47,9 @@ func TestE2SilentLoss(t *testing.T) {
 	if offlineAt.IsZero() {
 		t.Fatalf("still online %s after the loss", time.Since(lost))
 	}
-	if d := offlineAt.Sub(lost); d < 9800*time.Millisecond || d > 14*time.Second {
-		t.Fatalf("offline after %s, want 10-14 s and not before 10 s", d)
+	// A10: never offline earlier than 10 000 ms after the last heartbeat sent.
+	if d := offlineAt.Sub(hbSent); d < 10*time.Second || d > 14*time.Second {
+		t.Fatalf("offline %s after the last heartbeat was sent, want 10-14 s and never before 10 s", d)
 	}
 	m := f.member(op, memberID)
 	if m.LastOnline == nil {

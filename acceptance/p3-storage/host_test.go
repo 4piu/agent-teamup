@@ -4,8 +4,8 @@ package p3storage
 
 import (
 	"database/sql"
-	"encoding/json"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,14 +41,6 @@ func (f *fixture) installSessionManager() string {
 	install := execIn(f, entry, "install", bundle)
 	if install != nil {
 		f.t.Fatalf("fixture precondition: install the session manager: %v", install)
-	}
-	settings, _ := json.Marshal(map[string]any{"format_version": 1, "profiles": map[string]any{}})
-	path := filepath.Join(f.teamup(), "config", "plugins", sessionManagerID+".json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := os.WriteFile(path, settings, 0o600); err != nil {
-		f.t.Fatal(err)
 	}
 	return filepath.Join(f.teamup(), "data", "plugins", sessionManagerID)
 }
@@ -124,12 +116,25 @@ func TestA7HostStoreWrongSchemaRefused(t *testing.T) {
 	out, errOut, code := f.run("server", "up", "-d")
 	time.Sleep(5 * time.Second)
 	status, statusErr, _ := f.run("plugin", "status", sessionManagerID, "--json")
-	evidence := strings.ToLower(out + errOut + status + statusErr + readLogs(filepath.Join(f.teamup(), "logs")))
-	if !strings.Contains(evidence, "schema") && !strings.Contains(evidence, "user_version") {
-		t.Fatalf("no refusal naming the schema mismatch (exit %d):\n%s%s\n%s%s", code, out, errOut, status, statusErr)
+	t.Logf("server up exit %d; plugin status: %s%s", code, status, statusErr)
+	if f.socket() == "" {
+		t.Fatalf("the room is not running after the manager's store was refused (exit %d):\n%s%s", code, out, errOut)
+	}
+	op := f.operator()
+	hosts := f.do(http.MethodGet, "/v1/hosts", op, nil)
+	if hosts.Status != http.StatusOK {
+		t.Fatalf("GET /v1/hosts: %d %s", hosts.Status, hosts.Body)
+	}
+	if strings.Contains(hosts.text(), sessionManagerID) {
+		t.Fatalf("the session manager is listed as a host although its store was refused:\n%s", hosts.Body)
 	}
 	if after := sha256File(t, store); after != before {
 		t.Fatalf("the refused store was modified: sha256 %s -> %s", before, after)
+	}
+	// The manager's own error output is its stderr log under logs/plugins (fact H2).
+	logs := strings.ToLower(readLogs(filepath.Join(f.teamup(), "logs", "plugins")))
+	if !strings.Contains(logs, "schema") && !strings.Contains(logs, "user_version") {
+		t.Fatalf("logs/plugins names no schema mismatch; exit %d, logs:\n%.2000s", code, logs)
 	}
 }
 

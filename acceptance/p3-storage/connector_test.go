@@ -32,6 +32,11 @@ type claudeHost struct {
 }
 
 func (f *fixture) startClaude(sessionID string) *claudeHost {
+	return f.startClaudeWith(f.executable(), sessionID)
+}
+
+// startClaudeWith runs the connector from an explicit core build.
+func (f *fixture) startClaudeWith(exe, sessionID string) *claudeHost {
 	f.t.Helper()
 	tag := sessionID[:8]
 	socket := filepath.Join(f.root, "native-"+tag+".sock")
@@ -62,7 +67,7 @@ func (f *fixture) startClaude(sessionID string) *claudeHost {
 			_ = conn.Close()
 		}
 	}()
-	cmd := exec.Command(f.executable(), "connector", "claude", "mcp")
+	cmd := exec.Command(exe, "connector", "claude", "mcp")
 	cmd.Dir = f.project
 	cmd.Env = append(append([]string{}, f.env...), "CLAUDE_CODE_SESSION_ID="+sessionID, "CLAUDE_PROJECT_DIR="+f.project,
 		"TEAMUP_EXPECTED_ROOM_ID="+f.projectID(), "CLAUDE_CODE_MESSAGING_SOCKET="+socket, "CLAUDE_CODE_MESSAGING_TOKEN=p3-token")

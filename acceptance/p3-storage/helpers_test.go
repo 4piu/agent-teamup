@@ -292,54 +292,59 @@ func fileSHA(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-var sha64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+type manifestFile struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+	Bytes  int64  `json:"bytes"`
+	Status string `json:"status"`
+}
 
-// checkManifest verifies the backup manifest. The file name and entry layout
-// are NOT pinned by the contract (blocker M1): it reads manifest.json at the
-// backup root, requires a consistency section, and treats every object with a
-// relative path and a 64-hex sha256 as a file entry.
-func checkManifest(t *testing.T, dir string) (entries int, missing []string) {
+type manifestDoc struct {
+	FormatVersion int            `json:"format_version"`
+	CreatedAt     string         `json:"created_at"`
+	ProjectID     string         `json:"project_id"`
+	Consistency   string         `json:"consistency"`
+	Files         []manifestFile `json:"files"`
+}
+
+// checkManifest verifies manifest.json at the top of a backup folder against
+// contract A10 M1 and returns the number of entries and the paths marked
+// missing. Every ok entry must exist with the stated SHA-256 and size; every
+// missing entry must be absent.
+func checkManifest(t *testing.T, dir, projectID string) (entries int, missing []string) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
-		t.Fatalf("backup has no manifest.json (manifest name is blocker M1): %v", err)
+		t.Fatalf("backup has no manifest.json: %v", err)
 	}
-	var doc map[string]any
+	var doc manifestDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatalf("manifest.json is not a JSON object: %v", err)
+		t.Fatalf("manifest.json does not decode: %v\n%s", err, data)
 	}
-	if _, ok := doc["consistency"]; !ok {
-		t.Fatalf("manifest has no consistency section: %s", data)
+	if doc.FormatVersion != 1 || doc.ProjectID != projectID || doc.Consistency == "" || len(doc.Files) == 0 {
+		t.Fatalf("manifest header wrong (want format_version 1, project_id %s, a consistency text, files): %.400s", projectID, data)
 	}
-	var walk func(any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			rel, _ := x["path"].(string)
-			sum, _ := x["sha256"].(string)
-			if rel != "" && (sha64.MatchString(sum) || x["missing"] == true || x["status"] == "missing") {
-				if x["missing"] == true || x["status"] == "missing" {
-					missing = append(missing, rel)
-				} else {
-					got, err := fileSHA(filepath.Join(dir, filepath.FromSlash(rel)))
-					if err != nil || got != sum {
-						t.Fatalf("manifest entry %s: file sha256 %s (%v), manifest %s", rel, got, err, sum)
-					}
-				}
-				entries++
+	if _, err := time.Parse(time.RFC3339, doc.CreatedAt); err != nil {
+		t.Fatalf("manifest created_at %q is not RFC 3339: %v", doc.CreatedAt, err)
+	}
+	for _, e := range doc.Files {
+		path := filepath.Join(dir, filepath.FromSlash(e.Path))
+		switch e.Status {
+		case "ok":
+			sum, err := fileSHA(path)
+			info, serr := os.Stat(path)
+			if err != nil || serr != nil || sum != e.SHA256 || info.Size() != e.Bytes {
+				t.Fatalf("manifest entry %s: file sha256 %s (%v) size %v, manifest %s / %d", e.Path, sum, err, info, e.SHA256, e.Bytes)
 			}
-			for _, child := range x {
-				walk(child)
+		case "missing":
+			if _, err := os.Lstat(path); err == nil {
+				t.Fatalf("manifest marks %s missing but the file is in the backup", e.Path)
 			}
-		case []any:
-			for _, child := range x {
-				walk(child)
-			}
+			missing = append(missing, e.Path)
+		default:
+			t.Fatalf("manifest entry %s has status %q, want ok or missing", e.Path, e.Status)
 		}
-	}
-	walk(doc)
-	if entries == 0 {
-		t.Fatalf("manifest lists no file entries with path and sha256 (layout is blocker M1): %s", data)
+		entries++
 	}
 	return entries, missing
 }

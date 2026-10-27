@@ -42,9 +42,10 @@ non-zero exit, a message naming "schema", and an unchanged SHA-256. The A7
 session-manager half (start the real plugin with no workers, then swap a copy
 with another schema) is still planned.
 
-Unpinned names this source had to assume (handoff blocker list): M1 manifest
-file name and entry layout (read as `manifest.json` with `consistency` and
-path+sha256 entries); H1 session-manager settings location and shape; H2 where
-the host-store refusal shows; L1 the connector log (stderr); S1 how to hold a
-backup open for the "already running" refusal; T1 an old connector for the
-tool-result text; F1 how to make a cursor below the floor.
+Alignment A10 (dev-notes `fde5f80`) and developer facts applied: manifest.json
+layout (M1), default init config for the session manager (H1), the manager's
+stderr log under `logs/plugins/` (H2), connector stderr (L1), a real backup
+overlap with seeded data (S1, `P3_S1_MB`, default 200), the real base-15ac914f
+connector as the old connector (T1, `P3_OLD_CONNECTOR` + `P3_OLD_SHA256`), a
+floor raised by deleting a channel (F1), and `{cursor_reset, cursor, snapshot}`
+without asserting the event name (F2).

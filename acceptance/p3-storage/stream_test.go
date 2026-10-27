@@ -104,8 +104,11 @@ func TestD1DropAndReplay(t *testing.T) {
 	f.waitFor(10*time.Second, func() bool { return markerCounts(stream, []string{"d1-live-after"})["d1-live-after"] == 1 }, "the live event after replay, once")
 }
 
-// D2: the room restarts with three clients connected. Each reconnects by
-// itself logic (a scripted client) and resumes from its cursor (contract A8 D2).
+// D2: the room restarts with three clients connected: two scripted, and the
+// real Claude connector driven model-free over stdio. The scripted clients
+// reconnect and resume from their cursors; the real connector's next tool call
+// after the restart succeeds with no restart of the connector (contract A10 D2).
+// Other apps' reconnect is P4 acceptance.
 func TestD2RoomRestart(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -114,16 +117,19 @@ func TestD2RoomRestart(t *testing.T) {
 	type client struct {
 		subject, name string
 		member        string
-		handle        string
 		cursor        int64
 	}
-	clients := []*client{{subject: "d2a", name: "D2 A"}, {subject: "d2b", name: "D2 B"}, {subject: "d2c", name: "D2 C"}}
+	clients := []*client{{subject: "d2a", name: "D2 A"}, {subject: "d2b", name: "D2 B"}}
 	for _, c := range clients {
 		var conn connection
 		c.member, conn = f.connectOrFatal(c.subject, c.name)
-		c.handle = conn.Handle
 		c.cursor = f.through(op)
 		f.openLedger(conn.Handle, c.cursor)
+	}
+	real := f.startClaude("d2d2d2d2-1111-4222-8333-944455566677")
+	real.join("p3-d2")
+	if text, isErr := real.inbox(); isErr {
+		t.Fatalf("fixture precondition: the real connector cannot read its inbox: %s", text)
 	}
 	f.post(op, channel, clients[0].member, "d2-before-restart", nil)
 	f.restart()
@@ -159,42 +165,113 @@ func TestD2RoomRestart(t *testing.T) {
 			t.Fatalf("%s presence %q after reconnect", c.name, got)
 		}
 	}
+	// The shipping connector: its next tool call must succeed, unaided.
+	if text, isErr := real.inbox(); isErr {
+		t.Fatalf("the real connector's next tool call after the room restart failed (it was not restarted):\n%s\nstderr:\n%s", text, real.log())
+	}
 }
 
-// D3: cursor edge cases. A missing cursor and a cursor beyond W each get one
-// cursor_reset frame carrying cursor W and the live snapshot, then live events,
-// never HTTP 400 or 410. A cursor below the floor cannot be made yet (blocker
-// F1 in the handoff); it is not coded.
+// durableSeqs lists the sequence of every durable.event frame in arrival order.
+func durableSeqs(l *ledger) []int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []int64
+	for _, fr := range l.frames {
+		if fr.Event != "durable.event" {
+			continue
+		}
+		var d struct {
+			Sequence int64 `json:"sequence"`
+		}
+		if json.Unmarshal([]byte(fr.Data), &d) == nil && d.Sequence > 0 {
+			out = append(out, d.Sequence)
+		}
+	}
+	return out
+}
+
+// D3: cursor edge cases with events arriving continuously. A missing cursor and
+// a cursor beyond W each get exactly one frame {cursor_reset:true, cursor:W,
+// snapshot}, never HTTP 400 or 410, and the snapshot is atomic: the first
+// durable event after it is exactly W+1, none is at or before W, and no
+// sequence repeats (contract A10 D3). A cursor below the floor (made by deleting a
+// channel, fact F1) gets the same. The frame's event name is not asserted (F2).
 func TestD3CursorEdges(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
 	memberID, conn := f.connectOrFatal("d3", "D3 Agent")
 	channel := f.channelID(op)
-	f.post(op, channel, memberID, "d3-warmup", nil)
-	for name, after := range map[string]int64{"missing": -1, "beyond W": 1 << 40} {
-		low := f.through(op)
+	// A cursor below the floor: deleting a channel raises the floor to the
+	// highest sequence of the events it removes (the only way in the product).
+	belowFloor := f.through(op)
+	var made struct {
+		Channel struct {
+			ID       string `json:"id"`
+			Revision int    `json:"revision"`
+		} `json:"channel"`
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	f.do(http.MethodPost, "/v1/channels", op, map[string]any{"name": "d3-floor"}).decode(t, &made)
+	id, rev := made.Channel.ID, made.Channel.Revision
+	if id == "" {
+		id, rev = made.ID, made.Revision
+	}
+	if id == "" {
+		t.Fatal("fixture precondition: channel create returned no id")
+	}
+	if r := f.do(http.MethodPost, "/v1/channels/"+id+":delete", op, map[string]any{"expected_revision": rev}); r.Status >= 300 {
+		t.Fatalf("fixture precondition: channel delete to raise the floor: %d %s", r.Status, r.Body)
+	}
+	f.socketQuiet()
+	stop := make(chan struct{})
+	var flow sync.WaitGroup
+	var flowErr []error
+	flow.Add(1)
+	go func() {
+		defer flow.Done()
+		for i := 1; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(40 * time.Millisecond):
+				if _, err := f.postErr(op, channel, memberID, sprintf("d3-flow-%05d", i), nil); err != nil {
+					flowErr = append(flowErr, err)
+				}
+			}
+		}
+	}()
+	defer func() { close(stop); flow.Wait() }()
+	time.Sleep(500 * time.Millisecond)
+	for name, after := range map[string]int64{"missing": -1, "beyond W": 1 << 40, "below floor": belowFloor} {
 		stream := f.openLedgerAt(f.socket(), conn.Handle, after, true)
 		f.waitFor(5*time.Second, func() bool { return stream.frameCount() > 0 }, name+": first frame")
 		stream.mu.Lock()
 		first := stream.frames[0]
 		stream.mu.Unlock()
 		var doc struct {
-			Reset  bool  `json:"cursor_reset"`
-			Cursor int64 `json:"cursor"`
+			Reset    bool            `json:"cursor_reset"`
+			Cursor   int64           `json:"cursor"`
+			Snapshot json.RawMessage `json:"snapshot"`
 		}
-		if json.Unmarshal([]byte(first.Data), &doc) != nil || !doc.Reset {
-			t.Fatalf("%s: first frame is not a cursor_reset snapshot: event=%s data=%.300s", name, first.Event, first.Data)
+		if json.Unmarshal([]byte(first.Data), &doc) != nil || !doc.Reset || len(doc.Snapshot) == 0 || doc.Cursor < 1 {
+			t.Fatalf("%s: first frame is not {cursor_reset:true, cursor:W, snapshot}: event=%s data=%.300s", name, first.Event, first.Data)
 		}
-		high := f.through(op)
-		if doc.Cursor < low || doc.Cursor > high {
-			t.Fatalf("%s: cursor %d outside the room's sequence [%d, %d] at that time", name, doc.Cursor, low, high)
+		f.waitFor(10*time.Second, func() bool { return len(durableSeqs(stream)) >= 20 }, name+": 20 live events after the snapshot")
+		seqs := durableSeqs(stream)
+		if seqs[0] != doc.Cursor+1 {
+			t.Fatalf("%s: snapshot at W=%d but the first live event is %d, want exactly W+1 (sequences %v)", name, doc.Cursor, seqs[0], seqs[:5])
 		}
-		marker := "d3-live-" + strings.ReplaceAll(name, " ", "-")
-		f.post(op, channel, memberID, marker, nil)
-		f.waitFor(10*time.Second, func() bool { return markerCounts(stream, []string{marker})[marker] == 1 }, name+": the live event after the snapshot, once")
-		resets := 0
+		seen := map[int64]bool{}
+		for i, q := range seqs {
+			if q <= doc.Cursor || seen[q] || (i > 0 && q <= seqs[i-1]) {
+				t.Fatalf("%s: live sequences must be strictly increasing and above W=%d, got %v", name, doc.Cursor, seqs)
+			}
+			seen[q] = true
+		}
 		stream.mu.Lock()
+		resets := 0
 		for _, fr := range stream.frames {
 			var d struct {
 				Reset bool `json:"cursor_reset"`
@@ -205,8 +282,14 @@ func TestD3CursorEdges(t *testing.T) {
 		}
 		stream.mu.Unlock()
 		if resets != 1 {
-			t.Fatalf("%s: %d cursor_reset frames, want exactly one:\n%s", name, resets, stream.text())
+			t.Fatalf("%s: %d cursor_reset frames, want exactly one", name, resets)
 		}
+	}
+	close(stop)
+	flow.Wait()
+	stop = make(chan struct{}) // the deferred close must not panic
+	if len(flowErr) > 0 {
+		t.Fatalf("sends failed while the streams were opened: %v", flowErr[0])
 	}
 }
 
