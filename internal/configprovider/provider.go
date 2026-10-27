@@ -1,0 +1,613 @@
+package configprovider
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+)
+
+// Validator checks the content of a templates or plugin section. It returns
+// one problem per refused key; File is filled in by the provider.
+type Validator func(data []byte) []Problem
+
+// State is everything loaded from the folder at one revision.
+type State struct {
+	Revision string
+	Room     Room
+	// Saved names the keys settings.json sets explicitly.
+	Saved        map[string]bool
+	Templates    []byte
+	Plugins      map[string][]byte
+	Instructions map[string]string
+	files        map[string][]byte
+}
+
+// Files returns a copy of every file's relative name and content.
+func (s State) Files() map[string][]byte {
+	out := make(map[string][]byte, len(s.files))
+	for name, data := range s.files {
+		out[name] = append([]byte(nil), data...)
+	}
+	return out
+}
+
+// Change is what a reload or write moved: the new revision, the sections that
+// changed, and one line per changed key.
+type Change struct {
+	Revision string
+	Sections []string
+	Lines    []string
+}
+
+type Options struct {
+	// Validators check templates ("templates") and plugin files ("plugins/<id>").
+	Validators map[string]Validator
+	// OnChange receives every applied change, once, after the files and the
+	// running state are updated.
+	OnChange func(Change, State)
+}
+
+// Result is the outcome of a reload.
+type Result struct {
+	Applied  bool
+	Change   Change
+	Revision string
+	Problems []Problem
+}
+
+var (
+	// ErrEdited means a file changed on disk since the last load.
+	ErrEdited = errors.New("The configuration files were edited. Run teamup config reload first.")
+	// ErrStale means the caller's revision is not the current one.
+	ErrStale = errors.New("The configuration changed. Reload it and try again.")
+)
+
+// Provider owns the folder. Reloads and writes are serialized.
+type Provider struct {
+	root string
+	opts Options
+
+	mu      sync.Mutex
+	state   State
+	running State // start-only keys keep the value the room started with
+	digests map[string]string
+
+	failHook func(stage string) error
+}
+
+// Open loads the folder, creating it empty when missing. Any problem is
+// returned and no provider is made.
+func Open(root string, opts Options) (*Provider, []Problem) {
+	if err := ensureRoot(root); err != nil {
+		return nil, []Problem{{File: ".", Reason: err.Error()}}
+	}
+	state, digests, problems := load(root, opts.Validators)
+	if len(problems) > 0 {
+		return nil, problems
+	}
+	return &Provider{root: root, opts: opts, state: state, running: state, digests: digests}, nil
+}
+
+// Check loads the folder without creating anything, for a stopped room.
+func Check(root string, validators map[string]Validator) (State, []Problem) {
+	state, _, problems := load(root, validators)
+	return state, problems
+}
+
+func ensureRoot(root string) error {
+	info, err := os.Lstat(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return os.MkdirAll(root, 0o700)
+	}
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("must be a real folder owned by the user with mode 0700")
+	}
+	return nil
+}
+
+func load(root string, validators map[string]Validator) (State, map[string]string, []Problem) {
+	names, err := listFiles(root)
+	if err != nil {
+		return State{Room: DefaultRoom()}, nil, []Problem{{File: ".", Reason: err.Error()}}
+	}
+	return loadFiles(names, func(name string) ([]byte, bool, error) { return readChecked(root, name) }, validators)
+}
+
+func loadFiles(names []string, read func(string) ([]byte, bool, error), validators map[string]Validator) (State, map[string]string, []Problem) {
+	var problems []Problem
+	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, files: map[string][]byte{}}
+	digests := map[string]string{}
+	for _, name := range names {
+		data, present, err := read(name)
+		if err != nil {
+			problems = append(problems, Problem{File: name, Reason: err.Error()})
+			continue
+		}
+		if !present {
+			continue
+		}
+		state.files[name] = data
+		digests[name] = digest(data)
+		switch {
+		case name == settingsFile:
+			room, saved, ps := decodeSettings(data)
+			problems = append(problems, ps...)
+			if len(ps) == 0 {
+				state.Room, state.Saved = room, saved
+			}
+		case name == templatesFile:
+			state.Templates = data
+			problems = append(problems, checkJSONSection(name, data, validators["templates"])...)
+		case strings.HasPrefix(name, "plugins/"):
+			id := strings.TrimSuffix(path.Base(name), ".json")
+			state.Plugins[id] = data
+			problems = append(problems, checkJSONSection(name, data, validators["plugins/"+id])...)
+		default:
+			if reason := checkInstruction(data); reason != "" {
+				problems = append(problems, Problem{File: name, Reason: reason})
+			} else if len(data) > 0 {
+				state.Instructions[name] = string(data)
+			}
+		}
+	}
+	state.Revision = Revision(state.files)
+	return state, digests, problems
+}
+
+func checkJSONSection(name string, data []byte, validate Validator) []Problem {
+	if _, _, err := objectFields(data); err != nil {
+		return []Problem{{File: name, Reason: err.Error()}}
+	}
+	if validate == nil {
+		return nil
+	}
+	var out []Problem
+	for _, p := range validate(data) {
+		p.File = name
+		out = append(out, p)
+	}
+	return out
+}
+
+func decodeSettings(data []byte) (Room, map[string]bool, []Problem) {
+	room, saved := DefaultRoom(), map[string]bool{}
+	fields, order, err := objectFields(data)
+	if err != nil {
+		if key, rest, ok := strings.Cut(err.Error(), ": "); ok && !strings.Contains(key, " ") {
+			return room, saved, []Problem{{File: settingsFile, Key: key, Reason: rest}}
+		}
+		return room, saved, []Problem{{File: settingsFile, Reason: err.Error()}}
+	}
+	var problems []Problem
+	for _, name := range order {
+		if why, removed := RemovedKeys[name]; removed {
+			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: "was removed; " + why})
+			continue
+		}
+		key, ok := keyByName(name)
+		if !ok {
+			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: "unknown key"})
+			continue
+		}
+		if reason := applyKey(&room, key, fields[name]); reason != "" {
+			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: reason})
+			continue
+		}
+		saved[name] = true
+	}
+	if _, ok := fields["format_version"]; !ok {
+		problems = append(problems, Problem{File: settingsFile, Key: "format_version", Reason: fmt.Sprintf("is required and must be %d", FormatVersion)})
+	}
+	if len(problems) == 0 {
+		if err := room.Settings.Validate(); err != nil {
+			key, rest, _ := strings.Cut(err.Error(), " ")
+			if _, known := keyByName(key); !known {
+				key, rest = "", err.Error()
+			}
+			problems = append(problems, Problem{File: settingsFile, Key: key, Reason: rest})
+		}
+	}
+	return room, saved, problems
+}
+
+// Current returns the saved state.
+func (p *Provider) Current() State {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.state
+}
+
+// Running returns the state the room applies: the saved state, except that
+// start-only keys keep the value the room started with.
+func (p *Provider) Running() State {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.runningLocked(p.state)
+}
+
+func (p *Provider) runningLocked(saved State) State {
+	out := saved
+	for _, key := range Keys {
+		if key.StartOnly {
+			out.Room = withKey(out.Room, p.running.Room, key.Name)
+		}
+	}
+	return out
+}
+
+func withKey(dst, src Room, name string) Room {
+	if name == "on_demand" {
+		dst.OnDemand = src.OnDemand
+		return dst
+	}
+	if d, s := settingPointer(&dst, name), settingPointer(&src, name); d != nil && s != nil {
+		*d = *s
+	}
+	return dst
+}
+
+// SetFailHook installs a test-only hook that can fail the writer at a stage:
+// "before-sync", "before-rename" or "after-rename".
+func (p *Provider) SetFailHook(hook func(stage string) error) {
+	p.mu.Lock()
+	p.failHook = hook
+	p.mu.Unlock()
+}
+
+// Reload re-reads everything. It applies all of it, or nothing.
+func (p *Provider) Reload() Result {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	next, digests, problems := load(p.root, p.opts.Validators)
+	if len(problems) > 0 {
+		return Result{Problems: problems, Revision: p.state.Revision}
+	}
+	if next.Revision == p.state.Revision {
+		return Result{Revision: p.state.Revision}
+	}
+	change := p.diffLocked(p.state, next)
+	p.state, p.digests = next, digests
+	p.notifyLocked(change)
+	return Result{Applied: true, Change: change, Revision: next.Revision}
+}
+
+func (p *Provider) notifyLocked(change Change) {
+	if p.opts.OnChange != nil {
+		p.opts.OnChange(change, p.state)
+	}
+}
+
+func (p *Provider) diffLocked(old, next State) Change {
+	change := Change{Revision: next.Revision}
+	sections := map[string]bool{}
+	startOnly := map[string]bool{}
+	for _, key := range Keys {
+		startOnly[key.Name] = key.StartOnly
+		before, after := old.Room.Value(key.Name), next.Room.Value(key.Name)
+		if jsonText(before) != jsonText(after) {
+			line := fmt.Sprintf("%s: %s: %s -> %s", settingsFile, key.Name, jsonText(before), jsonText(after))
+			if key.StartOnly {
+				line += " (applies at next start)"
+			}
+			change.Lines = append(change.Lines, line)
+			sections["settings"] = true
+		}
+	}
+	names := map[string]bool{}
+	for name := range old.files {
+		names[name] = true
+	}
+	for name := range next.files {
+		names[name] = true
+	}
+	sorted := make([]string, 0, len(names))
+	for name := range names {
+		if name != settingsFile {
+			sorted = append(sorted, name)
+		}
+	}
+	sort.Strings(sorted)
+	for _, name := range sorted {
+		_, had := old.files[name]
+		_, has := next.files[name]
+		if had == has && bytes.Equal(old.files[name], next.files[name]) {
+			continue
+		}
+		verb := "changed"
+		switch {
+		case !had && has:
+			verb = "added"
+		case had && !has:
+			verb = "removed"
+		}
+		change.Lines = append(change.Lines, fmt.Sprintf("%s: %s", name, verb))
+		sections[SectionOf(name)] = true
+	}
+	// A settings.json edit that moved no resolved value (for example an
+	// explicit default) still changed the file, so the revision moves.
+	if len(change.Lines) == 0 {
+		change.Lines = append(change.Lines, settingsFile+": changed")
+		sections["settings"] = true
+	}
+	for s := range sections {
+		change.Sections = append(change.Sections, s)
+	}
+	sort.Strings(change.Sections)
+	return change
+}
+
+func jsonText(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// WriteSection merges values into one section's file: "settings",
+// "templates" or "plugins/<id>". It is all or nothing.
+func (p *Provider) WriteSection(section, expectedRevision string, values map[string]json.RawMessage) (Change, []Problem, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	name, err := sectionFile(section)
+	if err != nil {
+		return Change{}, nil, err
+	}
+	if err := p.checkDigestsLocked(); err != nil {
+		return Change{}, nil, err
+	}
+	if expectedRevision != p.state.Revision {
+		return Change{}, nil, ErrStale
+	}
+	merged, err := mergeValues(p.state.files[name], values, section == "settings")
+	if err != nil {
+		return Change{}, nil, err
+	}
+	return p.commitLocked(name, merged)
+}
+
+// WriteInstruction replaces one instruction file; empty text deletes it.
+func (p *Provider) WriteInstruction(name, text string) (Change, error) {
+	if name != roomInstrFile && !(strings.HasPrefix(name, "instructions/channels/") && strings.HasSuffix(name, ".md") && path.Base(name) == name[len("instructions/channels/"):]) {
+		return Change{}, fmt.Errorf("%s is not an instruction file", name)
+	}
+	if reason := checkInstruction([]byte(text)); reason != "" {
+		return Change{}, errors.New(name + ": " + reason)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.checkDigestsLocked(); err != nil {
+		return Change{}, err
+	}
+	var data []byte
+	if text != "" {
+		data = []byte(text)
+	}
+	change, _, err := p.commitLocked(name, data)
+	return change, err
+}
+
+// DeleteFile removes an instruction file after its channel is deleted.
+func (p *Provider) DeleteFile(name string) error {
+	_, err := p.WriteInstruction(name, "")
+	return err
+}
+
+func sectionFile(section string) (string, error) {
+	switch {
+	case section == "settings":
+		return settingsFile, nil
+	case section == "templates":
+		return templatesFile, nil
+	case strings.HasPrefix(section, "plugins/") && validID(strings.TrimPrefix(section, "plugins/")):
+		return section + ".json", nil
+	}
+	return "", fmt.Errorf("unknown section %q", section)
+}
+
+func validID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	for _, r := range id {
+		if !(r == '-' || r == '_' || r == '.' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
+			return false
+		}
+	}
+	return true
+}
+
+func mergeValues(existing []byte, values map[string]json.RawMessage, settingsFile bool) ([]byte, error) {
+	fields := map[string]json.RawMessage{}
+	if len(existing) > 0 {
+		var err error
+		if fields, _, err = objectFields(existing); err != nil {
+			return nil, err
+		}
+	}
+	for key, raw := range values {
+		fields[key] = raw
+	}
+	if settingsFile {
+		fields["format_version"] = json.RawMessage(fmt.Sprint(FormatVersion))
+	}
+	out, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+// checkDigestsLocked compares the files on disk with the last load, so a
+// created, deleted or edited file counts as a change.
+func (p *Provider) checkDigestsLocked() error {
+	names, err := listFiles(p.root)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, name := range names {
+		data, present, err := readChecked(p.root, name)
+		if err != nil || !present {
+			return ErrEdited
+		}
+		seen[name] = true
+		if p.digests[name] != digest(data) {
+			return ErrEdited
+		}
+	}
+	for name := range p.digests {
+		if !seen[name] {
+			return ErrEdited
+		}
+	}
+	return nil
+}
+
+// commitLocked writes one file (or deletes it when data is empty), then
+// checks the whole result; on any problem the file is restored.
+func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, error) {
+	// Validate the end state in memory first: a refused write touches nothing.
+	candidate := map[string][]byte{}
+	for n, d := range p.state.files {
+		candidate[n] = d
+	}
+	if len(data) == 0 {
+		delete(candidate, name)
+	} else {
+		candidate[name] = data
+	}
+	next, problems := stateFromFiles(candidate, p.opts.Validators)
+	if len(problems) > 0 {
+		return Change{}, problems, errors.New("Nothing written.")
+	}
+	if err := p.writeFileLocked(name, data); err != nil {
+		return Change{}, nil, err
+	}
+	change := p.diffLocked(p.state, next)
+	p.digests = map[string]string{}
+	for n, d := range candidate {
+		p.digests[n] = digest(d)
+	}
+	p.state = next
+	p.notifyLocked(change)
+	return change, nil, nil
+}
+
+func stateFromFiles(files map[string][]byte, validators map[string]Validator) (State, []Problem) {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	state, _, problems := loadFiles(names, func(name string) ([]byte, bool, error) { return files[name], true, nil }, validators)
+	return state, problems
+}
+
+func (p *Provider) hook(stage string) error {
+	if p.failHook == nil {
+		return nil
+	}
+	return p.failHook(stage)
+}
+
+// writeFileLocked writes a temporary file, syncs it, renames it into place
+// and syncs the folder. Empty data deletes the file.
+func (p *Provider) writeFileLocked(name string, data []byte) error {
+	full := filepath.Join(p.root, filepath.FromSlash(name))
+	dir := filepath.Dir(full)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if len(data) == 0 {
+		if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return syncDir(dir)
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := p.hook("before-sync"); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := p.hook("before-rename"); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, full); err != nil {
+		return err
+	}
+	if err := p.hook("after-rename"); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// Entry is one row of `teamup config show`.
+type Entry struct {
+	Key       string
+	Saved     any
+	Running   any
+	Default   any
+	StartOnly bool
+	Pending   bool // saved differs from running (a start-only key)
+	Meaning   string
+}
+
+// Entries lists every setting with its saved and running value.
+func (p *Provider) Entries() []Entry {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return entries(p.state.Room, p.runningLocked(p.state).Room)
+}
+
+// EntriesOf lists every setting for a room with nothing running.
+func EntriesOf(saved Room) []Entry { return entries(saved, saved) }
+
+func entries(saved, running Room) []Entry {
+	defaults := DefaultRoom()
+	out := make([]Entry, 0, len(Keys))
+	for _, key := range Keys {
+		s, r := saved.Value(key.Name), running.Value(key.Name)
+		out = append(out, Entry{Key: key.Name, Saved: s, Running: r, Default: defaults.Value(key.Name),
+			StartOnly: key.StartOnly, Pending: jsonText(s) != jsonText(r), Meaning: key.Meaning})
+	}
+	return out
+}
