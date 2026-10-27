@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strconv"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
@@ -16,7 +17,19 @@ import (
 
 const ProtocolVersion = 1
 const EntryProtocol = 1
-const MinEntryProtocol = 1
+
+// MinEntryProtocol is the oldest core entry protocol this command can run.
+// It is a string so release and test builds can set it with go -ldflags -X.
+var MinEntryProtocol = "1"
+
+// RequiredCoreEntryProtocol validates the entry's build-time protocol minimum.
+func RequiredCoreEntryProtocol() (int, error) {
+	minimum, err := strconv.Atoi(MinEntryProtocol)
+	if err != nil || minimum < 1 {
+		return 0, fmt.Errorf("invalid management.MinEntryProtocol build value %q: must be a positive integer", MinEntryProtocol)
+	}
+	return minimum, nil
+}
 
 // Info is intentionally independent of room and connector state. The probe
 // must not create a native or Teamup session.
@@ -36,7 +49,7 @@ func CurrentCore(pluginProtocol int) Info {
 	build := buildinfo.Current()
 	return Info{ProtocolVersion: ProtocolVersion, Component: "core", Version: build.Version,
 		Commit: build.Commit, BuildTime: build.BuildTime, MinManagerProtocol: ProtocolVersion,
-		PluginProtocol: pluginProtocol, EntryProtocol: EntryProtocol, MinEntryProtocol: MinEntryProtocol}
+		PluginProtocol: pluginProtocol, EntryProtocol: EntryProtocol, MinEntryProtocol: 1}
 }
 
 // Probe runs only the bounded metadata command on a candidate core.

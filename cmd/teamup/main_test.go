@@ -16,8 +16,37 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/management"
 	"github.com/4piu/agent-teamup/internal/project"
 )
+
+func TestCheckEntryProtocolUsesBuildMinimum(t *testing.T) {
+	original := management.MinEntryProtocol
+	t.Cleanup(func() { management.MinEntryProtocol = original })
+	info := management.Info{EntryProtocol: 1, MinEntryProtocol: 1}
+
+	management.MinEntryProtocol = "1"
+	if err := checkEntryProtocol(info, "/source"); err != nil {
+		t.Fatalf("shipping minimum rejected protocol-1 core: %v", err)
+	}
+
+	management.MinEntryProtocol = "2"
+	err := checkEntryProtocol(info, "/source")
+	if err == nil || !strings.Contains(err.Error(), "older than this teamup command supports") {
+		t.Fatalf("override minimum error = %v; want older-core refusal", err)
+	}
+}
+
+func TestSelfUpdateDoesNotReadCoreEntryMinimum(t *testing.T) {
+	original := management.MinEntryProtocol
+	t.Cleanup(func() { management.MinEntryProtocol = original })
+	management.MinEntryProtocol = "invalid"
+
+	err := run([]string{"self-update"})
+	if err == nil || strings.Contains(err.Error(), "MinEntryProtocol") {
+		t.Fatalf("self-update error = %v; want entry-local usage handling", err)
+	}
+}
 
 func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if testing.Short() {

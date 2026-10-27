@@ -84,11 +84,8 @@ func dispatch(args []string) error {
 	if doc.Core.Origin.Kind == "dir" && doc.Core.Origin.Path != "" {
 		source = doc.Core.Origin.Path
 	}
-	if management.EntryProtocol < info.MinEntryProtocol {
-		return fmt.Errorf("This project needs a newer teamup command. Run: teamup self-update --from %s.", source)
-	}
-	if info.EntryProtocol < management.MinEntryProtocol {
-		return fmt.Errorf("This project's Teamup is older than this teamup command supports. Reinstall it: teamup install --from %s.", source)
+	if err := checkEntryProtocol(info, source); err != nil {
+		return err
 	}
 	managerPath, err := os.Executable()
 	if err != nil {
@@ -98,6 +95,20 @@ func dispatch(args []string) error {
 		return fmt.Errorf("pass Teamup manager executable to core: %w", err)
 	}
 	return syscall.Exec(path, append([]string{path}, args...), os.Environ())
+}
+
+func checkEntryProtocol(info management.Info, source string) error {
+	minimum, err := management.RequiredCoreEntryProtocol()
+	if err != nil {
+		return err
+	}
+	if management.EntryProtocol < info.MinEntryProtocol {
+		return fmt.Errorf("This project needs a newer teamup command. Run: teamup self-update --from %s.", source)
+	}
+	if info.EntryProtocol < minimum {
+		return fmt.Errorf("This project's Teamup is older than this teamup command supports. Reinstall it: teamup install --from %s.", source)
+	}
+	return nil
 }
 
 func currentProject() (project.Project, error) {
