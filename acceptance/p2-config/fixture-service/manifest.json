@@ -1,0 +1,24 @@
+{
+  "manifest_version": 2,
+  "plugin_id": "p2.fixture",
+  "component_kind": "service",
+  "display_name": "P2 configuration fixture service",
+  "plugin_version": "1.0.0",
+  "protocol": {"min": 2, "max": 2},
+  "entrypoint": {"executable": "teamup-p2-fixture-service", "arguments": []},
+  "operations": [
+    {
+      "id": "fixture.echo",
+      "version": 1,
+      "description": "Return the supplied text.",
+      "destructive": false,
+      "allowed_callers": ["operator"],
+      "input_schema": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {"text": {"type": "string", "maxLength": 64}}, "required": ["text"], "additionalProperties": false},
+      "result_schema": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {"text": {"type": "string", "maxLength": 64}}, "required": ["text"], "additionalProperties": false}
+    }
+  ],
+  "resource_disclosures": {
+    "network": "Connects only to the project-local Teamup Unix socket supplied at launch.",
+    "files": "Appends what it receives to the test-owned ledger named in its own configuration section."
+  }
+}

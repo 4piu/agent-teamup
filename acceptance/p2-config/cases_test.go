@@ -712,3 +712,87 @@ func TestC15CommandLineWithRoomStopped(t *testing.T) {
 		t.Fatal("a stopped reload started the room")
 	}
 }
+
+// A5 item 2: a plugin service gets exactly one copy addressed to it per
+// applied change that touches its own plugins/<id>.json (or templates.json for
+// the session manager), none for a settings-only change, none for a refused
+// or unchanged reload; and no frame that starts a model turn follows.
+func TestC3ServiceReceivesOnlyItsOwnAddressedCopy(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	sf := f.installService("p2.fixture")
+	f.up()
+	sf.enable()
+	handle := f.operator()
+	base := len(sf.configChanged())
+
+	// settings-only change: the service hears nothing
+	f.writeConfig("settings.json", settingsWith("normal_delay_ms", "1500"))
+	f.must("config", "reload")
+	sf.expectAddressed(base, 0, 5*time.Second)
+
+	// its own file changes: exactly one addressed copy, and the section is new
+	own := f.readConfig("plugins/p2.fixture.json")
+	var section map[string]any
+	if err := json.Unmarshal([]byte(own), &section); err != nil {
+		t.Fatal(err)
+	}
+	section["note"] = "second"
+	changed, _ := json.Marshal(section)
+	f.writeConfig("plugins/p2.fixture.json", string(changed))
+	out := f.must("config", "reload")
+	if !strings.HasPrefix(out, "Applied configuration ") {
+		t.Fatalf("reload:\n%s", out)
+	}
+	sf.expectAddressed(base, 1, 5*time.Second)
+	f.waitFor(actionTimeout, func() bool { return strings.Contains(sf.section("plugin"), `"second"`) }, "the service's section to show the new value")
+
+	// a refused reload and an unchanged reload send it nothing
+	f.writeConfig("plugins/p2.fixture.json", "{ not json")
+	if out := f.must("config", "reload"); !strings.Contains(out, "Nothing applied.") {
+		t.Fatalf("refused reload:\n%s", out)
+	}
+	sf.expectAddressed(base, 1, 5*time.Second)
+	f.writeConfig("plugins/p2.fixture.json", string(changed))
+	f.must("config", "reload")
+	sf.expectAddressed(base, 1, noTurnWindow)
+	_ = handle
+}
+
+// C-13, P2's half (A3 item 3, A5 item 3): the host that receives the
+// templates section is addressed once for a valid change and shows the new
+// model; a format-invalid change is refused and the host keeps the old
+// templates. There is no Create here; that half is P6 C-1.
+func TestC13HostReceivesTemplateChanges(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	template := func(model, adapter string) string {
+		return `{"dev":{"adapter":"` + adapter + `","supported_version":"1","authentication_method":"chatgpt","model":"` + model +
+			`","reasoning_effort":null,"sandbox":"workspace-write","approval_policy":"never","base_instructions":"Work.","allow_external_clients":false}}`
+	}
+	f.writeConfig("templates.json", template("model-a", "codex-app-server"))
+	host := f.installService(sessionManagerID)
+	f.up()
+	host.enable()
+	if !strings.Contains(host.section("templates"), "model-a") {
+		t.Fatalf("host bootstrap section lacks the templates: %q", host.section("templates"))
+	}
+	base := len(host.configChanged())
+
+	f.writeConfig("templates.json", template("model-b", "codex-app-server"))
+	if out := f.must("config", "reload"); !strings.HasPrefix(out, "Applied configuration ") {
+		t.Fatalf("valid template reload:\n%s", out)
+	}
+	host.expectAddressed(base, 1, 5*time.Second)
+	f.waitFor(actionTimeout, func() bool { return strings.Contains(host.section("templates"), "model-b") }, "the host's section to show the new model")
+
+	f.writeConfig("templates.json", template("model-c", "nope"))
+	out := f.must("config", "reload")
+	if !strings.Contains(out, "Nothing applied.") || !strings.Contains(out, "templates.json: dev.adapter: ") {
+		t.Fatalf("format-invalid template must be refused:\n%s", out)
+	}
+	host.expectAddressed(base, 1, noTurnWindow)
+	if section := host.section("templates"); !strings.Contains(section, "model-b") || strings.Contains(section, "model-c") {
+		t.Fatalf("the host must keep the old templates, has %q", section)
+	}
+}

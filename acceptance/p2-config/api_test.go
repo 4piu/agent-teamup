@@ -307,7 +307,11 @@ func (f *fixture) openLedger(handle string) *ledger {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &ledger{cancel: cancel, done: make(chan struct{})}
 	transport := f.transport(socket)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://teamup.local/v1/events", nil)
+	var snap struct {
+		Through int64 `json:"through_sequence"`
+	}
+	f.do(http.MethodGet, "/v1/snapshot", handle, nil).decode(f.t, &snap)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://teamup.local/v1/events?after_sequence=%d", snap.Through), nil)
 	if err != nil {
 		cancel()
 		f.t.Fatal(err)
