@@ -700,12 +700,8 @@ func TestC15CommandLineWithRoomStopped(t *testing.T) {
 	if !strings.HasPrefix(shown, "The room isn't running. Showing saved values.") || !strings.Contains(shown, "normal_delay_ms") || !strings.Contains(shown, "—") {
 		t.Fatalf("stopped show (A4 item 3):\n%s", shown)
 	}
-	if out, errOut, code := f.run("config", "set", "no_such_key", "1"); code != 1 || !strings.Contains(out+errOut, "no_such_key") {
-		t.Fatalf("unknown key must be refused and named (exit %d):\n%s%s", code, out, errOut)
-	}
-	if _, _, code := f.run("config", "set", "excerpt_bytes", "1"); code != 1 {
-		t.Fatal("an out-of-range stopped set must be refused")
-	}
+	f.refused("config", "set", "no_such_key", "1")
+	f.refused("config", "set", "excerpt_bytes", "1")
 	if !strings.Contains(f.readConfig("settings.json"), "1100") {
 		t.Fatal("a refused set changed the file")
 	}
@@ -814,17 +810,33 @@ func TestC13HostReceivesTemplateChanges(t *testing.T) {
 	}
 }
 
-// refused runs a command that the contract says is refused (A7): exit 1, and
-// for `config reload` the output begins `Nothing applied.`. It returns the
-// combined output; any other exit code is a failure of the oracle.
+// refusalError judges a command the contract says is refused (A7): exit 1,
+// and the output must be the refusal itself, not an arbitrary failure. For
+// `config reload` the output begins `Nothing applied.`; for `config set <key>`
+// it names the key. nil means a proper refusal.
+func refusalError(args []string, out, errOut string, code int) error {
+	if code != 1 {
+		return fmt.Errorf("%v: exit %d, want 1 (A7)\nstdout:\n%s\nstderr:\n%s", args, code, out, errOut)
+	}
+	switch {
+	case len(args) >= 2 && args[0] == "config" && args[1] == "reload":
+		if !strings.HasPrefix(out, "Nothing applied.") {
+			return fmt.Errorf("refused reload output must begin `Nothing applied.`:\n%s", out)
+		}
+	case len(args) >= 3 && args[0] == "config" && args[1] == "set":
+		if !strings.Contains(out+errOut, args[2]) {
+			return fmt.Errorf("refused set must name the key %q:\nstdout:\n%s\nstderr:\n%s", args[2], out, errOut)
+		}
+	}
+	return nil
+}
+
+// refused runs a command expected to be refused and returns its output.
 func (f *fixture) refused(args ...string) string {
 	f.t.Helper()
 	out, errOut, code := f.run(args...)
-	if code != 1 {
-		f.t.Fatalf("%v: exit %d, want 1 (A7)\nstdout:\n%s\nstderr:\n%s", args, code, out, errOut)
-	}
-	if len(args) >= 2 && args[0] == "config" && args[1] == "reload" && !strings.HasPrefix(out, "Nothing applied.") {
-		f.t.Fatalf("refused reload output must begin `Nothing applied.`:\n%s", out)
+	if err := refusalError(args, out, errOut, code); err != nil {
+		f.t.Fatal(err)
 	}
 	return out + errOut
 }
