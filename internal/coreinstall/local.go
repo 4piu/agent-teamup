@@ -31,6 +31,8 @@ type Options struct {
 	CallerDir                               string
 	SourceCommit                            string
 	SourceDirty                             *bool
+	LifecycleLockHeld                       bool
+	DeferredDocument                        *toolchain.Document
 }
 
 // Run accepts the source-checkout installer argument shape. The standalone
@@ -130,13 +132,15 @@ func Install(options Options) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	lock, err := localruntime.AcquireLifecycleLock(ctx, paths.LifecycleLock)
-	if err != nil {
-		return fmt.Errorf("acquire project lifecycle lock: %w", err)
+	if !options.LifecycleLockHeld {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		lock, err := localruntime.AcquireLifecycleLock(ctx, paths.LifecycleLock)
+		if err != nil {
+			return fmt.Errorf("acquire project lifecycle lock: %w", err)
+		}
+		defer lock.Release()
 	}
-	defer lock.Release()
 	if err := requireQuiescent(paths.DescriptorPath); err != nil {
 		return err
 	}
@@ -252,7 +256,10 @@ func Install(options Options) error {
 		_ = recoverPending(*projectRoot, target)
 		return err
 	}
-	if oldExists {
+	if options.DeferredDocument != nil {
+		options.DeferredDocument.Core = core
+		err = nil
+	} else if oldExists {
 		err = toolchain.Update(*projectRoot, func(doc *toolchain.Document) error { doc.Core = core; return nil })
 	} else {
 		err = toolchain.Create(*projectRoot, toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: core, Plugins: map[string]toolchain.Plugin{}})
@@ -260,6 +267,9 @@ func Install(options Options) error {
 	if err != nil {
 		_ = recoverPending(*projectRoot, target)
 		return fmt.Errorf("publish toolchain: %w", err)
+	}
+	if options.DeferredDocument != nil {
+		return nil
 	}
 	if err := toolchain.VerifyCore(*projectRoot, target); err != nil {
 		return fmt.Errorf("installed pair requires repair: %w", err)
@@ -273,6 +283,16 @@ func Install(options Options) error {
 		reportStaleConnectors(os.Stdout, "/proc", target, activated)
 	}
 	return nil
+}
+
+// FinishTransaction finalizes a deferred activation after the new toolchain
+// document is durable. RollbackTransaction restores the old executable while
+// the old document is still durable.
+func FinishTransaction(projectRoot string) error {
+	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "bin", "teamup-core"))
+}
+func RollbackTransaction(projectRoot string) error {
+	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "bin", "teamup-core"))
 }
 
 func usage() error {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/coreinstall"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -213,12 +214,6 @@ func installFrom(selected project.Project, o fromOptions) error {
 			}
 		}
 	}
-	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") != "" {
-		switch os.Getenv("TEAMUP_TEST_FAIL_AT") {
-		case "after_plugins_published", "core_activate", "record_write":
-			return fmt.Errorf("injected install failure at %s", os.Getenv("TEAMUP_TEST_FAIL_AT"))
-		}
-	}
 	stage, cleanup, err := stageSource(source.path)
 	if err != nil {
 		return err
@@ -246,18 +241,148 @@ func installFrom(selected project.Project, o fromOptions) error {
 		bundles[p] = b
 	}
 	dirty := source.dirty
-	if o.core {
-		if err := coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: core, SourceKind: "dir", SourceRef: source.path, SourceCommit: source.commit, SourceDirty: &dirty, CallerDir: selected.Root}); err != nil {
-			return err
-		}
-		fmt.Fprintf(os.Stdout, "Installed core from %s at %.12s%s.\n", source.path, source.commit, dirtySuffix(source.dirty))
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		return err
 	}
-	for _, p := range plugins {
-		_, err := plugininstall.InstallBundle(ctx, selected.Root, bundles[p], plugininstall.Source{Kind: "dir", Reference: source.path, Commit: source.commit, Dirty: &dirty})
+	lockCtx, cancelLock := context.WithTimeout(ctx, 15*time.Second)
+	defer cancelLock()
+	lifecycle, err := localruntime.AcquireLifecycleLock(lockCtx, paths.LifecycleLock)
+	if err != nil {
+		return err
+	}
+	defer lifecycle.Release()
+	pending, err := toolchain.Read(selected.Root)
+	if errors.Is(err, os.ErrNotExist) {
+		pending = toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Plugins: map[string]toolchain.Plugin{}, PluginRevisions: map[string]int64{}}
+	} else if err != nil {
+		return err
+	}
+	backup, err := makeTransactionBackup(selected.Root, filepath.Join(buildRoot, "rollback"))
+	if err != nil {
+		return err
+	}
+	rollback := func(cause error) error {
+		restoreErr := backup.restore(selected.Root)
+		coreErr := coreinstall.RollbackTransaction(selected.Root)
+		if restoreErr != nil || coreErr != nil {
+			return fmt.Errorf("%v (rollback: restore=%v core=%v)", cause, restoreErr, coreErr)
+		}
+		return cause
+	}
+	if o.core {
+		identity, err := toolchain.ProbeCore(core)
 		if err != nil {
 			return err
 		}
+		digest, err := toolchain.SHA256File(core)
+		if err != nil {
+			return err
+		}
+		pending.Core = toolchain.Core{Source: "dir", SourceRef: source.path, Origin: toolchain.Origin{Kind: "dir", Path: source.path, Commit: &source.commit, Dirty: &dirty}, Version: identity.Version, Commit: identity.Commit, BuildTime: identity.BuildTime, ExecutableSHA256: digest}
+	}
+	for _, p := range plugins {
+		_, err := plugininstall.PublishBundleLocked(ctx, selected.Root, bundles[p], plugininstall.Source{Kind: "dir", Reference: source.path, Commit: source.commit, Dirty: &dirty}, &pending)
+		if err != nil {
+			return rollback(err)
+		}
+	}
+	if testFailure("after_plugins_published") {
+		return rollback(errors.New("injected install failure at after_plugins_published"))
+	}
+	if o.core {
+		if err := coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: core, SourceKind: "dir", SourceRef: source.path, SourceCommit: source.commit, SourceDirty: &dirty, CallerDir: selected.Root, LifecycleLockHeld: true, DeferredDocument: &pending}); err != nil {
+			return rollback(err)
+		}
+		if testFailure("core_activate") {
+			return rollback(errors.New("injected install failure at core_activate"))
+		}
+	}
+	if err := toolchain.Commit(selected.Root, pending); err != nil {
+		return rollback(err)
+	}
+	if testFailure("record_write") {
+		return rollback(errors.New("injected install failure at record_write"))
+	}
+	if o.core {
+		if err := coreinstall.FinishTransaction(selected.Root); err != nil {
+			return rollback(err)
+		}
+	}
+	if o.core {
+		fmt.Fprintf(os.Stdout, "Installed core from %s at %.12s%s.\n", source.path, source.commit, dirtySuffix(source.dirty))
+	}
+	for _, p := range plugins {
 		fmt.Fprintf(os.Stdout, "Installed %s from %s at %.12s%s.\n", p, source.path, source.commit, dirtySuffix(source.dirty))
+	}
+	return nil
+}
+
+func testFailure(point string) bool {
+	return os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") != "" && os.Getenv("TEAMUP_TEST_FAIL_AT") == point
+}
+
+type transactionBackup struct {
+	root    string
+	entries map[string]bool
+}
+
+func makeTransactionBackup(projectRoot, backupRoot string) (transactionBackup, error) {
+	b := transactionBackup{root: backupRoot, entries: map[string]bool{}}
+	if err := os.MkdirAll(backupRoot, 0o700); err != nil {
+		return b, err
+	}
+	for _, rel := range []string{"toolchain.json", "plugin-bundles.json", "plugins", "plugin-config"} {
+		src := filepath.Join(projectRoot, ".teamup", rel)
+		info, err := os.Lstat(src)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return b, err
+		}
+		b.entries[rel] = info.IsDir()
+		dst := filepath.Join(backupRoot, rel)
+		if info.IsDir() {
+			if err := copyTree(src, dst); err != nil {
+				return b, err
+			}
+		} else {
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				return b, err
+			}
+			if err := copyFile(src, dst, info.Mode()); err != nil {
+				return b, err
+			}
+		}
+	}
+	return b, nil
+}
+
+func (b transactionBackup) restore(projectRoot string) error {
+	for _, rel := range []string{"toolchain.json", "plugin-bundles.json", "plugins", "plugin-config"} {
+		dst := filepath.Join(projectRoot, ".teamup", rel)
+		if err := os.RemoveAll(dst); err != nil {
+			return err
+		}
+		isDir, ok := b.entries[rel]
+		if !ok {
+			continue
+		}
+		src := filepath.Join(b.root, rel)
+		if isDir {
+			if err := copyTree(src, dst); err != nil {
+				return err
+			}
+		} else {
+			info, err := os.Stat(src)
+			if err != nil {
+				return err
+			}
+			if err := copyFile(src, dst, info.Mode()); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -446,7 +571,14 @@ func copyTree(source, destination string) error {
 		}
 		target := filepath.Join(destination, rel)
 		if entry.IsDir() {
-			return os.MkdirAll(target, 0o700)
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(target, info.Mode().Perm()); err != nil {
+				return err
+			}
+			return os.Chmod(target, info.Mode().Perm())
 		}
 		info, err := entry.Info()
 		if err != nil {

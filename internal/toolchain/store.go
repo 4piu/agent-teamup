@@ -96,6 +96,17 @@ func write(root string, doc Document, exclusive bool) error {
 	return syncDir(dir)
 }
 
+// Commit publishes one complete transaction document with one atomic rename.
+func Commit(root string, doc Document) error {
+	unlock, err := lock(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, err = os.Lstat(Path(root))
+	return write(root, doc, errors.Is(err, os.ErrNotExist))
+}
+
 func syncDir(path string) error {
 	dir, err := os.Open(path)
 	if err != nil {

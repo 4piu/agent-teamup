@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -54,6 +55,19 @@ func InstallLocal(ctx context.Context, projectRoot, bundlePath string) (Result, 
 
 // InstallBundle copies and selects a local or downloaded plugin bundle.
 func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source) (Result, error) {
+	return installBundle(ctx, projectRoot, bundlePath, sourceInfo, false, nil)
+}
+
+// PublishBundleLocked publishes a bundle and updates only the caller's pending
+// document. The caller commits that complete document once after all parts.
+func PublishBundleLocked(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, document *toolchain.Document) (Result, error) {
+	if document == nil {
+		return Result{}, errors.New("nil deferred toolchain document")
+	}
+	return installBundle(ctx, projectRoot, bundlePath, sourceInfo, true, document)
+}
+
+func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, lifecycleLockHeld bool, deferred *toolchain.Document) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -68,16 +82,25 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err != nil {
 		return Result{}, err
 	}
-	lockContext, cancelLock := context.WithTimeout(ctx, 15*time.Second)
-	lock, err := localruntime.AcquireLifecycleLock(lockContext, paths.LifecycleLock)
-	cancelLock()
-	if err != nil {
-		return Result{}, err
+	if !lifecycleLockHeld {
+		lockContext, cancelLock := context.WithTimeout(ctx, 15*time.Second)
+		lock, err := localruntime.AcquireLifecycleLock(lockContext, paths.LifecycleLock)
+		cancelLock()
+		if err != nil {
+			return Result{}, err
+		}
+		defer lock.Release()
 	}
-	defer lock.Release()
-	selection, err := toolchain.Read(projectRoot)
-	if err != nil {
-		return Result{}, fmt.Errorf("read project toolchain: %w", err)
+	var selection toolchain.Document
+	if deferred != nil {
+		selection = *deferred
+		selection.Plugins = maps.Clone(deferred.Plugins)
+		selection.PluginRevisions = maps.Clone(deferred.PluginRevisions)
+	} else {
+		selection, err = toolchain.Read(projectRoot)
+		if err != nil {
+			return Result{}, fmt.Errorf("read project toolchain: %w", err)
+		}
 	}
 	if err := checkDirectory(filepath.Join(projectRoot, ".teamup")); err != nil {
 		return Result{}, err
@@ -152,7 +175,7 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		return Result{}, fmt.Errorf("invalid plugin artifact source: %w", err)
 	}
 	result := Result{PluginID: manifest.PluginID, Version: manifest.PluginVersion, ManifestPath: filepath.Join(finalDir, "manifest.json"), Digest: digest}
-	err = toolchain.Update(projectRoot, func(document *toolchain.Document) error {
+	apply := func(document *toolchain.Document) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -263,7 +286,12 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		document.Plugins[manifest.PluginID] = next
 		result.Revision, result.Changed = next.Revision, true
 		return nil
-	})
+	}
+	if deferred != nil {
+		err = apply(deferred)
+	} else {
+		err = toolchain.Update(projectRoot, apply)
+	}
 	if err != nil {
 		return Result{}, err
 	}
