@@ -1,0 +1,714 @@
+//go:build acceptance
+
+package p2config
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Cases C-2..C-15 of the frozen P2 contract (A1-A5). Each case uses a fresh
+// room under scratch/P2, a 10 s action deadline, and stops at the first wrong
+// observable. Texts come from the contract; where a reason wording is not
+// frozen the case asserts the `<file>: <key>: ` prefix and a non-empty reason.
+
+var revisionPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
+const (
+	editedRefusal = "The configuration files were edited. Run teamup config reload first."
+	staleRefusal  = "The configuration changed. Reload it and try again."
+)
+
+func settingsWith(pairs ...string) string {
+	var b strings.Builder
+	b.WriteString("{\n  \"format_version\": 2")
+	for i := 0; i+1 < len(pairs); i += 2 {
+		fmt.Fprintf(&b, ",\n  %q: %s", pairs[i], pairs[i+1])
+	}
+	b.WriteString("\n}\n")
+	return b.String()
+}
+
+// lines of `<file>: <key>: <reason>` in the combined output.
+func problemLines(out, file string) []string {
+	var found []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, file+": ") && strings.Count(line, ": ") >= 2 {
+			found = append(found, line)
+		}
+	}
+	return found
+}
+
+func (f *fixture) serverPID() int {
+	f.t.Helper()
+	var status struct {
+		PID int `json:"pid"`
+	}
+	if err := json.Unmarshal([]byte(f.must("server", "status", "--json")), &status); err != nil || status.PID <= 0 {
+		f.t.Fatalf("server status carries no pid: %v", err)
+	}
+	return status.PID
+}
+
+func TestC2BadFileStopsTheStart(t *testing.T) {
+	type defect struct {
+		name, file, content, key string
+		unreadable               bool
+	}
+	defects := []defect{
+		{name: "unparseable", file: "settings.json", content: "{ not json"},
+		{name: "unknown key", file: "settings.json", content: settingsWith("bogus_key", "1"), key: "bogus_key"},
+		{name: "duplicate key", file: "settings.json", content: "{\"format_version\":2,\"idle_timeout_ms\":20000,\"idle_timeout_ms\":30000}", key: "idle_timeout_ms"},
+		{name: "wrong type", file: "settings.json", content: settingsWith("idle_timeout_ms", `"soon"`), key: "idle_timeout_ms"},
+		{name: "out of range", file: "settings.json", content: settingsWith("idle_timeout_ms", "5"), key: "idle_timeout_ms"},
+		{name: "retired key", file: "settings.json", content: settingsWith("watch_inline_observation_ms", "1"), key: "watch_inline_observation_ms"},
+		{name: "whitespace-only instruction", file: "instructions/room.md", content: "   \n\t\n"},
+		{name: "bad template format", file: "templates.json", content: `{"dev":{"adapter":"nope"}}`, key: "dev.adapter"},
+		{name: "unreadable", file: "settings.json", content: settingsWith(), unreadable: true},
+	}
+	for _, d := range defects {
+		t.Run(d.name, func(t *testing.T) {
+			if d.unreadable {
+				notRoot(t)
+			}
+			f := newFixture(t)
+			f.resetConfig(settingsWith())
+			f.writeConfig(d.file, d.content)
+			if d.unreadable {
+				if err := os.Chmod(f.configPath(d.file), 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, errOut, code := f.run("server", "up", "-d")
+			if code == 0 {
+				t.Fatalf("start succeeded with a %s defect", d.name)
+			}
+			lines := problemLines(out+"\n"+errOut, d.file)
+			if len(lines) == 0 {
+				t.Fatalf("no `%s: <key>: <reason>` line for %s:\nstdout:\n%s\nstderr:\n%s", d.file, d.name, out, errOut)
+			}
+			if d.key != "" && !strings.Contains(strings.Join(lines, "\n"), d.file+": "+d.key+": ") {
+				t.Fatalf("no line naming key %q: %v", d.key, lines)
+			}
+			if f.serverUp() {
+				t.Fatal("a server remained after a refused start")
+			}
+		})
+	}
+	t.Run("two bad files report both", func(t *testing.T) {
+		f := newFixture(t)
+		f.resetConfig(settingsWith("bogus_key", "1"))
+		f.writeConfig("templates.json", `{"dev":{"adapter":"nope"}}`)
+		out, errOut, code := f.run("server", "up", "-d")
+		if code == 0 {
+			t.Fatal("start succeeded with two bad files")
+		}
+		all := out + "\n" + errOut
+		if len(problemLines(all, "settings.json")) == 0 || len(problemLines(all, "templates.json")) == 0 {
+			t.Fatalf("both files must be reported:\n%s", all)
+		}
+		if f.serverUp() {
+			t.Fatal("a server remained after a refused start")
+		}
+	})
+}
+
+func TestC3HandEditPlusReload(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	f.up()
+	handle := f.operator()
+	l := f.openLedger(handle)
+	base := l.configChanged()
+
+	f.writeConfig("settings.json", settingsWith("normal_delay_ms", "1500", "excerpt_bytes", "300"))
+	f.writeConfig("instructions/room.md", "Keep requests bounded.\n")
+	out := f.must("config", "reload")
+	if !regexp.MustCompile(`^Applied configuration [0-9a-f]{12}\.`).MatchString(out) {
+		t.Fatalf("reload output must start `Applied configuration <12 hex>.`:\n%s", out)
+	}
+	for _, key := range []string{"normal_delay_ms", "excerpt_bytes"} {
+		if !strings.Contains(out, key) {
+			t.Fatalf("reload output omits changed key %s:\n%s", key, out)
+		}
+	}
+	f.expectChanges(l, base, 1, noTurnWindow)
+	shown := f.must("config", "show")
+	if !strings.Contains(shown, "normal_delay_ms: 1500") || !strings.Contains(shown, "excerpt_bytes: 300") {
+		t.Fatalf("show does not carry the applied values:\n%s", shown)
+	}
+}
+
+func TestC4InvalidReloadChangesNothing(t *testing.T) {
+	// the invalid value sits first, in the middle, and last among valid ones
+	positions := map[string][]string{
+		"first":  {"idle_timeout_ms", "5", "normal_delay_ms", "1500", "excerpt_bytes", "300"},
+		"middle": {"normal_delay_ms", "1500", "idle_timeout_ms", "5", "excerpt_bytes", "300"},
+		"last":   {"normal_delay_ms", "1500", "excerpt_bytes", "300", "idle_timeout_ms", "5"},
+	}
+	for name, pairs := range positions {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.resetConfig(settingsWith())
+			f.up()
+			before := f.doc(f.operator())
+			bad := settingsWith(pairs...)
+			f.writeConfig("settings.json", bad)
+			written := f.snapshot()
+			out := f.must("config", "reload")
+			if !strings.Contains(out, "Nothing applied.") {
+				t.Fatalf("reload must print `Nothing applied.`:\n%s", out)
+			}
+			if len(problemLines(out, "settings.json")) == 0 || !strings.Contains(out, "settings.json: idle_timeout_ms: ") {
+				t.Fatalf("reload must list the problem line:\n%s", out)
+			}
+			after := f.doc(f.operator())
+			for _, key := range []string{"normal_delay_ms", "excerpt_bytes", "idle_timeout_ms"} {
+				if fmt.Sprint(after.entry(t, key).Running) != fmt.Sprint(before.entry(t, key).Running) {
+					t.Fatalf("running %s changed from %v to %v", key, before.entry(t, key).Running, after.entry(t, key).Running)
+				}
+			}
+			if !sameSnapshot(written, f.snapshot()) {
+				t.Fatal("files are not byte-identical to what the user wrote")
+			}
+			// restart reads the written end state visibly: the start refuses it
+			f.must("server", "down")
+			if out, errOut, code := f.run("server", "up", "-d"); code == 0 || !strings.Contains(out+errOut, "settings.json: idle_timeout_ms: ") {
+				t.Fatalf("restart must refuse the written file with its problem line (exit %d):\n%s%s", code, out, errOut)
+			}
+		})
+	}
+}
+
+func TestC5ReloadWithNoChange(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	f.up()
+	l := f.openLedger(f.operator())
+	base := l.configChanged()
+	f.writeConfig("settings.json", settingsWith("normal_delay_ms", "1500"))
+	first := f.must("config", "reload")
+	if !strings.HasPrefix(first, "Applied configuration ") {
+		t.Fatalf("first reload:\n%s", first)
+	}
+	f.expectChanges(l, base, 1, 0)
+	second := f.must("config", "reload")
+	if !regexp.MustCompile(`^No changes\. Configuration [0-9a-f]{12}\.`).MatchString(second) {
+		t.Fatalf("second reload must print `No changes. Configuration <revision>.`:\n%s", second)
+	}
+	f.expectChanges(l, base, 1, 5*time.Second)
+}
+
+func TestC6WritePersistsAndDispatches(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	f.up()
+	handle := f.operator()
+	l := f.openLedger(handle)
+	base := l.configChanged()
+	doc := f.doc(handle)
+
+	r := f.put(handle, "settings", doc.Revision, map[string]any{"excerpt_bytes": 300, "normal_delay_ms": 1000})
+	if r.Status != http.StatusOK {
+		t.Fatalf("valid multi-key write: %d %s", r.Status, r.Body)
+	}
+	var written struct {
+		Revision string `json:"revision"`
+	}
+	r.decode(t, &written)
+	if !revisionPattern.MatchString(written.Revision) || written.Revision == doc.Revision {
+		t.Fatalf("write must return a new 12-hex revision, got %q after %q", written.Revision, doc.Revision)
+	}
+	if got := f.mode("settings.json"); got != 0o600 {
+		t.Fatalf("settings.json mode %v, want 0600", got)
+	}
+	file := f.readConfig("settings.json")
+	if !strings.Contains(file, "excerpt_bytes") || !strings.Contains(file, "normal_delay_ms") {
+		t.Fatalf("written file lacks the values:\n%s", file)
+	}
+	f.expectChanges(l, base, 1, noTurnWindow)
+
+	f.restart()
+	handle = f.operator()
+	after := f.doc(handle)
+	if fmt.Sprint(after.entry(t, "excerpt_bytes").Running) != "300" || after.Revision != written.Revision {
+		t.Fatalf("write did not survive restart: revision %s want %s, excerpt_bytes %v", after.Revision, written.Revision, after.entry(t, "excerpt_bytes").Running)
+	}
+
+	// an invalid write applies nothing
+	before := f.snapshot()
+	for name, values := range map[string]map[string]any{
+		"unknown key":  {"bogus_key": 1},
+		"wrong type":   {"excerpt_bytes": "big"},
+		"out of range": {"excerpt_bytes": 1},
+		"one bad key":  {"normal_delay_ms": 2000, "excerpt_bytes": 1},
+	} {
+		bad := f.put(handle, "settings", after.Revision, values)
+		if bad.Status < 400 || bad.Status >= 500 {
+			t.Fatalf("%s: status %d %s", name, bad.Status, bad.Body)
+		}
+		if !sameSnapshot(before, f.snapshot()) {
+			t.Fatalf("%s changed the files", name)
+		}
+	}
+
+	// a read-only folder refuses visibly, with the file and running value unchanged
+	t.Run("read-only folder", func(t *testing.T) {
+		notRoot(t)
+		if err := os.Chmod(f.configDir(), 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(f.configDir(), 0o700)
+		bad := f.put(handle, "settings", after.Revision, map[string]any{"normal_delay_ms": 3000})
+		_ = os.Chmod(f.configDir(), 0o700)
+		if bad.Status < 400 {
+			t.Fatalf("write into a read-only folder: %d %s", bad.Status, bad.Body)
+		}
+		if !sameSnapshot(before, f.snapshot()) {
+			t.Fatal("a refused write changed the files")
+		}
+		if fmt.Sprint(f.doc(handle).entry(t, "normal_delay_ms").Running) != "1000" {
+			t.Fatal("running value changed after a refused write")
+		}
+	})
+}
+
+func TestC7UnreloadedEditIsNeverOverwritten(t *testing.T) {
+	kinds := map[string]func(f *fixture){
+		"same key":     func(f *fixture) { f.writeConfig("settings.json", settingsWith("excerpt_bytes", "400")) },
+		"other key":    func(f *fixture) { f.writeConfig("settings.json", settingsWith("normal_delay_ms", "1700")) },
+		"new file":     func(f *fixture) { f.writeConfig("templates.json", "{}\n") },
+		"deleted file": func(f *fixture) { _ = os.Remove(f.configPath("settings.json")) },
+	}
+	for name, edit := range kinds {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.resetConfig(settingsWith("excerpt_bytes", "200"))
+			f.up()
+			handle := f.operator()
+			doc := f.doc(handle)
+			edit(f)
+			hand := f.snapshot()
+			r := f.put(handle, "settings", doc.Revision, map[string]any{"excerpt_bytes": 500})
+			if r.Status != http.StatusConflict || !strings.Contains(r.text(), editedRefusal) {
+				t.Fatalf("write after an unreloaded edit: %d %s", r.Status, r.Body)
+			}
+			if !sameSnapshot(hand, f.snapshot()) {
+				t.Fatal("the hand edit was not left intact")
+			}
+			f.must("config", "reload")
+			doc = f.doc(handle)
+			ok := f.put(handle, "settings", doc.Revision, map[string]any{"excerpt_bytes": 500})
+			if ok.Status != http.StatusOK {
+				t.Fatalf("write after reload: %d %s", ok.Status, ok.Body)
+			}
+			if !strings.Contains(f.readConfig("settings.json"), "500") {
+				t.Fatal("the write was not kept")
+			}
+			switch name {
+			case "other key":
+				if !strings.Contains(f.readConfig("settings.json"), "1700") {
+					t.Fatal("the hand edit was lost by the write")
+				}
+			case "new file":
+				if !f.configExists("templates.json") {
+					t.Fatal("the new file was lost by the write")
+				}
+			case "deleted file":
+				if fmt.Sprint(f.doc(handle).entry(t, "excerpt_bytes").Running) != "500" {
+					t.Fatal("running value does not carry the write after the deleted-file reload")
+				}
+			}
+		})
+	}
+}
+
+func TestC8StaleWriters(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	f.up()
+	handle := f.operator()
+	r0 := f.doc(handle).Revision
+
+	first := f.put(handle, "settings", r0, map[string]any{"excerpt_bytes": 300})
+	second := f.put(handle, "settings", r0, map[string]any{"excerpt_bytes": 400})
+	if first.Status != http.StatusOK {
+		t.Fatalf("first writer: %d %s", first.Status, first.Body)
+	}
+	if second.Status != http.StatusConflict || !strings.Contains(second.text(), staleRefusal) {
+		t.Fatalf("second writer must get the stale text: %d %s", second.Status, second.Body)
+	}
+	var w struct {
+		Revision string `json:"revision"`
+	}
+	first.decode(t, &w)
+	if retry := f.put(handle, "settings", f.doc(handle).Revision, map[string]any{"excerpt_bytes": 400}); retry.Status != http.StatusOK {
+		t.Fatalf("retry after GET: %d %s", retry.Status, retry.Body)
+	}
+
+	// a revision from before a restart: still valid when content is identical,
+	// stale once the content differs.
+	f.restart()
+	handle = f.operator()
+	current := f.doc(handle).Revision
+	f.restart()
+	handle = f.operator()
+	if f.doc(handle).Revision != current {
+		t.Fatalf("revision changed across restart with identical content")
+	}
+	if ok := f.put(handle, "settings", current, map[string]any{"excerpt_bytes": 450}); ok.Status != http.StatusOK {
+		t.Fatalf("pre-restart revision with identical content: %d %s", ok.Status, ok.Body)
+	}
+	f.writeConfig("settings.json", settingsWith("excerpt_bytes", "460"))
+	f.must("config", "reload")
+	f.restart()
+	handle = f.operator()
+	if stale := f.put(handle, "settings", current, map[string]any{"excerpt_bytes": 470}); stale.Status != http.StatusConflict || !strings.Contains(stale.text(), staleRefusal) {
+		t.Fatalf("pre-restart revision with changed content: %d %s", stale.Status, stale.Body)
+	}
+}
+
+func TestC9StartOnlyKeys(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	f.up()
+	handle := f.operator()
+	doc := f.doc(handle)
+	running := fmt.Sprint(doc.entry(t, "idle_timeout_ms").Running)
+
+	r := f.put(handle, "settings", doc.Revision, map[string]any{"idle_timeout_ms": 1200000})
+	if r.Status != http.StatusOK {
+		t.Fatalf("write: %d %s", r.Status, r.Body)
+	}
+	shown := f.must("config", "show")
+	want := "idle_timeout_ms: saved 1200000, running " + running + " (applies at next start)"
+	if !strings.Contains(shown, want) {
+		t.Fatalf("show must carry %q:\n%s", want, shown)
+	}
+	if e := f.doc(handle).entry(t, "idle_timeout_ms"); fmt.Sprint(e.Running) != running || !e.AppliesAtNextStart || !e.StartOnly {
+		t.Fatalf("route entry after a write: %+v", e)
+	}
+
+	// hand edit plus reload: the second pre-restart write keeps the latest saved
+	f.writeConfig("settings.json", settingsWith("idle_timeout_ms", "1300000"))
+	out := f.must("config", "reload")
+	if !strings.Contains(out, "idle_timeout_ms") || !strings.Contains(out, "(applies at next start)") {
+		t.Fatalf("reload line must carry the start-only label:\n%s", out)
+	}
+	shown = f.must("config", "show")
+	if !strings.Contains(shown, "saved 1300000, running "+running+" (applies at next start)") {
+		t.Fatalf("latest saved value must win with the old running value:\n%s", shown)
+	}
+	// live keys never carry the label
+	f.put(handle, "settings", f.doc(handle).Revision, map[string]any{"excerpt_bytes": 300})
+	for _, line := range strings.Split(f.must("config", "show"), "\n") {
+		if strings.HasPrefix(line, "excerpt_bytes:") && strings.Contains(line, "(applies at next start)") {
+			t.Fatalf("a live key carries the start-only label: %s", line)
+		}
+	}
+	f.restart()
+	after := f.must("config", "show")
+	for _, line := range strings.Split(after, "\n") {
+		if strings.HasPrefix(line, "idle_timeout_ms:") && (strings.Contains(line, "(applies at next start)") || !strings.Contains(line, "1300000")) {
+			t.Fatalf("after restart saved and running must be equal: %s", line)
+		}
+	}
+}
+
+func TestC10LiveKeys(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith("max_message_bytes", "1024"))
+	f.up()
+	handle := f.operator()
+	l := f.openLedger(handle)
+	base := l.configChanged()
+
+	var members struct {
+		Members []struct {
+			ID string `json:"id"`
+		} `json:"members"`
+	}
+	f.do(http.MethodGet, "/v1/members", handle, nil).decode(t, &members)
+	var channels struct {
+		Channels []struct{ ID, Name string } `json:"channels"`
+	}
+	f.do(http.MethodGet, "/v1/channels", handle, nil).decode(t, &channels)
+	if len(members.Members) == 0 || len(channels.Channels) == 0 {
+		t.Fatal("fixture room lacks a member or channel to send to")
+	}
+	long := strings.Repeat("x", 1500)
+	send := func() apiResult {
+		return f.do(http.MethodPost, "/v1/messages", handle, map[string]any{
+			"channel_id": channels.Channels[0].ID, "recipient_member_ids": []string{members.Members[0].ID},
+			"content": map[string]any{"format": "text/plain", "text": long}})
+	}
+	if r := send(); r.Status < 400 || r.Status >= 500 {
+		t.Fatalf("a send over max_message_bytes 1024 must be refused: %d %s", r.Status, r.Body)
+	}
+	doc := f.doc(handle)
+	if r := f.put(handle, "settings", doc.Revision, map[string]any{"max_message_bytes": 4096, "excerpt_bytes": 300}); r.Status != http.StatusOK {
+		t.Fatalf("write: %d %s", r.Status, r.Body)
+	}
+	if r := send(); r.Status != http.StatusCreated && r.Status != http.StatusOK {
+		t.Fatalf("the next send must use the new max_message_bytes without restart: %d %s", r.Status, r.Body)
+	}
+	after := f.doc(handle)
+	if fmt.Sprint(after.entry(t, "excerpt_bytes").Running) != "300" {
+		t.Fatal("excerpt_bytes is not live")
+	}
+	f.expectChanges(l, base, 1, noTurnWindow)
+}
+
+func TestC11InstructionsAsFiles(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	f.up()
+	handle := f.operator()
+	type instr struct {
+		Text     string `json:"text"`
+		Revision int    `json:"revision"`
+	}
+	room := func() instr {
+		var i instr
+		f.do(http.MethodGet, "/v1/room/instructions", handle, nil).decode(t, &i)
+		return i
+	}
+	start := room()
+	f.writeConfig("instructions/room.md", "First line.\nÜñî 日本語\n")
+	f.must("config", "reload")
+	edited := room()
+	if edited.Revision != start.Revision+1 || edited.Text != "First line.\nÜñî 日本語\n" {
+		t.Fatalf("hand edit: revision %d->%d text %q", start.Revision, edited.Revision, edited.Text)
+	}
+	stale := f.do(http.MethodPut, "/v1/room/instructions", handle, map[string]any{"expected_revision": start.Revision, "text": "x"})
+	if stale.Status != http.StatusConflict {
+		t.Fatalf("stale instruction write: %d %s", stale.Status, stale.Body)
+	}
+	body := "Zeile eins\n多行 text — ünïcode ✓\n\nlast line with trailing newline\n"
+	if r := f.do(http.MethodPut, "/v1/room/instructions", handle, map[string]any{"expected_revision": edited.Revision, "text": body}); r.Status != http.StatusOK {
+		t.Fatalf("current-revision write: %d %s", r.Status, r.Body)
+	}
+	if got := f.readConfig("instructions/room.md"); got != body {
+		t.Fatalf("round trip is not byte-identical: %q", got)
+	}
+	now := room()
+	if r := f.do(http.MethodPut, "/v1/room/instructions", handle, map[string]any{"expected_revision": now.Revision, "text": ""}); r.Status != http.StatusOK {
+		t.Fatalf("empty write: %d %s", r.Status, r.Body)
+	}
+	if f.configExists("instructions/room.md") {
+		t.Fatal("an empty write must delete the file")
+	}
+
+	// channel instructions: the file follows the channel and goes with it
+	create := f.do(http.MethodPost, "/v1/channels", handle, map[string]any{"name": "c11"})
+	var channel struct {
+		Channel struct {
+			ID       string `json:"id"`
+			Revision int    `json:"revision"`
+		} `json:"channel"`
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	create.decode(t, &channel)
+	id, rev := channel.Channel.ID, channel.Channel.Revision
+	if id == "" {
+		id, rev = channel.ID, channel.Revision
+	}
+	if id == "" {
+		t.Fatalf("channel create: %d %s", create.Status, create.Body)
+	}
+	if r := f.do(http.MethodPut, "/v1/channels/"+id+"/instructions", handle, map[string]any{"expected_revision": 0, "text": "channel body\n"}); r.Status != http.StatusOK {
+		t.Fatalf("channel instruction write: %d %s", r.Status, r.Body)
+	}
+	rel := "instructions/channels/" + id + ".md"
+	if f.readConfig(rel) != "channel body\n" {
+		t.Fatal("channel instruction file is not byte-identical")
+	}
+	if r := f.do(http.MethodPost, "/v1/channels/"+id+":delete", handle, map[string]any{"expected_revision": rev}); r.Status >= 300 {
+		t.Fatalf("channel delete: %d %s", r.Status, r.Body)
+	}
+	if f.configExists(rel) {
+		t.Fatal("deleting a channel must remove its instruction file")
+	}
+}
+
+func TestC12RemovedSettingsAndRoutes(t *testing.T) {
+	removed := []string{"watch_inline_observation_ms", "watch_decision_deadline_ms", "jobs_running_per_owner", "jobs_running_per_room",
+		"notice_budget_per_owner", "job_retention_hours", "recovery_backoff_min_ms", "recovery_backoff_max_ms", "operation_queue_capacity"}
+	for _, key := range removed {
+		t.Run(key, func(t *testing.T) {
+			f := newFixture(t)
+			f.resetConfig(settingsWith(key, "1"))
+			out, errOut, code := f.run("server", "up", "-d")
+			all := out + "\n" + errOut
+			if code == 0 || !strings.Contains(all, "settings.json: "+key+": was removed; ") {
+				t.Fatalf("retired key %s must stop the start with the retired-key message (exit %d):\n%s", key, code, all)
+			}
+		})
+	}
+	t.Run("routes", func(t *testing.T) {
+		f := newFixture(t)
+		f.resetConfig(settingsWith())
+		f.up()
+		handle := f.operator()
+		for _, route := range []struct{ method, path string }{
+			{http.MethodGet, "/v1/project/settings"}, {http.MethodGet, "/v1/project/limits"},
+			{http.MethodGet, "/v1/project/agents-after-server-restart"}, {http.MethodPut, "/v1/project/agents-after-server-restart"},
+			{http.MethodGet, "/v1/room/settings"}, {http.MethodPatch, "/v1/room/settings"},
+		} {
+			if r := f.do(route.method, route.path, handle, map[string]any{}); r.Status != http.StatusNotFound {
+				t.Fatalf("%s %s: %d, want 404 (%s)", route.method, route.path, r.Status, r.Body)
+			}
+		}
+	})
+}
+
+func TestC13TemplatesFormatAndRoomSection(t *testing.T) {
+	// P2's half (A3 item 3, A5 item 3): the format check at reload, and the
+	// room's template section. The Create half and the host's addressed copy
+	// belong to P6 C-1 and are not exercised here.
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	f.up()
+	handle := f.operator()
+	l := f.openLedger(handle)
+	base := l.configChanged()
+
+	good := `{"dev":{"adapter":"codex-app-server","supported_version":"1","authentication_method":"chatgpt","model":"model-a","reasoning_effort":null,"sandbox":"workspace-write","approval_policy":"never","base_instructions":"Work.","allow_external_clients":false}}`
+	f.writeConfig("templates.json", good)
+	if out := f.must("config", "reload"); !strings.HasPrefix(out, "Applied configuration ") {
+		t.Fatalf("valid template reload:\n%s", out)
+	}
+	f.expectChanges(l, base, 1, 0)
+	if !strings.Contains(string(f.doc(handle).Templates), "model-a") {
+		t.Fatal("the room's templates section lacks the new template")
+	}
+
+	bad := strings.Replace(good, `"codex-app-server"`, `"nope"`, 1)
+	f.writeConfig("templates.json", bad)
+	written := f.snapshot()
+	out := f.must("config", "reload")
+	if !strings.Contains(out, "Nothing applied.") || !strings.Contains(out, "templates.json: dev.adapter: ") {
+		t.Fatalf("format-invalid template must be refused with its line:\n%s", out)
+	}
+	if !sameSnapshot(written, f.snapshot()) {
+		t.Fatal("a refused reload changed the files")
+	}
+	if !strings.Contains(string(f.doc(handle).Templates), "model-a") || strings.Contains(string(f.doc(handle).Templates), "nope") {
+		t.Fatal("the running templates changed after a refused reload")
+	}
+	f.expectChanges(l, base, 1, 5*time.Second)
+}
+
+func TestC14DisplayNameAndAvatar(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith())
+	f.up()
+	handle := f.operator()
+	doc := f.doc(handle)
+	if r := f.put(handle, "settings", doc.Revision, map[string]any{"display_name": "Teamup redesign"}); r.Status != http.StatusOK {
+		t.Fatalf("display_name write: %d %s", r.Status, r.Body)
+	}
+	if got := f.doc(handle).entry(t, "display_name").Running; fmt.Sprint(got) != "Teamup redesign" {
+		t.Fatalf("display_name running %v", got)
+	}
+	for name, value := range map[string]string{"control character": "a\u0007b", "too long": strings.Repeat("n", 129), "blank": "   "} {
+		if r := f.put(handle, "settings", f.doc(handle).Revision, map[string]any{"display_name": value}); r.Status < 400 || r.Status >= 500 {
+			t.Fatalf("display_name %s must be refused: %d %s", name, r.Status, r.Body)
+		}
+	}
+	var members struct {
+		Members []struct {
+			ID         string  `json:"id"`
+			Revision   int     `json:"revision"`
+			AvatarSeed *string `json:"avatar_seed"`
+		} `json:"members"`
+	}
+	f.do(http.MethodGet, "/v1/members", handle, nil).decode(t, &members)
+	if len(members.Members) == 0 {
+		t.Fatal("no member to edit")
+	}
+	m := members.Members[0]
+	if r := f.do(http.MethodPatch, "/v1/members/"+m.ID, handle, map[string]any{"expected_revision": m.Revision, "avatar_seed": "seed_1-A"}); r.Status != http.StatusOK {
+		t.Fatalf("avatar_seed write: %d %s", r.Status, r.Body)
+	}
+	var shown struct {
+		Member struct {
+			AvatarSeed *string `json:"avatar_seed"`
+			Revision   int     `json:"revision"`
+		} `json:"member"`
+		AvatarSeed *string `json:"avatar_seed"`
+		Revision   int     `json:"revision"`
+	}
+	f.do(http.MethodGet, "/v1/members/"+m.ID, handle, nil).decode(t, &shown)
+	seed, rev := shown.AvatarSeed, shown.Revision
+	if shown.Member.AvatarSeed != nil || shown.Member.Revision != 0 {
+		seed, rev = shown.Member.AvatarSeed, shown.Member.Revision
+	}
+	if seed == nil || *seed != "seed_1-A" {
+		t.Fatalf("member route avatar_seed %v", seed)
+	}
+	for name, value := range map[string]string{"space": "bad seed", "symbol": "bad!", "too long": strings.Repeat("a", 65)} {
+		if r := f.do(http.MethodPatch, "/v1/members/"+m.ID, handle, map[string]any{"expected_revision": rev, "avatar_seed": value}); r.Status < 400 || r.Status >= 500 {
+			t.Fatalf("avatar_seed %s must be refused: %d %s", name, r.Status, r.Body)
+		}
+	}
+	_ = filepath.Walk(filepath.Join(f.project, ".teamup"), func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() && (info.Name() == "project.json" || info.Name() == "avatars.json") {
+			t.Errorf("Web UI file still exists: %s", path)
+		}
+		return nil
+	})
+}
+
+func TestC15CommandLineWithRoomStopped(t *testing.T) {
+	f := newFixture(t)
+	f.resetConfig(settingsWith("normal_delay_ms", "1100"))
+	if f.serverUp() {
+		t.Fatal("room is running")
+	}
+	if out := f.must("config", "path"); !strings.Contains(out, ".teamup") {
+		t.Fatalf("config path:\n%s", out)
+	}
+	shown := f.must("config", "show")
+	if !strings.HasPrefix(shown, "The room isn't running. Showing saved values.") || !strings.Contains(shown, "normal_delay_ms") || !strings.Contains(shown, "—") {
+		t.Fatalf("stopped show (A4 item 3):\n%s", shown)
+	}
+	if out, errOut, code := f.run("config", "set", "no_such_key", "1"); code == 0 || !strings.Contains(out+errOut, "no_such_key") {
+		t.Fatalf("unknown key must be refused and named (exit %d):\n%s%s", code, out, errOut)
+	}
+	if _, _, code := f.run("config", "set", "excerpt_bytes", "1"); code == 0 {
+		t.Fatal("an out-of-range stopped set must be refused")
+	}
+	if !strings.Contains(f.readConfig("settings.json"), "1100") {
+		t.Fatal("a refused set changed the file")
+	}
+	f.must("config", "set", "excerpt_bytes", "300")
+	if f.serverUp() {
+		t.Fatal("a stopped `config set` started the room")
+	}
+	if !strings.Contains(f.readConfig("settings.json"), "300") || f.mode("settings.json") != 0o600 {
+		t.Fatalf("stopped set must write settings.json atomically at 0600: %v", f.mode("settings.json"))
+	}
+	entries, _ := os.ReadDir(f.configDir())
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "tmp") || strings.HasPrefix(e.Name(), ".") {
+			t.Fatalf("temporary file left behind: %s", e.Name())
+		}
+	}
+	if out := f.must("config", "reload"); !strings.Contains(out, "The room isn't running. Changes apply when it starts.") {
+		t.Fatalf("stopped reload:\n%s", out)
+	}
+	if f.serverUp() {
+		t.Fatal("a stopped reload started the room")
+	}
+}
