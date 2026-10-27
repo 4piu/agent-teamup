@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -492,19 +493,30 @@ func TestRuntimeStatusAndCurrentServerLog(t *testing.T) {
 		t.Fatalf("server log mode = %v, err = %v", info, err)
 	}
 	// The startup record file (latest-startup.json) is replaced by server.log
-	// (A12 item 2). Its fields are not asserted here: project, protocol,
-	// compatibility and manual hold stay covered by the status above; the
-	// remaining fields wait on design question Q1 (see the tester packet).
+	// (A12 item 2). Project, protocol, compatibility and manual hold stay
+	// covered by the status above. Answer to Q1: no record; the first line of
+	// server.log at each start is "Teamup <executable version> starting at
+	// <UTC RFC 3339>".
+	logData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstLine := strings.SplitN(string(logData), "\n", 2)[0]
+	startLine := regexp.MustCompile(`^Teamup \S+ starting at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z)$`)
+	if m := startLine.FindStringSubmatch(firstLine); m == nil {
+		t.Fatalf("first line of server.log = %q, want %q", firstLine, "Teamup <executable version> starting at <UTC RFC 3339>")
+	} else if _, err := time.Parse(time.RFC3339Nano, m[1]); err != nil {
+		t.Fatalf("server.log start time %q is not RFC 3339: %v", m[1], err)
+	}
 	if _, err := os.Lstat(filepath.Join(root, ".teamup", "logs", "latest-startup.json")); err == nil {
 		t.Fatal("latest-startup.json still exists; A12 replaces it with server.log")
 	}
 }
 
-// PENDING design question Q2: the retired TestDiagnosticFailureDoesNotBlockStartup
-// required that failing to write the startup diagnostic never blocked the room.
-// This keeps that property for the new log: if logs/server.log cannot be
-// created the room still starts and is reachable. It is conditional on Q2
-// being answered yes and is not an accepted oracle until then.
+// Answer to Q2 (accepted): if logs/server.log cannot be created the room still
+// starts, `server up` exits 0 and says on stderr "Couldn't write
+// logs/server.log: <reason>. Teamup is running without a log." This replaces
+// the retired TestDiagnosticFailureDoesNotBlockStartup.
 func TestServerLogFailureDoesNotBlockStartup(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping process lifecycle fixture in short mode")
@@ -522,6 +534,9 @@ func TestServerLogFailureDoesNotBlockStartup(t *testing.T) {
 		t.Fatalf("startup failed because the server log could not be written: %v\n%s", err, output)
 	}
 	harness.deferDown(t, root)
+	if !regexp.MustCompile(`Couldn't write logs/server\.log: .+\. Teamup is running without a log\.`).MatchString(output) {
+		t.Fatalf("server up did not say it is running without a log: %q", output)
+	}
 	if !strings.Contains(harness.mustRun(t, root, "server", "status"), "Reachable: true") {
 		t.Fatal("server was not reachable after the server log failure")
 	}
