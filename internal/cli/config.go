@@ -123,11 +123,10 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"running": running, "configuration": document})
 		return ExitOK
 	}
-	if running {
-		_, _ = fmt.Fprintf(stdout, "Configuration %s.\n", document.Revision)
-	} else {
-		_, _ = fmt.Fprintf(stdout, "Configuration %s (the room isn't running).\n", document.Revision)
+	if !running {
+		_, _ = fmt.Fprintln(stdout, "The room isn't running. Showing saved values.")
 	}
+	_, _ = fmt.Fprintf(stdout, "Configuration %s.\n", document.Revision)
 	for _, entry := range document.Entries {
 		_, _ = fmt.Fprintln(stdout, formatConfigEntry(entry, running))
 	}
@@ -150,7 +149,7 @@ func formatConfigEntry(entry httpapi.ConfigEntry, running bool) string {
 	var b strings.Builder
 	switch {
 	case !running:
-		fmt.Fprintf(&b, "%s: saved %s", entry.Key, value(entry.Saved))
+		fmt.Fprintf(&b, "%s: saved %s, running —", entry.Key, value(entry.Saved))
 	case entry.Pending:
 		fmt.Fprintf(&b, "%s: saved %s, running %s (applies at next start)", entry.Key, value(entry.Saved), value(entry.Running))
 	default:
@@ -261,6 +260,12 @@ func configReload(ctx context.Context, stdout, stderr io.Writer) int {
 	if json.Unmarshal(data, &result) != nil {
 		return commandError(stderr, "reload configuration", errors.New("invalid configuration response"))
 	}
+	return writeReloadResult(stdout, result)
+}
+
+// writeReloadResult prints a reload's outcome in the contract's words and
+// returns the exit code.
+func writeReloadResult(stdout io.Writer, result httpapi.ConfigReloadResult) int {
 	switch result.Outcome {
 	case "applied":
 		writeApplied(stdout, "Applied configuration", result.Revision, result.Lines)

@@ -505,3 +505,20 @@ func TestTemplatesFormatIsCheckedByTheRoom(t *testing.T) {
 		t.Fatalf("bad template reload applied something: %+v", r)
 	}
 }
+
+// A file with several defects is refused with a line for each, including the
+// range errors that sit beside an unknown key or a wrong type.
+func TestSettingsReportEveryDefectInOneFile(t *testing.T) {
+	root := newRoot(t)
+	put(t, root, "settings.json", `{"format_version":2,"excerpt_bytes":1,"max_message_bytes":1,"idle_timeout_ms":"soon","nope":true}`)
+	_, problems := Open(root, Options{})
+	got := strings.Join(lines(problems), "\n")
+	for _, want := range []string{"settings.json: nope: unknown key", "settings.json: idle_timeout_ms:", "settings.json: excerpt_bytes:", "settings.json: max_message_bytes:"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if len(problems) != 4 {
+		t.Fatalf("want 4 lines, got %d:\n%s", len(problems), got)
+	}
+}

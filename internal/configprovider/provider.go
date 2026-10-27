@@ -220,14 +220,22 @@ func decodeSettings(data []byte) (Room, map[string]bool, []Problem) {
 	if _, ok := fields["format_version"]; !ok {
 		problems = append(problems, Problem{File: settingsFile, Key: "format_version", Reason: fmt.Sprintf("is required and must be %d", FormatVersion)})
 	}
-	if len(problems) == 0 {
-		if err := room.Settings.Validate(); err != nil {
-			key, rest, _ := strings.Cut(err.Error(), " ")
-			if _, known := keyByName(key); !known {
-				key, rest = "", err.Error()
-			}
-			problems = append(problems, Problem{File: settingsFile, Key: key, Reason: rest})
+	// Range problems are reported too, one per key, even when other keys have
+	// problems: a key that failed to decode keeps its default and passes.
+	defaults := DefaultRoom()
+	for range Keys {
+		err := room.Settings.Validate()
+		if err == nil {
+			break
 		}
+		key, rest, _ := strings.Cut(err.Error(), " ")
+		target, known := settingPointer(&room, key), settingPointer(&defaults, key)
+		if _, isKey := keyByName(key); !isKey || target == nil || known == nil || *target == *known {
+			problems = append(problems, Problem{File: settingsFile, Reason: err.Error()})
+			break
+		}
+		problems = append(problems, Problem{File: settingsFile, Key: key, Reason: rest})
+		*target = *known
 	}
 	return room, saved, problems
 }
