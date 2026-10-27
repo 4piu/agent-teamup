@@ -14,7 +14,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
-	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
@@ -27,14 +26,11 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	}
 	configRoot := filepath.Join(t.TempDir(), "config")
 	t.Setenv("XDG_CONFIG_HOME", configRoot)
-	configPath, err := localruntime.ProjectConfigPath(initialized.Root, initialized.Binding.ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	configPath := filepath.Join(initialized.Root, ".teamup", "config", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	config := `{"format_version":1,"on_demand":true}`
+	config := `{"format_version":2,"on_demand":true}`
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -206,15 +202,12 @@ func TestDiagnosticsDoesNotReadMalformedRuntimeConfig(t *testing.T) {
 	}
 	configRoot := filepath.Join(t.TempDir(), "config")
 	t.Setenv("XDG_CONFIG_HOME", configRoot)
-	configPath, err := localruntime.ProjectConfigPath(initialized.Root, initialized.Binding.ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	configPath := filepath.Join(initialized.Root, ".teamup", "config", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	secret := "authorization-secret-do-not-print"
-	if err := os.WriteFile(configPath, []byte(`{"format_version":1,"on_demand":true,"`+secret+`":true}`), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"format_version":2,"on_demand":true,"`+secret+`":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(root)

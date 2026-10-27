@@ -33,15 +33,6 @@ type Paths struct {
 	SocketPath      string
 }
 
-// ProjectConfigPath returns a validated project's config path without creating state.
-func ProjectConfigPath(projectRoot, projectID string) (string, error) {
-	root, err := validateProjectRoot(projectRoot, projectID)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(root, ".teamup", "config.json"), nil
-}
-
 // ProjectSettingsDir returns a validated project's configuration folder,
 // .teamup/config/, without creating state.
 func ProjectSettingsDir(projectRoot, projectID string) (string, error) {

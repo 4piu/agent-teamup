@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -30,7 +31,11 @@ func TestManagedCodexConstructorStartsPassively(t *testing.T) {
 	if _, err := runtimecore.Init(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtimecore.SetOnDemand(context.Background(), root, false); err != nil {
+	paths, err := runtimecore.ProjectPaths(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimecore.WriteStoppedConfig(paths.ConfigDir, "settings", map[string]json.RawMessage{"on_demand": json.RawMessage("false")}); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(root)

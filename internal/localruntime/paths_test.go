@@ -49,24 +49,6 @@ func TestResolvePathsUsesProjectLocalState(t *testing.T) {
 	}
 }
 
-func TestProjectConfigPathIsReadOnlyAndBoundToProject(t *testing.T) {
-	id := testProjectID(t, 0x42)
-	root := testProjectRoot(t, id)
-	path, err := ProjectConfigPath(root, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if path != filepath.Join(root, ".teamup", "config.json") {
-		t.Fatalf("config path = %q", path)
-	}
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
-		t.Fatalf("config path created state: %v", err)
-	}
-	if _, err := ProjectConfigPath(root, testProjectID(t, 0x43)); err == nil {
-		t.Fatal("mismatched project ID accepted")
-	}
-}
-
 func TestResolvePathsRejectsUnsafeProjectState(t *testing.T) {
 	id := testProjectID(t, 0x44)
 	root := testProjectRoot(t, id)

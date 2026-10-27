@@ -163,19 +163,6 @@ func setStoppedValue(ctx context.Context, start, key string, value any) (project
 	return config, resolved.paths, err
 }
 
-// SetOnDemand writes on_demand while no server is running. The command line
-// uses `teamup config set`; this is the same write for in-process callers.
-func SetOnDemand(ctx context.Context, start string, enabled bool) (Status, error) {
-	if _, _, err := setStoppedValue(ctx, start, "on_demand", enabled); err != nil {
-		return Status{}, err
-	}
-	resolved, err := resolveLifecycle(ctx, start)
-	if err != nil {
-		return Status{}, err
-	}
-	return statusUnlocked(resolved), nil
-}
-
 // SetDormantProbeInterval writes dormant_probe_interval_ms while no server is
 // running.
 func SetDormantProbeInterval(ctx context.Context, start string, interval time.Duration) (settings.Settings, error) {
