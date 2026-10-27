@@ -11,11 +11,13 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/projectbackup"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
@@ -65,9 +67,23 @@ type Repository struct {
 	// missingAttachmentFiles counts current attachments without a file at
 	// startup.
 	missingAttachmentFiles int
+	backupActive           bool
+	deferredUnlinks        []string
 }
 
 func (r *Repository) ProjectID() string { return r.store.ProjectID() }
+
+// Backup creates a project snapshot while keeping attachment files referenced
+// by its database snapshot available until the copy is complete.
+func (r *Repository) Backup(ctx context.Context, target string) (projectbackup.Result, error) {
+	finish, err := r.BeginBackup()
+	if err != nil {
+		return projectbackup.Result{}, err
+	}
+	defer finish()
+	projectRoot := filepath.Dir(filepath.Dir(filepath.Dir(r.store.Path())))
+	return projectbackup.Create(ctx, projectRoot, r.ProjectID(), target, r.clock.Now())
+}
 
 // Settings returns a copy of the validated, currently inert project policy.
 func (r *Repository) Settings() settings.Settings { return r.settings.Get() }
@@ -238,13 +254,43 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 		r.live.notifyDurable()
 	}
 	// A failed unlink leaves a file the startup sweep removes.
-	for _, path := range r.pendingUnlinks {
-		os.Remove(path)
+	if r.backupActive {
+		r.deferredUnlinks = append(r.deferredUnlinks, r.pendingUnlinks...)
+	} else {
+		for _, path := range r.pendingUnlinks {
+			os.Remove(path)
+		}
 	}
 	r.pendingUnlinks = nil
 	r.inWrite = false
 	r.flushWakesLocked(ctx)
 	return nil
+}
+
+// BeginBackup defers post-commit attachment unlinks without holding the
+// repository mutex while the snapshot and copies run. The returned finish
+// function releases every deferred unlink once and must always be called.
+func (r *Repository) BeginBackup() (func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.backupActive {
+		return nil, projectbackup.ErrAlreadyRunning
+	}
+	r.backupActive = true
+	finished := false
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if finished {
+			return
+		}
+		finished = true
+		r.backupActive = false
+		for _, path := range r.deferredUnlinks {
+			_ = os.Remove(path)
+		}
+		r.deferredUnlinks = nil
+	}, nil
 }
 
 // BeginDrain closes the ordinary mutation gate after every mutation already

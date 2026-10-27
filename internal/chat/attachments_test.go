@@ -103,6 +103,33 @@ func TestStartupSweepFollowsTheTable(t *testing.T) {
 	}
 }
 
+func TestBackupDefersCommittedAttachmentUnlinkUntilFinish(t *testing.T) {
+	room := newRoomFixture(t)
+	request := basicMessageRequest(room, "backup-unlink", []string{room.boot.Human.ID})
+	request.Attachments = []StagedAttachment{stage(t, room, "keep.log", []byte("keep"))}
+	sent := mustSend(t, room, request)
+	id := sent.Message.Attachments[0].ID
+	finish, err := room.repo.BeginBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.BeginBackup(); err == nil {
+		t.Fatal("overlapping backup admitted")
+	}
+	if _, err := room.repo.RemoveAttachment(room.ctx, room.actor, id); err != nil {
+		t.Fatal(err)
+	}
+	path := room.repo.attachmentPath(id)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("file unlinked during backup: %v", err)
+	}
+	finish()
+	finish()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deferred unlink not released: %v", err)
+	}
+}
+
 // Deleting a channel deletes its messages' attachment rows and files.
 func TestChannelDeleteRemovesAttachments(t *testing.T) {
 	room := newRoomFixture(t)
