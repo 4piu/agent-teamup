@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"net/http"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ type snapshotDocument struct {
 	EnabledServices  []enabledServiceDocument `json:"enabled_services"`
 	Caller           callerDocument           `json:"caller"`
 	Live             chat.LiveSnapshot        `json:"live"`
+	Settings         settings.Snapshot        `json:"settings"`
 }
 
 type enabledServiceDocument struct {
@@ -68,7 +70,7 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 		Members: make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
 		Cohorts: make([]cohortDocument, 0, len(durable.Cohorts)), Instructions: instructionsToDocuments(durable.Instructions),
 		EnabledServices: make([]enabledServiceDocument, 0, len(durable.EnabledServices)),
-		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID, ServiceID: caller.ActingServiceID}, Live: live,
+		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID, ServiceID: caller.ActingServiceID}, Live: live, Settings: server.settingsSnapshot(),
 	}
 	for _, member := range durable.Members {
 		document.Members = append(document.Members, memberToDocument(member))

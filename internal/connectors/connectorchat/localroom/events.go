@@ -160,7 +160,7 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 		if durable.EventType == "" {
 			return errors.New("Teamup durable event omitted its event type")
 		}
-		if strings.HasPrefix(durable.EventType, "channel.") || durable.EventType == "room.instructions.updated" {
+		if strings.HasPrefix(durable.EventType, "channel.") || durable.EventType == "room.instructions.updated" || durable.EventType == "config.changed" {
 			if err := room.refreshContext(connectorchat.Passive(ctx), source); err != nil {
 				return err
 			}
@@ -206,8 +206,16 @@ func (room *Room) applyContext(snapshot connectorchat.ContextSnapshot, generatio
 	if room.closed || room.session.generation != generation {
 		return nil
 	}
+	if snapshot.Settings != nil {
+		if err := snapshot.Settings.Validate(); err != nil {
+			return fmt.Errorf("Teamup sent settings this connector can't use: %w", err)
+		}
+	}
 	if err := room.recordRoomInstructionsLocked(snapshot.RoomInstructions); err != nil {
 		return err
+	}
+	if snapshot.Settings != nil {
+		room.session.settings = *snapshot.Settings
 	}
 	channels, instructions := connectorchat.AssignedContext(snapshot, room.attachment.MemberID)
 	room.recordInstructionChangesLocked(instructions)

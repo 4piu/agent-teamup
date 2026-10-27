@@ -49,6 +49,9 @@ type ContextSnapshot struct {
 		MemberIDs []string `json:"member_ids"`
 	} `json:"cohorts"`
 	Instructions []Instruction `json:"instructions"`
+	// Settings is the room's serving settings. It is absent from a snapshot
+	// written before the room served settings through its snapshot.
+	Settings *settings.Snapshot `json:"settings,omitempty"`
 }
 
 func BootstrapBody(profile Profile, subject string) ([]byte, error) {
