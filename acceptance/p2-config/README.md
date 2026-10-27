@@ -16,6 +16,7 @@ Proposed bounded fail-first run (requires a separate heavy-slot grant):
 mkdir -p /home/foo/Documents/Project/teamup-work/scratch/P2/build
 go build -o /home/foo/Documents/Project/teamup-work/scratch/P2/build/baseline-teamup-core ./cmd/teamup-core
 P2_BINARY=/home/foo/Documents/Project/teamup-work/scratch/P2/build/baseline-teamup-core \
+P2_EXPECTED_SHA256=4a8ba53b702ae1f1c246d40c000f8b08cb3b8a4d49e5e579035285ecdcbc6d77 \
 P2_SCRATCH=/home/foo/Documents/Project/teamup-work/scratch/P2 \
 go test -tags acceptance -count=1 -run '^TestC1StartsWithOnlySettingsFile$' -v ./acceptance/p2-config
 ```
@@ -23,6 +24,10 @@ go test -tags acceptance -count=1 -run '^TestC1StartsWithOnlySettingsFile$' -v .
 Expected unchanged-baseline result: the real server starts from defaults, then
 the direct core refuses or lacks `config show`. The first product assertion is
 therefore the missing P2 command/folder contract, not P1 installation.
+Before starting the room, the harness uses the baseline core installer directly
+to select `P2_BINARY`, verifies the project-local bytes and toolchain record,
+and compares its `version --json` identity with the source artifact. It does not
+invoke the P1 entry manager.
 
 `catalog_test.go` freezes the complete execution catalog:
 

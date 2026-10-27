@@ -16,6 +16,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/coreinstall"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 const actionTimeout = 10 * time.Second
@@ -81,27 +84,84 @@ func newFixture(t *testing.T) *fixture {
 		}
 	})
 	f.must("init", f.project)
+	f.installSelectedCore()
 	return f
+}
+
+func (f *fixture) selectedCore() string {
+	return filepath.Join(f.project, ".teamup", "bin", "teamup-core")
+}
+
+// installSelectedCore uses the baseline core installer directly. It does not
+// invoke the P1 entry manager. The selected bytes, toolchain record and build
+// identity are verified before any room-start action can run.
+func (f *fixture) installSelectedCore() {
+	f.t.Helper()
+	digest, err := toolchain.SHA256File(binary)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	expected := os.Getenv("P2_EXPECTED_SHA256")
+	if expected == "" {
+		f.t.Fatal("P2_EXPECTED_SHA256 must pin the authorized baseline artifact")
+	}
+	if digest != expected {
+		f.t.Fatalf("P2_BINARY SHA-256 %s, expected authorized baseline %s", digest, expected)
+	}
+	sourceIdentity, err := toolchain.ProbeCore(binary)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := coreinstall.Install(coreinstall.Options{
+		ProjectRoot: f.project, BinaryPath: binary, ExpectedSHA256: expected,
+		SourceKind: "local", CallerDir: f.project,
+	}); err != nil {
+		f.t.Fatalf("select exact baseline core: %v", err)
+	}
+	selected := f.selectedCore()
+	if err := toolchain.VerifyCore(f.project, selected); err != nil {
+		f.t.Fatalf("verify selected core and toolchain record: %v", err)
+	}
+	selectedDigest, err := toolchain.SHA256File(selected)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	selectedIdentity, err := toolchain.ProbeCore(selected)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if selectedDigest != digest || selectedIdentity != sourceIdentity {
+		f.t.Fatalf("selected core changed identity: source sha=%s identity=%+v; selected sha=%s identity=%+v", digest, sourceIdentity, selectedDigest, selectedIdentity)
+	}
+	f.t.Logf("fixture precondition: selected core=%s sha256=%s version=%s commit=%s build_time=%s", selected, selectedDigest, selectedIdentity.Version, selectedIdentity.Commit, selectedIdentity.BuildTime)
+}
+
+func (f *fixture) executable() string {
+	if info, err := os.Lstat(f.selectedCore()); err == nil && info.Mode().IsRegular() {
+		return f.selectedCore()
+	}
+	return binary
 }
 
 func (f *fixture) run(args ...string) (stdout, stderr string, code int) {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, args...)
+	executable := f.executable()
+	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir, cmd.Env = f.project, f.env
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		f.t.Fatalf("P2 action exceeded %s: %s %s", actionTimeout, binary, strings.Join(args, " "))
+		f.t.Fatalf("P2 action exceeded %s: %s %s", actionTimeout, executable, strings.Join(args, " "))
 	}
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit):
 		code = exit.ExitCode()
 	case err != nil:
-		f.t.Fatalf("run %s %v: %v", binary, args, err)
+		f.t.Fatalf("run %s %v: %v", executable, args, err)
 	}
 	return out.String(), errOut.String(), code
 }
@@ -110,7 +170,7 @@ func (f *fixture) must(args ...string) string {
 	f.t.Helper()
 	out, errOut, code := f.run(args...)
 	if code != 0 {
-		f.t.Fatalf("%s %v exited %d\nstdout:\n%s\nstderr:\n%s", binary, args, code, out, errOut)
+		f.t.Fatalf("%s %v exited %d\nstdout:\n%s\nstderr:\n%s", f.executable(), args, code, out, errOut)
 	}
 	return out + errOut
 }
