@@ -348,16 +348,12 @@ func (f *fixture) sendCLI(channel, to, text string) (string, int) {
 
 // --- scripted agent connection ----------------------------------------------
 
-// protocolField adds connector_protocol when P3_CONNECTOR_PROTOCOL names the
-// current value. Its value and type are not in A8, so the raw text is sent as
-// JSON when it parses (a number) and as a string otherwise; unset sends none.
+// protocolField adds connector_protocol, the JSON integer 1 in this release
+// (contract A9). P3_CONNECTOR_PROTOCOL=none sends no field, which the baseline
+// build needs because it rejects unknown fields.
 func protocolField(body map[string]any) map[string]any {
-	if raw := os.Getenv("P3_CONNECTOR_PROTOCOL"); raw != "" {
-		var v any
-		if json.Unmarshal([]byte(raw), &v) != nil {
-			v = raw
-		}
-		body["connector_protocol"] = v
+	if os.Getenv("P3_CONNECTOR_PROTOCOL") != "none" {
+		body["connector_protocol"] = 1
 	}
 	return body
 }

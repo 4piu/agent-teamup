@@ -4,6 +4,7 @@ package p3storage
 
 import (
 	"database/sql"
+	"encoding/json"
 	"io/fs"
 	"net/http"
 	"os"
@@ -157,8 +158,8 @@ func TestC1NewestConnectionWins(t *testing.T) {
 	}
 	closedBy := time.Now().Add(5 * time.Second)
 	f.waitFor(time.Until(closedBy), func() bool { _, ended := stream.ended(); return ended }, "old connection's stream closing within 5 s")
-	if !strings.Contains(stream.text(), "replaced") {
-		t.Fatalf("old connection was closed without the close code replaced:\n%s", stream.text())
+	if !streamHasReplacedEvent(stream) {
+		t.Fatalf("old connection's stream did not end with {\"type\":\"connection.closed\",\"reason\":\"replaced\"}:\n%s", stream.text())
 	}
 	if r := f.do(http.MethodPost, "/v1/session:heartbeat", a.Handle, nil); r.Status < 400 || r.errorCode() != "replaced" {
 		t.Fatalf("a request with the replaced handle must be refused with replaced, got %d %s", r.Status, r.Body)
@@ -194,7 +195,7 @@ func TestC7OldConnectorRefused(t *testing.T) {
 		// A missing connector_protocol and a different one are both old.
 		for name, mutate := range map[string]func(map[string]any){
 			"missing":   func(b map[string]any) { delete(b, "connector_protocol") },
-			"different": func(b map[string]any) { b["connector_protocol"] = "p3-other-protocol" },
+			"different": func(b map[string]any) { b["connector_protocol"] = 2 },
 		} {
 			body := agentBody("c7-"+name, "C7 Old")
 			if route == "/v1/sessions/agent:join" {
@@ -210,6 +211,20 @@ func TestC7OldConnectorRefused(t *testing.T) {
 	if after := len(f.members(op)); after != before {
 		t.Fatalf("refused attaches changed the member list: %d -> %d", before, after)
 	}
+}
+
+// streamHasReplacedEvent finds the last event, connection.closed with reason
+// replaced (contract A9), by decoding frame data, not by matching a word.
+func streamHasReplacedEvent(l *ledger) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, fr := range l.frames {
+		var ev struct{ Type, Reason string }
+		if json.Unmarshal([]byte(fr.Data), &ev) == nil && ev.Type == "connection.closed" && ev.Reason == "replaced" {
+			return true
+		}
+	}
+	return false
 }
 
 func sprintf(format string, args ...any) string { return fmtSprintf(format, args...) }

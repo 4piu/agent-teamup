@@ -18,7 +18,7 @@ Proposed bounded baseline run (needs a heavy-slot grant; one build, four tests,
 
 ```sh
 go build -o $S/build/baseline-teamup-core ./cmd/teamup-core
-P3_BINARY=$S/build/baseline-teamup-core P3_EXPECTED_SHA256=<sha256 of that file> \
+P3_BINARY=$S/build/baseline-teamup-core P3_EXPECTED_SHA256=<sha256 of that file> P3_CONNECTOR_PROTOCOL=none \
 P3_SCRATCH=$S go test -tags acceptance -count=1 -timeout 5m \
   -run '^(TestA1FiveFolderLayout|TestA7WrongSchemaRefused|TestC1NewestConnectionWins|TestC7OldConnectorRefused)$' -v ./acceptance/p3-storage
 ```
@@ -30,9 +30,13 @@ connector being accepted (or refused with another code). A7 may already pass on
 the refusal and the unchanged checksum; if so it is recorded as an existing
 behaviour that must stay.
 
-Open items: the current `connector_protocol` value and type are not in A8, so
-`P3_CONNECTOR_PROTOCOL` supplies it (unset sends none); wrong-schema refusal
-wording is not pinned (A8), so the oracle is non-zero exit, a message naming
-"schema", and an unchanged SHA-256; the frame that carries close code
-`replaced` is not named, so C1 looks for the word in the closed stream and in
-the refusal's error code.
+Wire facts (contract A9, dev-notes `dea10d5`): `connector_protocol` is the JSON
+integer 1; C7 also sends 2 and omits it. The replaced stream ends with
+`{"type":"connection.closed","reason":"replaced"}`; the old handle is then
+refused with error code `replaced`. For the unchanged baseline build, which
+rejects unknown fields, run with `P3_CONNECTOR_PROTOCOL=none`.
+
+Open items: wrong-schema refusal wording is not pinned, so the oracle is
+non-zero exit, a message naming "schema", and an unchanged SHA-256. The A7
+session-manager half (start the real plugin with no workers, then swap a copy
+with another schema) is still planned.
