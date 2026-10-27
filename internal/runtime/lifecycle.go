@@ -149,6 +149,8 @@ func Init(ctx context.Context, path string) (project.Project, error) {
 			return project.Project{}, err
 		}
 	}
+	_, bindingErr := os.Lstat(filepath.Join(path, ".teamup", "project.json"))
+	newRoom := errors.Is(bindingErr, os.ErrNotExist)
 	selected, err := project.Init(ctx, path)
 	if err != nil {
 		return project.Project{}, err
@@ -162,6 +164,13 @@ func Init(ctx context.Context, path string) (project.Project, error) {
 		return project.Project{}, err
 	}
 	defer lock.Release()
+	// The built-in room instructions are written once, for a new room. A
+	// room that is initialized again keeps whatever was done with the file.
+	if newRoom {
+		if err := configprovider.WriteBuiltInRoomInstructions(configFolder(paths.ConfigDir)); err != nil {
+			return project.Project{}, fmt.Errorf("write the built-in room instructions: %w", err)
+		}
+	}
 	return selected, nil
 }
 

@@ -1,0 +1,51 @@
+package configprovider
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// BuiltInRoomInstructions is the room instructions text Teamup ships. `teamup
+// init` writes it into a new room's configuration folder; after that the file
+// is the user's. Server start never writes it: a missing file is no
+// instructions.
+const BuiltInRoomInstructions = `A message can wake each agent you address and cost that agent a model turn. So:
+1. Send only assignments, results, decisions, blockers, or questions that need an answer.
+2. Lead with the outcome and keep it short. Point to evidence by path or ID; don't paste logs.
+3. Address only the members who must act.
+4. One message per decision or result; combine related points.
+5. No thanks, "agreed", "received" or "standing by" replies.
+6. Use priority only when a delay would cause harm.
+7. Wait for the wake; don't keep checking the inbox.
+8. Read a full message only when the excerpt isn't enough.
+9. Continue authorized work without asking again. Report failures and needed handoffs.
+10. If you have persistent memory for this room, save the newest revision of these rules there, replacing only this room's older copy.`
+
+// WriteBuiltInRoomInstructions creates the folder (0700) and room.md (0600) with
+// the built-in text. A file that exists is never touched. The caller holds the
+// lifecycle lock.
+func WriteBuiltInRoomInstructions(root string) error {
+	for _, dir := range []string{root, filepath.Join(root, "instructions")} {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	file, err := os.OpenFile(filepath.Join(root, filepath.FromSlash(roomInstrFile)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.WriteString(BuiltInRoomInstructions)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		_ = os.Remove(file.Name())
+		return fmt.Errorf("write the built-in room instructions: %w", err)
+	}
+	return nil
+}
