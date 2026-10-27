@@ -170,14 +170,34 @@ func TestC10RenderUsesLiveExcerptBytes(t *testing.T) {
 		t.Fatalf("with excerpt_bytes 100 the rendered body is %d bytes (marker %v), want 100 and the marker", n, marker)
 	}
 	doc := f.doc(handle)
+	wrote := time.Now()
 	if r := f.put(handle, "settings", doc.Revision, map[string]any{"excerpt_bytes": 600}); r.Status != 200 {
 		t.Fatalf("write: %d %s", r.Status, r.Body)
 	}
 	if out, code := send(strings.Repeat("b", 2000)); code != 0 {
 		t.Fatalf("send after write (exit %d):\n%s", code, out)
 	}
+	// A8: the connector applies the new value within 5 s of the write. Until
+	// then the old value is allowed; once applied, the old value must never
+	// come back. Poll the render, record the time to 600 bytes.
+	const bound = 5 * time.Second
+	var reached time.Duration
+	var seen []string
+	for time.Since(wrote) <= bound {
+		n, marker := renderedBody(host.inbox(), 'b', 2000)
+		seen = append(seen, fmt.Sprintf("%dms:%d", time.Since(wrote).Milliseconds(), n))
+		if n == 600 && marker {
+			reached = time.Since(wrote)
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if reached == 0 {
+		t.Fatalf("after excerpt_bytes 600 the rendered body did not reach 600 bytes within %s (A8); observed (elapsed:bytes): %v", bound, seen)
+	}
+	t.Logf("C-10 render reached excerpt_bytes 600 after %s (observed %v)", reached, seen)
 	if n, marker := renderedBody(host.inbox(), 'b', 2000); n != 600 || !marker {
-		t.Fatalf("after excerpt_bytes 600, without restart, the rendered body is %d bytes (marker %v), want 600 and the marker", n, marker)
+		t.Fatalf("after the new value was applied the render went back to %d bytes (marker %v); the old value must never come back (A8)", n, marker)
 	}
 }
 
