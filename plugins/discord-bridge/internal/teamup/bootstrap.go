@@ -36,6 +36,7 @@ type Bootstrap struct {
 	PluginID            string `json:"plugin_id"`
 	ServiceID           string `json:"service_id"`
 	ConfigPath          string `json:"config_path"`
+	DataPath            string `json:"data_path"`
 	SessionHandle       string `json:"session_handle"`
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
@@ -107,6 +108,9 @@ func (document Bootstrap) Validate() error {
 	}
 	if !canonicalAbsolutePath(document.ConfigPath) {
 		return errors.New("bootstrap config_path is not a canonical absolute path")
+	}
+	if !canonicalAbsolutePath(document.DataPath) || document.DataPath != document.ConfigPath {
+		return errors.New("bootstrap data_path is not the selected plugin data directory")
 	}
 	if document.SessionHandle == "" || len(document.SessionHandle) > 4096 || strings.IndexByte(document.SessionHandle, 0) >= 0 {
 		return errors.New("bootstrap session authority is invalid")
