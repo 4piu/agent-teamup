@@ -206,7 +206,7 @@ func TestProjectSelectionRejectsUnsupportedToolchain(t *testing.T) {
 	if err := json.Unmarshal(data, &document); err != nil {
 		t.Fatal(err)
 	}
-	document["format_version"] = 2
+	document["format_version"] = 1
 	data, err = json.Marshal(document)
 	if err != nil {
 		t.Fatal(err)
