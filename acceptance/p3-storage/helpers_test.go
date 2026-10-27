@@ -161,13 +161,15 @@ type listedMessage struct {
 // forward paging uses the last accepted_sequence). It follows has_more to the
 // end and fails the test on any non-200 answer, parse error, missing has_more,
 // page larger than the page size, a page that does not move forward, or a
-// has_more page that is not full. It returns the messages, the raw text of
-// every page, and the number of pages.
+// has_more page that is not full, or a message ID that appears twice. It returns
+// the messages, the raw text of every page, and the number of NON-EMPTY pages.
 func (f *fixture) listMessages(handle string, pageSize int) ([]listedMessage, string, int) {
 	f.t.Helper()
 	var all []listedMessage
 	var raw strings.Builder
 	cursor := int64(0)
+	seenIDs := map[string]bool{}
+	nonEmpty := 0
 	for page := 1; page <= 500; page++ {
 		path := fmt.Sprintf("/v1/messages?limit=%d&after_sequence=%d", pageSize, cursor)
 		r := f.do(http.MethodGet, path, handle, nil)
@@ -194,7 +196,14 @@ func (f *fixture) listMessages(handle string, pageSize int) ([]listedMessage, st
 		if len(out.Messages) > pageSize {
 			f.t.Fatalf("message list page %d holds %d messages, more than the page size %d", page, len(out.Messages), pageSize)
 		}
+		if len(out.Messages) > 0 {
+			nonEmpty++
+		}
 		for _, m := range out.Messages {
+			if seenIDs[m.ID] {
+				f.t.Fatalf("message list page %d repeats message %s", page, m.ID)
+			}
+			seenIDs[m.ID] = true
 			if m.ID == "" || m.Seq <= cursor {
 				f.t.Fatalf("message list page %d does not move forward: id %q sequence %d after cursor %d", page, m.ID, m.Seq, cursor)
 			}
@@ -202,7 +211,7 @@ func (f *fixture) listMessages(handle string, pageSize int) ([]listedMessage, st
 			all = append(all, listedMessage{ID: m.ID, Seq: m.Seq, Text: m.Content.Text})
 		}
 		if !*out.HasMore {
-			return all, raw.String(), page
+			return all, raw.String(), nonEmpty
 		}
 		if len(out.Messages) != pageSize {
 			f.t.Fatalf("message list page %d says has_more but holds %d of %d messages", page, len(out.Messages), pageSize)

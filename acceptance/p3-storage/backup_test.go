@@ -70,7 +70,7 @@ func TestB1BackupAndRestore(t *testing.T) {
 	// list, in the order they were sent.
 	wantList, _, wantPages := f.listMessages(op, 2)
 	if wantPages < 2 {
-		t.Fatalf("fixture precondition: the source list came in %d page(s) of 2, want several", wantPages)
+		t.Fatalf("fixture precondition: the source list came in %d non-empty page(s) of 2, want at least 2 non-empty", wantPages)
 	}
 	pos := map[string]int{}
 	for i, m := range wantList {
@@ -112,7 +112,7 @@ func TestB1BackupAndRestore(t *testing.T) {
 	gotList, gotRaw, gotPages := g.listMessages(gop, 2)
 	_ = os.WriteFile(filepath.Join(g.root, "b1-restored-list.txt"), []byte(gotRaw), 0o600)
 	if gotPages < 2 {
-		t.Fatalf("restored list came in %d page(s) of 2, want several", gotPages)
+		t.Fatalf("restored list came in %d non-empty page(s) of 2, want at least 2 non-empty", gotPages)
 	}
 	if len(gotList) != len(wantList) {
 		t.Fatalf("restored %d messages, want %d: %v", len(gotList), len(wantList), gotList)
@@ -333,7 +333,7 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 		t.Fatalf("the restored database holds %d messages but the list lacks %d of them; see %s", len(dbIDs), missingFromList, listFile)
 	}
 	if restoredPages < 2 {
-		t.Fatalf("the restored list came in %d page(s) of 3, want several; see %s", restoredPages, listFile)
+		t.Fatalf("the restored list came in %d non-empty page(s) of 3, want at least 2 non-empty; see %s", restoredPages, listFile)
 	}
 	if len(listedAll) != len(dbIDs) {
 		t.Fatalf("the paged list has %d messages, the restored database %d; see %s", len(listedAll), len(dbIDs), listFile)
