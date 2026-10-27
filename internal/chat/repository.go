@@ -40,13 +40,15 @@ type Repository struct {
 	deliveryListAfterWatermark func()
 	rates                      *commandRateLimiter
 	drainRequested             atomic.Bool
+	allowDismissedRejoin       atomic.Bool
 	draining                   bool
 	deletingChannels           map[string]struct{}
 	messageReadAfterEnvelope   func()
 	// cutoffFault fails the dismissal cutoff after a named step; tests only.
-	cutoffFault func(step string) error
-	settings    *settings.Holder
-	gate        *activity.Gate
+	cutoffFault  func(step string) error
+	settings     *settings.Holder
+	instructions InstructionFiles
+	gate         *activity.Gate
 	// wakes is each member's batch timer; pendingBatches are the members
 	// whose batch the current write transaction changed, recomputed after it
 	// commits.
@@ -117,6 +119,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		rates:                    newCommandRateLimiter(config.RateLimits),
 		deletingChannels:         make(map[string]struct{}),
 		settings:                 holder,
+		instructions:             instructionFiles(config.Instructions),
 		gate:                     config.Gate,
 		wakes:                    make(map[string]*wakeState),
 		wakeLeaseTimers:          make(map[string]LiveTimer),
@@ -472,4 +475,26 @@ WHERE session_id = ? AND status = 'active'`, now, item.id); err != nil {
 		return err
 	}
 	return nil
+}
+
+func instructionFiles(files InstructionFiles) InstructionFiles {
+	if files == nil {
+		return newMemoryInstructions()
+	}
+	return files
+}
+
+// SetAllowDismissedRejoin applies the allow_dismissed_rejoin setting; the next
+// join decision uses it. Members already admitted are never affected.
+func (r *Repository) SetAllowDismissedRejoin(allowed bool) { r.allowDismissedRejoin.Store(allowed) }
+
+// AppendConfigChanged records config.changed as a durable room event. It
+// never starts a model turn: no entry or wake is created.
+func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, sections []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.withWrite(ctx, func(tx *sql.Tx) error {
+		return r.appendEvent(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil,
+			map[string]any{"revision": revision, "sections": sections})
+	})
 }

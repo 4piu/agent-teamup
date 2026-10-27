@@ -108,11 +108,11 @@ WHERE member_id = ? AND current_session_id IS NULL`, issued.Session.ID, member.I
 		if err != nil {
 			return err
 		}
-		attachment.ChannelIDs, attachment.Instructions, err = onboardingStateTx(ctx, tx, member.ID)
+		attachment.ChannelIDs, attachment.Instructions, err = r.onboardingStateTx(ctx, tx, member.ID)
 		if err != nil {
 			return err
 		}
-		attachment.RoomInstructions, err = readRoomInstructions(ctx, tx, r.store.ProjectID())
+		attachment.RoomInstructions, err = r.readRoomInstructions(ctx, tx, r.store.ProjectID())
 		return err
 	})
 	if err != nil {
@@ -445,8 +445,8 @@ func terminalCode(status session.Status) string {
 	}
 }
 
-func onboardingStateTx(ctx context.Context, tx *sql.Tx, memberID string) ([]string, []Instruction, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT c.channel_id, i.instruction_text, i.revision,
+func (r *Repository) onboardingStateTx(ctx context.Context, tx *sql.Tx, memberID string) ([]string, []Instruction, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT c.channel_id, i.instruction_digest, i.revision,
 i.author_role, i.author_member_id, i.updated_at_us
 FROM channel_cohort_members cm
 JOIN channels c ON c.channel_id = cm.channel_id
@@ -469,7 +469,7 @@ ORDER BY c.name`, memberID)
 		channelIDs = append(channelIDs, channelID)
 		if text.Valid {
 			instructions = append(instructions, Instruction{
-				ChannelID: channelID, Text: text.String, Revision: revision.Int64,
+				ChannelID: channelID, Text: r.instructionText(ChannelInstructionFile(channelID)), Revision: revision.Int64,
 				AuthorRole: session.Role(role.String), AuthorMemberID: author.String,
 				UpdatedAt: fromUnixMicro(updated.Int64),
 			})

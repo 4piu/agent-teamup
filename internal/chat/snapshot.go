@@ -26,7 +26,7 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 		Members:   []Member{}, Channels: []Channel{},
 		Cohorts: []ChannelCohort{}, Instructions: []Instruction{}, EnabledServices: []EnabledService{},
 	}
-	snapshot.RoomInstructions, err = readRoomInstructions(ctx, tx, r.store.ProjectID())
+	snapshot.RoomInstructions, err = r.readRoomInstructions(ctx, tx, r.store.ProjectID())
 	if err != nil {
 		return DurableSnapshot{}, err
 	}
@@ -112,13 +112,15 @@ ORDER BY c.is_global DESC, c.name, c.channel_id, cm.member_id`)
 		var instruction Instruction
 		var author sql.NullString
 		var updated int64
-		if err := instructionRows.Scan(&instruction.ChannelID, &instruction.Text, &instruction.Revision,
+		var digest string
+		if err := instructionRows.Scan(&instruction.ChannelID, &digest, &instruction.Revision,
 			&instruction.AuthorRole, &author, &updated); err != nil {
 			instructionRows.Close()
 			return DurableSnapshot{}, fmt.Errorf("scan snapshot instruction: %w", err)
 		}
 		instruction.AuthorMemberID = author.String
 		instruction.UpdatedAt = fromUnixMicro(updated)
+		r.hydrateInstruction(&instruction)
 		snapshot.Instructions = append(snapshot.Instructions, instruction)
 	}
 	if err := closeRows(instructionRows, "snapshot instructions"); err != nil {

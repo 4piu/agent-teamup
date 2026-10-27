@@ -392,25 +392,31 @@ func (r *Repository) UpdateInstruction(
 				return ErrStaleRevision
 			}
 			_, err = tx.ExecContext(ctx, `INSERT INTO channel_instructions(
-channel_id, instruction_text, revision, author_role, author_member_id, updated_at_us
-) VALUES(?, ?, 1, ?, ?, ?)`, channelID, text, actor.Role, authorMember, now)
+channel_id, instruction_digest, revision, author_role, author_member_id, updated_at_us
+) VALUES(?, ?, 1, ?, ?, ?)`, channelID, instructionDigest(text), actor.Role, authorMember, now)
 		case err != nil:
 			return fmt.Errorf("read channel instruction revision: %w", err)
 		case currentRevision != expectedRevision:
 			return ErrStaleRevision
 		default:
 			_, err = tx.ExecContext(ctx, `UPDATE channel_instructions SET
-instruction_text = ?, revision = revision + 1, author_role = ?,
+instruction_digest = ?, revision = revision + 1, author_role = ?,
 author_member_id = ?, updated_at_us = max(?, updated_at_us) WHERE channel_id = ? AND revision = ?`,
-				text, actor.Role, authorMember, now, channelID, expectedRevision)
+				instructionDigest(text), actor.Role, authorMember, now, channelID, expectedRevision)
 		}
 		if err != nil {
 			return fmt.Errorf("update channel instruction: %w", err)
+		}
+		// The body goes to its file after the revision check passed; a crash
+		// before the commit leaves a file the next sync records as an edit.
+		if err := r.instructions.Write(ChannelInstructionFile(channelID), text); err != nil {
+			return fmt.Errorf("write channel instruction file: %w", err)
 		}
 		result, err = getInstructionTx(ctx, tx, channelID)
 		if err != nil {
 			return err
 		}
+		result.Text = text
 		if err := r.appendEvent(ctx, tx, actor, "channel.instructions.updated", "channel", channelID,
 			&result.Revision, nil); err != nil {
 			return err
@@ -421,7 +427,11 @@ author_member_id = ?, updated_at_us = max(?, updated_at_us) WHERE channel_id = ?
 }
 
 func (r *Repository) GetInstruction(ctx context.Context, channelID string) (Instruction, error) {
-	return scanInstructionRow(r.store.DB().QueryRowContext(ctx, instructionSelect+" WHERE channel_id = ?", channelID))
+	instruction, err := scanInstructionRow(r.store.DB().QueryRowContext(ctx, instructionSelect+" WHERE channel_id = ?", channelID))
+	if err == nil {
+		r.hydrateInstruction(&instruction)
+	}
+	return instruction, err
 }
 
 const channelSelect = `SELECT channel_id, name, description, is_global, status,
@@ -461,14 +471,15 @@ func getGlobalChannelTx(ctx context.Context, tx *sql.Tx) (Channel, error) {
 	return getChannelRow(tx.QueryRowContext(ctx, channelSelect+" WHERE is_global = 1"))
 }
 
-const instructionSelect = `SELECT channel_id, instruction_text, revision,
+const instructionSelect = `SELECT channel_id, instruction_digest, revision,
 author_role, author_member_id, updated_at_us FROM channel_instructions`
 
 func scanInstructionRow(row *sql.Row) (Instruction, error) {
 	var instruction Instruction
 	var author sql.NullString
 	var updated int64
-	if err := row.Scan(&instruction.ChannelID, &instruction.Text, &instruction.Revision,
+	var digest string
+	if err := row.Scan(&instruction.ChannelID, &digest, &instruction.Revision,
 		&instruction.AuthorRole, &author, &updated); errors.Is(err, sql.ErrNoRows) {
 		return Instruction{}, ErrNotFound
 	} else if err != nil {

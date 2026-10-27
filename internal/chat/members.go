@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -55,9 +56,6 @@ member_id, kind, display_name, description, status, created_at_us, updated_at_us
 channel_id, name, is_global, status, created_at_us, updated_at_us
 ) VALUES(?, 'global', 1, 'active', ?, ?)`, channelID, now.UnixMicro(), now.UnixMicro()); err != nil {
 			return fmt.Errorf("create global channel: %w", err)
-		}
-		if err := initializeRoomInstructionsTx(ctx, tx, now); err != nil {
-			return err
 		}
 		one := int64(1)
 		if err := r.appendEvent(ctx, tx, Actor{}, "member.created", "member", humanID, &one, nil); err != nil {
@@ -227,8 +225,30 @@ func (r *Repository) UpdateMemberMetadata(
 	expectedRevision int64,
 	displayName, description string,
 ) (Member, error) {
+	return r.UpdateMemberDetails(ctx, actor, memberID, expectedRevision, displayName, description, nil)
+}
+
+var avatarSeedPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// ValidAvatarSeed reports whether text may be a member's avatar seed.
+func ValidAvatarSeed(text string) bool { return avatarSeedPattern.MatchString(text) }
+
+// UpdateMemberDetails changes a member's display name, description and
+// avatar seed in one revision step. A nil avatarSeed leaves it unchanged; an
+// empty one clears it, so the member ID is the seed again.
+func (r *Repository) UpdateMemberDetails(
+	ctx context.Context,
+	actor Actor,
+	memberID string,
+	expectedRevision int64,
+	displayName, description string,
+	avatarSeed *string,
+) (Member, error) {
 	if strings.TrimSpace(displayName) == "" {
 		return Member{}, fmt.Errorf("%w: member display name is required", ErrInvalidRequest)
+	}
+	if avatarSeed != nil && *avatarSeed != "" && !ValidAvatarSeed(*avatarSeed) {
+		return Member{}, fmt.Errorf("%w: avatar seed must be 1 to 64 letters, digits, - or _", ErrInvalidRequest)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -239,9 +259,11 @@ func (r *Repository) UpdateMemberMetadata(
 		}
 		now := r.now().UnixMicro()
 		updated, err := tx.ExecContext(ctx, `UPDATE members SET
-display_name = ?, description = ?, revision = revision + 1,
-updated_at_us = max(?, updated_at_us)
-WHERE member_id = ? AND revision = ?`, displayName, nullableText(description), now, memberID, expectedRevision)
+display_name = ?, description = ?,
+avatar_seed = CASE WHEN ? THEN ? ELSE avatar_seed END,
+revision = revision + 1, updated_at_us = max(?, updated_at_us)
+WHERE member_id = ? AND revision = ?`, displayName, nullableText(description),
+			avatarSeed != nil, nullableText(derefString(avatarSeed)), now, memberID, expectedRevision)
 		if err != nil {
 			return fmt.Errorf("update member metadata: %w", err)
 		}
@@ -330,7 +352,7 @@ func validateAgentInput(subject AgentSubject, displayName string) error {
 const memberSelect = `SELECT
 m.member_id, m.kind, m.display_name, m.description, m.status, m.revision, m.authority_epoch,
 m.created_at_us, m.updated_at_us, m.dismissed_at_us, m.last_online_at_us,
-m.human_status, m.human_status_automatic, m.human_status_updated_at_us,
+m.human_status, m.human_status_automatic, m.human_status_updated_at_us, m.avatar_seed,
 a.profile, a.connector_namespace, a.connector_subject_value, a.current_session_id,
 CASE
   WHEN m.kind = 'agent' THEN CASE WHEN a.current_session_id IS NULL THEN 0 ELSE 1 END
@@ -349,7 +371,7 @@ type rowScanner interface {
 
 func scanMember(row rowScanner) (Member, error) {
 	var member Member
-	var description, profile, namespace, subject, currentSession sql.NullString
+	var description, profile, namespace, subject, currentSession, avatarSeed sql.NullString
 	var dismissedAt, lastOnline, statusUpdated sql.NullInt64
 	var createdAt, updatedAt int64
 	var online int
@@ -359,13 +381,14 @@ func scanMember(row rowScanner) (Member, error) {
 	if err := row.Scan(
 		&member.ID, &member.Kind, &member.DisplayName, &description, &member.Membership,
 		&member.Revision, &member.AuthorityEpoch, &createdAt, &updatedAt, &dismissedAt, &lastOnline,
-		&status.State, &status.Automatic, &statusUpdated,
+		&status.State, &status.Automatic, &statusUpdated, &avatarSeed,
 		&profile, &namespace, &subject, &currentSession, &online,
 		&wakeState, &incidentID, &wakeReason, &wakeOpened, &wakeUpdated, &wakeSession,
 	); err != nil {
 		return Member{}, fmt.Errorf("scan member: %w", err)
 	}
 	member.Description = description.String
+	member.AvatarSeed = avatarSeed.String
 	member.Profile = AgentProfile(profile.String)
 	member.ConnectorNamespace = namespace.String
 	member.ConnectorSubjectValue = subject.String
@@ -459,3 +482,10 @@ func nullableTime(value sql.NullInt64) time.Time {
 }
 
 func fromUnixMicro(value int64) time.Time { return time.UnixMicro(value).UTC() }
+
+func derefString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}

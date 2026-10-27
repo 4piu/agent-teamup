@@ -33,6 +33,8 @@ type memberUpdateRequest struct {
 	ExpectedRevision int64   `json:"expected_revision"`
 	DisplayName      *string `json:"display_name,omitempty"`
 	Description      *string `json:"description,omitempty"`
+	// AvatarSeed is a string to set it, or the empty string to clear it.
+	AvatarSeed *string `json:"avatar_seed,omitempty"`
 }
 
 type profileUpdateRequest struct {
@@ -68,7 +70,7 @@ func (server *Server) updateMember(writer http.ResponseWriter, request *http.Req
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	if body.ExpectedRevision < 1 || body.DisplayName == nil && body.Description == nil {
+	if body.ExpectedRevision < 1 || body.DisplayName == nil && body.Description == nil && body.AvatarSeed == nil {
 		writeError(writer, invalidRequest(errors.New("expected_revision and at least one mutable field are required")))
 		return
 	}
@@ -88,7 +90,11 @@ func (server *Server) updateMember(writer http.ResponseWriter, request *http.Req
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	value, err := server.repository.UpdateMemberMetadata(request.Context(), actor, current.ID, body.ExpectedRevision, name, description)
+	if body.AvatarSeed != nil && *body.AvatarSeed != "" && !chat.ValidAvatarSeed(*body.AvatarSeed) {
+		writeError(writer, invalidRequest(errors.New("avatar_seed must be 1 to 64 letters, digits, - or _")))
+		return
+	}
+	value, err := server.repository.UpdateMemberDetails(request.Context(), actor, current.ID, body.ExpectedRevision, name, description, body.AvatarSeed)
 	if err != nil {
 		writeError(writer, mapError(err))
 		return

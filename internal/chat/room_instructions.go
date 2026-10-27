@@ -7,37 +7,24 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
-
-// DefaultRoomInstructions is initialized only with a genuinely new room.
-const DefaultRoomInstructions = `A message can wake each agent you address and cost that agent a model turn. So:
-1. Send only assignments, results, decisions, blockers, or questions that need an answer.
-2. Lead with the outcome and keep it short. Point to evidence by path or ID; don't paste logs.
-3. Address only the members who must act.
-4. One message per decision or result; combine related points.
-5. No thanks, "agreed", "received" or "standing by" replies. Acknowledge messages with the tool, after handling them.
-6. Use priority only when a delay would cause harm.
-7. Wait for the wake; don't keep checking the inbox.
-8. Read a full message only when the excerpt isn't enough.
-9. Continue authorized work without asking again. Report failures and needed handoffs.
-10. If you have persistent memory for this room, save the newest revision of these rules there, replacing only this room's older copy.`
 
 const MaxRoomInstructionBytes = 64 << 10
 
 // RoomInstructions returns current room policy. As with channel/history reads,
 // its transport must first enforce ordinary authenticated room-read authority.
 func (r *Repository) RoomInstructions(ctx context.Context) (RoomInstructions, error) {
-	return readRoomInstructions(ctx, r.store.DB(), r.store.ProjectID())
+	return r.readRoomInstructions(ctx, r.store.DB(), r.store.ProjectID())
 }
 
-func readRoomInstructions(ctx context.Context, q queryer, roomID string) (RoomInstructions, error) {
+func (r *Repository) readRoomInstructions(ctx context.Context, q queryer, roomID string) (RoomInstructions, error) {
 	result := RoomInstructions{RoomID: roomID}
 	var author sql.NullString
 	var updated int64
-	err := q.QueryRowContext(ctx, `SELECT instruction_text, revision, author_role, author_member_id, updated_at_us
-FROM room_instructions WHERE singleton = 1`).Scan(&result.Text, &result.Revision, &result.AuthorRole, &author, &updated)
+	var digest string
+	err := q.QueryRowContext(ctx, `SELECT instruction_digest, revision, author_role, author_member_id, updated_at_us
+FROM room_instructions WHERE singleton = 1`).Scan(&digest, &result.Revision, &result.AuthorRole, &author, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return result, nil
 	}
@@ -46,17 +33,8 @@ FROM room_instructions WHERE singleton = 1`).Scan(&result.Text, &result.Revision
 	}
 	result.AuthorMemberID = author.String
 	result.UpdatedAt = fromUnixMicro(updated)
+	result.Text = r.instructionText(RoomInstructionFile)
 	return result, nil
-}
-
-func initializeRoomInstructionsTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
-	// Only new-project bootstrap calls this; reopening an old room does not seed it.
-	_, err := tx.ExecContext(ctx, `INSERT INTO room_instructions(singleton, instruction_text, revision, author_role, updated_at_us)
-VALUES(1, ?, 1, 'system', ?)`, DefaultRoomInstructions, now.UnixMicro())
-	if err != nil {
-		return fmt.Errorf("initialize room instructions: %w", err)
-	}
-	return nil
 }
 
 // UpdateRoomInstructions replaces the full policy under operator/coordinator CAS.
@@ -72,7 +50,7 @@ func (r *Repository) UpdateRoomInstructions(ctx context.Context, actor Actor, ex
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
 			return err
 		}
-		current, err := readRoomInstructions(ctx, tx, r.store.ProjectID())
+		current, err := r.readRoomInstructions(ctx, tx, r.store.ProjectID())
 		if err != nil {
 			return err
 		}
@@ -81,16 +59,21 @@ func (r *Repository) UpdateRoomInstructions(ctx context.Context, actor Actor, ex
 		}
 		now := r.now().UnixMicro()
 		if expectedRevision == 0 {
-			_, err = tx.ExecContext(ctx, `INSERT INTO room_instructions(singleton, instruction_text, revision, author_role, author_member_id, updated_at_us)
-VALUES(1, ?, 1, ?, ?, ?)`, text, string(actor.Role), nullableText(actor.MemberID), now)
+			_, err = tx.ExecContext(ctx, `INSERT INTO room_instructions(singleton, instruction_digest, revision, author_role, author_member_id, updated_at_us)
+VALUES(1, ?, 1, ?, ?, ?)`, instructionDigest(text), string(actor.Role), nullableText(actor.MemberID), now)
 		} else {
-			_, err = tx.ExecContext(ctx, `UPDATE room_instructions SET instruction_text = ?, revision = revision + 1,
-author_role = ?, author_member_id = ?, updated_at_us = max(updated_at_us, ?) WHERE singleton = 1 AND revision = ?`, text, string(actor.Role), nullableText(actor.MemberID), now, expectedRevision)
+			_, err = tx.ExecContext(ctx, `UPDATE room_instructions SET instruction_digest = ?, revision = revision + 1,
+author_role = ?, author_member_id = ?, updated_at_us = max(updated_at_us, ?) WHERE singleton = 1 AND revision = ?`, instructionDigest(text), string(actor.Role), nullableText(actor.MemberID), now, expectedRevision)
 		}
 		if err != nil {
 			return fmt.Errorf("update room instructions: %w", err)
 		}
-		result, err = readRoomInstructions(ctx, tx, r.store.ProjectID())
+		// The body goes to its file after the revision check passed; a crash
+		// before the commit leaves a file the next sync records as an edit.
+		if err := r.instructions.Write(RoomInstructionFile, text); err != nil {
+			return fmt.Errorf("write room instruction file: %w", err)
+		}
+		result, err = r.readRoomInstructions(ctx, tx, r.store.ProjectID())
 		if err != nil {
 			return err
 		}

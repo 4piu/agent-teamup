@@ -12,6 +12,7 @@ type memberDocument struct {
 	Kind           string               `json:"kind"`
 	DisplayName    string               `json:"display_name"`
 	Description    string               `json:"description,omitempty"`
+	AvatarSeed     *string              `json:"avatar_seed"`
 	Membership     string               `json:"membership"`
 	Presence       string               `json:"presence"`
 	Activity       *chat.MemberActivity `json:"activity"`
@@ -50,7 +51,7 @@ type instructionDocument struct {
 func memberToDocument(value chat.Member) memberDocument {
 	return memberDocument{
 		ID: value.ID, Kind: string(value.Kind), DisplayName: value.DisplayName,
-		Description: value.Description, Membership: string(value.Membership), Presence: value.Presence, Activity: value.Activity, Revision: value.Revision, AuthorityEpoch: value.AuthorityEpoch,
+		Description: value.Description, AvatarSeed: optionalString(value.AvatarSeed), Membership: string(value.Membership), Presence: value.Presence, Activity: value.Activity, Revision: value.Revision, AuthorityEpoch: value.AuthorityEpoch,
 		DeliveryPaused: value.DeliveryPaused, ControlMode: optionalString(value.ControlMode),
 		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
 		DismissedAt: formatOptionalTime(value.DismissedAt), LastOnlineAt: optionalString(formatOptionalTime(value.LastOnlineAt)),

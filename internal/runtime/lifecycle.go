@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
@@ -120,49 +121,6 @@ func InspectPassive(ctx context.Context, start string) (Status, PassiveServerSta
 	}
 }
 
-// SavedProjectSettings inspects the saved file without starting or using a
-// server. It is the offline half of the CLI settings display.
-func SavedProjectSettings(ctx context.Context, start string) (httpapi.SavedProjectSettings, error) {
-	resolved, err := resolveLifecycle(ctx, start)
-	if err != nil {
-		return httpapi.SavedProjectSettings{}, err
-	}
-	return ProjectSettingsReader{Path: filepath.Join(resolved.paths.ConfigDir, "config.json")}.ReadProjectSettings(ctx), nil
-}
-
-// DormantProbeInterval reads the project's dormant probe interval. A dormant
-// connector reads it each time it becomes dormant.
-func DormantProbeInterval(start string) (time.Duration, error) {
-	resolved, err := resolveLifecycle(context.Background(), start)
-	if err != nil {
-		return 0, err
-	}
-	return time.Duration(resolved.config.Settings.DormantProbeIntervalMS) * time.Millisecond, nil
-}
-
-// DormantProbeIntervalStatus also reports whether the saved interval could be
-// decoded. Dormant connectors use that bit only to make the compiled-default
-// fallback visible; no last-valid value is retained.
-func DormantProbeIntervalStatus(start string) (time.Duration, bool, error) {
-	resolved, err := resolveLifecycle(context.Background(), start)
-	if err != nil {
-		return 0, false, err
-	}
-	data, missing, readErr := readSafeConfigBytes(filepath.Join(resolved.paths.ConfigDir, "config.json"))
-	if missing {
-		return time.Duration(settings.Defaults().DormantProbeIntervalMS) * time.Millisecond, false, nil
-	}
-	if readErr != nil {
-		return time.Duration(settings.Defaults().DormantProbeIntervalMS) * time.Millisecond, true, nil
-	}
-	values, decodeErr := decodeLifecycleProjection(data)
-	value, ok := values["dormant_probe_interval_ms"].(int64)
-	if decodeErr != nil || !ok {
-		return time.Duration(settings.Defaults().DormantProbeIntervalMS) * time.Millisecond, true, nil
-	}
-	return time.Duration(value) * time.Millisecond, false, nil
-}
-
 type resolvedProject struct {
 	project        project.Project
 	paths          localruntime.Paths
@@ -205,47 +163,7 @@ func Init(ctx context.Context, path string) (project.Project, error) {
 		return project.Project{}, err
 	}
 	defer lock.Release()
-	configPath := filepath.Join(paths.ConfigDir, "config.json")
-	config, err := readConfig(configPath)
-	if err != nil {
-		return project.Project{}, err
-	}
-	if _, err := os.Lstat(configPath); errors.Is(err, os.ErrNotExist) {
-		// A newly created project config is the editable source of truth, so
-		// materialize every default instead of hiding policy in the binary.
-		// Existing sparse configs remain sparse when unrelated preferences are
-		// changed; readConfig records their explicitly present settings.
-		config.AgentsAfterServerRestart = plugins.DefaultAgentsAfterServerRestart
-		config.explicitSettings = nil
-		if err := writeConfig(configPath, config); err != nil {
-			return project.Project{}, err
-		}
-	} else if err != nil {
-		return project.Project{}, err
-	}
 	return selected, nil
-}
-
-// SetOnDemand persists the activation preference without changing a server.
-func SetOnDemand(ctx context.Context, start string, enabled bool) (Status, error) {
-	resolved, err := resolve(ctx, start)
-	if err != nil {
-		return Status{}, err
-	}
-	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
-	if err != nil {
-		return Status{}, err
-	}
-	defer lock.Release()
-	resolved.config, err = readConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"))
-	if err != nil {
-		return Status{}, err
-	}
-	resolved.config.OnDemand = enabled
-	if err := writeConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"), resolved.config); err != nil {
-		return Status{}, err
-	}
-	return statusUnlocked(resolved), nil
 }
 
 // Ensure starts without a manual hold only when on-demand is enabled.
@@ -452,7 +370,7 @@ func resolve(ctx context.Context, start string) (resolvedProject, error) {
 	if err != nil {
 		return resolvedProject{}, err
 	}
-	config, err := readConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"))
+	config, err := readConfig(resolved.paths.ConfigDir)
 	if err != nil {
 		return resolvedProject{}, err
 	}
@@ -477,50 +395,19 @@ func resolveLifecycle(ctx context.Context, start string) (resolvedProject, error
 		return resolvedProject{}, err
 	}
 	defaults := settings.Defaults()
-	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, Settings: &defaults, explicitSettings: map[string]bool{}}
-	resolved := resolvedProject{project: selected, paths: paths, config: config}
-	data, missing, readErr := readSafeConfigBytes(filepath.Join(paths.ConfigDir, "config.json"))
-	if missing {
-		resolved.onDemandKnown = true
-	} else if readErr != nil {
-		resolved.lifecycleError = readErr
+	room := configprovider.DefaultRoom()
+	config := projectConfig{OnDemand: true, AgentsAfterServerRestart: plugins.DefaultAgentsAfterServerRestart, Settings: &defaults, Room: room}
+	resolved := resolvedProject{project: selected, paths: paths, config: config, onDemandKnown: true}
+	// A refused folder leaves the defaults in place and is reported as a
+	// lifecycle warning; starting still fails with every problem line.
+	state, problems := configprovider.Check(configFolder(paths.ConfigDir), nil)
+	if len(problems) > 0 {
+		resolved.lifecycleError = ConfigProblems(problems)
+		resolved.onDemandKnown = false
 	} else {
-		values, decodeErr := decodeLifecycleProjection(data)
-		if decodeErr != nil {
-			resolved.lifecycleError = decodeErr
-		} else {
-			value, valueErr := lifecycleOnDemand(data)
-			if valueErr == nil {
-				resolved.config.OnDemand = value
-				resolved.onDemandKnown = true
-			} else {
-				resolved.lifecycleError = valueErr
-			}
-			if value, ok := values["dormant_probe_interval_ms"].(int64); ok {
-				resolved.config.Settings.DormantProbeIntervalMS = value
-			}
-			if value, ok := values["agents_after_server_restart"].(string); ok {
-				resolved.config.AgentsAfterServerRestart = plugins.AgentsAfterServerRestart(value)
-			}
-		}
+		resolved.config = fromState(state)
 	}
 	return resolved, nil
-}
-
-func lifecycleOnDemand(data []byte) (bool, error) {
-	fields, err := rawObject(data)
-	if err != nil {
-		return false, err
-	}
-	raw, ok := fields["on_demand"]
-	if !ok {
-		return false, errors.New("invalid project config version or fields")
-	}
-	var value bool
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return false, err
-	}
-	return value, nil
 }
 
 func startOrReuse(ctx context.Context, resolved resolvedProject, options startOptions) (Status, *exec.Cmd, error) {
@@ -557,7 +444,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	if err != nil {
 		return Status{}, nil, err
 	}
-	resolved.config, err = readConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"))
+	resolved.config, err = readConfig(resolved.paths.ConfigDir)
 	if err != nil {
 		return Status{}, nil, err
 	}

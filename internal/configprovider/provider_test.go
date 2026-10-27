@@ -168,7 +168,7 @@ func TestReloadAppliesAllNoChangeOrNothing(t *testing.T) {
 	root := newRoot(t)
 	put(t, root, settingsFile, minimal)
 	var events []Change
-	p, problems := Open(root, Options{OnChange: func(c Change, _ State) { events = append(events, c) }})
+	p, problems := Open(root, Options{OnChange: func(c Change, _, _ State) { events = append(events, c) }})
 	if len(problems) > 0 {
 		t.Fatal(lines(problems))
 	}
@@ -228,7 +228,7 @@ func TestWriteSectionDigestRevisionAndAtomicity(t *testing.T) {
 	root := newRoot(t)
 	put(t, root, settingsFile, minimal)
 	var events []Change
-	p, _ := Open(root, Options{OnChange: func(c Change, _ State) { events = append(events, c) }})
+	p, _ := Open(root, Options{OnChange: func(c Change, _, _ State) { events = append(events, c) }})
 	rev := p.Current().Revision
 
 	change, problems, err := p.WriteSection("settings", rev, map[string]json.RawMessage{"excerpt_bytes": raw("300"), "normal_delay_ms": raw("1000")})
@@ -285,7 +285,7 @@ func TestWriteRefusesEveryKindOfUnreloadedEdit(t *testing.T) {
 			rev := p.Current().Revision
 			edit(t, root)
 			handEdited := snapshotDir(t, root)
-			_, _, err := p.WriteSection("templates", rev, map[string]json.RawMessage{"k": raw("1")})
+			_, _, err := p.WriteSection("templates", rev, map[string]json.RawMessage{"k": raw(`{"adapter":"claude-stream-json"}`)})
 			if !errors.Is(err, ErrEdited) || err.Error() != "The configuration files were edited. Run teamup config reload first." {
 				t.Fatalf("err: %v", err)
 			}
@@ -299,7 +299,7 @@ func TestWriteRefusesEveryKindOfUnreloadedEdit(t *testing.T) {
 			if r := p.Reload(); len(r.Problems) != 0 {
 				t.Fatal(lines(r.Problems))
 			}
-			if _, _, err := p.WriteSection("templates", p.Current().Revision, map[string]json.RawMessage{"k": raw("1")}); err != nil {
+			if _, _, err := p.WriteSection("templates", p.Current().Revision, map[string]json.RawMessage{"k": raw(`{"adapter":"claude-stream-json"}`)}); err != nil {
 				t.Fatal(err)
 			}
 			for n, data := range handEdited {
@@ -460,5 +460,48 @@ func TestValidatorsCheckTemplatesAndPlugins(t *testing.T) {
 	_, problems := Open(root, Options{Validators: validators})
 	if len(problems) != 1 || problems[0].String() != "templates.json: bad: no such template field" {
 		t.Fatalf("%v", lines(problems))
+	}
+}
+
+func TestTemplatesFormatIsCheckedByTheRoom(t *testing.T) {
+	good := `{"worker":{"adapter":"codex-app-server","model":"m","reasoning_effort":null,"sandbox":"workspace-write","approval_policy":"never","base_instructions":"x","allow_external_clients":true}}`
+	root := newRoot(t)
+	put(t, root, templatesFile, good)
+	if _, problems := Open(root, Options{}); len(problems) != 0 {
+		t.Fatalf("good template refused: %v", lines(problems))
+	}
+	cases := map[string]string{
+		`{"w":{}}`:                       "templates.json: w.adapter: is required",
+		`{"w":{"adapter":"cursor-acp"}}`: "templates.json: w.adapter: must be one of",
+		`{"w":{"adapter":"claude-stream-json","sandbox":"open"}}`:                     "templates.json: w.sandbox: must be one of",
+		`{"w":{"adapter":"claude-stream-json","approval_policy":"ask"}}`:              `templates.json: w.approval_policy: must be "never"`,
+		`{"w":{"adapter":"claude-stream-json","reasoning_effort":3}}`:                 "templates.json: w.reasoning_effort: must be a string or null",
+		`{"w":{"adapter":"claude-stream-json","base_instructions":3}}`:                "templates.json: w.base_instructions: must be a string",
+		`{"w":{"adapter":"claude-stream-json","allow_external_clients":"yes"}}`:       "templates.json: w.allow_external_clients: must be true or false",
+		`{"w":{"adapter":"claude-stream-json","allow_external_clients":true}}`:        "w.allow_external_clients: is valid only for a codex-app-server template",
+		`{"w":{"adapter":"claude-stream-json","nope":1}}`:                             "templates.json: w.nope: unknown key",
+		`{"W":{"adapter":"claude-stream-json"}}`:                                      "templates.json: W: template ID must start",
+		`{"w":{"adapter":"claude-stream-json"},"w":{"adapter":"claude-stream-json"}}`: "templates.json: w: appears twice",
+		`{"w":{"adapter":"copilot-acp","sandbox":"read-only"}}`:                       "a copilot-acp template needs",
+		`{"w":"x"}`: "templates.json: w: must be an object",
+	}
+	for text, want := range cases {
+		root := newRoot(t)
+		put(t, root, templatesFile, text)
+		_, problems := Open(root, Options{})
+		if got := strings.Join(lines(problems), "\n"); !strings.Contains(got, want) {
+			t.Fatalf("%s\nwant %q in:\n%s", text, want, got)
+		}
+	}
+	// A format error refuses the whole reload and the old templates stay.
+	root = newRoot(t)
+	put(t, root, templatesFile, good)
+	p := open(t, root)
+	before := p.Current().Revision
+	put(t, root, templatesFile, `{"worker":{"adapter":"nope"}}`)
+	put(t, root, settingsFile, `{"format_version":2,"excerpt_bytes":500}`)
+	r := p.Reload()
+	if r.Applied || len(r.Problems) != 1 || p.Current().Revision != before || p.Current().Room.ExcerptBytes == 500 {
+		t.Fatalf("bad template reload applied something: %+v", r)
 	}
 }

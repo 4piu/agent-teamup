@@ -111,11 +111,7 @@ WHERE connector_namespace = ? AND connector_subject_value = ? AND idempotency_ke
 					return err
 				}
 				if retired {
-					allowed, err := allowDismissedRejoinTx(ctx, tx)
-					if err != nil {
-						return err
-					}
-					if !allowed {
+					if !r.allowDismissedRejoin.Load() {
 						result.Outcome = JoinRefusedDismissed
 						return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "refused_dismissed", "", 0, now)
 					}
@@ -160,7 +156,7 @@ WHERE member_id = ?`, now, member.ID); err != nil {
 			return err
 		}
 		if result.Outcome == JoinEnrolled {
-			policy, err := readRoomInstructions(ctx, tx, r.store.ProjectID())
+			policy, err := r.readRoomInstructions(ctx, tx, r.store.ProjectID())
 			if err != nil {
 				return err
 			}

@@ -135,6 +135,10 @@ func (r *Repository) DeleteChannel(
 	if err != nil {
 		return err
 	}
+	// The channel's instruction file goes once the deletion has committed.
+	if err := r.instructions.Write(ChannelInstructionFile(channelID), ""); err != nil {
+		return fmt.Errorf("channel deleted, but its instruction file could not be removed: %w", err)
+	}
 	if guard != nil {
 		if err := guard.Commit(ctx); err != nil {
 			return fmt.Errorf("%w: %v", ErrChannelCleanupPending, err)

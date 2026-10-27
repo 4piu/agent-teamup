@@ -50,9 +50,12 @@ type Change struct {
 type Options struct {
 	// Validators check templates ("templates") and plugin files ("plugins/<id>").
 	Validators map[string]Validator
-	// OnChange receives every applied change, once, after the files and the
-	// running state are updated.
-	OnChange func(Change, State)
+	// OnChange receives every applied reload or section write, once, after the
+	// files and the running state are updated, in order, and without the
+	// provider's lock held. It gets the saved state and the running state.
+	// Instruction writes made with WriteInstruction do not call it: the writer
+	// already holds the room's own record of them.
+	OnChange func(change Change, saved, running State)
 }
 
 // Result is the outcome of a reload.
@@ -75,6 +78,9 @@ type Provider struct {
 	root string
 	opts Options
 
+	// nmu serializes notifications in the order changes were applied. It is
+	// taken before mu and held while OnChange runs; mu is not.
+	nmu     sync.Mutex
 	mu      sync.Mutex
 	state   State
 	running State // start-only keys keep the value the room started with
@@ -149,7 +155,11 @@ func loadFiles(names []string, read func(string) ([]byte, bool, error), validato
 			}
 		case name == templatesFile:
 			state.Templates = data
-			problems = append(problems, checkJSONSection(name, data, validators["templates"])...)
+			validate := validators["templates"]
+			if validate == nil {
+				validate = ValidateTemplates
+			}
+			problems = append(problems, checkJSONSection(name, data, validate)...)
 		case strings.HasPrefix(name, "plugins/"):
 			id := strings.TrimSuffix(path.Base(name), ".json")
 			state.Plugins[id] = data
@@ -268,24 +278,31 @@ func (p *Provider) SetFailHook(hook func(stage string) error) {
 
 // Reload re-reads everything. It applies all of it, or nothing.
 func (p *Provider) Reload() Result {
+	p.nmu.Lock()
+	defer p.nmu.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	next, digests, problems := load(p.root, p.opts.Validators)
 	if len(problems) > 0 {
-		return Result{Problems: problems, Revision: p.state.Revision}
+		revision := p.state.Revision
+		p.mu.Unlock()
+		return Result{Problems: problems, Revision: revision}
 	}
 	if next.Revision == p.state.Revision {
-		return Result{Revision: p.state.Revision}
+		revision := p.state.Revision
+		p.mu.Unlock()
+		return Result{Revision: revision}
 	}
 	change := p.diffLocked(p.state, next)
 	p.state, p.digests = next, digests
-	p.notifyLocked(change)
+	saved, running := p.state, p.runningLocked(p.state)
+	p.mu.Unlock()
+	p.notify(change, saved, running)
 	return Result{Applied: true, Change: change, Revision: next.Revision}
 }
 
-func (p *Provider) notifyLocked(change Change) {
+func (p *Provider) notify(change Change, saved, running State) {
 	if p.opts.OnChange != nil {
-		p.opts.OnChange(change, p.state)
+		p.opts.OnChange(change, saved, running)
 	}
 }
 
@@ -356,23 +373,36 @@ func jsonText(v any) string {
 // WriteSection merges values into one section's file: "settings",
 // "templates" or "plugins/<id>". It is all or nothing.
 func (p *Provider) WriteSection(section, expectedRevision string, values map[string]json.RawMessage) (Change, []Problem, error) {
+	p.nmu.Lock()
+	defer p.nmu.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	name, err := sectionFile(section)
 	if err != nil {
+		p.mu.Unlock()
 		return Change{}, nil, err
 	}
 	if err := p.checkDigestsLocked(); err != nil {
+		p.mu.Unlock()
 		return Change{}, nil, err
 	}
 	if expectedRevision != p.state.Revision {
+		p.mu.Unlock()
 		return Change{}, nil, ErrStale
 	}
 	merged, err := mergeValues(p.state.files[name], values, section == "settings")
 	if err != nil {
+		p.mu.Unlock()
 		return Change{}, nil, err
 	}
-	return p.commitLocked(name, merged)
+	change, problems, err := p.commitLocked(name, merged)
+	if err != nil || len(problems) > 0 {
+		p.mu.Unlock()
+		return Change{}, problems, err
+	}
+	saved, running := p.state, p.runningLocked(p.state)
+	p.mu.Unlock()
+	p.notify(change, saved, running)
+	return change, nil, nil
 }
 
 // WriteInstruction replaces one instruction file; empty text deletes it.
@@ -499,7 +529,6 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 		p.digests[n] = digest(d)
 	}
 	p.state = next
-	p.notifyLocked(change)
 	return change, nil, nil
 }
 

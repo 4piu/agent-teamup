@@ -19,9 +19,11 @@ import (
 
 // Paths contains all per-project local paths used by runtime primitives.
 type Paths struct {
-	ProjectID       string
-	ProjectRoot     string
-	ConfigDir       string
+	ProjectID   string
+	ProjectRoot string
+	ConfigDir   string
+	// SettingsDir is the configuration folder, .teamup/config/.
+	SettingsDir     string
 	DataDir         string
 	StateDir        string
 	RuntimeDir      string
@@ -38,6 +40,16 @@ func ProjectConfigPath(projectRoot, projectID string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(root, ".teamup", "config.json"), nil
+}
+
+// ProjectSettingsDir returns a validated project's configuration folder,
+// .teamup/config/, without creating state.
+func ProjectSettingsDir(projectRoot, projectID string) (string, error) {
+	root, err := validateProjectRoot(projectRoot, projectID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, ".teamup", "config"), nil
 }
 
 // AttachmentsDir is where a project's attachment files live: in its data
@@ -65,7 +77,7 @@ func ResolvePaths(projectRoot, projectID string) (Paths, error) {
 	}
 	return Paths{
 		ProjectID: projectID, ProjectRoot: root,
-		ConfigDir: teamup, DataDir: filepath.Join(teamup, "data"),
+		ConfigDir: teamup, SettingsDir: filepath.Join(teamup, "config"), DataDir: filepath.Join(teamup, "data"),
 		StateDir: filepath.Join(teamup, "logs"), RuntimeDir: filepath.Join(teamup, "run"),
 		AcquisitionLock: filepath.Join(teamup, "run", "acquisition.lock"),
 		LifecycleLock:   filepath.Join(teamup, "run", "lifecycle.lock"),

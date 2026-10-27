@@ -82,12 +82,13 @@ func (DenyAgentBootstrap) AdmitAgentEnrollment(context.Context, AgentBootstrapRe
 }
 
 type Config struct {
-	Repository            *chat.Repository
-	AgentBootstrap        AgentBootstrapPolicy
-	PluginAdministration  PluginAdministration
-	LifecycleSettings     LifecycleSettings
-	ProjectSettings       ProjectSettingsReader
-	SettingsSnapshot      settings.Snapshot
+	Repository           *chat.Repository
+	AgentBootstrap       AgentBootstrapPolicy
+	PluginAdministration PluginAdministration
+	// Config serves the configuration routes; nil answers config_unavailable.
+	Config ConfigService
+	// SettingsSnapshot returns the live room settings for agent bootstrap.
+	SettingsSnapshot      func() settings.Snapshot
 	ServiceDirectory      ServiceDirectory
 	ServiceAuthentication ServiceAuthentication
 	ServiceCommands       ServiceCommands
@@ -111,9 +112,8 @@ type Server struct {
 	repository            *chat.Repository
 	agentBootstrap        AgentBootstrapPolicy
 	pluginAdministration  PluginAdministration
-	lifecycleSettings     LifecycleSettings
-	projectSettings       ProjectSettingsReader
-	settingsSnapshot      settings.Snapshot
+	config                ConfigService
+	settingsSnapshot      func() settings.Snapshot
 	serviceDirectory      ServiceDirectory
 	serviceAuthentication ServiceAuthentication
 	serviceCommands       ServiceCommands
@@ -142,8 +142,12 @@ func New(config Config) (*Server, error) {
 	if config.Repository == nil {
 		return nil, errors.New("HTTP API requires a chat repository")
 	}
-	if err := config.SettingsSnapshot.Validate(); err != nil {
-		config.SettingsSnapshot, _ = settings.NewSnapshot(config.Repository.Settings())
+	if config.SettingsSnapshot == nil {
+		repository := config.Repository
+		config.SettingsSnapshot = func() settings.Snapshot {
+			snapshot, _ := settings.NewSnapshot(repository.Settings())
+			return snapshot
+		}
 	}
 	if config.AgentBootstrap == nil {
 		config.AgentBootstrap = DenyAgentBootstrap{}
@@ -175,8 +179,7 @@ func New(config Config) (*Server, error) {
 	return &Server{
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
 		pluginAdministration:  config.PluginAdministration,
-		lifecycleSettings:     config.LifecycleSettings,
-		projectSettings:       config.ProjectSettings,
+		config:                config.Config,
 		settingsSnapshot:      config.SettingsSnapshot,
 		serviceDirectory:      config.ServiceDirectory,
 		serviceAuthentication: config.ServiceAuthentication,
@@ -306,15 +309,13 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen", server.authenticatedFinishNoQuery(server.markInboxSeen))
 	mux.HandleFunc("GET /v1/members/{member_id}/notices/{notice_id}", server.authenticatedNoQuery(server.getNotice))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
-	mux.HandleFunc("GET /v1/project/limits", server.roomReadAuthenticatedNoQuery(server.getProjectLimits))
-	mux.HandleFunc("GET /v1/project/settings", server.roomReadAuthenticatedNoQuery(server.getProjectSettings))
-	mux.HandleFunc("GET /v1/project/agents-after-server-restart", server.authenticatedNoQuery(server.getAgentsAfterServerRestart))
-	mux.HandleFunc("PUT /v1/project/agents-after-server-restart", server.authenticatedNoQuery(server.putAgentsAfterServerRestart))
+	mux.HandleFunc("GET /v1/config", server.roomReadAuthenticatedNoQuery(server.getConfig))
+	mux.HandleFunc("POST /v1/config:reload", server.authenticatedNoQuery(server.reloadConfig))
+	mux.HandleFunc("PUT /v1/config/{section}", server.authenticatedNoQuery(server.putConfigSection))
+	mux.HandleFunc("PUT /v1/config/{section}/{plugin_id}", server.authenticatedNoQuery(server.putConfigSection))
 	mux.HandleFunc("GET /v1/attachments", server.authenticated(server.listAttachments))
 	mux.HandleFunc("GET /v1/attachments/{attachment_id}", server.roomReadAuthenticatedNoQuery(server.getAttachment))
 	mux.HandleFunc("DELETE /v1/attachments/{attachment_id}", server.authenticatedNoQuery(server.removeAttachment))
-	mux.HandleFunc("GET /v1/room/settings", server.authenticatedNoQuery(server.getRoomSettings))
-	mux.HandleFunc("PATCH /v1/room/settings", server.authenticatedNoQuery(server.patchRoomSettings))
 	mux.HandleFunc("GET /v1/snapshot", server.roomReadAuthenticatedNoQuery(server.getSnapshot))
 	mux.HandleFunc("GET /v1/plugins", server.authenticatedNoQuery(server.listPlugins))
 	mux.HandleFunc("GET /v1/plugins/{plugin_id}", server.authenticatedNoQuery(server.getPlugin))
@@ -812,7 +813,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		Member:           memberToDocument(attachment.Member),
 		ChannelIDs:       nonNilStrings(attachment.ChannelIDs),
 		Instructions:     instructionsToDocuments(attachment.Instructions),
-		Settings:         server.settingsSnapshot,
+		Settings:         server.settingsSnapshot(),
 	}
 	server.onPresenceChanged()
 	writeJSON(writer, http.StatusCreated, response)

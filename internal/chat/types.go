@@ -63,6 +63,9 @@ type Config struct {
 	Settings *settings.Settings
 	// SettingsHolder, when set, is the shared holder a reload updates; it wins over Settings.
 	SettingsHolder *settings.Holder
+	// Instructions holds instruction bodies, normally the configuration
+	// provider. Nil keeps them in memory.
+	Instructions InstructionFiles
 	// Gate admits hold creators. Nil admits everything, for tests that build
 	// the repository alone.
 	Gate *activity.Gate
@@ -155,10 +158,12 @@ const (
 )
 
 type Member struct {
-	ID             string
-	Kind           MemberKind
-	DisplayName    string
-	Description    string
+	ID          string
+	Kind        MemberKind
+	DisplayName string
+	Description string
+	// AvatarSeed is empty when absent; the member ID is then the seed.
+	AvatarSeed     string
 	Membership     MemberStatus
 	Presence       string
 	Activity       *MemberActivity
