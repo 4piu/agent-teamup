@@ -78,9 +78,22 @@ func (f *fixture) postErr(handle, channel, to, text string, file []byte) (sentMe
 
 // postPriority is postErr with an explicit priority ("" keeps the default).
 func (f *fixture) postPriority(handle, channel, to, text string, file []byte, priority string) (sentMessage, error) {
+	m, status, _, body, err := f.postAttempt(handle, channel, to, text, file, priority)
+	if err != nil {
+		return sentMessage{}, err
+	}
+	if status != http.StatusCreated || m.ID == "" {
+		return sentMessage{}, fmt.Errorf("send %q: %d %s", text, status, body)
+	}
+	return m, nil
+}
+
+// postAttempt makes exactly one send request and reports its HTTP status, the
+// room's retry_after_ms when it refused with rate_limited, and the raw body.
+func (f *fixture) postAttempt(handle, channel, to, text string, file []byte, priority string) (m sentMessage, status int, retryAfter time.Duration, raw string, err error) {
 	socket := f.socketQuiet()
 	if socket == "" {
-		return sentMessage{}, fmt.Errorf("post: no running room")
+		return m, 0, 0, "", fmt.Errorf("post: no running room")
 	}
 	payload := map[string]any{"channel_id": channel, "recipient_member_ids": []string{to}, "content": map[string]any{"format": "text/plain", "text": text}}
 	if priority != "" {
@@ -110,7 +123,7 @@ func (f *fixture) postPriority(handle, channel, to, text string, file []byte, pr
 	req.Header.Set("Idempotency-Key", fmt.Sprintf("p3-m-%d", time.Now().UnixNano()))
 	resp, err := (&http.Client{Transport: transport, Timeout: actionTimeout}).Do(req)
 	if err != nil {
-		return sentMessage{}, fmt.Errorf("send %q: %w", text, err)
+		return m, 0, 0, "", fmt.Errorf("send %q: %w", text, err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
@@ -121,16 +134,18 @@ func (f *fixture) postPriority(handle, channel, to, text string, file []byte, pr
 				ID string `json:"id"`
 			} `json:"attachments"`
 		} `json:"message"`
+		Error struct {
+			Details struct {
+				RetryAfterMS int `json:"retry_after_ms"`
+			} `json:"details"`
+		} `json:"error"`
 	}
 	_ = json.Unmarshal(data, &out)
-	if resp.StatusCode != http.StatusCreated || out.Message.ID == "" {
-		return sentMessage{}, fmt.Errorf("send %q: %d %s", text, resp.StatusCode, data)
-	}
-	m := sentMessage{ID: out.Message.ID}
+	m = sentMessage{ID: out.Message.ID}
 	for _, a := range out.Message.Attachments {
 		m.Attachments = append(m.Attachments, a.ID)
 	}
-	return m, nil
+	return m, resp.StatusCode, time.Duration(out.Error.Details.RetryAfterMS) * time.Millisecond, string(data), nil
 }
 
 // messageTexts lists the stored message texts oldest first.
@@ -469,11 +484,7 @@ func (l *ledger) dump(path string) {
 	defer l.mu.Unlock()
 	var b strings.Builder
 	for i, fr := range l.frames {
-		data := fr.Data
-		if len(data) > 600 {
-			data = data[:600] + "..."
-		}
-		fmt.Fprintf(&b, "%03d %s event=%s id=%s data=%s\n", i, fr.At.Format("15:04:05.000000"), fr.Event, fr.ID, data)
+		fmt.Fprintf(&b, "%03d %s event=%s id=%s data=%s\n", i, fr.At.Format("15:04:05.000000"), fr.Event, fr.ID, fr.Data)
 	}
 	if l.endAt.IsZero() {
 		fmt.Fprintf(&b, "stream still open at dump; HTTP status %d; %d frames\n", l.status, len(l.frames))
@@ -483,26 +494,39 @@ func (l *ledger) dump(path string) {
 	_ = os.WriteFile(path, []byte(b.String()), 0o600)
 }
 
-// sendLog is a mutex-guarded record of every send a background sender made.
+// sendLog records every send attempt of the background senders, one line per
+// attempt, and counts attempts by outcome so a manifest can state them exactly.
 type sendLog struct {
-	mu      sync.Mutex
-	entries []string
-	errs    []error
+	mu                         sync.Mutex
+	lines                      []string
+	attempts, created, limited int
+	other                      []string
 }
 
-func (s *sendLog) add(at time.Time, text string, m sentMessage, err error) {
+func (s *sendLog) add(sender int, text string, attempt int, at time.Time, status int, id string, retry time.Duration, raw string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err != nil {
-		s.errs = append(s.errs, err)
-		s.entries = append(s.entries, fmt.Sprintf("%s %s ERROR %v", at.Format("15:04:05.000000"), text, err))
-		return
+	s.attempts++
+	stamp := at.Format("15:04:05.000000")
+	switch {
+	case err != nil:
+		s.other = append(s.other, err.Error())
+		s.lines = append(s.lines, fmt.Sprintf("%s sender=%d msg=%s attempt=%d TRANSPORT-ERROR %v", stamp, sender, text, attempt, err))
+	case status == http.StatusCreated:
+		s.created++
+		s.lines = append(s.lines, fmt.Sprintf("%s sender=%d msg=%s attempt=%d status=201 id=%s", stamp, sender, text, attempt, id))
+	case status == http.StatusTooManyRequests:
+		s.limited++
+		s.lines = append(s.lines, fmt.Sprintf("%s sender=%d msg=%s attempt=%d status=429 retry_after_ms=%d", stamp, sender, text, attempt, retry/time.Millisecond))
+	default:
+		s.other = append(s.other, fmt.Sprintf("%d %s", status, raw))
+		s.lines = append(s.lines, fmt.Sprintf("%s sender=%d msg=%s attempt=%d status=%d body=%s", stamp, sender, text, attempt, status, raw))
 	}
-	s.entries = append(s.entries, fmt.Sprintf("%s %s id=%s", at.Format("15:04:05.000000"), text, m.ID))
 }
 
 func (s *sendLog) dump(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = os.WriteFile(path, []byte(strings.Join(s.entries, "\n")+"\n"), 0o600)
+	summary := fmt.Sprintf("# attempts=%d created=%d rate_limited=%d other=%d\n", s.attempts, s.created, s.limited, len(s.other))
+	_ = os.WriteFile(path, []byte(summary+strings.Join(s.lines, "\n")+"\n"), 0o600)
 }

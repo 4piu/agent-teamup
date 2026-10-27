@@ -228,27 +228,55 @@ func TestD3CursorEdges(t *testing.T) {
 		t.Fatalf("fixture precondition: channel delete to raise the floor: %d %s", r.Status, r.Body)
 	}
 	f.socketQuiet()
+	// Four sending members, each below its own per-actor limit (one send per
+	// 1.2 s, offset so they interleave). A 429 is a pause for the room's
+	// retry_after_ms and a retry of the same message; every attempt is logged.
+	type actor struct {
+		handle string
+	}
+	actors := []actor{{op}}
+	for i := 1; i <= 3; i++ {
+		_, c := f.connectOrFatal(sprintf("d3-sender-%d", i), sprintf("D3 Sender %d", i))
+		actors = append(actors, actor{c.Handle})
+	}
 	stop := make(chan struct{})
 	var flow sync.WaitGroup
 	sends := &sendLog{}
 	t.Cleanup(func() { sends.dump(filepath.Join(f.root, "d3-sends.log")) })
-	flow.Add(1)
-	go func() {
-		defer flow.Done()
-		for i := 1; ; i++ {
+	for k, a := range actors {
+		flow.Add(1)
+		go func(k int, handle string) {
+			defer flow.Done()
 			select {
 			case <-stop:
 				return
-			case <-time.After(40 * time.Millisecond):
-				text := sprintf("d3-flow-%05d", i)
-				at := time.Now()
-				m, err := f.postErr(op, channel, memberID, text, nil)
-				sends.add(at, text, m, err)
+			case <-time.After(time.Duration(k) * 300 * time.Millisecond):
 			}
-		}
-	}()
+			for n := 1; ; n++ {
+				text := sprintf("d3-flow-%d-%05d", k, n)
+				for attempt := 1; ; attempt++ {
+					at := time.Now()
+					m, status, retry, raw, err := f.postAttempt(handle, channel, memberID, text, nil, "")
+					sends.add(k, text, attempt, at, status, m.ID, retry, raw, err)
+					if status != http.StatusTooManyRequests {
+						break
+					}
+					select {
+					case <-stop:
+						return
+					case <-time.After(retry + 10*time.Millisecond):
+					}
+				}
+				select {
+				case <-stop:
+					return
+				case <-time.After(1200 * time.Millisecond):
+				}
+			}
+		}(k, a.handle)
+	}
 	defer func() { close(stop); flow.Wait() }()
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(2 * time.Second)
 	for _, edge := range []struct {
 		name  string
 		after int64
@@ -273,7 +301,7 @@ func TestD3CursorEdges(t *testing.T) {
 		if first.Event != "live.snapshot" || first.ID != sprintf("%d", doc.Cursor) {
 			t.Fatalf("%s: snapshot frame is event %q id %q, want live.snapshot with id %d", name, first.Event, first.ID, doc.Cursor)
 		}
-		f.waitFor(10*time.Second, func() bool { return len(durableSeqs(stream)) >= 20 }, name+": 20 live events after the snapshot")
+		f.waitFor(40*time.Second, func() bool { return len(durableSeqs(stream)) >= 20 }, name+": 20 live events after the snapshot (40 s budget)")
 		seqs := durableSeqs(stream)
 		if seqs[0] != doc.Cursor+1 {
 			t.Fatalf("%s: snapshot at W=%d but the first live event is %d, want exactly W+1 (sequences %v)", name, doc.Cursor, seqs[0], seqs[:5])
@@ -304,10 +332,10 @@ func TestD3CursorEdges(t *testing.T) {
 	flow.Wait()
 	stop = make(chan struct{}) // the deferred close must not panic
 	sends.mu.Lock()
-	failed := len(sends.errs)
+	other := append([]string{}, sends.other...)
 	sends.mu.Unlock()
-	if failed > 0 {
-		t.Fatalf("%d sends failed while the streams were open (see d3-sends.log)", failed)
+	if len(other) > 0 {
+		t.Fatalf("%d send attempt(s) failed other than by rate limit (see d3-sends.log): %s", len(other), other[0])
 	}
 }
 
@@ -343,9 +371,13 @@ func TestD4ReconnectBackoff(t *testing.T) {
 	time.Sleep(55 * time.Second)
 	mu.Lock()
 	cutoff := time.Now()
+	mu.Unlock()
+	time.Sleep(time.Second) // grace: let an attempt that straddles the cutoff finish
+	mu.Lock()
 	stamps := append([]time.Time{}, dials...)
 	mu.Unlock()
 	attempts, boundary, err := groupAttempts(stamps, cutoff)
+	t.Logf("observation cutoff %s; dials recorded until %s", cutoff.Format("15:04:05.000000"), time.Now().Format("15:04:05.000000"))
 	if boundary != "" {
 		t.Logf("observation boundary: %s", boundary)
 	}
@@ -378,39 +410,37 @@ func gapsMS(gaps []time.Duration) []int {
 // event stream and then the bootstrap, before the backoff sleep.
 const dialsPerAttempt = 2
 
-// groupAttempts turns raw dial times into attempt times. Dials are grouped by
-// the fixed count only: each group must be two dials close together (under
-// 100 ms), and any other shape fails. The one exception is the last group when
-// it starts within 1 s of the observation cutoff: the window ended while that
-// attempt was in progress, so it is not counted, and it is reported with its raw
-// timestamps and the cutoff. A malformed group anywhere else always fails.
+// groupAttempts turns raw dial times into attempt times. The observation ends
+// at cutoff but dials keep being recorded for a grace second, so an attempt that
+// straddled the cutoff is seen complete. Dials are grouped by the fixed count
+// only: every group whose first dial is at or before the cutoff must be two
+// dials less than 100 ms apart, with a gap of at least 100 ms to the next group;
+// anything else fails. Groups that start after the cutoff are not part of the
+// observation and are dropped. A counted group whose second dial fell after the
+// cutoff is reported as straddling it.
 func groupAttempts(stamps []time.Time, cutoff time.Time) (attempts []time.Time, boundary string, err error) {
 	for i := 0; i < len(stamps); i += dialsPerAttempt {
-		last := i+dialsPerAttempt >= len(stamps)
-		partial := i+dialsPerAttempt > len(stamps)
-		bad := ""
-		if !partial {
-			if d := stamps[i+1].Sub(stamps[i]); d > 100*time.Millisecond {
-				bad = fmt.Sprintf("dials %d and %d are %s apart: not one attempt of %d dials", i+1, i+2, d, dialsPerAttempt)
-			}
-			if bad == "" && !last {
-				if d := stamps[i+2].Sub(stamps[i+1]); d < 100*time.Millisecond {
-					bad = fmt.Sprintf("dials %d and %d are %s apart: a group larger than %d dials", i+2, i+3, d, dialsPerAttempt)
-				}
+		if stamps[i].After(cutoff) {
+			break
+		}
+		if i+1 >= len(stamps) {
+			return nil, "", fmt.Errorf("an incomplete group of 1 dial at dial %d, %s before the cutoff, still alone after the grace second", i+1, cutoff.Sub(stamps[i]))
+		}
+		if d := stamps[i+1].Sub(stamps[i]); d > 100*time.Millisecond {
+			return nil, "", fmt.Errorf("dials %d and %d are %s apart: not one attempt of %d dials", i+1, i+2, d, dialsPerAttempt)
+		}
+		if i+2 < len(stamps) {
+			if d := stamps[i+2].Sub(stamps[i+1]); d < 100*time.Millisecond {
+				return nil, "", fmt.Errorf("dials %d and %d are %s apart: a group larger than %d dials", i+2, i+3, d, dialsPerAttempt)
 			}
 		}
-		if partial || bad != "" {
-			if last && cutoff.Sub(stamps[i]) <= time.Second {
-				return attempts, fmt.Sprintf("last group (dial %d on) started %s before the cutoff %s at %s, not counted", i+1, cutoff.Sub(stamps[i]), cutoff.Format("15:04:05.000000"), stamps[i].Format("15:04:05.000000")), nil
-			}
-			if partial {
-				return nil, "", fmt.Errorf("an incomplete group of %d dial(s) at dial %d, %s before the cutoff", len(stamps)-i, i+1, cutoff.Sub(stamps[i]))
-			}
-			return nil, "", fmt.Errorf("%s", bad)
+		if stamps[i+1].After(cutoff) {
+			boundary = fmt.Sprintf("attempt at dials %d-%d straddled the cutoff %s (dials %s and %s), completed during the grace second",
+				i+1, i+2, cutoff.Format("15:04:05.000000"), stamps[i].Format("15:04:05.000000"), stamps[i+1].Format("15:04:05.000000"))
 		}
 		attempts = append(attempts, stamps[i])
 	}
-	return attempts, "", nil
+	return attempts, boundary, nil
 }
 
 func offsetsMS(stamps []time.Time) []int {

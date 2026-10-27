@@ -82,31 +82,34 @@ func TestBackoffOracleTable(t *testing.T) {
 func TestAttemptGroupingTable(t *testing.T) {
 	base := time.Unix(100, 0)
 	at := func(ms int) time.Time { return base.Add(time.Duration(ms) * time.Millisecond) }
-	far := at(60000)
-	// two-dial attempts at 0, 250, 750: grouped, gaps 250 and 500
-	got, note, err := groupAttempts([]time.Time{at(0), at(1), at(250), at(251), at(750), at(751)}, far)
+	// complete pairs at 0, 250, 750 before the cutoff: gaps 250 and 500
+	got, note, err := groupAttempts([]time.Time{at(0), at(1), at(250), at(251), at(750), at(751)}, at(1000))
 	if err != nil || note != "" || len(got) != 3 || got[1].Sub(got[0]) != 250*time.Millisecond || got[2].Sub(got[1]) != 500*time.Millisecond {
 		t.Errorf("pairs not grouped: %v %q %v", got, note, err)
 	}
-	// a trailing single dial close to the cutoff is a boundary partial group
-	if got, note, err := groupAttempts([]time.Time{at(0), at(1), at(250)}, at(500)); err != nil || note == "" || len(got) == 1 == false {
-		t.Errorf("boundary single dial: %v %q %v", got, note, err)
+	// a pair that straddles the cutoff and completes in the grace second is counted and reported
+	if got, note, err := groupAttempts([]time.Time{at(0), at(1), at(250), at(251)}, at(250)); err != nil || note == "" || len(got) != 2 {
+		t.Errorf("straddling pair: %v %q %v", got, note, err)
 	}
-	// a slow last pair near the cutoff is also a boundary partial group
-	if _, note, err := groupAttempts([]time.Time{at(0), at(1), at(250), at(400)}, at(500)); err != nil || note == "" {
-		t.Errorf("boundary slow pair: %q %v", note, err)
+	// a group that starts after the cutoff is not observed
+	if got, _, err := groupAttempts([]time.Time{at(0), at(1), at(600), at(601)}, at(500)); err != nil || len(got) != 1 {
+		t.Errorf("group after the cutoff: %v %v", got, err)
 	}
-	// the same shapes far from the cutoff, and any malformed group in the middle, fail
-	if _, _, err := groupAttempts([]time.Time{at(0), at(1), at(250)}, far); err == nil {
-		t.Error("a trailing single dial far from the cutoff was accepted")
+	// a slow last pair is malformed even next to the cutoff
+	if _, _, err := groupAttempts([]time.Time{at(0), at(1), at(250), at(400)}, at(500)); err == nil {
+		t.Error("a slow last pair was accepted")
 	}
-	if _, _, err := groupAttempts([]time.Time{at(0), at(1), at(250), at(400), at(750), at(751)}, far); err == nil {
+	// a lone dial before the cutoff stays alone after the grace second: malformed
+	if _, _, err := groupAttempts([]time.Time{at(0), at(1), at(250)}, at(500)); err == nil {
+		t.Error("a lone dial before the cutoff was accepted")
+	}
+	if _, _, err := groupAttempts([]time.Time{at(0), at(1), at(250), at(400), at(750), at(751)}, at(1000)); err == nil {
 		t.Error("a slow pair in the middle was accepted")
 	}
-	if _, _, err := groupAttempts([]time.Time{at(0), at(1), at(2), at(250), at(251), at(252)}, far); err == nil {
+	if _, _, err := groupAttempts([]time.Time{at(0), at(1), at(2), at(250), at(251), at(252)}, at(1000)); err == nil {
 		t.Error("a group of three dials was accepted")
 	}
-	if _, _, err := groupAttempts([]time.Time{at(0), at(250), at(251)}, far); err == nil {
+	if _, _, err := groupAttempts([]time.Time{at(0), at(250), at(251)}, at(1000)); err == nil {
 		t.Error("a lone dial followed by a pair was accepted")
 	}
 }
