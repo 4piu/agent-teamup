@@ -4,8 +4,6 @@ package p3storage
 
 import (
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -112,47 +110,4 @@ func TestC5RemovedMemberRefused(t *testing.T) {
 	if again.Result.Status < 400 || again.Result.errorCode() != "not_a_member" {
 		t.Fatalf("reconnect after removal: want a refusal with error code not_a_member, got %d %s", again.Result.Status, again.Result.Body)
 	}
-}
-
-// C7 (connector sentence): the candidate Claude connector built with the
-// test-only linker override of its protocol (contract A11 item 2) is refused
-// by the room and shows the update sentence in its next tool result and its
-// stderr. The override build is made by the run owner:
-//
-//	go build -ldflags '-X github.com/4piu/agent-teamup/internal/connectorprotocol.BuildProtocol=2' -o <path> ./cmd/teamup-core
-//
-// P3_V2_CONNECTOR names it and P3_V2_SHA256 pins its bytes. The connector only
-// runs as the project's selected core, so after the room is up the selected
-// core file is replaced by that build; if the connector then cannot start, the
-// precondition is not met and that is not a product verdict.
-func TestC7CandidateConnectorShowsUpdateSentence(t *testing.T) {
-	v2, want := os.Getenv("P3_V2_CONNECTOR"), os.Getenv("P3_V2_SHA256")
-	if !filepath.IsAbs(v2) || want == "" {
-		t.Fatal("PRECONDITION NOT MET: P3_V2_CONNECTOR and P3_V2_SHA256 name the override build")
-	}
-	if got := sha256File(t, v2); got != want {
-		t.Fatalf("PRECONDITION NOT MET: P3_V2_CONNECTOR sha256 %s, expected %s", got, want)
-	}
-	f := newFixture(t)
-	f.up()
-	core := f.selectedCore()
-	data, err := os.ReadFile(v2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmp := core + ".v2"
-	if err := os.WriteFile(tmp, data, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(tmp, core); err != nil {
-		t.Fatal(err)
-	}
-	host := f.startClaudeWith(core, "0d0d0d0d-1111-4222-8333-944455566677")
-	joined, _ := host.try("join", map[string]any{"session_id": host.id, "idempotency_key": "p3-c7-v2"})
-	next, _ := host.inbox()
-	const text = "Teamup was updated. Restart this app to reconnect."
-	if !strings.Contains(joined+"\n"+next, text) {
-		t.Fatalf("the override connector's tool results lack %q:\njoin: %s\ninbox: %s", text, joined, next)
-	}
-	f.waitFor(5*time.Second, func() bool { return strings.Contains(host.log(), text) }, "the connector's stderr line "+text)
 }

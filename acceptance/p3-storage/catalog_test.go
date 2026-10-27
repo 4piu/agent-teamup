@@ -29,7 +29,7 @@ var catalog = []catalogRow{
 	{"C1", "C-5", []string{"TestC1NewestConnectionWins"}, ""},
 	{"C2", "C-13", []string{"TestC2ReplacedClientStaysDown"}, "real connector processes; stderr (L1); operator-stream and stderr no-attempt evidence"},
 	{"C5", "C-8", []string{"TestC5RemovedMemberRefused"}, ""},
-	{"C7", "C-4", []string{"TestC7OldConnectorRefused", "TestC7CandidateConnectorShowsUpdateSentence"}, "room refusal code and exact sentence; candidate connector with the -X protocol override (A11); the swap of the selected core is unproven until run"},
+	{"C7", "C-4", []string{"TestC7OldConnectorRefused"}, "room refusal code and exact sentence on both routes (A11); the candidate connector with the -X override is NOT coded: no supported way to launch it against a running room (blocker)"},
 	{"D1", "C-6 C-10", []string{"TestD1DropAndReplay"}, ""},
 	{"D2", "C-7", []string{"TestD2RoomRestart"}, "two scripted clients plus the real Claude connector"},
 	{"D3", "C-10", []string{"TestD3CursorEdges"}, "atomic W+1 check for missing, beyond-W and below-floor (floor raised by create, post, delete of a channel, F1); live.snapshot id W with cursor_reset and cursor (F2)"},

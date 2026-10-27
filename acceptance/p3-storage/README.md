@@ -45,6 +45,13 @@ with another schema) is still planned.
 Alignment A10 (dev-notes `fde5f80`) and developer facts applied: manifest.json
 layout (M1), default init config for the session manager (H1), the manager's
 stderr log under `logs/plugins/` (H2), connector stderr (L1), a real backup
-overlap with seeded data (S1, `P3_S1_MB`, default 200), a candidate connector built with `-ldflags '-X github.com/4piu/agent-teamup/internal/connectorprotocol.BuildProtocol=2'` (T1 as revised by A11, `P3_V2_CONNECTOR` + `P3_V2_SHA256`), a
+overlap with seeded data (S1, `P3_S1_MB`, default 200), the room's exact update sentence on both attach routes (T1 as revised by A11); the candidate connector built with the `BuildProtocol=2` override is blocked, see below, a
 floor raised by create/post/delete of a channel (F1), and the `live.snapshot`
 frame with `id: W` and top-level `cursor_reset`/`cursor` (F2, revised 58752ee).
+
+Blocker (C7 connector sentence): a connector runs only as the project's selected
+core (`cmd/teamup-core/main.go` `verifySelectedInvocation`: same file as
+`.teamup/bin/teamup-core`, and `toolchain.VerifyCore` against `toolchain.json`),
+and the installer refuses a running room (`requireQuiescent`). So a
+`BuildProtocol=2` connector cannot be launched against a running room without
+editing the toolchain record, which this fixture will not do.
