@@ -4,9 +4,11 @@ package runtime
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -27,6 +29,11 @@ func openServerLog(logDir string) (*os.File, error) {
 	}
 	current := filepath.Join(logDir, serverLog)
 	previous := filepath.Join(logDir, serverPreviousLog)
+	if info, err := os.Lstat(current); err == nil && info.IsDir() {
+		return nil, fmt.Errorf("%s is a directory", current)
+	} else if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
 	if err := os.Rename(current, previous); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -40,6 +47,20 @@ func openServerLog(logDir string) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+func prepareServerLog(logDir, version string, started time.Time, warnings io.Writer) (*os.File, error) {
+	file, err := openServerLog(logDir)
+	if err == nil {
+		if _, writeErr := fmt.Fprintf(file, "Teamup %s starting at %s\n", version, started.UTC().Format(time.RFC3339)); writeErr == nil {
+			return file, nil
+		} else {
+			err = writeErr
+			_ = file.Close()
+		}
+	}
+	_, _ = fmt.Fprintf(warnings, "Couldn't write logs/server.log: %v. Teamup is running without a log.\n", err)
+	return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 }
 
 // serverStartupFailure is the last line the child printed, whole, for a

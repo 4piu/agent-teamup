@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 )
@@ -213,5 +214,45 @@ func TestServerLogRotatesAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.
 	previous, err := os.ReadFile(filepath.Join(logDir, serverPreviousLog))
 	if err != nil || !strings.Contains(string(previous), "server child: a long reason") {
 		t.Fatalf("previous log = %q, %v", previous, err)
+	}
+}
+
+func TestPrepareServerLogWritesVersionAndRFC3339Header(t *testing.T) {
+	logDir := t.TempDir()
+	started := time.Date(2026, 10, 27, 15, 45, 12, 0, time.UTC)
+	var warning strings.Builder
+	file, err := prepareServerLog(logDir, "v1.2.3", started, &warning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	data, err := os.ReadFile(filepath.Join(logDir, serverLog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(data), "Teamup v1.2.3 starting at 2026-10-27T15:45:12Z\n"; got != want {
+		t.Fatalf("server log header = %q, want %q", got, want)
+	}
+	if warning.Len() != 0 {
+		t.Fatalf("successful log warned: %q", warning.String())
+	}
+}
+
+func TestPrepareServerLogFailureWarnsAndReturnsSink(t *testing.T) {
+	logDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(logDir, serverLog), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var warning strings.Builder
+	file, err := prepareServerLog(logDir, "v1.2.3", time.Now(), &warning)
+	if err != nil {
+		t.Fatalf("prepare server log = %v; want running without a log", err)
+	}
+	defer file.Close()
+	if _, err := file.WriteString("discarded"); err != nil {
+		t.Fatalf("fallback sink write = %v", err)
+	}
+	if got := warning.String(); !strings.HasPrefix(got, "Couldn't write logs/server.log: ") || !strings.HasSuffix(got, ". Teamup is running without a log.\n") {
+		t.Fatalf("warning = %q", got)
 	}
 }

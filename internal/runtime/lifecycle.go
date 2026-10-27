@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
@@ -500,7 +501,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	command.Stdout = nil
 	// The child's own error (an unsupported database, for one) is kept in a
 	// private log and reported if it never becomes ready.
-	stderrLog, err := openServerLog(resolved.paths.StateDir)
+	stderrLog, err := prepareServerLog(resolved.paths.StateDir, buildinfo.Current().Version, time.Now(), os.Stderr)
 	if err != nil {
 		return Status{}, nil, err
 	}
