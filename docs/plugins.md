@@ -410,23 +410,24 @@ Native harness login or trust decisions remain yours. In particular, Codex
 may require human approval of its project SessionStart hook on first use;
 Teamup cannot silently grant that trust.
 
-The session manager works without a plugin-wide settings file. It derives the
-project workspace from its active directory and stores its state database
-there. Advanced named presets may be placed in
-`.teamup/plugin-config/teamup.session-manager/active/session-manager.json`;
-they are optional and must belong to the same project. Its `state_path`, if
-provided, must be relative to that active directory and stay within it.
-Updating this file
-does not silently restart the service: disable and re-enable
-`teamup.session-manager`, or restart the server, to load the change. A spawn
-that names a preset missing from the loaded settings says so. A Copilot preset
+The session manager works without any settings. It derives the project
+workspace from its active directory and stores its state database there. Its
+own settings are the file `.teamup/config/plugins/teamup.session-manager.json`
+(its binary paths, timings and `state_path`, which must be relative to the
+active directory and stay within it), and named worker templates are
+`.teamup/config/templates.json`: one object mapping a template ID to the
+adapter, model, reasoning effort, sandbox, approval policy, base instructions
+and the other profile fields. After editing either file, run
+`teamup config reload`. A template change applies to the next worker created;
+running workers keep what they started with. A template whose format is wrong
+is refused at reload, with a line for the problem, and nothing is applied. A
+spawn that names a template the room doesn't list says so. A Copilot template
 must use `sandbox` `danger-full-access` and `approval_policy` `never`, and must
-set `model` and `reasoning_effort` together or omit both; these rules are
-checked when the settings load.
+set `model` and `reasoning_effort` together or omit both.
 
 Starting several Claude workers at the same instant can make some of them fail. The
 session manager therefore starts Claude workers at least `managed_claude_launch_gap_ms` apart, one launch after another
-in the order they were asked. The key is optional in the same settings file; the default is `3000` (3 seconds), and the
+in the order they were asked. The key is optional in the plugin's settings file; the default is `3000` (3 seconds), and the
 range is `0` to `60000`, where `0` starts them without waiting. Owner Resumes and automatic restarts after a server start
 share the gap, so the fourth of four Resumes waits about nine seconds by default. The value is read when the service
 starts, so changing it takes effect after the same disable and re-enable, or server restart, as the other settings.

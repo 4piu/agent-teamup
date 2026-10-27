@@ -779,7 +779,7 @@ func writeDownFooter(writer io.Writer, status runtimecore.Status) {
 		return
 	}
 	if status.OnDemand {
-		_, _ = io.WriteString(writer, "On-demand is on: the next Teamup use starts it again; `teamup server on-demand off` keeps it stopped.\n")
+		_, _ = io.WriteString(writer, "On-demand is on: the next Teamup use starts it again; `teamup config set on_demand false` keeps it stopped.\n")
 	} else {
 		_, _ = io.WriteString(writer, "On-demand is off: only `teamup server up` starts it.\n")
 	}

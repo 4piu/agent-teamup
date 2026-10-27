@@ -54,32 +54,34 @@ If the server cannot start (for example, its database needs an upgrade), the
 starting command prints the server's own reason. The server's error output from
 its latest start is kept in `.teamup/logs/server.stderr.log`.
 
-Inspect project settings with `teamup settings` (`--json` is available for
-scripts). While the server is running, room settings are labelled “In effect”;
-saved room values that differ also show “Saved: {value}. Takes effect when the
-server restarts.” With no server running, the values are labelled “Saved (no
-server running)”; an invalid file is reported as an error without showing
-values. If the server's state can't be determined, the command reports that
-instead of falling back to saved values. While the server is running, it keeps
-using its current settings when the saved file is invalid, but the file must be
-fixed before the next start. You can also edit the project settings file,
-`.teamup/config.json`. Lifecycle settings are shown with when they apply;
-changing the probe interval reports “Saved. Applies to the next wait for a
-stopped server.”
+Every setting lives in the room's configuration folder, `.teamup/config/`
+(`teamup config path` prints it): `settings.json` for the room's settings,
+`templates.json` for worker templates, `plugins/<plugin-id>.json` for a
+plugin's own settings, and `instructions/` for the room and channel
+instructions. `teamup config show` lists every setting with its saved value,
+its running value, its default and what it does; `--json` is available for
+scripts. With the server stopped it says so and shows the saved values, with
+the running value as `—`. A start-only setting (`idle_timeout_ms`,
+`event_batch_window_ms`, `on_demand`) shows both values as “saved 1200000,
+running 600000 (applies at next start)”.
 
-Change the idle timeout with `teamup server idle-timeout 30m`. It applies when
-the server next starts; the command reports when a change is saved. A server
-that was started but never used stops after 30 seconds.
+Change one value with `teamup config set <key> <value>`. After editing the
+files by hand, run `teamup config reload`: it applies everything at once, or,
+when any file has a problem, prints “Nothing applied.” and one line for each
+problem. A write is refused while a hand edit is waiting for a reload, so the
+edit is never overwritten. A server that can't load its files doesn't start,
+and says why for each problem.
+
+Change the idle timeout with `teamup config set idle_timeout_ms 1800000`. It
+applies when the server next starts. A server that was started but never used
+stops after 30 seconds.
 
 When the server is gone, each connector stays attached to its conversation but
-goes **dormant**. The `teamup server probe-interval` setting controls how long
+goes **dormant**. The `dormant_probe_interval_ms` setting controls how long
 it waits before its next check for the server; the default wait is 2 seconds.
 The check does not start the server. When one appears, the connector reattaches
 as the same member. Messages sent meanwhile stay in the durable inbox and are
-pushed after the reattach. If the saved file is unreadable or the interval
-can't be decoded, the connector uses the default wait and reports “The saved
-settings file can't be read;
-waiting for the server at the default interval.” A connector stays dormant if
+pushed after the reattach. A connector stays dormant if
 the room dismissed its member, or another conversation holds the member's pin.
 
 The underlying `teamup init` command alone creates the binding and ignore
@@ -518,6 +520,6 @@ output says what will. Uninstall only connectors
 you actually installed; it removes Teamup-owned project bootstrap, not harness
 history.
 
-Use `teamup server on-demand off` only when you intend to change the persistent
+Use `teamup config set on_demand false` only when you intend to change the persistent
 activation preference. `teamup server down --force` is an explicit last resort
 when clean drain cannot finish; see the [recovery guide](recovery.md).
