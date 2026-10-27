@@ -531,6 +531,8 @@ func TestC14ProtocolMinimumsBothWays(t *testing.T) {
 	if got := sha256File(t, s.teamup()); got == testDigest {
 		t.Fatal("self-update left the minimum-2 test entry in place")
 	}
+	// The project still selects the protocol wrapper; a real server needs a real core.
+	s.must(s.project, "install", coreBin)
 	s.must(s.project, "server", "up", "-d")
 	s.must(s.project, "chat", "members")
 }
