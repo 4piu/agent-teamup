@@ -17,6 +17,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/activity"
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -629,17 +630,19 @@ func (server *Server) authenticatedFinish(next authenticatedHandler) http.Handle
 }
 
 type OperatorBootstrapRequest struct {
-	AttachHuman *bool `json:"attach_human"`
+	AttachHuman       *bool `json:"attach_human"`
+	ConnectorProtocol int   `json:"connector_protocol"`
 }
 
 type AgentBootstrapRequest struct {
-	AdapterID        string                 `json:"adapter_id"`
-	AdapterVersion   string                 `json:"adapter_version"`
-	SubjectNamespace string                 `json:"subject_namespace"`
-	SubjectValue     string                 `json:"subject_value"`
-	DisplayName      string                 `json:"display_name"`
-	Description      string                 `json:"description,omitempty"`
-	ManagedOwner     *ManagedBootstrapOwner `json:"managed_owner,omitempty"`
+	ConnectorProtocol int                    `json:"connector_protocol,omitempty"`
+	AdapterID         string                 `json:"adapter_id"`
+	AdapterVersion    string                 `json:"adapter_version"`
+	SubjectNamespace  string                 `json:"subject_namespace"`
+	SubjectValue      string                 `json:"subject_value"`
+	DisplayName       string                 `json:"display_name"`
+	Description       string                 `json:"description,omitempty"`
+	ManagedOwner      *ManagedBootstrapOwner `json:"managed_owner,omitempty"`
 	// PinnedMember is a BYOC reconnect's pinned incarnation. It is never sent
 	// together with ManagedOwner.
 	PinnedMember *PinnedMember `json:"pinned_member,omitempty"`
@@ -700,6 +703,10 @@ func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *htt
 		writeError(writer, invalidRequest(err))
 		return
 	}
+	if body.ConnectorProtocol != connectorprotocol.Current {
+		writeError(writer, apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: "Teamup was updated. Restart this app to reconnect."})
+		return
+	}
 	if request.URL.RawQuery != "" || body.AttachHuman == nil {
 		writeError(writer, invalidRequest(errors.New("attach_human is required and query parameters are not accepted")))
 		return
@@ -738,6 +745,10 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 	}
 	if request.URL.RawQuery != "" {
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+		return
+	}
+	if body.ConnectorProtocol != connectorprotocol.Current {
+		writeError(writer, apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: "Teamup was updated. Restart this app to reconnect."})
 		return
 	}
 	if ValidateAgentBootstrapIdentity(body) != nil ||
@@ -820,13 +831,14 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 }
 
 type agentJoinRequest struct {
-	AdapterID        string `json:"adapter_id"`
-	AdapterVersion   string `json:"adapter_version"`
-	SubjectNamespace string `json:"subject_namespace"`
-	SubjectValue     string `json:"subject_value"`
-	DisplayName      string `json:"display_name"`
-	Description      string `json:"description,omitempty"`
-	IdempotencyKey   string `json:"idempotency_key"`
+	ConnectorProtocol int    `json:"connector_protocol"`
+	AdapterID         string `json:"adapter_id"`
+	AdapterVersion    string `json:"adapter_version"`
+	SubjectNamespace  string `json:"subject_namespace"`
+	SubjectValue      string `json:"subject_value"`
+	DisplayName       string `json:"display_name"`
+	Description       string `json:"description,omitempty"`
+	IdempotencyKey    string `json:"idempotency_key"`
 }
 
 // agentJoinResponse carries no member for refused_dismissed: the subject has
@@ -856,8 +868,13 @@ func (server *Server) agentJoinHandler(writer http.ResponseWriter, request *http
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
 		return
 	}
+	if body.ConnectorProtocol != connectorprotocol.Current {
+		writeError(writer, apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: "Teamup was updated. Restart this app to reconnect."})
+		return
+	}
 	identity := AgentBootstrapRequest{
-		AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
+		ConnectorProtocol: body.ConnectorProtocol,
+		AdapterID:         body.AdapterID, AdapterVersion: body.AdapterVersion,
 		SubjectNamespace: body.SubjectNamespace, SubjectValue: body.SubjectValue,
 		DisplayName: body.DisplayName, Description: body.Description,
 	}

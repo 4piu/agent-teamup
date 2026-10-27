@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
@@ -86,6 +87,15 @@ func (f *apiFixture) joinAndBootstrap(body string) *httptest.ResponseRecorder {
 }
 
 func (f *apiFixture) request(method, path, body, handle string, headers map[string]string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	if method == http.MethodPost && (path == "/v1/sessions/operator" || path == "/v1/sessions/agent" || path == "/v1/sessions/agent:join") &&
+		strings.HasSuffix(body, "}") && !strings.Contains(body, `"connector_protocol"`) {
+		body = strings.TrimSuffix(body, "}") + fmt.Sprintf(`,"connector_protocol":%d}`, connectorprotocol.Current)
+	}
+	return f.rawRequest(method, path, body, handle, headers)
+}
+
+func (f *apiFixture) rawRequest(method, path, body, handle string, headers map[string]string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	if body != "" {

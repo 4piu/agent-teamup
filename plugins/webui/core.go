@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 )
 
 // The intent header; these literals mirror internal/activity in the core. A
@@ -146,7 +148,7 @@ func (client *coreClient) bootstrapOperatorLocked(ctx context.Context, intent st
 	if client.handle != "" {
 		return nil
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://teamup/v1/sessions/operator", bytes.NewBufferString(`{"attach_human":true}`))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://teamup/v1/sessions/operator", bytes.NewBufferString(fmt.Sprintf(`{"attach_human":true,"connector_protocol":%d}`, connectorprotocol.Current)))
 	if err != nil {
 		return err
 	}

@@ -14,7 +14,7 @@ func TestBootstrapBodyUsesExactProfileIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var value map[string]string
+	var value map[string]any
 	if json.Unmarshal(body, &value) != nil || value["display_name"] != "Fixture 11111111" || value["subject_namespace"] != "fixture/session-v1" {
 		t.Fatalf("body=%s", body)
 	}
@@ -45,7 +45,7 @@ func TestBootstrapStaticDisplayNameDoesNotChangeIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var value map[string]string
+	var value map[string]any
 	if json.Unmarshal(body, &value) != nil || value["display_name"] != "Fixture worker" || value["subject_value"] != subject || value["subject_namespace"] != "fixture/session-v1" {
 		t.Fatalf("body=%s", body)
 	}
