@@ -34,19 +34,14 @@ Send returns once the message is stored: it lands unread in each recipient's mai
 	"attachments":       {"teamup chat attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]", "List the files attached to messages, largest first (or newest first), with their total size; --channel lists one channel's. One page per call; the output ends with the --cursor for the next. Operator only."},
 	"remove-attachment": {"teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]", "Delete attached files for good. Each message keeps a note that its file was removed. Copies already opened or downloaded are not recalled. Operator only."},
 	"mentions-backfill": {"teamup chat mentions-backfill --mapping FILE (--dry-run [--through-sequence N] | --apply --through-sequence N --digest D [--idempotency-key K]) [--json]", "Link old plain @Name text to members, by a JSON file of rules. --dry-run lists every candidate, every @Name no rule matched and every ambiguous one, then the totals, the through sequence and the digest to quote for approval; it changes nothing. --apply writes exactly the approved candidates, refusing if the digest no longer matches. The full command to retry is printed before an apply is sent. Operator only."},
-	"settings":          {"teamup chat settings [--allow-dismissed-rejoin on|off] [--json]", "Show the room settings, or change whether a dismissed conversation may join again. A rejoin always creates a new member that inherits nothing; turning it off never affects members already admitted. Operator only."},
 	"watch":             {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
 }
 
 var serverHelp = map[string]helpCommand{
-	"status":               {"teamup server status [--json]", "Inspect project server state without starting it."},
-	"ensure":               {"teamup server ensure [--json]", "Reuse or demand-start the project server according to its on-demand setting, and record one use."},
-	"up":                   {"teamup server up [-d]", "Start the server with a runtime-only manual hold. Use -d to detach."},
-	"down":                 {"teamup server down [--force]", "Stop the current server without changing its persisted on-demand setting."},
-	"on-demand":            {"teamup server on-demand on|off", "Change whether trusted local clients may start a stopped project server."},
-	"idle-timeout":         {"teamup server idle-timeout [<duration>]", "Show or set how long an unused server stays up. Applies when the server next starts."},
-	"probe-interval":       {"teamup server probe-interval [<duration>]", "Show or set how often a dormant connector looks for the server."},
-	"agents-after-restart": {"teamup server agents-after-restart [off|last_state|on]", "Show or set whether managed agents come back after the server stops and starts: off (none), last_state (those that were running at the stop; the default) or on (all, including ones you stopped). Paused and handed-back agents never come back by this setting. Takes effect at the next server stop."},
+	"status": {"teamup server status [--json]", "Inspect project server state without starting it."},
+	"ensure": {"teamup server ensure [--json]", "Reuse or demand-start the project server according to its on-demand setting, and record one use."},
+	"up":     {"teamup server up [-d]", "Start the server with a runtime-only manual hold. Use -d to detach."},
+	"down":   {"teamup server down [--force]", "Stop the current server without changing its on-demand setting."},
 }
 
 var pluginHelp = map[string]helpCommand{
@@ -105,6 +100,7 @@ Commands:
   init         Initialize the current Teamup project.
   destroy      Preview and remove this project's Teamup-owned state.
   server       Inspect and control the project chat server.
+  config       Show, set and reload the room's configuration.
   chat         Read the room and communicate with members.
   connector    Install or remove coding-harness integrations.
   plugin       Inspect and control optional components.
@@ -151,13 +147,15 @@ entries inside installed plugin bundles or configuration still stop destroy. Wit
 changes nothing. An init-only project can be destroyed before executable
 installation.`)
 	case "server":
-		return resolveCommandGroupHelp("server", "Control the current project's server lifecycle. 'up' and 'down' never change the persisted on-demand preference.", serverHelp, args[1:])
+		return resolveCommandGroupHelp("server", "Control the current project's server lifecycle. 'up' and 'down' never change the on-demand setting; use 'teamup config set on_demand false' for that.", serverHelp, args[1:])
 	case "chat":
 		return resolveCommandGroupHelp("chat", "Read and write the durable project room. Channels organize messages; recipients determine whose mailbox receives each message.", chatHelp, args[1:])
 	case "connector":
 		return resolveConnectorHelp(args[1:])
 	case "plugin":
 		return resolveCommandGroupHelp("plugin", "Inspect and operate plugins for this project. Use 'teamup install SOURCE' to install a bundle.", pluginHelp, args[1:])
+	case "config":
+		return simpleHelp(args, "teamup config show [--json] | set <key> <value> | reload | path", "Show every setting with its saved, running and default value; set a key; re-read the configuration folder after a hand edit; or print the folder's path. The folder is .teamup/config/. A reload applies every valid change at once or nothing. Start-only keys show '(applies at next start)'. With the room stopped, 'set' writes the file and 'reload' only says the room isn't running.")
 	case "configure":
 		return simpleHelp(args, "teamup configure <plugin-id> [--json]", "Run guided setup for a supported first-party plugin. Settings are project-local; an active service is not restarted automatically.")
 	case "service":
@@ -218,9 +216,9 @@ func resolveCommandGroupHelp(name, description string, commands map[string]helpC
 func commandOrder(group string) []string {
 	switch group {
 	case "server":
-		return []string{"status", "ensure", "up", "down", "on-demand", "idle-timeout", "probe-interval", "agents-after-restart"}
+		return []string{"status", "ensure", "up", "down"}
 	case "chat":
-		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "dismiss", "settings", "status", "attachments", "remove-attachment", "mentions-backfill", "watch"}
+		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "dismiss", "status", "attachments", "remove-attachment", "mentions-backfill", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":

@@ -197,17 +197,10 @@ func TestJoinIntentReplayAndConcurrency(t *testing.T) {
 	}
 }
 
-// enableDismissedRejoin turns the room's rejoin setting on at its current
-// revision.
+// enableDismissedRejoin turns the room's rejoin setting on.
 func enableDismissedRejoin(t *testing.T, room *roomFixture) {
 	t.Helper()
-	current, err := room.repo.RoomSettings(room.ctx, room.actor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := room.repo.UpdateRoomSettings(room.ctx, room.actor, current.Revision, true); err != nil {
-		t.Fatal(err)
-	}
+	room.repo.SetAllowDismissedRejoin(true)
 }
 
 func TestJoinAfterDismissalNeverRevives(t *testing.T) {
@@ -246,9 +239,7 @@ func TestJoinAfterDismissalNeverRevives(t *testing.T) {
 	}
 
 	// Turning rejoin off again leaves the admitted replacement untouched.
-	if _, err := room.repo.UpdateRoomSettings(room.ctx, room.actor, 2, false); err != nil {
-		t.Fatal(err)
-	}
+	room.repo.SetAllowDismissedRejoin(false)
 	if current, err := room.repo.GetMember(room.ctx, replacement.Member.ID); err != nil || current.Membership != MemberActive {
 		t.Fatalf("replacement after disabling rejoin = %#v, %v", current, err)
 	}

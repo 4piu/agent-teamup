@@ -8,15 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
-	"sort"
 	"syscall"
-	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	teamupamp "github.com/4piu/agent-teamup/internal/connectors/amp"
@@ -25,10 +22,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	"github.com/4piu/agent-teamup/internal/connectors/managedacp"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
-	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
-	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
@@ -79,8 +74,8 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runDestroy(args[1:], stdin, stdout, stderr)
 	case "server":
 		return runServer(args[1:], stdout, stderr)
-	case "settings":
-		return runSettings(args[1:], stdout, stderr)
+	case "config":
+		return runConfig(args[1:], stdout, stderr)
 	case "chat":
 		return runChat(args[1:], getenv, stdin, stdout, stderr)
 	case "connector":
@@ -115,127 +110,6 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runTestCommand(args[1:], stdout, stderr)
 	default:
 		return usageError(stderr, "unknown command %q", args[0])
-	}
-}
-
-type settingsCLIJSON struct {
-	Server string `json:"server"`
-	*httpapi.ProjectSettingsDocument
-	Error string `json:"error,omitempty"`
-}
-
-func runSettings(args []string, stdout, stderr io.Writer) int {
-	jsonOutput := len(args) == 1 && args[0] == "--json"
-	if len(args) > 1 || len(args) == 1 && !jsonOutput {
-		return usageError(stderr, "usage: teamup settings [--json]")
-	}
-	ctx := context.Background()
-	status, serverState, err := runtimecore.InspectPassive(ctx, "")
-	if serverState == runtimecore.PassiveServerRunning {
-		document, requestErr := fetchProjectSettings(ctx, status.SocketPath)
-		if requestErr != nil {
-			return settingsUnknown(stdout, stderr, jsonOutput, requestErr)
-		}
-		if jsonOutput {
-			_ = json.NewEncoder(stdout).Encode(settingsCLIJSON{Server: "running", ProjectSettingsDocument: &document})
-		} else {
-			writeRunningSettings(stdout, document)
-		}
-		return ExitOK
-	}
-	if serverState != runtimecore.PassiveServerAbsent {
-		return settingsUnknown(stdout, stderr, jsonOutput, err)
-	}
-	saved, readErr := runtimecore.SavedProjectSettings(ctx, "")
-	if readErr != nil {
-		return settingsUnknown(stdout, stderr, jsonOutput, readErr)
-	}
-	if jsonOutput {
-		_ = json.NewEncoder(stdout).Encode(map[string]any{"server": "not_running", "effective": nil, "saved": saved, "restart_needed": nil})
-	} else if saved.RoomValues != nil {
-		writeRoomValues(stdout, "Saved (no server running)", *saved.RoomValues, nil)
-		writeLifecycleValues(stdout, saved)
-	} else if saved.Error != nil {
-		_, _ = fmt.Fprintf(stderr, "The saved settings file is invalid: %s.\n", *saved.Error)
-	}
-	if saved.State == "valid" || saved.State == "missing" {
-		return ExitOK
-	}
-	return ExitFailure
-}
-
-func fetchProjectSettings(ctx context.Context, socketPath string) (httpapi.ProjectSettingsDocument, error) {
-	client := newChatAPIClient(socketPath, chatIntentPassive)
-	defer client.close()
-	session, err := client.bootstrap(ctx, false)
-	if err != nil {
-		return httpapi.ProjectSettingsDocument{}, err
-	}
-	data, _, err := client.request(ctx, http.MethodGet, "/v1/project/settings", nil, session.Handle, nil)
-	if err != nil {
-		return httpapi.ProjectSettingsDocument{}, err
-	}
-	var document httpapi.ProjectSettingsDocument
-	if json.Unmarshal(data, &document) != nil {
-		return httpapi.ProjectSettingsDocument{}, errors.New("invalid settings response")
-	}
-	return document, nil
-}
-
-func settingsUnknown(stdout, stderr io.Writer, jsonOutput bool, err error) int {
-	const message = "Can't reach the running server to read the settings in effect. Try again, or check `teamup server status`."
-	if jsonOutput {
-		_ = json.NewEncoder(stdout).Encode(settingsCLIJSON{Server: "unknown", Error: err.Error()})
-	} else {
-		_, _ = fmt.Fprintln(stderr, message)
-	}
-	return ExitFailure
-}
-
-func writeRunningSettings(writer io.Writer, document httpapi.ProjectSettingsDocument) {
-	writeRoomValues(writer, "In effect", document.Effective.Values, document.Saved.RoomValues)
-	writeLifecycleValues(writer, document.Saved)
-	if document.Saved.Error != nil {
-		_, _ = fmt.Fprintf(writer, "The saved settings file is invalid: %s. The server keeps running with the settings in effect. Fix the file before the next restart.\n", *document.Saved.Error)
-	}
-}
-
-func writeRoomValues(writer io.Writer, label string, effective settings.RoomValues, saved *settings.RoomValues) {
-	current := roomValuesMap(effective)
-	var pending map[string]int64
-	if saved != nil {
-		pending = roomValuesMap(*saved)
-	}
-	keys := make([]string, 0, len(current))
-	for key := range current {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		_, _ = fmt.Fprintf(writer, "%s: %s: %d", key, label, current[key])
-		if pending != nil && pending[key] != current[key] {
-			_, _ = fmt.Fprintf(writer, ". Saved: %d. Takes effect when the server restarts.", pending[key])
-		}
-		_, _ = fmt.Fprintln(writer)
-	}
-}
-
-func roomValuesMap(values settings.RoomValues) map[string]int64 {
-	data, _ := json.Marshal(values)
-	result := map[string]int64{}
-	_ = json.Unmarshal(data, &result)
-	return result
-}
-
-func writeLifecycleValues(writer io.Writer, saved httpapi.SavedProjectSettings) {
-	for _, item := range []struct{ key, moment string }{
-		{"dormant_probe_interval_ms", "Applies to the next wait for a stopped server."},
-		{"on_demand", "Applies the next time Teamup needs a server that isn't running."},
-		{"agents_after_server_restart", "Applies the next time the server stops."},
-	} {
-		if value := saved.Lifecycle[item.key]; value != nil {
-			_, _ = fmt.Fprintf(writer, "%s: Saved: %v. %s\n", item.key, value, item.moment)
-		}
 	}
 }
 
@@ -835,7 +709,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 
 func runServer(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		return usageError(stderr, "usage: teamup server status|ensure|up|down|on-demand|idle-timeout|probe-interval|agents-after-restart")
+		return usageError(stderr, "usage: teamup server status|ensure|up|down")
 	}
 	ctx := context.Background()
 	switch args[0] {
@@ -895,38 +769,6 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		writeServerStatus(stdout, stderr, status, false)
 		writeDownFooter(stdout, status)
 		return ExitOK
-	case "on-demand":
-		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
-			return usageError(stderr, "usage: teamup server on-demand on|off")
-		}
-		status, err := runtimecore.SetOnDemand(ctx, "", args[1] == "on")
-		if err != nil {
-			return settingSaveError(stderr, err)
-		}
-		_ = status
-		_, _ = fmt.Fprintln(stdout, "Saved. Applies the next time Teamup needs a server that isn't running.")
-		return ExitOK
-	case "idle-timeout", "probe-interval":
-		return runServerDurationSetting(ctx, args, stdout, stderr)
-	case "agents-after-restart":
-		if len(args) > 2 {
-			return usageError(stderr, "usage: teamup server agents-after-restart [off|last_state|on]")
-		}
-		if len(args) == 1 {
-			choice, err := runtimecore.AgentsAfterServerRestart(ctx, "")
-			if err != nil {
-				return commandError(stderr, "read server settings", err)
-			}
-			_, _ = fmt.Fprintf(stdout, "agents-after-restart: Saved: %s. Applies the next time the server stops.\n", choice)
-			return ExitOK
-		}
-		choice, err := runtimecore.SetAgentsAfterServerRestart(ctx, "", args[1])
-		if err != nil {
-			return settingSaveError(stderr, err)
-		}
-		_ = choice
-		_, _ = fmt.Fprintln(stdout, "Saved. Applies the next time the server stops.")
-		return ExitOK
 	default:
 		return usageError(stderr, "unknown server command %q", args[0])
 	}
@@ -941,81 +783,6 @@ func writeDownFooter(writer io.Writer, status runtimecore.Status) {
 	} else {
 		_, _ = io.WriteString(writer, "On-demand is off: only `teamup server up` starts it.\n")
 	}
-}
-
-// runServerDurationSetting shows or sets idle-timeout or probe-interval.
-func runServerDurationSetting(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) > 2 {
-		return usageError(stderr, "usage: teamup server %s [<duration>]", args[0])
-	}
-	idle := args[0] == "idle-timeout"
-	if len(args) == 1 {
-		if !idle {
-			saved, err := runtimecore.SavedProjectSettings(ctx, "")
-			if err != nil || saved.State != "valid" && saved.State != "missing" {
-				if err == nil && saved.Error != nil {
-					err = errors.New(*saved.Error)
-				}
-				if err == nil {
-					err = errors.New("saved project settings are invalid")
-				}
-				return commandError(stderr, "read server settings", err)
-			}
-			value := time.Duration(saved.Lifecycle["dormant_probe_interval_ms"].(int64)) * time.Millisecond
-			_, _ = fmt.Fprintf(stdout, "probe-interval: Saved: %s. Applies to the next wait for a stopped server.\n", value)
-			return ExitOK
-		}
-		status, serverState, inspectErr := runtimecore.InspectPassive(ctx, "")
-		if serverState == runtimecore.PassiveServerRunning {
-			document, readErr := fetchProjectSettings(ctx, status.SocketPath)
-			if readErr != nil {
-				return settingsUnknown(stdout, stderr, false, readErr)
-			}
-			effective := time.Duration(document.Effective.Values.IdleTimeoutMS) * time.Millisecond
-			_, _ = fmt.Fprintf(stdout, "idle-timeout: In effect: %s", effective)
-			if document.Saved.RoomValues != nil && document.Saved.RoomValues.IdleTimeoutMS != document.Effective.Values.IdleTimeoutMS {
-				_, _ = fmt.Fprintf(stdout, ". Saved: %s. Takes effect when the server restarts.", time.Duration(document.Saved.RoomValues.IdleTimeoutMS)*time.Millisecond)
-			}
-			_, _ = fmt.Fprintln(stdout)
-			return ExitOK
-		}
-		if serverState != runtimecore.PassiveServerAbsent {
-			return settingsUnknown(stdout, stderr, false, inspectErr)
-		}
-		selected, readErr := runtimecore.ProjectSettings(ctx, "")
-		if readErr != nil {
-			return commandError(stderr, "read server settings", readErr)
-		}
-		_, _ = fmt.Fprintf(stdout, "idle-timeout: Saved: %s (no server running)\n", time.Duration(selected.IdleTimeoutMS)*time.Millisecond)
-		return ExitOK
-	}
-	value, err := time.ParseDuration(args[1])
-	if err != nil {
-		return usageError(stderr, "invalid duration %q", args[1])
-	}
-	if idle {
-		_, err = runtimecore.SetIdleTimeout(ctx, "", value)
-	} else {
-		_, err = runtimecore.SetDormantProbeInterval(ctx, "", value)
-	}
-	if err != nil {
-		return settingSaveError(stderr, err)
-	}
-	if idle {
-		if _, probeErr := runtimecore.Probe(ctx, ""); probeErr == nil {
-			_, _ = fmt.Fprintln(stdout, "Saved. Takes effect when the server restarts.")
-		} else {
-			_, _ = fmt.Fprintln(stdout, "Saved. Takes effect when the server starts.")
-		}
-	} else {
-		_, _ = fmt.Fprintln(stdout, "Saved. Applies to the next wait for a stopped server.")
-	}
-	return ExitOK
-}
-
-func settingSaveError(stderr io.Writer, err error) int {
-	_, _ = fmt.Fprintf(stderr, "Couldn't save the setting: %v. Nothing was changed.\n", err)
-	return ExitFailure
 }
 
 func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, jsonOutput bool) bool {

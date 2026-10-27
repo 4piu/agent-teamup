@@ -407,11 +407,6 @@ author_member_id = ?, updated_at_us = max(?, updated_at_us) WHERE channel_id = ?
 		if err != nil {
 			return fmt.Errorf("update channel instruction: %w", err)
 		}
-		// The body goes to its file after the revision check passed; a crash
-		// before the commit leaves a file the next sync records as an edit.
-		if err := r.instructions.Write(ChannelInstructionFile(channelID), text); err != nil {
-			return fmt.Errorf("write channel instruction file: %w", err)
-		}
 		result, err = getInstructionTx(ctx, tx, channelID)
 		if err != nil {
 			return err
@@ -421,7 +416,15 @@ author_member_id = ?, updated_at_us = max(?, updated_at_us) WHERE channel_id = ?
 			&result.Revision, nil); err != nil {
 			return err
 		}
-		return r.appendActivity(ctx, tx, actor, "channel.instructions.update", "channel", channelID)
+		if err := r.appendActivity(ctx, tx, actor, "channel.instructions.update", "channel", channelID); err != nil {
+			return err
+		}
+		// The body goes to its file as the last step before the commit, so a
+		// refused write never touches it.
+		if err := r.instructions.Write(ChannelInstructionFile(channelID), text); err != nil {
+			return fmt.Errorf("write channel instruction file: %w", err)
+		}
+		return nil
 	})
 	return result, err
 }

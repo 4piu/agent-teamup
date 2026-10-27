@@ -487,7 +487,7 @@ func TestAdminAuthorizationCannotReconcileDeadlines(t *testing.T) {
 	req.ReplyWithinMS = &within
 	sent := mustSend(t, room, req)
 	room.clock.Advance(time.Millisecond)
-	if _, err := room.repo.RoomSettings(room.ctx, room.actor); err != nil {
+	if _, err := room.repo.RoomInstructions(room.ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM mailbox_notices WHERE identity_key LIKE 'reply_%:'||?||':%'`, 0, sent.Message.ID)

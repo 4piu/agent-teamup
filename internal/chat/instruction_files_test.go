@@ -1,0 +1,176 @@
+package chat
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func instructionRevision(t *testing.T, room *roomFixture) int64 {
+	t.Helper()
+	current, err := room.repo.RoomInstructions(room.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return current.Revision
+}
+
+func TestSyncInstructionsBumpsRevisionOnlyWhenTheDigestChanges(t *testing.T) {
+	room := newRoomFixture(t)
+	before := instructionRevision(t, room)
+	events := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='room.instructions.updated'")
+
+	// Same content again: nothing moves.
+	if err := room.repo.SyncInstructions(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if instructionRevision(t, room) != before {
+		t.Fatal("an unchanged file bumped the revision")
+	}
+
+	// A hand edit: the revision goes up by one, with one event, no mailbox entry.
+	room.files.Write(RoomInstructionFile, "edited by hand\nsecond line é世")
+	if err := room.repo.SyncInstructions(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	current, err := room.repo.RoomInstructions(room.ctx)
+	if err != nil || current.Revision != before+1 || current.Text != "edited by hand\nsecond line é世" {
+		t.Fatalf("after edit = %+v, %v", current, err)
+	}
+	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='room.instructions.updated'"); got != events+1 {
+		t.Fatalf("events = %d, want %d", got, events+1)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
+
+	// Reverting to older content is a new revision, not the old one.
+	room.files.Write(RoomInstructionFile, testDefaultRoomInstructions)
+	if err := room.repo.SyncInstructions(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if instructionRevision(t, room) != before+2 {
+		t.Fatal("reverted content reused an old revision")
+	}
+
+	// A deleted file means cleared: revision up, text empty.
+	room.files.Write(RoomInstructionFile, "")
+	if err := room.repo.SyncInstructions(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	current, _ = room.repo.RoomInstructions(room.ctx)
+	if current.Revision != before+3 || current.Text != "" {
+		t.Fatalf("after delete = %+v", current)
+	}
+}
+
+func TestInstructionWritesGoToTheFileAndKeepTheRevisionContract(t *testing.T) {
+	room := newRoomFixture(t)
+	rev := instructionRevision(t, room)
+	if _, err := room.repo.UpdateRoomInstructions(room.ctx, room.actor, rev-1, "stale"); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("stale write = %v", err)
+	}
+	if text, _ := room.files.Text(RoomInstructionFile); text != testDefaultRoomInstructions {
+		t.Fatal("a refused write changed the file")
+	}
+	written, err := room.repo.UpdateRoomInstructions(room.ctx, room.actor, rev, "line one\nline two \U0001F600")
+	if err != nil || written.Revision != rev+1 {
+		t.Fatalf("write = %+v, %v", written, err)
+	}
+	if text, ok := room.files.Text(RoomInstructionFile); !ok || text != "line one\nline two \U0001F600" {
+		t.Fatalf("file = %q, %v", text, ok)
+	}
+	// The next sync sees the digest the write recorded and adds nothing.
+	if err := room.repo.SyncInstructions(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if instructionRevision(t, room) != rev+1 {
+		t.Fatal("sync double-counted a tool write")
+	}
+	// An empty write deletes the file and still bumps the revision.
+	cleared, err := room.repo.UpdateRoomInstructions(room.ctx, room.actor, rev+1, "")
+	if err != nil || cleared.Revision != rev+2 || cleared.Text != "" {
+		t.Fatalf("clear = %+v, %v", cleared, err)
+	}
+	if _, ok := room.files.Text(RoomInstructionFile); ok {
+		t.Fatal("empty write left the file")
+	}
+}
+
+func TestChannelInstructionFilesFollowTheChannel(t *testing.T) {
+	room := newRoomFixture(t)
+	created, err := room.repo.CreateChannel(room.ctx, room.actor, "instruction-files", "ops", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel := created.Channel
+	name := ChannelInstructionFile(channel.ID)
+	if !strings.HasPrefix(name, "instructions/channels/chn_") || !strings.HasSuffix(name, ".md") {
+		t.Fatalf("file name %q", name)
+	}
+	room.files.Write(name, "channel policy")
+	if err := room.repo.SyncInstructions(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := room.repo.GetInstruction(room.ctx, channel.ID)
+	if err != nil || got.Revision != 1 || got.Text != "channel policy" {
+		t.Fatalf("channel instruction = %+v, %v", got, err)
+	}
+	updated, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, 1, "second")
+	if err != nil || updated.Revision != 2 || updated.Text != "second" {
+		t.Fatalf("update = %+v, %v", updated, err)
+	}
+	if text, _ := room.files.Text(name); text != "second" {
+		t.Fatalf("file = %q", text)
+	}
+	current, err := room.repo.GetChannel(room.ctx, channel.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, current.Revision, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := room.files.Text(name); ok {
+		t.Fatal("deleting the channel left its instruction file")
+	}
+}
+
+func TestAvatarSeedIsAMemberDetailEditedWithTheRevision(t *testing.T) {
+	room := newRoomFixture(t)
+	member := mustAttachAgent(t, room, "avatar-worker").Member
+	if member.AvatarSeed != "" {
+		t.Fatalf("new member has a seed: %q", member.AvatarSeed)
+	}
+	seed := "fox_7-A"
+	updated, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, member.Revision, member.DisplayName, member.Description, &seed)
+	if err != nil || updated.AvatarSeed != seed || updated.Revision != member.Revision+1 {
+		t.Fatalf("set = %+v, %v", updated, err)
+	}
+	// Metadata edits that do not mention the seed keep it.
+	kept, err := room.repo.UpdateMemberMetadata(room.ctx, room.actor, member.ID, updated.Revision, "Renamed", "")
+	if err != nil || kept.AvatarSeed != seed {
+		t.Fatalf("seed lost on rename: %+v, %v", kept, err)
+	}
+	for _, bad := range []string{"has space", strings.Repeat("a", 65), "slash/", "é"} {
+		bad := bad
+		if _, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", &bad); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("seed %q accepted: %v", bad, err)
+		}
+	}
+	empty := ""
+	cleared, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", &empty)
+	if err != nil || cleared.AvatarSeed != "" {
+		t.Fatalf("clear = %+v, %v", cleared, err)
+	}
+	if _, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", &seed); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("stale revision = %v", err)
+	}
+}
+
+func TestConfigChangedIsADurableEventThatWakesNobody(t *testing.T) {
+	room := newRoomFixture(t)
+	if err := room.repo.AppendConfigChanged(room.ctx, "0123456789ab", []string{"settings", "templates"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed'", 1)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices", 0)
+}

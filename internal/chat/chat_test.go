@@ -48,7 +48,23 @@ type roomFixture struct {
 	boot     BootstrapResult
 	operator session.Issued
 	actor    Actor
+	// files holds the instruction bodies, as the configuration folder would.
+	files *memoryInstructions
 }
+
+// testDefaultRoomInstructions is the policy text fixtures seed so tests of
+// instruction behaviour start from a room that has one.
+const testDefaultRoomInstructions = `A message can wake each agent you address and cost that agent a model turn. So:
+1. Send only assignments, results, decisions, blockers, or questions that need an answer.
+2. Lead with the outcome and keep it short. Point to evidence by path or ID; don't paste logs.
+3. Address only the members who must act.
+4. One message per decision or result; combine related points.
+5. No thanks, "agreed", "received" or "standing by" replies. Acknowledge messages with the tool, after handling them.
+6. Use priority only when a delay would cause harm.
+7. Wait for the wake; don't keep checking the inbox.
+8. Read a full message only when the excerpt isn't enough.
+9. Continue authorized work without asking again. Report failures and needed handoffs.
+10. If you have persistent memory for this room, save the newest revision of these rules there, replacing only this room's older copy.`
 
 func newRoomFixture(t *testing.T) *roomFixture {
 	return newRoomFixtureWithConfig(t, Config{})
@@ -76,6 +92,10 @@ func newRoomFixtureWithSessions(t *testing.T, config Config, sessionConfig sessi
 		t.Fatal(err)
 	}
 	config.Clock = clock
+	files := newMemoryInstructions()
+	if config.Instructions == nil {
+		config.Instructions = files
+	}
 	repo, err := New(ctx, store, sessions, config)
 	if err != nil {
 		t.Fatal(err)
@@ -84,13 +104,19 @@ func newRoomFixtureWithSessions(t *testing.T, config Config, sessionConfig sessi
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := files.Write(RoomInstructionFile, testDefaultRoomInstructions); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SyncInstructions(ctx); err != nil {
+		t.Fatal(err)
+	}
 	operator, err := repo.IssueOperatorSession(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &roomFixture{
 		ctx: ctx, path: path, store: store, sessions: sessions, repo: repo,
-		clock: clock, boot: boot, operator: operator, actor: ActorFromSession(operator.Session),
+		clock: clock, boot: boot, operator: operator, actor: ActorFromSession(operator.Session), files: files,
 	}
 }
 

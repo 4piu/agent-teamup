@@ -300,6 +300,9 @@ func restartR8Room(t *testing.T, room *roomFixture, config Config, instanceID st
 		t.Fatal(err)
 	}
 	config.Clock, config.RateClock = room.clock, room.clock
+	if config.Instructions == nil {
+		config.Instructions = room.files
+	}
 	repository, err := New(room.ctx, store, manager, config)
 	if err != nil {
 		t.Fatal(err)

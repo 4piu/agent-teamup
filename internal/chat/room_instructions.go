@@ -68,16 +68,21 @@ author_role = ?, author_member_id = ?, updated_at_us = max(updated_at_us, ?) WHE
 		if err != nil {
 			return fmt.Errorf("update room instructions: %w", err)
 		}
-		// The body goes to its file after the revision check passed; a crash
-		// before the commit leaves a file the next sync records as an edit.
-		if err := r.instructions.Write(RoomInstructionFile, text); err != nil {
-			return fmt.Errorf("write room instruction file: %w", err)
-		}
 		result, err = r.readRoomInstructions(ctx, tx, r.store.ProjectID())
 		if err != nil {
 			return err
 		}
-		return r.appendEvent(ctx, tx, actor, "room.instructions.updated", "room", result.RoomID, &result.Revision, nil)
+		if err := r.appendEvent(ctx, tx, actor, "room.instructions.updated", "room", result.RoomID, &result.Revision, nil); err != nil {
+			return err
+		}
+		// The body goes to its file as the last step before the commit, so a
+		// refused write never touches it. A crash between this and the commit
+		// leaves a file the next sync records as an edit.
+		if err := r.instructions.Write(RoomInstructionFile, text); err != nil {
+			return fmt.Errorf("write room instruction file: %w", err)
+		}
+		result.Text = text
+		return nil
 	})
 	return result, err
 }

@@ -6,11 +6,13 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -81,6 +83,15 @@ func ConfigPath(ctx context.Context, start string) (string, error) {
 	return configFolder(resolved.paths.ConfigDir), nil
 }
 
+// ProjectPaths returns the local paths of the project containing start.
+func ProjectPaths(ctx context.Context, start string) (localruntime.Paths, error) {
+	resolved, err := resolveLifecycle(ctx, start)
+	if err != nil {
+		return localruntime.Paths{}, err
+	}
+	return resolved.paths, nil
+}
+
 // WriteStoppedConfig validates and writes one section's values with the room
 // stopped, through the provider's writer. The caller holds the lifecycle lock.
 func WriteStoppedConfig(configDir, section string, values map[string]json.RawMessage) (configprovider.Change, error) {
@@ -127,4 +138,53 @@ func WakeRetryBounds(start string) (minimum, maximum time.Duration, err error) {
 	}
 	values := resolved.config.Settings
 	return time.Duration(values.WakeRetryMinMS) * time.Millisecond, time.Duration(values.WakeRetryMaxMS) * time.Millisecond, nil
+}
+
+// setStoppedValue writes one settings.json key through the provider's
+// writer, under the lifecycle lock, and returns the resulting configuration.
+func setStoppedValue(ctx context.Context, start, key string, value any) (projectConfig, localruntime.Paths, error) {
+	resolved, err := resolveLifecycle(ctx, start)
+	if err != nil {
+		return projectConfig{}, localruntime.Paths{}, err
+	}
+	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
+	if err != nil {
+		return projectConfig{}, localruntime.Paths{}, err
+	}
+	defer lock.Release()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return projectConfig{}, localruntime.Paths{}, err
+	}
+	if _, err := WriteStoppedConfig(resolved.paths.ConfigDir, "settings", map[string]json.RawMessage{key: encoded}); err != nil {
+		return projectConfig{}, localruntime.Paths{}, err
+	}
+	config, err := readConfig(resolved.paths.ConfigDir)
+	return config, resolved.paths, err
+}
+
+// SetOnDemand writes on_demand while no server is running. The command line
+// uses `teamup config set`; this is the same write for in-process callers.
+func SetOnDemand(ctx context.Context, start string, enabled bool) (Status, error) {
+	if _, _, err := setStoppedValue(ctx, start, "on_demand", enabled); err != nil {
+		return Status{}, err
+	}
+	resolved, err := resolveLifecycle(ctx, start)
+	if err != nil {
+		return Status{}, err
+	}
+	return statusUnlocked(resolved), nil
+}
+
+// SetDormantProbeInterval writes dormant_probe_interval_ms while no server is
+// running.
+func SetDormantProbeInterval(ctx context.Context, start string, interval time.Duration) (settings.Settings, error) {
+	if interval%time.Millisecond != 0 {
+		return settings.Settings{}, fmt.Errorf("dormant_probe_interval_ms must be a whole number of milliseconds")
+	}
+	config, _, err := setStoppedValue(ctx, start, "dormant_probe_interval_ms", interval.Milliseconds())
+	if err != nil {
+		return settings.Settings{}, err
+	}
+	return *config.Settings, nil
 }

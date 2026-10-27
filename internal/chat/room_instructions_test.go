@@ -10,27 +10,10 @@ import (
 	"time"
 )
 
-func TestDefaultRoomInstructionsExact(t *testing.T) {
-	const want = `A message can wake each agent you address and cost that agent a model turn. So:
-1. Send only assignments, results, decisions, blockers, or questions that need an answer.
-2. Lead with the outcome and keep it short. Point to evidence by path or ID; don't paste logs.
-3. Address only the members who must act.
-4. One message per decision or result; combine related points.
-5. No thanks, "agreed", "received" or "standing by" replies. Acknowledge messages with the tool, after handling them.
-6. Use priority only when a delay would cause harm.
-7. Wait for the wake; don't keep checking the inbox.
-8. Read a full message only when the excerpt isn't enough.
-9. Continue authorized work without asking again. Report failures and needed handoffs.
-10. If you have persistent memory for this room, save the newest revision of these rules there, replacing only this room's older copy.`
-	if DefaultRoomInstructions != want {
-		t.Fatalf("default room instructions differ from the approved literal:\n got %q\nwant %q", DefaultRoomInstructions, want)
-	}
-}
-
 func TestRoomInstructionsDefaultEditClearAndReopen(t *testing.T) {
 	room := newRoomFixture(t)
 	initial, err := room.repo.RoomInstructions(room.ctx)
-	if err != nil || initial.RoomID != testProjectID || initial.Text != DefaultRoomInstructions || initial.Revision != 1 || initial.AuthorRole != "system" || initial.AuthorMemberID != "" || !initial.UpdatedAt.Equal(testEpoch) {
+	if err != nil || initial.RoomID != testProjectID || initial.Text != testDefaultRoomInstructions || initial.Revision != 1 || initial.AuthorRole != "operator" || initial.AuthorMemberID != "" || !initial.UpdatedAt.Equal(testEpoch) {
 		t.Fatalf("default=%+v err=%v", initial, err)
 	}
 	for _, text := range []string{"Owner's policy", ""} {
@@ -55,7 +38,8 @@ func TestRoomInstructionsDefaultEditClearAndReopen(t *testing.T) {
 	}
 	var revisions []int64
 	for _, event := range events.Events {
-		if event.EventType == "room.instructions.updated" {
+		// Revision 1 is the fixture's seed, recorded by the start-up sync.
+		if event.EventType == "room.instructions.updated" && *event.ResourceRevision > 1 {
 			if event.ResourceID != testProjectID || event.ResourceType != "room" || event.ActorRole != "operator" || event.ActorMemberID != room.boot.Human.ID || event.ResourceRevision == nil {
 				t.Fatalf("event=%+v", event)
 			}
@@ -106,7 +90,7 @@ func TestRoomInstructionsCASValidationAuthorityAndAtomicity(t *testing.T) {
 	if winners != 1 {
 		t.Fatalf("CAS winners=%d", winners)
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='room.instructions.updated'", 1)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='room.instructions.updated'", 2)
 	current, err := room.repo.RoomInstructions(room.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -215,9 +199,7 @@ func TestRoomInstructionsJoinRetryUsesCurrentContext(t *testing.T) {
 	if refused.Outcome != JoinRefusedDismissed || refused.RoomInstructions != nil {
 		t.Fatalf("refused join=%+v", refused)
 	}
-	if _, err := room.repo.UpdateRoomSettings(room.ctx, room.actor, 1, true); err != nil {
-		t.Fatal(err)
-	}
+	room.repo.SetAllowDismissedRejoin(true)
 	if replay := mustEnroll(t, room, testJoin("policy-join", "new-key")); replay.Outcome != JoinRefusedDismissed || replay.RoomInstructions != nil {
 		t.Fatalf("refusal resurrected=%+v", replay)
 	}
@@ -236,7 +218,7 @@ func TestRoomInstructionsManagedBootstrapAndRefusedJoin(t *testing.T) {
 	owner.EffectAuthority = claim.Owner.EffectAuthority
 	request.ManagedOwner = &owner
 	attached, err := room.repo.IssueAgentSession(room.ctx, request)
-	if err != nil || attached.RoomInstructions.Revision != 1 || attached.RoomInstructions.Text != DefaultRoomInstructions {
+	if err != nil || attached.RoomInstructions.Revision != 1 || attached.RoomInstructions.Text != testDefaultRoomInstructions {
 		t.Fatalf("managed bootstrap=%+v %v", attached.RoomInstructions, err)
 	}
 	refused := mustEnroll(t, room, testJoin("policy-managed", "managed-key"))

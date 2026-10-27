@@ -28,8 +28,6 @@ func readOnlyChat(options chatOptions) bool {
 		return true
 	case "status":
 		return len(options.args) == 0
-	case "settings":
-		return one(options, "allow-dismissed-rejoin") == ""
 	case "mentions-backfill":
 		return one(options, "dry-run") != ""
 	}
@@ -111,8 +109,6 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.acknowledge(ctx, options.args, session)
 	case "send":
 		output, err = client.send(ctx, options, session, stdin)
-	case "settings":
-		output, err = client.roomSettings(ctx, options, session)
 	case "status":
 		output, err = client.humanStatus(ctx, options.args, session)
 	case "attachments":

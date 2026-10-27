@@ -25,7 +25,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
-	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
@@ -98,7 +97,7 @@ type childServer struct {
 	shutdownBudget       time.Duration
 	eventBatchWindow     time.Duration
 	serviceSessionConfig session.Config
-	settingsSnapshot     settings.Snapshot
+	config               *roomConfig
 	drainOnce            sync.Once
 	drainStarted         time.Time
 	draining             bool
@@ -200,9 +199,8 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	api, err := httpapi.New(httpapi.Config{
 		Repository: server.repository, AgentBootstrap: policy,
 		PluginAdministration:  server.pluginHost,
-		LifecycleSettings:     LifecycleSettings{ConfigPath: filepath.Join(server.projectRoot, ".teamup", "config.json"), LockPath: server.lockPath},
-		ProjectSettings:       ProjectSettingsReader{Path: filepath.Join(server.projectRoot, ".teamup", "config.json")},
-		SettingsSnapshot:      server.settingsSnapshot,
+		Config:                server.config,
+		SettingsSnapshot:      server.config.snapshot,
 		ServiceDirectory:      server.pluginHost,
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
@@ -414,23 +412,20 @@ func (server *childServer) initializeDomain() error {
 	if paths.SocketPath != server.socketPath || paths.LifecycleLock != server.lockPath || paths.DescriptorPath != server.descriptorPath {
 		return errors.New("internal server paths do not match resolved project paths")
 	}
-	configPath := filepath.Join(paths.ConfigDir, "config.json")
-	config, err := readConfig(configPath)
+	roomConfig, err := openRoomConfig(configFolder(paths.ConfigDir))
 	if err != nil {
-		return fmt.Errorf("read project config: %w", err)
+		return fmt.Errorf("read project configuration:\n%w", err)
 	}
-	server.settingsSnapshot, err = settings.NewSnapshot(*config.Settings)
-	if err != nil {
-		return fmt.Errorf("snapshot project settings: %w", err)
-	}
+	server.config = roomConfig
+	running := roomConfig.provider.Running().Room
 	store, err := storage.Open(server.projectID, filepath.Join(paths.DataDir, "room.sqlite3"))
 	if err != nil {
 		return fmt.Errorf("open project chat database: %w", err)
 	}
 	// The gate exists before any repository, because every hold creator
 	// reserves through it.
-	server.idleTimeout = time.Duration(config.Settings.IdleTimeoutMS) * time.Millisecond
-	server.eventBatchWindow = time.Duration(config.Settings.EventBatchWindowMS) * time.Millisecond
+	server.idleTimeout = time.Duration(running.IdleTimeoutMS) * time.Millisecond
+	server.eventBatchWindow = time.Duration(running.EventBatchWindowMS) * time.Millisecond
 	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
 		server.idleTimeout = testDurationEnvironment("TEAMUP_TEST_IDLE_TIMEOUT", server.idleTimeout)
 	}
@@ -448,13 +443,16 @@ func (server *childServer) initializeDomain() error {
 		return fmt.Errorf("create logical-session manager: %w", err)
 	}
 	repository, err := chat.New(context.Background(), store, manager, chat.Config{
-		Settings: config.Settings,
-		Gate:     server.gate,
+		SettingsHolder: roomConfig.holder,
+		Instructions:   providerInstructions{provider: roomConfig.provider},
+		Gate:           server.gate,
 	})
 	if err != nil {
 		_ = store.Close()
 		return fmt.Errorf("create chat repository: %w", err)
 	}
+	repository.SetAllowDismissedRejoin(roomConfig.provider.Current().Room.AllowDismissedRejoin)
+	roomConfig.repository = repository
 	if missing := repository.MissingAttachmentFiles(); missing > 0 {
 		// Lands in the server's stderr log; the rows stay and read as missing.
 		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %d attachments have no file in .teamup/data/attachments; they read as unavailable\n", missing)
@@ -462,6 +460,10 @@ func (server *childServer) initializeDomain() error {
 	if _, err := repository.BootstrapProject(context.Background(), "Owner", ""); err != nil {
 		_ = store.Close()
 		return fmt.Errorf("bootstrap project chat: %w", err)
+	}
+	if err := repository.SyncInstructions(context.Background()); err != nil {
+		_ = store.Close()
+		return fmt.Errorf("record instruction revisions: %w", err)
 	}
 	registry, err := plugins.NewProjectRegistry(server.projectRoot, plugins.NewProjectReferenceChecker(server.projectRoot, server.projectID))
 	if err != nil {
@@ -479,9 +481,9 @@ func (server *childServer) initializeDomain() error {
 	pluginRepository, err := plugins.NewProjectRepository(store, registry, manager.ServerInstanceID(), plugins.ProjectRepositoryConfig{
 		OnDurableEventCommitted:  repository.NotifyDurableEventCommitted,
 		ServiceSessionManager:    serviceSessions,
-		Settings:                 config.Settings,
+		SettingsHolder:           roomConfig.holder,
 		Gate:                     server.gate,
-		AgentsAfterServerRestart: agentsAfterServerRestartReader(configPath),
+		AgentsAfterServerRestart: roomConfig.agentsAfterServerRestart,
 		OnSettingFailure: func(err error) {
 			// Lands in the server's stderr log.
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %v\n", err)

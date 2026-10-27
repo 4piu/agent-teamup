@@ -99,7 +99,7 @@ func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Wr
 
 func parseChat(args []string) (chatOptions, error) {
 	if len(args) == 0 {
-		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|dismiss|settings|watch")
+		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|dismiss|watch")
 	}
 	result := chatOptions{command: args[0], values: make(map[string][]string)}
 	positional := make([]string, 0, 1)
@@ -236,16 +236,6 @@ func validateChatOptions(options chatOptions) error {
 		}
 		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
 			return errors.New("invalid --idempotency-key")
-		}
-	case "settings":
-		if len(options.args) != 0 {
-			return errors.New("usage: teamup chat settings [--allow-dismissed-rejoin on|off] [--json]")
-		}
-		if err := allowed("allow-dismissed-rejoin"); err != nil {
-			return err
-		}
-		if value := one(options, "allow-dismissed-rejoin"); value != "" && value != "on" && value != "off" {
-			return errors.New("--allow-dismissed-rejoin must be on or off")
 		}
 	case "status":
 		if len(options.args) > 1 {

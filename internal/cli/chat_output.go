@@ -74,13 +74,6 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 		}
 		_, err := fmt.Fprintf(writer, "%v: member %v is %v; dismissal %v; cleanup %v%s\n", object["result"], member["id"], member["membership"], object["dismissal_id"], cleanup["state"], replayed)
 		return err
-	case "settings":
-		rejoin := "off"
-		if allowed, _ := object["allow_dismissed_rejoin"].(bool); allowed {
-			rejoin = "on"
-		}
-		_, err := fmt.Fprintf(writer, "Room settings (revision %v): dismissed conversations may rejoin as new members: %s\n", object["revision"], rejoin)
-		return err
 	}
 	return errors.New("unsupported chat output")
 }

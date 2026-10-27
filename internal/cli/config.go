@@ -1,0 +1,277 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+
+	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/httpapi"
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+)
+
+const configUsage = "usage: teamup config show [--json] | set <key> <value> | reload | path"
+
+// runConfig handles `teamup config`. With the room running it uses the
+// room's routes; with it stopped it loads and writes the folder through the
+// provider's own code, under the lifecycle lock.
+func runConfig(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return usageError(stderr, configUsage)
+	}
+	ctx := context.Background()
+	switch args[0] {
+	case "path":
+		if len(args) != 1 {
+			return usageError(stderr, "usage: teamup config path")
+		}
+		path, err := runtimecore.ConfigPath(ctx, "")
+		if err != nil {
+			return commandError(stderr, "find configuration folder", err)
+		}
+		_, _ = fmt.Fprintln(stdout, path)
+		return ExitOK
+	case "show":
+		jsonOutput := len(args) == 2 && args[1] == "--json"
+		if len(args) > 2 || len(args) == 2 && !jsonOutput {
+			return usageError(stderr, "usage: teamup config show [--json]")
+		}
+		return configShow(ctx, jsonOutput, stdout, stderr)
+	case "set":
+		if len(args) != 3 {
+			return usageError(stderr, "usage: teamup config set <key> <value>")
+		}
+		return configSet(ctx, args[1], args[2], stdout, stderr)
+	case "reload":
+		if len(args) != 1 {
+			return usageError(stderr, "usage: teamup config reload")
+		}
+		return configReload(ctx, stdout, stderr)
+	default:
+		return usageError(stderr, "unknown config command %q", args[0])
+	}
+}
+
+// runningClient returns a client for the running room, or nil when it is
+// stopped. Any other state is an error.
+func runningClient(ctx context.Context) (*chatAPIClient, string, error) {
+	status, state, err := runtimecore.InspectPassive(ctx, "")
+	switch state {
+	case runtimecore.PassiveServerRunning:
+		client := newChatAPIClient(status.SocketPath, chatIntentPassive)
+		session, err := client.bootstrap(ctx, false)
+		if err != nil {
+			client.close()
+			return nil, "", err
+		}
+		return client, session.Handle, nil
+	case runtimecore.PassiveServerAbsent:
+		return nil, "", nil
+	}
+	if err == nil {
+		err = errors.New("the room's state is unknown")
+	}
+	return nil, "", err
+}
+
+func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) int {
+	client, handle, err := runningClient(ctx)
+	if err != nil {
+		return commandError(stderr, "read configuration", err)
+	}
+	var document httpapi.ConfigDocument
+	running := client != nil
+	if running {
+		defer client.close()
+		data, _, err := client.request(ctx, http.MethodGet, "/v1/config", nil, handle, nil)
+		if err != nil {
+			return commandError(stderr, "read configuration", err)
+		}
+		if json.Unmarshal(data, &document) != nil {
+			return commandError(stderr, "read configuration", errors.New("invalid configuration response"))
+		}
+	} else {
+		state, problems, err := runtimecore.SavedConfig(ctx, "")
+		if err != nil {
+			return commandError(stderr, "read configuration", err)
+		}
+		if len(problems) > 0 {
+			for _, p := range problems {
+				_, _ = fmt.Fprintln(stderr, p.String())
+			}
+			return ExitFailure
+		}
+		document = httpapi.ConfigDocument{Revision: state.Revision, Plugins: map[string]json.RawMessage{}}
+		for _, entry := range configprovider.EntriesOf(state.Room) {
+			document.Entries = append(document.Entries, httpapi.ConfigEntry{Key: entry.Key, Saved: entry.Saved, Running: nil,
+				Default: entry.Default, StartOnly: entry.StartOnly, Meaning: entry.Meaning})
+		}
+		if len(state.Templates) > 0 {
+			document.Templates = state.Templates
+		}
+		for id, data := range state.Plugins {
+			document.Plugins[id] = data
+		}
+	}
+	if jsonOutput {
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"running": running, "configuration": document})
+		return ExitOK
+	}
+	if running {
+		_, _ = fmt.Fprintf(stdout, "Configuration %s.\n", document.Revision)
+	} else {
+		_, _ = fmt.Fprintf(stdout, "Configuration %s (the room isn't running).\n", document.Revision)
+	}
+	for _, entry := range document.Entries {
+		_, _ = fmt.Fprintln(stdout, formatConfigEntry(entry, running))
+	}
+	if len(document.Templates) > 0 {
+		_, _ = fmt.Fprintf(stdout, "templates.json: %d bytes\n", len(document.Templates))
+	}
+	ids := make([]string, 0, len(document.Plugins))
+	for id := range document.Plugins {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		_, _ = fmt.Fprintf(stdout, "plugins/%s.json: %d bytes\n", id, len(document.Plugins[id]))
+	}
+	return ExitOK
+}
+
+func formatConfigEntry(entry httpapi.ConfigEntry, running bool) string {
+	value := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	var b strings.Builder
+	switch {
+	case !running:
+		fmt.Fprintf(&b, "%s: saved %s", entry.Key, value(entry.Saved))
+	case entry.Pending:
+		fmt.Fprintf(&b, "%s: saved %s, running %s (applies at next start)", entry.Key, value(entry.Saved), value(entry.Running))
+	default:
+		fmt.Fprintf(&b, "%s: %s", entry.Key, value(entry.Running))
+	}
+	fmt.Fprintf(&b, ". Default %s.", value(entry.Default))
+	if entry.StartOnly {
+		b.WriteString(" Start-only.")
+	}
+	if entry.Meaning != "" {
+		b.WriteString(" " + entry.Meaning)
+	}
+	return b.String()
+}
+
+// parseConfigValue reads a command-line value as JSON when it is a JSON
+// literal, otherwise as plain text.
+func parseConfigValue(text string) json.RawMessage {
+	var v any
+	if json.Unmarshal([]byte(text), &v) == nil {
+		return json.RawMessage(text)
+	}
+	quoted, _ := json.Marshal(text)
+	return quoted
+}
+
+func configSet(ctx context.Context, key, text string, stdout, stderr io.Writer) int {
+	values := map[string]json.RawMessage{key: parseConfigValue(text)}
+	client, handle, err := runningClient(ctx)
+	if err != nil {
+		return commandError(stderr, "set configuration", err)
+	}
+	if client == nil {
+		return configSetStopped(ctx, values, stdout, stderr)
+	}
+	defer client.close()
+	data, _, err := client.request(ctx, http.MethodGet, "/v1/config", nil, handle, nil)
+	if err != nil {
+		return commandError(stderr, "set configuration", err)
+	}
+	var document httpapi.ConfigDocument
+	if json.Unmarshal(data, &document) != nil {
+		return commandError(stderr, "set configuration", errors.New("invalid configuration response"))
+	}
+	body, _ := json.Marshal(map[string]any{"expected_revision": document.Revision, "values": values})
+	data, _, err = client.request(ctx, http.MethodPut, "/v1/config/settings", body, handle, nil)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error())
+		return ExitFailure
+	}
+	var result httpapi.ConfigWriteResult
+	if json.Unmarshal(data, &result) != nil {
+		return commandError(stderr, "set configuration", errors.New("invalid configuration response"))
+	}
+	writeApplied(stdout, "Saved configuration", result.Revision, result.Lines)
+	return ExitOK
+}
+
+func configSetStopped(ctx context.Context, values map[string]json.RawMessage, stdout, stderr io.Writer) int {
+	paths, lock, err := stoppedConfigLock(ctx)
+	if err != nil {
+		return commandError(stderr, "set configuration", err)
+	}
+	defer lock.Release()
+	change, err := runtimecore.WriteStoppedConfig(paths.ConfigDir, "settings", values)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err.Error())
+		return ExitFailure
+	}
+	writeApplied(stdout, "Saved configuration", change.Revision, change.Lines)
+	return ExitOK
+}
+
+func stoppedConfigLock(ctx context.Context) (localruntime.Paths, *localruntime.LifecycleLock, error) {
+	paths, err := runtimecore.ProjectPaths(ctx, "")
+	if err != nil {
+		return localruntime.Paths{}, nil, err
+	}
+	lock, err := localruntime.AcquireLifecycleLock(ctx, paths.LifecycleLock)
+	if err != nil {
+		return localruntime.Paths{}, nil, err
+	}
+	return paths, lock, nil
+}
+
+func writeApplied(stdout io.Writer, head, revision string, lines []string) {
+	_, _ = fmt.Fprintf(stdout, "%s %s.\n", head, revision)
+	for _, line := range lines {
+		_, _ = fmt.Fprintln(stdout, line)
+	}
+}
+
+func configReload(ctx context.Context, stdout, stderr io.Writer) int {
+	client, handle, err := runningClient(ctx)
+	if err != nil {
+		return commandError(stderr, "reload configuration", err)
+	}
+	if client == nil {
+		_, _ = fmt.Fprintln(stdout, "The room isn't running. Changes apply when it starts.")
+		return ExitOK
+	}
+	defer client.close()
+	data, _, err := client.request(ctx, http.MethodPost, "/v1/config:reload", nil, handle, nil)
+	if err != nil {
+		return commandError(stderr, "reload configuration", err)
+	}
+	var result httpapi.ConfigReloadResult
+	if json.Unmarshal(data, &result) != nil {
+		return commandError(stderr, "reload configuration", errors.New("invalid configuration response"))
+	}
+	switch result.Outcome {
+	case "applied":
+		writeApplied(stdout, "Applied configuration", result.Revision, result.Lines)
+	case "unchanged":
+		_, _ = fmt.Fprintf(stdout, "No changes. Configuration %s.\n", result.Revision)
+	default:
+		_, _ = fmt.Fprintln(stdout, "Nothing applied.")
+		for _, problem := range result.Problems {
+			_, _ = fmt.Fprintln(stdout, problem)
+		}
+		return ExitFailure
+	}
+	return ExitOK
+}

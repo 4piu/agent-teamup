@@ -140,7 +140,7 @@ func TestWatchReconnectWaitsThroughAbsenceAfterRejectedSession(t *testing.T) {
 
 // Reading the room is never activity; only commands that change it are uses.
 func TestReadOnlyChatCommandsArePassive(t *testing.T) {
-	for _, command := range []string{"members", "channels", "snapshot", "history", "inbox", "show", "settings"} {
+	for _, command := range []string{"members", "channels", "snapshot", "history", "inbox", "show"} {
 		if !readOnlyChat(chatOptions{command: command}) {
 			t.Errorf("%s is a use", command)
 		}
