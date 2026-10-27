@@ -1,0 +1,93 @@
+package plugins
+
+import (
+	"strings"
+
+	"context"
+	"encoding/json"
+	"github.com/4piu/agent-teamup/internal/configprovider"
+	"testing"
+)
+
+func TestSectionsAreFilteredPerPlugin(t *testing.T) {
+	templates := []byte(`{"fast":{"adapter":"codex-app-server"}}`)
+	own := []byte(`{"codex_binary":"/usr/bin/codex"}`)
+	manager := Sections(SessionManagerPluginID, templates, own)
+	if string(manager["templates"]) != string(templates) || string(manager["plugin"]) != string(own) || len(manager) != 2 {
+		t.Fatalf("session manager sections = %v", manager)
+	}
+	other := Sections("fixture.service", templates, own)
+	if _, hasTemplates := other["templates"]; hasTemplates || string(other["plugin"]) != string(own) || len(other) != 1 {
+		t.Fatalf("other plugin sections = %v", other)
+	}
+	if none := Sections("fixture.service", templates, nil); len(none) != 0 {
+		t.Fatalf("a plugin with no file and no templates use got %v", none)
+	}
+	if empty := Sections(SessionManagerPluginID, nil, nil); len(empty) != 0 {
+		t.Fatalf("absent files produce sections: %v", empty)
+	}
+}
+
+// The service context hands a plugin the current revision and only its own
+// sections; it follows the room, not the session's launch.
+func TestServiceContextCarriesTheCurrentPluginConfig(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() ServiceContext {
+		t.Helper()
+		current, err := fixture.repository.ServiceContext(ctx, bootstrap.Issued.Handle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
+	if read().Config != nil {
+		t.Fatal("a room with no configuration source sent a config")
+	}
+	revision, own := "aaaaaaaaaaaa", `{"k":1}`
+	fixture.pluginConfig = func(pluginID string) PluginConfig {
+		return PluginConfig{Revision: revision, Sections: Sections(pluginID, []byte(`{}`), []byte(own))}
+	}
+	current := read()
+	if current.Config == nil || current.Config.Revision != "aaaaaaaaaaaa" || string(current.Config.Sections["plugin"]) != own || len(current.Config.Sections) != 1 {
+		t.Fatalf("config = %+v", current.Config)
+	}
+	revision, own = "bbbbbbbbbbbb", `{"k":2}`
+	if current = read(); current.Config.Revision != "bbbbbbbbbbbb" || string(current.Config.Sections["plugin"]) != `{"k":2}` {
+		t.Fatalf("the context kept the launch config: %+v", current.Config)
+	}
+	encoded, _ := json.Marshal(current)
+	if !json.Valid(encoded) {
+		t.Fatal("service context is not valid JSON")
+	}
+}
+
+// The session manager's bootstrap carries its config; a full-size templates
+// file and plugin file still fit, and other plugins' bootstraps are unchanged.
+func TestServiceBootstrapCarriesConfigWithinItsDerivedBound(t *testing.T) {
+	big := func(size int) json.RawMessage {
+		return json.RawMessage(`{"k":"` + strings.Repeat("x", size-8) + `"}`)
+	}
+	document := bootstrapDocument{ProtocolVersion: PluginProtocolVersion, PluginID: SessionManagerPluginID,
+		Config: &PluginConfig{Revision: "aaaaaaaaaaaa", Sections: map[string]json.RawMessage{
+			"templates": big(configprovider.MaxJSONSectionBytes), "plugin": big(configprovider.MaxJSONSectionBytes)}}}
+	payload, err := encodeServiceBootstrap(document)
+	if err != nil || len(payload) <= 64<<10 {
+		t.Fatalf("full-size config: %d bytes, %v", len(payload), err)
+	}
+	document.Config.Sections["plugin"] = big(configprovider.MaxJSONSectionBytes * 2)
+	if _, err := encodeServiceBootstrap(document); err == nil {
+		t.Fatal("a config over its bound was accepted")
+	}
+	plain, err := encodeServiceBootstrap(bootstrapDocument{ProtocolVersion: PluginProtocolVersion, PluginID: "teamup.webui"})
+	if err != nil || strings.Contains(string(plain), `"config"`) {
+		t.Fatalf("a plugin with no config got one: %s %v", plain, err)
+	}
+}

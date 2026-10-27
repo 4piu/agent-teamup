@@ -52,6 +52,9 @@ type ProjectRepositoryConfig struct {
 	// OnSettingFailure receives a setting read failure that was resolved to a
 	// counted stop. Nil discards it.
 	OnSettingFailure func(error)
+	// PluginConfig returns the current configuration revision and the
+	// sections one plugin uses. Nil offers none.
+	PluginConfig func(pluginID string) PluginConfig
 }
 
 // EnableRequest is the complete owner-selected project configuration. Revision
@@ -91,6 +94,7 @@ type ProjectRepository struct {
 	serviceLaunches          map[string]launchRecord
 	agentsAfterServerRestart func() (AgentsAfterServerRestart, error)
 	onSettingFailure         func(error)
+	pluginConfig             func(pluginID string) PluginConfig
 	// admissionMu serializes a complete agent authorization+session creation
 	// against enablement commits. The order is admissionMu, registry lock,
 	// repository.mu, then SQLite; never acquire admissionMu while holding any
@@ -166,6 +170,7 @@ func NewProjectRepository(
 		gate:                     config.Gate,
 		agentsAfterServerRestart: config.AgentsAfterServerRestart,
 		onSettingFailure:         config.OnSettingFailure,
+		pluginConfig:             config.PluginConfig,
 	}
 	choice, settingErr := ShutdownChoice(config.AgentsAfterServerRestart)
 	if settingErr != nil && config.OnSettingFailure != nil {

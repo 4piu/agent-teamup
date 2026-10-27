@@ -155,6 +155,10 @@ type ServiceContext struct {
 	IntentionalStopCount     int64                    `json:"intentional_stop_count"`
 	AgentsAfterServerRestart AgentsAfterServerRestart `json:"agents_after_server_restart"`
 	LaunchPurpose            LaunchPurpose            `json:"launch_purpose"`
+	// Config is the room's current configuration revision with only the
+	// sections this plugin uses. Unlike the two settings above it follows the
+	// room, not the launch. Absent when the room offers none.
+	Config *PluginConfig `json:"config,omitempty"`
 }
 
 // IssueServiceSession creates one current process-local service session from
@@ -459,6 +463,7 @@ func (repository *ProjectRepository) ServiceContext(
 		ServiceID: service.ServiceID, ServiceGeneration: service.Generation, EnablementRevision: service.EnablementRevision,
 		IntentionalStopCount:     intentionalStopCount,
 		AgentsAfterServerRestart: launch.agents, LaunchPurpose: launch.purpose,
+		Config: repository.config(service.PluginID),
 	}, nil
 }
 

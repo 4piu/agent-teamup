@@ -21,7 +21,7 @@ import (
 // Size caps are documented internal bounds, not user settings.
 const (
 	maxSettingsBytes    = 16 << 10
-	maxJSONSectionBytes = 256 << 10
+	MaxJSONSectionBytes = 256 << 10
 	maxInstructionBytes = 64 << 10
 )
 
@@ -48,7 +48,7 @@ func fileLimit(name string) int {
 	case strings.HasSuffix(name, ".md"):
 		return maxInstructionBytes
 	default:
-		return maxJSONSectionBytes
+		return MaxJSONSectionBytes
 	}
 }
 

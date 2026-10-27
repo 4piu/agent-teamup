@@ -25,6 +25,7 @@ type projectRepositoryFixture struct {
 	manifest       string
 	now            time.Time
 	durableChanges int
+	pluginConfig   func(pluginID string) PluginConfig
 }
 
 type projectRepositoryClock func() time.Time
@@ -356,6 +357,12 @@ status, issued_at_us, last_renewed_at_us, expires_at_us, closed_at_us, close_cod
 	fixture.repository, err = NewProjectRepository(store, registry, serverInstanceID, ProjectRepositoryConfig{
 		Now: func() time.Time { return fixture.now }, Entropy: bytes.NewReader(entropy), ServiceSessionManager: serviceManager,
 		OnDurableEventCommitted: func() { fixture.durableChanges++ },
+		PluginConfig: func(pluginID string) PluginConfig {
+			if fixture.pluginConfig == nil {
+				return PluginConfig{}
+			}
+			return fixture.pluginConfig(pluginID)
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -484,6 +484,7 @@ func (server *childServer) initializeDomain() error {
 		SettingsHolder:           roomConfig.holder,
 		Gate:                     server.gate,
 		AgentsAfterServerRestart: roomConfig.agentsAfterServerRestart,
+		PluginConfig:             roomConfig.pluginConfig,
 		OnSettingFailure: func(err error) {
 			// Lands in the server's stderr log.
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %v\n", err)

@@ -183,8 +183,10 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	serviceContextSchema := schemas["ServiceContext"].(map[string]any)
 	serviceContextProperties := serviceContextSchema["properties"].(map[string]any)
 	serviceContextRequired := serviceContextSchema["required"].([]any)
-	if len(serviceContextProperties) != 6 || len(serviceContextRequired) != 6 {
-		t.Fatalf("ServiceContext must expose exactly its six bounded lifecycle fields: %#v", serviceContextSchema)
+	// Six required lifecycle fields, plus the optional configuration the room
+	// hands the plugin (P2 D2).
+	if _, hasConfig := serviceContextProperties["config"]; len(serviceContextProperties) != 7 || !hasConfig || len(serviceContextRequired) != 6 || containsJSONText(serviceContextRequired, "config") {
+		t.Fatalf("ServiceContext must expose its six required lifecycle fields and the optional config: %#v", serviceContextSchema)
 	}
 	for _, name := range []string{"service_id", "service_generation", "enablement_revision", "intentional_stop_count", "agents_after_server_restart", "launch_purpose"} {
 		if _, ok := serviceContextProperties[name]; !ok || !containsJSONText(serviceContextRequired, name) {

@@ -18,17 +18,22 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const (
-	MaxBootstrapBytes       = 64 << 10
-	DefaultPluginStopGrace  = 2 * time.Second
-	defaultBootstrapTimeout = 2 * time.Second
-	bootstrapFDEnvironment  = "TEAMUP_BOOTSTRAP_FD"
-	maxUnexpectedRestarts   = 3
-	recoveryResetAfter      = time.Minute
+	MaxBootstrapBytes = 64 << 10
+	// MaxServiceBootstrapBytes bounds a service's bootstrap document: the
+	// ordinary document plus the two configuration sections a service may be
+	// handed, each at the configuration folder's file cap.
+	MaxServiceBootstrapBytes = MaxBootstrapBytes + 2*configprovider.MaxJSONSectionBytes
+	DefaultPluginStopGrace   = 2 * time.Second
+	defaultBootstrapTimeout  = 2 * time.Second
+	bootstrapFDEnvironment   = "TEAMUP_BOOTSTRAP_FD"
+	maxUnexpectedRestarts    = 3
+	recoveryResetAfter       = time.Minute
 )
 
 var (
@@ -170,12 +175,26 @@ type bootstrapDocument struct {
 	// manager applies to a direct message's text. It is fixed for the life of
 	// the server, so the launch carries it.
 	MaxMessageBytes int64 `json:"max_message_bytes,omitempty"`
+	// Config is the room's configuration revision and the sections the plugin
+	// uses. Only the session manager reads it at launch; other plugins decode
+	// their bootstrap strictly and learn their config from the service context.
+	Config *PluginConfig `json:"config,omitempty"`
+}
+
+// encodeServiceBootstrap marshals a service's bootstrap document within its
+// derived bound.
+func encodeServiceBootstrap(document bootstrapDocument) ([]byte, error) {
+	payload, err := json.Marshal(document)
+	if err != nil || len(payload) == 0 || len(payload) > MaxServiceBootstrapBytes {
+		return nil, errors.New("plugin bootstrap document exceeds its bound")
+	}
+	return payload, nil
 }
 
 // bootstrapMessageLimit is the message size limit a launch carries: only the
 // session manager reads it, and other plugins decode their bootstrap strictly.
 func bootstrapMessageLimit(pluginID string, limits settings.Settings) int64 {
-	if pluginID != "teamup.session-manager" {
+	if pluginID != SessionManagerPluginID {
 		return 0
 	}
 	return limits.MaxMessageBytes
@@ -439,6 +458,9 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		HeartbeatIntervalMS: host.repository.serviceSessions.HeartbeatRecommendation().Milliseconds(),
 	}
 	document.MaxMessageBytes = bootstrapMessageLimit(bootstrap.PluginID, host.repository.Settings())
+	if bootstrap.PluginID == SessionManagerPluginID {
+		document.Config = host.repository.config(bootstrap.PluginID)
+	}
 	if bootstrap.PluginID == "teamup.discord-bridge" && runtime.GOOS == "linux" {
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
@@ -447,10 +469,10 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		}
 		document.ControlSocketPath = fmt.Sprintf("@teamup-discord-delete-v1-u%d-%s", os.Geteuid(), hex.EncodeToString(nonce[:]))
 	}
-	payload, err := json.Marshal(document)
-	if err != nil || len(payload) == 0 || len(payload) > MaxBootstrapBytes {
+	payload, err := encodeServiceBootstrap(document)
+	if err != nil {
 		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "bootstrap_invalid")
-		return ProcessStatus{}, errors.New("plugin bootstrap document exceeds its bound")
+		return ProcessStatus{}, err
 	}
 	readPipe, writePipe, err := os.Pipe()
 	if err != nil {

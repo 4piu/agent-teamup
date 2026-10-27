@@ -83,6 +83,13 @@ func (c *roomConfig) agentsAfterServerRestart() (plugins.AgentsAfterServerRestar
 	return plugins.ParseAgentsAfterServerRestart(c.provider.Current().Room.AgentsAfterServerRestart)
 }
 
+// pluginConfig is what one plugin is handed: the current revision and only the
+// sections it uses. Every file applies live, so it reads the current state.
+func (c *roomConfig) pluginConfig(pluginID string) plugins.PluginConfig {
+	state := c.provider.Current()
+	return plugins.PluginConfig{Revision: state.Revision, Sections: plugins.Sections(pluginID, state.Templates, state.Plugins[pluginID])}
+}
+
 func (c *roomConfig) snapshot() settings.Snapshot {
 	snapshot, _ := settings.NewSnapshot(c.holder.Get())
 	return snapshot
