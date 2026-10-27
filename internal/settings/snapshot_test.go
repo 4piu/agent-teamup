@@ -36,12 +36,8 @@ func TestSnapshotRevisionCoversEveryRoomValue(t *testing.T) {
 
 	values := RoomValuesFrom(base)
 	mutations := []func(*RoomValues){
-		func(v *RoomValues) { v.WatchInlineObservationMS++ }, func(v *RoomValues) { v.WatchDecisionDeadlineMS++ },
-		func(v *RoomValues) { v.JobsRunningPerOwner++ }, func(v *RoomValues) { v.JobsRunningPerRoom++ },
-		func(v *RoomValues) { v.NoticeBudgetPerOwner++ }, func(v *RoomValues) { v.JobRetentionHours++ },
-		func(v *RoomValues) { v.RecoveryBackoffMinMS++ }, func(v *RoomValues) { v.RecoveryBackoffMaxMS++ },
 		func(v *RoomValues) { v.WakeRetryMinMS++ }, func(v *RoomValues) { v.WakeRetryMaxMS++ },
-		func(v *RoomValues) { v.OperationQueueCapacity++ }, func(v *RoomValues) { v.IdleTimeoutMS++ },
+		func(v *RoomValues) { v.IdleTimeoutMS++ },
 		func(v *RoomValues) { v.MaxMessageBytes++ }, func(v *RoomValues) { v.MaxToolResultBytes++ },
 		func(v *RoomValues) { v.WakeInboxBytes++ },
 		func(v *RoomValues) { v.MaxAttachmentBytes++ }, func(v *RoomValues) { v.MaxMessageAttachments++ },

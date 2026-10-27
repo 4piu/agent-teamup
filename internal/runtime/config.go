@@ -264,37 +264,28 @@ func readAgentsAfterServerRestart(path string) (plugins.AgentsAfterServerRestart
 // it, so an old config is refused with a usable message instead of a bare
 // unknown field.
 var removedSettings = map[string]string{
-	"wake_reminder_interval_ms": "there is no periodic reminder wake any more; delete the key",
-	"wake_coalesce_ms":          "replaced by normal_delay_ms, amend_ms and max_amendments",
-	"low_wake_after_ms":         "replaced by low_delay_ms (-1 means never)",
+	"wake_reminder_interval_ms":   "there is no periodic reminder wake any more; delete the key",
+	"wake_coalesce_ms":            "replaced by normal_delay_ms, amend_ms and max_amendments",
+	"low_wake_after_ms":           "replaced by low_delay_ms (-1 means never)",
+	"watch_inline_observation_ms": "nothing used this setting; delete the key",
+	"watch_decision_deadline_ms":  "nothing used this setting; delete the key",
+	"jobs_running_per_owner":      "nothing used this setting; delete the key",
+	"jobs_running_per_room":       "nothing used this setting; delete the key",
+	"notice_budget_per_owner":     "nothing used this setting; delete the key",
+	"job_retention_hours":         "nothing used this setting; delete the key",
+	"recovery_backoff_min_ms":     "nothing used this setting; delete the key",
+	"recovery_backoff_max_ms":     "nothing used this setting; delete the key",
+	"operation_queue_capacity":    "nothing used this setting; delete the key",
 }
 
 // Keep the strict decoder's field allowlist explicit; these are project policy,
 // not permission to configure identity, fencing or native protocol limits.
 func settingField(s *settings.Settings, name string) *int64 {
 	switch name {
-	case "watch_inline_observation_ms":
-		return &s.WatchInlineObservationMS
-	case "watch_decision_deadline_ms":
-		return &s.WatchDecisionDeadlineMS
-	case "jobs_running_per_owner":
-		return &s.JobsRunningPerOwner
-	case "jobs_running_per_room":
-		return &s.JobsRunningPerRoom
-	case "notice_budget_per_owner":
-		return &s.NoticeBudgetPerOwner
-	case "job_retention_hours":
-		return &s.JobRetentionHours
-	case "recovery_backoff_min_ms":
-		return &s.RecoveryBackoffMinMS
-	case "recovery_backoff_max_ms":
-		return &s.RecoveryBackoffMaxMS
 	case "wake_retry_min_ms":
 		return &s.WakeRetryMinMS
 	case "wake_retry_max_ms":
 		return &s.WakeRetryMaxMS
-	case "operation_queue_capacity":
-		return &s.OperationQueueCapacity
 	case "idle_timeout_ms":
 		return &s.IdleTimeoutMS
 	case "dormant_probe_interval_ms":

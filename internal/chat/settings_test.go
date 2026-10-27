@@ -12,17 +12,17 @@ func TestRepositorySettingsAreValidatedCopiedAndInert(t *testing.T) {
 		t.Fatal("missing default settings")
 	}
 	selected := settings.Defaults()
-	selected.WatchInlineObservationMS = 100
+	selected.ExcerptBytes = 100
 	room := newRoomFixtureWithConfig(t, Config{Settings: &selected})
 	want := selected
-	selected.WatchInlineObservationMS = 200
+	selected.ExcerptBytes = 200
 	got := room.repo.Settings()
-	got.OperationQueueCapacity = 2
+	got.ExcerptBytes = 2000
 	if room.repo.Settings() != want {
 		t.Fatal("repository settings alias mutable caller/reader memory")
 	}
 	invalid := settings.Defaults()
-	invalid.JobsRunningPerRoom = 1
+	invalid.ExcerptBytes = 1
 	if repo, err := New(room.ctx, room.store, room.sessions, Config{Settings: &invalid}); err == nil || repo != nil {
 		t.Fatalf("invalid settings accepted: %v", err)
 	}

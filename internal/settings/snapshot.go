@@ -13,32 +13,23 @@ import (
 // RoomValues is the immutable running-room subset of Settings. Lifecycle-only
 // settings are deliberately absent from this wire value.
 type RoomValues struct {
-	WatchInlineObservationMS int64 `json:"watch_inline_observation_ms"`
-	WatchDecisionDeadlineMS  int64 `json:"watch_decision_deadline_ms"`
-	JobsRunningPerOwner      int64 `json:"jobs_running_per_owner"`
-	JobsRunningPerRoom       int64 `json:"jobs_running_per_room"`
-	NoticeBudgetPerOwner     int64 `json:"notice_budget_per_owner"`
-	JobRetentionHours        int64 `json:"job_retention_hours"`
-	RecoveryBackoffMinMS     int64 `json:"recovery_backoff_min_ms"`
-	RecoveryBackoffMaxMS     int64 `json:"recovery_backoff_max_ms"`
-	WakeRetryMinMS           int64 `json:"wake_retry_min_ms"`
-	WakeRetryMaxMS           int64 `json:"wake_retry_max_ms"`
-	OperationQueueCapacity   int64 `json:"operation_queue_capacity"`
-	IdleTimeoutMS            int64 `json:"idle_timeout_ms"`
-	MaxMessageBytes          int64 `json:"max_message_bytes"`
-	MaxToolResultBytes       int64 `json:"max_tool_result_bytes"`
-	WakeInboxBytes           int64 `json:"wake_inbox_bytes"`
-	MaxAttachmentBytes       int64 `json:"max_attachment_bytes"`
-	MaxMessageAttachments    int64 `json:"max_message_attachments"`
-	ExcerptBytes             int64 `json:"excerpt_bytes"`
-	NormalDelayMS            int64 `json:"normal_delay_ms"`
-	LowDelayMS               int64 `json:"low_delay_ms"`
-	AmendMS                  int64 `json:"amend_ms"`
-	MaxAmendments            int64 `json:"max_amendments"`
-	ServiceChangeRatePerS    int64 `json:"service_change_rate_per_s"`
-	ServiceChangeBurst       int64 `json:"service_change_burst"`
-	EventBatchWindowMS       int64 `json:"event_batch_window_ms"`
-	ReplyGraceMS             int64 `json:"reply_grace_ms"`
+	WakeRetryMinMS        int64 `json:"wake_retry_min_ms"`
+	WakeRetryMaxMS        int64 `json:"wake_retry_max_ms"`
+	IdleTimeoutMS         int64 `json:"idle_timeout_ms"`
+	MaxMessageBytes       int64 `json:"max_message_bytes"`
+	MaxToolResultBytes    int64 `json:"max_tool_result_bytes"`
+	WakeInboxBytes        int64 `json:"wake_inbox_bytes"`
+	MaxAttachmentBytes    int64 `json:"max_attachment_bytes"`
+	MaxMessageAttachments int64 `json:"max_message_attachments"`
+	ExcerptBytes          int64 `json:"excerpt_bytes"`
+	NormalDelayMS         int64 `json:"normal_delay_ms"`
+	LowDelayMS            int64 `json:"low_delay_ms"`
+	AmendMS               int64 `json:"amend_ms"`
+	MaxAmendments         int64 `json:"max_amendments"`
+	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
+	ServiceChangeBurst    int64 `json:"service_change_burst"`
+	EventBatchWindowMS    int64 `json:"event_batch_window_ms"`
+	ReplyGraceMS          int64 `json:"reply_grace_ms"`
 }
 
 // UnmarshalJSON rejects partial and null wire snapshots. Several valid fields
@@ -70,14 +61,12 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 		return errors.New("trailing settings values data")
 	}
 	names := []string{
-		"watch_inline_observation_ms", "watch_decision_deadline_ms", "jobs_running_per_owner", "jobs_running_per_room",
-		"notice_budget_per_owner", "job_retention_hours", "recovery_backoff_min_ms", "recovery_backoff_max_ms",
-		"wake_retry_min_ms", "wake_retry_max_ms", "operation_queue_capacity", "idle_timeout_ms", "max_message_bytes",
+		"wake_retry_min_ms", "wake_retry_max_ms", "idle_timeout_ms", "max_message_bytes",
 		"max_tool_result_bytes", "wake_inbox_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
 		"low_delay_ms", "amend_ms", "max_amendments", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms", "reply_grace_ms",
 	}
 	if len(fields) != len(names) {
-		return errors.New("settings values must contain exactly 26 fields")
+		return errors.New("settings values must contain exactly 17 fields")
 	}
 	for _, name := range names {
 		raw, ok := fields[name]
@@ -105,9 +94,7 @@ type Snapshot struct {
 
 func RoomValuesFrom(s Settings) RoomValues {
 	return RoomValues{
-		s.WatchInlineObservationMS, s.WatchDecisionDeadlineMS, s.JobsRunningPerOwner, s.JobsRunningPerRoom,
-		s.NoticeBudgetPerOwner, s.JobRetentionHours, s.RecoveryBackoffMinMS, s.RecoveryBackoffMaxMS,
-		s.WakeRetryMinMS, s.WakeRetryMaxMS, s.OperationQueueCapacity, s.IdleTimeoutMS,
+		s.WakeRetryMinMS, s.WakeRetryMaxMS, s.IdleTimeoutMS,
 		s.MaxMessageBytes, s.MaxToolResultBytes, s.WakeInboxBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
 		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.AmendMS, s.MaxAmendments,
 		s.ServiceChangeRatePerS, s.ServiceChangeBurst, s.EventBatchWindowMS,
@@ -117,12 +104,7 @@ func RoomValuesFrom(s Settings) RoomValues {
 
 func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 	return Settings{
-		WatchInlineObservationMS: v.WatchInlineObservationMS, WatchDecisionDeadlineMS: v.WatchDecisionDeadlineMS,
-		JobsRunningPerOwner: v.JobsRunningPerOwner, JobsRunningPerRoom: v.JobsRunningPerRoom,
-		NoticeBudgetPerOwner: v.NoticeBudgetPerOwner, JobRetentionHours: v.JobRetentionHours,
-		RecoveryBackoffMinMS: v.RecoveryBackoffMinMS, RecoveryBackoffMaxMS: v.RecoveryBackoffMaxMS,
-		WakeRetryMinMS: v.WakeRetryMinMS, WakeRetryMaxMS: v.WakeRetryMaxMS,
-		OperationQueueCapacity: v.OperationQueueCapacity, IdleTimeoutMS: v.IdleTimeoutMS,
+		WakeRetryMinMS: v.WakeRetryMinMS, WakeRetryMaxMS: v.WakeRetryMaxMS, IdleTimeoutMS: v.IdleTimeoutMS,
 		DormantProbeIntervalMS: dormantProbeIntervalMS, MaxMessageBytes: v.MaxMessageBytes,
 		MaxToolResultBytes: v.MaxToolResultBytes, WakeInboxBytes: v.WakeInboxBytes, MaxAttachmentBytes: v.MaxAttachmentBytes,
 		MaxMessageAttachments: v.MaxMessageAttachments, ExcerptBytes: v.ExcerptBytes,
