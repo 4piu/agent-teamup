@@ -192,10 +192,11 @@ func TestC7OldConnectorRefused(t *testing.T) {
 	op := f.operator()
 	before := len(f.members(op))
 	for _, route := range []string{"/v1/sessions/agent:join", "/v1/sessions/agent"} {
-		// A missing connector_protocol and a different one are both old.
+		// A missing connector_protocol, 0 and 2 are all refused the same way.
 		for name, mutate := range map[string]func(map[string]any){
-			"missing":   func(b map[string]any) { delete(b, "connector_protocol") },
-			"different": func(b map[string]any) { b["connector_protocol"] = 2 },
+			"missing": func(b map[string]any) { delete(b, "connector_protocol") },
+			"zero":    func(b map[string]any) { b["connector_protocol"] = 0 },
+			"two":     func(b map[string]any) { b["connector_protocol"] = 2 },
 		} {
 			body := agentBody("c7-"+name, "C7 Old")
 			if route == "/v1/sessions/agent:join" {
@@ -213,16 +214,18 @@ func TestC7OldConnectorRefused(t *testing.T) {
 	}
 }
 
-// streamHasReplacedEvent finds the last event, connection.closed with reason
-// replaced (contract A9), by decoding frame data, not by matching a word.
+// streamHasReplacedEvent requires the exact last event, connection.closed with
+// reason replaced (contract A9), decoded from frame data, followed by the end
+// of the stream.
 func streamHasReplacedEvent(l *ledger) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, fr := range l.frames {
+	for i := len(l.frames) - 1; i >= 0; i-- {
 		var ev struct{ Type, Reason string }
-		if json.Unmarshal([]byte(fr.Data), &ev) == nil && ev.Type == "connection.closed" && ev.Reason == "replaced" {
-			return true
+		if l.frames[i].Data == "" || json.Unmarshal([]byte(l.frames[i].Data), &ev) != nil {
+			continue
 		}
+		return ev.Type == "connection.closed" && ev.Reason == "replaced"
 	}
 	return false
 }
