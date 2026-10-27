@@ -20,10 +20,10 @@ import (
 
 func TestPassiveSettingsRefuseUntrustedDescriptorWithoutSideEffects(t *testing.T) {
 	r := newRoom(t)
-	r.must("server", "idle-timeout", "25s")
+	r.must("config", "set", "idle_timeout_ms", "25000")
 	initial := r.inspect()
-	if initial.Effective == nil || initial.Saved.RoomValues["idle_timeout_ms"] != 25000 || initial.Effective.Values["idle_timeout_ms"] == 25000 {
-		t.Fatal("FIXTURE: distinct saved/effective idle policies required to expose fallback")
+	if e := initial.entry("idle_timeout_ms"); !initial.Running || e.Saved != float64(25000) || e.Running == float64(25000) {
+		t.Fatal("FIXTURE: distinct saved/running idle policies required to expose fallback")
 	}
 	var running struct {
 		PID        int
@@ -79,7 +79,7 @@ func TestPassiveSettingsRefuseUntrustedDescriptorWithoutSideEffects(t *testing.T
 				t.Fatal(err)
 			}
 		}
-		for _, args := range [][]string{{"settings", "--json"}, {"settings"}, {"server", "idle-timeout"}} {
+		for _, args := range [][]string{{"config", "show", "--json"}, {"config", "show"}} {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			cmd := exec.CommandContext(ctx, r.executable(), args...)
 			cmd.Dir, cmd.Env = r.path, r.env
@@ -93,17 +93,15 @@ func TestPassiveSettingsRefuseUntrustedDescriptorWithoutSideEffects(t *testing.T
 			if deadlineErr != nil || !errors.As(err, &exit) || exit.ExitCode() != 1 {
 				t.Fatalf("passive read must visibly refuse promptly without waiting for lifecycle lock: deadline=%v error=%v", deadlineErr, err)
 			}
-			if len(args) == 2 && args[0] == "settings" {
-				var shown map[string]any
-				decode(t, stdout.String(), &shown)
-				message, _ := shown["error"].(string)
-				if len(shown) != 2 || shown["server"] != "unknown" || message == "" {
-					t.Fatalf("untrusted descriptor fabricated absent/effective/saved/default settings: %s", stdout.String())
-				}
-			} else {
-				const message = "Can't reach the running server to read the settings in effect. Try again, or check `teamup server status`.\n"
-				if stdout.Len() != 0 || stderr.String() != message {
-					t.Fatalf("passive read hid unknown state behind successful saved/default output: stdout=%q stderr=%q", stdout.String(), stderr.String())
+			// P2: `config show` has one failure form for an unreachable server:
+			// nothing on stdout, a visible reason on stderr, and no value from
+			// the saved files or the defaults.
+			if stdout.Len() != 0 || strings.TrimSpace(stderr.String()) == "" {
+				t.Fatalf("passive read hid unknown state behind successful saved/default output: stdout=%q stderr=%q", stdout.String(), stderr.String())
+			}
+			for _, key := range roomFields {
+				if strings.Contains(stderr.String(), key) {
+					t.Fatalf("passive read printed a saved/default value (%s): %q", key, stderr.String())
 				}
 			}
 			after, err := os.ReadDir(directory)
@@ -141,8 +139,8 @@ func TestPassiveSettingsRefuseUntrustedDescriptorWithoutSideEffects(t *testing.T
 	if t.Failed() {
 		return
 	}
-	if got := r.inspect(); got.Server != "running" || !reflect.DeepEqual(got.Effective, initial.Effective) {
-		t.Fatal("restored exact descriptor did not recover the original effective snapshot")
+	if got := r.inspect(); !got.Running || !reflect.DeepEqual(got.values(), initial.values()) {
+		t.Fatal("restored exact descriptor did not recover the original running snapshot")
 	}
 	r.must("server", "down")
 	if err := syscall.Kill(running.PID, 0); err != syscall.ESRCH {

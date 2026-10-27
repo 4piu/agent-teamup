@@ -384,22 +384,19 @@ func TestServedOldResponseKeepsItsImmutableSettingsAfterNewCommit(t *testing.T) 
 	}()
 	select {
 	case served := <-gate.served:
-		if served.Revision != initial.Effective.Revision {
+		if served.Revision != snapshotRevision(initial) {
 			t.Fatalf("FIXTURE: held response was not served by generation N: %+v", served)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("FIXTURE: old real-server response was not fully served and held")
 	}
 	r.set(map[string]any{"max_tool_result_bytes": 8192})
-	pending := r.inspect()
-	if pending.Saved.Revision == nil {
-		t.Fatal("FIXTURE: saved revision absent")
-	}
 	r.restart()
+	committed := snapshotRevision(r.inspect())
 	// A successful new-session live-events request is emitted by the shipping
 	// connector only after its bootstrap/snapshot commit; bootstrap arrival alone
 	// is deliberately insufficient. The private trace records both session IDs.
-	p.waitCommittedRevision(t, *pending.Saved.Revision)
+	p.waitCommittedRevision(t, committed)
 	if time.Since(gate.servedAt) >= 8*time.Second {
 		t.Fatal("FIXTURE: held body approached the existing 10s request deadline; safe timeout is not immutable-generation proof")
 	}
@@ -444,7 +441,7 @@ func TestFaultedBootstrapNeverSucceedsWithOldOrDefaultSettings(t *testing.T) {
 				t.Fatalf("invalid bootstrap was committed by the real connector: %+v", bad)
 			}
 			p.corrupt("")
-			wanted := r.inspect().Effective.Revision
+			wanted := snapshotRevision(r.inspect())
 			p.waitCommittedRevision(t, wanted)
 			p.mu.Lock()
 			bad = append([]wireObservation{}, p.badCommits...)

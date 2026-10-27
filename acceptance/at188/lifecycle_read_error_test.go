@@ -13,7 +13,7 @@ import (
 
 func TestUnreadableLifecycleNeverInventsOnDemand(t *testing.T) {
 	r := newRoom(t)
-	r.must("server", "on-demand", "off")
+	r.must("config", "set", "on_demand", "false")
 	r.must("server", "down")
 	if os.Geteuid() == 0 {
 		t.Fatal("FIXTURE: unreadable-file case requires the ordinary non-root test UID")
@@ -40,24 +40,18 @@ func TestUnreadableLifecycleNeverInventsOnDemand(t *testing.T) {
 		t.Logf("lifecycle command=%q stdout=%q stderr=%q error=%v", args, stdout.String(), stderr.String(), err)
 		return stdout.String(), stderr.String(), err
 	}
-	const readError = "open project config: permission denied"
+	// P2 D3: a file problem is reported as "<file>: <key>: <reason>"; the
+	// exact reason text belongs to the product, the named file does not.
+	const readError = "settings.json: "
 	checkSavedTruth := func() {
 		t.Helper()
-		out, _, err := capture("settings", "--json")
+		out, errText, err := capture("config", "show", "--json")
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			t.Fatalf("unreadable settings inspection must fail visibly: %v %s", err, out)
+			t.Fatalf("unreadable configuration inspection must fail visibly: %v %s", err, out)
 		}
-		var shown inspection
-		decode(t, out, &shown)
-		if shown.Server != "not_running" || shown.Effective != nil || shown.RestartNeeded != nil || shown.Saved.State != "unreadable" || shown.Saved.Revision != nil || shown.Saved.RoomValues != nil || shown.Saved.Error == nil || *shown.Saved.Error != readError {
-			t.Fatalf("unreadable saved inspection invented values: %+v", shown)
-		}
-		for _, key := range []string{"on_demand", "dormant_probe_interval_ms", "agents_after_server_restart"} {
-			value, present := shown.Saved.Lifecycle[key]
-			if !present || value != nil {
-				t.Fatalf("unreadable saved lifecycle %s must be explicitly null: %+v", key, shown.Saved.Lifecycle)
-			}
+		if out != "" || !strings.Contains(errText, readError) {
+			t.Fatalf("unreadable saved inspection invented values or hid the file: stdout=%q stderr=%q", out, errText)
 		}
 	}
 
@@ -76,8 +70,7 @@ func TestUnreadableLifecycleNeverInventsOnDemand(t *testing.T) {
 	} {
 		stdout, stderr, err := capture(command.args...)
 		var exit *exec.ExitError
-		want := "teamup: " + command.operation + ": " + readError + "\n"
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 || stdout != "" || stderr != want {
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || stdout != "" || !strings.Contains(stderr, readError) {
 			t.Fatalf("UNREADABLE_LIFECYCLE_INVENTED_VALUE: absent-server %q must retain original read error/exit, not successful/default status: stdout=%q stderr=%q error=%v", command.args, stdout, stderr, err)
 		}
 	}
