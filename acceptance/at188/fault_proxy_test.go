@@ -108,15 +108,9 @@ func (p *faultProxy) modify(response *http.Response) error {
 				return fmt.Errorf("fixture: real server returned malformed settings")
 			}
 			values["max_tool_result_bytes"] = float64(1)
-			ints := map[string]int64{}
-			for k, v := range values {
-				number, ok := v.(float64)
-				if !ok {
-					return fmt.Errorf("fixture: nonnumeric real setting %s", k)
-				}
-				ints[k] = int64(number)
-			}
-			s["revision"] = digest(ints)
+			// A4: the revision is a content digest of the files, not of these
+			// values, so it stays the real one; the out-of-range value alone
+			// must be refused.
 		case "hash":
 			s, ok := body["settings"].(map[string]any)
 			if !ok {

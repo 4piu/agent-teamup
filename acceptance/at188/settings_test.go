@@ -4,8 +4,6 @@ package at188
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -180,18 +178,10 @@ func (i inspection) values() map[string]int64 {
 	return out
 }
 
-// digest is the bootstrap snapshot's self-check: its revision hashes exactly
-// its own values. P2 does not change the snapshot (the config-folder revision
-// shown by `config show` is a different 12-hex content digest, D4).
-func digest(v map[string]int64) string {
-	b, _ := json.Marshal(v)
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
-}
-
-// snapshotRevision is the revision a connector bootstrap carries for the
-// room's running values.
-func snapshotRevision(i inspection) string { return digest(i.values()) }
+// snapshotRevision is the revision a connector bootstrap carries: P2 A4 makes
+// it the configuration revision, the same 12-hex content digest that
+// `config show`, GET /v1/config and config.changed carry.
+func snapshotRevision(i inspection) string { return i.Configuration.Revision }
 func checkValues(t *testing.T, v map[string]int64, rev string) {
 	t.Helper()
 	if len(v) != len(roomFields) {
@@ -207,8 +197,8 @@ func checkValues(t *testing.T, v map[string]int64, rev string) {
 			t.Fatalf("removed field %s is still carried", k)
 		}
 	}
-	if rev != digest(v) {
-		t.Fatalf("revision does not hash exact room values: %s != %s", rev, digest(v))
+	if !revisionPattern.MatchString(rev) {
+		t.Fatalf("bootstrap revision is not the 12-hex configuration revision: %q", rev)
 	}
 }
 
