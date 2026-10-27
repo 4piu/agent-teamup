@@ -20,7 +20,7 @@ func TestConnectorManagerExecutableSelectsExternalDevManagerOrPATH(t *testing.T)
 	if got, err := connectorManagerExecutable(root); err != nil || got != manager {
 		t.Fatalf("development manager = %q, %v", got, err)
 	}
-	core := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	core := filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
 	if err := os.MkdirAll(filepath.Dir(core), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -276,7 +276,7 @@ func TestBootstrapCanReplaceOwnedExecutablePath(t *testing.T) {
 
 func TestBootstrapRejectsProjectLocalCoreLauncher(t *testing.T) {
 	root := t.TempDir()
-	core := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	core := filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
 	if _, err := PlanBootstrap(root, core, "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("project-local core accepted as connector launcher")
 	}

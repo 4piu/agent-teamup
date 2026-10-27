@@ -403,7 +403,7 @@ func TestLiveServiceBootstrapHelper(t *testing.T) {
 }
 
 func selectedLiveCoreBinary(workspace string) string {
-	return filepath.Join(workspace, ".teamup", "bin", "teamup-core")
+	return filepath.Join(workspace, ".teamup", "programs", "core", "teamup-core")
 }
 
 func liveGlobalChannel(t *testing.T, workspace, teamupBinary string) string {

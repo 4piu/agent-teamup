@@ -290,8 +290,8 @@ func TestCleanupInstallStagesRequiresReceiptAndInspectsAllBeforeRemoval(t *testi
 	if err := writeLedger(root, ledger); err != nil {
 		t.Fatal(err)
 	}
-	store := filepath.Join(root, ".teamup", "plugins")
-	if err := os.Mkdir(store, 0o700); err != nil {
+	store := filepath.Join(root, ".teamup", "programs", "plugins")
+	if err := os.MkdirAll(store, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	abandoned := bundleStagePath(root, receipt)
@@ -349,7 +349,7 @@ func TestCleanupRetainsChangedRecordedStage(t *testing.T) {
 	if err := writeLedger(root, ledger); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(root, ".teamup", "plugins"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, ".teamup", "programs", "plugins"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	stage := bundleStagePath(root, receipt)

@@ -13,13 +13,21 @@ func lock(root string) (func(), error) {
 	if err := validateRoot(root); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(root, ".teamup", "toolchain.lock")
+	run := filepath.Join(root, ".teamup", "run")
+	if err := os.Mkdir(run, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("create toolchain runtime directory: %w", err)
+	}
+	info, err := os.Lstat(run)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o700 {
+		return nil, errors.New("unsafe toolchain runtime directory")
+	}
+	path := filepath.Join(root, ".teamup", "run", "toolchain.lock")
 	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open toolchain lock: %w", err)
 	}
 	file := os.NewFile(uintptr(fd), path)
-	info, err := file.Stat()
+	info, err = file.Stat()
 	if err == nil {
 		err = checkOwnedRegular(info)
 	}

@@ -35,7 +35,7 @@ func (record eventRecord) agentStatus() localroom.AgentStatus {
 // eventRecordDirectory holds one record per Claude session under the
 // project's Teamup state; destroy treats it as derived runtime state.
 func eventRecordDirectory(projectRoot string) string {
-	return filepath.Join(projectRoot, ".teamup", "state", "claude")
+	return filepath.Join(projectRoot, ".teamup", "data", "plugins", "claude")
 }
 
 func eventRecordPath(projectRoot, sessionID string) string {

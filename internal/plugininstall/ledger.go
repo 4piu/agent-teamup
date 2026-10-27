@@ -64,11 +64,11 @@ type OwnedInventory struct {
 func ledgerPath(root string) string { return filepath.Join(root, ".teamup", ledgerName) }
 
 func bundleKey(receipt bundleReceipt) string {
-	return filepath.Join("plugins", receipt.PluginID, receipt.Version, receipt.Digest)
+	return filepath.Join("programs", "plugins", receipt.PluginID, receipt.Version, receipt.Digest)
 }
 
 func bundleStagePath(root string, receipt bundleReceipt) string {
-	return filepath.Join(root, ".teamup", "plugins", ".install-"+receipt.Digest)
+	return filepath.Join(root, ".teamup", "programs", "plugins", ".install-"+receipt.Digest)
 }
 
 func newLedger() bundleLedger {
@@ -155,9 +155,9 @@ func validateLedger(ledger bundleLedger) error {
 	}
 	for key, receipt := range ledger.Bundles {
 		parts := strings.Split(key, string(filepath.Separator))
-		if len(parts) != 4 || parts[0] != "plugins" ||
-			plugins.ValidatePluginID(parts[1]) != nil || !safePathPart(parts[2]) || !validDigest(parts[3]) ||
-			receipt.PluginID != parts[1] || receipt.Version != parts[2] || receipt.Digest != parts[3] {
+		if len(parts) != 5 || parts[0] != "programs" || parts[1] != "plugins" ||
+			plugins.ValidatePluginID(parts[2]) != nil || !safePathPart(parts[3]) || !validDigest(parts[4]) ||
+			receipt.PluginID != parts[2] || receipt.Version != parts[3] || receipt.Digest != parts[4] {
 			return fmt.Errorf("invalid plugin bundle ledger key %q", key)
 		}
 		if !validDigest(receipt.ManifestSHA256) || !validDigest(receipt.ExecutableSHA256) ||
@@ -253,7 +253,7 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 		return OwnedInventory{}, err
 	}
 	result := OwnedInventory{LedgerPath: ledgerPath(projectRoot), Files: map[string]string{}}
-	store := filepath.Join(projectRoot, ".teamup", "plugins")
+	store := filepath.Join(projectRoot, ".teamup", "programs", "plugins")
 	allowedDirs := map[string]bool{store: true}
 	executableModes := map[string]bool{}
 	stageModes := map[string]map[os.FileMode]bool{}

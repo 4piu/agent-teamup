@@ -379,7 +379,7 @@ func safeManagedManifest(path string) bool {
 		return false
 	}
 	parts := strings.Split(path, string(filepath.Separator))
-	if len(parts) < 5 || parts[0] != ".teamup" || parts[1] != "plugins" || parts[len(parts)-1] != "manifest.json" {
+	if len(parts) < 6 || parts[0] != ".teamup" || parts[1] != "programs" || parts[2] != "plugins" || parts[len(parts)-1] != "manifest.json" {
 		return false
 	}
 	for _, part := range parts {

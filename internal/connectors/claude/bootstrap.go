@@ -61,7 +61,7 @@ func PlanBootstrapWithOptions(projectRoot, executable, expectedRoomID string, op
 	if !filepath.IsAbs(projectRoot) || (executable != "teamup" && !filepath.IsAbs(executable)) {
 		return BootstrapPlan{}, errors.New("project root must be absolute; Teamup command must be teamup or an absolute manager path")
 	}
-	if executable == filepath.Join(projectRoot, ".teamup", "bin", "teamup-core") {
+	if executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
 		return BootstrapPlan{}, errors.New("project-local teamup-core cannot be installed as the connector launcher")
 	}
 	if err := identity.Validate(expectedRoomID, "prj"); err != nil {

@@ -161,7 +161,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "install", bootstrap); err != nil {
 		t.Fatalf("project install: %v\n%s", err, output)
 	}
-	pinned := filepath.Join(projectRoot, ".teamup", "bin", "teamup-core")
+	pinned := filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core")
 	if _, err := os.Stat(pinned); err != nil {
 		t.Fatalf("selected core: %v", err)
 	}
@@ -177,7 +177,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	mcpConfig, err := os.ReadFile(filepath.Join(projectRoot, ".mcp.json"))
 	if err != nil || !bytes.Contains(mcpConfig, []byte(`"command": "`+manager+`"`)) ||
 		!bytes.Contains(mcpConfig, []byte(`"TEAMUP_EXPECTED_ROOM_ID": "`+binding.ProjectID+`"`)) ||
-		bytes.Contains(mcpConfig, []byte(filepath.Join(projectRoot, ".teamup", "bin", "teamup-core"))) {
+		bytes.Contains(mcpConfig, []byte(filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core"))) {
 		t.Fatalf("Claude connector did not pin the external manager and room: %s, %v", mcpConfig, err)
 	}
 	bundle := filepath.Join(root, "plugin-bundle")

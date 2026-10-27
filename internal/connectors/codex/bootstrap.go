@@ -46,7 +46,7 @@ func PlanBootstrap(projectRoot, executable, codexExecutable, expectedRoomID stri
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("resolve Codex connector launch directory: %w", err)
 	}
-	if executable == filepath.Join(installedRoot, ".teamup", "bin", "teamup-core") || executable == filepath.Join(projectRoot, ".teamup", "bin", "teamup-core") {
+	if executable == filepath.Join(installedRoot, ".teamup", "programs", "core", "teamup-core") || executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
 		return BootstrapPlan{}, errors.New("project-local teamup-core cannot be installed as the connector launcher")
 	}
 	if err := identity.Validate(expectedRoomID, "prj"); err != nil {

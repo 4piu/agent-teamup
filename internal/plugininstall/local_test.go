@@ -37,7 +37,7 @@ func TestInstallLocalExactSelectionAndRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection := document.Plugins["fixture.service"]
-	if selection.Source != "local" || selection.Revision != 1 || selection.Manifest != filepath.Join(".teamup", "plugins", "fixture.service", "1.0.0", result.Digest, "manifest.json") {
+	if selection.Source != "local" || selection.Revision != 1 || selection.Manifest != filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", result.Digest, "manifest.json") {
 		t.Fatalf("exact toolchain selection = %#v", selection)
 	}
 	if selection.ManifestSHA256 == "" || selection.ExecutableSHA256 == "" || selection.BundleSHA256 != result.Digest {
@@ -195,8 +195,8 @@ func TestOwnershipLedgerRejectsMissingLedgerWithUnknownStore(t *testing.T) {
 	if _, err := InspectOwnedBundles(root); err != nil {
 		t.Fatalf("empty plugin store: %v", err)
 	}
-	store := filepath.Join(root, ".teamup", "plugins")
-	if err := os.Mkdir(store, 0o700); err != nil {
+	store := filepath.Join(root, ".teamup", "programs", "plugins")
+	if err := os.MkdirAll(store, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := InspectOwnedBundles(root); err != nil {

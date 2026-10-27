@@ -186,7 +186,7 @@ func Execute(ctx context.Context, planned Plan) error {
 		return fmt.Errorf("destroy: lifecycle lock: %w", err)
 	}
 	defer lock.Release()
-	toolchainUnlock, err := acquireToolchainLock(ctx, filepath.Join(planned.Root, ".teamup", "toolchain.lock"))
+	toolchainUnlock, err := acquireToolchainLock(ctx, filepath.Join(planned.Root, ".teamup", "run", "toolchain.lock"))
 	if err != nil {
 		return fmt.Errorf("destroy: toolchain lock: %w", err)
 	}
@@ -289,7 +289,7 @@ func sameStateInventory(before, after Plan) bool {
 		out := make([]snapshot, 0, len(items))
 		for _, item := range items {
 			rel, _ := filepath.Rel(filepath.Join(before.Root, ".teamup"), item.path)
-			if rel != filepath.Join("run", "runtime.json") && rel != filepath.Join("run", "lifecycle.lock") && rel != filepath.Join("run", "acquisition.lock") && rel != "toolchain.lock" && !isSQLiteRuntimeFile(rel) {
+			if rel != filepath.Join("run", "runtime.json") && rel != filepath.Join("run", "lifecycle.lock") && rel != filepath.Join("run", "acquisition.lock") && rel != filepath.Join("run", "toolchain.lock") && !isSQLiteRuntimeFile(rel) {
 				out = append(out, item)
 			}
 		}
@@ -299,7 +299,7 @@ func sameStateInventory(before, after Plan) bool {
 		out := make([]Target, 0, len(items))
 		for _, item := range items {
 			rel, _ := filepath.Rel(filepath.Join(before.Root, ".teamup"), item.Path)
-			if item.Kind != "project_state" || rel == "run" || rel == filepath.Join("run", "lifecycle.lock") || rel == filepath.Join("run", "acquisition.lock") || rel == "toolchain.lock" || isSQLiteSidecar(rel) {
+			if item.Kind != "project_state" || rel == "run" || rel == filepath.Join("run", "lifecycle.lock") || rel == filepath.Join("run", "acquisition.lock") || rel == filepath.Join("run", "toolchain.lock") || isSQLiteSidecar(rel) {
 				continue
 			}
 			out = append(out, item)
@@ -432,11 +432,12 @@ func (plan Plan) applyConnectors() error {
 
 func (plan *Plan) inventory(ctx context.Context) error {
 	state := filepath.Join(plan.Root, ".teamup")
-	allowedDirs := map[string]bool{".": true, "data": true, "logs": true, "logs/plugins": true, "run": true, "exchange": true, "bin": true, "plugins": true, "plugin-config": true,
-		"state": true, "state/claude": true}
+	allowedDirs := map[string]bool{".": true, "config": true, "config/plugins": true, "data": true, "data/plugins": true,
+		"data/plugins/claude": true, "logs": true, "logs/plugins": true, "programs": true, "programs/core": true,
+		"programs/plugins": true, "run": true, "run/exchange": true}
 	allowedFiles := map[string]bool{
 		"project.json": true, ".gitignore": true, "config.json": true,
-		"toolchain.json": true, "toolchain.lock": true, "plugin-bundles.json": true, "bin/teamup-core": true,
+		"toolchain.json": true, "plugin-bundles.json": true, "programs/core/teamup-core": true,
 		"data/room.sqlite3": true, "data/room.sqlite3-wal": true,
 		"data/room.sqlite3-shm": true, "data/room.sqlite3-journal": true,
 		"logs/latest-startup.json": true,
@@ -444,6 +445,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"run/lifecycle.lock":       true,
 		"run/acquisition.lock":     true,
 		"run/runtime.json":         true,
+		"run/toolchain.lock":       true,
 	}
 	// The configuration folder is Teamup's own: every file in it is owned.
 	configRoot := filepath.Join(state, "config")
@@ -613,11 +615,11 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		return fmt.Errorf("destroy: state inventory: %w", err)
 	}
 	if pin != nil {
-		corePath := filepath.Join(state, "bin", "teamup-core")
+		corePath := filepath.Join(state, "programs", "core", "teamup-core")
 		if hash := fileHash(plan.snapshots, corePath); hash != "" && hash != pin.Core.ExecutableSHA256 {
 			return errors.New("destroy: selected core executable does not match toolchain")
 		}
-	} else if fileHash(plan.snapshots, filepath.Join(state, "bin", "teamup-core")) != "" {
+	} else if fileHash(plan.snapshots, filepath.Join(state, "programs", "core", "teamup-core")) != "" {
 		return errors.New("destroy: installed core has no toolchain ownership record")
 	}
 	// Core replacement artifacts still require installer recovery. The only
@@ -652,7 +654,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	}
 	bindingPath := filepath.Join(state, "project.json")
 	toolchainPath := filepath.Join(state, "toolchain.json")
-	toolchainLockPath := filepath.Join(state, "toolchain.lock")
+	toolchainLockPath := filepath.Join(state, "run", "toolchain.lock")
 	ledgerPath := filepath.Join(state, "plugin-bundles.json")
 	lockPath := filepath.Join(state, "run", "lifecycle.lock")
 	acquisitionLockPath := filepath.Join(state, "run", "acquisition.lock")

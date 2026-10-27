@@ -104,7 +104,7 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 	}
 	base.Plugins = map[string]Plugin{}
 	base.PluginRevisions = map[string]int64{"example.plugin": 1}
-	base.Plugins["example.plugin"] = Plugin{Source: "local", Version: "1.0", Revision: 1, Manifest: ".teamup/plugins/../../escape/manifest.json", ManifestSHA256: strings.Repeat("b", 64), ExecutableSHA256: strings.Repeat("c", 64)}
+	base.Plugins["example.plugin"] = Plugin{Source: "local", Version: "1.0", Revision: 1, Manifest: ".teamup/programs/plugins/../../escape/manifest.json", ManifestSHA256: strings.Repeat("b", 64), ExecutableSHA256: strings.Repeat("c", 64)}
 	if err := base.Validate(); err == nil {
 		t.Fatal("accepted traversal manifest path")
 	}

@@ -101,7 +101,7 @@ func TestCodexBootstrapCanonicalLaunchDirectory(t *testing.T) {
 		t.Fatalf("inspection through symlink = %q", state)
 	}
 	for _, coreRoot := range []string{root, alias} {
-		core := filepath.Join(coreRoot, ".teamup", "bin", "teamup-core")
+		core := filepath.Join(coreRoot, ".teamup", "programs", "core", "teamup-core")
 		if _, err := PlanBootstrap(alias, core, "/opt/codex", "prj_00000000000000000000000000"); err == nil {
 			t.Fatalf("project-local core accepted through symlink: %s", core)
 		}
@@ -224,7 +224,7 @@ func TestCodexBootstrapEscapesExecutableAsTOMLString(t *testing.T) {
 
 func TestCodexBootstrapRejectsProjectLocalCoreLauncher(t *testing.T) {
 	root := t.TempDir()
-	core := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	core := filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
 	if _, err := PlanBootstrap(root, core, "/opt/codex/bin/codex", "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("project-local core accepted as connector launcher")
 	}

@@ -1001,7 +1001,7 @@ func boolEnvironment(value bool) string {
 }
 
 func selectedCoreExecutable(projectRoot string) (string, error) {
-	bin := filepath.Join(projectRoot, ".teamup", "bin")
+	bin := filepath.Join(projectRoot, ".teamup", "programs", "core")
 	info, err := os.Lstat(bin)
 	if err != nil {
 		return "", fmt.Errorf("inspect project executable directory: %w", err)

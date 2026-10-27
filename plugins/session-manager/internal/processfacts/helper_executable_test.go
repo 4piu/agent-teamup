@@ -14,7 +14,7 @@ import (
 func TestHelpersAreClassifiedByExactExecutable(t *testing.T) {
 	binding := "bnd_0123456789abcdefghijklmnop"
 	work := "/work/a"
-	const manager, core = "/opt/teamup/teamup-session-manager", "/work/a/.teamup/bin/teamup-core"
+	const manager, core = "/opt/teamup/teamup-session-manager", "/work/a/.teamup/programs/core/teamup-core"
 	reader := fixtureReader{boot: time.Now().Add(-time.Hour).UTC(), rows: []rawProcess{
 		{pid: 10, ppid: 1, start: 100, argv: "harness", cwd: work, environ: env(binding)},
 		{pid: 11, ppid: 10, start: 110, argv: "teamup-session-manager proxy", exe: manager, cwd: work},

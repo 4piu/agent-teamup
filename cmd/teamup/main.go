@@ -119,7 +119,9 @@ func currentProject() (project.Project, error) {
 	return project.Discover(context.Background(), cwd)
 }
 
-func corePath(root string) string { return filepath.Join(root, ".teamup", "bin", "teamup-core") }
+func corePath(root string) string {
+	return filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
+}
 
 func isNoProject(err error) bool {
 	var missing *project.NotFoundError

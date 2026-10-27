@@ -12,7 +12,7 @@ func TestProjectExecutableRequiresLocalRegularExecutable(t *testing.T) {
 	if _, err := projectExecutable(root); err == nil {
 		t.Fatal("missing project executable must fail")
 	}
-	bin := filepath.Join(root, ".teamup", "bin")
+	bin := filepath.Join(root, ".teamup", "programs", "core")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}

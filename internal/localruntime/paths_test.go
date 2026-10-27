@@ -38,7 +38,7 @@ func TestResolvePathsUsesProjectLocalState(t *testing.T) {
 			t.Fatalf("path = %q, want %q", got, want)
 		}
 	}
-	for _, name := range []string{"data", "logs", "run", "exchange"} {
+	for _, name := range []string{"config", "data", "data/plugins", "programs", "programs/core", "programs/plugins", "logs", "run", "run/exchange"} {
 		assertMode(t, filepath.Join(teamup, name), 0o700)
 	}
 	if err := ValidateAbstractEndpoint(id, os.Geteuid(), paths.SocketPath); err != nil {

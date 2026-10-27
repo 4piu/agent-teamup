@@ -45,7 +45,7 @@ type BootstrapChange struct {
 type BootstrapPlan struct{ Changes []BootstrapChange }
 
 func PlanBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error) {
-	if executable == managedCoreExecutable || executable == filepath.Join(projectRoot, ".teamup", "bin", "teamup-core") {
+	if executable == managedCoreExecutable || executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
 		return BootstrapPlan{}, errors.New("BYOC bootstrap requires the Teamup manager, not the project-local core")
 	}
 	if err := validateRoomID(roomID); err != nil {
@@ -57,7 +57,7 @@ func PlanBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error
 // PlanManagedBootstrap installs the manager-owned plugin without a BYOC room
 // pin; manager admission independently binds its native conversation.
 func PlanManagedBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
-	if executable == filepath.Join(projectRoot, ".teamup", "bin", "teamup-core") {
+	if executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
 		executable = managedCoreExecutable
 	}
 	plan, err := planBootstrap(projectRoot, executable, "")
@@ -276,7 +276,7 @@ func ownedPluginParts(data []byte) (string, string, bool) {
 	return executable, roomID, true
 }
 
-const managedCoreExecutable = "./.teamup/bin/teamup-core"
+const managedCoreExecutable = "./.teamup/programs/core/teamup-core"
 
 func validTeamupExecutable(executable string) bool {
 	return executable == "teamup" || executable == managedCoreExecutable || filepath.IsAbs(executable)

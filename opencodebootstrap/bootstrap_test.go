@@ -230,7 +230,7 @@ func TestGeneratedPluginKeepsOneRootBridgeAndRejectsSubagents(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "original")
 	frames := filepath.Join(root, "frames.ndjson")
-	fakeTeamup := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	fakeTeamup := filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
 	if err := os.MkdirAll(filepath.Dir(fakeTeamup), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -406,9 +406,9 @@ process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: status.
 
 func TestManagedSelectedCoreBootstrapOwnershipRoundTrip(t *testing.T) {
 	root := t.TempDir()
-	selected := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	selected := filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
 	plan, err := PlanManagedBootstrap(root, selected)
-	if err != nil || !bytes.Contains(plan.Changes[0].After, []byte(`const teamupExecutable = "./.teamup/bin/teamup-core";`)) || bytes.Contains(plan.Changes[0].After, []byte(root)) {
+	if err != nil || !bytes.Contains(plan.Changes[0].After, []byte(`const teamupExecutable = "./.teamup/programs/core/teamup-core";`)) || bytes.Contains(plan.Changes[0].After, []byte(root)) {
 		t.Fatalf("selected core was not portable: %v", err)
 	}
 	if err := ApplyBootstrap(root, plan); err != nil {

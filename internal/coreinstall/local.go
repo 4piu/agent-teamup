@@ -145,7 +145,7 @@ func Install(options Options) error {
 		return err
 	}
 
-	binDir := filepath.Join(*projectRoot, ".teamup", "bin")
+	binDir := filepath.Join(*projectRoot, ".teamup", "programs", "core")
 	if err := secureBinDir(binDir); err != nil {
 		return err
 	}
@@ -289,10 +289,10 @@ func Install(options Options) error {
 // document is durable. RollbackTransaction restores the old executable while
 // the old document is still durable.
 func FinishTransaction(projectRoot string) error {
-	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "bin", "teamup-core"))
+	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core"))
 }
 func RollbackTransaction(projectRoot string) error {
-	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "bin", "teamup-core"))
+	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core"))
 }
 
 func usage() error {
@@ -355,6 +355,13 @@ func ownedExecutable(info os.FileInfo) error {
 }
 
 func secureBinDir(path string) error {
+	parent := filepath.Dir(path)
+	if err := os.Mkdir(parent, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if info, err := os.Lstat(parent); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("unsafe .teamup/programs directory")
+	}
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
@@ -364,7 +371,7 @@ func secureBinDir(path string) error {
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Uid != uint32(os.Geteuid()) || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("unsafe .teamup/bin directory")
+		return errors.New("unsafe .teamup/programs/core directory")
 	}
 	return nil
 }

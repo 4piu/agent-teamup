@@ -57,7 +57,18 @@ func ResolvePaths(projectRoot, projectID string) (Paths, error) {
 	}
 	teamup := filepath.Join(root, ".teamup")
 	euid := os.Geteuid()
-	for _, directory := range []string{teamup, filepath.Join(teamup, "data"), filepath.Join(teamup, "logs"), filepath.Join(teamup, "run"), filepath.Join(teamup, "exchange")} {
+	for _, directory := range []string{
+		teamup,
+		filepath.Join(teamup, "config"),
+		filepath.Join(teamup, "data"),
+		filepath.Join(teamup, "data", "plugins"),
+		filepath.Join(teamup, "programs"),
+		filepath.Join(teamup, "programs", "core"),
+		filepath.Join(teamup, "programs", "plugins"),
+		filepath.Join(teamup, "logs"),
+		filepath.Join(teamup, "run"),
+		filepath.Join(teamup, "run", "exchange"),
+	} {
 		if err := ensureSecureDirectory(directory, euid); err != nil {
 			return Paths{}, fmt.Errorf("local runtime: secure project directory %q: %w", directory, err)
 		}

@@ -93,7 +93,7 @@ func writeStartup(instance *launcher) {
 // project-local core, as any Teamup use would ("server ensure" reuses a
 // running server and records one use). It is bounded by ctx.
 func ProjectServerWaker(projectRoot string) func(context.Context) error {
-	core := filepath.Join(projectRoot, ".teamup", "bin", "teamup-core")
+	core := filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core")
 	return func(ctx context.Context) error {
 		command := exec.CommandContext(ctx, core, "server", "ensure")
 		command.Dir = projectRoot

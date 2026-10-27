@@ -122,8 +122,8 @@ func TestPluginDefaultsAreRefusedBeforeSelection(t *testing.T) {
 		if doc, err := toolchain.Read(root); err != nil || len(doc.Plugins) != 0 {
 			t.Errorf("%s: selection changed: %v %v", name, doc.Plugins, err)
 		}
-		if _, err := os.Lstat(filepath.Join(root, ".teamup", "config")); err == nil {
-			t.Errorf("%s: a configuration folder was created", name)
+		if _, err := os.Lstat(filepath.Join(root, ".teamup", "config", "plugins", "fixture.service.json")); err == nil {
+			t.Errorf("%s: plugin configuration was created", name)
 		}
 		if _, err := InspectOwnedBundles(root); err != nil {
 			t.Errorf("%s: left an unowned bundle: %v", name, err)

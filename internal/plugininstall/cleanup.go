@@ -253,7 +253,7 @@ func verifyCompleteOwnedStage(stage ownedStage) error {
 
 func findUnknownPublicationStages(root string, expected map[string]ownedStage) ([]string, error) {
 	var unknown []string
-	pluginsRoot := filepath.Join(root, ".teamup", "plugins")
+	pluginsRoot := filepath.Join(root, ".teamup", "programs", "plugins")
 	if err := findUnknownStageChildren(root, pluginsRoot, ".install-", expected, &unknown); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}

@@ -124,14 +124,17 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err != nil || !safeRelative(executableRel) || executableRel == "manifest.json" {
 		return Result{}, errors.New("plugin executable must be inside the local bundle")
 	}
-	pluginsRoot := filepath.Join(projectRoot, ".teamup", "plugins")
+	pluginsRoot := filepath.Join(projectRoot, ".teamup", "programs", "plugins")
 	if rel, err := filepath.Rel(source, pluginsRoot); err == nil && (rel == "." || safeRelative(rel)) {
 		return Result{}, errors.New("plugin bundle cannot contain the project plugin store")
 	}
-	if err := ensurePrivateDirectory(pluginsRoot); err != nil {
+	if err := validateBundleSource(ctx, source, executableRel); err != nil {
 		return Result{}, err
 	}
-	if err := validateBundleSource(ctx, source, executableRel); err != nil {
+	if err := ensurePrivateDirectory(filepath.Dir(pluginsRoot)); err != nil {
+		return Result{}, err
+	}
+	if err := ensurePrivateDirectory(pluginsRoot); err != nil {
 		return Result{}, err
 	}
 	digest, err := toolchain.BundleDigest(source)
@@ -159,7 +162,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	}
 	finalDir := filepath.Join(pluginsRoot, manifest.PluginID, manifest.PluginVersion, digest)
 	ledgerKey := bundleKey(receipt)
-	manifestRel := filepath.Join(".teamup", "plugins", manifest.PluginID, manifest.PluginVersion, digest, "manifest.json")
+	manifestRel := filepath.Join(".teamup", "programs", "plugins", manifest.PluginID, manifest.PluginVersion, digest, "manifest.json")
 	origin := toolchain.Origin{Kind: sourceInfo.Kind, Path: sourceInfo.Reference}
 	if sourceInfo.Kind == "dir" {
 		origin.Commit, origin.Dirty = &sourceInfo.Commit, sourceInfo.Dirty

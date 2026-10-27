@@ -42,7 +42,7 @@ func TestProjectSelectionIsLocalAndDoesNotExecute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selected := document.Plugins["fixture.service"]; selected.Source != "local" || selected.Manifest != filepath.Join(".teamup", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json") ||
+	if selected := document.Plugins["fixture.service"]; selected.Source != "local" || selected.Manifest != filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json") ||
 		selected.ManifestSHA256 != result.ManifestSHA256 {
 		t.Fatalf("toolchain selection = %#v", selected)
 	}
@@ -88,7 +88,7 @@ func TestProjectSelectionRevisionAndExplicitReplacement(t *testing.T) {
 
 func TestManagedSelectionVerifiesExecutableIdentity(t *testing.T) {
 	root := privateRegistryDirectory(t)
-	bundle := filepath.Join(root, ".teamup", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64))
+	bundle := filepath.Join(root, ".teamup", "programs", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64))
 	managedManifest, executablePath := writeRegistryTestManifest(t, bundle, "fixture.service", "1.0.0", "")
 	manifestHash, err := toolchain.SHA256File(managedManifest)
 	if err != nil {
@@ -106,7 +106,7 @@ func TestManagedSelectionVerifiesExecutableIdentity(t *testing.T) {
 		document.PluginRevisions["fixture.service"] = 1
 		document.Plugins["fixture.service"] = toolchain.Plugin{
 			Source: "local", Version: "1.0.0", Revision: 1,
-			Manifest:       filepath.Join(".teamup", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json"),
+			Manifest:       filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json"),
 			ManifestSHA256: manifestHash, ExecutableSHA256: executableHash, BundleSHA256: bundleHash,
 		}
 		return nil
@@ -248,7 +248,7 @@ func noProjectReferences() ReferenceChecker {
 }
 
 func testManagedBundleDirectory(root, pluginID, version string) string {
-	return filepath.Join(root, ".teamup", "plugins", pluginID, version, strings.Repeat("a", 64))
+	return filepath.Join(root, ".teamup", "programs", "plugins", pluginID, version, strings.Repeat("a", 64))
 }
 
 // selectTestBundle simulates the installer's project-local selection for tests
@@ -275,7 +275,7 @@ func replaceTestBundle(registry *Registry, manifestPath string) error {
 		return err
 	}
 	relative, err := filepath.Rel(registry.root, manifest.Path)
-	if err != nil || !strings.HasPrefix(relative, filepath.Join(".teamup", "plugins")+string(filepath.Separator)) {
+	if err != nil || !strings.HasPrefix(relative, filepath.Join(".teamup", "programs", "plugins")+string(filepath.Separator)) {
 		return errors.New("test manifest must be in a managed bundle")
 	}
 	executableSHA, err := toolchain.SHA256File(manifest.Entrypoint.Executable)

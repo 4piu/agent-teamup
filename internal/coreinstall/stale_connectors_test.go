@@ -37,7 +37,7 @@ func TestStaleExternalConnectorsListsOnlyOldExternalConnectors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "stat"), []byte(fmt.Sprintf("cpu 1 2 3\nbtime %d\nprocesses 5\n", fakeBoot)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	core := "/work/.teamup/bin/teamup-core"
+	core := "/work/.teamup/programs/core/teamup-core"
 	upgrade := time.Unix(fakeBoot, 0).Add(1000 * time.Second)
 	fakeProc(t, root, 101, 100*time.Second, core, "connector", "claude", "mcp")                                                         // old external
 	fakeProc(t, root, 102, 999*time.Second, core, "connector", "codex", "mcp", "--session-id", "x")                                     // old external, later
@@ -86,11 +86,11 @@ func TestReportStaleConnectorsIsQuietWithNothingToReconnectAndHonestOnFailure(t 
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	reportStaleConnectors(&out, root, "/work/.teamup/bin/teamup-core", time.Now())
+	reportStaleConnectors(&out, root, "/work/.teamup/programs/core/teamup-core", time.Now())
 	if out.Len() != 0 {
 		t.Fatalf("an upgrade with nothing to reconnect printed %q", out.String())
 	}
-	reportStaleConnectors(&out, filepath.Join(root, "missing"), "/work/.teamup/bin/teamup-core", time.Now())
+	reportStaleConnectors(&out, filepath.Join(root, "missing"), "/work/.teamup/programs/core/teamup-core", time.Now())
 	if !strings.Contains(out.String(), "could not list external connectors") {
 		t.Fatalf("a failed listing was silent: %q", out.String())
 	}

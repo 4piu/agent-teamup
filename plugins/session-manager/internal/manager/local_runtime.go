@@ -404,7 +404,7 @@ func resolveExecutable(value, fallback string) (string, error) {
 	return resolved, nil
 }
 
-const projectCoreRelativePath = ".teamup/bin/teamup-core"
+const projectCoreRelativePath = ".teamup/programs/core/teamup-core"
 
 func resolveTeamupExecutable(value, workspace string) (string, error) {
 	if value == "" {

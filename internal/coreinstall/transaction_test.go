@@ -32,7 +32,7 @@ func TestDeferredActivationRollbackRestoresCoreAndRecord(t *testing.T) {
 	if err := Install(Options{ProjectRoot: root, BinaryPath: oldCore, SourceKind: "file", SourceRef: oldCore, CallerDir: root}); err != nil {
 		t.Fatal(err)
 	}
-	target := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	target := filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
 	oldBytes, _ := os.ReadFile(target)
 	oldRecord, _ := os.ReadFile(toolchain.Path(root))
 	pending, err := toolchain.Read(root)
