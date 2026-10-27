@@ -494,6 +494,7 @@ func (server *childServer) initializeDomain() error {
 		_ = store.Close()
 		return fmt.Errorf("create project plugin repository: %w", err)
 	}
+	roomConfig.serviceTargets = pluginRepository.ConfigTargets
 	pluginHost, err := plugins.NewHost(pluginRepository, plugins.HostConfig{
 		ProjectID: server.projectID, SocketPath: server.socketPath,
 	})

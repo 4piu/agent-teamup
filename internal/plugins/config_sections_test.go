@@ -91,3 +91,56 @@ func TestServiceBootstrapCarriesConfigWithinItsDerivedBound(t *testing.T) {
 		t.Fatalf("a plugin with no config got one: %s %v", plain, err)
 	}
 }
+
+func TestConfigSectionsNameTheAffectedPlugins(t *testing.T) {
+	for _, test := range []struct {
+		sections []string
+		want     []string
+	}{
+		{[]string{"settings", "instructions"}, nil},
+		{[]string{"templates"}, []string{SessionManagerPluginID}},
+		{[]string{"plugins/teamup.webui", "settings"}, []string{"teamup.webui"}},
+		{[]string{"templates", "plugins/" + SessionManagerPluginID, "plugins/a.b"}, []string{"a.b", SessionManagerPluginID}},
+	} {
+		if got := ConfigPlugins(test.sections); strings.Join(got, ",") != strings.Join(test.want, ",") {
+			t.Errorf("%v -> %v, want %v", test.sections, got, test.want)
+		}
+	}
+}
+
+// Only enabled services with a launched session are addressed; the context's
+// sequence lets a service resume the event stream with nothing missed.
+func TestConfigTargetsAreTheEnabledServicesOfAffectedPlugins(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	sections := []string{"plugins/" + projectRepositoryPluginID, "plugins/not.enabled"}
+	if got := fixture.repository.ConfigTargets(ctx, sections); len(got) != 0 {
+		t.Fatalf("a plugin that is not enabled was addressed: %v", got)
+	}
+	enabled, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fixture.repository.ConfigTargets(ctx, sections); len(got) != 1 || got[0] != enabled.Enablement.ServiceID {
+		t.Fatalf("targets = %v, want [%s]", got, enabled.Enablement.ServiceID)
+	}
+	if got := fixture.repository.ConfigTargets(ctx, []string{"settings"}); len(got) != 0 {
+		t.Fatalf("a settings-only change addressed %v", got)
+	}
+
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.pluginConfig = func(pluginID string) PluginConfig {
+		return PluginConfig{Revision: "aaaaaaaaaaaa", Sections: Sections(pluginID, nil, []byte(`{}`))}
+	}
+	var head int64
+	if err := fixture.store.DB().QueryRow("SELECT COALESCE(MAX(sequence),0) FROM durable_events").Scan(&head); err != nil {
+		t.Fatal(err)
+	}
+	current, err := fixture.repository.ServiceContext(ctx, bootstrap.Issued.Handle)
+	if err != nil || current.Config == nil || current.Config.Sequence != head || head == 0 {
+		t.Fatalf("context sequence = %+v, head %d, %v", current.Config, head, err)
+	}
+}

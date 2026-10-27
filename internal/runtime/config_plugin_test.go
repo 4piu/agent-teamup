@@ -4,9 +4,13 @@ package runtime
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 // A plugin is handed the room's current revision and only the sections it
@@ -60,4 +64,62 @@ func TestOneRevisionIsServedEverywhere(t *testing.T) {
 		t.Fatalf("reload = %+v", result)
 	}
 	check()
+}
+
+// A reload that touches a plugin's sections also addresses that plugin's
+// service; a change to settings alone addresses nobody.
+func TestReloadAddressesTheAffectedServices(t *testing.T) {
+	configDir := t.TempDir()
+	writeConfigFile(t, configDir, "settings.json", `{"format_version":2}`)
+	room, err := openRoomConfig(configFolder(configDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(runtimeTestProjectID, filepath.Join(t.TempDir(), "state", "room.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	manager, err := session.NewManager("runtime-config-test", session.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := chat.New(context.Background(), store, manager, chat.Config{SettingsHolder: room.holder, Instructions: providerInstructions{provider: room.provider}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.BootstrapProject(context.Background(), "Owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	room.repository = repository
+	const service = "svc_00000000000000000000000000"
+	var asked [][]string
+	room.serviceTargets = func(_ context.Context, sections []string) []string {
+		asked = append(asked, sections)
+		if len(plugins.ConfigPlugins(sections)) == 0 {
+			return nil
+		}
+		return []string{service}
+	}
+	count := func(query string) (n int) {
+		if err := store.DB().QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	writeConfigFile(t, configDir, "settings.json", `{"format_version":2,"excerpt_bytes":300}`)
+	if result := room.Reload(context.Background()); !result.Applied {
+		t.Fatalf("reload = %+v", result)
+	}
+	if count("SELECT count(*) FROM durable_events WHERE event_type='config.changed'") != 1 {
+		t.Fatal("a settings-only change addressed a service")
+	}
+	writeConfigFile(t, configDir, "templates.json", `{"fast":{"adapter":"codex-app-server"}}`)
+	if result := room.Reload(context.Background()); !result.Applied {
+		t.Fatalf("reload = %+v", result)
+	}
+	if count("SELECT count(*) FROM durable_events WHERE event_type='config.changed'") != 3 ||
+		count("SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_service_id='"+service+"'") != 1 {
+		t.Fatal("the template change did not address the session manager's service once")
+	}
 }

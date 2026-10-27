@@ -167,10 +167,37 @@ func TestAvatarSeedIsAMemberDetailEditedWithTheRevision(t *testing.T) {
 
 func TestConfigChangedIsADurableEventThatWakesNobody(t *testing.T) {
 	room := newRoomFixture(t)
-	if err := room.repo.AppendConfigChanged(room.ctx, "0123456789ab", []string{"settings", "templates"}); err != nil {
+	if err := room.repo.AppendConfigChanged(room.ctx, "0123456789ab", []string{"settings", "templates"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed'", 1)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices", 0)
+}
+
+// A change that touches a plugin's sections also gets one event addressed to
+// that plugin's service, so the service hears only about its own sections.
+func TestConfigChangedIsAddressedToEachAffectedService(t *testing.T) {
+	room := newRoomFixture(t)
+	first, second := "svc_00000000000000000000000000", "svc_00000000000000000000000004"
+	if err := room.repo.AppendConfigChanged(room.ctx, "0123456789ab", []string{"templates", "plugins/teamup.session-manager"}, []string{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed'", 3)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_service_id IS NULL", 1)
+	page, err := room.repo.ListPublicEvents(room.ctx, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets := map[string]int{}
+	for _, event := range page.Events {
+		if event.EventType == "config.changed" {
+			targets[event.TargetServiceID]++
+		}
+	}
+	if targets[""] != 1 || targets[first] != 1 || targets[second] != 1 || len(targets) != 3 {
+		t.Fatalf("config.changed targets = %v", targets)
+	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices", 0)
 }

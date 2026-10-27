@@ -26,6 +26,16 @@ type roomConfig struct {
 	// before then cannot happen, because the provider is only reachable
 	// through the routes after start.
 	repository *chat.Repository
+	// serviceTargets names the services whose own sections these sections
+	// touch; nil until the plugin repository exists.
+	serviceTargets func(ctx context.Context, sections []string) []string
+}
+
+func (c *roomConfig) targets(sections []string) []string {
+	if c.serviceTargets == nil {
+		return nil
+	}
+	return c.serviceTargets(context.Background(), sections)
 }
 
 // providerInstructions serves instruction bodies from the provider's state.
@@ -76,7 +86,7 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 			report(c.repository.SyncInstructions(context.Background()))
 		}
 	}
-	report(c.repository.AppendConfigChanged(context.Background(), change.Revision, change.Sections))
+	report(c.repository.AppendConfigChanged(context.Background(), change.Revision, change.Sections, c.targets(change.Sections)))
 }
 
 func (c *roomConfig) agentsAfterServerRestart() (plugins.AgentsAfterServerRestart, error) {

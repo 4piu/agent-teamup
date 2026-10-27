@@ -488,13 +488,30 @@ func instructionFiles(files InstructionFiles) InstructionFiles {
 // join decision uses it. Members already admitted are never affected.
 func (r *Repository) SetAllowDismissedRejoin(allowed bool) { r.allowDismissedRejoin.Store(allowed) }
 
-// AppendConfigChanged records config.changed as a durable room event. It
-// never starts a model turn: no entry or wake is created.
-func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, sections []string) error {
+// AppendConfigChanged records config.changed as durable room events in one
+// transaction: the room-wide event, and one event addressed to each service in
+// targets (the services whose own sections changed). It never starts a model
+// turn: no entry or wake is created.
+func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, sections, targets []string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	payload := map[string]any{"revision": revision, "sections": sections}
 	return r.withWrite(ctx, func(tx *sql.Tx) error {
-		return r.appendEvent(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil,
-			map[string]any{"revision": revision, "sections": sections})
+		if err := r.appendEvent(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil, payload); err != nil {
+			return err
+		}
+		for _, target := range targets {
+			if identity.Validate(target, "svc") != nil {
+				return fmt.Errorf("%w: config.changed target %q is not a service ID", ErrInvalidRequest, target)
+			}
+			sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil, payload)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE durable_events SET target_service_id=? WHERE sequence=?", target, sequence); err != nil {
+				return fmt.Errorf("address config.changed: %w", err)
+			}
+		}
+		return nil
 	})
 }
