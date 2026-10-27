@@ -216,7 +216,7 @@ func TestCodexNormalWakeAfterAcknowledgedHeldHintBlackBox(t *testing.T) {
 	if strings.Contains(trace.snapshot(), "private body") {
 		t.Fatal("trace contained message content")
 	}
-	serverLog, err := os.ReadFile(filepath.Join(projectPath, ".teamup", "logs", "server.stderr.log"))
+	serverLog, err := os.ReadFile(filepath.Join(projectPath, ".teamup", "logs", "server.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
