@@ -142,6 +142,9 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 	if event.kind == "mailbox.wake" {
 		return room.observeMailboxWake(source, event.data)
 	}
+	if event.kind == "live.snapshot" {
+		return room.observeResetSnapshot(source, event)
+	}
 	var cursor int64
 	if event.id != "" && (event.kind == "durable.event" || event.kind == "durable.cursor") {
 		parsed, err := strconv.ParseInt(event.id, 10, 64)
@@ -173,6 +176,30 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 		}
 		room.mu.Unlock()
 	}
+	return nil
+}
+
+func (room *Room) observeResetSnapshot(source session, event serverEvent) error {
+	var snapshot struct {
+		Members     []connectorchat.Member `json:"members"`
+		CursorReset bool                   `json:"cursor_reset"`
+		Cursor      int64                  `json:"cursor"`
+	}
+	if err := json.Unmarshal([]byte(event.data), &snapshot); err != nil {
+		return fmt.Errorf("decode Teamup live snapshot: %w", err)
+	}
+	parsed, err := strconv.ParseInt(event.id, 10, 64)
+	if err != nil || parsed < 0 || strconv.FormatInt(parsed, 10) != event.id || !snapshot.CursorReset || snapshot.Cursor != parsed {
+		return errors.New("Teamup live snapshot has an invalid reset cursor")
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.session.generation != source.generation {
+		return nil
+	}
+	room.contextSnapshot.Members = append([]connectorchat.Member(nil), snapshot.Members...)
+	room.eventCursor = snapshot.Cursor
+	room.cursorSet = true
 	return nil
 }
 

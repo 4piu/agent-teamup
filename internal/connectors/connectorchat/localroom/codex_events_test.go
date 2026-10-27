@@ -50,6 +50,21 @@ func TestCodexObserveEventAdvancesOnlyValidProcessedCursor(t *testing.T) {
 	}
 }
 
+func TestLiveSnapshotResetReplacesMembersAndSetsExactCursor(t *testing.T) {
+	room := &Room{session: session{generation: 3}, eventCursor: 4, cursorSet: true}
+	room.contextSnapshot.Members = []connectorchat.Member{{ID: "mem_old"}}
+	event := serverEvent{id: "9", kind: "live.snapshot", data: `{"members":[{"id":"mem_new"}],"runtime":{"state":"ready","idle_grace_active":false},"cursor_reset":true,"cursor":9}`}
+	if err := room.observeEvent(context.Background(), session{generation: 3}, event); err != nil {
+		t.Fatal(err)
+	}
+	if room.eventCursor != 9 || len(room.contextSnapshot.Members) != 1 || room.contextSnapshot.Members[0].ID != "mem_new" {
+		t.Fatalf("cursor=%d members=%+v", room.eventCursor, room.contextSnapshot.Members)
+	}
+	if room.normalWake != nil || room.priorityWake != nil {
+		t.Fatal("reset snapshot fabricated a wake")
+	}
+}
+
 func TestCodexInstructionChangesIncludeUpdatesAndRemovalInStableOrder(t *testing.T) {
 	room := &Room{attachment: connectorchat.Attachment{Instructions: []connectorchat.Instruction{
 		{ChannelID: "chn_one", Text: "old one", Revision: 1},
