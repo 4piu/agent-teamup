@@ -148,6 +148,8 @@ func AttachmentTerminalCause(err error) error {
 		return ErrNotEnrolled
 	case "member_dismissed":
 		return ErrMemberDismissed
+	case "not_a_member":
+		return ErrMemberDismissed
 	case "managed_owned":
 		return ErrManagedOwned
 	}

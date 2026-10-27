@@ -810,6 +810,10 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		return server.repository.IssueAgentSession(request.Context(), sessionRequest)
 	})
 	if err != nil {
+		if issueAttempted && errors.Is(err, chat.ErrMemberDismissed) {
+			writeError(writer, apiError{Status: http.StatusConflict, Code: "not_a_member", Message: "this member is no longer in the room"})
+			return
+		}
 		if !issueAttempted && !errors.Is(err, chat.ErrForbidden) {
 			writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "an internal server error occurred"})
 		} else if errors.Is(err, chat.ErrForbidden) {

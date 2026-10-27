@@ -687,7 +687,7 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	// Dismissal is final: bootstrap is refused, and an explicit join is
 	// refused until the room allows rejoin, which then admits a new member.
 	matrix := `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`
-	if refused := fixture.request(http.MethodPost, "/v1/sessions/agent", matrix, "", nil); refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), "member_dismissed") {
+	if refused := fixture.request(http.MethodPost, "/v1/sessions/agent", matrix, "", nil); refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), "not_a_member") {
 		t.Fatalf("bootstrap revived a dismissed member=%d %s", refused.Code, refused.Body.String())
 	}
 	joinBody := func(key string) string {
@@ -733,7 +733,7 @@ func TestBootstrapPinIsValidatedAndExclusiveWithManagedOwner(t *testing.T) {
 	if invalid := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 0)+`}`, "", nil); invalid.Code != http.StatusBadRequest {
 		t.Fatalf("zero epoch pin=%d %s", invalid.Code, invalid.Body.String())
 	}
-	if stale := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 2)+`}`, "", nil); stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "member_dismissed") {
+	if stale := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 2)+`}`, "", nil); stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "not_a_member") {
 		t.Fatalf("stale pin=%d %s", stale.Code, stale.Body.String())
 	}
 	attached := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 1)+`}`, "", nil)
