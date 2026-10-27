@@ -193,7 +193,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		writeError(writer, invalidRequest(errors.New("Accept must be text/event-stream")))
 		return
 	}
-	after, err := eventCursor(request)
+	after, cursorPresent, err := eventCursor(request)
 	if err != nil {
 		writeError(writer, invalidRequest(err))
 		return
@@ -203,7 +203,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		writeError(writer, mapError(err))
 		return
 	}
-	registration, auth, roomErr := server.repository.RegisterLive(request.Context(), credential)
+	registration, auth, live, watermark, reset, roomErr := server.repository.RegisterLiveCursor(request.Context(), credential, after, cursorPresent)
 	serviceStream := false
 	if roomErr != nil {
 		if server.serviceAuthentication == nil || !isRoomAuthenticationError(roomErr) {
@@ -222,6 +222,20 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		}
 		auth = service.Session
 		serviceStream = true
+		live, err = server.repository.CaptureLive(request.Context(), registration)
+		if err != nil {
+			server.repository.UnregisterLive(registration)
+			writeError(writer, mapError(err))
+			return
+		}
+		reset = true
+		_, currentWatermark, boundsErr := server.repository.PublicEventBounds(request.Context())
+		if boundsErr != nil {
+			server.repository.UnregisterLive(registration)
+			writeError(writer, mapError(boundsErr))
+			return
+		}
+		watermark = currentWatermark
 	}
 	defer server.repository.UnregisterLive(registration)
 	if !server.beginStream() {
@@ -229,15 +243,18 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		return
 	}
 	defer server.endStream()
-	live, err := server.repository.CaptureLive(request.Context(), registration)
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	initialLive, err := encodeSSE("", "live.snapshot", live)
-	if err != nil || len(initialLive) > server.maxSnapshotBytes {
-		writeError(writer, apiError{Status: http.StatusRequestEntityTooLarge, Code: "content_too_large", Message: "initial live snapshot exceeds the encoded size limit"})
-		return
+	var initialLive []byte
+	if reset {
+		value := struct {
+			chat.LiveSnapshot
+			CursorReset bool  `json:"cursor_reset"`
+			Cursor      int64 `json:"cursor"`
+		}{LiveSnapshot: live, CursorReset: true, Cursor: watermark}
+		initialLive, err = encodeSSE(strconv.FormatInt(watermark, 10), "live.snapshot", value)
+		if err != nil || len(initialLive) > server.maxSnapshotBytes {
+			writeError(writer, apiError{Status: http.StatusRequestEntityTooLarge, Code: "content_too_large", Message: "initial live snapshot exceeds the encoded size limit"})
+			return
+		}
 	}
 	buffered, err := server.repository.DrainLive(registration)
 	if err != nil {
@@ -249,7 +266,11 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "could not encode live projection"})
 		return
 	}
-	page, err := server.repository.ListPublicEvents(request.Context(), after, 100)
+	cursor := after
+	if reset {
+		cursor = watermark
+	}
+	page, err := server.repository.ListPublicEvents(request.Context(), cursor, 100)
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -265,8 +286,10 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 	if !server.writeSSE(writer, initialLive) || !server.writeSSE(writer, initialBuffered) {
 		return
 	}
-	cursor := after
 	if !server.writeDurablePages(writer, request, &cursor, page) {
+		return
+	}
+	if err := http.NewResponseController(writer).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return
 	}
 
@@ -369,17 +392,17 @@ func isRoomAuthenticationError(err error) bool {
 		errors.Is(err, session.ErrSessionRevoked)
 }
 
-func eventCursor(request *http.Request) (int64, error) {
+func eventCursor(request *http.Request) (int64, bool, error) {
 	if err := validateQuery(request, "after_sequence"); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	queryValues, queryPresent := request.URL.Query()["after_sequence"]
 	headerValues := request.Header.Values("Last-Event-ID")
 	if len(headerValues) > 1 {
-		return 0, errors.New("Last-Event-ID must appear at most once")
+		return 0, false, errors.New("Last-Event-ID must appear at most once")
 	}
 	if !queryPresent && len(headerValues) == 0 {
-		return 0, errors.New("after_sequence or Last-Event-ID is required")
+		return 0, false, nil
 	}
 	parse := func(value, name string) (int64, error) {
 		if value == "" || strings.TrimSpace(value) != value {
@@ -396,22 +419,22 @@ func eventCursor(request *http.Request) (int64, error) {
 	if queryPresent {
 		queryCursor, err = parse(queryValues[0], "after_sequence")
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	if len(headerValues) == 1 {
 		headerCursor, err = parse(headerValues[0], "Last-Event-ID")
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	if queryPresent && len(headerValues) == 1 && queryCursor != headerCursor {
-		return 0, errors.New("after_sequence and Last-Event-ID must match")
+		return 0, false, errors.New("after_sequence and Last-Event-ID must match")
 	}
 	if queryPresent {
-		return queryCursor, nil
+		return queryCursor, true, nil
 	}
-	return headerCursor, nil
+	return headerCursor, true, nil
 }
 
 func encodeSSE(id, event string, value any) ([]byte, error) {

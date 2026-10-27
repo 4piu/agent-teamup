@@ -34,7 +34,7 @@ func bootstrapTestAgent(t *testing.T, fixture *apiFixture, subject string) (stri
 	return value.SessionHandle, value.Member.ID
 }
 
-func TestEventStreamCursorBelowFloorReturnsGone(t *testing.T) {
+func TestEventStreamCursorBelowFloorReturnsResetSnapshot(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := bootstrapOperator(t, fixture, true)
 	var watermark int64
@@ -47,9 +47,20 @@ func TestEventStreamCursorBelowFloorReturnsGone(t *testing.T) {
 	if _, err := fixture.store.DB().Exec(`UPDATE project_sequence SET floor=?`, watermark); err != nil {
 		t.Fatal(err)
 	}
-	response := fixture.request(http.MethodGet, fmt.Sprintf("/v1/events?after_sequence=%d", watermark-1), "", handle, map[string]string{"Accept": "text/event-stream"})
-	if response.Code != http.StatusGone || !strings.Contains(response.Body.String(), `"code":"cursor_expired"`) {
-		t.Fatalf("expired cursor status=%d body=%s", response.Code, response.Body.String())
+	server := httptest.NewServer(fixture.handler)
+	defer server.Close()
+	request, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/v1/events?after_sequence=%d", server.URL, watermark-1), nil)
+	request.Header.Set("Authorization", session.AuthorizationScheme+" "+handle)
+	request.Header.Set("Accept", "text/event-stream")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	frame := readSSEEvent(t, bufio.NewReader(response.Body))
+	if response.StatusCode != http.StatusOK || !strings.Contains(frame, "event: live.snapshot") ||
+		!strings.Contains(frame, fmt.Sprintf("id: %d", watermark)) || !strings.Contains(frame, `"cursor_reset":true`) {
+		t.Fatalf("expired cursor status=%d frame=%q", response.StatusCode, frame)
 	}
 }
 
@@ -77,7 +88,6 @@ func TestEventStreamKeepaliveDoesNotScanDurableStorage(t *testing.T) {
 	}
 	defer response.Body.Close()
 	reader := bufio.NewReader(response.Body)
-	_ = readSSEEvent(t, reader)
 	for offset := 20; offset <= 60; offset += 20 {
 		keepalives <- time.Unix(int64(offset), 0)
 		_ = readSSEEvent(t, reader)
@@ -110,7 +120,6 @@ func TestDurableWakesAreMicroBatched(t *testing.T) {
 	}
 	defer response.Body.Close()
 	reader := bufio.NewReader(response.Body)
-	_ = readSSEEvent(t, reader)
 	channels := fixture.request(http.MethodGet, "/v1/channels", "", handle, nil)
 	var list struct {
 		Channels []channelDocument `json:"channels"`
@@ -245,7 +254,7 @@ func TestSSEInitialReplayWakePrivacyAndShutdown(t *testing.T) {
 
 	httpServer := httptest.NewServer(fixture.handler)
 	defer httpServer.Close()
-	request, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/v1/events?after_sequence=%d", httpServer.URL, snapshot.ThroughSequence), nil)
+	request, err := http.NewRequest(http.MethodGet, httpServer.URL+"/v1/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +270,9 @@ func TestSSEInitialReplayWakePrivacyAndShutdown(t *testing.T) {
 	}
 	reader := bufio.NewReader(response.Body)
 	first := readSSEEvent(t, reader)
-	if !strings.Contains(first, "event: live.snapshot") || strings.Contains(first, "id:") || strings.Contains(first, "session_id") || strings.Contains(first, handle) {
+	if !strings.Contains(first, "event: live.snapshot") || !strings.Contains(first, fmt.Sprintf("id: %d", snapshot.ThroughSequence)) ||
+		!strings.Contains(first, `"cursor_reset":true`) || !strings.Contains(first, fmt.Sprintf(`"cursor":%d`, snapshot.ThroughSequence)) ||
+		strings.Contains(first, "session_id") || strings.Contains(first, handle) {
 		t.Fatalf("unsafe first SSE event: %q", first)
 	}
 	evidence := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
@@ -332,11 +343,9 @@ func TestEventCursorValidationBeforeHeaders(t *testing.T) {
 		path   string
 		header string
 	}{
-		{"/v1/events", ""},
 		{"/v1/events?after_sequence=-1", ""},
 		{"/v1/events?after_sequence=0&unknown=1", ""},
 		{"/v1/events?after_sequence=0", "1"},
-		{"/v1/events?after_sequence=9223372036854775807", ""},
 	} {
 		request := httptest.NewRequest(http.MethodGet, test.path, nil)
 		request.Header.Set("Authorization", session.AuthorizationScheme+" "+handle)
@@ -375,9 +384,6 @@ func TestEventCursorLastEventIDAndMatchingDualResume(t *testing.T) {
 		if response.StatusCode != http.StatusOK {
 			t.Fatalf("resume %s status=%d", path, response.StatusCode)
 		}
-		if first := readSSEEvent(t, bufio.NewReader(response.Body)); !strings.Contains(first, "event: live.snapshot") {
-			t.Fatalf("resume first event=%q", first)
-		}
 		response.Body.Close()
 	}
 }
@@ -403,7 +409,6 @@ func TestSSEDoesNotRenewLeaseAndClosesAtDeadline(t *testing.T) {
 		t.Fatalf("SSE advertised a renewed lease: %v", response.Header)
 	}
 	reader := bufio.NewReader(response.Body)
-	_ = readSSEEvent(t, reader)
 	done := make(chan error, 1)
 	go func() {
 		_, readErr := io.ReadAll(reader)
@@ -450,7 +455,6 @@ SET next = (SELECT max(sequence) + 1 FROM durable_events) WHERE singleton = 1`);
 	}
 	defer response.Body.Close()
 	reader := bufio.NewReader(response.Body)
-	_ = readSSEEvent(t, reader)
 	cursor := readSSEEvent(t, reader)
 	wantID := fmt.Sprintf("id: %d", through)
 	wantData := fmt.Sprintf(`"through_sequence":%d`, through)

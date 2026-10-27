@@ -8,6 +8,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 func (r *Repository) onlineMemberIDsLocked(ctx context.Context, database queryer) (map[string]bool, error) {
@@ -258,6 +259,59 @@ func (r *Repository) RegisterLive(ctx context.Context, credential session.Creden
 		r.resetWakeLocked(ctx, snapshot.ActingMemberID, WakeReasonReset)
 	}
 	return registration, snapshot, err
+}
+
+// RegisterLiveCursor atomically records the durable bounds, registers the
+// subscriber, and captures the reset snapshot when the supplied cursor cannot
+// be resumed. A missing cursor always resets.
+func (r *Repository) RegisterLiveCursor(ctx context.Context, credential session.Credential, after int64, present bool) (LiveRegistration, session.Session, LiveSnapshot, int64, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.drainRequested.Load() {
+		return LiveRegistration{}, session.Session{}, LiveSnapshot{}, 0, false, ErrServerStopping
+	}
+	snapshot, err := r.lookupSessionLocked(ctx, credential)
+	if err != nil {
+		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
+	}
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	watermark, err := storage.ProjectSequenceWatermark(ctx, tx)
+	if err != nil {
+		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
+	}
+	floor, err := storage.ProjectSequenceFloor(ctx, tx)
+	if err != nil {
+		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
+	}
+	reset := !present || after < floor || after > watermark
+	registration, err := r.live.register(snapshot.ID)
+	if err != nil {
+		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
+	}
+	if snapshot.Role == session.RoleAgent && snapshot.ActingMemberID != "" {
+		r.resetWakeLocked(ctx, snapshot.ActingMemberID, WakeReasonReset)
+	}
+	var live LiveSnapshot
+	if reset {
+		if err := r.syncAllLiveMembersLocked(ctx); err != nil {
+			r.live.unregister(registration)
+			return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
+		}
+		live, err = r.live.capture(registration)
+		if err != nil {
+			r.live.unregister(registration)
+			return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		r.live.unregister(registration)
+		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
+	}
+	return registration, snapshot, live, watermark, reset, nil
 }
 
 // RegisterExternalLive allocates an event subscriber that has no room member

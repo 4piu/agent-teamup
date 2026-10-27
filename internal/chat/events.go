@@ -17,6 +17,28 @@ const (
 	maxPublicEventLimit     = 100
 )
 
+// PublicEventBounds returns the current retained floor and committed high
+// watermark from one read transaction.
+func (r *Repository) PublicEventBounds(ctx context.Context) (int64, int64, error) {
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	watermark, err := storage.ProjectSequenceWatermark(ctx, tx)
+	if err != nil {
+		return 0, 0, err
+	}
+	floor, err := storage.ProjectSequenceFloor(ctx, tx)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return floor, watermark, nil
+}
+
 // ListPublicEvents scans at most limit durable rows. Filtering advances
 // ThroughSequence so callers can safely resume beyond private or unknown rows.
 func (r *Repository) ListPublicEvents(ctx context.Context, afterSequence int64, limit int) (PublicEventPage, error) {
