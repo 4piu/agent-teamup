@@ -170,35 +170,37 @@ func TestC10RenderUsesLiveExcerptBytes(t *testing.T) {
 		t.Fatalf("with excerpt_bytes 100 the rendered body is %d bytes (marker %v), want 100 and the marker", n, marker)
 	}
 	doc := f.doc(handle)
-	wrote := time.Now()
 	if r := f.put(handle, "settings", doc.Revision, map[string]any{"excerpt_bytes": 600}); r.Status != 200 {
 		t.Fatalf("write: %d %s", r.Status, r.Body)
 	}
+	wrote := time.Now() // the PUT's success response
 	if out, code := send(strings.Repeat("b", 2000)); code != 0 {
 		t.Fatalf("send after write (exit %d):\n%s", code, out)
 	}
-	// A8: the connector applies the new value within 5 s of the write. Until
-	// then the old value is allowed; once applied, the old value must never
-	// come back. Poll the render, record the time to 600 bytes.
+	// A8, fixed in advance: one render every 250 ms from the PUT response
+	// until 5 s, every sample recorded. The sequence must be zero or more
+	// 100-byte renders, then 600-byte renders through the end of the window,
+	// each with the excerpt marker. At least one 600 must appear by 5 s. A 100
+	// after a 600, any third length, or a missing marker fails. The window is
+	// never extended.
 	const bound = 5 * time.Second
-	var reached time.Duration
-	var seen []string
-	for time.Since(wrote) <= bound {
-		n, marker := renderedBody(host.inbox(), 'b', 2000)
-		seen = append(seen, fmt.Sprintf("%dms:%d", time.Since(wrote).Milliseconds(), n))
-		if n == 600 && marker {
-			reached = time.Since(wrote)
+	var samples []renderSample
+	for next := time.Duration(0); ; next += 250 * time.Millisecond {
+		if wait := next - time.Since(wrote); wait > 0 {
+			time.Sleep(wait)
+		}
+		if time.Since(wrote) > bound {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		n, marker := renderedBody(host.inbox(), 'b', 2000)
+		samples = append(samples, renderSample{time.Since(wrote), n, marker})
 	}
-	if reached == 0 {
-		t.Fatalf("after excerpt_bytes 600 the rendered body did not reach 600 bytes within %s (A8); observed (elapsed:bytes): %v", bound, seen)
+	first600, failure, trace := renderOrder(samples, bound)
+	t.Logf("C-10 render samples (every 250 ms from the PUT response): %v", trace)
+	if failure != "" {
+		t.Fatalf("A8 ordering oracle: %s\nsamples: %v", failure, trace)
 	}
-	t.Logf("C-10 render reached excerpt_bytes 600 after %s (observed %v)", reached, seen)
-	if n, marker := renderedBody(host.inbox(), 'b', 2000); n != 600 || !marker {
-		t.Fatalf("after the new value was applied the render went back to %d bytes (marker %v); the old value must never come back (A8)", n, marker)
-	}
+	t.Logf("C-10 render first reached 600 bytes at %s", first600)
 }
 
 // C-11, read through real tool results, per the connector's rendering
@@ -272,4 +274,46 @@ func (h *claudeHost) roomPolicy() roomPolicy {
 		h.t.Fatalf("read_instructions room:true is not the room policy JSON: %v\n%s", err, out)
 	}
 	return policy
+}
+
+type renderSample struct {
+	at     time.Duration
+	n      int
+	marker bool
+}
+
+// renderOrder applies the A8 ordering oracle to the samples: zero or more
+// 100-byte renders, then 600-byte renders to the end; at least one 600; no 100
+// after a 600; no third length; every sample has the marker. It returns the
+// time of the first 600 (-1 if none), the first failure ("" if none) and the
+// trace of every sample.
+func renderOrder(samples []renderSample, bound time.Duration) (time.Duration, string, []string) {
+	first600 := time.Duration(-1)
+	var failure string
+	var trace []string
+	for _, sm := range samples {
+		trace = append(trace, fmt.Sprintf("%dms:%dB:marker=%v", sm.at.Milliseconds(), sm.n, sm.marker))
+		switch {
+		case !sm.marker:
+			if failure == "" {
+				failure = fmt.Sprintf("sample at %s has no excerpt marker", sm.at)
+			}
+		case sm.n == 600:
+			if first600 < 0 {
+				first600 = sm.at
+			}
+		case sm.n == 100:
+			if first600 >= 0 && failure == "" {
+				failure = fmt.Sprintf("the render went back to 100 bytes at %s after reaching 600 at %s", sm.at, first600)
+			}
+		default:
+			if failure == "" {
+				failure = fmt.Sprintf("sample at %s rendered %d bytes, neither the old 100 nor the new 600", sm.at, sm.n)
+			}
+		}
+	}
+	if failure == "" && first600 < 0 {
+		failure = fmt.Sprintf("600 bytes did not appear within %s of the write", bound)
+	}
+	return first600, failure, trace
 }
