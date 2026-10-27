@@ -53,9 +53,13 @@ def teamup(*args, check=True):
 
 
 def install(b):
-    out = subprocess.run(["sh", os.path.join(repo, "scripts", "install.sh"), "local", "--project", project, "--binary", b],
-                         cwd=repo, env=dict(env, GOWORK="off", GOPROXY="off", GOSUMDB="off", CGO_ENABLED="0"),
-                         capture_output=True, text=True)
+    entry = os.path.join(root, "teamup-entry")
+    built = subprocess.run(["go", "build", "-o", entry, "./cmd/teamup"], cwd=repo,
+                           env=dict(env, GOWORK="off", GOPROXY="off", GOSUMDB="off", CGO_ENABLED="0"),
+                           capture_output=True, text=True)
+    if built.returncode != 0:
+        raise SystemExit(f"build teamup entry: {built.stdout}{built.stderr}")
+    out = subprocess.run([entry, "install", b], cwd=project, env=env, capture_output=True, text=True)
     if out.returncode != 0:
         raise SystemExit(f"install {b}: {out.stdout}{out.stderr}")
 

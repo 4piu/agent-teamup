@@ -134,8 +134,7 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	})
 
 	runReleaseCommand(t, target, project, environment, "init", ".")
-	runReleaseCommand(t, filepath.Join(repository, "scripts", "install.sh"), repository, environment,
-		"local", "--project", project, "--binary", bootstrap)
+	runReleaseCommand(t, target, project, environment, "install", bootstrap)
 	runReleaseCommand(t, target, project, environment, "server", "on-demand", "on")
 	dryRun := runReleaseCommand(t, target, project, environment, "connector", "codex", "install", "--dry-run")
 	if !bytes.Contains(dryRun, []byte("Dry run only")) {
@@ -207,7 +206,7 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 	t.Helper()
 	checks := map[string][]string{
 		"docs/quick-team.md": {
-			"./scripts/dev.sh bootstrap", "./scripts/dev.sh teamup server up -d",
+			"teamup install --from", "teamup server up -d",
 			"teamup connector codex install --dry-run", "teamup connector copilot install --dry-run",
 			"teamup connector opencode install --dry-run",
 			"teamup chat members", "teamup chat channels", "teamup chat send", "teamup chat watch",
@@ -218,21 +217,24 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 			".teamup/data/room.sqlite3",
 		},
 		"docs/plugins.md": {
-			"./scripts/dev.sh install-plugin session-manager", "./scripts/dev.sh install-plugin webui",
+			"teamup install --from <checkout> --plugin session-manager", "teamup install --from <checkout> --plugin webui",
 			"teamup webui", "teamup enable teamup.session-manager",
 			"teamup service operations teamup.session-manager",
 			"teamup enable teamup.discord-bridge", "teamup server up -d",
 			"teamup plugin remove teamup.session-manager",
 		},
 		"docs/development.md": {
-			"./scripts/dev.sh bootstrap", "./scripts/dev.sh build-plugin session-manager",
-			"./scripts/dev.sh install-plugin session-manager", "./scripts/dev.sh clean",
+			"go run ./cmd/teamup self-update --from", "teamup install --from",
+			"teamup install --from <checkout> --plugin session-manager",
 		},
 	}
 	for relative, required := range checks {
 		data, err := os.ReadFile(filepath.Join(repository, relative))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte("scripts/dev.sh")) || bytes.Contains(data, []byte("scripts/install.sh")) {
+			t.Errorf("%s still documents a removed development script", relative)
 		}
 		for _, value := range required {
 			if !bytes.Contains(data, []byte(value)) {
@@ -243,6 +245,9 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 	readme, err := os.ReadFile(filepath.Join(repository, "README.md"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if bytes.Contains(readme, []byte("scripts/dev.sh")) || !bytes.Contains(readme, []byte("teamup install --from")) {
+		t.Error("README.md does not describe only the teamup install --from flow")
 	}
 	if !bytes.Contains(readme, []byte("docs/plugins.md")) {
 		t.Error("README.md does not link the optional plugins guide")

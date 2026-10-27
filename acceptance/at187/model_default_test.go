@@ -112,11 +112,7 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(root, core, "init", project)
-	if localInstaller := os.Getenv("AT187_LOCAL_INSTALLER"); localInstaller != "" {
-		must(source, localInstaller, "local", "--project", project, "--binary", core)
-	} else {
-		must(source, "sh", filepath.Join(source, "scripts/install.sh"), "local", "--project", project, "--binary", core)
-	}
+	must(project, installer, "install", core)
 	core = filepath.Join(project, ".teamup/bin/teamup-core")
 	t.Cleanup(func() {
 		_, err := command(project, core, "server", "down", "--force")

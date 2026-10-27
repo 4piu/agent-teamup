@@ -142,8 +142,9 @@ func TestR8LocalProjectInstallSelectsExecutable(t *testing.T) {
 	if output, err := releaseCommand(sourceBinary, project, environment, "plugin", "list", "--json"); err == nil {
 		t.Fatalf("unselected executable ran a project command: %s", output)
 	}
-	runReleaseCommand(t, filepath.Join(repository, "scripts", "install.sh"), repository, environment,
-		"local", "--project", project, "--binary", sourceBinary)
+	entry := filepath.Join(root, "teamup")
+	buildBinary(t, repository, entry, "./cmd/teamup")
+	runReleaseCommand(t, entry, project, environment, "install", sourceBinary)
 	selected := filepath.Join(project, ".teamup", "bin", "teamup-core")
 	selectedBytes, err := os.ReadFile(selected)
 	if err != nil {

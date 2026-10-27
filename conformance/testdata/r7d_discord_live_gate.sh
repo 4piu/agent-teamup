@@ -428,8 +428,7 @@ prepare() {
     cd "$TEAMUP_R7D_PROJECT"
     HOME="$TEAMUP_R7D_HOME" "$TEAMUP_R7D_SOURCE_BIN" init . >/dev/null
   )
-  GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
-    "$repo/scripts/install.sh" local --project "$TEAMUP_R7D_PROJECT" --binary "$TEAMUP_R7D_SOURCE_BIN" >/dev/null
+  run_manager install "$TEAMUP_R7D_SOURCE_BIN" >/dev/null
   [[ -x $TEAMUP_R7D_TEAMUP_BIN ]] || die "project executable installation did not select Teamup"
   run_teamup connector "$TEAMUP_R7D_AGENT_CONNECTOR" install >/dev/null
   case "$TEAMUP_R7D_AGENT_CONNECTOR" in

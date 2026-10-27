@@ -110,9 +110,16 @@ func newRoom(t *testing.T) *room {
 		t.Fatal(err)
 	}
 	sourceRoot := filepath.Dir(strings.TrimSpace(string(module)))
-	install := exec.Command("sh", filepath.Join(sourceRoot, "scripts", "install.sh"), "local", "--project", r.path, "--binary", binary)
-	install.Dir = sourceRoot
-	install.Env = append(append([]string{}, r.env...), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	entry := filepath.Join(root, "teamup-entry")
+	build := exec.Command("go", "build", "-o", entry, "./cmd/teamup")
+	build.Dir = sourceRoot
+	build.Env = append(append([]string{}, r.env...), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build teamup entry: %v\n%s", err, output)
+	}
+	install := exec.Command(entry, "install", binary)
+	install.Dir = r.path
+	install.Env = append([]string{}, r.env...)
 	if output, err := install.CombinedOutput(); err != nil {
 		t.Fatalf("scratch install: %v\n%s", err, output)
 	}

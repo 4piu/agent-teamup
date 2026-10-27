@@ -31,7 +31,7 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 		`TEAMUP_R7D_PREPARE_DONE=0`,
 		`if ((TEAMUP_R7D_PREPARE_DONE == 0))`,
 		`TEAMUP_R7D_RUNNER_SHA256=$(sha256sum "$TEAMUP_R7D_RUNNER"`,
-		`"$repo/scripts/install.sh" local --project "$TEAMUP_R7D_PROJECT" --binary "$TEAMUP_R7D_SOURCE_BIN"`,
+		`run_manager install "$TEAMUP_R7D_SOURCE_BIN"`,
 		`run_manager install "$TEAMUP_R7D_PLUGIN_DIR"`,
 		`run_teamup plugin remove "$plugin_id"`,
 		`printf '  %s agent %q\n' "$TEAMUP_R7D_RUNNER" "$TEAMUP_R7D_ROOT"`,
@@ -53,7 +53,10 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 	if bytes.Contains(script, []byte("pgrep -f")) {
 		t.Error("live runner must compare executable paths literally, not as pgrep regular expressions")
 	}
-	pin := bytes.Index(script, []byte(`"$repo/scripts/install.sh" local --project "$TEAMUP_R7D_PROJECT" --binary "$TEAMUP_R7D_SOURCE_BIN"`))
+	if bytes.Contains(script, []byte("scripts/install.sh")) {
+		t.Error("live runner must install through the teamup entry, not the removed install script")
+	}
+	pin := bytes.Index(script, []byte(`run_manager install "$TEAMUP_R7D_SOURCE_BIN"`))
 	install := bytes.Index(script, []byte(`run_teamup connector "$TEAMUP_R7D_AGENT_CONNECTOR" install`))
 	start := bytes.Index(script, []byte("run_teamup server up -d"))
 	if pin < 0 || install < 0 || start < 0 || pin >= install || install >= start {

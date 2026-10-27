@@ -540,9 +540,10 @@ func TestDiagnosticFailureDoesNotBlockStartup(t *testing.T) {
 }
 
 type runtimeHarness struct {
-	root string
-	bin  string
-	env  []string
+	root  string
+	bin   string
+	entry string
+	env   []string
 }
 
 func newRuntimeHarness(t *testing.T) *runtimeHarness {
@@ -571,6 +572,13 @@ func newRuntimeHarness(t *testing.T) *runtimeHarness {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build teamup: %v\n%s", err, output)
 	}
+	entry := filepath.Join(root, "teamup-entry")
+	buildEntry := exec.Command("go", "build", "-o", entry, "../teamup")
+	buildEntry.Dir = "."
+	buildEntry.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+	if output, err := buildEntry.CombinedOutput(); err != nil {
+		t.Fatalf("build teamup entry: %v\n%s", err, output)
+	}
 	home := filepath.Join(root, "home")
 	runtimeDirectory := filepath.Join(root, "run")
 	for _, directory := range []string{home, runtimeDirectory} {
@@ -598,7 +606,7 @@ func newRuntimeHarness(t *testing.T) *runtimeHarness {
 			t.Setenv(parts[0], parts[1])
 		}
 	}
-	return &runtimeHarness{root: root, bin: bin, env: env}
+	return &runtimeHarness{root: root, bin: bin, entry: entry, env: env}
 }
 
 func (harness *runtimeHarness) newProject(t *testing.T, name string) string {
@@ -617,11 +625,9 @@ func (harness *runtimeHarness) newProjectAt(t *testing.T, path string) string {
 	// Black-box flows verify wake, read and acknowledge routing, not the
 	// normal-delay countdown, so each admission must wake without a 60s wait.
 	setConfigInt(t, path, "normal_delay_ms", 0)
-	install := exec.Command("sh", filepath.Join("..", "..", "scripts", "install.sh"),
-		"local", "--project", path, "--binary", harness.bin)
-	install.Dir = "."
-	install.Env = append(append([]string{}, harness.env...),
-		"GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	install := exec.Command(harness.entry, "install", harness.bin)
+	install.Dir = path
+	install.Env = append([]string{}, harness.env...)
 	if output, err := install.CombinedOutput(); err != nil {
 		t.Fatalf("install project executable: %v\n%s", err, output)
 	}

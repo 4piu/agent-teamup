@@ -157,11 +157,9 @@ func (harness *conformanceHarness) project(t *testing.T, name string) string {
 	// These flows verify native wake, read and acknowledge routing, not the
 	// normal-delay countdown, so each admission must wake without a 60s wait.
 	setProjectIntSetting(t, project, "normal_delay_ms", 0)
-	install := exec.Command("sh", filepath.Join("..", "scripts", "install.sh"),
-		"local", "--project", project, "--binary", harness.teamup)
-	install.Dir = "."
-	install.Env = append(append([]string{}, harness.env...),
-		"GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	install := exec.Command(harness.manager, "install", harness.teamup)
+	install.Dir = project
+	install.Env = append([]string{}, harness.env...)
 	if output, err := install.CombinedOutput(); err != nil {
 		t.Fatalf("install project executable: %v\n%s", err, output)
 	}

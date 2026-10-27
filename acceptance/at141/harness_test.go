@@ -179,9 +179,16 @@ func newRoomWith(t *testing.T, initBinary, binary string) *room {
 // install installs a teamup binary into the project, as an install does.
 func (r *room) install(binary string) {
 	r.t.Helper()
-	install := exec.Command("sh", filepath.Join(moduleRoot(), "scripts", "install.sh"), "local", "--project", r.path, "--binary", binary)
-	install.Dir = moduleRoot()
-	install.Env = append(append([]string{}, r.env...), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	entry := filepath.Join(r.root, "teamup-entry")
+	build := exec.Command("go", "build", "-o", entry, "./cmd/teamup")
+	build.Dir = moduleRoot()
+	build.Env = append(append([]string{}, r.env...), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if output, err := build.CombinedOutput(); err != nil {
+		r.t.Fatalf("build teamup entry: %v\n%s", err, output)
+	}
+	install := exec.Command(entry, "install", binary)
+	install.Dir = r.path
+	install.Env = append([]string{}, r.env...)
 	if output, err := install.CombinedOutput(); err != nil {
 		r.t.Fatalf("install %s: %v\n%s", binary, err, output)
 	}

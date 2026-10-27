@@ -1,0 +1,420 @@
+//go:build acceptance
+
+package p1install
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// C-1: the first install from a checkout, through `go run`, leaves a plain
+// executable at ~/.local/bin/teamup that reports the checkout's commit.
+func TestC1FirstInstallFromSource(t *testing.T) {
+	s := newSandbox(t)
+	checkout := s.checkout("checkout")
+	head := gitHead(t, checkout)
+	out, errOut, code := s.runExe(checkout, "go", "run", "./cmd/teamup", "self-update", "--from", checkout)
+	if code != 0 {
+		t.Fatalf("go run ./cmd/teamup self-update --from %s: exit %d\nstdout:\n%s\nstderr:\n%s", checkout, code, out, errOut)
+	}
+	info, err := os.Lstat(s.teamup())
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o755 {
+		t.Fatalf("%s: want a regular file with mode 0755, got %v (err %v)", s.teamup(), info, err)
+	}
+	version, _, code := s.run(s.root, "version", "--json")
+	if code != 0 {
+		t.Fatalf("installed entry version --json exited %d: %s", code, version)
+	}
+	var reported struct {
+		Manager struct {
+			Commit string `json:"commit"`
+			Dirty  *bool  `json:"dirty"`
+		} `json:"manager"`
+	}
+	if err := json.Unmarshal([]byte(version), &reported); err != nil {
+		t.Fatalf("version --json is not JSON: %v\n%s", err, version)
+	}
+	if reported.Manager.Commit != head || reported.Manager.Dirty == nil || *reported.Manager.Dirty {
+		t.Fatalf("installed entry reports commit %q dirty %v; want commit %s and dirty=false\n%s", reported.Manager.Commit, reported.Manager.Dirty, head, version)
+	}
+	if !strings.Contains(out+errOut, pathHint) {
+		t.Fatalf("~/.local/bin is not on PATH, yet the hint %q is missing:\n%s%s", pathHint, out, errOut)
+	}
+}
+
+// C-2: from a project, `teamup install --from <checkout>` then plain teamup.
+func TestC2InstallFromFolderThenPlainTeamup(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	checkout := s.checkout("checkout")
+	head := gitHead(t, checkout)
+	out := s.must(s.project, "install", "--from", checkout)
+	short := head[:7]
+	if !regexp.MustCompile(`Installed core from .* at ` + short + `\w*\.?`).MatchString(out) {
+		t.Fatalf("install output has no \"Installed core from <path> at <short commit>\" line:\n%s", out)
+	}
+	source := objectAt(t, s.record(), "core", "source")
+	if source["kind"] != "dir" || source["path"] != canonical(t, checkout) || source["commit"] != head || source["dirty"] != false {
+		t.Fatalf("core source = %v; want kind dir, path %s, commit %s, dirty false", source, canonical(t, checkout), head)
+	}
+	version := s.must(s.project, "version")
+	want := "from " + canonical(t, checkout) + " at "
+	if !strings.Contains(version, want) || strings.Contains(version, "uncommitted changes") {
+		t.Fatalf("version has no %q line for a clean checkout:\n%s", want, version)
+	}
+	s.must(s.project, "server", "up", "-d")
+	s.must(s.project, "chat", "members")
+}
+
+// C-3: reinstalling an edited checkout keeps the commit, marks it dirty and
+// changes the core; with the room running the quiescence refusal is unchanged.
+func TestC3ReinstallAfterEdit(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	checkout := s.checkout("checkout")
+	head := gitHead(t, checkout)
+	s.must(s.project, "install", "--from", checkout)
+	before := s.coreSHA()
+	editCore(t, checkout, "C3")
+	s.must(s.project, "server", "up", "-d")
+	running := snapshot(t, filepath.Join(s.project, ".teamup", "bin"))
+	s.expectRefusal(s.project, "project server is active; stop it before installing", "install", "--from", checkout)
+	assertSame(t, "refused install with the room running", running, snapshot(t, filepath.Join(s.project, ".teamup", "bin")))
+	s.must(s.project, "server", "down", "--force")
+	s.must(s.project, "install", "--from", checkout)
+	source := objectAt(t, s.record(), "core", "source")
+	if source["commit"] != head || source["dirty"] != true {
+		t.Fatalf("after editing a tracked file core source = %v; want commit %s and dirty true", source, head)
+	}
+	if s.coreSHA() == before {
+		t.Fatal("core executable did not change after the edit")
+	}
+	if version := s.must(s.project, "version"); !strings.Contains(version, "(uncommitted changes)") {
+		t.Fatalf("version does not flag the uncommitted build:\n%s", version)
+	}
+}
+
+// wrapperCore writes an executable that reports the real core's management
+// info with the entry-protocol fields replaced, and logs every invocation.
+// Everything else is passed to the real core unchanged.
+func wrapperCore(t *testing.T, dir, name, minEntry, entry string) (path, log string) {
+	t.Helper()
+	path, log = filepath.Join(dir, name), filepath.Join(dir, name+".log")
+	script := "#!/bin/sh\n" +
+		"echo \"$*\" >> '" + log + "'\n" +
+		"if [ \"$1\" = __management ] && [ \"$2\" = info ]; then\n" +
+		"  '" + coreBin + "' \"$@\" | sed -E 's/\"min_entry_protocol\":[0-9]+/\"min_entry_protocol\":" + minEntry + "/; s/\"entry_protocol\":[0-9]+/\"entry_protocol\":" + entry + "/'\n" +
+		"else exec '" + coreBin + "' \"$@\"; fi\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path, log
+}
+
+func readLog(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// C-4: a core that needs a newer entry is refused before it runs; a core at an
+// equal protocol is accepted.
+func TestC4EntryTooOld(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	s.must(s.project, "install", coreBin)
+	s.must(s.project, "chat", "members") // equal protocol is accepted
+	newer, log := wrapperCore(t, s.root, "core-needs-newer-entry", "999999", "999999")
+	s.must(s.project, "install", newer)
+	before := readLog(t, log)
+	all := s.expectRefusal(s.project, entryOldText, "chat", "members")
+	if !strings.Contains(all, "teamup self-update --from ") {
+		t.Fatalf("refusal lacks the self-update remedy:\n%s", all)
+	}
+	if added := strings.TrimPrefix(readLog(t, log), before); strings.Contains(added, "chat") {
+		t.Fatalf("the core was executed for the refused command; new invocations:\n%s", added)
+	}
+}
+
+// C-5: a protected project takes only committed, --from builds with the flag.
+func TestC5ProtectedProject(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	s.must(s.project, "protect", "on")
+	if out := s.must(s.project, "protect"); strings.TrimSpace(out) != "protected" {
+		t.Fatalf("teamup protect printed %q, want \"protected\"", out)
+	}
+	clean := s.checkout("clean")
+	dirty := s.checkout("dirty")
+	editCore(t, dirty, "C5")
+	before := snapshot(t, s.project)
+	s.expectRefusal(s.project, protectedText, "install", "--from", clean)
+	s.expectRefusal(s.project, dirtyText, "install", "--from", dirty, "--confirm-protected")
+	assertSame(t, "refused protected installs", before, snapshot(t, s.project))
+	s.must(s.project, "install", "--from", clean, "--confirm-protected")
+	if _, err := os.Stat(filepath.Join(s.project, ".teamup", "bin", "teamup-core")); err != nil {
+		t.Fatalf("clean install with the flag left no core: %v", err)
+	}
+	s.must(s.project, "protect", "off")
+	if out := s.must(s.project, "protect"); strings.TrimSpace(out) != "not protected" {
+		t.Fatalf("teamup protect printed %q, want \"not protected\"", out)
+	}
+}
+
+// restrictedPath builds a PATH folder holding only the named tools.
+func restrictedPath(t *testing.T, dir string, tools ...string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		real, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatalf("%s is needed for the test: %v", tool, err)
+		}
+		if err := os.Symlink(real, filepath.Join(dir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// C-6: npm missing for the Web UI plugin is refused before any change.
+func TestC6MissingTool(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	checkout := s.checkout("checkout")
+	only := restrictedPath(t, filepath.Join(s.root, "tools"), "go", "git", "sh")
+	s.env = append(s.env, "PATH="+only)
+	before := snapshot(t, s.project)
+	s.expectRefusal(s.project, "Building from source needs npm. Install it and try again.", "install", "--from", checkout, "--plugin", "webui")
+	assertSame(t, "install without npm", before, snapshot(t, s.project))
+}
+
+// C-7: a failed build leaves the project unchanged, names the part, and
+// leaves no build folder behind.
+func TestC7FailedBuild(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	checkout := s.checkout("checkout")
+	breakBuild(t, checkout, "cmd/teamup-core/main.go")
+	before := snapshot(t, s.project)
+	out, errOut, code := s.run(s.project, "install", "--from", checkout)
+	if code == 0 || !strings.Contains(strings.ToLower(out+errOut), "core") {
+		t.Fatalf("broken core build: exit %d, want failure naming the core part\n%s%s", code, out, errOut)
+	}
+	assertSame(t, "failed build", before, snapshot(t, s.project))
+	if left := s.buildFolders(); len(left) != 0 {
+		t.Fatalf("build folders remain after a failed build: %v", left)
+	}
+}
+
+// C-8: setup files point at the invoked entry, and the command says so.
+func TestC8SetupFilePath(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	s.must(s.project, "install", coreBin)
+	out := s.must(s.project, "connector", "claude", "install")
+	want := "Setup files point to " + s.teamup() + "."
+	if !strings.Contains(out, want) {
+		t.Fatalf("connector install output lacks %q:\n%s", want, out)
+	}
+	found := false
+	for _, name := range []string{".mcp.json", filepath.Join(".claude", "settings.json")} {
+		if data, err := os.ReadFile(filepath.Join(s.project, name)); err == nil && strings.Contains(string(data), s.teamup()) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no written Claude setup entry contains %s", s.teamup())
+	}
+}
+
+// C-9: the later sources are refused with the same exact text.
+func TestC9UnsupportedSources(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	before := snapshot(t, s.project)
+	for _, source := range []string{"git:x@y", "release:1.0"} {
+		s.expectRefusal(s.project, unsupportedText, "install", "--from", source)
+	}
+	assertSame(t, "unsupported sources", before, snapshot(t, s.project))
+}
+
+// C-11: an install that fails before or inside the commit changes nothing.
+// (a) uses a real build failure in the second plugin. (b) and (c) use a
+// filesystem fault at the stage that follows the plugin publication: the core
+// folder, then the project folder that holds the record.
+func TestC11OneInstallTransaction(t *testing.T) {
+	prepare := func(t *testing.T) (*sandbox, string) {
+		s := newSandbox(t)
+		s.installEntry()
+		s.initProject()
+		checkout := s.checkout("checkout")
+		s.must(s.project, "install", "--from", checkout, "--core")
+		return s, checkout
+	}
+	pluginDirs := func(s *sandbox) []string {
+		entries, _ := os.ReadDir(filepath.Join(s.project, ".teamup", "plugins"))
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return names
+	}
+	t.Run("a second plugin build fails", func(t *testing.T) {
+		s, checkout := prepare(t)
+		breakBuild(t, checkout, "plugins/discord-bridge/cmd/teamup-discord-bridge/main.go")
+		before, plugins := snapshot(t, s.project), pluginDirs(s)
+		out, errOut, code := s.run(s.project, "install", "--from", checkout, "--plugin", "session-manager", "--plugin", "discord-bridge")
+		if code == 0 {
+			t.Fatalf("install with a broken second plugin succeeded:\n%s%s", out, errOut)
+		}
+		assertSame(t, "(a)", before, snapshot(t, s.project))
+		if got := pluginDirs(s); len(got) != len(plugins) {
+			t.Fatalf("(a) left published plugin bundles: %v", got)
+		}
+	})
+	for name, dir := range map[string]string{"b staging the core fails after the plugins are published": ".teamup/bin", "c the record write fails": ".teamup"} {
+		t.Run(name, func(t *testing.T) {
+			s, checkout := prepare(t)
+			editCore(t, checkout, "C11")
+			before, plugins, coreBefore := snapshot(t, s.project), pluginDirs(s), s.coreSHA()
+			locked := filepath.Join(s.project, dir)
+			if err := os.Chmod(locked, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			defer os.Chmod(locked, 0o700)
+			out, errOut, code := s.run(s.project, "install", "--from", checkout, "--core", "--plugin", "session-manager")
+			_ = os.Chmod(locked, 0o700)
+			if code == 0 {
+				t.Fatalf("install succeeded with %s unwritable:\n%s%s", dir, out, errOut)
+			}
+			assertSame(t, name, before, snapshot(t, s.project))
+			if s.coreSHA() != coreBefore {
+				t.Fatal("core changed")
+			}
+			if got := pluginDirs(s); len(got) != len(plugins) {
+				t.Fatalf("%s left published plugin bundles: %v", name, got)
+			}
+		})
+	}
+}
+
+// C-12: a SIGKILLed build leaves a folder; the next install --from removes it.
+func TestC12SigkillLeftover(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	checkout := s.checkout("checkout")
+	before := snapshot(t, s.project)
+	killed := exec.Command(s.teamup(), "install", "--from", checkout)
+	killed.Dir, killed.Env = s.project, s.env
+	killed.SysProcAttr = &syscallGroup
+	if err := killed.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Minute)
+	var first []string
+	for time.Now().Before(deadline) {
+		if first = s.buildFolders(); len(first) > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	killGroup(killed)
+	_ = killed.Wait()
+	if len(first) == 0 {
+		t.Fatal("the build never created a folder under ~/.cache/teamup/build")
+	}
+	assertSame(t, "killed run", before, snapshot(t, s.project))
+	s.must(s.project, "install", "--from", checkout)
+	for _, name := range s.buildFolders() {
+		for _, old := range first {
+			if name == old {
+				t.Fatalf("leftover build folder %s survived the next install --from", name)
+			}
+		}
+	}
+}
+
+// C-13: a prebuilt core has an unknown origin and a protected project refuses it.
+func TestC13PrebuiltOrigin(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	s.must(s.project, "install", coreBin)
+	source := objectAt(t, s.record(), "core", "source")
+	if source["kind"] != "file" || source["commit"] != nil || source["dirty"] != nil {
+		t.Fatalf("prebuilt core source = %v; want kind file with null commit and dirty", source)
+	}
+	if version := s.must(s.project, "version"); !strings.Contains(version, "(origin unknown)") {
+		t.Fatalf("version does not say the origin is unknown:\n%s", version)
+	}
+	s.must(s.project, "protect", "on")
+	before := snapshot(t, s.project)
+	s.expectRefusal(s.project, unknownOriginTxt, "install", coreBin, "--confirm-protected")
+	assertSame(t, "protected prebuilt install", before, snapshot(t, s.project))
+}
+
+// C-14: a project and entry that do not match refuse with the exact remedy
+// text in both directions, and self-update still works inside the project.
+func TestC14ProtocolMinimumsBothWays(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	checkout := s.checkout("checkout")
+	newer, _ := wrapperCore(t, s.root, "core-needs-newer-entry", "999999", "999999")
+	s.must(s.project, "install", newer)
+	s.expectRefusal(s.project, entryOldText, "chat", "members")
+	older, _ := wrapperCore(t, s.root, "core-older-than-entry-minimum", "1", "0")
+	s.must(s.project, "install", older)
+	s.expectRefusal(s.project, coreOldText, "chat", "members")
+	s.must(s.project, "self-update", "--from", checkout)
+}
+
+// C-15: without a TTY a protected install is refused at once, never prompted.
+func TestC15NoPromptWithoutTTY(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	s.must(s.project, "protect", "on")
+	checkout := s.checkout("checkout")
+	start := time.Now()
+	c := exec.Command(s.teamup(), "install", "--from", checkout)
+	c.Dir, c.Env = s.project, s.env
+	c.Stdin = nil
+	done := make(chan error, 1)
+	var out []byte
+	go func() {
+		var err error
+		out, err = c.CombinedOutput()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || time.Since(start) > 2*time.Second || !strings.Contains(string(out), protectedText) {
+			t.Fatalf("want refusal with %q within 2s; got err %v after %v\n%s", protectedText, err, time.Since(start), out)
+		}
+	case <-time.After(10 * time.Second):
+		_ = c.Process.Kill()
+		t.Fatal("install into a protected project waited for input")
+	}
+}
