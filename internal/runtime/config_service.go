@@ -91,7 +91,7 @@ func (c *roomConfig) pluginConfig(pluginID string) plugins.PluginConfig {
 }
 
 func (c *roomConfig) snapshot() settings.Snapshot {
-	snapshot, _ := settings.NewSnapshot(c.holder.Get())
+	snapshot, _ := settings.NewSnapshotAt(c.provider.Current().Revision, c.holder.Get())
 	return snapshot
 }
 

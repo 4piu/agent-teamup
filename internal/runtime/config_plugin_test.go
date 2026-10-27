@@ -37,3 +37,27 @@ func TestRoomConfigHandsEachPluginItsOwnSections(t *testing.T) {
 		t.Fatalf("after reload = %+v", after)
 	}
 }
+
+// The room serves one revision everywhere: the bootstrap snapshot, `config
+// show` and the plugin sections all carry the configuration's 12-hex digest.
+func TestOneRevisionIsServedEverywhere(t *testing.T) {
+	configDir := t.TempDir()
+	writeConfigFile(t, configDir, "settings.json", `{"format_version":2,"excerpt_bytes":300}`)
+	room, err := openRoomConfig(configFolder(configDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		bootstrap, shown := room.snapshot().Revision, room.Document(context.Background()).Revision
+		if len(bootstrap) != 12 || bootstrap != shown || bootstrap != room.pluginConfig("teamup.webui").Revision {
+			t.Fatalf("bootstrap %q, config show %q, plugin %q", bootstrap, shown, room.pluginConfig("teamup.webui").Revision)
+		}
+	}
+	check()
+	writeConfigFile(t, configDir, "settings.json", `{"format_version":2,"excerpt_bytes":301}`)
+	if result := room.Reload(context.Background()); !result.Applied {
+		t.Fatalf("reload = %+v", result)
+	}
+	check()
+}

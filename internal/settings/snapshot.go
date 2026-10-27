@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // RoomValues is the immutable running-room subset of Settings. Lifecycle-only
@@ -115,6 +116,12 @@ func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 	}
 }
 
+// RevisionLength is the number of hex characters in a configuration revision.
+const RevisionLength = 12
+
+// NewSnapshot builds a snapshot whose revision is derived from the values
+// alone. It is for callers with no configuration folder behind them (defaults,
+// tests); a room serves NewSnapshotAt with the configuration revision.
 func NewSnapshot(s Settings) (Snapshot, error) {
 	if err := s.Validate(); err != nil {
 		return Snapshot{}, err
@@ -127,25 +134,26 @@ func NewSnapshot(s Settings) (Snapshot, error) {
 	return Snapshot{Revision: revision, Values: v}, nil
 }
 
+// NewSnapshotAt builds the snapshot a room serves: the values it runs with
+// under the room's configuration revision, the same value `teamup config show`
+// and config.changed carry.
+func NewSnapshotAt(revision string, s Settings) (Snapshot, error) {
+	if err := s.Validate(); err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := Snapshot{Revision: revision, Values: RoomValuesFrom(s)}
+	return snapshot, snapshot.Validate()
+}
+
 func (s Snapshot) Validate() error {
-	if len(s.Revision) != sha256.Size*2 {
+	if len(s.Revision) != RevisionLength {
 		return errors.New("invalid settings revision")
 	}
-	if _, err := hex.DecodeString(s.Revision); err != nil {
+	if _, err := hex.DecodeString(s.Revision); err != nil || s.Revision != strings.ToLower(s.Revision) {
 		return errors.New("invalid settings revision")
 	}
 	values := s.Values.Settings(Defaults().DormantProbeIntervalMS)
-	if err := values.Validate(); err != nil {
-		return err
-	}
-	want, err := roomRevision(s.Values)
-	if err != nil {
-		return err
-	}
-	if s.Revision != want {
-		return errors.New("settings revision does not match its values")
-	}
-	return nil
+	return values.Validate()
 }
 
 func roomRevision(values RoomValues) (string, error) {
@@ -162,5 +170,5 @@ func roomRevision(values RoomValues) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:])[:RevisionLength], nil
 }

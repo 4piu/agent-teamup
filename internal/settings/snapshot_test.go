@@ -66,11 +66,25 @@ func TestSnapshotRevisionCoversEveryRoomValue(t *testing.T) {
 	}
 }
 
+// A snapshot carries the room's configuration revision (12 hex characters),
+// which identifies the configuration files, not these values.
+func TestSnapshotCarriesTheConfigurationRevision(t *testing.T) {
+	snapshot, err := NewSnapshotAt("0123456789ab", Defaults())
+	if err != nil || snapshot.Revision != "0123456789ab" {
+		t.Fatalf("%+v %v", snapshot, err)
+	}
+	for _, bad := range []string{"", "0123456789a", "0123456789abc", "0123456789AB", "0123456789xy", strings.Repeat("0", 64)} {
+		if _, err := NewSnapshotAt(bad, Defaults()); err == nil {
+			t.Fatalf("revision %q accepted", bad)
+		}
+	}
+}
+
 func TestSnapshotRejectsMismatchedRevisionAndInvalidValues(t *testing.T) {
 	snapshot, _ := NewSnapshot(Defaults())
-	snapshot.Revision = "00" + snapshot.Revision[2:]
+	snapshot.Revision = "zz" + snapshot.Revision[2:]
 	if snapshot.Validate() == nil {
-		t.Fatal("mismatched revision accepted")
+		t.Fatal("malformed revision accepted")
 	}
 	snapshot, _ = NewSnapshot(Defaults())
 	snapshot.Values.MaxToolResultBytes = 0
