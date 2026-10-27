@@ -456,3 +456,8 @@ func execIn(f *fixture, name string, args ...string) error {
 	}
 	return nil
 }
+
+func sha256Bytes(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}

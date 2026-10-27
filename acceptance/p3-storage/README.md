@@ -49,9 +49,13 @@ overlap with seeded data (S1, `P3_S1_MB`, default 200), the room's exact update 
 floor raised by create/post/delete of a channel (F1), and the `live.snapshot`
 frame with `id: W` and top-level `cursor_reset`/`cursor` (F2, revised 58752ee).
 
-Blocker (C7 connector sentence): a connector runs only as the project's selected
-core (`cmd/teamup-core/main.go` `verifySelectedInvocation`: same file as
-`.teamup/bin/teamup-core`, and `toolchain.VerifyCore` against `toolchain.json`),
-and the installer refuses a running room (`requireQuiescent`). So a
-`BuildProtocol=2` connector cannot be launched against a running room without
-editing the toolchain record, which this fixture will not do.
+C7 connector sentence (A11 real upgrade path): `TestC7UpgradedRoomRefusesRunningConnector`.
+`P3_CANDIDATE_CHECKOUT` is a clean git checkout of the candidate; `teamup
+install --from` builds its core with `go build`, inheriting the caller's
+environment, so the test passes the override as `GOFLAGS=-ldflags=-X=<pkg>.BuildProtocol=2`.
+Source facts: the room compares the bootstrap protocol with
+`connectorprotocol.Current()` (the same value the connectors send), and the
+installer refuses only while the room is running (`requireQuiescent`). The test
+records the room and connector PIDs and executable SHA-256s, and reports a
+failed precondition (connector ended by the stop, install refused, room still
+expecting protocol 1) as PRECONDITION NOT MET.

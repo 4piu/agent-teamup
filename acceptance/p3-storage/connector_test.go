@@ -26,6 +26,7 @@ type claudeHost struct {
 	t       *testing.T
 	f       *fixture
 	session *mcp.ClientSession
+	pid     int
 	id      string
 	stderr  string
 	wakes   chan string
@@ -83,6 +84,7 @@ func (f *fixture) startClaudeWith(exe, sessionID string) *claudeHost {
 	if h.session, err = client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil); err != nil {
 		f.t.Fatalf("fixture precondition: connect to the connector's MCP server: %v", err)
 	}
+	h.pid = cmd.Process.Pid
 	f.t.Cleanup(func() { _ = h.session.Close() })
 	return h
 }
