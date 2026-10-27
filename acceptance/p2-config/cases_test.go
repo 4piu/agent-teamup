@@ -36,16 +36,33 @@ func settingsWith(pairs ...string) string {
 	return b.String()
 }
 
-// lines of `<file>: <key>: <reason>` in the combined output.
+// commandPrefix may precede a problem line (A6): the CLI wraps the start
+// failure as `teamup: start server: <problem>`.
+const commandPrefix = "teamup: start server: "
+
+// problemLines returns the problem lines for one file, with the optional
+// command prefix removed. A key problem is `<file>: <key>: <reason>`; a
+// whole-file problem is `<file>: <reason>` (A6). Every returned line has a
+// non-empty text after `<file>: `; the reason's wording is never read.
 func problemLines(out, file string) []string {
 	var found []string
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, file+": ") && strings.Count(line, ": ") >= 2 {
+		line = strings.TrimPrefix(strings.TrimSpace(line), commandPrefix)
+		if strings.HasPrefix(line, file+": ") && strings.TrimSpace(strings.TrimPrefix(line, file+": ")) != "" {
 			found = append(found, line)
 		}
 	}
 	return found
+}
+
+// hasKeyLine reports whether a problem line names the key with a non-empty reason.
+func hasKeyLine(lines []string, file, key string) bool {
+	for _, line := range lines {
+		if rest := strings.TrimPrefix(line, file+": "+key+": "); rest != line && strings.TrimSpace(rest) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fixture) serverPID() int {
@@ -96,8 +113,8 @@ func TestC2BadFileStopsTheStart(t *testing.T) {
 			if len(lines) == 0 {
 				t.Fatalf("no `%s: <key>: <reason>` line for %s:\nstdout:\n%s\nstderr:\n%s", d.file, d.name, out, errOut)
 			}
-			if d.key != "" && !strings.Contains(strings.Join(lines, "\n"), d.file+": "+d.key+": ") {
-				t.Fatalf("no line naming key %q: %v", d.key, lines)
+			if d.key != "" && !hasKeyLine(lines, d.file, d.key) {
+				t.Fatalf("no `%s: %s: <reason>` line: %v", d.file, d.key, lines)
 			}
 			if f.serverUp() {
 				t.Fatal("a server remained after a refused start")
