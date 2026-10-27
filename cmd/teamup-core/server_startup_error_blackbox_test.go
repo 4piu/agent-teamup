@@ -46,7 +46,7 @@ func TestServerStartupFailureReportsTheServersReason(t *testing.T) {
 	if elapsed > 5*time.Second {
 		t.Fatalf("start took %s", elapsed)
 	}
-	logged, readErr := os.ReadFile(filepath.Join(project, ".teamup", "logs", "server.stderr.log"))
+	logged, readErr := os.ReadFile(filepath.Join(project, ".teamup", "logs", "server.log"))
 	if readErr != nil || !strings.Contains(string(logged), "unsupported older format") {
 		t.Fatalf("server stderr log = %q, %v", logged, readErr)
 	}

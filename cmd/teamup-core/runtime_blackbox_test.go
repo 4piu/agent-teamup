@@ -444,7 +444,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	}
 }
 
-func TestRuntimeStatusAndLatestStartupDiagnostic(t *testing.T) {
+func TestRuntimeStatusAndCurrentServerLog(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping process lifecycle fixture in short mode")
 	}
@@ -486,56 +486,44 @@ func TestRuntimeStatusAndLatestStartupDiagnostic(t *testing.T) {
 		running.Compatibility != "compatible" || !running.Reachable || !running.LiveDataAvailable || !running.ManualHold {
 		t.Fatalf("running status = %#v", running)
 	}
-	logPath := filepath.Join(root, ".teamup", "logs", "latest-startup.json")
-	data, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(data) > 1024 {
-		t.Fatalf("startup diagnostic size = %d", len(data))
-	}
-	var record struct {
-		Time              time.Time `json:"time"`
-		RoomID            string    `json:"room_id"`
-		ExecutableVersion string    `json:"executable_version"`
-		ProtocolVersion   int       `json:"protocol_version"`
-		OnDemand          bool      `json:"on_demand"`
-		ManualHold        bool      `json:"manual_hold"`
-		IdleGrace         string    `json:"idle_grace"`
-	}
-	if err := json.Unmarshal(data, &record); err != nil {
-		t.Fatal(err)
-	}
-	idleGrace, parseErr := time.ParseDuration(record.IdleGrace)
-	if record.Time.IsZero() || record.RoomID != selected.Binding.ProjectID || record.ExecutableVersion == "" ||
-		record.ProtocolVersion != localruntime.ProtocolVersion || !record.OnDemand || !record.ManualHold || parseErr != nil || idleGrace <= 0 {
-		t.Fatalf("startup diagnostic = %#v", record)
-	}
+	// A12 item 2: the current start's log is logs/server.log, private to the owner.
+	logPath := filepath.Join(root, ".teamup", "logs", "server.log")
 	if info, err := os.Stat(logPath); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("startup diagnostic mode = %v, err = %v", info, err)
+		t.Fatalf("server log mode = %v, err = %v", info, err)
+	}
+	// The startup record file (latest-startup.json) is replaced by server.log
+	// (A12 item 2). Its fields are not asserted here: project, protocol,
+	// compatibility and manual hold stay covered by the status above; the
+	// remaining fields wait on design question Q1 (see the tester packet).
+	if _, err := os.Lstat(filepath.Join(root, ".teamup", "logs", "latest-startup.json")); err == nil {
+		t.Fatal("latest-startup.json still exists; A12 replaces it with server.log")
 	}
 }
 
-func TestDiagnosticFailureDoesNotBlockStartup(t *testing.T) {
+// PENDING design question Q2: the retired TestDiagnosticFailureDoesNotBlockStartup
+// required that failing to write the startup diagnostic never blocked the room.
+// This keeps that property for the new log: if logs/server.log cannot be
+// created the room still starts and is reachable. It is conditional on Q2
+// being answered yes and is not an accepted oracle until then.
+func TestServerLogFailureDoesNotBlockStartup(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping process lifecycle fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
-	root := harness.newProject(t, "diagnostic-failure")
-	logPath := filepath.Join(root, ".teamup", "logs", "latest-startup.json")
-	if err := os.Mkdir(logPath, 0o700); err != nil {
+	root := harness.newProject(t, "server-log-failure")
+	if err := os.MkdirAll(filepath.Join(root, ".teamup", "logs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".teamup", "logs", "server.log"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	output, err := harness.run(root, nil, "server", "up", "-d")
 	if err != nil {
-		t.Fatalf("startup failed because diagnostic could not be written: %v\n%s", err, output)
+		t.Fatalf("startup failed because the server log could not be written: %v\n%s", err, output)
 	}
 	harness.deferDown(t, root)
-	if !strings.Contains(output, "teamup: startup diagnostic unavailable") {
-		t.Fatalf("missing bounded diagnostic warning: %q", output)
-	}
 	if !strings.Contains(harness.mustRun(t, root, "server", "status"), "Reachable: true") {
-		t.Fatal("server was not reachable after diagnostic failure")
+		t.Fatal("server was not reachable after the server log failure")
 	}
 }
 
