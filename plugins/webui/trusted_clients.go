@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Trusted browsers are remembered in the project's Web UI config, separate
@@ -736,4 +738,22 @@ func decodeBrowserJSON(writer http.ResponseWriter, request *http.Request, target
 		return false
 	}
 	return true
+}
+
+// normalizedAlias trims a browser name and checks it is 1–128 characters with
+// no control characters. Decision: count Unicode code points, not encoded
+// bytes. Serves: a readable Unicode browser label. Alternative: byte limits
+// would shorten non-ASCII names; cost: character-count validation on writes.
+func normalizedAlias(alias *string) (*string, bool) {
+	if alias == nil {
+		return nil, true
+	}
+	value := strings.TrimSpace(*alias)
+	if length := utf8.RuneCountInString(value); length == 0 || length > 128 {
+		return nil, false
+	}
+	if strings.ContainsFunc(value, unicode.IsControl) {
+		return nil, false
+	}
+	return &value, true
 }

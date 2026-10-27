@@ -421,12 +421,8 @@ func (launcher *launcher) serveAuthenticated(writer http.ResponseWriter, request
 		launcher.servePairingCode(writer, request)
 	case strings.HasPrefix(localPath, "/trusted-clients/") && query:
 		launcher.trustedClientRoute(writer, request, strings.TrimPrefix(localPath, "/trusted-clients/"))
-	case (request.Method == http.MethodGet || request.Method == http.MethodPut) && localPath == "/avatars" && query:
-		launcher.serveAvatars(writer, request)
 	case (request.Method == http.MethodGet || request.Method == http.MethodPut) && localPath == "/sidebar-order" && query:
 		launcher.serveSidebarOrder(writer, request)
-	case (request.Method == http.MethodGet || request.Method == http.MethodPut) && localPath == "/project" && query:
-		launcher.serveProject(writer, request)
 	case strings.HasPrefix(localPath, "/api/"):
 		launcher.proxyAPI(writer, request, localPath)
 	default:

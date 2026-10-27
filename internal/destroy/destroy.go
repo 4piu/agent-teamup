@@ -445,6 +445,25 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"run/acquisition.lock":     true,
 		"run/runtime.json":         true,
 	}
+	// The configuration folder is Teamup's own: every file in it is owned.
+	configRoot := filepath.Join(state, "config")
+	if err := filepath.WalkDir(configRoot, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(state, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			allowedDirs[rel] = true
+		} else {
+			allowedFiles[rel] = true
+		}
+		return nil
+	}); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("destroy: configuration folder ownership: %w", err)
+	}
 	var pin *toolchain.Document
 	if doc, err := toolchain.Read(plan.Root); err == nil {
 		pin = &doc
