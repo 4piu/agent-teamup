@@ -32,8 +32,8 @@ const (
 	protectedText    = "This project is protected. Add --confirm-protected to install into it."
 	dirtyText        = "This build has uncommitted changes. Commit them first; a protected project only takes committed builds."
 	unknownOriginTxt = "This build's origin is unknown. A protected project only takes builds made with --from."
-	entryOldText     = "This project needs a newer teamup command. Run: teamup self-update --from "
-	coreOldText      = "This project's Teamup is older than this teamup command supports. Reinstall it: teamup install --from "
+	entryOldText     = "This project needs a newer teamup command. Run: teamup self-update --from <folder>."
+	coreOldText      = "This project's Teamup is older than this teamup command supports. Reinstall it: teamup install --from <folder>."
 )
 
 var (

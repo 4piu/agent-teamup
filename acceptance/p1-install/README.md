@@ -8,10 +8,8 @@ Run: `go test -tags acceptance ./acceptance/p1-install -run 'TestC1FirstInstallF
 Cases: C-1..C-9, C-11..C-15 of the frozen P1 contract (`TestC<n>...`). C-10 and
 the combined X cases are release acceptance (P8), not here.
 
-C-11 (b), (c) use a filesystem fault at the stage after plugin publication
-(`.teamup/bin` read-only, then `.teamup` read-only) instead of a product fault
-flag. Where the fault lands depends on the developer's staging layout; see the
-return packet.
+C-11 (b), (c) use the A2 test seam TEAMUP_TEST_FAIL_AT (needs TEAMUP_ENABLE_TEST_COMMANDS),
+with filesystem faults (`.teamup/bin`, `.teamup` read-only) as an extra check.
 
 ## Retired `scripts/install_test.go` (TestLocalProjectInstallAndUpdate)
 

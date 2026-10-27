@@ -259,9 +259,8 @@ func TestC9UnsupportedSources(t *testing.T) {
 }
 
 // C-11: an install that fails before or inside the commit changes nothing.
-// (a) uses a real build failure in the second plugin. (b) and (c) use a
-// filesystem fault at the stage that follows the plugin publication: the core
-// folder, then the project folder that holds the record.
+// (a) uses a real build failure in the second plugin. (b) and (c) use the
+// contract A2 seam TEAMUP_TEST_FAIL_AT, plus filesystem faults as an extra check.
 func TestC11OneInstallTransaction(t *testing.T) {
 	prepare := func(t *testing.T) (*sandbox, string) {
 		s := newSandbox(t)
@@ -293,7 +292,7 @@ func TestC11OneInstallTransaction(t *testing.T) {
 		}
 	})
 	for name, dir := range map[string]string{"b staging the core fails after the plugins are published": ".teamup/bin", "c the record write fails": ".teamup"} {
-		t.Run(name, func(t *testing.T) {
+		t.Run("filesystem fault: "+name, func(t *testing.T) {
 			s, checkout := prepare(t)
 			editCore(t, checkout, "C11")
 			before, plugins, coreBefore := snapshot(t, s.project), pluginDirs(s), s.coreSHA()
@@ -313,6 +312,26 @@ func TestC11OneInstallTransaction(t *testing.T) {
 			}
 			if got := pluginDirs(s); len(got) != len(plugins) {
 				t.Fatalf("%s left published plugin bundles: %v", name, got)
+			}
+		})
+	}
+	// The test-only seam (contract A2) fails the install at the exact stage.
+	for _, stage := range []string{"after_plugins_published", "core_activate", "record_write"} {
+		t.Run("seam: "+stage, func(t *testing.T) {
+			s, checkout := prepare(t)
+			editCore(t, checkout, "C11"+stage)
+			before, plugins, coreBefore := snapshot(t, s.project), pluginDirs(s), s.coreSHA()
+			s.env = append(s.env, "TEAMUP_ENABLE_TEST_COMMANDS=1", "TEAMUP_TEST_FAIL_AT="+stage)
+			out, errOut, code := s.run(s.project, "install", "--from", checkout, "--core", "--plugin", "session-manager")
+			if code == 0 {
+				t.Fatalf("install succeeded with the failure injected at %s:\n%s%s", stage, out, errOut)
+			}
+			assertSame(t, stage, before, snapshot(t, s.project))
+			if s.coreSHA() != coreBefore {
+				t.Fatal("core changed")
+			}
+			if got := pluginDirs(s); len(got) != len(plugins) && stage != "record_write" && stage != "core_activate" {
+				t.Fatalf("%s left published plugin bundles: %v", stage, got)
 			}
 		})
 	}
