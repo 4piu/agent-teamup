@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -505,8 +506,10 @@ func TestRuntimeStatusAndCurrentServerLog(t *testing.T) {
 	startLine := regexp.MustCompile(`^Teamup \S+ starting at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z)$`)
 	if m := startLine.FindStringSubmatch(firstLine); m == nil {
 		t.Fatalf("first line of server.log = %q, want %q", firstLine, "Teamup <executable version> starting at <UTC RFC 3339>")
-	} else if _, err := time.Parse(time.RFC3339Nano, m[1]); err != nil {
+	} else if started, err := time.Parse(time.RFC3339Nano, m[1]); err != nil {
 		t.Fatalf("server.log start time %q is not RFC 3339: %v", m[1], err)
+	} else if _, offset := started.Zone(); offset != 0 || !strings.HasSuffix(m[1], "Z") {
+		t.Fatalf("server.log start time %q is not UTC (zero offset written as Z)", m[1])
 	}
 	if _, err := os.Lstat(filepath.Join(root, ".teamup", "logs", "latest-startup.json")); err == nil {
 		t.Fatal("latest-startup.json still exists; A12 replaces it with server.log")
@@ -529,13 +532,20 @@ func TestServerLogFailureDoesNotBlockStartup(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".teamup", "logs", "server.log"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	output, err := harness.run(root, nil, "server", "up", "-d")
-	if err != nil {
-		t.Fatalf("startup failed because the server log could not be written: %v\n%s", err, output)
+	// The streams are captured separately: the warning must be on stderr.
+	up := harness.command(root, nil, "server", "up", "-d")
+	var stdout, stderr bytes.Buffer
+	up.Stdout, up.Stderr = &stdout, &stderr
+	if err := up.Run(); err != nil {
+		t.Fatalf("startup failed because the server log could not be written: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 	}
 	harness.deferDown(t, root)
-	if !regexp.MustCompile(`Couldn't write logs/server\.log: .+\. Teamup is running without a log\.`).MatchString(output) {
-		t.Fatalf("server up did not say it is running without a log: %q", output)
+	warning := regexp.MustCompile(`Couldn't write logs/server\.log: .+\. Teamup is running without a log\.`)
+	if !warning.MatchString(stderr.String()) {
+		t.Fatalf("stderr does not say the room is running without a log: stderr %q, stdout %q", stderr.String(), stdout.String())
+	}
+	if warning.MatchString(stdout.String()) {
+		t.Fatalf("the warning must be on stderr, not stdout: stdout %q", stdout.String())
 	}
 	if !strings.Contains(harness.mustRun(t, root, "server", "status"), "Reachable: true") {
 		t.Fatal("server was not reachable after the server log failure")
