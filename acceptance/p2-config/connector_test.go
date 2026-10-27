@@ -184,16 +184,23 @@ func TestC10RenderUsesLiveExcerptBytes(t *testing.T) {
 	// after a 600, any third length, or a missing marker fails. The window is
 	// never extended.
 	const bound = 5 * time.Second
+	// The send above consumed part of the same 5 s budget; the schedule is
+	// relative to the PUT response and is never restarted. A bad sample (a
+	// third length or a missing marker) ends the polling at once.
 	var samples []renderSample
-	for next := time.Duration(0); ; next += 250 * time.Millisecond {
-		if wait := next - time.Since(wrote); wait > 0 {
+	for scheduled := time.Duration(0); ; scheduled += 250 * time.Millisecond {
+		if wait := scheduled - time.Since(wrote); wait > 0 {
 			time.Sleep(wait)
 		}
-		if time.Since(wrote) > bound {
+		started := time.Since(wrote)
+		if started > bound {
 			break
 		}
 		n, marker := renderedBody(host.inbox(), 'b', 2000)
-		samples = append(samples, renderSample{time.Since(wrote), n, marker})
+		samples = append(samples, renderSample{scheduled: scheduled, at: started, n: n, marker: marker})
+		if _, failure, _ := renderOrder(samples, bound); failure != "" && (!marker || (n != 100 && n != 600)) {
+			break
+		}
 	}
 	first600, failure, trace := renderOrder(samples, bound)
 	t.Logf("C-10 render samples (every 250 ms from the PUT response): %v", trace)
@@ -277,9 +284,10 @@ func (h *claudeHost) roomPolicy() roomPolicy {
 }
 
 type renderSample struct {
-	at     time.Duration
-	n      int
-	marker bool
+	scheduled time.Duration // the planned offset from the PUT response
+	at        time.Duration // when the render actually started
+	n         int
+	marker    bool
 }
 
 // renderOrder applies the A8 ordering oracle to the samples: zero or more
@@ -292,7 +300,7 @@ func renderOrder(samples []renderSample, bound time.Duration) (time.Duration, st
 	var failure string
 	var trace []string
 	for _, sm := range samples {
-		trace = append(trace, fmt.Sprintf("%dms:%dB:marker=%v", sm.at.Milliseconds(), sm.n, sm.marker))
+		trace = append(trace, fmt.Sprintf("sched=%dms actual=%dms %dB marker=%v", sm.scheduled.Milliseconds(), sm.at.Milliseconds(), sm.n, sm.marker))
 		switch {
 		case !sm.marker:
 			if failure == "" {

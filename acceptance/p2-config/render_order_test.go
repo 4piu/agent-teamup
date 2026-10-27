@@ -10,7 +10,9 @@ import (
 // Pure table check of the A8 ordering oracle. It runs no room.
 func TestRenderOrderOracle(t *testing.T) {
 	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
-	s := func(at, n int, marker bool) renderSample { return renderSample{ms(at), n, marker} }
+	s := func(at, n int, marker bool) renderSample {
+		return renderSample{scheduled: ms(at), at: ms(at), n: n, marker: marker}
+	}
 	for _, c := range []struct {
 		name    string
 		samples []renderSample
