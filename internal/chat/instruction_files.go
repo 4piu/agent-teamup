@@ -40,6 +40,10 @@ func newMemoryInstructions() *memoryInstructions {
 	return &memoryInstructions{files: map[string]string{}}
 }
 
+// NewMemoryInstructions returns instruction storage that lives in memory, for
+// callers that build a repository without a configuration folder.
+func NewMemoryInstructions() InstructionFiles { return newMemoryInstructions() }
+
 func (m *memoryInstructions) Text(name string) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

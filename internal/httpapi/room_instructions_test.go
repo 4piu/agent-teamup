@@ -31,7 +31,7 @@ func TestRoomInstructionsHTTPReadAndEditAuthority(t *testing.T) {
 			assertContractSchema(t, "/components/schemas/RoomInstructions", r.Body.Bytes())
 			var policy roomInstructionsDocument
 			decodeResponse(t, r, &policy)
-			if policy.Text != chat.DefaultRoomInstructions || policy.RoomID != apiTestProjectID || policy.Revision != 1 || policy.AuthorRole == nil || *policy.AuthorRole != "system" || policy.AuthorMemberID != nil || policy.UpdatedAt == nil {
+			if policy.Text != testRoomInstructions || policy.RoomID != apiTestProjectID || policy.Revision != 1 || policy.AuthorRole == nil || *policy.AuthorRole != "operator" || policy.AuthorMemberID != nil || policy.UpdatedAt == nil {
 				t.Fatalf("default=%+v", policy)
 			}
 			if name != "operator" {
@@ -252,7 +252,8 @@ func TestRoomInstructionsHTTPJoinRetryAndCurrentContexts(t *testing.T) {
 			}
 		}
 	}
-	if enrolls != 1 || edits != 1 {
+	// One event records the seeded policy at start; one is the edit.
+	if enrolls != 1 || edits != 2 {
 		t.Fatalf("events enrolls=%d edits=%d", enrolls, edits)
 	}
 }

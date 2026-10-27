@@ -44,11 +44,18 @@ func newAPIFixtureWithSessionConfig(t *testing.T, policy AgentBootstrapPolicy, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	repository, err := chat.New(context.Background(), store, manager, chat.Config{})
+	files := chat.NewMemoryInstructions()
+	repository, err := chat.New(context.Background(), store, manager, chat.Config{Instructions: files})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repository.BootstrapProject(context.Background(), "Owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.Write(chat.RoomInstructionFile, testRoomInstructions); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.SyncInstructions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	server, err := New(Config{Repository: repository, AgentBootstrap: policy})
@@ -680,16 +687,8 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	if refusedJoin.Code != http.StatusOK || refusedJoin.Body.String() != `{"room_instructions":null,"outcome":"refused_dismissed","replayed":false,"member":null,"enrollment_revision":null}`+"\n" {
 		t.Fatalf("join with rejoin off=%d %q", refusedJoin.Code, refusedJoin.Body.String())
 	}
-	settings := fixture.request(http.MethodGet, "/v1/room/settings", "", operator, nil)
-	if settings.Code != http.StatusOK || !strings.Contains(settings.Body.String(), `"allow_dismissed_rejoin":false,"revision":1`) {
-		t.Fatalf("room settings=%d %s", settings.Code, settings.Body.String())
-	}
-	if stale := fixture.request(http.MethodPatch, "/v1/room/settings", `{"expected_revision":7,"allow_dismissed_rejoin":true}`, operator, nil); stale.Code != http.StatusConflict {
-		t.Fatalf("stale settings update=%d %s", stale.Code, stale.Body.String())
-	}
-	if enabled := fixture.request(http.MethodPatch, "/v1/room/settings", `{"expected_revision":1,"allow_dismissed_rejoin":true}`, operator, nil); enabled.Code != http.StatusOK || !strings.Contains(enabled.Body.String(), `"revision":2`) {
-		t.Fatalf("enable rejoin=%d %s", enabled.Code, enabled.Body.String())
-	}
+	// The policy is a settings.json key now; applying it is the room's job.
+	fixture.repo.SetAllowDismissedRejoin(true)
 	join := fixture.request(http.MethodPost, "/v1/sessions/agent:join", joinBody("rejoin-2"), "", nil)
 	if join.Code != http.StatusOK || !strings.Contains(join.Body.String(), `"outcome":"enrolled"`) || strings.Contains(join.Body.String(), "session_handle") {
 		t.Fatalf("explicit join=%d %s", join.Code, join.Body.String())
@@ -734,3 +733,7 @@ func TestBootstrapPinIsValidatedAndExclusiveWithManagedOwner(t *testing.T) {
 		t.Fatalf("pinned bootstrap=%d %s", attached.Code, attached.Body.String())
 	}
 }
+
+// testRoomInstructions seeds the fixture room's policy, as a hand-written
+// instructions/room.md would.
+const testRoomInstructions = "Send only what needs an answer.\nOne message per decision."

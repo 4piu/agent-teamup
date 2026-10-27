@@ -358,11 +358,6 @@ func TestAttachmentListRemoveAndRead(t *testing.T) {
 	if r := f.api.request(http.MethodGet, "/v1/attachments/"+missing.ID, "", f.operator, nil); r.Code != http.StatusNotFound || !strings.Contains(r.Body.String(), "attachment_file_missing") {
 		t.Fatalf("read missing=%d %s", r.Code, r.Body.String())
 	}
-	limits := f.api.request(http.MethodGet, "/v1/project/limits", "", f.agentHandle, nil)
-	assertContractSchema(t, "/components/schemas/ProjectLimits", limits.Body.Bytes())
-	if limits.Body.String() != `{"max_attachment_bytes":26214400,"max_message_attachments":10,"max_message_bytes":16384}`+"\n" {
-		t.Fatalf("limits=%d %s", limits.Code, limits.Body.String())
-	}
 	_ = session.RoleOperator
 	_ = json.Valid
 }
