@@ -151,10 +151,7 @@ func TestC10RenderUsesLiveExcerptBytes(t *testing.T) {
 		Channels []struct{ ID string } `json:"channels"`
 	}
 	f.do("GET", "/v1/channels", handle, nil).decode(t, &channels)
-	send := func(text string) apiResult {
-		return f.do("POST", "/v1/messages", handle, map[string]any{"channel_id": channels.Channels[0].ID, "recipient_member_ids": []string{member},
-			"content": map[string]any{"format": "text/plain", "text": text}})
-	}
+	send := func(text string) (string, int) { return f.sendCLI(channels.Channels[0].ID, member, text) }
 	// renderedBody returns the length of the line made only of letter c in the
 	// rendered inbox, and whether the excerpt marker names the full size.
 	renderedBody := func(box string, c byte, full int) (int, bool) {
@@ -166,8 +163,8 @@ func TestC10RenderUsesLiveExcerptBytes(t *testing.T) {
 		}
 		return length, marker
 	}
-	if r := send(strings.Repeat("a", 2000)); r.Status >= 300 {
-		t.Fatalf("send: %d %s", r.Status, r.Body)
+	if out, code := send(strings.Repeat("a", 2000)); code != 0 {
+		t.Fatalf("send (exit %d):\n%s", code, out)
 	}
 	if n, marker := renderedBody(host.inbox(), 'a', 2000); n != 100 || !marker {
 		t.Fatalf("with excerpt_bytes 100 the rendered body is %d bytes (marker %v), want 100 and the marker", n, marker)
@@ -176,8 +173,8 @@ func TestC10RenderUsesLiveExcerptBytes(t *testing.T) {
 	if r := f.put(handle, "settings", doc.Revision, map[string]any{"excerpt_bytes": 600}); r.Status != 200 {
 		t.Fatalf("write: %d %s", r.Status, r.Body)
 	}
-	if r := send(strings.Repeat("b", 2000)); r.Status >= 300 {
-		t.Fatalf("send after write: %d %s", r.Status, r.Body)
+	if out, code := send(strings.Repeat("b", 2000)); code != 0 {
+		t.Fatalf("send after write (exit %d):\n%s", code, out)
 	}
 	if n, marker := renderedBody(host.inbox(), 'b', 2000); n != 600 || !marker {
 		t.Fatalf("after excerpt_bytes 600, without restart, the rendered body is %d bytes (marker %v), want 600 and the marker", n, marker)

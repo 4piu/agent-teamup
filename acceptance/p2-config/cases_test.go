@@ -463,20 +463,18 @@ func TestC10LiveKeys(t *testing.T) {
 		t.Fatal("fixture room lacks a member or channel to send to")
 	}
 	long := strings.Repeat("x", 1500)
-	send := func() apiResult {
-		return f.do(http.MethodPost, "/v1/messages", handle, map[string]any{
-			"channel_id": channels.Channels[0].ID, "recipient_member_ids": []string{members.Members[0].ID},
-			"content": map[string]any{"format": "text/plain", "text": long}})
-	}
-	if r := send(); r.Status < 400 || r.Status >= 500 {
-		t.Fatalf("a send over max_message_bytes 1024 must be refused: %d %s", r.Status, r.Body)
+	send := func() (string, int) { return f.sendCLI(channels.Channels[0].ID, members.Members[0].ID, long) }
+	// the refusal must be the size refusal, naming the setting; a 403 or any
+	// other failure is not a refusal for this oracle
+	if out, code := send(); code == 0 || !strings.Contains(out, "max_message_bytes") {
+		t.Fatalf("a send over max_message_bytes 1024 must be refused naming max_message_bytes (exit %d):\n%s", code, out)
 	}
 	doc := f.doc(handle)
 	if r := f.put(handle, "settings", doc.Revision, map[string]any{"max_message_bytes": 4096, "excerpt_bytes": 300}); r.Status != http.StatusOK {
 		t.Fatalf("write: %d %s", r.Status, r.Body)
 	}
-	if r := send(); r.Status != http.StatusCreated && r.Status != http.StatusOK {
-		t.Fatalf("the next send must use the new max_message_bytes without restart: %d %s", r.Status, r.Body)
+	if out, code := send(); code != 0 {
+		t.Fatalf("the next send must use the new max_message_bytes without restart (exit %d):\n%s", code, out)
 	}
 	after := f.doc(handle)
 	if fmt.Sprint(after.entry(t, "excerpt_bytes").Running) != "300" {
@@ -583,7 +581,7 @@ func TestC12RemovedSettingsAndRoutes(t *testing.T) {
 			{http.MethodGet, "/v1/room/settings"}, {http.MethodPatch, "/v1/room/settings"},
 		} {
 			if r := f.do(route.method, route.path, handle, map[string]any{}); r.Status != http.StatusNotFound {
-				t.Fatalf("%s %s: %d, want 404 (%s)", route.method, route.path, r.Status, r.Body)
+				t.Errorf("%s %s: %d, want 404 (%s)", route.method, route.path, r.Status, r.Body)
 			}
 		}
 	})
@@ -680,7 +678,8 @@ func TestC14DisplayNameAndAvatar(t *testing.T) {
 		}
 	}
 	_ = filepath.Walk(filepath.Join(f.project, ".teamup"), func(path string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() && (info.Name() == "project.json" || info.Name() == "avatars.json") {
+		// .teamup/project.json is the room's own identity file and stays
+		if err == nil && !info.IsDir() && path != filepath.Join(f.project, ".teamup", "project.json") && (info.Name() == "project.json" || info.Name() == "avatars.json") {
 			t.Errorf("Web UI file still exists: %s", path)
 		}
 		return nil
@@ -839,4 +838,12 @@ func (f *fixture) refused(args ...string) string {
 		f.t.Fatal(err)
 	}
 	return out + errOut
+}
+
+// sendCLI sends as the operator through the CLI, as AT-188 does; a raw
+// operator API session may not send. It returns the combined output and exit.
+func (f *fixture) sendCLI(channel, to, text string) (string, int) {
+	f.t.Helper()
+	out, errOut, code := f.run("chat", "send", "--channel", channel, "--to", to, "--text", text, "--priority", "normal", "--json")
+	return out + errOut, code
 }
