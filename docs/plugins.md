@@ -38,21 +38,22 @@ record. A truncated or changed partial file is retained and reported for
 diagnosis rather than deleted by path-name guesswork; inspect the reported path
 before retrying or removing it manually.
 
-Plugins may bundle non-secret `config-defaults/`. Teamup stores each exact
-candidate beside the mutable project settings:
+A plugin may bundle its non-secret default settings as
+`config-defaults/settings.json`, one JSON object and nothing else. Install
+writes it, once, as the plugin's file in the room's configuration folder:
 
 ```text
-.teamup/plugin-config/<plugin-id>/
-  active/
-  defaults/<version>-<bundle-sha256>/
+.teamup/config/plugins/<plugin-id>.json
 ```
 
-Only the first install may initialize an absent `active/` from defaults.
-Install, upgrade, downgrade, and enable never overwrite, merge, or migrate an
-existing `active/`, even if it is empty. A plugin with incompatible settings
-reports setup required. Third-party plugins own their private format; run
-`teamup configure <plugin-id>` to see the conventional directory and follow
-that plugin's setup instructions. Teamup does not offer a generic form editor.
+Install, upgrade, downgrade and enable never overwrite, merge, or migrate a
+file that is already there. The room loads the file with the rest of its
+configuration (`teamup config show`, `teamup config reload`), so a defaults
+file the room could not load is refused at install time. A plugin with
+incompatible settings reports setup required. Third-party plugins own their
+private format; run `teamup configure <plugin-id>` to see where the settings
+live and follow that plugin's setup instructions. Teamup does not offer a
+generic form editor.
 
 `teamup enable <plugin-id>` enables the selected bundle for this project. On a
 running server, the change takes effect immediately and Teamup attempts to

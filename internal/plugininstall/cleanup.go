@@ -101,16 +101,6 @@ func cleanupSupersededLocked(ctx context.Context, projectRoot, descriptorPath, s
 			changed = true
 			result.Removed = append(result.Removed, key)
 		}
-		for id := range ledger.ConfigOwners {
-			active := filepath.Join(projectRoot, ".teamup", "plugin-config", id, "active")
-			if _, err := os.Lstat(active); errors.Is(err, os.ErrNotExist) {
-				delete(ledger.ConfigOwners, id)
-				changed = true
-			} else if err != nil {
-				result.Problems = append(result.Problems, fmt.Sprintf("inspect owned active config %s: %v", id, err))
-				return nil
-			}
-		}
 		if changed {
 			if err := writeLedger(projectRoot, ledger); err != nil {
 				return err
@@ -148,15 +138,6 @@ func recoverOwnedStages(root string, ledger bundleLedger) ([]string, error) {
 				return map[os.FileMode]bool{0o600: true, 0o400: true}
 			}}
 		expected[bundle.path] = bundle
-		if !hasConfigDefaults(receipt) {
-			continue
-		}
-		files, dirs := configReceiptTree(receipt)
-		candidate := ownedStage{path: configCandidateStagePath(root, receipt), files: files, dirs: dirs,
-			fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o400: true} }}
-		active := ownedStage{path: configActiveStagePath(root, receipt), files: files, dirs: dirs,
-			fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o600: true} }}
-		expected[candidate.path], expected[active.path] = candidate, active
 	}
 	if unknown, err := findUnknownPublicationStages(root, expected); err != nil {
 		return nil, err
@@ -276,20 +257,6 @@ func findUnknownPublicationStages(root string, expected map[string]ownedStage) (
 	if err := findUnknownStageChildren(root, pluginsRoot, ".install-", expected, &unknown); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	configRoot := filepath.Join(root, ".teamup", "plugin-config")
-	ids, err := os.ReadDir(configRoot)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	for _, id := range ids {
-		idDir := filepath.Join(configRoot, id.Name())
-		if err := findUnknownStageChildren(root, idDir, ".active-", expected, &unknown); err != nil {
-			return nil, err
-		}
-		if err := findUnknownStageChildren(root, filepath.Join(idDir, "defaults"), ".candidate-", expected, &unknown); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-	}
 	sort.Strings(unknown)
 	return unknown, nil
 }
@@ -355,20 +322,6 @@ func removeOwnedBundle(root, key string, receipt bundleReceipt) error {
 		return err
 	}
 	bundle := filepath.Join(root, ".teamup", key)
-	// A packaged default candidate is immutable and independently inventoried.
-	// Never touch the mutable active configuration tree.
-	if hasConfigDefaults(receipt) {
-		candidate := filepath.Join(root, ".teamup", "plugin-config", receipt.PluginID, "defaults", receipt.Version+"-"+receipt.Digest)
-		files, dirs := configReceiptTree(receipt)
-		if err := removeReceiptTree(candidate, files, dirs); err != nil {
-			return fmt.Errorf("remove config default candidate: %w", err)
-		}
-		defaults := filepath.Dir(candidate)
-		idDir := filepath.Dir(defaults)
-		_ = os.Remove(defaults) // retain nonempty/user-owned siblings
-		_ = os.Remove(idDir)    // active or unknown contents keep their parent
-		_ = os.Remove(filepath.Dir(idDir))
-	}
 	if err := removeReceiptTree(bundle, receipt.Files, receipt.Directories); err != nil {
 		return fmt.Errorf("remove bundle: %w", err)
 	}
@@ -382,40 +335,7 @@ func verifyOwnedBundleRemoval(root, key string, receipt bundleReceipt) error {
 	if err := verifyReceiptTree(bundle, receipt.Files, receipt.Directories); err != nil {
 		return fmt.Errorf("bundle differs from installer receipt: %w", err)
 	}
-	if hasConfigDefaults(receipt) {
-		candidate := configCandidatePath(root, receipt)
-		files, dirs := configReceiptTree(receipt)
-		if err := verifyReceiptTree(candidate, files, dirs); err != nil {
-			return fmt.Errorf("config default candidate differs from installer receipt: %w", err)
-		}
-	}
 	return nil
-}
-
-func hasConfigDefaults(receipt bundleReceipt) bool {
-	for _, directory := range receipt.Directories {
-		if directory == "config-defaults" {
-			return true
-		}
-	}
-	return false
-}
-
-func configReceiptTree(receipt bundleReceipt) (map[string]bundleFile, []string) {
-	files := map[string]bundleFile{}
-	var dirs []string
-	prefix := "config-defaults" + string(filepath.Separator)
-	for name, file := range receipt.Files {
-		if child, ok := strings.CutPrefix(name, prefix); ok {
-			files[child] = bundleFile{SHA256: file.SHA256}
-		}
-	}
-	for _, dir := range receipt.Directories {
-		if child, ok := strings.CutPrefix(dir, prefix); ok {
-			dirs = append(dirs, child)
-		}
-	}
-	return files, dirs
 }
 
 // verifyReceiptTree allows absent recorded members only to resume an

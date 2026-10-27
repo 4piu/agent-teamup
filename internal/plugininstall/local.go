@@ -206,19 +206,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			ledger.Bundles[ledgerKey] = receipt
 			ledgerChanged = true
 		}
-		if hasConfigDefaults(receipt) {
-			active := filepath.Join(projectRoot, ".teamup", "plugin-config", receipt.PluginID, "active")
-			if _, statErr := os.Lstat(active); errors.Is(statErr, os.ErrNotExist) {
-				if _, owned := ledger.ConfigOwners[receipt.PluginID]; !owned {
-					ledger.ConfigOwners[receipt.PluginID] = configOwnership{Active: filepath.Join("plugin-config", receipt.PluginID, "active")}
-					ledgerChanged = true
-				}
-			} else if statErr != nil {
-				return statErr
-			}
-		}
-		// The exact receipt (including prospective active-config ownership) is
-		// durable before any bundle or config stage is created.
+		// The exact receipt is durable before any bundle stage is created.
 		if ledgerChanged {
 			if err := writeLedger(projectRoot, ledger); err != nil {
 				return err
@@ -359,7 +347,7 @@ func ensurePrivateDirectory(path string) error {
 // compared with that receipt to close source-mutation races.
 func validateBundleSource(ctx context.Context, source, executableRel string) error {
 	files, directories, total := 0, 0, int64(0)
-	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -389,7 +377,7 @@ func validateBundleSource(ctx context.Context, source, executableRel string) err
 			if directories > maxBundleFiles || strings.Count(rel, string(filepath.Separator)) >= 16 {
 				return errors.New("local plugin bundle exceeds directory-count or depth limit")
 			}
-			if (rel == "config-defaults" || strings.HasPrefix(rel, "config-defaults"+string(filepath.Separator))) && info.Mode().Perm() != 0o700 {
+			if rel == defaultsDirectory && info.Mode().Perm() != 0o700 {
 				return fmt.Errorf("plugin config default directory must be private: %s", rel)
 			}
 			return nil
@@ -405,11 +393,17 @@ func validateBundleSource(ctx context.Context, source, executableRel string) err
 		if rel == executableRel && info.Mode().Perm()&0o100 == 0 {
 			return errors.New("plugin executable is not executable")
 		}
-		if strings.HasPrefix(rel, "config-defaults"+string(filepath.Separator)) && info.Mode().Perm()&0o111 != 0 {
-			return fmt.Errorf("plugin config default must be nonexecutable: %s", rel)
-		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// The room must be able to load the defaults, so they are checked before
+	// anything is created.
+	if _, statErr := os.Lstat(filepath.Join(source, defaultsDirectory)); statErr == nil {
+		return validateConfigDefaults(filepath.Join(source, defaultsDirectory))
+	}
+	return nil
 }
 
 func copyBundle(ctx context.Context, source, stage, executableRel string) error {

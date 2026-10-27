@@ -555,7 +555,7 @@ func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *t
 	}
 	bundle := testManagedBundle(t, "1.0.0")
 	defaultDir := filepath.Join(bundle, "config-defaults")
-	writeTestFile(t, filepath.Join(defaultDir, "settings.json"), "packaged")
+	writeTestFile(t, filepath.Join(defaultDir, "settings.json"), `{"greeting":"packaged"}`)
 	if _, err := plugininstall.InstallLocal(context.Background(), root, bundle); err != nil {
 		t.Fatal(err)
 	}
@@ -577,8 +577,21 @@ func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *t
 	if !found {
 		t.Fatal("active plugin config not previewed")
 	}
+	// The plugin's file in the configuration folder is previewed, and removed
+	// with the folder.
+	pluginFile := filepath.Join(root, ".teamup", "config", "plugins", "fixture.service.json")
+	previewed := false
+	for _, target := range plan.Targets {
+		previewed = previewed || target.Path == pluginFile
+	}
+	if !previewed {
+		t.Fatalf("plugin file %s not previewed", pluginFile)
+	}
 	if err := Execute(context.Background(), plan); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".teamup", "config")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("configuration folder remains after destroy: %v", err)
 	}
 }
 

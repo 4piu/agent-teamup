@@ -23,16 +23,13 @@ const crashHelperEnv = "TEAMUP_PLUGININSTALL_CRASH_HELPER"
 // fault switch is involved.
 func TestInstallRecoversDurablePublicationCutsAfterSIGKILL(t *testing.T) {
 	for _, cut := range []string{
-		"receipt", "bundle-stage", "bundle-truncated", "bundle-published", "config-stage",
-		"candidate-published", "active-stage", "before-selection",
+		"receipt", "bundle-stage", "bundle-truncated", "bundle-published", "config-temporary",
+		"before-selection",
 	} {
 		t.Run(cut, func(t *testing.T) {
 			root := testProject(t)
 			bundle := testBundle(t, "1.0.0")
-			writeTestDefaults(t, bundle, "packaged")
-			if err := os.WriteFile(filepath.Join(bundle, "config-defaults", "other.json"), []byte("second"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeDefaultsFile(t, bundle, `{"greeting":"packaged"}`)
 			var preexistingActive string
 			if cut == "bundle-truncated" {
 				preexistingActive = filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active", "user.json")
@@ -69,8 +66,7 @@ func TestInstallRecoversDurablePublicationCutsAfterSIGKILL(t *testing.T) {
 			}
 
 			ledger, exists, err := readLedger(root)
-			owner := ledger.ConfigOwners["fixture.service"]
-			if err != nil || !exists || len(ledger.Bundles) != 1 || cut != "bundle-truncated" && owner.Active == "" {
+			if err != nil || !exists || len(ledger.Bundles) != 1 {
 				t.Fatalf("durable pre-publication ownership = %#v, %v, %v", ledger, exists, err)
 			}
 			var receipt bundleReceipt
@@ -82,37 +78,18 @@ func TestInstallRecoversDurablePublicationCutsAfterSIGKILL(t *testing.T) {
 					t.Fatalf("partial bundle stage missing: %v", err)
 				}
 			}
-			if cut == "config-stage" {
-				stage := configCandidateStagePath(root, receipt)
-				if _, err := os.Stat(filepath.Join(stage, "nested", "settings.json")); err != nil {
-					t.Fatalf("partial candidate missing: %v", err)
+			if cut == "config-temporary" {
+				temporary := filepath.Join(filepath.Dir(pluginConfigFile(root)), ".fixture.service.json.installing")
+				if data, err := os.ReadFile(temporary); err != nil || string(data) != `{"greeting":"half` {
+					t.Fatalf("partial plugin file missing: %q, %v", data, err)
 				}
-				if _, err := os.Lstat(filepath.Join(stage, "other.json")); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("crash cut copied unexpected second file: %v", err)
-				}
-			}
-			if cut == "candidate-published" || cut == "active-stage" {
-				candidate := configCandidatePath(root, receipt)
-				if _, err := os.Stat(filepath.Join(candidate, "other.json")); err != nil {
-					t.Fatalf("published candidate missing: %v", err)
-				}
-				if _, err := os.Lstat(filepath.Join(root, ".teamup", "plugin-config", receipt.PluginID, "active")); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("active config published at %s cut: %v", cut, err)
-				}
-			}
-			if cut == "active-stage" {
-				stage := configActiveStagePath(root, receipt)
-				if _, err := os.Stat(filepath.Join(stage, "nested", "settings.json")); err != nil {
-					t.Fatalf("partial active stage missing: %v", err)
-				}
-				if _, err := os.Lstat(filepath.Join(stage, "other.json")); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("active-stage cut copied unexpected second file: %v", err)
+				if _, err := os.Lstat(pluginConfigFile(root)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("plugin file published at the temporary cut: %v", err)
 				}
 			}
 			if cut == "before-selection" {
-				active := filepath.Join(root, ".teamup", "plugin-config", receipt.PluginID, "active")
-				if _, err := os.Stat(filepath.Join(active, "other.json")); err != nil {
-					t.Fatalf("published active config missing before selection: %v", err)
+				if data, err := os.ReadFile(pluginConfigFile(root)); err != nil || string(data) != `{"greeting":"packaged"}` {
+					t.Fatalf("published plugin file missing before selection: %q, %v", data, err)
 				}
 			}
 			document, err := toolchain.Read(root)
@@ -120,9 +97,6 @@ func TestInstallRecoversDurablePublicationCutsAfterSIGKILL(t *testing.T) {
 				t.Fatalf("selection committed at %s cut: %#v, %v", cut, document.Plugins, err)
 			}
 			if cut == "bundle-truncated" {
-				if _, owned := ledger.ConfigOwners["fixture.service"]; owned {
-					t.Fatal("preexisting active config was claimed before publication")
-				}
 				if _, err := InstallLocal(context.Background(), root, bundle); err == nil || !strings.Contains(err.Error(), "file content changed: LICENSE") {
 					t.Fatalf("truncated stage did not produce precise retention diagnostic: %v", err)
 				}
@@ -140,7 +114,7 @@ func TestInstallRecoversDurablePublicationCutsAfterSIGKILL(t *testing.T) {
 			}
 			bundles, err := InspectOwnedBundles(root)
 			wantBundles := 0
-			if cut == "bundle-published" || cut == "config-stage" || cut == "candidate-published" || cut == "active-stage" || cut == "before-selection" {
+			if cut == "bundle-published" || cut == "config-temporary" || cut == "before-selection" {
 				wantBundles = 1
 			}
 			if err != nil || len(bundles.Bundles) != wantBundles {
@@ -154,7 +128,7 @@ func TestInstallRecoversDurablePublicationCutsAfterSIGKILL(t *testing.T) {
 			if err != nil {
 				t.Fatalf("recover %s and install: %v", cut, err)
 			}
-			for _, stage := range []string{bundleStagePath(root, receipt), configCandidateStagePath(root, receipt), configActiveStagePath(root, receipt)} {
+			for _, stage := range []string{bundleStagePath(root, receipt)} {
 				if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("recovered stage remains at %s: %v", stage, err)
 				}
@@ -166,9 +140,11 @@ func TestInstallRecoversDurablePublicationCutsAfterSIGKILL(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(ledger.Bundles[bundleKey(receipt)], receipt) {
 				t.Fatalf("recovery changed receipt: %#v, %v", ledger.Bundles, err)
 			}
-			active := filepath.Join(root, ".teamup", ledger.ConfigOwners["fixture.service"].Active)
-			if _, err := os.Stat(filepath.Join(active, "other.json")); err != nil {
-				t.Fatalf("active config was not completely initialized: %v", err)
+			if data, err := os.ReadFile(pluginConfigFile(root)); err != nil || string(data) != `{"greeting":"packaged"}` {
+				t.Fatalf("plugin file was not completely written: %q, %v", data, err)
+			}
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(pluginConfigFile(root)), ".fixture.service.json.installing")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the installer's temporary file remains: %v", err)
 			}
 		})
 	}
@@ -185,12 +161,6 @@ func TestPluginInstallCrashHelper(t *testing.T) {
 	}
 	ledger := newLedger()
 	ledger.Bundles[bundleKey(receipt)] = receipt
-	active := filepath.Join(root, ".teamup", "plugin-config", receipt.PluginID, "active")
-	if _, err := os.Lstat(active); errors.Is(err, os.ErrNotExist) {
-		ledger.ConfigOwners[receipt.PluginID] = configOwnership{Active: filepath.Join("plugin-config", receipt.PluginID, "active")}
-	} else if err != nil {
-		t.Fatal(err)
-	}
 	if err := writeLedger(root, ledger); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +184,7 @@ func TestPluginInstallCrashHelper(t *testing.T) {
 		writeSyncedCrashFile(t, filepath.Join(stage, "LICENSE"), []byte("fixture"), 0o600)
 	case "bundle-published":
 		publishCrashBundle(t, root, source, receipt)
-	case "config-stage", "candidate-published", "active-stage", "before-selection":
+	case "config-temporary", "before-selection":
 		publishCrashBundle(t, root, source, receipt)
 		if cut == "before-selection" {
 			if err := installConfigDefaults(context.Background(), root, filepath.Join(root, ".teamup", bundleKey(receipt)), receipt); err != nil {
@@ -222,14 +192,11 @@ func TestPluginInstallCrashHelper(t *testing.T) {
 			}
 			break
 		}
-		if cut == "config-stage" {
-			writePartialConfigStage(t, root, filepath.Join(root, ".teamup", bundleKey(receipt)), receipt)
-			break
+		folder := filepath.Dir(pluginConfigFile(root))
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
 		}
-		publishCrashCandidate(t, root, receipt)
-		if cut == "active-stage" {
-			writePartialActiveStage(t, root, receipt)
-		}
+		writeSyncedCrashFile(t, filepath.Join(folder, ".fixture.service.json.installing"), []byte(`{"greeting":"half`), 0o600)
 	default:
 		t.Fatalf("unknown crash cut %q", cut)
 	}
@@ -238,61 +205,6 @@ func TestPluginInstallCrashHelper(t *testing.T) {
 	}
 	for {
 		time.Sleep(time.Hour)
-	}
-}
-
-func writePartialConfigStage(t *testing.T, root, source string, receipt bundleReceipt) {
-	t.Helper()
-	stage := configCandidateStagePath(root, receipt)
-	if err := os.MkdirAll(filepath.Join(stage, "nested"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(source, "config-defaults", "nested", "settings.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeSyncedCrashFile(t, filepath.Join(stage, "nested", "settings.json"), data, 0o400)
-	if err := errors.Join(syncDirectory(filepath.Join(stage, "nested")), syncDirectory(stage)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func publishCrashCandidate(t *testing.T, root string, receipt bundleReceipt) {
-	t.Helper()
-	bundle := filepath.Join(root, ".teamup", bundleKey(receipt))
-	stage := configCandidateStagePath(root, receipt)
-	candidate := configCandidatePath(root, receipt)
-	if err := os.MkdirAll(filepath.Dir(stage), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(stage, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := copyConfigTree(context.Background(), filepath.Join(bundle, "config-defaults"), stage, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(stage, candidate); err != nil {
-		t.Fatal(err)
-	}
-	if err := syncDirectory(filepath.Dir(candidate)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func writePartialActiveStage(t *testing.T, root string, receipt bundleReceipt) {
-	t.Helper()
-	candidate := configCandidatePath(root, receipt)
-	stage := configActiveStagePath(root, receipt)
-	if err := os.MkdirAll(filepath.Join(stage, "nested"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(candidate, "nested", "settings.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeSyncedCrashFile(t, filepath.Join(stage, "nested", "settings.json"), data, 0o600)
-	if err := errors.Join(syncDirectory(filepath.Join(stage, "nested")), syncDirectory(stage)); err != nil {
-		t.Fatal(err)
 	}
 }
 

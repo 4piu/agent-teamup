@@ -163,6 +163,18 @@ func objectFields(data []byte) (map[string]json.RawMessage, []string, error) {
 	return fields, order, nil
 }
 
+// CheckPluginFile is the format check a plugin's file in the configuration
+// folder must pass: at most MaxJSONSectionBytes of one JSON object without
+// repeated names. The provider applies it at load; the installer applies it to
+// a bundle's default file before writing it.
+func CheckPluginFile(data []byte) error {
+	if len(data) > MaxJSONSectionBytes {
+		return fmt.Errorf("is larger than the limit of at most %d bytes", MaxJSONSectionBytes)
+	}
+	_, _, err := objectFields(data)
+	return err
+}
+
 // Revision is the first 12 hex characters of a SHA-256 over every file's
 // relative name and content, in name order.
 func Revision(files map[string][]byte) string {

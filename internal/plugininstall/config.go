@@ -4,20 +4,68 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
-	"syscall"
 
-	"golang.org/x/sys/unix"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 )
 
-// installConfigDefaults publishes an immutable candidate and initializes the
-// mutable active directory once. The exact receipt is durable before this is
-// called, so interrupted stages and publications remain recoverable.
+// defaultsDirectory and defaultsFile name a bundle's non-secret default
+// settings: one JSON object, which becomes the plugin's file in the room's
+// configuration folder.
+const (
+	defaultsDirectory = "config-defaults"
+	defaultsFile      = "settings.json"
+)
+
+// pluginConfigPath is the plugin's settings file in the room's configuration
+// folder, `.teamup/config/plugins/<plugin-id>.json`.
+func pluginConfigPath(projectRoot, pluginID string) string {
+	return filepath.Join(projectRoot, ".teamup", "config", "plugins", pluginID+".json")
+}
+
+// validateConfigDefaults checks a bundle's default settings without creating
+// anything: only settings.json, nonexecutable, holding a JSON object the room
+// can load.
+func validateConfigDefaults(source string) error {
+	entries, err := os.ReadDir(source)
+	if err != nil {
+		return fmt.Errorf("plugin config defaults: %w", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != defaultsFile || !entries[0].Type().IsRegular() {
+		return fmt.Errorf("plugin config defaults hold only %s, a regular file", defaultsFile)
+	}
+	path := filepath.Join(source, defaultsFile)
+	if err := checkRegular(path); err != nil {
+		return fmt.Errorf("plugin config defaults: %w", err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm()&0o111 != 0 {
+		return fmt.Errorf("plugin config default must be nonexecutable: %s", defaultsFile)
+	}
+	if info.Size() > configprovider.MaxJSONSectionBytes {
+		return fmt.Errorf("plugin config defaults are larger than the limit of at most %d bytes", configprovider.MaxJSONSectionBytes)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := configprovider.CheckPluginFile(data); err != nil {
+		return fmt.Errorf("plugin config defaults: %s %w", defaultsFile, err)
+	}
+	return nil
+}
+
+// installConfigDefaults writes the bundle's default settings as the plugin's
+// file in the configuration folder, once. A file already there is the user's
+// and is never overwritten, merged or migrated. The write is a temporary file,
+// synced and renamed without replacing, so a crash leaves the old state or the
+// new file; the temporary name belongs to the installer and is reused.
 func installConfigDefaults(ctx context.Context, projectRoot, bundle string, receipt bundleReceipt) error {
-	source := filepath.Join(bundle, "config-defaults")
+	source := filepath.Join(bundle, defaultsDirectory)
 	if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -26,186 +74,54 @@ func installConfigDefaults(ctx context.Context, projectRoot, bundle string, rece
 	if err := checkDirectory(source); err != nil {
 		return fmt.Errorf("plugin config defaults: %w", err)
 	}
-	base := filepath.Join(projectRoot, ".teamup", "plugin-config")
-	idDir := filepath.Join(base, receipt.PluginID)
-	defaults := filepath.Join(idDir, "defaults")
-	candidate := configCandidatePath(projectRoot, receipt)
-	active := filepath.Join(idDir, "active")
-	for _, dir := range []string{base, idDir, defaults} {
-		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return err
-		}
-		if err := checkPrivateConfigDirectory(dir); err != nil {
-			return err
-		}
-	}
-	if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
-		stage := configCandidateStagePath(projectRoot, receipt)
-		if err := os.Mkdir(stage, 0o700); err != nil {
-			return err
-		}
-		if err := copyConfigTree(ctx, source, stage, false); err != nil {
-			return err
-		}
-		files, dirs := configReceiptTree(receipt)
-		if err := verifyCompleteOwnedStage(ownedStage{path: stage, files: files, dirs: dirs,
-			fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o400: true} }}); err != nil {
-			return fmt.Errorf("verify plugin config candidate stage: %w", err)
-		}
-		if err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, candidate, unix.RENAME_NOREPLACE); err != nil {
-			return err
-		}
-		if err := syncDirectory(defaults); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	} else if err := verifyConfigCandidate(source, candidate); err != nil {
+	if err := validateConfigDefaults(source); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(active); errors.Is(err, os.ErrNotExist) {
-		stage := configActiveStagePath(projectRoot, receipt)
-		if err := os.Mkdir(stage, 0o700); err != nil {
+	target := pluginConfigPath(projectRoot, receipt.PluginID)
+	temporary := filepath.Join(filepath.Dir(target), "."+receipt.PluginID+".json.installing")
+	if _, err := os.Lstat(target); err == nil {
+		// An interrupted install may have left its own temporary name behind.
+		if err := os.Remove(temporary); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
-		}
-		if err := copyConfigTree(ctx, candidate, stage, true); err != nil {
-			return err
-		}
-		files, dirs := configReceiptTree(receipt)
-		if err := verifyCompleteOwnedStage(ownedStage{path: stage, files: files, dirs: dirs,
-			fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o600: true} }}); err != nil {
-			return fmt.Errorf("verify plugin active config stage: %w", err)
-		}
-		if err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, active, unix.RENAME_NOREPLACE); err != nil {
-			return err
-		}
-		if err := syncDirectory(idDir); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	} else if err := checkPrivateConfigDirectory(active); err != nil {
-		return err
-	}
-	return nil
-}
-
-func checkPrivateConfigDirectory(path string) error {
-	if err := checkDirectory(path); err != nil {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if info.Mode().Perm() != 0o700 {
-		return fmt.Errorf("plugin config directory must be private: %s", path)
-	}
-	return nil
-}
-
-func copyConfigTree(ctx context.Context, source, target string, mutable bool) error {
-	files, dirs, total := 0, 0, int64(0)
-	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(source, path)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return checkPrivateConfigDirectory(source)
-		}
-		if !safeRelative(rel) || strings.Count(rel, string(filepath.Separator)) >= 16 {
-			return fmt.Errorf("unsafe plugin config path %q", rel)
-		}
-		to := filepath.Join(target, rel)
-		if entry.IsDir() {
-			dirs++
-			if dirs > maxBundleFiles {
-				return errors.New("plugin config defaults exceed directory limit")
-			}
-			if err := checkPrivateConfigDirectory(path); err != nil {
-				return err
-			}
-			return os.Mkdir(to, 0o700)
-		}
-		if err := checkRegular(path); err != nil {
-			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Nlink != 1 || info.Mode().Perm()&0o111 != 0 {
-			return fmt.Errorf("plugin config default must be a nonexecutable, single-link regular file: %s", rel)
-		}
-		files++
-		total += info.Size()
-		if files > maxBundleFiles || total > maxBundleBytes {
-			return errors.New("plugin config defaults exceed size or file limit")
-		}
-		input, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		mode := os.FileMode(0o400)
-		if mutable {
-			mode = 0o600
-		}
-		output, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-		if err != nil {
-			_ = input.Close()
-			return err
-		}
-		_, copyErr := io.CopyN(output, input, info.Size())
-		if copyErr == nil {
-			copyErr = output.Sync()
-		}
-		return errors.Join(copyErr, input.Close(), output.Close())
-	})
-}
-
-func verifyConfigCandidate(source, candidate string) error {
-	if err := checkPrivateConfigDirectory(candidate); err != nil {
-		return err
-	}
-	if err := filepath.WalkDir(candidate, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			return checkPrivateConfigDirectory(path)
-		}
-		if err := checkRegular(path); err != nil {
-			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if info.Mode().Perm() != 0o400 {
-			return fmt.Errorf("plugin config candidate file changed mode: %s", path)
 		}
 		return nil
-	}); err != nil {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	want, err := bundleDigest(source)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(source, defaultsFile))
 	if err != nil {
 		return err
 	}
-	got, err := bundleDigest(candidate)
+	directory := filepath.Dir(target)
+	for _, dir := range []string{filepath.Dir(directory), directory} {
+		if err := ensurePrivateDirectory(dir); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(temporary); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	if got != want {
-		return errors.New("plugin config candidate conflicts with bundle defaults")
+	_, writeErr := file.Write(data)
+	if writeErr == nil {
+		writeErr = file.Sync()
 	}
-	return nil
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		_ = os.Remove(temporary)
+		return err
+	}
+	if err := os.Link(temporary, target); err != nil && !errors.Is(err, os.ErrExist) {
+		_ = os.Remove(temporary)
+		return err
+	}
+	if err := os.Remove(temporary); err != nil {
+		return err
+	}
+	return syncDirectory(directory)
 }

@@ -16,20 +16,19 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-func TestCleanupSupersededPreservesSelectionAndActiveConfig(t *testing.T) {
+func TestCleanupSupersededPreservesSelectionAndThePluginFile(t *testing.T) {
 	root := testProject(t)
 	first := testBundle(t, "1.0.0")
-	writeTestDefaults(t, first, "one")
+	writeDefaultsFile(t, first, `{"greeting":"one"}`)
 	old, err := InstallLocal(context.Background(), root, first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	active := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active", "nested", "settings.json")
-	if err := os.WriteFile(active, []byte("user edit"), 0o600); err != nil {
+	if err := os.WriteFile(pluginConfigFile(root), []byte(`{"greeting":"user edit"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	second := testBundle(t, "2.0.0")
-	writeTestDefaults(t, second, "two")
+	writeDefaultsFile(t, second, `{"greeting":"two"}`)
 	selected, err := InstallLocal(context.Background(), root, second)
 	if err != nil {
 		t.Fatal(err)
@@ -41,15 +40,11 @@ func TestCleanupSupersededPreservesSelectionAndActiveConfig(t *testing.T) {
 	if _, err := os.Lstat(old.ManifestPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("old manifest still exists: %v", err)
 	}
-	oldDefault := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "defaults", "1.0.0-"+old.Digest)
-	if _, err := os.Lstat(oldDefault); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("old default candidate still exists: %v", err)
-	}
 	if _, err := os.Stat(selected.ManifestPath); err != nil {
 		t.Fatalf("selected manifest removed: %v", err)
 	}
-	if data, err := os.ReadFile(active); err != nil || string(data) != "user edit" {
-		t.Fatalf("active config changed: %q, %v", data, err)
+	if data, err := os.ReadFile(pluginConfigFile(root)); err != nil || string(data) != `{"greeting":"user edit"}` {
+		t.Fatalf("plugin file changed: %q, %v", data, err)
 	}
 	if _, err := InspectOwnedBundles(root); err != nil {
 		t.Fatalf("bundle inventory: %v", err)
@@ -59,10 +54,12 @@ func TestCleanupSupersededPreservesSelectionAndActiveConfig(t *testing.T) {
 	}
 }
 
-func TestCleanupRetainsOnlyPersistentActiveConfigOwnership(t *testing.T) {
+// The plugin's file belongs to the room's configuration folder, which destroy
+// owns; removing an unselected bundle never touches it.
+func TestCleanupOfAnUnselectedBundleLeavesThePluginFile(t *testing.T) {
 	root := testProject(t)
 	bundle := testBundle(t, "1.0.0")
-	writeTestDefaults(t, bundle, "packaged")
+	writeDefaultsFile(t, bundle, `{"greeting":"one"}`)
 	installed, err := InstallLocal(context.Background(), root, bundle)
 	if err != nil {
 		t.Fatal(err)
@@ -80,21 +77,11 @@ func TestCleanupRetainsOnlyPersistentActiveConfigOwnership(t *testing.T) {
 	if _, err := os.Lstat(installed.ManifestPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unselected bundle remains: %v", err)
 	}
-	ledger, _, err := readLedger(root)
-	if err != nil || len(ledger.Bundles) != 0 || ledger.ConfigOwners["fixture.service"].Active != filepath.Join("plugin-config", "fixture.service", "active") {
-		t.Fatalf("persistent config ownership = %#v, %v", ledger, err)
+	if data, err := os.ReadFile(pluginConfigFile(root)); err != nil || string(data) != `{"greeting":"one"}` {
+		t.Fatalf("plugin file = %q, %v", data, err)
 	}
-	bundles, err := InspectOwnedBundles(root)
-	if err != nil || len(bundles.Bundles) != 0 {
+	if bundles, err := InspectOwnedBundles(root); err != nil || len(bundles.Bundles) != 0 {
 		t.Fatalf("removed bundle reported usable: %#v, %v", bundles.Bundles, err)
-	}
-	config, err := InspectOwnedConfig(root)
-	if err != nil {
-		t.Fatalf("owned active config rejected: %v", err)
-	}
-	active := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active", "nested", "settings.json")
-	if config.Files[active] == "" {
-		t.Fatalf("active config absent from inventory: %#v", config.Files)
 	}
 }
 
@@ -108,17 +95,8 @@ func TestCleanupNeverClaimsOrRemovesPreexistingActiveConfig(t *testing.T) {
 	if err := os.WriteFile(userFile, []byte("user-owned"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bundle := testBundle(t, "1.0.0")
-	writeTestDefaults(t, bundle, "packaged")
-	if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
+	if _, err := InstallLocal(context.Background(), root, testBundle(t, "1.0.0")); err != nil {
 		t.Fatal(err)
-	}
-	ledger, _, err := readLedger(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, claimed := ledger.ConfigOwners["fixture.service"]; claimed {
-		t.Fatal("preexisting active config was claimed by installer receipt")
 	}
 	if err := toolchain.Update(root, func(document *toolchain.Document) error {
 		delete(document.Plugins, "fixture.service")
@@ -246,36 +224,6 @@ func TestCleanupSupersededPreservesAlteredOwnedFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(old.ManifestPath); err != nil {
 		t.Fatalf("owned file removed despite unknown sibling: %v", err)
-	}
-}
-
-func TestCleanupSupersededPreservesAlteredDefaultCandidate(t *testing.T) {
-	root := testProject(t)
-	first := testBundle(t, "1.0.0")
-	writeTestDefaults(t, first, "one")
-	old, err := InstallLocal(context.Background(), root, first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InstallLocal(context.Background(), root, testBundle(t, "2.0.0")); err != nil {
-		t.Fatal(err)
-	}
-	candidate := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "defaults", "1.0.0-"+old.Digest, "nested", "settings.json")
-	if err := os.Chmod(candidate, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(candidate, []byte("user edit"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	result, err := CleanupSuperseded(context.Background(), root)
-	if err != nil || len(result.Removed) != 0 || len(result.Problems) != 1 {
-		t.Fatalf("altered candidate cleanup = %#v, %v", result, err)
-	}
-	if data, err := os.ReadFile(candidate); err != nil || string(data) != "user edit" {
-		t.Fatalf("candidate changed: %q, %v", data, err)
-	}
-	if _, err := os.Stat(old.ManifestPath); err != nil {
-		t.Fatalf("bundle removed despite altered candidate: %v", err)
 	}
 }
 
