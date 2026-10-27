@@ -4,8 +4,9 @@ Tester-owned. Names, paths, modes, texts and codes come only from contract
 section A8 (dev-notes `f0153fa`); cases come from the unchanged independent
 list (`logs/P3/cases/P3-case-list.md`). Built at product `15ac914f`.
 
-Coded now (4 of the 17 Ready-requires cases): A1, A7 (room store half), C1, C7.
-`catalog_test.go` freezes all 17 and marks the rest planned, not coded. C3/E5
+All 17 Ready-requires cases have executable source (see `catalog_test.go`, which
+lists each case's tests and the notes on what is not covered). Nothing beyond
+the first four has been run. C3/E5
 (P7) and C-11 / migrated-copy re-runs (P8) stay release-stage.
 
 Each case uses a fresh folder under `teamup-work/scratch/P3`, a disposable HOME
@@ -40,3 +41,10 @@ Open items: wrong-schema refusal wording is not pinned, so the oracle is
 non-zero exit, a message naming "schema", and an unchanged SHA-256. The A7
 session-manager half (start the real plugin with no workers, then swap a copy
 with another schema) is still planned.
+
+Unpinned names this source had to assume (handoff blocker list): M1 manifest
+file name and entry layout (read as `manifest.json` with `consistency` and
+path+sha256 entries); H1 session-manager settings location and shape; H2 where
+the host-store refusal shows; L1 the connector log (stderr); S1 how to hold a
+backup open for the "already running" refusal; T1 an old connector for the
+tool-result text; F1 how to make a cursor below the floor.

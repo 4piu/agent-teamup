@@ -60,6 +60,8 @@ type fixture struct {
 	t             *testing.T
 	root, project string
 	env           []string
+	sockOnce      sync.Once
+	sockCache     string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -307,11 +309,16 @@ func (f *fixture) operator() string {
 }
 
 type memberView struct {
-	ID         string  `json:"id"`
-	Kind       string  `json:"kind"`
-	Name       string  `json:"display_name"`
-	Presence   string  `json:"presence"`
-	LastOnline *string `json:"last_online_at"`
+	ID          string  `json:"id"`
+	Kind        string  `json:"kind"`
+	Name        string  `json:"display_name"`
+	Presence    string  `json:"presence"`
+	LastOnline  *string `json:"last_online_at"`
+	Revision    int     `json:"revision"`
+	Membership  string  `json:"membership"`
+	HumanStatus *struct {
+		State string `json:"state"`
+	} `json:"human_status"`
 }
 
 func (f *fixture) members(handle string) []memberView {
@@ -430,14 +437,24 @@ type ledger struct {
 
 func (f *fixture) openLedger(handle string, after int64) *ledger {
 	f.t.Helper()
-	socket := f.socket()
+	return f.openLedgerAt(f.socket(), handle, after, true)
+}
+
+// openLedgerAt opens /v1/events on an explicit socket (for example a fault
+// proxy). after < 0 sends no after_sequence at all.
+func (f *fixture) openLedgerAt(socket, handle string, after int64, cleanup bool) *ledger {
+	f.t.Helper()
 	if socket == "" {
 		f.t.Fatal("ledger: no running room")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &ledger{cancel: cancel, done: make(chan struct{})}
 	transport := f.transport(socket)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://teamup.local/v1/events?after_sequence=%d", after), nil)
+	url := "http://teamup.local/v1/events"
+	if after >= 0 {
+		url += fmt.Sprintf("?after_sequence=%d", after)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		cancel()
 		f.t.Fatal(err)
@@ -483,9 +500,14 @@ func (f *fixture) openLedger(handle string, after int64) *ledger {
 		l.endAt = time.Now()
 		l.mu.Unlock()
 	}()
-	f.t.Cleanup(func() { cancel(); <-l.done })
+	if cleanup {
+		f.t.Cleanup(func() { cancel(); <-l.done })
+	}
 	return l
 }
+
+// stop closes the client side of the stream.
+func (l *ledger) stop() { l.cancel(); <-l.done }
 
 func (l *ledger) count(event string) int {
 	l.mu.Lock()
