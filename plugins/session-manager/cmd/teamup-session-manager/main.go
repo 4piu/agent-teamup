@@ -326,6 +326,13 @@ func runService(ctx context.Context) error {
 	if err = native.InitializeServiceContext(ctx); err != nil {
 		return err
 	}
+	// The room addresses a config.changed to this service when its templates or
+	// plugin settings change; the watcher applies it, and a Create waits for it.
+	go func() {
+		if watchErr := native.WatchConfig(ctx, client); watchErr != nil && ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "teamup-session-manager: configuration watching stopped: %v\n", watchErr)
+		}
+	}()
 	baselines, err := processfacts.ModelFreeBaselines()
 	if err != nil {
 		return fmt.Errorf("load process baselines: %w", err)

@@ -58,6 +58,9 @@ type Bootstrap struct {
 type PluginConfig struct {
 	Revision string                     `json:"revision"`
 	Sections map[string]json.RawMessage `json:"sections"`
+	// Sequence is the room's durable event sequence just before this
+	// configuration was read: streaming events after it misses no change.
+	Sequence int64 `json:"sequence"`
 }
 
 // ReadBootstrap reads and closes the inherited bootstrap descriptor selected

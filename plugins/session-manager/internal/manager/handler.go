@@ -16,15 +16,19 @@ import (
 )
 
 type SpawnRequest struct {
-	CommandID   string
-	InputDigest string
-	Input       operations.SpawnInput
+	// CreationSequence is the room event sequence at which the command was
+	// created; the configuration in force must cover it.
+	CreationSequence int64
+	CommandID        string
+	InputDigest      string
+	Input            operations.SpawnInput
 }
 
 type EnrollRequest struct {
-	CommandID   string
-	InputDigest string
-	Input       operations.EnrollInput
+	CreationSequence int64
+	CommandID        string
+	InputDigest      string
+	Input            operations.EnrollInput
 }
 
 type MutationRequest struct {
@@ -233,13 +237,13 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 		if err != nil {
 			return invalidArguments()
 		}
-		return validateMutationOutcome(handler.Mutator.Spawn(ctx, SpawnRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
+		return validateMutationOutcome(handler.Mutator.Spawn(ctx, SpawnRequest{CreationSequence: command.CreationSequence, CommandID: command.ID, InputDigest: digest, Input: input}))
 	case "worker.enroll":
 		input, digest, err := operations.DecodeEnroll(command.Arguments)
 		if err != nil {
 			return invalidArguments()
 		}
-		return validateMutationOutcome(handler.Mutator.Enroll(ctx, EnrollRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
+		return validateMutationOutcome(handler.Mutator.Enroll(ctx, EnrollRequest{CreationSequence: command.CreationSequence, CommandID: command.ID, InputDigest: digest, Input: input}))
 	case "worker.enroll-candidates":
 		input, _, err := operations.DecodeEnrollCandidates(command.Arguments)
 		if err != nil {
