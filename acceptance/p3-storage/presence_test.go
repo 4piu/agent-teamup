@@ -4,7 +4,6 @@ package p3storage
 
 import (
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 )
@@ -59,8 +58,9 @@ func TestE2SilentLoss(t *testing.T) {
 	if err != nil || seen.Before(lost.Add(-4*time.Second)) || seen.After(offlineAt.Add(time.Second)) {
 		t.Fatalf("last_online_at %v (%v) is not the loss time %v (within one heartbeat)", *m.LastOnline, err, lost)
 	}
+	var want []string
 	for _, text := range []string{"e2-missed-1", "e2-missed-2", "e2-missed-3"} {
-		f.post(op, channel, memberID, text, nil)
+		want = append(want, f.post(op, channel, memberID, text, nil).ID)
 	}
 	via.stop()
 	back := f.connect("e2", "E2 Agent", nil)
@@ -68,8 +68,8 @@ func TestE2SilentLoss(t *testing.T) {
 		t.Fatalf("reconnect refused: %d %s", back.Result.Status, back.Result.Body)
 	}
 	stream := f.openLedger(back.Handle, cursor)
-	want := []string{"e2-missed-1", "e2-missed-2", "e2-missed-3"}
-	f.waitFor(10*time.Second, func() bool { return len(markerCounts(stream, want)) == 3 }, "the 3 missed events replayed")
+	f.waitFor(10*time.Second, func() bool { return sawAll(stream, want) == 3 }, "the 3 missed events replayed")
+	noRepeat(t, stream, want, "replay after the loss")
 	f.waitFor(10*time.Second, func() bool { return f.member(op, memberID).Presence == "online" }, "online after reconnect")
 }
 
@@ -109,7 +109,7 @@ func TestE4PresenceAndStatusSeparate(t *testing.T) {
 	if got := f.member(human, who.ID); got.Presence != "online" || got.HumanStatus == nil || got.HumanStatus.State != "busy" {
 		t.Fatalf("before leaving: presence %q status %+v, want online and busy", got.Presence, got.HumanStatus)
 	}
-	if r := f.do(http.MethodPost, "/v1/session:leave", human, nil); r.Status >= 300 {
+	if r := f.do(http.MethodDelete, "/v1/session", human, nil); r.Status >= 300 {
 		t.Fatalf("fixture precondition: leave: %d %s", r.Status, r.Body)
 	}
 	other := f.operator()
@@ -124,47 +124,63 @@ func TestE4PresenceAndStatusSeparate(t *testing.T) {
 	}
 }
 
-// F1: events never wake a model. The stand-in is a scripted agent whose
-// stream counts mailbox.wake frames, the frame that starts a turn. First one
-// message must start a turn; then presence, status, settings and reaction
-// events must start none for 30 s (contract A8 F1; C-9).
+// F1: events never wake a model. The stand-in is the real Claude connector
+// driven model-free: its native-socket intake is what would start a turn. One
+// urgent message is the positive control with a barrier (the intake receives
+// exactly one within 10 s); a control that misses is a precondition failure.
+// Then presence, status, settings and reaction events must add nothing for
+// 30 s (contract A8 F1; A11).
 func TestF1EventsNeverWake(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
-	memberID, conn := f.connectOrFatal("f1", "F1 Agent")
+	host := f.startClaude("f1f1f1f1-1111-4222-8333-944455566677")
+	host.join("p3-f1")
+	var memberID string
+	for _, m := range f.members(op) {
+		if m.Kind == "agent" {
+			memberID = m.ID
+		}
+	}
 	channel := f.channelID(op)
-	stream := f.openLedger(conn.Handle, f.through(op))
-	control := f.post(op, channel, memberID, "f1 positive control", nil)
-	f.waitFor(10*time.Second, func() bool { return stream.count("mailbox.wake") >= 1 }, "the positive control: one message starting one turn")
-	if n := stream.count("mailbox.wake"); n != 1 {
-		t.Fatalf("positive control started %d turns, want exactly 1", n)
+	control, err := f.postPriority(op, channel, memberID, "f1 positive control", nil, "urgent")
+	if err != nil {
+		t.Fatalf("fixture precondition: %v", err)
 	}
-	// The stand-in handles the mail so no wake retry is owed.
-	if r := f.do(http.MethodPost, "/v1/members/"+memberID+"/inbox:acknowledge", conn.Handle, map[string]any{"ids": []string{control.ID}}); r.Status >= 300 {
-		t.Fatalf("fixture precondition: acknowledge the control: %d %s", r.Status, r.Body)
+	select {
+	case <-host.wakes:
+	case <-time.After(10 * time.Second):
+		t.Fatal("PRECONDITION NOT MET (not a product verdict): the urgent control message did not reach the connector's native intake within 10 s")
 	}
-	base := stream.count("mailbox.wake")
-
+	select {
+	case extra := <-host.wakes:
+		t.Fatalf("PRECONDITION NOT MET: the control produced a second intake message: %.200s", extra)
+	case <-time.After(2 * time.Second):
+	}
 	// presence: another scripted agent comes and goes
 	_, other := f.connectOrFatal("f1b", "F1 Other")
-	f.do(http.MethodPost, "/v1/session:leave", other.Handle, nil)
+	f.do(http.MethodDelete, "/v1/session", other.Handle, nil)
 	// status
 	for _, state := range []string{"busy", "away", "available"} {
 		f.do(http.MethodPut, "/v1/session/human-status", op, map[string]any{"state": state, "automatic": false})
 	}
-	// settings
-	f.setConnectionTimeout(op, 20000)
-	f.setConnectionTimeout(op, 30000)
+	// settings (a key every build knows)
+	for _, v := range []int{300, 310} {
+		var doc struct {
+			Revision string `json:"revision"`
+		}
+		f.do(http.MethodGet, "/v1/config", op, nil).decode(t, &doc)
+		if r := f.do(http.MethodPut, "/v1/config/settings", op, map[string]any{"expected_revision": doc.Revision, "values": map[string]any{"excerpt_bytes": v}}); r.Status != http.StatusOK {
+			t.Fatalf("fixture precondition: settings write: %d %s", r.Status, r.Body)
+		}
+	}
 	// reaction
-	if r := f.do(http.MethodPost, "/v1/messages/"+control.ID+"/reactions", op, map[string]any{"emoji": "👍"}); r.Status >= 300 {
+	if r := f.do(http.MethodPost, "/v1/messages/"+control.ID+"/reactions", op, map[string]any{"emoji": "\U0001F44D"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: react: %d %s", r.Status, r.Body)
 	}
-	time.Sleep(30 * time.Second)
-	if n := stream.count("mailbox.wake"); n != base {
-		t.Fatalf("events started %d new turn(s) within 30 s, want none:\n%s", n-base, stream.text())
-	}
-	if !strings.Contains(stream.text(), "durable.event") {
-		t.Fatalf("the stand-in received no events at all, so the check proved nothing:\n%s", stream.text())
+	select {
+	case extra := <-host.wakes:
+		t.Fatalf("an event started a turn (intake received a message) within 30 s: %.300s", extra)
+	case <-time.After(30 * time.Second):
 	}
 }

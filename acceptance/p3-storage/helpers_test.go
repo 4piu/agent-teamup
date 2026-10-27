@@ -73,11 +73,19 @@ func (f *fixture) post(handle, channel, to, text string, file []byte) sentMessag
 
 // postErr is post without touching the test, so goroutines may use it.
 func (f *fixture) postErr(handle, channel, to, text string, file []byte) (sentMessage, error) {
+	return f.postPriority(handle, channel, to, text, file, "")
+}
+
+// postPriority is postErr with an explicit priority ("" keeps the default).
+func (f *fixture) postPriority(handle, channel, to, text string, file []byte, priority string) (sentMessage, error) {
 	socket := f.socketQuiet()
 	if socket == "" {
 		return sentMessage{}, fmt.Errorf("post: no running room")
 	}
 	payload := map[string]any{"channel_id": channel, "recipient_member_ids": []string{to}, "content": map[string]any{"format": "text/plain", "text": text}}
+	if priority != "" {
+		payload["priority"] = priority
+	}
 	var body bytes.Buffer
 	contentType := "application/json"
 	if file == nil {

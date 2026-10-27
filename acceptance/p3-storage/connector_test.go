@@ -11,7 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,7 +38,7 @@ func (f *fixture) startClaude(sessionID string) *claudeHost {
 // startClaudeWith runs the connector from an explicit core build.
 func (f *fixture) startClaudeWith(exe, sessionID string) *claudeHost {
 	f.t.Helper()
-	tag := sessionID[:8]
+	tag := sprintf("%s-%d", sessionID[:8], atomic.AddUint64(&hostCounter, 1))
 	socket := filepath.Join(f.root, "native-"+tag+".sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
@@ -123,5 +123,4 @@ func (h *claudeHost) log() string {
 	return string(data)
 }
 
-// A guard so concurrent hosts do not share a listener path.
-var _ sync.Mutex
+var hostCounter uint64

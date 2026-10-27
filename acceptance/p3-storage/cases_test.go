@@ -207,6 +207,9 @@ func TestC7OldConnectorRefused(t *testing.T) {
 			if r.Status < 400 || r.errorCode() != "teamup_updated" {
 				t.Fatalf("%s with %s connector_protocol: want a refusal with error code teamup_updated, got %d %s", route, name, r.Status, r.Body)
 			}
+			if got := r.errorMessage(); got != "Teamup was updated. Restart this app to reconnect." {
+				t.Fatalf("%s with %s connector_protocol: refusal message %q, want the exact update sentence", route, name, got)
+			}
 		}
 	}
 	if after := len(f.members(op)); after != before {

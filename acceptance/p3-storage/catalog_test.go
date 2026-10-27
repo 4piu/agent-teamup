@@ -29,11 +29,11 @@ var catalog = []catalogRow{
 	{"C1", "C-5", []string{"TestC1NewestConnectionWins"}, ""},
 	{"C2", "C-13", []string{"TestC2ReplacedClientStaysDown"}, "real connector processes; stderr (L1); operator-stream and stderr no-attempt evidence"},
 	{"C5", "C-8", []string{"TestC5RemovedMemberRefused"}, ""},
-	{"C7", "C-4", []string{"TestC7OldConnectorRefused", "TestC7OldConnectorToolResultAndLog"}, "TestC7OldConnectorToolResultAndLog uses the real base connector (T1)"},
+	{"C7", "C-4", []string{"TestC7OldConnectorRefused", "TestC7CandidateConnectorShowsUpdateSentence"}, "room refusal code and exact sentence; candidate connector with the -X protocol override (A11); the swap of the selected core is unproven until run"},
 	{"D1", "C-6 C-10", []string{"TestD1DropAndReplay"}, ""},
 	{"D2", "C-7", []string{"TestD2RoomRestart"}, "two scripted clients plus the real Claude connector"},
 	{"D3", "C-10", []string{"TestD3CursorEdges"}, "atomic W+1 check for missing, beyond-W and below-floor (floor raised by create, post, delete of a channel, F1); live.snapshot id W with cursor_reset and cursor (F2)"},
-	{"D4", "A6-4 D7", []string{"TestD4ReconnectBackoff"}, "real connector, listener on the room socket path"},
+	{"D4", "A6-4 D7", []string{"TestD4ReconnectBackoff"}, "real connector, listener on the room socket path; two dials per attempt grouped by the source-backed count, gaps 250 doubling to 10 s +-10%"},
 	{"E2", "C-6", []string{"TestE2SilentLoss"}, ""},
 	{"E4", "D8", []string{"TestE4PresenceAndStatusSeparate"}, ""},
 	{"F1", "C-9", []string{"TestF1EventsNeverWake"}, "stand-in counts mailbox.wake frames"},
@@ -56,29 +56,46 @@ func TestCatalogCoversEverySeventeenCasesOnce(t *testing.T) {
 
 func ms(n int) time.Duration { return time.Duration(n) * time.Millisecond }
 
-// The backoff oracle is pure and checked against known-good and known-bad
-// series before it is trusted on a real run.
+// The backoff oracle and the dial grouping are pure and checked against known
+// good and bad series before they are trusted on a real run.
 func TestBackoffOracleTable(t *testing.T) {
-	good := [][]time.Duration{
-		{ms(500), ms(1000), ms(2000), ms(4000), ms(8000), ms(10000), ms(10000), ms(10000)},
-		{ms(250), ms(500), ms(1000), ms(2000), ms(4000), ms(8000), ms(10000), ms(10000)},
+	good := []time.Duration{ms(250), ms(500), ms(1000), ms(2000), ms(4000), ms(8000), ms(10000), ms(10000), ms(10000)}
+	if reason := backoffViolation(good); reason != "" {
+		t.Errorf("good series rejected: %s", reason)
 	}
 	bad := map[string][]time.Duration{
-		"tight loop":       {ms(50), ms(50), ms(50), ms(50), ms(50), ms(50), ms(50), ms(50)},
-		"never doubles":    {ms(500), ms(500), ms(500), ms(500), ms(500), ms(500), ms(500), ms(500)},
-		"never caps":       {ms(500), ms(1000), ms(2000), ms(4000), ms(8000), ms(8100), ms(8200), ms(8300)},
-		"exceeds cap":      {ms(500), ms(1000), ms(2000), ms(4000), ms(8000), ms(16000), ms(16000), ms(16000)},
-		"drops after cap":  {ms(500), ms(1000), ms(2000), ms(4000), ms(8000), ms(10000), ms(1000), ms(10000)},
-		"slow first retry": {ms(3000), ms(6000), ms(10000), ms(10000), ms(10000), ms(10000), ms(10000), ms(10000)},
-	}
-	for i, series := range good {
-		if reason := backoffViolation(series); reason != "" {
-			t.Errorf("good series %d rejected: %s", i, reason)
-		}
+		"constant 250":      {ms(250), ms(250), ms(250)},
+		"tight loop":        {ms(50), ms(100)},
+		"first too slow":    {ms(500), ms(1000)},
+		"no doubling":       {ms(250), ms(500), ms(500)},
+		"never reaches cap": {ms(250), ms(500), ms(1000), ms(2000), ms(4000), ms(8000), ms(8000)},
+		"above cap":         {ms(250), ms(500), ms(1000), ms(2000), ms(4000), ms(8000), ms(16000)},
+		"drops after cap":   {ms(250), ms(500), ms(1000), ms(2000), ms(4000), ms(8000), ms(10000), ms(1000)},
 	}
 	for name, series := range bad {
 		if backoffViolation(series) == "" {
 			t.Errorf("bad series %q accepted", name)
 		}
+	}
+}
+
+func TestAttemptGroupingTable(t *testing.T) {
+	base := time.Unix(100, 0)
+	at := func(ms int) time.Time { return base.Add(time.Duration(ms) * time.Millisecond) }
+	// two-dial attempts at 0, 250, 750: grouped, gaps 250 and 500
+	got, err := groupAttempts([]time.Time{at(0), at(1), at(250), at(251), at(750), at(751)})
+	if err != nil || len(got) != 3 || got[1].Sub(got[0]) != 250*time.Millisecond || got[2].Sub(got[1]) != 500*time.Millisecond {
+		t.Errorf("pairs not grouped: %v %v", got, err)
+	}
+	// a trailing incomplete group is allowed
+	if got, err := groupAttempts([]time.Time{at(0), at(1), at(250)}); err != nil || len(got) != 1 {
+		t.Errorf("trailing single dial: %v %v", got, err)
+	}
+	// a triple (three dials close together) and a lone dial in the middle fail
+	if _, err := groupAttempts([]time.Time{at(0), at(1), at(2), at(250), at(251), at(252)}); err == nil {
+		t.Error("a group of three dials was accepted")
+	}
+	if _, err := groupAttempts([]time.Time{at(0), at(250), at(251)}); err == nil {
+		t.Error("a lone dial followed by a pair was accepted")
 	}
 }

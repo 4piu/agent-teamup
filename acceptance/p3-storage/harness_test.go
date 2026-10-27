@@ -232,6 +232,17 @@ func (r apiResult) errorCode() string {
 	return e.Error.Code
 }
 
+// errorMessage is error.message of a refusal body, "" for any other body.
+func (r apiResult) errorMessage() string {
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(r.Body, &e)
+	return e.Error.Message
+}
+
 func (f *fixture) socket() string {
 	out, _, code := f.run("server", "status", "--json")
 	if code != 0 {

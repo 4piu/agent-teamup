@@ -4,6 +4,7 @@ package p3storage
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -13,50 +14,55 @@ import (
 	"time"
 )
 
-// markerIndexes returns, per marker, how many durable frames mention it.
-func markerCounts(l *ledger, markers []string) map[string]int {
+// eventsFor reports, for each wanted resource ID, the sequences of the durable
+// frames about it, and the order in which the IDs first arrived. Durable
+// frames carry resource IDs, not message text.
+func eventsFor(l *ledger, ids []string) (seqs map[string][]int64, order []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	counts := map[string]int{}
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	seqs = map[string][]int64{}
 	for _, fr := range l.frames {
 		if fr.Event != "durable.event" {
 			continue
 		}
-		for _, m := range markers {
-			if strings.Contains(fr.Data, m) {
-				counts[m]++
-			}
+		var d struct {
+			Sequence   int64  `json:"sequence"`
+			ResourceID string `json:"resource_id"`
 		}
-	}
-	return counts
-}
-
-// order returns the markers in the order their first frame arrived.
-func markerOrder(l *ledger, markers []string) []string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	seen := map[string]bool{}
-	var out []string
-	for _, fr := range l.frames {
-		if fr.Event != "durable.event" {
+		if json.Unmarshal([]byte(fr.Data), &d) != nil || !want[d.ResourceID] {
 			continue
 		}
-		for _, m := range markers {
-			if !seen[m] && strings.Contains(fr.Data, m) {
-				seen[m] = true
-				out = append(out, m)
-			}
+		if len(seqs[d.ResourceID]) == 0 {
+			order = append(order, d.ResourceID)
 		}
+		seqs[d.ResourceID] = append(seqs[d.ResourceID], d.Sequence)
 	}
-	return out
+	return seqs, order
 }
 
-func markers(prefix string, n int) []string {
-	var out []string
-	for i := 1; i <= n; i++ {
-		out = append(out, sprintf("%s-%02d", prefix, i))
+// sawAll is how many of ids have at least one frame.
+func sawAll(l *ledger, ids []string) int {
+	seqs, _ := eventsFor(l, ids)
+	return len(seqs)
+}
+
+// noRepeat fails when any sequence for any of ids was delivered twice.
+func noRepeat(t *testing.T, l *ledger, ids []string, who string) {
+	t.Helper()
+	seqs, _ := eventsFor(l, ids)
+	all := map[int64]bool{}
+	for id, list := range seqs {
+		for _, q := range list {
+			if all[q] {
+				t.Fatalf("%s: sequence %d (about %s) was delivered twice:\n%s", who, q, id, l.text())
+			}
+			all[q] = true
+		}
 	}
-	return out
 }
 
 // D1: the client's network goes away for 20 s while 10 events happen; it
@@ -73,9 +79,9 @@ func TestD1DropAndReplay(t *testing.T) {
 	before := f.openLedgerAt(p.path, conn.Handle, cursor, false)
 	p.blackhole(true)
 	time.Sleep(20 * time.Second)
-	want := markers("d1-event", 10)
-	for _, m := range want {
-		f.post(op, channel, memberID, m, nil)
+	var want []string
+	for i := 1; i <= 10; i++ {
+		want = append(want, f.post(op, channel, memberID, sprintf("d1-event-%02d", i), nil).ID)
 	}
 	before.stop()
 
@@ -84,24 +90,18 @@ func TestD1DropAndReplay(t *testing.T) {
 		t.Fatalf("reconnect refused: %d %s", back.Result.Status, back.Result.Body)
 	}
 	stream := f.openLedger(back.Handle, cursor)
-	f.waitFor(30*time.Second, func() bool {
-		c := markerCounts(stream, want)
-		return len(c) == len(want)
-	}, "all 10 replayed events within 30 s")
-	counts := markerCounts(stream, want)
-	for _, m := range want {
-		if counts[m] != 1 {
-			t.Fatalf("event %s delivered %d times, want once:\n%s", m, counts[m], stream.text())
-		}
-	}
-	if got := markerOrder(stream, want); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("replay order %v, want %v", got, want)
+	f.waitFor(30*time.Second, func() bool { return sawAll(stream, want) == len(want) }, "all 10 replayed events within 30 s")
+	noRepeat(t, stream, want, "replay")
+	_, order := eventsFor(stream, want)
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("replay order %v, want %v", order, want)
 	}
 	if stream.count("live.snapshot") != 0 {
 		t.Fatalf("a valid cursor must get no snapshot frame:\n%s", stream.text())
 	}
-	f.post(op, channel, memberID, "d1-live-after", nil)
-	f.waitFor(10*time.Second, func() bool { return markerCounts(stream, []string{"d1-live-after"})["d1-live-after"] == 1 }, "the live event after replay, once")
+	live := f.post(op, channel, memberID, "d1-live-after", nil).ID
+	f.waitFor(10*time.Second, func() bool { return sawAll(stream, []string{live}) == 1 }, "the live event after replay")
+	noRepeat(t, stream, append(want, live), "after replay")
 }
 
 // D2: the room restarts with three clients connected: two scripted, and the
@@ -131,7 +131,7 @@ func TestD2RoomRestart(t *testing.T) {
 	if text, isErr := real.inbox(); isErr {
 		t.Fatalf("fixture precondition: the real connector cannot read its inbox: %s", text)
 	}
-	f.post(op, channel, clients[0].member, "d2-before-restart", nil)
+	before := f.post(op, channel, clients[0].member, "d2-before-restart", nil).ID
 	f.restart()
 	op = f.sender()
 	ledgers := make([]*ledger, len(clients))
@@ -149,15 +149,11 @@ func TestD2RoomRestart(t *testing.T) {
 		}
 		ledgers[i] = f.openLedger(conn.Handle, c.cursor)
 	}
-	f.post(op, channel, clients[0].member, "d2-after-restart", nil)
+	after := f.post(op, channel, clients[0].member, "d2-after-restart", nil).ID
 	for i, c := range clients {
-		want := []string{"d2-before-restart", "d2-after-restart"}
-		f.waitFor(20*time.Second, func() bool { return len(markerCounts(ledgers[i], want)) == 2 }, c.name+" receiving the pre-restart and post-restart events")
-		for m, n := range markerCounts(ledgers[i], want) {
-			if n != 1 {
-				t.Fatalf("%s got %s %d times, want once", c.name, m, n)
-			}
-		}
+		want := []string{before, after}
+		f.waitFor(20*time.Second, func() bool { return sawAll(ledgers[i], want) == 2 }, c.name+" receiving the pre-restart and post-restart events")
+		noRepeat(t, ledgers[i], want, c.name)
 		if ledgers[i].count("live.snapshot") != 0 {
 			t.Fatalf("%s resumed from its cursor but was sent a snapshot:\n%s", c.name, ledgers[i].text())
 		}
@@ -250,7 +246,11 @@ func TestD3CursorEdges(t *testing.T) {
 	}()
 	defer func() { close(stop); flow.Wait() }()
 	time.Sleep(500 * time.Millisecond)
-	for name, after := range map[string]int64{"missing": -1, "beyond W": 1 << 40, "below floor": belowFloor} {
+	for _, edge := range []struct {
+		name  string
+		after int64
+	}{{"missing", -1}, {"beyond W", 1 << 40}, {"below floor", belowFloor}} {
+		name, after := edge.name, edge.after
 		stream := f.openLedgerAt(f.socket(), conn.Handle, after, true)
 		f.waitFor(5*time.Second, func() bool { return stream.frameCount() > 0 }, name+": first frame")
 		stream.mu.Lock()
@@ -319,7 +319,7 @@ func TestD4ReconnectBackoff(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close(); _ = os.Remove(socket) })
 	var mu sync.Mutex
-	var attempts []time.Time
+	var dials []time.Time
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -327,22 +327,26 @@ func TestD4ReconnectBackoff(t *testing.T) {
 				return
 			}
 			mu.Lock()
-			attempts = append(attempts, time.Now())
+			dials = append(dials, time.Now())
 			mu.Unlock()
 			_ = c.Close()
 		}
 	}()
 	time.Sleep(55 * time.Second)
 	mu.Lock()
-	stamps := append([]time.Time{}, attempts...)
+	stamps := append([]time.Time{}, dials...)
 	mu.Unlock()
-	var gaps []time.Duration
-	for i := 1; i < len(stamps); i++ {
-		gaps = append(gaps, stamps[i].Sub(stamps[i-1]))
+	attempts, err := groupAttempts(stamps)
+	if err != nil {
+		t.Fatalf("%v; dial offsets (ms from the first): %v", err, offsetsMS(stamps))
 	}
-	t.Logf("attempt gaps (ms): %v", gapsMS(gaps))
+	var gaps []time.Duration
+	for i := 1; i < len(attempts); i++ {
+		gaps = append(gaps, attempts[i].Sub(attempts[i-1]))
+	}
+	t.Logf("%d dials, %d attempts; attempt gaps (ms): %v; raw dial offsets (ms): %v", len(stamps), len(attempts), gapsMS(gaps), offsetsMS(stamps))
 	if len(gaps) < 8 {
-		t.Fatalf("only %d reconnect attempts in 55 s (gaps %v), want at least 9", len(stamps), gapsMS(gaps))
+		t.Fatalf("only %d reconnect attempts in 55 s (gaps %v), want at least 9", len(attempts), gapsMS(gaps))
 	}
 	if reason := backoffViolation(gaps); reason != "" {
 		t.Fatalf("%s; gaps (ms) %v", reason, gapsMS(gaps))
@@ -357,39 +361,54 @@ func gapsMS(gaps []time.Duration) []int {
 	return out
 }
 
-// backoffViolation checks gaps between consecutive failed attempts: none under
-// 200 ms; from the first gap on each is about double the one before until
-// about 10 s; then they stay about 10 s. Empty means the series is valid.
-func backoffViolation(gaps []time.Duration) string {
-	capped := false
-	for i, g := range gaps {
-		if g < 200*time.Millisecond {
-			return sprintf("gap %d is %s, a tight loop", i+1, g)
+// dialsPerAttempt is source-backed (developer fact, base 15ac914f): while the
+// room socket is down, one reconnect-loop pass makes two failed dials, the
+// event stream and then the bootstrap, before the backoff sleep.
+const dialsPerAttempt = 2
+
+// groupAttempts turns raw dial times into attempt times. Dials are grouped by
+// the fixed count only: each group must be two dials close together (under
+// 100 ms), and any other shape fails. One trailing incomplete group is allowed
+// because the observation may end mid-attempt.
+func groupAttempts(stamps []time.Time) ([]time.Time, error) {
+	var attempts []time.Time
+	for i := 0; i < len(stamps); i += dialsPerAttempt {
+		if i+dialsPerAttempt > len(stamps) {
+			break
 		}
-		if g > 11500*time.Millisecond {
-			return sprintf("gap %d is %s, above the 10 s cap", i+1, g)
+		if d := stamps[i+1].Sub(stamps[i]); d > 100*time.Millisecond {
+			return nil, fmt.Errorf("dials %d and %d are %s apart: not one attempt of %d dials", i+1, i+2, d, dialsPerAttempt)
 		}
-		if capped {
-			if g < 8500*time.Millisecond {
-				return sprintf("gap %d is %s after reaching the cap", i+1, g)
+		if i+dialsPerAttempt < len(stamps) {
+			if d := stamps[i+2].Sub(stamps[i+1]); d < 100*time.Millisecond {
+				return nil, fmt.Errorf("dials %d and %d are %s apart: a group larger than %d dials", i+2, i+3, d, dialsPerAttempt)
 			}
-			continue
 		}
-		if g >= 8500*time.Millisecond {
-			capped = true
-			continue
-		}
-		if i > 0 {
-			ratio := float64(g) / float64(gaps[i-1])
-			if ratio < 1.6 || ratio > 2.5 {
-				return sprintf("gap %d is %s after %s, not about double", i+1, g, gaps[i-1])
-			}
-		} else if g > 1200*time.Millisecond {
-			return sprintf("first gap %s is too long for a 250 ms start", g)
-		}
+		attempts = append(attempts, stamps[i])
 	}
-	if !capped {
-		return "the series never reached the 10 s cap"
+	return attempts, nil
+}
+
+func offsetsMS(stamps []time.Time) []int {
+	out := make([]int, len(stamps))
+	for i, s := range stamps {
+		out[i] = int(s.Sub(stamps[0]) / time.Millisecond)
+	}
+	return out
+}
+
+// backoffViolation checks the gaps between consecutive attempts: 250 ms,
+// doubling, capped at 10 000 ms, each within 10 percent (contract D7, A11).
+func backoffViolation(gaps []time.Duration) string {
+	want := 250 * time.Millisecond
+	for i, g := range gaps {
+		lo, hi := want-want/10, want+want/10
+		if g < lo || g > hi {
+			return sprintf("gap %d is %s, want %s (+-10%%)", i+1, g, want)
+		}
+		if want *= 2; want > 10*time.Second {
+			want = 10 * time.Second
+		}
 	}
 	return ""
 }
