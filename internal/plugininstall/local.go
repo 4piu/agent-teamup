@@ -42,6 +42,8 @@ type Source struct {
 	Kind          string
 	Reference     string
 	ArchiveSHA256 string
+	Commit        string
+	Dirty         *bool
 }
 
 // InstallLocal copies an explicit local bundle into an immutable project-owned
@@ -135,7 +137,11 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	finalDir := filepath.Join(pluginsRoot, manifest.PluginID, manifest.PluginVersion, digest)
 	ledgerKey := bundleKey(receipt)
 	manifestRel := filepath.Join(".teamup", "plugins", manifest.PluginID, manifest.PluginVersion, digest, "manifest.json")
-	next := toolchain.Plugin{Source: sourceInfo.Kind, SourceRef: sourceInfo.Reference,
+	origin := toolchain.Origin{Kind: sourceInfo.Kind, Path: sourceInfo.Reference}
+	if sourceInfo.Kind == "dir" {
+		origin.Commit, origin.Dirty = &sourceInfo.Commit, sourceInfo.Dirty
+	}
+	next := toolchain.Plugin{Source: sourceInfo.Kind, SourceRef: sourceInfo.Reference, Origin: origin,
 		ArchiveSHA256: sourceInfo.ArchiveSHA256, Version: manifest.PluginVersion, Manifest: manifestRel,
 		ManifestSHA256: manifestSHA, ExecutableSHA256: executableSHA, BundleSHA256: digest}
 	// Reject invalid source metadata before touching selection state.

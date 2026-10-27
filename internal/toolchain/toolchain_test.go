@@ -58,6 +58,28 @@ func TestExactCorePinAndStrictUpdate(t *testing.T) {
 	}
 }
 
+func TestV2DirectoryProvenanceRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	commit, dirty := strings.Repeat("a", 40), true
+	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{
+		Source: "dir", SourceRef: "/checkout", Origin: Origin{Kind: "dir", Path: "/checkout", Commit: &commit, Dirty: &dirty},
+		Version: "dev", Commit: "unknown", BuildTime: "unknown", ExecutableSHA256: strings.Repeat("b", 64),
+	}}
+	if err := Create(root, doc); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Core.Origin.Kind != "dir" || got.Core.Origin.Path != "/checkout" || got.Core.Origin.Commit == nil || *got.Core.Origin.Commit != commit || got.Core.Origin.Dirty == nil || !*got.Core.Origin.Dirty {
+		t.Fatalf("origin = %#v", got.Core.Origin)
+	}
+}
+
 func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 	root := t.TempDir()
 	if _, err := project.Init(context.Background(), root); err != nil {

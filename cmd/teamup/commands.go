@@ -34,6 +34,8 @@ Usage:
 Manager commands:
   init       Create the project binding only.
   install    Install and pin a project core or plugin.
+  self-update Build and atomically replace the user-scope entry.
+  protect    Show or change project install protection.
   enable     Enable a selected service or connector plugin.
   disable    Disable a selected service or connector plugin.
   configure  Guide first-party plugin settings in this project.
@@ -45,7 +47,7 @@ Manager commands:
 Core commands (available after installing a core):
   server, chat, connector, plugin, worker, webui, service, diagnostics
 
-Start with 'teamup init', then 'teamup install /path/to/teamup-core'.
+Start with 'teamup init', then 'teamup install --from /path/to/teamup'.
 `
 
 func runHelp(args []string) error {
@@ -62,6 +64,7 @@ func runHelp(args []string) error {
 		page = "Usage: teamup init [path]\n\nCreate or reuse a project binding. No core is installed or server started.\n"
 	case "install":
 		page = `Usage:
+  teamup install --from <dir> [--core] [--plugin <name>] [--confirm-protected]
   teamup install core@latest
   teamup install core@VERSION
   teamup install webui@VERSION
@@ -75,6 +78,10 @@ explicit HTTPS URL; without it, the downloaded hash is pinned but the
 publisher is not independently verified. Installing a plugin changes its
 selection only; existing enablement and running services are unchanged.
 `
+	case "self-update":
+		page = "Usage: teamup self-update --from <checkout>\n\nBuild and atomically install ~/.local/bin/teamup.\n"
+	case "protect":
+		page = "Usage: teamup protect [on|off]\n\nShow or change this project's install protection.\n"
 	case "destroy":
 		page = "Usage: teamup destroy [--dry-run|--yes]\n\nPreview and remove project-owned state after confirmation. Native harness conversations are preserved.\n"
 	case "version":
@@ -102,12 +109,20 @@ func runVersion(args []string) error {
 	if len(args) > 1 || len(args) == 1 && args[0] != "--json" {
 		return usageError("usage: teamup version [--json]")
 	}
+	type versionInfo struct {
+		buildinfo.Info
+		Dirty *bool `json:"dirty,omitempty"`
+	}
+	manager := buildinfo.Current()
+	identity := buildinfo.CurrentIdentity()
+	manager.Commit = identity.Revision
+	dirty := identity.Dirty
 	result := struct {
 		SchemaVersion int             `json:"schema_version"`
-		Manager       buildinfo.Info  `json:"manager"`
+		Manager       versionInfo     `json:"manager"`
 		Core          *buildinfo.Info `json:"core,omitempty"`
 		Status        string          `json:"core_status"`
-	}{SchemaVersion: 1, Manager: buildinfo.Current(), Status: "no_project"}
+	}{SchemaVersion: 1, Manager: versionInfo{Info: manager, Dirty: &dirty}, Status: "no_project"}
 	if selected, err := currentProject(); err == nil {
 		path := corePath(selected.Root)
 		if _, err := os.Lstat(toolchain.Path(selected.Root)); errors.Is(err, os.ErrNotExist) {
@@ -135,6 +150,26 @@ func runVersion(args []string) error {
 		_, _ = fmt.Fprintf(os.Stdout, " (%s)", result.Core.Version)
 	}
 	_, _ = fmt.Fprintln(os.Stdout)
+	if selected, err := currentProject(); err == nil {
+		if doc, err := toolchain.Read(selected.Root); err == nil {
+			printOrigin := func(label string, origin toolchain.Origin) {
+				fmt.Fprintf(os.Stdout, "%s from %s", label, origin.Path)
+				if origin.Kind == "dir" && origin.Commit != nil {
+					fmt.Fprintf(os.Stdout, " at %.12s", *origin.Commit)
+					if origin.Dirty != nil && *origin.Dirty {
+						fmt.Fprint(os.Stdout, " (uncommitted changes)")
+					}
+				} else {
+					fmt.Fprint(os.Stdout, " (origin unknown)")
+				}
+				fmt.Fprintln(os.Stdout)
+			}
+			printOrigin("core", doc.Core.Origin)
+			for id, plugin := range doc.Plugins {
+				printOrigin(id, plugin.Origin)
+			}
+		}
+	}
 	return nil
 }
 
@@ -162,12 +197,34 @@ func runInit(args []string) error {
 }
 
 func runInstall(args []string) error {
+	from, hasFrom, parseErr := parseFrom(args)
+	if parseErr != nil {
+		return parseErr
+	}
+	if hasFrom {
+		selected, err := currentProject()
+		if err != nil {
+			return fmt.Errorf("install requires an initialized project: %w", err)
+		}
+		return installFrom(selected, from)
+	}
+	confirm := false
+	if len(args) > 0 && args[len(args)-1] == "--confirm-protected" {
+		confirm = true
+		args = args[:len(args)-1]
+	}
 	if len(args) != 1 && !(len(args) == 3 && args[1] == "--sha256") {
 		return usageError("usage: teamup install SOURCE [--sha256 DIGEST]")
 	}
 	selected, err := currentProject()
 	if err != nil {
 		return fmt.Errorf("install requires an initialized project: %w", err)
+	}
+	if selected.Binding.Protected && !confirm {
+		return errors.New("This project is protected. Add --confirm-protected to install into it.")
+	}
+	if selected.Binding.Protected {
+		return errors.New("This build's origin is unknown. A protected project only takes builds made with --from.")
 	}
 	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
@@ -222,7 +279,7 @@ func runInstall(args []string) error {
 		return installArchive(selected, absolute, plugininstall.Source{Kind: "local"}, optionalSHA(args), "", "")
 	}
 	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: absolute,
-		ExpectedSHA256: optionalSHA(args), SourceKind: "local", CallerDir: selected.Root})
+		ExpectedSHA256: optionalSHA(args), SourceKind: "file", SourceRef: absolute, CallerDir: selected.Root})
 }
 
 func optionalSHA(args []string) string {

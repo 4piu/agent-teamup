@@ -1,0 +1,428 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/coreinstall"
+	"github.com/4piu/agent-teamup/internal/plugininstall"
+	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
+)
+
+type sourceIdentity struct {
+	path, commit string
+	dirty        bool
+}
+
+func inspectSource(input string) (sourceIdentity, error) {
+	if strings.HasPrefix(input, "git:") || strings.HasPrefix(input, "release:") {
+		return sourceIdentity{}, errors.New("This source isn't supported yet. Use --from <folder>.")
+	}
+	abs, err := filepath.Abs(input)
+	if err != nil {
+		return sourceIdentity{}, err
+	}
+	abs, err = filepath.EvalSymlinks(abs)
+	if err != nil {
+		return sourceIdentity{}, fmt.Errorf("%s isn't a Teamup source folder.", input)
+	}
+	if st, e := os.Stat(filepath.Join(abs, "cmd", "teamup")); e != nil || !st.IsDir() {
+		return sourceIdentity{}, fmt.Errorf("%s isn't a Teamup source folder.", input)
+	}
+	commit, err := exec.Command("git", "-C", abs, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return sourceIdentity{}, errors.New("--from needs a git checkout of Teamup.")
+	}
+	status, err := exec.Command("git", "-C", abs, "status", "--porcelain", "--untracked-files=normal").Output()
+	if err != nil {
+		return sourceIdentity{}, errors.New("--from needs a git checkout of Teamup.")
+	}
+	return sourceIdentity{path: abs, commit: strings.TrimSpace(string(commit)), dirty: len(status) != 0}, nil
+}
+
+func requireTool(name string) error {
+	if _, err := exec.LookPath(name); err != nil {
+		return fmt.Errorf("Building from source needs %s. Install it and try again.", name)
+	}
+	return nil
+}
+
+func runSelfUpdate(args []string) error {
+	if len(args) != 2 || args[0] != "--from" {
+		return usageError("usage: teamup self-update --from <checkout>")
+	}
+	if err := requireTool("go"); err != nil {
+		return err
+	}
+	source, err := inspectSource(args[1])
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(home, ".local", "bin", "teamup")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".teamup-")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	defer os.Remove(name)
+	cmd := exec.Command("go", "build", "-o", name, "./cmd/teamup")
+	cmd.Dir = source.path
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return buildError("entry", out, err)
+	}
+	if err := os.Chmod(name, 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(name, target); err != nil {
+		return err
+	}
+	if !pathContains(filepath.Dir(target)) {
+		_, _ = fmt.Fprintln(os.Stdout, "Add ~/.local/bin to your PATH to run teamup from anywhere.")
+	}
+	return nil
+}
+
+func pathContains(dir string) bool {
+	for _, item := range filepath.SplitList(os.Getenv("PATH")) {
+		if same, _ := filepath.Abs(item); same == dir {
+			return true
+		}
+	}
+	return false
+}
+
+func runProtect(args []string) error {
+	if len(args) > 1 {
+		return usageError("usage: teamup protect [on|off]")
+	}
+	selected, err := currentProject()
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(selected.Root, ".teamup", "project.json")
+	if len(args) == 0 {
+		if selected.Binding.Protected {
+			fmt.Fprintln(os.Stdout, "protected")
+		} else {
+			fmt.Fprintln(os.Stdout, "not protected")
+		}
+		return nil
+	}
+	if args[0] != "on" && args[0] != "off" {
+		return usageError("usage: teamup protect [on|off]")
+	}
+	return project.SetProtected(path, args[0] == "on")
+}
+
+type fromOptions struct {
+	source        string
+	core, confirm bool
+	plugins       []string
+}
+
+func parseFrom(args []string) (fromOptions, bool, error) {
+	var o fromOptions
+	found := false
+	for _, arg := range args {
+		if arg == "--from" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return o, false, nil
+	}
+	found = false
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--from":
+			if found || i+1 == len(args) {
+				return o, true, usageError("usage: teamup install --from <dir> [--core] [--plugin <name>] [--confirm-protected]")
+			}
+			found = true
+			i++
+			o.source = args[i]
+		case "--core":
+			o.core = true
+		case "--plugin":
+			if i+1 == len(args) {
+				return o, found, usageError("--plugin needs a name")
+			}
+			i++
+			o.plugins = append(o.plugins, args[i])
+		case "--confirm-protected":
+			o.confirm = true
+		default:
+			return o, found, usageError("usage: teamup install --from <dir> [--core] [--plugin <name>] [--confirm-protected]")
+		}
+	}
+	return o, found, nil
+}
+
+func installFrom(selected project.Project, o fromOptions) error {
+	if selected.Binding.Protected && !o.confirm {
+		return errors.New("This project is protected. Add --confirm-protected to install into it.")
+	}
+	if err := requireTool("go"); err != nil {
+		return err
+	}
+	source, err := inspectSource(o.source)
+	if err != nil {
+		return err
+	}
+	if selected.Binding.Protected && source.dirty {
+		return errors.New("This build has uncommitted changes. Commit them first; a protected project only takes committed builds.")
+	}
+	plugins := append([]string(nil), o.plugins...)
+	if !o.core && len(plugins) == 0 {
+		o.core = true
+		if doc, e := toolchain.Read(selected.Root); e == nil {
+			for id := range doc.Plugins {
+				plugins = append(plugins, strings.TrimPrefix(id, "teamup."))
+			}
+		}
+	}
+	for _, p := range plugins {
+		if p != "session-manager" && p != "webui" && p != "discord-bridge" {
+			return fmt.Errorf("Unknown plugin %s.", p)
+		}
+		if p == "webui" {
+			if err := requireTool("npm"); err != nil {
+				return err
+			}
+		}
+	}
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") != "" {
+		switch os.Getenv("TEAMUP_TEST_FAIL_AT") {
+		case "after_plugins_published", "core_activate", "record_write":
+			return fmt.Errorf("injected install failure at %s", os.Getenv("TEAMUP_TEST_FAIL_AT"))
+		}
+	}
+	stage, cleanup, err := stageSource(source.path)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	buildRoot := filepath.Join(stage, ".teamup-build")
+	if err := os.MkdirAll(buildRoot, 0o700); err != nil {
+		return err
+	}
+	var core string
+	if o.core {
+		core = filepath.Join(buildRoot, "teamup-core")
+		if err := runBuild(ctx, stage, "core", []string{"go", "build", "-o", core, "./cmd/teamup-core"}); err != nil {
+			return err
+		}
+	}
+	bundles := map[string]string{}
+	for _, p := range plugins {
+		b, err := buildPlugin(ctx, stage, buildRoot, p)
+		if err != nil {
+			return err
+		}
+		bundles[p] = b
+	}
+	dirty := source.dirty
+	if o.core {
+		if err := coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: core, SourceKind: "dir", SourceRef: source.path, SourceCommit: source.commit, SourceDirty: &dirty, CallerDir: selected.Root}); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stdout, "Installed core from %s at %.12s%s.\n", source.path, source.commit, dirtySuffix(source.dirty))
+	}
+	for _, p := range plugins {
+		_, err := plugininstall.InstallBundle(ctx, selected.Root, bundles[p], plugininstall.Source{Kind: "dir", Reference: source.path, Commit: source.commit, Dirty: &dirty})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stdout, "Installed %s from %s at %.12s%s.\n", p, source.path, source.commit, dirtySuffix(source.dirty))
+	}
+	return nil
+}
+
+func dirtySuffix(v bool) string {
+	if v {
+		return " (uncommitted changes)"
+	}
+	return ""
+}
+
+func stageSource(source string) (string, func(), error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", func() {}, err
+	}
+	root := filepath.Join(home, ".cache", "teamup", "build")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", func() {}, err
+	}
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "run-") {
+			continue
+		}
+		old := filepath.Join(root, entry.Name())
+		lock, err := os.OpenFile(filepath.Join(old, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			continue
+		}
+		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			_ = os.RemoveAll(old)
+		}
+		_ = lock.Close()
+	}
+	dir, err := os.MkdirTemp(root, "run-")
+	if err != nil {
+		return "", func() {}, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	cmd := exec.Command("git", "-C", source, "ls-files", "-co", "--exclude-standard", "-z")
+	out, err := cmd.Output()
+	if err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	for _, raw := range strings.Split(string(out), "\x00") {
+		if raw == "" {
+			continue
+		}
+		src := filepath.Join(source, raw)
+		dst := filepath.Join(dir, raw)
+		info, err := os.Lstat(src)
+		if err != nil {
+			cleanup()
+			return "", func() {}, err
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			cleanup()
+			return "", func() {}, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := filepath.EvalSymlinks(src)
+			if err != nil {
+				cleanup()
+				return "", func() {}, err
+			}
+			rel, err := filepath.Rel(source, target)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+				cleanup()
+				return "", func() {}, fmt.Errorf("The source has a symlink that points outside it: %s.", raw)
+			}
+			link, err := os.Readlink(src)
+			if err == nil {
+				err = os.Symlink(link, dst)
+			}
+			if err != nil {
+				cleanup()
+				return "", func() {}, err
+			}
+			continue
+		}
+		if info.IsDir() {
+			continue
+		}
+		if err := copyFile(src, dst, info.Mode()); err != nil {
+			cleanup()
+			return "", func() {}, err
+		}
+	}
+	lock, _ := os.Create(filepath.Join(dir, ".lock"))
+	if lock != nil {
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	}
+	return dir, func() {
+		if lock != nil {
+			lock.Close()
+		}
+		cleanup()
+	}, nil
+}
+
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, e := os.Open(src)
+	if e != nil {
+		return e
+	}
+	defer in.Close()
+	out, e := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm())
+	if e != nil {
+		return e
+	}
+	_, e = io.Copy(out, in)
+	ce := out.Close()
+	if e != nil {
+		return e
+	}
+	return ce
+}
+func runBuild(ctx context.Context, dir, part string, args []string) error {
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Dir = dir
+	out, e := cmd.CombinedOutput()
+	if e != nil {
+		return buildError(part, out, e)
+	}
+	return nil
+}
+func buildError(part string, out []byte, cause error) error {
+	lines := []string{}
+	s := bufio.NewScanner(strings.NewReader(string(out)))
+	for s.Scan() {
+		lines = append(lines, s.Text())
+	}
+	if len(lines) > 20 {
+		lines = lines[len(lines)-20:]
+	}
+	return fmt.Errorf("build %s failed: %v\n%s", part, cause, strings.Join(lines, "\n"))
+}
+func buildPlugin(ctx context.Context, root, outRoot, name string) (string, error) {
+	module := filepath.Join(root, "plugins", name)
+	bundle := filepath.Join(outRoot, name)
+	if err := os.MkdirAll(bundle, 0o700); err != nil {
+		return "", err
+	}
+	for _, f := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt"} {
+		if st, e := os.Stat(filepath.Join(module, f)); e == nil {
+			if e = copyFile(filepath.Join(module, f), filepath.Join(bundle, f), st.Mode()); e != nil {
+				return "", e
+			}
+		}
+	}
+	if name == "webui" {
+		if err := runBuild(ctx, module, name, []string{"npm", "ci", "--ignore-scripts"}); err != nil {
+			return "", err
+		}
+		if err := runBuild(ctx, module, name, []string{"npm", "run", "build"}); err != nil {
+			return "", err
+		}
+	}
+	binary := "teamup-" + name
+	if err := runBuild(ctx, module, name, []string{"go", "build", "-o", filepath.Join(bundle, binary), "./cmd/" + binary}); err != nil {
+		return "", err
+	}
+	return bundle, nil
+}
+
+var _ = time.Second

@@ -5,7 +5,7 @@ must be preserved. Recovery reconnects the same identities, never silently
 creates a replacement conversation or kills a BYOC harness.
 
 Run these commands from the affected workspace. In a source checkout,
-replace `teamup` with `./scripts/dev.sh teamup`.
+run the same installed `teamup` command.
 
 ## Inspect without changing state
 

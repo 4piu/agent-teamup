@@ -18,8 +18,8 @@ A bundle contains `manifest.json`, its executable, and
 when supplied. From a bootstrapped source project:
 
 ```sh
-./scripts/dev.sh install-plugin session-manager
-./scripts/dev.sh teamup plugin list
+teamup install --from . --plugin session-manager
+teamup plugin list
 ```
 
 The manager copies the bundle to an immutable digest-named location under
@@ -86,8 +86,8 @@ are not accepted as command-line values.
 The Web UI is a foreground client, not an enabled service:
 
 ```sh
-./scripts/dev.sh install-plugin webui
-./scripts/dev.sh teamup webui
+teamup install --from . --plugin webui
+teamup webui
 ```
 
 One Web UI server runs per project; a second one for the same project
@@ -267,11 +267,11 @@ its normal user-owned store first; Teamup does not bundle provider credentials.
 Then install and enable the session-manager bundle:
 
 ```sh
-./scripts/dev.sh install-plugin session-manager
-./scripts/dev.sh teamup server up -d
-./scripts/dev.sh teamup enable teamup.session-manager
-./scripts/dev.sh teamup worker options
-./scripts/dev.sh teamup worker spawn
+teamup install --from . --plugin session-manager
+teamup server up -d
+teamup enable teamup.session-manager
+teamup worker options
+teamup worker spawn
 ```
 
 `worker spawn` presents numbered harness, model, and effort choices when run
@@ -308,8 +308,8 @@ not sender-selectable methods.
 For scripts, supply the selections and confirmation explicitly:
 
 ```sh
-./scripts/dev.sh teamup worker spawn --harness codex --model REPLACE_WITH_ADVERTISED_ID --yes
-./scripts/dev.sh teamup worker spawn --harness claude --yes
+teamup worker spawn --harness codex --model REPLACE_WITH_ADVERTISED_ID --yes
+teamup worker spawn --harness claude --yes
 ```
 
 Scripted spawn and enrollment require an explicit harness ID; they never
@@ -321,7 +321,7 @@ Existing-conversation enrollment requires the exact native conversation ID
 from Codex, Copilot, or OpenCode:
 
 ```sh
-./scripts/dev.sh teamup worker enroll --harness copilot --native-id REPLACE_WITH_NATIVE_SESSION_UUID --yes
+teamup worker enroll --harness copilot --native-id REPLACE_WITH_NATIVE_SESSION_UUID --yes
 ```
 
 For Codex, use its thread ID; for OpenCode, use its root-session ID.
@@ -337,10 +337,10 @@ controller to attach to that member while the first remains online.
 To inspect and control a managed worker:
 
 ```sh
-./scripts/dev.sh teamup worker list
-./scripts/dev.sh teamup worker show
-./scripts/dev.sh teamup worker pause
-./scripts/dev.sh teamup worker resume
+teamup worker list
+teamup worker show
+teamup worker pause
+teamup worker resume
 ```
 
 In a terminal, `show`, `pause`, and `resume` offer a numbered binding list and
@@ -382,7 +382,7 @@ timeout setting or public ACP Stop task control is added.
 For a Codex worker in `pausing`, you can separately request interruption:
 
 ```sh
-./scripts/dev.sh teamup worker stop-task
+teamup worker stop-task
 ```
 
 Stop task is available only for Codex in this state. It reports success only
@@ -468,11 +468,11 @@ First create the bot in Discord and store its token in an existing canonical,
 non-symlink regular file owned by your OS user with mode `0600`. Then:
 
 ```sh
-./scripts/dev.sh install-plugin discord-bridge
-./scripts/dev.sh teamup configure teamup.discord-bridge
-./scripts/dev.sh teamup server up -d
-./scripts/dev.sh teamup enable teamup.discord-bridge
-./scripts/dev.sh teamup plugin status teamup.discord-bridge
+teamup install --from . --plugin discord-bridge
+teamup configure teamup.discord-bridge
+teamup server up -d
+teamup enable teamup.discord-bridge
+teamup plugin status teamup.discord-bridge
 ```
 
 The guided `configure` command asks for the guild, channel, and owner IDs and
@@ -492,8 +492,8 @@ manifest, argument, or environment variable.
 ## Disable or remove
 
 ```sh
-./scripts/dev.sh teamup disable teamup.session-manager  # confirms worker-controller shutdown
-./scripts/dev.sh teamup plugin remove teamup.session-manager
+teamup disable teamup.session-manager  # confirms worker-controller shutdown
+teamup plugin remove teamup.session-manager
 ```
 
 For the Web UI, close it and run `teamup plugin remove teamup.webui`; it has

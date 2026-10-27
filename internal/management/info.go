@@ -15,6 +15,8 @@ import (
 )
 
 const ProtocolVersion = 1
+const EntryProtocol = 1
+const MinEntryProtocol = 1
 
 // Info is intentionally independent of room and connector state. The probe
 // must not create a native or Teamup session.
@@ -26,13 +28,15 @@ type Info struct {
 	BuildTime          string `json:"build_time"`
 	MinManagerProtocol int    `json:"min_manager_protocol"`
 	PluginProtocol     int    `json:"plugin_protocol"`
+	EntryProtocol      int    `json:"entry_protocol"`
+	MinEntryProtocol   int    `json:"min_entry_protocol"`
 }
 
 func CurrentCore(pluginProtocol int) Info {
 	build := buildinfo.Current()
 	return Info{ProtocolVersion: ProtocolVersion, Component: "core", Version: build.Version,
 		Commit: build.Commit, BuildTime: build.BuildTime, MinManagerProtocol: ProtocolVersion,
-		PluginProtocol: pluginProtocol}
+		PluginProtocol: pluginProtocol, EntryProtocol: EntryProtocol, MinEntryProtocol: MinEntryProtocol}
 }
 
 // Probe runs only the bounded metadata command on a candidate core.
@@ -57,7 +61,8 @@ func Probe(path string) (Info, error) {
 		return Info{}, errors.New("core management info has trailing data")
 	}
 	if info.ProtocolVersion != ProtocolVersion || info.Component != "core" || info.MinManagerProtocol > ProtocolVersion ||
-		info.MinManagerProtocol < 1 || info.PluginProtocol < 1 || info.Version == "" || info.Commit == "" || info.BuildTime == "" {
+		info.MinManagerProtocol < 1 || info.PluginProtocol < 1 || info.EntryProtocol < 1 || info.MinEntryProtocol < 1 ||
+		info.Version == "" || info.Commit == "" || info.BuildTime == "" {
 		return Info{}, errors.New("unsupported or invalid core management info")
 	}
 	return info, nil

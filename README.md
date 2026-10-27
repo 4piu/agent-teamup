@@ -17,23 +17,25 @@ limits. Public release packages are not available yet.
 From the repository root, with Go installed:
 
 ```sh
-./scripts/dev.sh bootstrap
-./scripts/dev.sh teamup connector codex install
-./scripts/dev.sh teamup chat members
+go run ./cmd/teamup self-update --from .
+teamup init
+teamup install --from . --core
+teamup connector codex install
+teamup chat members
 ```
 
 The first command builds a development-only manager and server, initializes
 this project if needed, and installs the server under `.teamup`. It does not
 install an executable in your home directory. Replace `codex` with `claude`,
 `copilot`, or `opencode` to connect a different harness. Start or resume that
-harness in this project, then use `./scripts/dev.sh teamup chat snapshot` to
+harness in this project, then use `teamup chat snapshot` to
 see who has joined.
 
 To add the optional Web UI:
 
 ```sh
-./scripts/dev.sh install-plugin webui
-./scripts/dev.sh teamup webui
+teamup install --from . --plugin webui
+teamup webui
 ```
 
 See the [quick-team guide](docs/quick-team.md) for chatting, the

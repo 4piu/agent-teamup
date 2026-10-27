@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"syscall"
 	"time"
@@ -242,24 +243,37 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	if len(args) == 0 {
 		return connectorUsage(stderr)
 	}
+	code := ExitUsage
 	switch args[0] {
 	case "amp":
-		return runAmpConnector(args[1:], stdin, stdout, stderr)
+		code = runAmpConnector(args[1:], stdin, stdout, stderr)
 	case "claude":
-		return runClaudeConnector(args[1:], stdin, stdout, stderr)
+		code = runClaudeConnector(args[1:], stdin, stdout, stderr)
 	case "codex":
-		return runCodexConnector(args[1:], stdin, stdout, stderr)
+		code = runCodexConnector(args[1:], stdin, stdout, stderr)
 	case "copilot":
-		return runCopilotConnector(args[1:], stdin, stdout, stderr)
+		code = runCopilotConnector(args[1:], stdin, stdout, stderr)
 	case "cursor":
 		return runManagedACPConnector("cursor", args[1:], stdin, stdout, stderr)
 	case "grok", "kimi", "qwen", "pi":
 		return runManagedACPConnector(args[0], args[1:], stdin, stdout, stderr)
 	case "opencode":
-		return runOpenCodeConnector(args[1:], stdin, stdout, stderr)
+		code = runOpenCodeConnector(args[1:], stdin, stdout, stderr)
 	default:
 		return connectorUsage(stderr)
 	}
+	if code == ExitOK && len(args) >= 2 && args[1] == "install" && !slices.Contains(args, "--dry-run") {
+		if cwd, err := os.Getwd(); err == nil {
+			if selected, err := project.Discover(context.Background(), cwd); err == nil {
+				if path, err := connectorManagerExecutable(selected.Root); err == nil {
+					if absolute, err := filepath.Abs(path); err == nil {
+						_, _ = fmt.Fprintf(stdout, "Setup files point to %s.\n", absolute)
+					}
+				}
+			}
+		}
+	}
+	return code
 }
 
 func runManagedACPConnector(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {

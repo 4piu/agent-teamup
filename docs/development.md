@@ -8,8 +8,10 @@ with Go installed. Building the Web UI also requires Node.js and npm.
 ## Prepare a project
 
 ```sh
-./scripts/dev.sh bootstrap
-./scripts/dev.sh teamup diagnostics
+go run ./cmd/teamup self-update --from .
+teamup init
+teamup install --from . --core
+teamup diagnostics
 ```
 
 `bootstrap` builds the `teamup` manager and `teamup-core` server, initializes
@@ -19,8 +21,10 @@ project's on-demand preference. The helper targets the invoking working
 directory by default. From the source checkout, target another project with:
 
 ```sh
-./scripts/dev.sh --project /path/to/project bootstrap
-./scripts/dev.sh --project /path/to/project teamup diagnostics
+cd /path/to/project
+teamup init
+teamup install --from /path/to/checkout --core
+cd /path/to/project && teamup diagnostics
 ```
 
 Paths supplied to `--project` may be relative to the current directory. Use
@@ -29,9 +33,9 @@ development manager against the chosen project, so you do not need to adjust
 `PATH` or locate the generated executable:
 
 ```sh
-./scripts/dev.sh teamup help
-./scripts/dev.sh teamup connector codex install
-./scripts/dev.sh teamup chat members
+teamup help
+teamup connector codex install
+teamup chat members
 ```
 
 If you change the manager or core source, stop the project server and close
@@ -53,11 +57,11 @@ third-party notices. You do not need to copy these files or select a manifest
 yourself:
 
 ```sh
-./scripts/dev.sh build-plugin session-manager
-./scripts/dev.sh install-plugin session-manager
-./scripts/dev.sh teamup server up -d
-./scripts/dev.sh teamup enable teamup.session-manager
-./scripts/dev.sh teamup worker options
+teamup install --from . --plugin session-manager
+teamup install --from . --plugin session-manager
+teamup server up -d
+teamup enable teamup.session-manager
+teamup worker options
 ```
 
 Managed workers started this way use the project's installed core, so no
@@ -72,8 +76,8 @@ chosen project's `.teamup/plugins` directory; it does not enable the plugin.
 To try the Web UI:
 
 ```sh
-./scripts/dev.sh install-plugin webui
-./scripts/dev.sh teamup webui
+teamup install --from . --plugin webui
+teamup webui
 ```
 
 The Web UI plugin build automatically runs its npm install and frontend build
@@ -89,9 +93,11 @@ To install a plugin into another project, pass `--project` before the helper
 command:
 
 ```sh
-./scripts/dev.sh --project /path/to/project bootstrap
-./scripts/dev.sh --project /path/to/project install-plugin webui
-./scripts/dev.sh --project /path/to/project teamup webui
+cd /path/to/project
+teamup init
+teamup install --from /path/to/checkout --core
+cd /path/to/project && teamup install --from /path/to/checkout --plugin webui
+cd /path/to/project && teamup webui
 ```
 
 Installing an updated service bundle preserves enablement. A running server
@@ -103,13 +109,13 @@ continues using its pinned bundle until the server restarts; run
 ```sh
 go vet ./...
 go test ./...
-./scripts/dev.sh clean
+go clean
 ```
 
 `clean` removes only generated files under this checkout's `build/dev`. It
 does not remove a project's `.teamup` state or its installed plugin copies.
 To preview a project's complete Teamup cleanup, use
-`./scripts/dev.sh teamup destroy --dry-run` before `destroy`.
+`teamup destroy --dry-run` before `destroy`.
 
 For Web UI changes, run its unit, mock-browser, and real-room browser checks
 from `plugins/webui`:
@@ -168,4 +174,4 @@ the boundary before pushing; CI runs the same script:
 ```
 
 For packaging and command details beyond the helper, run
-`./scripts/dev.sh teamup help install` or the relevant contextual help page.
+`teamup help install` or the relevant contextual help page.

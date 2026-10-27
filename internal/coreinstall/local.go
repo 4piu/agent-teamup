@@ -29,6 +29,8 @@ type Options struct {
 	ProjectRoot, BinaryPath, ExpectedSHA256 string
 	SourceKind, ArchiveSHA256, SourceRef    string
 	CallerDir                               string
+	SourceCommit                            string
+	SourceDirty                             *bool
 }
 
 // Run accepts the source-checkout installer argument shape. The standalone
@@ -196,7 +198,11 @@ func Install(options Options) error {
 		return errors.New("source executable build identity changed during staging")
 	}
 
-	core := toolchain.Core{Source: *sourceKind, SourceRef: *sourceRef, Version: identity.Version, Commit: identity.Commit,
+	origin := toolchain.Origin{Kind: *sourceKind, Path: *sourceRef}
+	if *sourceKind == "dir" {
+		origin.Commit, origin.Dirty = &options.SourceCommit, options.SourceDirty
+	}
+	core := toolchain.Core{Source: *sourceKind, SourceRef: *sourceRef, Origin: origin, Version: identity.Version, Commit: identity.Commit,
 		BuildTime: identity.BuildTime, ArchiveSHA256: *archiveSHA, ExecutableSHA256: digest}
 	if err := (toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: core}).Validate(); err != nil {
 		return fmt.Errorf("invalid core artifact source: %w", err)

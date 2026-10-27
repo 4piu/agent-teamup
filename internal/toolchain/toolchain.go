@@ -20,7 +20,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/project"
 )
 
-const FormatVersion = 1
+const FormatVersion = 2
 const Platform = "linux_amd64"
 const maxDocumentBytes = 1 << 20
 
@@ -37,7 +37,8 @@ type Document struct {
 }
 
 type Core struct {
-	Source           string `json:"source"`
+	Source           string `json:"-"`
+	Origin           Origin `json:"source"`
 	SourceRef        string `json:"source_ref,omitempty"`
 	Version          string `json:"version"`
 	Commit           string `json:"commit"`
@@ -47,7 +48,8 @@ type Core struct {
 }
 
 type Plugin struct {
-	Source           string `json:"source"`
+	Source           string `json:"-"`
+	Origin           Origin `json:"source"`
 	SourceRef        string `json:"source_ref,omitempty"`
 	Version          string `json:"version"`
 	Revision         int64  `json:"revision"`
@@ -56,6 +58,64 @@ type Plugin struct {
 	Manifest         string `json:"manifest"`
 	ManifestSHA256   string `json:"manifest_sha256"`
 	BundleSHA256     string `json:"bundle_sha256"`
+}
+
+type Origin struct {
+	Kind   string  `json:"kind"`
+	Path   string  `json:"path"`
+	Commit *string `json:"commit"`
+	Dirty  *bool   `json:"dirty"`
+}
+
+func originFor(kind, ref string) Origin {
+	if kind == "dir" || kind == "file" {
+		return Origin{Kind: kind, Path: ref}
+	}
+	return Origin{Kind: kind, Path: ref}
+}
+
+func (c Core) MarshalJSON() ([]byte, error) {
+	type wire Core
+	if c.Origin.Kind == "" {
+		c.Origin = originFor(c.Source, c.SourceRef)
+	}
+	return json.Marshal(wire(c))
+}
+
+func (c *Core) UnmarshalJSON(data []byte) error {
+	type wire Core
+	var value wire
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&value); err != nil {
+		return err
+	}
+	*c = Core(value)
+	c.Source = c.Origin.Kind
+	c.SourceRef = c.Origin.Path
+	return nil
+}
+
+func (p Plugin) MarshalJSON() ([]byte, error) {
+	type wire Plugin
+	if p.Origin.Kind == "" {
+		p.Origin = originFor(p.Source, p.SourceRef)
+	}
+	return json.Marshal(wire(p))
+}
+
+func (p *Plugin) UnmarshalJSON(data []byte) error {
+	type wire Plugin
+	var value wire
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&value); err != nil {
+		return err
+	}
+	*p = Plugin(value)
+	p.Source = p.Origin.Kind
+	p.SourceRef = p.Origin.Path
+	return nil
 }
 
 func Path(root string) string { return filepath.Join(root, ".teamup", "toolchain.json") }
@@ -166,7 +226,7 @@ func (doc Document) Validate() error {
 	if doc.Platform != Platform {
 		return fmt.Errorf("unsupported toolchain platform %q", doc.Platform)
 	}
-	if doc.Core.Source != "local" && doc.Core.Source != "release" && doc.Core.Source != "url" {
+	if doc.Core.Source != "local" && doc.Core.Source != "release" && doc.Core.Source != "url" && doc.Core.Source != "dir" && doc.Core.Source != "file" {
 		return errors.New("invalid core source")
 	}
 	if err := validateSourceRef(doc.Core.Source, doc.Core.SourceRef); err != nil {
@@ -190,7 +250,7 @@ func (doc Document) Validate() error {
 		if !idPattern.MatchString(id) || len(id) > 128 {
 			return fmt.Errorf("invalid plugin ID %q", id)
 		}
-		if plugin.Source != "local" && plugin.Source != "release" && plugin.Source != "url" {
+		if plugin.Source != "local" && plugin.Source != "release" && plugin.Source != "url" && plugin.Source != "dir" && plugin.Source != "file" {
 			return fmt.Errorf("plugin %q has invalid source", id)
 		}
 		if err := validateSourceRef(plugin.Source, plugin.SourceRef); err != nil {
@@ -236,6 +296,12 @@ func (doc Document) Validate() error {
 }
 
 func validateSourceRef(source, reference string) error {
+	if source == "dir" || source == "file" {
+		if reference == "" || !filepath.IsAbs(reference) {
+			return errors.New("source path must be absolute")
+		}
+		return nil
+	}
 	if source != "url" {
 		if reference != "" {
 			return errors.New("source_ref is only valid for an explicit URL")

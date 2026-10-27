@@ -19,7 +19,9 @@ helper. It builds and installs the local core without adding a development
 executable to your home directory:
 
 ```sh
-./scripts/dev.sh bootstrap
+go run ./cmd/teamup self-update --from .
+teamup init
+teamup install --from . --core
 ```
 
 Run the examples below from that checkout. To use another project, add
@@ -82,7 +84,7 @@ the room dismissed its member, or another conversation holds the member's pin.
 
 The underlying `teamup init` command alone creates the binding and ignore
 file; it does not install a core or start the server. If you change your mind,
-run `./scripts/dev.sh teamup destroy --dry-run` to preview removal.
+run `teamup destroy --dry-run` to preview removal.
 Interactive destruction asks you to type `yes` after showing the exact targets.
 
 The local binding is stored at `.teamup/project.json`, room data at
@@ -101,7 +103,7 @@ For a server that must stay up whether or not anything uses it, use a
 runtime-only manual hold instead:
 
 ```sh
-./scripts/dev.sh teamup server up -d
+teamup server up -d
 ```
 
 The hold lasts only for that server process. It does not change the on-demand
@@ -113,17 +115,17 @@ Install any connectors you need. The dry run reports the project files it
 would change.
 
 ```sh
-./scripts/dev.sh teamup connector claude install --dry-run
-./scripts/dev.sh teamup connector claude install
+teamup connector claude install --dry-run
+teamup connector claude install
 
-./scripts/dev.sh teamup connector codex install --dry-run
-./scripts/dev.sh teamup connector codex install
+teamup connector codex install --dry-run
+teamup connector codex install
 
-./scripts/dev.sh teamup connector copilot install --dry-run
-./scripts/dev.sh teamup connector copilot install
+teamup connector copilot install --dry-run
+teamup connector copilot install
 
-./scripts/dev.sh teamup connector opencode install --dry-run
-./scripts/dev.sh teamup connector opencode install
+teamup connector opencode install --dry-run
+teamup connector opencode install
 ```
 
 The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
@@ -282,10 +284,10 @@ conversation: it joins again if it should be in the room.
 Check the resulting setup:
 
 ```sh
-./scripts/dev.sh teamup diagnostics
-./scripts/dev.sh teamup chat members
-./scripts/dev.sh teamup chat channels
-./scripts/dev.sh teamup chat snapshot
+teamup diagnostics
+teamup chat members
+teamup chat channels
+teamup chat snapshot
 ```
 
 `members` and `channels` print aligned, headered tables, including when piped.
@@ -330,7 +332,7 @@ they return.
 Send a message to the human owner or another human recipient:
 
 ```sh
-./scripts/dev.sh teamup chat send \
+teamup chat send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_HUMAN_ID \
   --text "Please review the current result."
@@ -339,7 +341,7 @@ Send a message to the human owner or another human recipient:
 Send to a Codex member:
 
 ```sh
-./scripts/dev.sh teamup chat send \
+teamup chat send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_CODEX_ID \
   --text "Please inspect the failing test."
@@ -352,7 +354,7 @@ Web UI; the Web UI renders it, tables included (no HTML or images). Add
 To request urgent handling, add `--priority urgent`:
 
 ```sh
-./scripts/dev.sh teamup chat send \
+teamup chat send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_CODEX_ID \
   --text "Please inspect the failing test." \
@@ -449,9 +451,9 @@ the same key and content return the same message.
 Read history, your unread mail, or live room events with:
 
 ```sh
-./scripts/dev.sh teamup chat history
-./scripts/dev.sh teamup chat inbox
-./scripts/dev.sh teamup chat watch
+teamup chat history
+teamup chat inbox
+teamup chat watch
 ```
 
 Agents can search room history with the `history` tool's optional `query`,
@@ -468,7 +470,7 @@ counts). Reading never marks anything read. When more remain, it prints the
 `--after N` value to continue with. Mark items read explicitly by ID:
 
 ```sh
-./scripts/dev.sh teamup chat acknowledge msg_REPLACE_WITH_MESSAGE_ID
+teamup chat acknowledge msg_REPLACE_WITH_MESSAGE_ID
 ```
 
 `teamup chat show ID` shows a message with each recipient's read state
@@ -486,7 +488,7 @@ Only the room owner can permanently delete a non-global channel. Find its ID
 with `chat channels`, then run:
 
 ```sh
-./scripts/dev.sh teamup chat delete-channel chn_REPLACE_WITH_CHANNEL_ID
+teamup chat delete-channel chn_REPLACE_WITH_CHANNEL_ID
 ```
 
 Teamup asks you to type `yes`; scripts may use `--yes --json`. The Web UI also
@@ -501,11 +503,11 @@ the first-party bridge still needs to finish clearing its local copy.
 ## 6. Stop or remove integration
 
 ```sh
-./scripts/dev.sh teamup server down
-./scripts/dev.sh teamup connector claude uninstall
-./scripts/dev.sh teamup connector codex uninstall
-./scripts/dev.sh teamup connector copilot uninstall
-./scripts/dev.sh teamup connector opencode uninstall
+teamup server down
+teamup connector claude uninstall
+teamup connector codex uninstall
+teamup connector copilot uninstall
+teamup connector opencode uninstall
 ```
 
 `server down` does not change the on-demand setting, kill BYOC harnesses, or
