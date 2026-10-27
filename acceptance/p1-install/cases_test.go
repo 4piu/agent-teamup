@@ -469,8 +469,25 @@ func TestC13PrebuiltOrigin(t *testing.T) {
 	assertSame(t, "protected prebuilt install", before, snapshot(t, s.project))
 }
 
+// minEntryLink is the build-only seam (contract P1 A3): the shipping entry
+// keeps minimum 1; a test entry is linked with minimum 2.
+const minEntryLink = "github.com/4piu/agent-teamup/internal/management.MinEntryProtocol=2"
+
+// buildMinimumTwoEntry builds a second entry from the checkout under test,
+// linked with entry minimum 2. It is not the shipping entry.
+func buildMinimumTwoEntry(t *testing.T, dest string) {
+	t.Helper()
+	cmd := exec.Command("go", "build", "-ldflags", "-X "+minEntryLink, "-o", dest, "./cmd/teamup")
+	cmd.Dir, cmd.Env = moduleRoot, append(os.Environ(), goEnv...)
+	if data, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build minimum-2 test entry: %v\n%s", err, data)
+	}
+}
+
 // C-14: a project and entry that do not match refuse with the exact remedy
 // text in both directions, and self-update still works inside the project.
+// The older-core direction uses a valid protocol-1 core with a test entry
+// linked with minimum 2 (A3); the shipping entry is a different artifact.
 func TestC14ProtocolMinimumsBothWays(t *testing.T) {
 	s := newSandbox(t)
 	s.installEntry()
@@ -479,10 +496,51 @@ func TestC14ProtocolMinimumsBothWays(t *testing.T) {
 	newer, _ := wrapperCore(t, s.root, "core-needs-newer-entry", "999999", "999999")
 	s.must(s.project, "install", newer)
 	s.expectRefusal(s.project, entryOldText, "chat", "members")
-	older, _ := wrapperCore(t, s.root, "core-older-than-entry-minimum", "1", "0")
+
+	// Swap in the minimum-2 test entry; the core stays a valid protocol-1 core.
+	testEntry := filepath.Join(s.root, "teamup-min2")
+	buildMinimumTwoEntry(t, testEntry)
+	shippingDigest, testDigest := sha256File(t, s.teamup()), sha256File(t, testEntry)
+	if shippingDigest == testDigest || shippingDigest != sha256File(t, entryBin) {
+		t.Fatalf("entry digests: shipping %s test %s shared %s; the test entry must differ", shippingDigest, testDigest, sha256File(t, entryBin))
+	}
+	data, err := os.ReadFile(testEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.teamup(), data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	older, log := wrapperCore(t, s.root, "core-protocol-1", "1", "1")
 	s.must(s.project, "install", older)
-	s.expectRefusal(s.project, coreOldText, "chat", "members")
+	before := readLog(t, log)
+	all := s.expectRefusal(s.project, coreOldText, "chat", "members")
+	if !strings.Contains(all, "teamup install --from ") {
+		t.Fatalf("refusal lacks the install remedy:\n%s", all)
+	}
+	if added := strings.TrimPrefix(readLog(t, log), before); strings.TrimSpace(added) != "" {
+		t.Fatalf("the core was executed for the refused command; new invocations:\n%s", added)
+	}
+	// Recovery is entry-local: self-update replaces the test entry.
 	s.must(s.project, "self-update", "--from", checkout)
+	if got := sha256File(t, s.teamup()); got == testDigest {
+		t.Fatal("self-update left the minimum-2 test entry in place")
+	}
+	s.must(s.project, "server", "up", "-d")
+	s.must(s.project, "chat", "members")
+}
+
+// C-14b: a core reporting entry protocol 0 is invalid metadata and is refused
+// at install, before any selection changes; this is not the older-core refusal.
+func TestC14bInvalidProtocolZeroRefusedAtInstall(t *testing.T) {
+	s := newSandbox(t)
+	s.installEntry()
+	s.initProject()
+	s.must(s.project, "install", coreBin)
+	before := snapshot(t, s.project)
+	invalid, _ := wrapperCore(t, s.root, "core-protocol-0", "1", "0")
+	s.expectRefusal(s.project, "unsupported or invalid core management info", "install", invalid)
+	assertSame(t, "invalid protocol-0 install", before, snapshot(t, s.project))
 }
 
 // C-15: without a TTY a protected install is refused at once, never prompted.
