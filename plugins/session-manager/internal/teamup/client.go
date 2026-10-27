@@ -113,6 +113,9 @@ type ServiceContext struct {
 	IntentionalStopCount     int64  `json:"intentional_stop_count"`
 	AgentsAfterServerRestart string `json:"agents_after_server_restart"`
 	LaunchPurpose            string `json:"launch_purpose"`
+	// Config is the room's current configuration, which follows the room, not
+	// the launch. Absent when the room offers none.
+	Config *PluginConfig `json:"config,omitempty"`
 }
 
 func (client *Client) ServiceContext(ctx context.Context) (ServiceContext, error) {

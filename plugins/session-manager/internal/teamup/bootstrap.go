@@ -15,9 +15,12 @@ import (
 )
 
 const (
-	ProtocolVersion      = 2
-	BootstrapFDEnv       = "TEAMUP_BOOTSTRAP_FD"
-	MaximumBootstrapSize = 64 << 10
+	ProtocolVersion = 2
+	BootstrapFDEnv  = "TEAMUP_BOOTSTRAP_FD"
+	// MaximumBootstrapSize is the ordinary document plus the two
+	// configuration sections the room may hand over, each at the room's
+	// 256 KiB file cap.
+	MaximumBootstrapSize = 64<<10 + 2*(256<<10)
 )
 
 var (
@@ -45,6 +48,16 @@ type Bootstrap struct {
 	// MaxMessageBytes is the project's max_message_bytes: the most text one
 	// direct message may carry.
 	MaxMessageBytes int64 `json:"max_message_bytes"`
+	// Config is the room's configuration revision and the sections this
+	// plugin uses: its own file ("plugin") and the worker templates.
+	Config *PluginConfig `json:"config,omitempty"`
+}
+
+// PluginConfig is the configuration the room hands the plugin. Revision is
+// the room's configuration revision; the same value is in config.changed.
+type PluginConfig struct {
+	Revision string                     `json:"revision"`
+	Sections map[string]json.RawMessage `json:"sections"`
 }
 
 // ReadBootstrap reads and closes the inherited bootstrap descriptor selected

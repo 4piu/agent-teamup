@@ -157,19 +157,9 @@ func Load(path string) (Document, error) {
 }
 
 func loadActiveDirectory(path string) (Document, error) {
-	active, err := filepath.Abs(path)
-	if err != nil || filepath.Clean(active) != active || filepath.Base(active) != "active" ||
-		filepath.Base(filepath.Dir(active)) != "teamup.session-manager" ||
-		filepath.Base(filepath.Dir(filepath.Dir(active))) != "plugin-config" ||
-		filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(active)))) != ".teamup" {
-		return Document{}, errors.New("session manager config directory is not the canonical project active directory")
-	}
-	workspace := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(active))))
-	for _, directory := range []string{workspace, filepath.Join(workspace, ".teamup"), filepath.Join(workspace, ".teamup", "plugin-config"), filepath.Join(workspace, ".teamup", "plugin-config", "teamup.session-manager"), active} {
-		info, err := os.Lstat(directory)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return Document{}, errors.New("session manager project configuration tree is unavailable or unsafe")
-		}
+	active, workspace, err := checkedActiveDirectory(path)
+	if err != nil {
+		return Document{}, err
 	}
 	configPath := filepath.Join(active, "session-manager.json")
 	if configInfo, err := os.Lstat(configPath); err == nil {
@@ -197,6 +187,38 @@ func loadActiveDirectory(path string) (Document, error) {
 		return Document{}, fmt.Errorf("inspect session manager settings: %w", err)
 	}
 	return Document{FormatVersion: FormatVersion, StatePath: filepath.Join(active, DefaultStateFile), Profiles: map[string]Profile{}, Workspace: workspace}, nil
+}
+
+// Base is the document the service starts from: the workspace and the default
+// state location of the canonical project active directory, with no profiles.
+// Everything else comes from the room's configuration sections
+// (WithSections); the old session-manager.json is not read.
+func Base(path string) (Document, error) {
+	active, workspace, err := checkedActiveDirectory(path)
+	if err != nil {
+		return Document{}, err
+	}
+	return Document{FormatVersion: FormatVersion, StatePath: filepath.Join(active, DefaultStateFile), Profiles: map[string]Profile{}, Workspace: workspace}, nil
+}
+
+// checkedActiveDirectory verifies the canonical, unlinked project tree around
+// a session manager active directory and returns it with its workspace.
+func checkedActiveDirectory(path string) (active, workspace string, err error) {
+	active, err = filepath.Abs(path)
+	if err != nil || filepath.Clean(active) != active || filepath.Base(active) != "active" ||
+		filepath.Base(filepath.Dir(active)) != "teamup.session-manager" ||
+		filepath.Base(filepath.Dir(filepath.Dir(active))) != "plugin-config" ||
+		filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(active)))) != ".teamup" {
+		return "", "", errors.New("session manager config directory is not the canonical project active directory")
+	}
+	workspace = filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(active))))
+	for _, directory := range []string{workspace, filepath.Join(workspace, ".teamup"), filepath.Join(workspace, ".teamup", "plugin-config"), filepath.Join(workspace, ".teamup", "plugin-config", "teamup.session-manager"), active} {
+		info, err := os.Lstat(directory)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", "", errors.New("session manager project configuration tree is unavailable or unsafe")
+		}
+	}
+	return active, workspace, nil
 }
 
 // Validate checks only deterministic local configuration invariants. Harness,

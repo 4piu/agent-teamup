@@ -106,3 +106,18 @@ func TestReadBootstrapConsumesDescriptorVariable(t *testing.T) {
 		}
 	})
 }
+
+func TestBootstrapCarriesTheRoomConfigWithinItsBound(t *testing.T) {
+	withConfig := strings.Replace(validBootstrap, `"session_handle"`, `"config":{"revision":"aaaaaaaaaaaa","sections":{"plugin":{"codex_binary":"/opt/codex"}}},"session_handle"`, 1)
+	document, err := DecodeBootstrap(strings.NewReader(withConfig))
+	if err != nil || document.Config == nil || document.Config.Revision != "aaaaaaaaaaaa" || string(document.Config.Sections["plugin"]) != `{"codex_binary":"/opt/codex"}` {
+		t.Fatalf("%+v %v", document, err)
+	}
+	if plain, err := DecodeBootstrap(strings.NewReader(validBootstrap)); err != nil || plain.Config != nil {
+		t.Fatalf("a bootstrap without config: %+v %v", plain, err)
+	}
+	big := strings.Replace(validBootstrap, `"session_handle"`, `"x":"`+strings.Repeat("a", MaximumBootstrapSize)+`","session_handle"`, 1)
+	if _, err := DecodeBootstrap(strings.NewReader(big)); err == nil {
+		t.Fatal("an oversized bootstrap was accepted")
+	}
+}

@@ -259,7 +259,7 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	document, err := config.Load(bootstrap.ConfigPath)
+	document, err := serviceDocument(bootstrap)
 	if err != nil {
 		return err
 	}
@@ -450,4 +450,18 @@ func copilotHome() string {
 		return ""
 	}
 	return filepath.Join(home, ".copilot")
+}
+
+// serviceDocument is the service's configuration: the active directory's
+// workspace and state location, plus the sections the room handed over in the
+// bootstrap. The old session-manager.json is not read.
+func serviceDocument(bootstrap teamup.Bootstrap) (config.Document, error) {
+	base, err := config.Base(bootstrap.ConfigPath)
+	if err != nil {
+		return config.Document{}, err
+	}
+	if bootstrap.Config == nil {
+		return base, nil
+	}
+	return base.WithSections(bootstrap.Config.Sections["templates"], bootstrap.Config.Sections["plugin"])
 }

@@ -266,6 +266,12 @@ type NativeManager struct {
 	hasServiceContext bool
 	mu                sync.Mutex
 	serviceMu         sync.RWMutex
+	// templates are the named worker templates the room last served, built
+	// from its configuration; nil until the first refresh, when the profiles
+	// the manager started with apply. Guarded by templatesMu.
+	templatesMu       sync.RWMutex
+	templates         map[string]config.Profile
+	templatesRevision string
 	recoveryMu        sync.Mutex
 	recoveryWait      sync.WaitGroup
 	recoveryInFlight  map[string]bool
@@ -425,6 +431,9 @@ func (manager *NativeManager) spawn(ctx context.Context, request SpawnRequest) (
 	} else if found {
 		return manager.replay(ctx, journal, request.InputDigest, "worker.spawn", "")
 	}
+	// A failed refresh keeps the previous templates; a named template that is
+	// then missing is reported by the selection.
+	_ = manager.refreshTemplates(ctx)
 	profile, selected, err := manager.selectedSpawn(request.Input)
 	if err != nil {
 		if errors.Is(err, errUnobservedDefaultModel) {

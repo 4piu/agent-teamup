@@ -39,7 +39,7 @@ func adapterForHarness(harness string) (string, string, bool) {
 func (manager *NativeManager) selectedProfile(harnessID, profileID string, model, effort *string, enrollment bool) (config.Profile, string, error) {
 	adapter, version, supported := adapterForHarness(harnessID)
 	if harnessID == "candidate" && profileID != "" {
-		if candidate, found := manager.config.Profiles[profileID]; found {
+		if candidate, found := manager.template(profileID); found {
 			switch candidate.Adapter {
 			case config.GrokAdapterID, config.KimiAdapterID, config.QwenAdapterID:
 				adapter, version, supported = candidate.Adapter, "", true
@@ -58,9 +58,9 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 	var profile config.Profile
 	if profileID != "" {
 		var found bool
-		profile, found = manager.config.Profiles[profileID]
+		profile, found = manager.template(profileID)
 		if !found {
-			return config.Profile{}, "", errors.New("named worker profile is unavailable in the loaded settings; after editing session-manager.json, restart the server or disable and re-enable teamup.session-manager")
+			return config.Profile{}, "", errors.New("named worker template is unavailable; add it to the room's templates.json and run teamup config reload")
 		}
 		if profile.Adapter != adapter {
 			return config.Profile{}, "", errors.New("worker profile harness differs from the request")
@@ -165,4 +165,51 @@ func (manager *NativeManager) selectedEnroll(input operations.EnrollInput) (conf
 	profile, profileID, err := manager.selectedProfile(input.HarnessID, input.ProfileID, input.Model, input.ReasoningEffort, true)
 	input.ProfileID = profileID
 	return profile, input, err
+}
+
+// template returns the named worker template as the room last served it.
+func (manager *NativeManager) template(id string) (config.Profile, bool) {
+	manager.templatesMu.RLock()
+	defer manager.templatesMu.RUnlock()
+	profiles := manager.config.Profiles
+	if manager.templates != nil {
+		profiles = manager.templates
+	}
+	profile, found := profiles[id]
+	return profile, found
+}
+
+// refreshTemplates reads the room's current configuration and, when its
+// revision is new, replaces the named templates with it. A Create calls it
+// first, so a change applies to the next Create and never to a running worker.
+// A set that can't be used, or a room that can't be reached, leaves the
+// previous templates in place and is reported to the caller.
+func (manager *NativeManager) refreshTemplates(ctx context.Context) error {
+	manager.serviceMu.RLock()
+	client := manager.serviceContexts
+	manager.serviceMu.RUnlock()
+	if client == nil {
+		return nil
+	}
+	current, err := client.ServiceContext(ctx)
+	if err != nil {
+		return err
+	}
+	if current.Config == nil {
+		return nil
+	}
+	manager.templatesMu.RLock()
+	held := manager.templatesRevision == current.Config.Revision
+	manager.templatesMu.RUnlock()
+	if held {
+		return nil
+	}
+	next, err := manager.config.WithSections(current.Config.Sections["templates"], current.Config.Sections["plugin"])
+	if err != nil {
+		return err
+	}
+	manager.templatesMu.Lock()
+	manager.templates, manager.templatesRevision = next.Profiles, current.Config.Revision
+	manager.templatesMu.Unlock()
+	return nil
 }

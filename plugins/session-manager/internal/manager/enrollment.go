@@ -25,6 +25,7 @@ func (manager *NativeManager) enroll(ctx context.Context, request EnrollRequest)
 		return manager.replay(ctx, journal, request.InputDigest, "worker.enroll", "")
 	}
 
+	_ = manager.refreshTemplates(ctx)
 	profile, selected, err := manager.selectedEnroll(request.Input)
 	if err != nil {
 		return failure("unsupported_configuration", err.Error())
