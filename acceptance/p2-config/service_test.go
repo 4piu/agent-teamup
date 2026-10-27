@@ -133,12 +133,48 @@ func (sf *serviceFixture) entries(kind string) []ledgerEntry {
 	return out
 }
 
-// configChanged returns the config.changed frames the service's own stream
-// received. Frames of other kinds are not counted.
+// serviceID is the service this fixture runs as, from its service context.
+func (sf *serviceFixture) serviceID() string {
+	for _, e := range sf.entries("context") {
+		var ctx struct {
+			ServiceID string `json:"service_id"`
+		}
+		if json.Unmarshal(e.Body, &ctx) == nil && ctx.ServiceID != "" {
+			return ctx.ServiceID
+		}
+	}
+	return ""
+}
+
+type durableFrame struct {
+	EventType       string `json:"event_type"`
+	TargetServiceID string `json:"target_service_id"`
+}
+
+// configChanged returns the config.changed frames on the service's own stream
+// that are addressed to this service: event_type config.changed with
+// target_service_id equal to its own ID. Room-wide frames and frames addressed
+// to another service are never counted here; see otherConfigChanged.
 func (sf *serviceFixture) configChanged() []ledgerEntry {
+	own := sf.serviceID()
 	var out []ledgerEntry
 	for _, e := range sf.entries("frame") {
-		if e.Event == "durable.event" && strings.Contains(e.Data, `"config.changed"`) {
+		var d durableFrame
+		if e.Event == "durable.event" && json.Unmarshal([]byte(e.Data), &d) == nil && d.EventType == "config.changed" && own != "" && d.TargetServiceID == own {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// otherConfigChanged returns config.changed frames not addressed to this
+// service (room-wide, or another target), logged separately and not counted.
+func (sf *serviceFixture) otherConfigChanged() []ledgerEntry {
+	own := sf.serviceID()
+	var out []ledgerEntry
+	for _, e := range sf.entries("frame") {
+		var d durableFrame
+		if e.Event == "durable.event" && json.Unmarshal([]byte(e.Data), &d) == nil && d.EventType == "config.changed" && d.TargetServiceID != own {
 			out = append(out, e)
 		}
 	}
@@ -168,7 +204,7 @@ func (sf *serviceFixture) section(name string) string {
 func (sf *serviceFixture) expectAddressed(base, want int, hold time.Duration) {
 	sf.f.t.Helper()
 	if want > 0 {
-		sf.f.waitFor(actionTimeout, func() bool { return len(sf.configChanged()) >= base+want }, "addressed config.changed on the service stream")
+		sf.f.waitFor(actionTimeout, func() bool { return len(sf.configChanged()) >= base+want }, "config.changed addressed to the service on its stream")
 	}
 	time.Sleep(hold)
 	got := sf.configChanged()
@@ -177,12 +213,10 @@ func (sf *serviceFixture) expectAddressed(base, want int, hold time.Duration) {
 		for _, e := range got {
 			raw = append(raw, e.Data)
 		}
-		var ignored []string
-		for _, e := range sf.entries("frame") {
-			if !(e.Event == "durable.event" && strings.Contains(e.Data, `"config.changed"`)) {
-				ignored = append(ignored, e.Event)
-			}
+		var other []string
+		for _, e := range sf.otherConfigChanged() {
+			other = append(other, e.Data)
 		}
-		sf.f.t.Fatalf("service received %d config.changed frames, want %d\nraw config.changed frames: %v\nignored other frames: %v", len(got)-base, want, raw, ignored)
+		sf.f.t.Fatalf("service received %d config.changed frames addressed to itself, want %d\naddressed frames: %v\nroom-wide or other-target config.changed frames (not counted): %v", len(got)-base, want, raw, other)
 	}
 }
