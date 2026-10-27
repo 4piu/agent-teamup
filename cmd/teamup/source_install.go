@@ -410,6 +410,16 @@ func buildPlugin(ctx context.Context, root, outRoot, name string) (string, error
 			}
 		}
 	}
+	if st, err := os.Stat(filepath.Join(root, "LICENSE")); err == nil {
+		if err := copyFile(filepath.Join(root, "LICENSE"), filepath.Join(bundle, "LICENSE"), st.Mode()); err != nil {
+			return "", err
+		}
+	}
+	if st, err := os.Stat(filepath.Join(module, "config-defaults")); err == nil && st.IsDir() {
+		if err := copyTree(filepath.Join(module, "config-defaults"), filepath.Join(bundle, "config-defaults")); err != nil {
+			return "", err
+		}
+	}
 	if name == "webui" {
 		if err := runBuild(ctx, module, name, []string{"npm", "ci", "--ignore-scripts"}); err != nil {
 			return "", err
@@ -423,6 +433,27 @@ func buildPlugin(ctx context.Context, root, outRoot, name string) (string, error
 		return "", err
 	}
 	return bundle, nil
+}
+
+func copyTree(source, destination string) error {
+	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(destination, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		return copyFile(path, target, info.Mode())
+	})
 }
 
 var _ = time.Second
