@@ -123,7 +123,7 @@ func decodeCLIAPIError(status int, data []byte) error {
 }
 
 func (client *chatAPIClient) bootstrap(ctx context.Context, attached bool) (chatSession, error) {
-	body := []byte(fmt.Sprintf(`{"attach_human":%t,"connector_protocol":%d}`, attached, connectorprotocol.Current))
+	body := []byte(fmt.Sprintf(`{"attach_human":%t,"connector_protocol":%d}`, attached, connectorprotocol.Current()))
 	data, _, err := client.request(ctx, http.MethodPost, "/v1/sessions/operator", body, "", nil)
 	if err != nil {
 		return chatSession{}, err

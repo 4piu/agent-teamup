@@ -90,7 +90,7 @@ func (f *apiFixture) request(method, path, body, handle string, headers map[stri
 	f.t.Helper()
 	if method == http.MethodPost && (path == "/v1/sessions/operator" || path == "/v1/sessions/agent" || path == "/v1/sessions/agent:join") &&
 		strings.HasSuffix(body, "}") && !strings.Contains(body, `"connector_protocol"`) {
-		body = strings.TrimSuffix(body, "}") + fmt.Sprintf(`,"connector_protocol":%d}`, connectorprotocol.Current)
+		body = strings.TrimSuffix(body, "}") + fmt.Sprintf(`,"connector_protocol":%d}`, connectorprotocol.Current())
 	}
 	return f.rawRequest(method, path, body, handle, headers)
 }

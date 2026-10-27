@@ -705,7 +705,7 @@ func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *htt
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	if body.ConnectorProtocol != connectorprotocol.Current {
+	if body.ConnectorProtocol != connectorprotocol.Current() {
 		writeError(writer, apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: "Teamup was updated. Restart this app to reconnect."})
 		return
 	}
@@ -749,7 +749,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
 		return
 	}
-	if body.ConnectorProtocol != connectorprotocol.Current {
+	if body.ConnectorProtocol != connectorprotocol.Current() {
 		writeError(writer, apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: "Teamup was updated. Restart this app to reconnect."})
 		return
 	}
@@ -871,7 +871,7 @@ func (server *Server) agentJoinHandler(writer http.ResponseWriter, request *http
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
 		return
 	}
-	if body.ConnectorProtocol != connectorprotocol.Current {
+	if body.ConnectorProtocol != connectorprotocol.Current() {
 		writeError(writer, apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: "Teamup was updated. Restart this app to reconnect."})
 		return
 	}

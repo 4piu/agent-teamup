@@ -84,7 +84,7 @@ func BootstrapBodyWithAuthority(profile Profile, subject string, managed *Manage
 		displayName = profile.DisplayPrefix + " " + subject[:8]
 	}
 	body := map[string]any{
-		"connector_protocol": connectorprotocol.Current,
+		"connector_protocol": connectorprotocol.Current(),
 		"adapter_id":         profile.AdapterID, "adapter_version": profile.AdapterVersion,
 		"subject_namespace": profile.SubjectNamespace, "subject_value": subject,
 		"display_name": displayName,
