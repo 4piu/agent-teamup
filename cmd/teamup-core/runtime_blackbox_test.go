@@ -667,7 +667,7 @@ func (harness *runtimeHarness) command(directory string, extraEnvironment []stri
 }
 
 func (harness *runtimeHarness) projectBinary(projectPath string) string {
-	return filepath.Join(projectPath, ".teamup", "bin", "teamup-core")
+	return filepath.Join(projectPath, ".teamup", "programs", "core", "teamup-core")
 }
 
 func (harness *runtimeHarness) run(directory string, extraEnvironment []string, arguments ...string) (string, error) {
