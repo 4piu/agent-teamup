@@ -15,7 +15,7 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 		t.Run(move, func(t *testing.T) {
 			base := t.TempDir()
 			first, second := filepath.Join(base, "first"), filepath.Join(base, "second")
-			active := filepath.Join(first, ".teamup", "plugin-config", "teamup.session-manager", "active")
+			active := filepath.Join(first, ".teamup", "data", "plugins", "teamup.session-manager")
 			if err := os.MkdirAll(active, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -63,7 +63,7 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 			} else if err := os.Rename(first, second); err != nil {
 				t.Fatal(err)
 			}
-			movedActive := filepath.Join(second, ".teamup", "plugin-config", "teamup.session-manager", "active")
+			movedActive := filepath.Join(second, ".teamup", "data", "plugins", "teamup.session-manager")
 			after, err := config.Load(movedActive)
 			if err != nil {
 				t.Fatal(err)
