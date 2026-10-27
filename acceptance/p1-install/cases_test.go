@@ -135,7 +135,10 @@ func TestC4EntryTooOld(t *testing.T) {
 	s.installEntry()
 	s.initProject()
 	s.must(s.project, "install", coreBin)
-	s.must(s.project, "chat", "members") // equal protocol is accepted
+	// An equal protocol is accepted: reading needs the real scratch server.
+	s.must(s.project, "server", "up", "-d")
+	s.must(s.project, "chat", "members")
+	s.must(s.project, "server", "down", "--force")
 	newer, log := wrapperCore(t, s.root, "core-needs-newer-entry", "999999", "999999")
 	s.must(s.project, "install", newer)
 	before := readLog(t, log)
@@ -335,6 +338,79 @@ func TestC11OneInstallTransaction(t *testing.T) {
 			}
 		})
 	}
+}
+
+// C-11, prior selection: a core and a plugin are already installed; a failed
+// attempt with a different core and a different plugin build must restore every
+// original byte, mode and selection and remove what it published.
+func TestC11PriorSelectedPluginRestored(t *testing.T) {
+	pluginTree := func(s *sandbox) map[string]string {
+		return snapshot(t, filepath.Join(s.project, ".teamup", "plugins"))
+	}
+	for _, stage := range []string{"after_plugins_published", "core_activate", "record_write"} {
+		t.Run("seam: "+stage, func(t *testing.T) {
+			s := newSandbox(t)
+			s.installEntry()
+			s.initProject()
+			checkout := s.checkout("checkout")
+			s.must(s.project, "install", "--from", checkout, "--core", "--plugin", "session-manager")
+			// Before: the known prior core + plugin A.
+			before, coreBefore, pluginsBefore := snapshot(t, s.project), s.coreSHA(), pluginTree(s)
+			listBefore := s.must(s.project, "plugin", "list", "--json")
+			recordBefore := sha256File(t, filepath.Join(s.project, ".teamup", "toolchain.json"))
+			if len(pluginsBefore) < 2 {
+				t.Fatalf("prior plugin A was not published: %v", pluginsBefore)
+			}
+			// Attempt: a different core and a different plugin build B.
+			editCore(t, checkout, "C11prior"+stage)
+			appendTo(t, filepath.Join(checkout, "plugins", "session-manager", "cmd", "teamup-session-manager", "main.go"),
+				"\nconst p1PluginEdit"+stage+" = \""+stage+"\"\n")
+			s.env = append(s.env, "TEAMUP_ENABLE_TEST_COMMANDS=1", "TEAMUP_TEST_FAIL_AT="+stage)
+			out, errOut, code := s.run(s.project, "install", "--from", checkout, "--core", "--plugin", "session-manager")
+			if code == 0 {
+				t.Fatalf("install succeeded with the failure injected at %s:\n%s%s", stage, out, errOut)
+			}
+			// After: every original byte, mode, record and selection is back.
+			assertSame(t, stage+" project", before, snapshot(t, s.project))
+			assertSame(t, stage+" plugins", pluginsBefore, pluginTree(s))
+			if s.coreSHA() != coreBefore {
+				t.Fatal("core changed")
+			}
+			if got := sha256File(t, filepath.Join(s.project, ".teamup", "toolchain.json")); got != recordBefore {
+				t.Fatal("toolchain record changed")
+			}
+			if got := s.must(s.project, "plugin", "list", "--json"); got != listBefore {
+				t.Fatalf("plugin selection changed:\nbefore: %s\nafter:  %s", listBefore, got)
+			}
+			// The attempted build really differs: the same edits installed without
+			// the fault produce a different core and a different plugin bundle.
+			clean := &sandbox{t: s.t, root: s.root, home: s.home, project: s.project}
+			for _, kv := range s.env {
+				if !strings.HasPrefix(kv, "TEAMUP_ENABLE_TEST_COMMANDS=") && !strings.HasPrefix(kv, "TEAMUP_TEST_FAIL_AT=") {
+					clean.env = append(clean.env, kv)
+				}
+			}
+			clean.must(s.project, "install", "--from", checkout, "--core", "--plugin", "session-manager")
+			if s.coreSHA() == coreBefore {
+				t.Fatal("the attempted core bytes do not differ from the prior core")
+			}
+			if sameKeys(pluginTree(s), pluginsBefore) {
+				t.Fatal("the attempted plugin bytes do not differ from the prior plugin")
+			}
+		})
+	}
+}
+
+func sameKeys(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // C-12: a SIGKILLed build leaves a folder; the next install --from removes it.
