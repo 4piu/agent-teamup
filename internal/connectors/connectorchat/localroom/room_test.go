@@ -49,8 +49,12 @@ func TestInvalidDormantSettingUsesCompiledDefaultAndWarns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(selected.Root, ".teamup", "config.json")
-	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true,"dormant_probe_interval_ms":"bad"}`), 0o600); err != nil {
+	folder := filepath.Join(selected.Root, ".teamup", "config")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(folder, "settings.json")
+	if err := os.WriteFile(path, []byte(`{"format_version":2,"on_demand":true,"dormant_probe_interval_ms":"bad"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	read, write, err := os.Pipe()
