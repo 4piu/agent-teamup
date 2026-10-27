@@ -66,10 +66,10 @@ func (owner *PinOwner) ApplyJoin(pin PinnedMember, replayed bool) (bool, error) 
 	if owner.pin == nil && replayed {
 		return false, nil
 	}
-	if owner.pin != nil && *owner.pin != pin && replayed {
+	if owner.pin != nil && owner.pin.MemberID != pin.MemberID && replayed {
 		return false, ErrPinConflict
 	}
-	changed := owner.pin == nil || *owner.pin != pin
+	changed := owner.pin == nil || owner.pin.MemberID != pin.MemberID
 	if changed {
 		owner.pin = copyPin(&pin)
 		owner.generation++
@@ -77,15 +77,15 @@ func (owner *PinOwner) ApplyJoin(pin PinnedMember, replayed bool) (bool, error) 
 	return changed, nil
 }
 
-// PinnedMember names one membership incarnation, never just a native subject.
-// It belongs to the host owner, which outlives room and bridge replacements.
+// PinnedMember names the durable member a connector is bound to. The epoch is
+// retained process-locally for P6 readers but is not part of the P3 pin wire.
 type PinnedMember struct {
 	MemberID       string `json:"member_id"`
-	AuthorityEpoch int64  `json:"authority_epoch"`
+	AuthorityEpoch int64  `json:"-"`
 }
 
 func (pin PinnedMember) Validate() error {
-	if identity.Validate(pin.MemberID, "mem") != nil || pin.AuthorityEpoch < 1 {
+	if identity.Validate(pin.MemberID, "mem") != nil {
 		return errors.New("invalid pinned Teamup membership")
 	}
 	return nil
@@ -145,10 +145,10 @@ func (owner *PinOwner) Observe(generation uint64, pin *PinnedMember, freshEnroll
 	if err := pin.Validate(); err != nil {
 		return false, err
 	}
-	if owner.pin != nil && *owner.pin != *pin && !freshEnrolledJoin {
+	if owner.pin != nil && owner.pin.MemberID != pin.MemberID && !freshEnrolledJoin {
 		return false, ErrPinConflict
 	}
-	changed := owner.pin == nil || *owner.pin != *pin
+	changed := owner.pin == nil || owner.pin.MemberID != pin.MemberID
 	owner.pin = copyPin(pin)
 	return changed, nil
 }

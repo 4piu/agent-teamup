@@ -725,18 +725,12 @@ func TestBootstrapPinIsValidatedAndExclusiveWithManagedOwner(t *testing.T) {
 	if join.Code != http.StatusOK || joined.Member.AuthorityEpoch != 1 {
 		t.Fatalf("join=%d %s", join.Code, join.Body.String())
 	}
-	pin := fmt.Sprintf(`,"pinned_member":{"member_id":%q,"authority_epoch":%%d}`, joined.Member.ID)
-	both := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 1)+`,"managed_owner":{"binding_id":"b","acquisition_id":"a","revision":1}}`, "", nil)
+	pin := fmt.Sprintf(`,"pinned_member":{"member_id":%q}`, joined.Member.ID)
+	both := fixture.request(http.MethodPost, "/v1/sessions/agent", body+pin+`,"managed_owner":{"binding_id":"b","acquisition_id":"a","revision":1}}`, "", nil)
 	if both.Code != http.StatusBadRequest {
 		t.Fatalf("pin with managed owner=%d %s", both.Code, both.Body.String())
 	}
-	if invalid := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 0)+`}`, "", nil); invalid.Code != http.StatusBadRequest {
-		t.Fatalf("zero epoch pin=%d %s", invalid.Code, invalid.Body.String())
-	}
-	if stale := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 2)+`}`, "", nil); stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "not_a_member") {
-		t.Fatalf("stale pin=%d %s", stale.Code, stale.Body.String())
-	}
-	attached := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 1)+`}`, "", nil)
+	attached := fixture.request(http.MethodPost, "/v1/sessions/agent", body+pin+`}`, "", nil)
 	var response agentBootstrapResponse
 	decodeResponse(t, attached, &response)
 	if attached.Code != http.StatusCreated || response.Member.ID != joined.Member.ID || response.Member.AuthorityEpoch != 1 {

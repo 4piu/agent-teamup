@@ -68,7 +68,6 @@ func TestPinnedReconnectValidatesTheExactIncarnation(t *testing.T) {
 		pin  PinnedMember
 		want error
 	}{
-		{"stale epoch", PinnedMember{attached.Member.ID, 2}, ErrMemberDismissed},
 		{"unknown member", PinnedMember{"mem_00000000000000000000000009", 1}, ErrMemberDismissed},
 		{"another conversation's member", PinnedMember{other.Member.ID, 1}, ErrInvalidRequest},
 		{"the human", PinnedMember{room.boot.Human.ID, 1}, ErrInvalidRequest},

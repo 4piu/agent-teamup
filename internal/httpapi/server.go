@@ -658,8 +658,7 @@ type ConnectorBuildReport struct {
 }
 
 type PinnedMember struct {
-	MemberID       string `json:"member_id"`
-	AuthorityEpoch int64  `json:"authority_epoch"`
+	MemberID string `json:"member_id"`
 }
 
 type ManagedBootstrapOwner struct {
@@ -765,11 +764,11 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 			writeError(writer, invalidRequest(errors.New("pinned_member and managed_owner are exclusive")))
 			return
 		}
-		if identity.Validate(body.PinnedMember.MemberID, "mem") != nil || body.PinnedMember.AuthorityEpoch < 1 {
+		if identity.Validate(body.PinnedMember.MemberID, "mem") != nil {
 			writeError(writer, invalidRequest(errors.New("invalid pinned_member")))
 			return
 		}
-		pinned = &chat.PinnedMember{MemberID: body.PinnedMember.MemberID, AuthorityEpoch: body.PinnedMember.AuthorityEpoch}
+		pinned = &chat.PinnedMember{MemberID: body.PinnedMember.MemberID}
 	}
 	var connectorBuild *buildinfo.Identity
 	if body.ConnectorBuild != nil {

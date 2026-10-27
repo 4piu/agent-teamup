@@ -67,7 +67,7 @@ func assertPassive(t *testing.T, fixture *fixture) {
 			var body struct {
 				Pin connectorchat.PinnedMember `json:"pinned_member"`
 			}
-			if err := json.Unmarshal([]byte(request.Body), &body); err != nil || body.Pin != recoveryPin {
+			if err := json.Unmarshal([]byte(request.Body), &body); err != nil || body.Pin.MemberID != recoveryPin.MemberID {
 				t.Fatalf("bootstrap lost the pin: %s (%v)", request.Body, err)
 			}
 		}
@@ -181,7 +181,6 @@ func RunRecovery(t *testing.T, factory Factory, sentinels Sentinels) {
 		pin  connectorchat.PinnedMember
 	}{
 		{"member", connectorchat.PinnedMember{MemberID: "mem_00000000000000000000000000", AuthorityEpoch: recoveryPin.AuthorityEpoch}},
-		{"epoch", connectorchat.PinnedMember{MemberID: recoveryPin.MemberID, AuthorityEpoch: recoveryPin.AuthorityEpoch + 1}},
 	} {
 		t.Run("pin/"+mismatch.name, func(t *testing.T) {
 			fixture := recoveryFixture(t, factory)

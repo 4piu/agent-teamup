@@ -350,7 +350,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 		}
 		return errClosed
 	}
-	if room.attachment.MemberID != "" && (room.attachment.MemberID != response.Member.ID || room.attachment.AuthorityEpoch != response.Member.AuthorityEpoch) {
+	if room.attachment.MemberID != "" && room.attachment.MemberID != response.Member.ID {
 		room.mu.Unlock()
 		_ = room.closeSession(client, response.SessionHandle)
 		room.noteReconnectFailure()
@@ -378,7 +378,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	}
 	pin := connectorchat.PinnedMember{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch}
 	if room.options.ManagedContext == nil {
-		if room.options.PinnedMember != nil && *room.options.PinnedMember != pin {
+		if room.options.PinnedMember != nil && room.options.PinnedMember.MemberID != pin.MemberID {
 			room.mu.Unlock()
 			_ = room.closeSession(client, response.SessionHandle)
 			return connectorchat.ErrPinConflict
@@ -510,7 +510,7 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 		cleanup := room.closeSession(client, response.SessionHandle)
 		return nil, connectorchat.BootstrapResponse{}, errors.Join(errResponseInvalid, errors.New("Teamup bootstrap policy belongs to a different room"), cleanup)
 	}
-	if pin != nil && (pin.MemberID != response.Member.ID || pin.AuthorityEpoch != response.Member.AuthorityEpoch) {
+	if pin != nil && pin.MemberID != response.Member.ID {
 		cleanup := room.closeSession(client, response.SessionHandle)
 		return nil, connectorchat.BootstrapResponse{}, errors.Join(connectorchat.ErrPinConflict, cleanup)
 	}

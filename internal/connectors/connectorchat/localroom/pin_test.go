@@ -26,7 +26,7 @@ func TestBootstrapCarriesPinnedIncarnationBeforeAnyRoomUse(t *testing.T) {
 				var request struct {
 					Pin connectorchat.PinnedMember `json:"pinned_member"`
 				}
-				if err := json.Unmarshal([]byte(body), &request); err != nil || request.Pin != pin {
+				if err := json.Unmarshal([]byte(body), &request); err != nil || request.Pin.MemberID != pin.MemberID {
 					t.Fatalf("pin lost on bootstrap: %s %v", body, err)
 				}
 				member := pin.MemberID
@@ -64,7 +64,7 @@ func TestNewRoomInheritsHostPinAndNeverAdoptsReplacement(t *testing.T) {
 		var request struct {
 			Pin connectorchat.PinnedMember `json:"pinned_member"`
 		}
-		if err := json.Unmarshal([]byte(body), &request); err != nil || request.Pin != pin {
+		if err := json.Unmarshal([]byte(body), &request); err != nil || request.Pin.MemberID != pin.MemberID {
 			t.Fatalf("child omitted host pin: %s %v", body, err)
 		}
 		return conflict("member_dismissed")

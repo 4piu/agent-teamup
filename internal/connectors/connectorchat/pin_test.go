@@ -91,7 +91,7 @@ func TestPinOwnerSurvivesReplacementAndRejectsReplayedIncarnationChanges(t *test
 	}
 }
 
-func TestPinOwnerInitialAttachmentAndEpochAreValidated(t *testing.T) {
+func TestPinOwnerInitialAttachmentAndMemberAreValidated(t *testing.T) {
 	owner, err := NewPinOwner(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -108,10 +108,10 @@ func TestPinOwnerInitialAttachmentAndEpochAreValidated(t *testing.T) {
 		t.Fatalf("same incarnation: changed=%v err=%v", changed, err)
 	}
 	pin.AuthorityEpoch++
-	if _, err := owner.Observe(generation, &pin, false); !errors.Is(err, ErrPinConflict) {
-		t.Fatalf("epoch change accepted: %v", err)
+	if changed, err := owner.Observe(generation, &pin, false); err != nil || changed {
+		t.Fatalf("process-local epoch changed the member pin: %v %v", changed, err)
 	}
-	for _, invalid := range []PinnedMember{{MemberID: "bad", AuthorityEpoch: 1}, {MemberID: pin.MemberID}, {MemberID: pin.MemberID, AuthorityEpoch: -1}} {
+	for _, invalid := range []PinnedMember{{MemberID: "bad", AuthorityEpoch: 1}} {
 		if _, err := NewPinOwner(&invalid); err == nil {
 			t.Fatalf("invalid initial pin accepted: %+v", invalid)
 		}
@@ -133,7 +133,7 @@ func TestBootstrapPinIsExactAndExclusiveWithManagedAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got PinnedMember
-	if err := json.Unmarshal(fields["pinned_member"], &got); err != nil || got != pin {
+	if err := json.Unmarshal(fields["pinned_member"], &got); err != nil || got.MemberID != pin.MemberID || got.AuthorityEpoch != 0 {
 		t.Fatalf("bootstrap pin=%+v err=%v", got, err)
 	}
 	if _, exists := fields["managed_owner"]; exists {
@@ -143,7 +143,7 @@ func TestBootstrapPinIsExactAndExclusiveWithManagedAuthority(t *testing.T) {
 		t.Fatal("accepted both authority kinds")
 	}
 	bad := pin
-	bad.AuthorityEpoch = 0
+	bad.MemberID = "bad"
 	if _, err := BootstrapBodyWithAuthority(profile, "thread-1234", nil, &bad); err == nil {
 		t.Fatal("accepted malformed pin")
 	}

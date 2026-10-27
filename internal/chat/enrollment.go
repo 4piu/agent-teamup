@@ -229,7 +229,7 @@ func resolvePinnedMemberTx(ctx context.Context, tx *sql.Tx, subject AgentSubject
 	if member.Kind != MemberAgent || member.ConnectorNamespace != subject.Namespace || member.ConnectorSubjectValue != subject.Value {
 		return Member{}, fmt.Errorf("%w: the pinned member does not belong to this conversation", ErrInvalidRequest)
 	}
-	if member.Membership != MemberActive || member.AuthorityEpoch != pin.AuthorityEpoch {
+	if member.Membership != MemberActive {
 		return Member{}, ErrMemberDismissed
 	}
 	if managed, err := isManagedTx(ctx, tx, member.ID); err != nil {
