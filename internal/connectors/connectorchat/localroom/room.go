@@ -36,10 +36,11 @@ type Room struct {
 	// statusMu keeps one status PUT in flight per Room. Each PUT builds its
 	// body under the lock, so it carries the newest stored status and a
 	// session's publications reach the server in order.
-	statusMu   sync.Mutex
-	nextRetry  time.Time
-	retryDelay time.Duration
-	connected  bool
+	statusMu        sync.Mutex
+	nextRetry       time.Time
+	retryDelay      time.Duration
+	eventRetryDelay time.Duration
+	connected       bool
 	// eventsConnected is true only after the current session generation has
 	// opened its live event stream. Ordinary requests can prove the server is
 	// reachable, but they cannot prove mailbox wake-ups have a consumer.
@@ -306,6 +307,9 @@ func (room *Room) establish(ctx context.Context, observedGeneration uint64, thro
 		// Decide the permanent fence while still serialized, so no waiting
 		// establish can recover this Room; cleanup happens after unlock.
 		room.markFenced(cause)
+		if errors.Is(cause, ErrReplaced) || errors.Is(cause, ErrTeamupUpdated) {
+			fmt.Fprintln(os.Stderr, cause.Error())
+		}
 		return fmt.Errorf("%w: %w", errClosed, cause)
 	}
 	if err == nil {
@@ -438,6 +442,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	}
 	room.nextRetry = time.Time{}
 	room.retryDelay = 0
+	room.eventRetryDelay = 0
 	return nil
 }
 
@@ -775,6 +780,20 @@ func (room *Room) noteReconnectFailure() {
 		}
 	}
 	room.nextRetry = time.Now().Add(room.retryDelay)
+}
+
+func (room *Room) noteEventReconnectFailure() time.Duration {
+	room.reconnectMu.Lock()
+	defer room.reconnectMu.Unlock()
+	if room.eventRetryDelay == 0 {
+		room.eventRetryDelay = defaultReconnectFloor
+	} else {
+		room.eventRetryDelay *= 2
+		if room.eventRetryDelay > defaultReconnectCeiling {
+			room.eventRetryDelay = defaultReconnectCeiling
+		}
+	}
+	return room.eventRetryDelay
 }
 
 func (room *Room) heartbeat(ctx context.Context) {

@@ -130,6 +130,8 @@ var (
 	ErrNotEnrolled     = errors.New("this conversation has not joined the Teamup room")
 	ErrMemberDismissed = errors.New("this conversation's Teamup member is dismissed")
 	ErrManagedOwned    = errors.New("this conversation's Teamup member is under managed control")
+	ErrReplaced        = errors.New("Another connection took over this member.")
+	ErrTeamupUpdated   = errors.New("Teamup was updated. Restart this app to reconnect.")
 )
 
 // AttachmentTerminalCause shares definite bootstrap refusal classification
@@ -152,6 +154,10 @@ func AttachmentTerminalCause(err error) error {
 		return ErrMemberDismissed
 	case "managed_owned":
 		return ErrManagedOwned
+	case "replaced":
+		return ErrReplaced
+	case "teamup_updated":
+		return ErrTeamupUpdated
 	}
 	return nil
 }
@@ -164,7 +170,7 @@ func isUnauthorized(err error) bool {
 }
 
 func reconnectable(err error) bool {
-	if errors.Is(err, errClosed) || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) {
+	if errors.Is(err, errClosed) || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) || errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) {
 		return false
 	}
 	if errors.Is(err, errResponseTooLarge) || errors.Is(err, errResponseInvalid) {

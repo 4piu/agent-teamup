@@ -45,7 +45,7 @@ func TestLoadValidPinnedProfile(t *testing.T) {
 
 func TestLoadEmptyProjectActiveDirectoryNeedsNoNamedProfile(t *testing.T) {
 	project := t.TempDir()
-	active := filepath.Join(project, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	active := filepath.Join(project, ".teamup", "data", "plugins", "teamup.session-manager")
 	if err := os.MkdirAll(active, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -61,10 +61,25 @@ func TestLoadEmptyProjectActiveDirectoryNeedsNoNamedProfile(t *testing.T) {
 	}
 }
 
+func TestBaseAcceptsClassifiedSessionManagerDataDirectory(t *testing.T) {
+	project := t.TempDir()
+	data := filepath.Join(project, ".teamup", "data", "plugins", "teamup.session-manager")
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	document, err := Base(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.Workspace != project || document.StatePath != filepath.Join(data, DefaultStateFile) {
+		t.Fatalf("classified data paths = %+v", document)
+	}
+}
+
 func TestActiveDirectoryRebindsWorkspaceAndStateAfterMove(t *testing.T) {
 	base := t.TempDir()
 	first := filepath.Join(base, "first")
-	active := filepath.Join(first, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	active := filepath.Join(first, ".teamup", "data", "plugins", "teamup.session-manager")
 	if err := os.MkdirAll(active, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +98,7 @@ func TestActiveDirectoryRebindsWorkspaceAndStateAfterMove(t *testing.T) {
 	if err := os.Rename(first, second); err != nil {
 		t.Fatal(err)
 	}
-	movedActive := filepath.Join(second, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	movedActive := filepath.Join(second, ".teamup", "data", "plugins", "teamup.session-manager")
 	after, err := Load(movedActive)
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +123,7 @@ func TestActiveDirectoryRebindsWhenOnlyTeamupDirectoryMoves(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	active := filepath.Join(first, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	active := filepath.Join(first, ".teamup", "data", "plugins", "teamup.session-manager")
 	if err := os.MkdirAll(active, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +133,7 @@ func TestActiveDirectoryRebindsWhenOnlyTeamupDirectoryMoves(t *testing.T) {
 	if err := os.Rename(filepath.Join(first, ".teamup"), filepath.Join(second, ".teamup")); err != nil {
 		t.Fatal(err)
 	}
-	movedActive := filepath.Join(second, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	movedActive := filepath.Join(second, ".teamup", "data", "plugins", "teamup.session-manager")
 	document, err := Load(movedActive)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +145,7 @@ func TestActiveDirectoryRebindsWhenOnlyTeamupDirectoryMoves(t *testing.T) {
 
 func TestLoadActiveDirectoryRejectsSymlinkedTreeAndExternalState(t *testing.T) {
 	project := t.TempDir()
-	pluginRoot := filepath.Join(project, ".teamup", "plugin-config", "teamup.session-manager")
+	pluginRoot := filepath.Join(project, ".teamup", "data", "plugins", "teamup.session-manager")
 	active := filepath.Join(pluginRoot, "active")
 	if err := os.MkdirAll(active, 0o700); err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -31,16 +32,21 @@ func (room *Room) events(ctx context.Context) {
 		}
 		if err != nil {
 			room.setEventsConnected(current.generation, false)
+			if errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) || errors.Is(err, errClosed) {
+				_ = room.finishFence()
+				return
+			}
 			// ctx is passive: a failed probe hands the room to the dormant
 			// loop rather than reattaching here.
 			probeCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
 			_ = room.EnsureConnected(probeCtx)
 			cancel()
 		}
+		delay := room.noteEventReconnectFailure()
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(defaultReconnectFloor):
+		case <-time.After(delay):
 		}
 	}
 }
@@ -144,6 +150,20 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 	}
 	if event.kind == "live.snapshot" {
 		return room.observeResetSnapshot(source, event)
+	}
+	if event.kind == "connection.closed" {
+		var closed struct {
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal([]byte(event.data), &closed); err != nil {
+			return fmt.Errorf("decode Teamup connection close: %w", err)
+		}
+		if closed.Reason != "replaced" {
+			return errors.New("Teamup connection closed for an unsupported reason")
+		}
+		room.markFenced(ErrReplaced)
+		fmt.Fprintln(os.Stderr, ErrReplaced.Error())
+		return ErrReplaced
 	}
 	var cursor int64
 	if event.id != "" && (event.kind == "durable.event" || event.kind == "durable.cursor") {

@@ -205,14 +205,14 @@ func Base(path string) (Document, error) {
 // a session manager active directory and returns it with its workspace.
 func checkedActiveDirectory(path string) (active, workspace string, err error) {
 	active, err = filepath.Abs(path)
-	if err != nil || filepath.Clean(active) != active || filepath.Base(active) != "active" ||
-		filepath.Base(filepath.Dir(active)) != "teamup.session-manager" ||
-		filepath.Base(filepath.Dir(filepath.Dir(active))) != "plugin-config" ||
+	if err != nil || filepath.Clean(active) != active || filepath.Base(active) != "teamup.session-manager" ||
+		filepath.Base(filepath.Dir(active)) != "plugins" ||
+		filepath.Base(filepath.Dir(filepath.Dir(active))) != "data" ||
 		filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(active)))) != ".teamup" {
 		return "", "", errors.New("session manager config directory is not the canonical project active directory")
 	}
 	workspace = filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(active))))
-	for _, directory := range []string{workspace, filepath.Join(workspace, ".teamup"), filepath.Join(workspace, ".teamup", "plugin-config"), filepath.Join(workspace, ".teamup", "plugin-config", "teamup.session-manager"), active} {
+	for _, directory := range []string{workspace, filepath.Join(workspace, ".teamup"), filepath.Join(workspace, ".teamup", "data"), filepath.Join(workspace, ".teamup", "data", "plugins"), active} {
 		info, err := os.Lstat(directory)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return "", "", errors.New("session manager project configuration tree is unavailable or unsafe")

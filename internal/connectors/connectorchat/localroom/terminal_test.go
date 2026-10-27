@@ -468,7 +468,7 @@ func TestTerminalDecisionIsSerializedWithinEstablish(t *testing.T) {
 // Defense in depth: a typed terminal cause is never reconnectable on its own,
 // even if some path wraps it without errClosed.
 func TestTypedTerminalCausesAreNeverReconnectable(t *testing.T) {
-	for _, cause := range []error{ErrNotEnrolled, ErrMemberDismissed, ErrManagedOwned} {
+	for _, cause := range []error{ErrNotEnrolled, ErrMemberDismissed, ErrManagedOwned, ErrReplaced, ErrTeamupUpdated} {
 		wrapped := errors.Join(&apiError{status: http.StatusUnauthorized, code: "unauthenticated"}, cause)
 		if reconnectable(cause) || reconnectable(wrapped) {
 			t.Fatalf("%v is reconnectable", cause)

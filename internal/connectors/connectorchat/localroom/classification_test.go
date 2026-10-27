@@ -21,6 +21,7 @@ func TestAttachmentTerminalCauseSharesAdapterSentinels(t *testing.T) {
 		want error
 	}{
 		{"not_enrolled", ErrNotEnrolled}, {"member_dismissed", ErrMemberDismissed}, {"managed_owned", ErrManagedOwned},
+		{"replaced", ErrReplaced}, {"teamup_updated", ErrTeamupUpdated},
 	} {
 		for _, status := range []int{409, 400, 401, 503} {
 			err := fmt.Errorf("wrapped: %w", adapterAPIError{status, test.code})

@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCodexReadServerEventsAcceptsBoundedLargeSnapshotAndMultilineData(t *testing.T) {
@@ -62,6 +63,29 @@ func TestLiveSnapshotResetReplacesMembersAndSetsExactCursor(t *testing.T) {
 	}
 	if room.normalWake != nil || room.priorityWake != nil {
 		t.Fatal("reset snapshot fabricated a wake")
+	}
+}
+
+func TestConnectionClosedReplacementFencesWithoutReconnect(t *testing.T) {
+	room := &Room{session: session{generation: 3}, fenced: make(chan struct{})}
+	err := room.observeEvent(context.Background(), session{generation: 3}, serverEvent{
+		kind: "connection.closed", data: `{"reason":"replaced"}`,
+	})
+	if err == nil || err.Error() != "Another connection took over this member." {
+		t.Fatalf("replacement = %v", err)
+	}
+	if !room.closed || room.terminal == nil {
+		t.Fatal("replacement did not permanently fence the old connector")
+	}
+}
+
+func TestEventReconnectDelayDoublesToCap(t *testing.T) {
+	room := &Room{}
+	want := []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 10 * time.Second, 10 * time.Second}
+	for index, expected := range want {
+		if got := room.noteEventReconnectFailure(); got != expected {
+			t.Fatalf("attempt %d delay=%s want=%s", index+1, got, expected)
+		}
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 func baseDocument(t *testing.T) Document {
 	t.Helper()
 	project := t.TempDir()
-	active := filepath.Join(project, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	active := filepath.Join(project, ".teamup", "data", "plugins", "teamup.session-manager")
 	if err := os.MkdirAll(active, 0o700); err != nil {
 		t.Fatal(err)
 	}
