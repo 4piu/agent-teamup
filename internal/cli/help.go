@@ -98,6 +98,7 @@ Usage:
 
 Commands:
   init         Initialize the current Teamup project.
+  backup       Create a restorable project snapshot.
   destroy      Preview and remove this project's Teamup-owned state.
   server       Inspect and control the project chat server.
   config       Show, set and reload the room's configuration.
@@ -138,6 +139,8 @@ the executable or start the room server. Use the standalone manager's
 'teamup install SOURCE' before server, chat, connector, plugin, Web UI, or
 service commands. Git worktrees use their own worktree root.
 `, true
+	case "backup":
+		return simpleHelp(args, "teamup backup [--to <dir>]", "Create a manifested online snapshot. The default private folder is under ~/.local/share/teamup/backups/<project-id>/.")
 	case "destroy":
 		return simpleHelp(args, "teamup destroy [--dry-run|--yes]", `Preview owned targets, then stop the project server and remove connector
 stubs and .teamup. Any room history is deleted; native harness conversations
