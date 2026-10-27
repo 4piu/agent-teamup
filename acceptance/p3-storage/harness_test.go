@@ -421,8 +421,8 @@ func (f *fixture) connect(subject, name string, extra map[string]any) connection
 // --- stream ledger -----------------------------------------------------------
 
 type frame struct {
-	Event, Data string
-	At          time.Time
+	Event, Data, ID string
+	At              time.Time
 }
 
 // ledger records every frame of one /v1/events stream and when it ended.
@@ -478,7 +478,7 @@ func (f *fixture) openLedgerAt(socket, handle string, after int64, cleanup bool)
 		defer transport.CloseIdleConnections()
 		scanner := bufio.NewScanner(response.Body)
 		scanner.Buffer(make([]byte, 64<<10), 4<<20)
-		var event string
+		var event, id string
 		var data []string
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -486,10 +486,12 @@ func (f *fixture) openLedgerAt(socket, handle string, after int64, cleanup bool)
 			case line == "":
 				if event != "" || len(data) > 0 {
 					l.mu.Lock()
-					l.frames = append(l.frames, frame{Event: event, Data: strings.Join(data, "\n"), At: time.Now()})
+					l.frames = append(l.frames, frame{Event: event, Data: strings.Join(data, "\n"), ID: id, At: time.Now()})
 					l.mu.Unlock()
 				}
-				event, data = "", nil
+				event, id, data = "", "", nil
+			case strings.HasPrefix(line, "id:"):
+				id = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
 			case strings.HasPrefix(line, "event:"):
 				event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 			case strings.HasPrefix(line, "data:"):

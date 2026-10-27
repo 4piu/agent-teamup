@@ -47,5 +47,5 @@ layout (M1), default init config for the session manager (H1), the manager's
 stderr log under `logs/plugins/` (H2), connector stderr (L1), a real backup
 overlap with seeded data (S1, `P3_S1_MB`, default 200), the real base-15ac914f
 connector as the old connector (T1, `P3_OLD_CONNECTOR` + `P3_OLD_SHA256`), a
-floor raised by deleting a channel (F1), and `{cursor_reset, cursor, snapshot}`
-without asserting the event name (F2).
+floor raised by create/post/delete of a channel (F1), and the `live.snapshot`
+frame with `id: W` and top-level `cursor_reset`/`cursor` (F2, revised 58752ee).

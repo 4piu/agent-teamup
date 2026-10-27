@@ -5,7 +5,6 @@ package p3storage
 import (
 	"database/sql"
 	"io/fs"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,13 +119,9 @@ func TestA7HostStoreWrongSchemaRefused(t *testing.T) {
 	if f.socket() == "" {
 		t.Fatalf("the room is not running after the manager's store was refused (exit %d):\n%s%s", code, out, errOut)
 	}
-	op := f.operator()
-	hosts := f.do(http.MethodGet, "/v1/hosts", op, nil)
-	if hosts.Status != http.StatusOK {
-		t.Fatalf("GET /v1/hosts: %d %s", hosts.Status, hosts.Body)
-	}
-	if strings.Contains(hosts.text(), sessionManagerID) {
-		t.Fatalf("the session manager is listed as a host although its store was refused:\n%s", hosts.Body)
+	statusText := strings.ToLower(status + statusErr)
+	if !strings.Contains(statusText, "start_failure") && !strings.Contains(statusText, "last_failure") {
+		t.Fatalf("plugin status shows neither start_failure nor last_failure for the refused store (exit %d):\n%s%s", code, status, statusErr)
 	}
 	if after := sha256File(t, store); after != before {
 		t.Fatalf("the refused store was modified: sha256 %s -> %s", before, after)

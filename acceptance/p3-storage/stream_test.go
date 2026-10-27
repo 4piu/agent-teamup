@@ -191,11 +191,11 @@ func durableSeqs(l *ledger) []int64 {
 }
 
 // D3: cursor edge cases with events arriving continuously. A missing cursor and
-// a cursor beyond W each get exactly one frame {cursor_reset:true, cursor:W,
-// snapshot}, never HTTP 400 or 410, and the snapshot is atomic: the first
+// a cursor beyond W each get exactly one frame live.snapshot data carrying
+// cursor_reset:true and cursor:W (id W), never HTTP 400 or 410, and the snapshot is atomic: the first
 // durable event after it is exactly W+1, none is at or before W, and no
 // sequence repeats (contract A10 D3). A cursor below the floor (made by deleting a
-// channel, fact F1) gets the same. The frame's event name is not asserted (F2).
+// channel, fact F1) gets the same.
 func TestD3CursorEdges(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -214,6 +214,12 @@ func TestD3CursorEdges(t *testing.T) {
 		Revision int    `json:"revision"`
 	}
 	f.do(http.MethodPost, "/v1/channels", op, map[string]any{"name": "d3-floor"}).decode(t, &made)
+	floorChannel := made.Channel.ID
+	if floorChannel == "" {
+		floorChannel = made.ID
+	}
+	floorMember, _ := f.connectOrFatal("d3-floor", "D3 Floor")
+	f.post(op, floorChannel, floorMember, "d3-floor-post", nil)
 	id, rev := made.Channel.ID, made.Channel.Revision
 	if id == "" {
 		id, rev = made.ID, made.Revision
@@ -251,12 +257,16 @@ func TestD3CursorEdges(t *testing.T) {
 		first := stream.frames[0]
 		stream.mu.Unlock()
 		var doc struct {
-			Reset    bool            `json:"cursor_reset"`
-			Cursor   int64           `json:"cursor"`
-			Snapshot json.RawMessage `json:"snapshot"`
+			Reset   bool            `json:"cursor_reset"`
+			Cursor  int64           `json:"cursor"`
+			Members json.RawMessage `json:"members"`
+			Runtime json.RawMessage `json:"runtime"`
 		}
-		if json.Unmarshal([]byte(first.Data), &doc) != nil || !doc.Reset || len(doc.Snapshot) == 0 || doc.Cursor < 1 {
-			t.Fatalf("%s: first frame is not {cursor_reset:true, cursor:W, snapshot}: event=%s data=%.300s", name, first.Event, first.Data)
+		if json.Unmarshal([]byte(first.Data), &doc) != nil || !doc.Reset || len(doc.Members) == 0 || len(doc.Runtime) == 0 || doc.Cursor < 1 {
+			t.Fatalf("%s: first frame is not live.snapshot data with cursor_reset:true, cursor:W, members and runtime: event=%s data=%.300s", name, first.Event, first.Data)
+		}
+		if first.Event != "live.snapshot" || first.ID != sprintf("%d", doc.Cursor) {
+			t.Fatalf("%s: snapshot frame is event %q id %q, want live.snapshot with id %d", name, first.Event, first.ID, doc.Cursor)
 		}
 		f.waitFor(10*time.Second, func() bool { return len(durableSeqs(stream)) >= 20 }, name+": 20 live events after the snapshot")
 		seqs := durableSeqs(stream)

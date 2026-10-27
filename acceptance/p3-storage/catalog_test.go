@@ -22,7 +22,7 @@ type catalogRow struct {
 var catalog = []catalogRow{
 	{"A1", "C-1", []string{"TestA1FiveFolderLayout"}, ""},
 	{"A3", "C-1", []string{"TestA3HostRecordsLiveInData"}, "real session manager with the default init config (A10 H1)"},
-	{"A7", "A6-4", []string{"TestA7WrongSchemaRefused", "TestA7HostStoreWrongSchemaRefused"}, "host half: not listed in /v1/hosts, room up, SHA kept, log names it; the manager's stderr log under logs/plugins (H2)"},
+	{"A7", "A6-4", []string{"TestA7WrongSchemaRefused", "TestA7HostStoreWrongSchemaRefused"}, "host half: plugin status shows start_failure or last_failure, room up, SHA kept, the manager's stderr log under logs/plugins names the mismatch (H2)"},
 	{"B1", "C-12", []string{"TestB1BackupAndRestore", "TestB1MissingAttachmentIsNeverSilent"}, "manifest per A10 M1"},
 	{"B2", "C-2 C-12", []string{"TestB2BackupUnderTraffic"}, "manifest per A10 M1"},
 	{"B4", "C-3", []string{"TestB4FailedBackupLeavesNothing", "TestB4SecondBackupWhileOneRuns"}, "TestB4SecondBackupWhileOneRuns is the real-overlap check (S1)"},
@@ -32,7 +32,7 @@ var catalog = []catalogRow{
 	{"C7", "C-4", []string{"TestC7OldConnectorRefused", "TestC7OldConnectorToolResultAndLog"}, "TestC7OldConnectorToolResultAndLog uses the real base connector (T1)"},
 	{"D1", "C-6 C-10", []string{"TestD1DropAndReplay"}, ""},
 	{"D2", "C-7", []string{"TestD2RoomRestart"}, "two scripted clients plus the real Claude connector"},
-	{"D3", "C-10", []string{"TestD3CursorEdges"}, "atomic W+1 check for missing, beyond-W and below-floor (floor raised by deleting a channel, F1); frame name not asserted (F2)"},
+	{"D3", "C-10", []string{"TestD3CursorEdges"}, "atomic W+1 check for missing, beyond-W and below-floor (floor raised by create, post, delete of a channel, F1); live.snapshot id W with cursor_reset and cursor (F2)"},
 	{"D4", "A6-4 D7", []string{"TestD4ReconnectBackoff"}, "real connector, listener on the room socket path"},
 	{"E2", "C-6", []string{"TestE2SilentLoss"}, ""},
 	{"E4", "D8", []string{"TestE4PresenceAndStatusSeparate"}, ""},
