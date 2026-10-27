@@ -518,8 +518,13 @@ func TestC14ProtocolMinimumsBothWays(t *testing.T) {
 	if !strings.Contains(all, "teamup install --from ") {
 		t.Fatalf("refusal lacks the install remedy:\n%s", all)
 	}
-	if added := strings.TrimPrefix(readLog(t, log), before); strings.TrimSpace(added) != "" {
-		t.Fatalf("the core was executed for the refused command; new invocations:\n%s", added)
+	// Verifying and probing the selected core is inherent to the protocol
+	// check; the refused command itself must never reach the core.
+	added := strings.Split(strings.TrimSpace(strings.TrimPrefix(readLog(t, log), before)), "\n")
+	for _, call := range added {
+		if call != "version --json" && call != "__management info" {
+			t.Fatalf("the core was invoked beyond metadata checks for the refused command; new invocations:\n%s", strings.Join(added, "\n"))
+		}
 	}
 	// Recovery is entry-local: self-update replaces the test entry.
 	s.must(s.project, "self-update", "--from", checkout)
