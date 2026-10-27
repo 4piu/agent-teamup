@@ -20,6 +20,11 @@ func openServerLog(logDir string) (*os.File, error) {
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return nil, err
 	}
+	for _, legacy := range []string{"server.stderr.log", "latest-startup.json"} {
+		if err := os.Remove(filepath.Join(logDir, legacy)); err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
 	current := filepath.Join(logDir, serverLog)
 	previous := filepath.Join(logDir, serverPreviousLog)
 	if err := os.Rename(current, previous); err != nil && !os.IsNotExist(err) {

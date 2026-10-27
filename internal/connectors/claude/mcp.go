@@ -447,6 +447,12 @@ func (connector *Connector) present(room Room, rendered connectorchat.RenderedMa
 	}
 	room.ConsumePresentedRoomInstructions(decorated.PresentedRoomInstructions)
 	connectorchat.ConsumePresentedBuildNotice(room, decorated.PresentedBuildNotice)
+	if cause := fenceCause(room); cause != nil {
+		if explained, refused := enrollmentRefusal(cause); refused {
+			return connectorchat.RenderedMailbox{}, explained
+		}
+		return connectorchat.RenderedMailbox{}, cause
+	}
 	return decorated, nil
 }
 

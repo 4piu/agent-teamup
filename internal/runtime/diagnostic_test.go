@@ -169,6 +169,11 @@ func TestStatusDoesNotClaimLiveDataFromUnreachableProcess(t *testing.T) {
 
 func TestServerLogRotatesAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.T) {
 	logDir := t.TempDir()
+	for _, legacy := range []string{"server.stderr.log", "latest-startup.json"} {
+		if err := os.WriteFile(filepath.Join(logDir, legacy), []byte("legacy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	target := filepath.Join(t.TempDir(), "unrelated.txt")
 	if err := os.WriteFile(target, []byte("keep this unrelated file"), 0o600); err != nil {
 		t.Fatal(err)
@@ -184,6 +189,11 @@ func TestServerLogRotatesAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.
 		t.Fatal(err)
 	}
 	file.Close()
+	for _, legacy := range []string{"server.stderr.log", "latest-startup.json"} {
+		if _, err := os.Lstat(filepath.Join(logDir, legacy)); !os.IsNotExist(err) {
+			t.Fatalf("legacy log %s remains: %v", legacy, err)
+		}
+	}
 	if kept, _ := os.ReadFile(target); string(kept) != "keep this unrelated file" {
 		t.Fatalf("symlink target changed: %q", kept)
 	}
