@@ -38,8 +38,10 @@ func TestA1FiveFolderLayout(t *testing.T) {
 	if memberID == "" {
 		t.Fatal("fixture precondition: the scripted agent is not a member")
 	}
-	if out, code := f.sendCLI(f.channelID(op), memberID, "a1 hello"); code != 0 {
-		t.Fatalf("fixture precondition: send failed (%d): %s", code, out)
+	sender := f.sender()
+	f.post(sender, f.channelID(op), memberID, "a1 hello", nil)
+	if m := f.post(sender, f.channelID(op), memberID, "a1 with a file", []byte("a1 attachment\n")); len(m.Attachments) != 1 {
+		t.Fatalf("fixture precondition: the attachment was not admitted: %+v", m)
 	}
 	f.down()
 	f.up() // a second start leaves server.previous.log
@@ -48,7 +50,9 @@ func TestA1FiveFolderLayout(t *testing.T) {
 	var problems []string
 	bad := func(format string, args ...any) { problems = append(problems, sprintf(format, args...)) }
 	root := f.teamup()
-	want := []string{"config/", "data/", "logs/", "plugin-bundles.json", "programs/", "project.json", "run/", "toolchain.json"}
+	// .gitignore is written by init; plugin-bundles.json exists only when a plugin
+	// is installed, and none is here (A12).
+	want := []string{".gitignore", "config/", "data/", "logs/", "programs/", "project.json", "run/", "toolchain.json"}
 	if got := topLevel(t, root); strings.Join(got, " ") != strings.Join(want, " ") {
 		bad(".teamup holds %v, want exactly %v", got, want)
 	}
@@ -146,8 +150,9 @@ func TestC1NewestConnectionWins(t *testing.T) {
 	if a.Handle == "" {
 		t.Fatalf("fixture precondition: first connection refused: %d %s", a.Result.Status, a.Result.Body)
 	}
-	stream := f.openLedger(a.Handle, 0)
-	f.waitFor(5*time.Second, func() bool { return stream.count("live.snapshot") > 0 }, "first connection's live.snapshot")
+	// A valid cursor gets no snapshot frame (D6); the stream is open once the
+	// server answered 200, which openLedger waits for.
+	stream := f.openLedger(a.Handle, f.through(op))
 
 	b := f.connect("c1", "C1 Agent", nil)
 	if b.Handle == "" {
@@ -173,13 +178,10 @@ func TestC1NewestConnectionWins(t *testing.T) {
 		}
 	}
 	// Only the new connection receives events afterwards.
-	newer := f.openLedger(b.Handle, 0)
-	f.waitFor(5*time.Second, func() bool { return newer.count("live.snapshot") > 0 }, "new connection's live.snapshot")
-	if out, code := f.sendCLI(f.channelID(op), memberID, "c1 after swap"); code != 0 {
-		t.Fatalf("fixture precondition: send failed (%d): %s", code, out)
-	}
-	f.waitFor(5*time.Second, func() bool { return strings.Contains(newer.text(), "c1 after swap") || newer.count("mailbox.wake") > 0 }, "event on the new connection")
-	if strings.Contains(stream.text(), "c1 after swap") {
+	newer := f.openLedger(b.Handle, f.through(op))
+	sent := f.post(f.sender(), f.channelID(op), memberID, "c1 after swap", nil)
+	f.waitFor(5*time.Second, func() bool { return sawAll(newer, []string{sent.ID}) == 1 }, "the event about the new message on the new connection")
+	if sawAll(stream, []string{sent.ID}) != 0 {
 		t.Fatalf("the replaced connection still received events:\n%s", stream.text())
 	}
 }

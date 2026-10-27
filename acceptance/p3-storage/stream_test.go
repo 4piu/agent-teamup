@@ -353,18 +353,36 @@ func TestD3CursorEdges(t *testing.T) {
 func TestD4ReconnectBackoff(t *testing.T) {
 	f := newFixture(t)
 	f.up()
+	// The heartbeat (timeout/3) must fall outside the 55 s window: 600 000 ms
+	// makes it 200 s (A12). The setting is applied before the connector starts.
+	f.setConnectionTimeout(f.sender(), 600000)
 	host := f.startClaude("d4d4d4d4-1111-4222-8333-944455566677")
 	host.join("p3-d4")
 	socket := f.socket()
-	f.down()
-	_ = os.Remove(socket)
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatalf("fixture precondition: listen on the room's socket path: %v", err)
-	}
-	t.Cleanup(func() { _ = ln.Close(); _ = os.Remove(socket) })
 	var mu sync.Mutex
 	var dials []time.Time
+	var ln net.Listener
+	bound := make(chan struct{})
+	// The recorder starts before the room stops and binds the socket path the
+	// moment the room lets go of it, so the first dials are not missed.
+	go func() {
+		defer close(bound)
+		for {
+			if l, err := net.Listen("unix", socket); err == nil {
+				ln = l
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+	f.down()
+	select {
+	case <-bound:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("fixture precondition: could not bind the room's socket path %s after the room stopped", socket)
+	}
+	boundAt := time.Now()
+	t.Cleanup(func() { _ = ln.Close(); _ = os.Remove(socket) })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -385,8 +403,8 @@ func TestD4ReconnectBackoff(t *testing.T) {
 	mu.Lock()
 	stamps := append([]time.Time{}, dials...)
 	mu.Unlock()
+	t.Logf("recorder bound %s after the stop began; observation cutoff %s; dials recorded until %s", boundAt.Format("15:04:05.000000"), cutoff.Format("15:04:05.000000"), time.Now().Format("15:04:05.000000"))
 	attempts, boundary, err := groupAttempts(stamps, cutoff)
-	t.Logf("observation cutoff %s; dials recorded until %s", cutoff.Format("15:04:05.000000"), time.Now().Format("15:04:05.000000"))
 	if boundary != "" {
 		t.Logf("observation boundary: %s", boundary)
 	}

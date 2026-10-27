@@ -276,7 +276,10 @@ func TestB2BackupUnderTraffic(t *testing.T) {
 	g := newFixture(t)
 	restoreInto(t, path, g.teamup())
 	g.up()
-	got := g.messageTexts(g.sender())
+	gop := g.sender()
+	raw := g.do(http.MethodGet, "/v1/messages?limit=500", gop, nil)
+	t.Logf("restored message list response: HTTP %d, %d bytes: %.3000s", raw.Status, len(raw.Body), raw.Body)
+	got := g.messageTexts(gop)
 	k := 0
 	for _, text := range got {
 		if strings.HasPrefix(text, "b2-") {
@@ -331,12 +334,33 @@ func TestB4SecondBackupWhileOneRuns(t *testing.T) {
 	if v := os.Getenv("P3_S1_MB"); v != "" {
 		fmt.Sscanf(v, "%d", &megabytes)
 	}
+	// The seeder honours the room's per-actor send limit: a 429 waits for the
+	// room's retry_after_ms and retries the same file; every attempt is counted
+	// and the whole seed has a 4 minute bound.
+	seedBy := time.Now().Add(4 * time.Minute)
+	attemptsMade, limited := 0, 0
 	for i := 0; i < megabytes/10; i++ {
 		chunk := bytes.Repeat([]byte{byte(i), byte(i >> 8), 'x'}, (10<<20)/3)
-		if _, err := f.postErr(op, channel, memberID, sprintf("s1 seed %03d", i), chunk); err != nil {
-			t.Fatalf("fixture precondition: seed attachment %d of %d: %v", i+1, megabytes/10, err)
+		for {
+			if time.Now().After(seedBy) {
+				t.Fatalf("fixture precondition: the seed did not finish within 4 minutes (%d of %d attached, %d attempts, %d rate limited)", i, megabytes/10, attemptsMade, limited)
+			}
+			_, status, retry, raw, err := f.postAttempt(op, channel, memberID, sprintf("s1 seed %03d", i), chunk, "")
+			attemptsMade++
+			if err != nil {
+				t.Fatalf("fixture precondition: seed attachment %d: %v", i+1, err)
+			}
+			if status == http.StatusCreated {
+				break
+			}
+			if status != http.StatusTooManyRequests {
+				t.Fatalf("fixture precondition: seed attachment %d: %d %s", i+1, status, raw)
+			}
+			limited++
+			time.Sleep(retry + 10*time.Millisecond)
 		}
 	}
+	t.Logf("seed: %d attachments, %d attempts, %d rate limited", megabytes/10, attemptsMade, limited)
 	first := exec.Command(f.executable(), "backup")
 	first.Dir, first.Env = f.project, f.env
 	var firstOut bytes.Buffer
