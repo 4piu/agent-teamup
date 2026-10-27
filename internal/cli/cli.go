@@ -66,6 +66,8 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runVersion(args[1:], stdout, stderr)
 	case "diagnostics":
 		return runDiagnostics(args[1:], stdout, stderr)
+	case "backup":
+		return runBackup(args[1:], getenv, stdout, stderr)
 	case "licenses":
 		return runLicenses(args[1:], stdout, stderr)
 	case "init":

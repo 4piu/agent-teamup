@@ -56,7 +56,7 @@ func requiresProjectPin(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "server", "chat", "connector", "plugin", "webui", "service", "destroy":
+	case "server", "chat", "connector", "plugin", "webui", "service", "destroy", "backup":
 		return true
 	default:
 		return false

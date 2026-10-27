@@ -92,6 +92,63 @@ func createPreMigrationBackup(ctx context.Context, db *sql.DB, databasePath, pro
 	return nil
 }
 
+// SnapshotDatabase writes and validates a single-step online backup to target.
+// The target must not exist. Callers own publication and manifest handling.
+func SnapshotDatabase(ctx context.Context, db *sql.DB, target, projectID string) error {
+	if db == nil || target == "" {
+		return errors.New("SQLite snapshot requires a database and target")
+	}
+	if _, err := os.Lstat(target); err == nil {
+		return fmt.Errorf("SQLite snapshot target already exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	connection, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire backup source connection: %w", err)
+	}
+	defer connection.Close()
+	if err := connection.Raw(func(driverConnection any) error {
+		backuper, ok := driverConnection.(sqliteBackuper)
+		if !ok {
+			return errors.New("SQLite driver does not expose online backup")
+		}
+		backup, err := backuper.NewBackup(target)
+		if err != nil {
+			return err
+		}
+		finished := false
+		defer func() {
+			if !finished {
+				_ = backup.Finish()
+			}
+		}()
+		for more := true; more; {
+			more, err = backup.Step(-1)
+			if err != nil {
+				return err
+			}
+		}
+		if err := backup.Finish(); err != nil {
+			return err
+		}
+		finished = true
+		return nil
+	}); err != nil {
+		_ = os.Remove(target)
+		return fmt.Errorf("copy SQLite snapshot: %w", err)
+	}
+	if err := os.Chmod(target, 0o600); err != nil {
+		_ = os.Remove(target)
+		return err
+	}
+	if err := validateBackup(ctx, target, projectID); err != nil {
+		_ = os.Remove(target)
+		return err
+	}
+	return syncFile(target)
+}
+
 func validateBackup(ctx context.Context, path, projectID string) error {
 	location := &url.URL{Scheme: "file", Path: path}
 	query := location.Query()
