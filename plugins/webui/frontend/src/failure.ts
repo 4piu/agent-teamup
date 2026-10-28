@@ -6,7 +6,7 @@ import {HTTPError, TransportResponseLostError} from "./transport";
  * mapping turns any failure into one plain sentence (AT-144 D4); the raw text
  * a server or browser produced goes to the console, never to the page.
  */
-export type FailureKind = "uncertain" | "page" | "unreachable" | "session" | "gone" | "conflict" | "rate-limited" | "stopping" | "storage" | "rejected" | "server";
+export type FailureKind = "uncertain" | "page" | "unreachable" | "session" | "gone" | "conflict" | "rate-limited" | "stopping" | "storage" | "rejected" | "room-too-old" | "server";
 
 /**
  * An Error whose message its owner wrote for the screen, such as a refusal the
@@ -17,6 +17,8 @@ export class OwnWording extends Error {}
 export const unreachableText = "Can't reach the room. Check your connection and try again.";
 export const sessionText = "The room didn't accept this from this browser. Reload the page.";
 export const goneText = "This no longer exists.";
+// A room too old for this app (follow-up A15, A17): the launcher answers 409 `room_too_old`. The sentence is the contract's own, with no numbers; they stay in the console.
+export const roomTooOldText = "This app needs a newer Teamup room. Update Teamup in this project to continue.";
 export const conflictText = "Someone changed this first. Refresh and try again.";
 export const pageText = "Something went wrong on this page. Reload it.";
 export const serverText = "The room had a problem with this. Try again; if it keeps happening, restart the room.";
@@ -101,6 +103,7 @@ export function failureKind(failed: unknown): FailureKind {
     // A gateway that could not reach the room: the room is not there to answer.
     if (status === 502 || status === 504) return "unreachable";
     if (status === 404 || status === 410) return "gone";
+    if (status === 409 && errorBody(error).code === "room_too_old") return "room-too-old";
     if (status === 409 || status === 412) return "conflict";
     if (status === 429) return "rate-limited";
     if (status === 503) return "stopping";
@@ -120,6 +123,7 @@ export function describeFailure(failed: unknown): string {
     case "unreachable": return unreachableText;
     case "page": return pageText;
     case "session": return sessionText;
+    case "room-too-old": return roomTooOldText;
     case "conflict": {
       const code = errorBody(error as HTTPError).code;
       if (code === "channel_archived") return "This channel was archived.";

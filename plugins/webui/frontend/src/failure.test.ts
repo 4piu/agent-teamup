@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from "vitest";
-import {conflictText, describeFailure, pageText, failureKind, failureText, rejectedText, serverText, sessionText, tooLargeText, unreachableText} from "./failure";
+import {conflictText, describeFailure, roomTooOldText, pageText, failureKind, failureText, rejectedText, serverText, sessionText, tooLargeText, unreachableText} from "./failure";
 import {HTTPError, TransportResponseLostError} from "./transport";
 
 const failure = (status: number, error?: {code?: string; message?: string; details?: Record<string, unknown>}) => new HTTPError(status, error ? {error} : undefined);
@@ -88,6 +88,27 @@ describe("failure sentences (AT-144 D4)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const error = failure(500, {message: "database is locked"});
     expect(failureText(error)).toBe(serverText);
+    expect(warn).toHaveBeenCalledWith("Teamup request failed", error);
+    warn.mockRestore();
+  });
+});
+
+describe("a room that is too old for this app (S2, A15 and A17)", () => {
+  const tooOld = () => failure(409, {code: "room_too_old", message: "This app needs a newer Teamup room. Update Teamup in this project to continue.", details: {room_protocol: 0, min_room_protocol: 1}});
+
+  it("shows the sentence, not the generic conflict text", () => {
+    expect(failureKind(tooOld())).toBe("room-too-old");
+    expect(describeFailure(tooOld())).toBe(roomTooOldText);
+    expect(roomTooOldText).toBe("This app needs a newer Teamup room. Update Teamup in this project to continue.");
+    expect(describeFailure(failure(409, {code: "revision_conflict"}))).toBe(conflictText);
+  });
+
+  it("keeps the numbers off the screen and in the console", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = tooOld();
+    const shown = failureText(error);
+    expect(shown).toBe(roomTooOldText);
+    expect(/[0-9]/.test(shown)).toBe(false);
     expect(warn).toHaveBeenCalledWith("Teamup request failed", error);
     warn.mockRestore();
   });
