@@ -3,21 +3,20 @@
 package followup
 
 import (
-	"bytes"
-	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 	_ "modernc.org/sqlite"
 )
@@ -114,64 +113,89 @@ func TestFUC3gConnectorJoinRefusalLeavesOneOfflineMember(t *testing.T) {
 }
 
 // FUC-3g, missing field (A16): a bootstrap response without connector_protocol
-// means protocol 1, so a client whose minimum is 1 accepts it. A rewriting
-// proxy strips the field from every JSON answer between the client and the
-// real room.
+// means protocol 1, so a client whose minimum is 1 accepts it. The test is the
+// room for this one case: it takes the real room's operator bootstrap answer,
+// removes the field, and serves it on the project's endpoint. The client must
+// go on to its next request and never print the newer-room sentence.
 func TestFUC3gMissingFieldIsProtocolOne(t *testing.T) {
 	f := newFixture(t)
 	f.up()
-	real := f.socket()
-	short, err := os.MkdirTemp("", "fu-px-")
-	if err != nil {
+	captured := f.do(http.MethodPost, "/v1/sessions/operator", "", protocolField(map[string]any{"attach_human": false}))
+	if captured.Status != http.StatusOK && captured.Status != http.StatusCreated {
+		t.Fatalf("fixture precondition: capture a bootstrap answer: %d %s", captured.Status, captured.Body)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(captured.Body, &doc); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(short) })
-	proxySocket := filepath.Join(short, "p.sock")
-	listener, err := net.Listen("unix", proxySocket)
-	if err != nil {
-		t.Fatal(err)
+	delete(doc, "connector_protocol")
+	delete(doc, "min_connector_protocol")
+	stripped, _ := json.Marshal(doc)
+	health := map[string]apiResult{}
+	for _, path := range []string{"/health", "/health/live", "/health/ready"} {
+		health[path] = f.do(http.MethodGet, path, "", nil)
 	}
-	t.Cleanup(func() { _ = listener.Close() })
-	hits := 0
-	handler := &httputil.ReverseProxy{
-		Director: func(r *http.Request) { r.URL.Scheme, r.URL.Host = "http", "teamup.local" },
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", real)
-		}},
-		ModifyResponse: func(resp *http.Response) error {
-			hits++
-			if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
-				return nil
-			}
-			body, _ := io.ReadAll(resp.Body)
-			body = bytes.ReplaceAll(body, []byte(`"connector_protocol"`), []byte(`"x_removed_field"`))
-			resp.Body = io.NopCloser(bytes.NewReader(body))
-			resp.ContentLength = int64(len(body))
-			resp.Header.Set("Content-Length", fmt.Sprint(len(body)))
-			return nil
-		},
-	}
-	go func() { _ = http.Serve(listener, handler) }()
-	// Point the project's runtime record at the proxy for the client's lookup.
-	record := filepath.Join(f.teamup(), "run", "runtime.json")
-	original, err := os.ReadFile(record)
+	recordPath := filepath.Join(f.teamup(), "run", "runtime.json")
+	rawRecord, err := os.ReadFile(recordPath)
 	if err != nil {
 		t.Fatalf("fixture precondition: the runtime record: %v", err)
 	}
-	edited := bytes.Replace(original, []byte(real), []byte(proxySocket), 1)
-	if bytes.Equal(edited, original) {
-		t.Fatalf("fixture precondition: the runtime record does not name the socket %q:\n%s", real, original)
-	}
-	if err := os.WriteFile(record, edited, 0o600); err != nil {
+	var record map[string]any
+	if err := json.Unmarshal(rawRecord, &record); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.WriteFile(record, original, 0o600) })
-	out, errOut, code := f.run("chat", "members")
-	if hits == 0 {
-		t.Fatalf("PRECONDITION NOT MET: the client never reached the rewriting proxy (exit %d):\n%s%s", code, out, errOut)
+	endpoint, _ := record["socket_path"].(string)
+	f.down()
+	ticks, err := localruntime.ProcessStartTicks(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if code != 0 || strings.Contains(out+errOut, newerRoomSentence) {
-		t.Fatalf("a response without connector_protocol must be read as protocol 1 and accepted; got exit %d:\n%s%s", code, out, errOut)
+	record["pid"], record["process_start_ticks"], record["state"] = os.Getpid(), ticks, "ready"
+	updated, _ := json.Marshal(record)
+	listener, err := net.Listen("unix", endpoint)
+	if err != nil {
+		t.Fatalf("fixture precondition: serve the project's endpoint %q: %v", endpoint, err)
+	}
+	t.Cleanup(func() { _ = listener.Close(); _ = os.Remove(recordPath) }) // before the fixture's own cleanup, which must not see our pid
+	if err := os.WriteFile(recordPath, updated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var paths []string
+	go func() {
+		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			paths = append(paths, r.Method+" "+r.URL.Path)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if answer, ok := health[r.URL.Path]; ok && r.Method == http.MethodGet {
+				w.WriteHeader(answer.Status)
+				_, _ = w.Write(answer.Body)
+				return
+			}
+			if r.Method == http.MethodPost && r.URL.Path == "/v1/sessions/operator" {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(stripped)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"stand-in room","details":{}}}`))
+		}))
+	}()
+	out, errOut, code := f.run("chat", "members")
+	mu.Lock()
+	seen := append([]string(nil), paths...)
+	mu.Unlock()
+	bootstrapped := false
+	for _, p := range seen {
+		bootstrapped = bootstrapped || p == "POST /v1/sessions/operator"
+	}
+	if !bootstrapped {
+		t.Fatalf("PRECONDITION NOT MET: the client never bootstrapped against the stand-in room (exit %d, requests %v):\n%s%s", code, seen, out, errOut)
+	}
+	text := out + errOut
+	if strings.Contains(text, newerRoomSentence) || strings.Contains(text, updateSentence) || len(seen) < 2 {
+		t.Fatalf("a bootstrap without connector_protocol must be accepted as protocol 1 (client continues past it); requests %v, exit %d:\n%s", seen, code, text)
 	}
 }
 

@@ -44,6 +44,6 @@ var catalog = []catalogRow{
 
 func TestCatalogHasEveryRow(t *testing.T) {
 	if len(catalog) != 27 {
-		t.Fatalf("catalog has %d rows, want 26", len(catalog))
+		t.Fatalf("catalog has %d rows, want 27", len(catalog))
 	}
 }
