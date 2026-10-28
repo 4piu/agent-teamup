@@ -210,7 +210,7 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 		t.Fatalf("P4A_PRODUCT_FAILURE: other member config leaked: %s", live.text())
 	}
 }
-func (f *fixture) p4Instruction(op, path, text string) {
+func (f *fixture) p4InstructionRevision(op, path string) int {
 	f.t.Helper()
 	r := f.p4Request("GET", path, op, nil, "")
 	var d struct {
@@ -226,7 +226,12 @@ func (f *fixture) p4Instruction(op, path, text string) {
 			f.t.Fatalf("P4A_SETUP_FAILURE: instruction decode: %v", err)
 		}
 	}
-	p4SetupCheck(f.t, f.p4JSON("PUT", path, op, map[string]any{"expected_revision": d.Revision, "text": text}), 200, "")
+	return d.Revision
+}
+func (f *fixture) p4Instruction(op, path, text string) {
+	f.t.Helper()
+	revision := f.p4InstructionRevision(op, path)
+	p4SetupCheck(f.t, f.p4JSON("PUT", path, op, map[string]any{"expected_revision": revision, "text": text}), 200, "")
 }
 func (f *fixture) p4Config(member string, delay int) {
 	dir := filepath.Join(f.teamup(), "config", "members")
@@ -364,6 +369,8 @@ func bytesEqualJSON(a, b json.RawMessage) bool {
 func TestP4aC28bInstructionSummary(t *testing.T) {
 	v := p4VisibleRoom(t)
 	f := v.f
+	roomStart := f.p4InstructionRevision(v.operator, "/v1/room/instructions")
+	yStart := f.p4InstructionRevision(v.operator, "/v1/channels/"+v.y+"/instructions")
 	start := f.through(v.human)
 	f.p4Instruction(v.operator, "/v1/room/instructions", "room first")
 	f.p4Instruction(v.operator, "/v1/channels/"+v.y+"/instructions", "Y first")
@@ -373,7 +380,7 @@ func TestP4aC28bInstructionSummary(t *testing.T) {
 	f.p4Instruction(v.operator, "/v1/room/instructions", "room newest")
 	s, _ := f.p4Summary(v.m, start)
 	c := s.Instructions.Changed
-	if len(c) != 2 || c[0].Source != "channel" || c[0].Channel != v.y || c[0].Name != "visible-Y" || c[0].Revision != 1 || c[1].Source != "room" || c[1].Revision != 2 {
+	if len(c) != 2 || c[0].Source != "channel" || c[0].Channel != v.y || c[0].Name != "visible-Y" || c[0].Revision != yStart+1 || c[1].Source != "room" || c[1].Revision != roomStart+2 {
 		t.Fatalf("expected current-Y then latest room only: %+v", s.Instructions)
 	}
 	s, _ = f.p4Summary(v.m, f.through(v.human))
