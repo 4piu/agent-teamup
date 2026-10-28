@@ -129,7 +129,7 @@ func (f *fixture) p4StreamAssert(l *ledger, visible, hidden []string) {
 	}, "visible stream messages")
 	for _, id := range hidden {
 		if p4Contains(l, "message.accepted", id) {
-			f.t.Fatalf("invisible message %s leaked: %s", id, l.text())
+			f.t.Fatalf("P4A_PRODUCT_FAILURE: invisible message %s leaked: %s", id, l.text())
 		}
 	}
 	l.mu.Lock()
@@ -141,10 +141,10 @@ func (f *fixture) p4StreamAssert(l *ledger, visible, hidden []string) {
 		}
 		n, err := strconv.ParseInt(fr.ID, 10, 64)
 		if err != nil {
-			f.t.Fatalf("invalid durable sequence %q", fr.ID)
+			f.t.Fatalf("P4A_PRODUCT_FAILURE: invalid durable sequence %q", fr.ID)
 		}
 		if n <= prior {
-			f.t.Fatalf("nonascending stream: %d <= %d", n, prior)
+			f.t.Fatalf("P4A_PRODUCT_FAILURE: nonascending stream: %d <= %d", n, prior)
 		}
 		prior = n
 	}
@@ -171,7 +171,7 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	f.waitFor(5*time.Second, func() bool { return p4Contains(live, "message.read_state.updated", visible[0]) }, "visible Seen")
 	for _, id := range hidden {
 		if p4Contains(live, "message.read_state.updated", id) {
-			t.Fatalf("invisible Seen leaked: %s", live.text())
+			t.Fatalf("P4A_PRODUCT_FAILURE: invisible Seen leaked: %s", live.text())
 		}
 	}
 	roster := f.p4Actor("roster-new")
@@ -181,7 +181,7 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	bID := f.p4Send(v.human, v.base, []string{v.m.id}, "instruction barrier", "normal")
 	f.p4StreamAssert(live, []string{bID}, nil)
 	if p4Contains(live, "channel.instructions.updated", v.x) {
-		t.Fatalf("hidden X instruction leaked: %s", live.text())
+		t.Fatalf("P4A_PRODUCT_FAILURE: hidden X instruction leaked: %s", live.text())
 	}
 	f.p4Cohort(v.operator, v.x, v.n.id, v.m.id)
 	newID := f.p4Send(v.human, v.x, []string{v.m.id, v.n.id}, "joined X", "low")
@@ -207,7 +207,7 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	barrier := f.p4Send(v.human, v.base, []string{v.m.id}, "config barrier", "normal")
 	f.p4StreamAssert(live, []string{barrier}, nil)
 	if p4Count(live, "config.changed") != before {
-		t.Fatalf("other member config leaked: %s", live.text())
+		t.Fatalf("P4A_PRODUCT_FAILURE: other member config leaked: %s", live.text())
 	}
 }
 func (f *fixture) p4Instruction(op, path, text string) {
