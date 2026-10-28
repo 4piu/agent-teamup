@@ -437,34 +437,38 @@ func makeTransactionBackup(projectRoot, backupRoot string) (transactionBackup, e
 }
 
 func (b transactionBackup) restore(projectRoot string) error {
+	// Restore the recorded files first, then remove what the transaction added.
+	// One failing part must not skip the others, so the errors are joined.
+	var failures []error
+	for _, rel := range []string{"toolchain.json", "plugin-bundles.json", "plugins", "plugin-config"} {
+		if err := b.restoreEntry(projectRoot, rel); err != nil {
+			failures = append(failures, err)
+		}
+	}
 	if err := b.removeAddedPlugins(projectRoot); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
+}
+
+func (b transactionBackup) restoreEntry(projectRoot, rel string) error {
+	dst := filepath.Join(projectRoot, ".teamup", rel)
+	if err := os.RemoveAll(dst); err != nil {
 		return err
 	}
-	for _, rel := range []string{"toolchain.json", "plugin-bundles.json", "plugins", "plugin-config"} {
-		dst := filepath.Join(projectRoot, ".teamup", rel)
-		if err := os.RemoveAll(dst); err != nil {
-			return err
-		}
-		isDir, ok := b.entries[rel]
-		if !ok {
-			continue
-		}
-		src := filepath.Join(b.root, rel)
-		if isDir {
-			if err := copyTree(src, dst); err != nil {
-				return err
-			}
-		} else {
-			info, err := os.Stat(src)
-			if err != nil {
-				return err
-			}
-			if err := copyFile(src, dst, info.Mode()); err != nil {
-				return err
-			}
-		}
+	isDir, ok := b.entries[rel]
+	if !ok {
+		return nil
 	}
-	return nil
+	src := filepath.Join(b.root, rel)
+	if isDir {
+		return copyTree(src, dst)
+	}
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	return copyFile(src, dst, info.Mode())
 }
 
 func dirtySuffix(v bool) string {
