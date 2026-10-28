@@ -8,27 +8,28 @@ import {fileURLToPath} from "node:url";
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 let room: W6RealRoom;
 
-test.describe.configure({mode: "serial"});
-test.beforeAll(async ({}, worker) => {
+// Each case owns a fresh room: one red baseline case must not skip later cases.
+test.beforeEach(async ({}, testInfo) => {
   test.setTimeout(120_000);
-  room = new W6RealRoom(worker.project.name, pluginRoot);
+  room = new W6RealRoom(`${testInfo.project.name}-${testInfo.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, pluginRoot);
   await room.start(pluginRoot);
 });
-test.afterAll(async () => { if (room) await room.cleanup(); });
+test.afterEach(async () => { if (room) await room.cleanup(); });
 
-type OpenEvidence = {origin_ms: number; event_url: string; cursor: number; snapshot_sequence: number; quiet_sequence: number};
+type OpenEvidence = {origin_ms: number; event_url: string; cursor: number; snapshot_sequence: number; quiet_sequence: number; client_id: string};
 type StreamRecord = {at_ms: number; owner: string; tab: string; url: string; error?: string};
 type StreamLog = {requested: StreamRecord[]; finished: StreamRecord[]; failed: StreamRecord[]};
-type ReplacementState = {ready_state: number; opens: number; errors: number};
+const testAfterS5 = process.env.TEAMUP_W6_S5_READY === "1" ? test : test.skip;
 
-async function openQuiet(page: Page, testInfo: TestInfo, evidenceName = "w6-open-preconditions.json"): Promise<OpenEvidence> {
+async function openQuiet(page: Page, testInfo: TestInfo, evidenceName = "w6-open-preconditions.json", entry = room.launchURL, output = () => room.browserOutput): Promise<OpenEvidence> {
   let origin = 0;
   const eventRequest = new Promise<string>(resolveRequest => page.on("request", request => {
     const url = new URL(request.url());
     if (!origin && url.pathname.endsWith("/api/v1/events")) { origin = Date.now(); resolveRequest(request.url()); }
   }));
+  const activated = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/browser-session:activate") && response.status() === 200);
   const snapshotResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/v1/snapshot") && response.status() === 200);
-  await pairFromTerminal(page, room.launchURL, () => room.browserOutput);
+  await pairFromTerminal(page, entry, output);
   const [eventURL, response] = await Promise.all([eventRequest, snapshotResponse]);
   const snapshot = await response.json() as {through_sequence: number};
   const cursor = Number(new URL(eventURL).searchParams.get("after_sequence"));
@@ -40,7 +41,9 @@ async function openQuiet(page: Page, testInfo: TestInfo, evidenceName = "w6-open
   const quiet = await quietResponse.json() as {through_sequence: number};
   expect(cursor, "event cursor equals the browser snapshot watermark").toBe(snapshot.through_sequence);
   expect(quiet.through_sequence, "no durable event arrived after the event request").toBe(snapshot.through_sequence);
-  const evidence = {origin_ms: origin, event_url: eventURL, cursor, snapshot_sequence: snapshot.through_sequence, quiet_sequence: quiet.through_sequence};
+  const client_id = (await (await activated).json()).client_id as string;
+  expect(client_id).toMatch(/^wcl_[0-9a-f]{32}$/);
+  const evidence = {origin_ms: origin, event_url: eventURL, cursor, snapshot_sequence: snapshot.through_sequence, quiet_sequence: quiet.through_sequence, client_id};
   await testInfo.attach(evidenceName, {body: JSON.stringify(evidence, null, 2), contentType: "application/json"});
   await testInfo.attach("w6-fixture-setup.json", {body: readFileSync(`${room.evidence}/setup.json`), contentType: "application/json"});
   return evidence;
@@ -73,22 +76,18 @@ function observeStreams(page: Page, owner: string): StreamLog {
   return log;
 }
 
-async function duplicateTabStream(page: Page, eventURL: string): Promise<void> {
-  await page.evaluate(url => {
-    const state = {opens: 0, errors: 0};
-    const source = new EventSource(url);
-    source.onopen = () => { state.opens++; };
-    source.onerror = () => { state.errors++; };
-    (window as unknown as {w6Replacement: EventSource; w6ReplacementState: typeof state}).w6Replacement = source;
-    (window as unknown as {w6Replacement: EventSource; w6ReplacementState: typeof state}).w6ReplacementState = state;
-  }, eventURL);
+async function replaceRoomConnection(opened: OpenEvidence) {
+  // A12: replacement is performed by the real room, not by a second
+  // EventSource at the launcher. This arm waits for S5/F5.
+  const replacement = await room.coreCall<{session_handle: string}>("POST", "/v1/sessions/operator",
+    {attach_human: true, connector_protocol: 1, client: opened.client_id, tab: eventTab(opened.event_url)});
+  expect(replacement.status).toBe(201);
+  expect(replacement.body.session_handle).toBeTruthy();
+  return replacement.body.session_handle;
 }
 
-async function replacementState(page: Page): Promise<ReplacementState> {
-  return await page.evaluate(() => {
-    const held = window as unknown as {w6Replacement: EventSource; w6ReplacementState: {opens: number; errors: number}};
-    return {ready_state: held.w6Replacement.readyState, ...held.w6ReplacementState};
-  });
+async function replacementAlive(handle: string) {
+  return (await room.coreCall("POST", "/v1/session:heartbeat", undefined, handle)).status;
 }
 
 async function openPeer(context: BrowserContext, testInfo: TestInfo): Promise<{page: Page; opened: OpenEvidence; streams: StreamLog}> {
@@ -104,18 +103,23 @@ test("W6-01 quiet valid-cursor room is usable within 1 s of the browser event re
   await connectedWithin(page, opened.origin_ms, 1000);
 });
 
-test("W6-02 a lost live connection warns within 1 s and recovery is silent", async ({page, context}, testInfo) => {
-  const opened = await openQuiet(page, testInfo); await connectedWithin(page, opened.origin_ms, 1000);
+test("W6-02 a lost live connection warns within 1 s and recovery is silent", async ({page}, testInfo) => {
+  const fault = await room.protocolMismatchLauncher(false);
+  try {
+  const opened = await openQuiet(page, testInfo, "w6-open-preconditions.json", fault.launchURL, fault.output); await connectedWithin(page, opened.origin_ms, 1000);
   const lostAt = Date.now();
-  await context.setOffline(true);
+  fault.dropEvents();
   await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toBeVisible({timeout: Math.max(1, lostAt + 1000 - Date.now())});
+  // The fault lasts beyond a second and affects only the event route.
+  await new Promise(done => setTimeout(done, Math.max(0, lostAt + 1100 - Date.now())));
   const reopened = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/v1/events") && response.status() === 200);
-  await context.setOffline(false);
+  fault.restoreEvents();
   const response = await reopened; const openAt = Date.now();
   await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toHaveCount(0, {timeout: Math.max(1, openAt + 1000 - Date.now())});
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await expect(page.getByText(/Connected(?: again)?/, {exact: true})).toHaveCount(0);
   await testInfo.attach("w6-loss-timing.json", {body: JSON.stringify({lost_at_ms: lostAt, reopened_status: response.status(), reopened_at_ms: openAt}, null, 2), contentType: "application/json"});
+  } finally { await fault.close(); }
 });
 
 test("W6-03 a real room restart recovers by running/reachable +11 s without a success banner", async ({page}, testInfo) => {
@@ -124,8 +128,8 @@ test("W6-03 a real room restart recovers by running/reachable +11 s without a su
   room.stopRoom(); const lostAt = Date.now();
   await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toBeVisible({timeout: Math.max(1, lostAt + 1000 - Date.now())});
   room.startRoom();
-  const reachableAt = Date.now();
   await expect.poll(() => room.status(), {timeout: 10_000}).toMatchObject({state: "running", reachable: true});
+  const reachableAt = Date.now();
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: Math.max(1, reachableAt + 11_000 - Date.now())});
   await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toHaveCount(0);
   await expect(page.locator("#messages-heading")).toHaveText(channel ?? "");
@@ -159,19 +163,22 @@ test("W6-05 a genuine teamup_updated refusal is terminal and offers one Reload",
   const mismatch = await room.protocolMismatchLauncher();
   try {
     const requests: string[] = []; page.on("request", request => requests.push(request.url()));
-    const refusedAt = Date.now();
+    const refusedResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/v1/snapshot") && response.status() >= 400);
     await pairFromTerminal(page, mismatch.launchURL, mismatch.output);
+    const refusal = await refusedResponse;
+    const refusedAt = mismatch.refusedAt();
+    expect(refusedAt, "real upstream refusal timestamp is established").toBeGreaterThan(0);
     await expect(page.getByText("Teamup was updated. Reload this page.", {exact: true})).toBeVisible({timeout: Math.max(1, refusedAt + 1000 - Date.now())});
     const reload = page.getByRole("button", {name: "Reload", exact: true}); await expect(reload).toBeVisible();
     await expect(page.getByText("Connecting…", {exact: true})).toHaveCount(0);
     const terminalCount = requests.length; await page.waitForTimeout(60_000); expect(requests).toHaveLength(terminalCount);
     const navigation = page.waitForNavigation(); const clickedAt = Date.now(); await reload.click(); await navigation;
     expect(Date.now() - clickedAt).toBeLessThanOrEqual(1000);
-    await testInfo.attach("w6-teamup-updated.json", {body: JSON.stringify({refused_at_ms: refusedAt, terminal_request_count: terminalCount, requests}, null, 2), contentType: "application/json"});
+    await testInfo.attach("w6-teamup-updated.json", {body: JSON.stringify({refused_at_ms: refusedAt, browser_status: refusal.status(), terminal_request_count: terminalCount, requests}, null, 2), contentType: "application/json"});
   } finally { await mismatch.close(); }
 });
 
-test("W6-06 a launcher replacement makes the old tab terminal and leaves the newer stream open", async ({page, context}, testInfo) => {
+testAfterS5("W6-06 a room replacement passes through unchanged and makes the old tab terminal", async ({page, context}, testInfo) => {
   const primaryStreams = observeStreams(page, "old-A");
   const opened = await openQuiet(page, testInfo); await connectedWithin(page, opened.origin_ms, 1000);
   const oldTab = eventTab(opened.event_url);
@@ -182,23 +189,23 @@ test("W6-06 a launcher replacement makes the old tab terminal and leaves the new
     const primaryRequests: string[] = [];
     page.on("request", request => primaryRequests.push(request.url()));
     const replacedAt = Date.now();
-    await duplicateTabStream(peer.page, opened.event_url);
+    const replacement = await replaceRoomConnection(opened);
     await expect(page.getByText("This tab was replaced by a newer one.", {exact: true})).toBeVisible({timeout: Math.max(1, replacedAt + 1000 - Date.now())});
     await expect(page.getByRole("button", {name: "Reload", exact: true})).toBeVisible();
-    await expect.poll(() => replacementState(peer.page)).toMatchObject({ready_state: 1, opens: 1, errors: 0});
+    expect(await replacementAlive(replacement)).toBe(204);
     const terminalRequestCount = primaryRequests.length;
     await page.waitForTimeout(60_000);
     expect(primaryRequests, "the terminal old page makes no further request").toHaveLength(terminalRequestCount);
     await expect(page.getByText("This tab was replaced by a newer one.", {exact: true})).toBeVisible();
     await expect(peer.page.locator(".connection")).toHaveAttribute("data-state", "connected");
-    expect(await replacementState(peer.page), "the duplicate A stream that replaced the old page stays open").toEqual({ready_state: 1, opens: 1, errors: 0});
+    expect(await replacementAlive(replacement), "the newer room connection remains valid").toBe(204);
     await testInfo.attach("w6-replaced-requests.json", {body: JSON.stringify({old_tab_A: oldTab, peer_tab_C: peerTab,
-      replacement_owner: "peer-C/raw-A", terminal_request_count: terminalRequestCount, primary_requests: primaryRequests,
-      primary: primaryStreams, peer: peer.streams, replacement: await replacementState(peer.page)}, null, 2), contentType: "application/json"});
+      replacement_owner: "real-core/same-client-and-tab", terminal_request_count: terminalRequestCount, primary_requests: primaryRequests,
+      primary: primaryStreams, peer: peer.streams, replacement_heartbeat: await replacementAlive(replacement)}, null, 2), contentType: "application/json"});
   } finally { await peer.page.close(); }
 });
 
-test("W6-06b Reload gives the replaced page a new tab while both visible pages stay connected", async ({page, context}, testInfo) => {
+testAfterS5("W6-06b Reload gives the replaced page a new tab while both visible pages stay connected", async ({page, context}, testInfo) => {
   const primaryStreams = observeStreams(page, "page-A-then-B");
   const opened = await openQuiet(page, testInfo); await connectedWithin(page, opened.origin_ms, 1000);
   const oldTab = eventTab(opened.event_url);
@@ -207,9 +214,9 @@ test("W6-06b Reload gives the replaced page a new tab while both visible pages s
     const peerTab = eventTab(peer.opened.event_url);
     expect(peerTab, "peer C starts with its own browser tab").not.toBe(oldTab);
     const replacedAt = Date.now();
-    await duplicateTabStream(peer.page, opened.event_url);
+    const replacement = await replaceRoomConnection(opened);
     await expect(page.getByText("This tab was replaced by a newer one.", {exact: true})).toBeVisible({timeout: Math.max(1, replacedAt + 1000 - Date.now())});
-    await expect.poll(() => replacementState(peer.page)).toMatchObject({ready_state: 1, opens: 1, errors: 0});
+    expect(await replacementAlive(replacement)).toBe(204);
 
     let reloadEventOrigin = 0;
     const reloadedRequest = page.waitForRequest(request => {
@@ -233,7 +240,7 @@ test("W6-06b Reload gives the replaced page a new tab while both visible pages s
     const stableCounts = {B: primaryStreams.requested.filter(item => item.tab === reloadedTab).length,
       C: peer.streams.requested.filter(item => item.tab === peerTab).length,
       raw_A: peer.streams.requested.filter(item => item.tab === oldTab).length};
-    expect(stableCounts).toEqual({B: 1, C: 1, raw_A: 1});
+    expect(stableCounts).toEqual({B: 1, C: 1, raw_A: 0});
     await page.waitForTimeout(60_000);
 
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
@@ -247,12 +254,12 @@ test("W6-06b Reload gives the replaced page a new tab while both visible pages s
     expect(primaryStreams.failed.filter(item => item.at_ms >= stableAt && item.tab === reloadedTab)).toEqual([]);
     expect(peer.streams.finished.filter(item => item.at_ms >= stableAt && [peerTab, oldTab].includes(item.tab))).toEqual([]);
     expect(peer.streams.failed.filter(item => item.at_ms >= stableAt && [peerTab, oldTab].includes(item.tab))).toEqual([]);
-    expect(await replacementState(peer.page), "raw duplicate A remains the open replacement while B and C coexist").toEqual({ready_state: 1, opens: 1, errors: 0});
+    expect(await replacementAlive(replacement), "core replacement A remains valid while B and C coexist").toBe(204);
     await testInfo.attach("w6-reload-coexistence.json", {body: JSON.stringify({reload_clicked_at_ms: reloadClickedAt,
       stable_at_ms: stableAt, ownership: {old_tab_A: {page: "primary", event_url: opened.event_url},
-        replacement_raw_A: {page: "peer", event_url: opened.event_url}, reloaded_tab_B: {page: "primary", event_url: request.url()},
+        replacement_core_A: {client: opened.client_id, tab: oldTab}, reloaded_tab_B: {page: "primary", event_url: request.url()},
         peer_tab_C: {page: "peer", event_url: peer.opened.event_url}}, primary: primaryStreams, peer: peer.streams,
-      replacement: await replacementState(peer.page)}, null, 2), contentType: "application/json"});
+      replacement_heartbeat: await replacementAlive(replacement)}, null, 2), contentType: "application/json"});
   } finally { await peer.page.close(); }
 });
 

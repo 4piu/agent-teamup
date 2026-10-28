@@ -1,13 +1,13 @@
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
-import {copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from "node:fs";
-import {request as unixRequest} from "node:http";
-import {createConnection, createServer, type Server} from "node:net";
+import {copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {request as unixRequest, createServer, type ClientRequest, type ServerResponse} from "node:http";
 import {join, resolve} from "node:path";
 
 type CoreResult<T> = {status: number; body: T};
 type Status = {state?: string; reachable?: boolean};
-export type ProtocolMismatchLaunch = {launchURL: string; output: () => string; close: () => Promise<void>};
+export type ProtocolMismatchLaunch = {launchURL: string; output: () => string; refusedAt: () => number;
+  dropEvents: () => void; restoreEvents: () => void; close: () => Promise<void>};
 
 const required = (name: string): string => {
   const value = process.env[name];
@@ -26,34 +26,36 @@ export class W6RealRoom {
   readonly core: string;
   readonly webui: string;
   readonly bundle: string;
+  readonly productPluginRoot: string;
   roomID = "";
   launchURL = "";
   browserOutput = "";
   browserProcess?: ChildProcess;
 
   constructor(projectName: string, pluginRoot: string) {
+    this.productPluginRoot = process.env.TEAMUP_W6_PRODUCT_PLUGIN_ROOT ? required("TEAMUP_W6_PRODUCT_PLUGIN_ROOT") : pluginRoot;
     const scratch = required("TEAMUP_W6_SCRATCH_ROOT");
     this.root = join(scratch, projectName);
     if (existsSync(this.root)) throw new Error(`W-6 scratch already exists: ${this.root}`);
     this.project = join(this.root, "project");
     this.profile = join(this.root, "profile");
-    this.evidence = join(this.root, "evidence");
+    this.evidence = process.env.TEAMUP_W6_EVIDENCE_ROOT ? join(required("TEAMUP_W6_EVIDENCE_ROOT"), projectName) : join(this.root, "evidence");
     const binaries = join(this.root, "bin");
     this.bundle = join(this.root, "webui-bundle");
     for (const path of [this.root, this.project, this.profile, this.evidence, binaries, this.bundle,
-      join(this.profile, "config"), join(this.profile, "data"), join(this.profile, "state"), join(this.profile, "cache"), join(this.profile, "runtime")]) mkdirSync(path);
+      join(this.profile, "home"), join(this.profile, "config"), join(this.profile, "data"), join(this.profile, "state"), join(this.profile, "cache"), join(this.profile, "runtime")]) mkdirSync(path, {mode: 0o700});
     this.manager = join(binaries, "teamup");
     this.core = join(binaries, "teamup-core");
     this.webui = join(this.bundle, "teamup-webui");
     copyFileSync(required("TEAMUP_W6_MANAGER_BIN"), this.manager, 0);
     copyFileSync(required("TEAMUP_W6_CORE_BIN"), this.core, 0);
     copyFileSync(required("TEAMUP_W6_WEBUI_BIN"), this.webui, 0);
-    for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(pluginRoot, name), join(this.bundle, name));
+    for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(this.productPluginRoot, name), join(this.bundle, name));
     for (const path of [this.manager, this.core, this.webui]) execFileSync("chmod", ["0700", path]);
   }
 
   private environment(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-    return {...process.env,
+    return {...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("TEAMUP_"))), HOME: join(this.profile, "home"),
       XDG_CONFIG_HOME: join(this.profile, "config"), XDG_DATA_HOME: join(this.profile, "data"),
       XDG_STATE_HOME: join(this.profile, "state"), XDG_CACHE_HOME: join(this.profile, "cache"),
       XDG_RUNTIME_DIR: join(this.profile, "runtime"), ...extra};
@@ -87,12 +89,12 @@ export class W6RealRoom {
     this.browserProcess.stderr?.on("data", (data: Buffer) => { this.browserOutput += data.toString("utf8"); });
     this.launchURL = await this.until(() => existsSync(launchPath) ? readFileSync(launchPath, "utf8").trim() || undefined : undefined);
 
-    const assetHashes = Object.fromEntries(["app.css", "app.js", "index.html"].map(name => [name, digest(join(pluginRoot, "assets", name))]));
+    const assetHashes = Object.fromEntries(["app.css", "app.js", "index.html"].map(name => [name, digest(join(this.productPluginRoot, "assets", name))]));
     writeFileSync(join(this.evidence, "setup.json"), JSON.stringify({
-      product_base: "745dadf090afa528d8e2ad8700d2343b45ea9e1b", room_id: this.roomID,
+      product_base: process.env.TEAMUP_W6_PRODUCT_HEAD ?? "unspecified", room_id: this.roomID,
       protocol_1_positive: {status: protocol.status, snapshot_status: snapshot.status, through_sequence: snapshot.body.through_sequence, close_status: closed.status},
       binaries: {teamup: digest(this.manager), teamup_core: digest(this.core), teamup_webui: digest(this.webui)},
-      shipping_files: {...assetHashes, manifest: digest(join(pluginRoot, "manifest.json")), notices: digest(join(pluginRoot, "THIRD_PARTY_NOTICES.txt"))}
+      shipping_files: {...assetHashes, manifest: digest(join(this.productPluginRoot, "manifest.json")), notices: digest(join(this.productPluginRoot, "THIRD_PARTY_NOTICES.txt"))}
     }, null, 2));
   }
 
@@ -132,36 +134,50 @@ export class W6RealRoom {
   startRoom(): void { this.teamup("server", "up", "-d"); }
   status(): Status { return JSON.parse(this.teamup("server", "status", "--json")) as Status; }
 
-  async protocolMismatchLauncher(): Promise<ProtocolMismatchLaunch> {
+  async protocolMismatchLauncher(mutateProtocol = true): Promise<ProtocolMismatchLaunch> {
     const fakeID = "prj_00000000000000000000000001";
     const fakeRoot = join(this.root, "protocol-mismatch-project");
     const fakeData = join(fakeRoot, ".teamup", "data", "plugins", "teamup.webui");
     mkdirSync(fakeData, {recursive: true});
     const proxySocket = `\0teamup-v1-u${process.getuid?.()}-${fakeID}`;
     const upstreamSocket = `\0teamup-v1-u${process.getuid?.()}-${this.roomID}`;
-    const proxy: Server = createServer(client => {
-      let buffered = Buffer.alloc(0); let forwarded = false;
-      client.on("data", chunk => {
-        if (forwarded) return;
-        buffered = Buffer.concat([buffered, chunk]);
-        const end = buffered.indexOf("\r\n\r\n");
-        if (end < 0) return;
-        const match = buffered.subarray(0, end).toString("utf8").match(/\r\nContent-Length:\s*(\d+)/i);
-        const length = match ? Number(match[1]) : 0;
-        if (buffered.length < end + 4 + length) return;
-        forwarded = true;
-        const header = buffered.subarray(0, end + 4).toString("utf8");
-        const body = buffered.subarray(end + 4, end + 4 + length).toString("utf8");
-        const changed = header.startsWith("POST /v1/sessions/operator ") ? body.replace('"connector_protocol":1', '"connector_protocol":2') : body;
-        if (header.startsWith("POST /v1/sessions/operator ") && changed === body) {
-          client.destroy(new Error("operator bootstrap did not carry connector_protocol 1")); return;
+    let firstRefusalAt = 0, blockEvents = false;
+    const upstreamRequests = new Set<ClientRequest>();
+    const downstreamResponses = new Set<ServerResponse>();
+    const eventRequests = new Set<ClientRequest>();
+    const eventResponses = new Set<ServerResponse>();
+    const proxy = createServer((incoming, outgoing) => {
+      const chunks: Buffer[] = [];
+      incoming.on("data", chunk => chunks.push(chunk));
+      incoming.on("end", () => {
+        const body = Buffer.concat(chunks).toString();
+        const bootstrapRequest = incoming.method === "POST" && incoming.url === "/v1/sessions/operator";
+        const changed = mutateProtocol && bootstrapRequest ? body.replace('"connector_protocol":1', '"connector_protocol":0') : body;
+        if (mutateProtocol && bootstrapRequest && changed === body) {
+          outgoing.destroy(new Error("operator bootstrap did not carry connector_protocol 1")); return;
         }
-        const upstream = createConnection({path: upstreamSocket});
-        upstream.on("connect", () => {
-          upstream.write(Buffer.concat([Buffer.from(header + changed), buffered.subarray(end + 4 + length)]));
-          client.pipe(upstream); upstream.pipe(client);
+        const events = incoming.method === "GET" && incoming.url?.split("?")[0] === "/v1/events";
+        if (events && blockEvents) { outgoing.destroy(); return; }
+        downstreamResponses.add(outgoing); if (events) eventResponses.add(outgoing);
+        const headers = {...incoming.headers};
+        if (headers["content-length"] !== undefined) headers["content-length"] = String(Buffer.byteLength(changed));
+        const upstream = unixRequest({socketPath: upstreamSocket, path: incoming.url, method: incoming.method, headers}, response => {
+          if (mutateProtocol && bootstrapRequest && (response.statusCode ?? 0) >= 400) {
+            if (!firstRefusalAt) firstRefusalAt = Date.now();
+            const capture: Buffer[] = [];
+            response.on("data", chunk => capture.push(chunk));
+            response.on("end", () => writeFileSync(join(this.evidence, "protocol-refusal.json"), JSON.stringify({at_ms: firstRefusalAt,
+              mutation: "connector_protocol:1→0", status: response.statusCode, upstream_body: Buffer.concat(capture).toString()}, null, 2)));
+          }
+          outgoing.writeHead(response.statusCode ?? 502, response.headers);
+          outgoing.flushHeaders(); response.pipe(outgoing);
+          response.on("error", () => outgoing.destroy());
         });
-        upstream.on("error", error => client.destroy(error)); client.on("error", () => upstream.destroy());
+        upstreamRequests.add(upstream); if (events) eventRequests.add(upstream);
+        upstream.on("error", () => outgoing.destroy());
+        outgoing.on("close", () => { upstream.destroy(); downstreamResponses.delete(outgoing); eventResponses.delete(outgoing); });
+        upstream.on("close", () => { upstreamRequests.delete(upstream); eventRequests.delete(upstream); });
+        upstream.end(changed || undefined);
       });
     });
     await new Promise<void>((resolveListen, reject) => { proxy.once("error", reject); proxy.listen({path: proxySocket}, resolveListen); });
@@ -180,13 +196,16 @@ export class W6RealRoom {
     if (!bootstrapPipe || !("write" in bootstrapPipe)) throw new Error("Web UI bootstrap pipe was not created");
     bootstrapPipe.write(bootstrap); bootstrapPipe.end();
     const launchURL = await this.until(() => existsSync(launchPath) ? readFileSync(launchPath, "utf8").trim() || undefined : undefined);
-    return {launchURL, output: () => output, close: async () => {
+    return {launchURL, output: () => output, refusedAt: () => firstRefusalAt,
+      dropEvents: () => { blockEvents = true; for (const request of eventRequests) request.destroy(); for (const response of eventResponses) response.destroy(); },
+      restoreEvents: () => { blockEvents = false; }, close: async () => {
       if (child.exitCode === null && child.signalCode === null) {
         const exited = new Promise<void>(done => child.once("exit", () => done())); child.kill("SIGTERM");
         await Promise.race([exited, new Promise<void>(done => setTimeout(done, 3000))]);
       }
+      for (const request of upstreamRequests) request.destroy(); for (const response of downstreamResponses) response.destroy();
       await new Promise<void>(done => proxy.close(() => done()));
-      writeFileSync(join(this.evidence, "protocol-mismatch-webui.log"), output);
+      writeFileSync(join(this.evidence, "protocol-mismatch-webui.log"), output.replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, "[redacted]"));
     }};
   }
 
@@ -200,7 +219,11 @@ export class W6RealRoom {
     }
     let down = "not_started";
     if (this.roomID) { this.stopRoom(); down = "stopped"; }
-    writeFileSync(join(this.evidence, "browser.log"), this.browserOutput);
-    writeFileSync(join(this.evidence, "cleanup.json"), JSON.stringify({started_at: started, finished_at: new Date().toISOString(), webui_exit: this.browserProcess?.exitCode, room: down, scratch_retained: this.root}, null, 2));
+    const after = this.roomID ? this.status() : undefined;
+    if (after?.reachable) throw new Error("Owned W-6 room remains reachable after cleanup");
+    writeFileSync(join(this.evidence, "browser.log"), this.browserOutput.replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, "[redacted]"));
+    const externalEvidence = !this.evidence.startsWith(this.root + "/");
+    if (externalEvidence) rmSync(this.root, {recursive: true, force: true});
+    writeFileSync(join(this.evidence, "cleanup.json"), JSON.stringify({started_at: started, finished_at: new Date().toISOString(), webui_exit: this.browserProcess?.exitCode, room: down, status_after: after, scratch_removed: externalEvidence && !existsSync(this.root), scratch_retained: externalEvidence ? null : this.root}, null, 2));
   }
 }
