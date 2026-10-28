@@ -135,11 +135,14 @@ export class W6RealRoom {
   status(): Status { return JSON.parse(this.teamup("server", "status", "--json")) as Status; }
 
   async protocolMismatchLauncher(mutateProtocol = true): Promise<ProtocolMismatchLaunch> {
-    const fakeID = "prj_00000000000000000000000001";
+    // Preserve the real ID's validated terminal base32 character while using
+    // a distinct namespace for this test-owned proxy endpoint.
+    const fakeID = `prj_${this.roomID[4] === "0" ? "1" : "0"}${this.roomID.slice(5)}`;
     const fakeRoot = join(this.root, "protocol-mismatch-project");
     const fakeData = join(fakeRoot, ".teamup", "data", "plugins", "teamup.webui");
     mkdirSync(fakeData, {recursive: true});
-    const proxySocket = `\0teamup-v1-u${process.getuid?.()}-${fakeID}`;
+    const proxyEndpoint = `@teamup-v1-u${process.getuid?.()}-${fakeID}`;
+    const proxySocket = `\0${proxyEndpoint.slice(1)}`;
     const upstreamSocket = `\0teamup-v1-u${process.getuid?.()}-${this.roomID}`;
     let firstRefusalAt = 0, blockEvents = false;
     const upstreamRequests = new Set<ClientRequest>();
@@ -185,7 +188,7 @@ export class W6RealRoom {
     const launchPath = join(this.evidence, "protocol-mismatch-launch-url");
     const opener = join(this.root, "bin", "xdg-open");
     writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(launchPath)}\n`, {mode: 0o700});
-    const bootstrap = JSON.stringify({protocol_version: 2, project_id: fakeID, project_root: fakeRoot, socket_path: proxySocket,
+    const bootstrap = JSON.stringify({protocol_version: 2, project_id: fakeID, project_root: fakeRoot, socket_path: proxyEndpoint,
       plugin_id: "teamup.webui", config_path: fakeData, data_path: fakeData});
     let output = "";
     const child = spawn(this.webui, [], {cwd: fakeRoot, env: this.environment({PATH: `${join(this.root, "bin")}:${process.env.PATH ?? ""}`, TEAMUP_CLIENT_BOOTSTRAP_FD: "3"}),
@@ -195,18 +198,29 @@ export class W6RealRoom {
     const bootstrapPipe = child.stdio[3];
     if (!bootstrapPipe || !("write" in bootstrapPipe)) throw new Error("Web UI bootstrap pipe was not created");
     bootstrapPipe.write(bootstrap); bootstrapPipe.end();
-    const launchURL = await this.until(() => existsSync(launchPath) ? readFileSync(launchPath, "utf8").trim() || undefined : undefined);
-    return {launchURL, output: () => output, refusedAt: () => firstRefusalAt,
-      dropEvents: () => { blockEvents = true; for (const request of eventRequests) request.destroy(); for (const response of eventResponses) response.destroy(); },
-      restoreEvents: () => { blockEvents = false; }, close: async () => {
+    const saveOutput = () => writeFileSync(join(this.evidence, "protocol-mismatch-webui.log"), output.replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, "[redacted]"));
+    writeFileSync(join(this.evidence, "proxy-launcher-process.json"), JSON.stringify({pid: child.pid, fake_project_id: fakeID, wire_socket: proxyEndpoint}, null, 2));
+    const close = async () => {
       if (child.exitCode === null && child.signalCode === null) {
         const exited = new Promise<void>(done => child.once("exit", () => done())); child.kill("SIGTERM");
         await Promise.race([exited, new Promise<void>(done => setTimeout(done, 3000))]);
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL"); await exited;
+        }
       }
       for (const request of upstreamRequests) request.destroy(); for (const response of downstreamResponses) response.destroy();
-      await new Promise<void>(done => proxy.close(() => done()));
-      writeFileSync(join(this.evidence, "protocol-mismatch-webui.log"), output.replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, "[redacted]"));
-    }};
+      await new Promise<void>(done => proxy.close(() => done())); saveOutput();
+    };
+    let launchURL: string;
+    try {
+      launchURL = await this.until(() => existsSync(launchPath) ? readFileSync(launchPath, "utf8").trim() || undefined : undefined);
+    } catch (error) {
+      await close();
+      throw new Error(`Secondary proxy launcher did not initialize: ${output.slice(-2000)}`, {cause: error});
+    }
+    return {launchURL, output: () => output, refusedAt: () => firstRefusalAt,
+      dropEvents: () => { blockEvents = true; for (const request of eventRequests) request.destroy(); for (const response of eventResponses) response.destroy(); },
+      restoreEvents: () => { blockEvents = false; }, close};
   }
 
   async cleanup(): Promise<void> {
