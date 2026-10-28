@@ -2,9 +2,7 @@
   "comment": "The browser's allowed (method, path) pairs under /v1, one per line. A segment {} matches one non-empty segment; {}:verb matches a non-empty name, a colon and exactly that verb. TestBrowserRouteAllowlistFileMatchesTheProxyRule keeps this file equal to browserRouteAllowed in server.go, and the browser tests' mock server refuses (404) any /api/v1 route that is not listed.",
   "allowed": [
     ["GET", "/v1/project"],
-    ["GET", "/v1/project/limits"],
-    ["GET", "/v1/project/agents-after-server-restart"],
-    ["PUT", "/v1/project/agents-after-server-restart"],
+    ["GET", "/v1/config"],
     ["GET", "/v1/room/instructions"],
     ["PUT", "/v1/room/instructions"],
     ["GET", "/v1/snapshot"],

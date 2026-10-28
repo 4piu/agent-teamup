@@ -367,6 +367,14 @@ export interface AttachmentPage {
   total_bytes: string;
   total_count: number;
 }
+/** The operator's current folder configuration; values are validated by each reader. */
+export interface ConfigDocument {
+  revision: string;
+  entries: Array<{key: string; running: unknown}>;
+  templates: unknown;
+  plugins: Record<string, unknown>;
+}
+
 export interface AttachmentLimits {
   max_message_bytes: number;
   max_attachment_bytes: number;

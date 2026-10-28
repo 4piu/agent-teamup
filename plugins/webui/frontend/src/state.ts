@@ -716,11 +716,15 @@ export class RoomController {
   async member(memberID:string):Promise<Member>{return this.transport.fetchJSON<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`);}
 
   async attachmentLimits(): Promise<AttachmentLimits> {
-    const limits = await this.transport.fetchJSON<AttachmentLimits>("/api/v1/project/limits");
-    if (!limits || !Number.isSafeInteger(limits.max_attachment_bytes) || limits.max_attachment_bytes < 1 ||
-      !Number.isSafeInteger(limits.max_message_attachments) || limits.max_message_attachments < 1 ||
-      !Number.isSafeInteger(limits.max_message_bytes) || limits.max_message_bytes < 1) throw new Error("The room did not provide valid attachment limits.");
-    return limits;
+    const config = await this.transport.fetchJSON<import("./types").ConfigDocument>("/api/v1/config");
+    const running = (key: string): unknown => Array.isArray(config?.entries) ? config.entries.find(entry => entry?.key === key)?.running : undefined;
+    const max_attachment_bytes = running("max_attachment_bytes");
+    const max_message_attachments = running("max_message_attachments");
+    const max_message_bytes = running("max_message_bytes");
+    if (typeof max_attachment_bytes !== "number" || !Number.isSafeInteger(max_attachment_bytes) || max_attachment_bytes < 1 ||
+      typeof max_message_attachments !== "number" || !Number.isSafeInteger(max_message_attachments) || max_message_attachments < 1 ||
+      typeof max_message_bytes !== "number" || !Number.isSafeInteger(max_message_bytes) || max_message_bytes < 1) throw new Error("The room did not provide valid attachment limits.");
+    return {max_attachment_bytes, max_message_attachments, max_message_bytes};
   }
 
   async listAttachments(order: "size" | "newest", channelID?: string, cursor?: string, limit = 50): Promise<AttachmentPage> {
