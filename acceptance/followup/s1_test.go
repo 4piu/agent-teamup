@@ -3,6 +3,7 @@
 package followup
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -62,14 +63,31 @@ func TestFUC7bStatePathKeyIsRefused(t *testing.T) {
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
 	path := filepath.Join(f.teamup(), "config", "plugins", sessionManagerID+".json")
+	// The section file exists only when the bundle ships defaults; the real
+	// session manager does not, so the operator creates it (docs/plugins.md).
 	original, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("fixture precondition: the host's plugin section is missing: %v", err)
+		if !os.IsNotExist(err) {
+			t.Fatalf("fixture precondition: read the host's plugin section: %v", err)
+		}
+		original = []byte("{}\n")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, original, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	edited := strings.Replace(string(original), "{", `{"state_path": "`+filepath.Join(f.root, "elsewhere.sqlite3")+`",`, 1)
-	if edited == string(original) {
-		t.Fatalf("fixture precondition: could not add the key to %s", path)
+	var section map[string]any
+	if err := json.Unmarshal(original, &section); err != nil {
+		t.Fatalf("fixture precondition: the host's plugin section is not an object: %v", err)
 	}
+	section["state_path"] = filepath.Join(f.root, "elsewhere.sqlite3")
+	editedBytes, err := json.MarshalIndent(section, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := string(editedBytes) + "\n"
 	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
 	}
