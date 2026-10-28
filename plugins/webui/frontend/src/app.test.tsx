@@ -226,7 +226,7 @@ describe("room shell", () => {
       expect(label(lost)).toBe("");
     });
 
-    it.each([["teamup_updated", "Teamup was updated. Reload this page."], ["replaced", "This tab was replaced by a newer one."]] as const)("a %s tab shows its text with Reload and no connecting label", (blocked, text) => {
+    it.each([["teamup_updated", "Teamup was updated. Reload this page."], ["replaced", "This tab was replaced by a newer one."], ["room_too_old", "This app needs a newer Teamup room. Update Teamup in this project to continue."]] as const)("a %s tab shows its text with Reload and no connecting label", (blocked, text) => {
       const markup = shown({connection: "disconnected", blocked});
       expect(markup.split(text)).toHaveLength(2);
       expect(markup).toContain(">Reload<");

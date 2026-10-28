@@ -1812,4 +1812,30 @@ describe("W-6 connection behavior", () => {
       expect(blocked(controller)).toBeUndefined();
     }
   });
+  // P7 A18: the launcher's 409 room_too_old is a refusal too. Answered to the reconnect probe, it stops the tab: no reopen,
+  // no timer and no further request.
+  it("a probe answered 409 room_too_old stops the tab with no reopen and no further request", async () => {
+    const tooOld = new HTTPError(409, {error: {code: "room_too_old", message: "This app needs a newer Teamup room. Update Teamup in this project to continue.", details: {room_protocol: 1, min_room_protocol: 2}}});
+    const {transport, controller} = await started([snapshot(4), page(3), tooOld]);
+    const first = transport.sources[0];
+    first.onopen?.();
+    first.emit("live.snapshot", live());
+    first.emit("durable.cursor", {through_sequence: 6});
+    const before = transport.requests.length;
+    first.onerror?.();
+    transport.runTimer(transport.timers.length - 1);
+    await settle();
+    transport.sources[1].onerror?.();
+    transport.runTimer(transport.timers.length - 1);
+    await settle();
+    expect(blocked(controller)).toBe("room_too_old");
+    expect(transport.requests.slice(before)).toEqual(["/api/v1/events?after_sequence=6", "/api/v1/room/instructions"]);
+    expect(transport.sources).toHaveLength(2);
+    // Every timer the page ever set, fired again, asks nothing more of the room.
+    const requests = transport.requests.length;
+    for (let index = 0; index < transport.timers.length; index++) transport.runTimer(index);
+    await settle();
+    expect(transport.requests).toHaveLength(requests);
+    expect(transport.sources).toHaveLength(2);
+  });
 });
