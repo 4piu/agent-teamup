@@ -337,7 +337,8 @@ test("A25: editing only member metadata leaves its canonical picture untouched",
 
 test("A25: a stale combined member PATCH keeps every draft and uses the member conflict",async({page})=>{
  await loadDemo(page);const dialog=await editCodex(page);await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("Kept name");await dialog.getByRole("textbox",{name:"Description",exact:true}).fill("Kept description");const picture=dialog.getByRole("radio",{name:"Picture 3",exact:true});const chosen=await picture.evaluate(n=>n.closest("label")!.querySelector("img")!.src);await picture.check();const writes=pictureWrites(page);
- await page.route("**/api/v1/members/mem_codex",async route=>{if(route.request().method()==="PATCH"){await seedPicture(page,"changed-elsewhere");await page.unroute("**/api/v1/members/mem_codex");}await route.continue();});
+ let conflicted=false;
+ await page.route("**/api/v1/members/mem_codex",async route=>{if(route.request().method()==="PATCH"&&!conflicted){conflicted=true;await seedPicture(page,"changed-elsewhere");}await route.continue();});
  const refusal=page.waitForResponse(r=>r.url().endsWith("/api/v1/members/mem_codex")&&r.status()===409);await dialog.getByRole("button",{name:"Save",exact:true}).click();await refusal;
  await expect(dialog.getByRole("textbox",{name:"Name",exact:true})).toHaveValue("Kept name");await expect(dialog.getByRole("textbox",{name:"Description",exact:true})).toHaveValue("Kept description");await expect.poll(()=>dialog.locator('.picture-field input:checked').evaluate(n=>n.closest("label")!.querySelector("img")!.src)).toBe(chosen);await expect(dialog).toContainText("Someone changed this member while you were editing.");await expect(dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true})).toBeVisible();expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({avatar_seed:expect.any(String),display_name:"Kept name",description:"Kept description"});
 });

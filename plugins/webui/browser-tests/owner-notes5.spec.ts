@@ -208,7 +208,7 @@ test("A24: delayed older config read cannot roll back a newer running-name read"
 });
 
 test("A24: a failed config name read is visible and never enables a local save",async({page})=>{
- await page.route("**/api/v1/config",route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("alert").filter({hasText:/Config read failed|room returned an error/i}).first()).toBeVisible();await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
+ await page.route("**/api/v1/config",route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("alert").filter({hasText:/Config read failed|room returned an error/i}).first()).toBeVisible();await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
 });
 
 test("A24: focus reload displays externally configured name without an edit or rebase",async({page,request})=>{
@@ -266,7 +266,7 @@ test("same-sender messages to different people show a fresh header; reordered id
 });
 
 test("A24: an unreadable config is visible instead of being presented as an absent name",async({page})=>{
- await page.route("**/api/v1/config",route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config document could not be read"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("alert").filter({hasText:/Config document could not be read|room returned an error/i}).first()).toBeVisible();
+ await page.route("**/api/v1/config",route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config document could not be read"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("alert").filter({hasText:/Config document could not be read|room returned an error/i}).first()).toBeVisible();
 });
 
 test("Add agent stays unavailable during later runtime polls", async ({page}) => {
