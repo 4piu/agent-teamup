@@ -97,13 +97,8 @@ func TestServiceChangesRejectBatchAndDeclaredGrammarViolations(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	auth, _ := changeTestSession(t, fixture)
 	declarations := []PublishedResource{{Type: "binding", IDPattern: `^bnd_[a-z]+$`, MaxActive: 1000}}
-	changes := make([]ServiceChange, 101)
-	for i := range changes {
-		changes[i] = ServiceChange{ResourceType: "binding", ResourceID: "bnd_a", Revision: int64(i + 1)}
-	}
 	for name, request := range map[string]ServiceChangesRequest{
 		"empty":       {},
-		"over 100":    {Changes: changes},
 		"bad grammar": {Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "wrong", Revision: 1}}},
 	} {
 		t.Run(name, func(t *testing.T) {

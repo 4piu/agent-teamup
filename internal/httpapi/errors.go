@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/plugins"
@@ -22,6 +21,10 @@ func mapPluginError(err error) apiError {
 	var limited *plugins.ServiceChangeRateLimited
 	if errors.As(err, &limited) {
 		return apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: limited.Error(), Details: map[string]any{"retry_after": limited.RetryAfter}}
+	}
+	var tooLarge *plugins.ServiceChangeTooLarge
+	if errors.As(err, &tooLarge) {
+		return apiError{Status: http.StatusRequestEntityTooLarge, Code: "batch_too_large", Message: tooLarge.Error()}
 	}
 	var busy *plugins.BusyError
 	if errors.As(err, &busy) {
@@ -217,14 +220,6 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "cursor exceeds the current durable watermark"}
 	case errors.Is(err, chat.ErrCursorExpired):
 		return apiError{Status: http.StatusGone, Code: "cursor_expired", Message: "cursor is below the retained event floor"}
-	case errors.Is(err, chat.ErrRateLimited):
-		value := apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "command rate limit reached"}
-		var detail *chat.RateLimitError
-		if errors.As(err, &detail) {
-			retryMillis := (detail.RetryAfter + time.Millisecond - 1) / time.Millisecond
-			value.Details = map[string]any{"scope": detail.Scope, "retry_after_ms": int64(retryMillis)}
-		}
-		return value
 	case errors.Is(err, chat.ErrResourceLimit):
 		return apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: err.Error()}
 	case errors.Is(err, chat.ErrLiveOverflow):

@@ -45,7 +45,7 @@ func TestServiceChangesRouteAndNamedErrors(t *testing.T) {
 		err    error
 		status int
 		code   string
-	}{{plugins.ErrServiceChangeInvalid, 400, "invalid_request"}, {plugins.ErrServiceChangeFence, 403, "service_session_fenced"}, {plugins.ErrServiceNotReady, 409, "service_not_ready"}, {plugins.ErrResourceQuotaExceeded, 409, "resource_quota_exceeded"}, {plugins.ErrResourceTypeUndeclared, 422, "undeclared_resource_type"}, {plugins.ErrPublishedReadMissing, 422, "published_read_missing"}, {&plugins.ServiceChangeRateLimited{RetryAfter: 2}, 429, "rate_limited"}} {
+	}{{plugins.ErrServiceChangeInvalid, 400, "invalid_request"}, {plugins.ErrServiceChangeFence, 403, "service_session_fenced"}, {plugins.ErrServiceNotReady, 409, "service_not_ready"}, {plugins.ErrResourceQuotaExceeded, 409, "resource_quota_exceeded"}, {plugins.ErrResourceTypeUndeclared, 422, "undeclared_resource_type"}, {plugins.ErrPublishedReadMissing, 422, "published_read_missing"}, {&plugins.ServiceChangeRateLimited{RetryAfter: 2, RatePerS: 100, Burst: 500}, 429, "rate_limited"}, {&plugins.ServiceChangeTooLarge{Count: 501, Burst: 500}, 413, "batch_too_large"}} {
 		directory.changeErr = tc.err
 		response = fixture.request(http.MethodPost, "/v1/services/"+fixtureServiceID+"/changes", body, handle, nil)
 		if response.Code != tc.status || !strings.Contains(response.Body.String(), `"code":"`+tc.code+`"`) {
@@ -53,6 +53,12 @@ func TestServiceChangesRouteAndNamedErrors(t *testing.T) {
 		}
 		if tc.status == 429 && response.Header().Get("Retry-After") != "2" {
 			t.Fatalf("retry-after=%q", response.Header().Get("Retry-After"))
+		}
+		if tc.status == 429 && (!strings.Contains(response.Body.String(), "service_change_rate_per_s is 100") || !strings.Contains(response.Body.String(), "service_change_burst is 500")) {
+			t.Fatalf("429 body does not name both settings: %s", response.Body.String())
+		}
+		if tc.status == 413 && (response.Header().Get("Retry-After") != "" || strings.Contains(response.Body.String(), "retry_after")) {
+			t.Fatalf("413 carries retry guidance: headers=%v body=%s", response.Header(), response.Body.String())
 		}
 	}
 	directory.changeErr = plugins.ErrServiceChangeInvalid

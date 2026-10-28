@@ -14,9 +14,28 @@ import (
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
-type ServiceChangeRateLimited struct{ RetryAfter int }
+// ServiceChangeRateLimited refuses a batch the bucket cannot yet cover. It
+// names the two settings that shape the bucket.
+type ServiceChangeRateLimited struct {
+	RetryAfter int
+	RatePerS   int64
+	Burst      int64
+}
 
-func (e *ServiceChangeRateLimited) Error() string { return "service change rate exceeded" }
+func (e *ServiceChangeRateLimited) Error() string {
+	return fmt.Sprintf("service change rate exceeded: service_change_rate_per_s is %d and service_change_burst is %d", e.RatePerS, e.Burst)
+}
+
+// ServiceChangeTooLarge refuses a batch with more changes than the bucket can
+// ever hold, so waiting would never admit it.
+type ServiceChangeTooLarge struct {
+	Count int
+	Burst int64
+}
+
+func (e *ServiceChangeTooLarge) Error() string {
+	return fmt.Sprintf("a batch of %d changes is larger than service_change_burst, which is %d; send smaller batches or raise the setting", e.Count, e.Burst)
+}
 
 type serviceChangeBucket struct {
 	tokens  float64
@@ -64,6 +83,11 @@ func (host *Host) PublishServiceChanges(ctx context.Context, credential session.
 	limits := host.repository.Settings()
 	host.mu.Unlock()
 	return host.repository.publishServiceChangesAdmitted(ctx, auth, declared, request, func() (func(bool), error) {
+		// A batch larger than the burst can never be admitted by waiting, so it
+		// is refused before the bucket is touched.
+		if int64(len(request.Changes)) > limits.ServiceChangeBurst {
+			return nil, &ServiceChangeTooLarge{Count: len(request.Changes), Burst: limits.ServiceChangeBurst}
+		}
 		now := host.now().UTC()
 		bucket := host.changeBuckets[serviceID]
 		if bucket.updated.IsZero() {
@@ -82,7 +106,7 @@ func (host *Host) PublishServiceChanges(ctx context.Context, credential session.
 				retry++
 			}
 			host.changeBuckets[serviceID] = bucket
-			return nil, &ServiceChangeRateLimited{RetryAfter: retry}
+			return nil, &ServiceChangeRateLimited{RetryAfter: retry, RatePerS: limits.ServiceChangeRatePerS, Burst: limits.ServiceChangeBurst}
 		}
 		bucket.tokens -= float64(len(request.Changes))
 		host.changeBuckets[serviceID] = bucket
@@ -108,7 +132,7 @@ func (repository *ProjectRepository) publishServiceChanges(ctx context.Context, 
 }
 
 func (repository *ProjectRepository) publishServiceChangesAdmitted(ctx context.Context, auth ServiceSession, declarations []PublishedResource, request ServiceChangesRequest, admit func() (func(bool), error)) (ServiceChangesResult, error) {
-	if len(request.Changes) < 1 || len(request.Changes) > 100 {
+	if len(request.Changes) < 1 {
 		return ServiceChangesResult{}, ErrServiceChangeInvalid
 	}
 	byType := map[string]PublishedResource{}

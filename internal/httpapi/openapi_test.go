@@ -228,7 +228,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"idempotency_conflict", "revision_conflict", "member_already_online", "member_dismissed", "not_a_member",
 		"stale_session", "channel_archived", "resource_conflict",
 		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
-		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
+		"rate_limited", "batch_too_large", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
 		"not_admitted_draining", "hold_released",
 		"cleanup_hold_required", "control_not_consumed", "binding_not_retired", "binding_retired", "control_result_conflict", "native_deletion_unsupported",
 	} {
@@ -261,11 +261,15 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 			t.Errorf("%s does not declare the Teamup-Intent header", path)
 		}
 	}
+	questionSubmit := paths["/v1/messages/{message_id}/question-batch:submit"].(map[string]any)["post"].(map[string]any)["responses"].(map[string]any)
+	if _, ok := questionSubmit["429"]; ok {
+		t.Error("question-batch:submit documents a rate limit, but the room no longer limits sends")
+	}
 	for _, endpoint := range []string{"/v1/messages", "/v1/bridge/messages"} {
 		operation := paths[endpoint].(map[string]any)["post"].(map[string]any)
 		responses := operation["responses"].(map[string]any)
-		if _, ok := responses["429"]; !ok {
-			t.Errorf("%s does not document rate_limited", endpoint)
+		if _, ok := responses["429"]; ok {
+			t.Errorf("%s documents a rate limit, but the room no longer limits sends", endpoint)
 		}
 		if endpoint != "/v1/messages" {
 			if _, ok := responses["409"]; !ok {

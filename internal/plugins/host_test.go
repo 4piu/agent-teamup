@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"net/http"
 	"os"
@@ -768,6 +769,38 @@ func TestServiceChangeRateBucketChargesEveryChange(t *testing.T) {
 		if !errors.As(err, &limited) || limited.RetryAfter != 1 {
 			t.Fatalf("rate error = %v", err)
 		}
+	}
+}
+
+func TestServiceChangeBatchOverBurstIsTooLarge(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	configurePublishedBindingManifest(t, fixture)
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeBurst = 3 })
+	fixture.repository.settings.UpdateForTest(func(s *settings.Settings) { s.ServiceChangeRatePerS = 1 })
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	document := readHostBootstrap(t, paths.bootstrap)
+	credential := parseServiceCredential(t, document.SessionHandle)
+	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{Ready: boolPointer(true), Operations: []PublishedOperation{{ID: "binding.read", Version: 1, AllowedCallers: []CallerRole{CallerOperator, CallerAgent}}}}); err != nil {
+		t.Fatal(err)
+	}
+	changes := make([]ServiceChange, 4)
+	for i := range changes {
+		changes[i] = ServiceChange{ResourceType: "binding", ResourceID: fmt.Sprintf("big-%d", i), Revision: 1}
+	}
+	_, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, ServiceChangesRequest{Changes: changes})
+	var tooLarge *ServiceChangeTooLarge
+	if !errors.As(err, &tooLarge) || tooLarge.Burst != 3 || tooLarge.Count != 4 {
+		t.Fatalf("burst+1 batch error = %v, want ServiceChangeTooLarge{Burst: 3, Count: 4}", err)
+	}
+	var limited *ServiceChangeRateLimited
+	if errors.As(err, &limited) {
+		t.Fatalf("burst+1 batch was answered as a rate limit: %v", err)
+	}
+	// The refusal spent nothing: a batch of exactly the burst is still admitted.
+	if _, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, ServiceChangesRequest{Changes: changes[:3]}); err != nil {
+		t.Fatalf("burst-sized batch after the refusal: %v", err)
 	}
 }
 
