@@ -234,7 +234,7 @@ func TestRoomInstructionsHTTPJoinRetryAndCurrentContexts(t *testing.T) {
 	if reattached.Code != http.StatusCreated || again.Member.ID != bootstrap.Member.ID || again.RoomInstructions.Revision != 2 {
 		t.Fatalf("reattach=%d %s", reattached.Code, reattached.Body)
 	}
-	events, err := f.repo.ListPublicEvents(context.Background(), 0, 100)
+	events, err := f.repo.ListPublicEvents(context.Background(), EventViewer{}, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,6 +40,7 @@ type Repository struct {
 	pendingTerminals           map[string]session.Session
 	deliveryListAfterWatermark func()
 	drainRequested             atomic.Bool
+	onMemberDismissed          func(memberID string)
 	allowDismissedRejoin       atomic.Bool
 	draining                   bool
 	deletingChannels           map[string]struct{}
@@ -127,6 +128,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		settings:                 holder,
 		instructions:             instructionFiles(config.Instructions),
 		gate:                     config.Gate,
+		onMemberDismissed:        config.OnMemberDismissed,
 		wakes:                    make(map[string]*wakeState),
 		wakeLeaseTimers:          make(map[string]LiveTimer),
 		wakeLeaseAfter:           func(delay time.Duration, callback func()) LiveTimer { return time.AfterFunc(delay, callback) },
@@ -491,15 +493,25 @@ func (r *Repository) SetAllowDismissedRejoin(allowed bool) { r.allowDismissedRej
 
 // AppendConfigChanged records config.changed as durable room events in one
 // transaction: the room-wide event, and one event addressed to each service in
-// targets (the services whose own sections changed). It never starts a model
-// turn: no entry or wake is created.
-func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, sections, targets []string) error {
+// targets (the services whose own sections changed), and one event addressed
+// to each member in members, carrying that member's own effective revision and
+// the sections that changed for it. With no sections there is no room-wide
+// event (an override-only change is for that member alone). It
+// never starts a model turn: no entry or wake is created.
+func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, sections, targets []string, members []MemberRevision) error {
+	for _, member := range members {
+		if identity.Validate(member.ID, "mem") != nil {
+			return fmt.Errorf("%w: config.changed target %q is not a member ID", ErrInvalidRequest, member.ID)
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	payload := map[string]any{"revision": revision, "sections": sections}
 	return r.withWrite(ctx, func(tx *sql.Tx) error {
-		if err := r.appendEvent(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil, payload); err != nil {
-			return err
+		if len(sections) > 0 {
+			if err := r.appendEvent(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil, payload); err != nil {
+				return err
+			}
 		}
 		for _, target := range targets {
 			if identity.Validate(target, "svc") != nil {
@@ -510,6 +522,16 @@ func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, s
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE durable_events SET target_service_id=? WHERE sequence=?", target, sequence); err != nil {
+				return fmt.Errorf("address config.changed: %w", err)
+			}
+		}
+		for _, member := range members {
+			memberPayload := map[string]any{"revision": member.Revision, "sections": member.Sections}
+			sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil, memberPayload)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE durable_events SET target_member_id=? WHERE sequence=?", member.ID, sequence); err != nil {
 				return fmt.Errorf("address config.changed: %w", err)
 			}
 		}

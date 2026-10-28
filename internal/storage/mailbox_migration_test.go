@@ -62,7 +62,7 @@ func TestMailboxMigrationDropsDeliveryStateAndKeepsHistory(t *testing.T) {
 	store := openMigrationTestStore(t, testProjectA, openPreMailboxFixture(t))
 	db := store.DB()
 
-	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 34)
+	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 35)
 	assertSingleInt(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
 	for _, table := range []string{"deliveries", "delivery_inputs", "delivery_input_deliveries",
 		"delivery_input_start_keys", "delivery_creation_sequences", "inbox_cursors", "dismissal_affected_deliveries"} {

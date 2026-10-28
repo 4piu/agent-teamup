@@ -43,7 +43,7 @@ func TestDeleteFloorSurvivesRepositoryRestartAndExpiresCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restarted.ListPublicEvents(context.Background(), before-1, 100); !errors.Is(err, ErrCursorExpired) {
+	if _, err := restarted.ListPublicEvents(context.Background(), EventViewer{}, before-1, 100); !errors.Is(err, ErrCursorExpired) {
 		t.Fatalf("cursor after restart error = %v", err)
 	}
 }
@@ -91,11 +91,11 @@ func TestDeleteChannelWipesLocalHistoryAndConsumesCreateKey(t *testing.T) {
 	if after := queryCount(t, room.store.DB(), "SELECT coalesce(max(sequence), 0) FROM durable_events"); after <= before {
 		t.Fatalf("event high water did not advance: before=%d after=%d", before, after)
 	}
-	if _, err := room.repo.ListPublicEvents(room.ctx, int64(before), 10); !errors.Is(err, ErrCursorExpired) {
+	if _, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(before), 10); !errors.Is(err, ErrCursorExpired) {
 		t.Fatalf("pre-deletion cursor error = %v", err)
 	}
 	floor := queryCount(t, room.store.DB(), "SELECT floor FROM project_sequence")
-	events, err := room.repo.ListPublicEvents(room.ctx, int64(floor), 10)
+	events, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(floor), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestDeleteChannelClosesUnreadEntriesNotifiesSendersAndPurges(t *testing.T) 
 		}
 	}
 	floor := queryCount(t, room.store.DB(), "SELECT floor FROM project_sequence")
-	events, err := room.repo.ListPublicEvents(room.ctx, int64(floor), 100)
+	events, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(floor), 100)
 	if err != nil {
 		t.Fatal(err)
 	}

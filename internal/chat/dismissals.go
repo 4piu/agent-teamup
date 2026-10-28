@@ -104,6 +104,8 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, request Dis
 		return DismissalOutcome{}, holdErr
 	}
 	defer releaseHold()
+	var dismissed string
+	defer r.memberDismissed(&dismissed)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var outcome DismissalOutcome
@@ -156,6 +158,7 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, request Dis
 		return DismissalOutcome{}, err
 	}
 	r.afterCutoffLocked(ctx, outcome, revoked)
+	dismissed = outcome.Member.ID
 	return outcome, nil
 }
 
@@ -173,6 +176,8 @@ func (r *Repository) LeaveRoom(ctx context.Context, actor Actor, idempotencyKey 
 		return DismissalOutcome{}, holdErr
 	}
 	defer releaseHold()
+	var dismissed string
+	defer r.memberDismissed(&dismissed)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var outcome DismissalOutcome
@@ -204,6 +209,7 @@ func (r *Repository) LeaveRoom(ctx context.Context, actor Actor, idempotencyKey 
 		return DismissalOutcome{}, err
 	}
 	r.afterCutoffLocked(ctx, outcome, revoked)
+	dismissed = outcome.Member.ID
 	return outcome, nil
 }
 
@@ -564,4 +570,13 @@ FROM control_outbox WHERE dismissal_id = ? ORDER BY control_id`, record.Dismissa
 		record.Cleanup = CleanupNone
 	}
 	return record, nil
+}
+
+// memberDismissed runs the OnMemberDismissed hook for the ID a committed
+// dismissal left behind. It is deferred before the repository lock is taken, so
+// it runs after the lock is released and the hook may call the repository.
+func (r *Repository) memberDismissed(id *string) {
+	if *id != "" && r.onMemberDismissed != nil {
+		r.onMemberDismissed(*id)
+	}
 }

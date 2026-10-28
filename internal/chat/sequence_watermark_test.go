@@ -30,7 +30,7 @@ func TestSnapshotAndEventCursorUseAllocatorWatermark(t *testing.T) {
 	if err != nil || after.ThroughSequence != allocated {
 		t.Fatalf("snapshot=%+v err=%v", after, err)
 	}
-	page, err := room.repo.ListPublicEvents(room.ctx, before.ThroughSequence, 100)
+	page, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, before.ThroughSequence, 100)
 	if err != nil || len(page.Events) != 0 || page.ThroughSequence != allocated || page.HasMore {
 		t.Fatalf("page=%+v err=%v", page, err)
 	}

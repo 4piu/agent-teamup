@@ -15,7 +15,7 @@ func TestRoomInstructionsMigrationDoesNotBackfillAndPreservesCurrent(t *testing.
 		t.Fatal(err)
 	}
 	current := openMigrationTestStore(t, testProjectA, path)
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 34)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 35)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM room_instructions", 0)
 	mustExec(t, current.DB(), `INSERT INTO room_instructions VALUES(1, '', 7, 'operator', NULL, 12)`)
 	if err := current.Close(); err != nil {
@@ -58,4 +58,12 @@ func TestCoordinatorRoomInstructionsMigrationPreservesPolicy(t *testing.T) {
 	current := openMigrationTestStore(t, testProjectA, path)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM room_instructions WHERE instruction_digest='' AND revision=8 AND author_role='operator' AND author_member_id IS NULL AND updated_at_us=42", 1)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
+}
+
+// Migration 0035 adds the member address to durable events; existing rows stay
+// unaddressed.
+func TestEventMemberTargetColumnExistsAndIsNullForOldRows(t *testing.T) {
+	store := openTestStore(t, testProjectA, privateDBPath(t))
+	assertSingleInt(t, store.DB(), "SELECT count(*) FROM pragma_table_info('durable_events') WHERE name='target_member_id'", 1)
+	assertSingleInt(t, store.DB(), "SELECT count(*) FROM durable_events WHERE target_member_id IS NOT NULL", 0)
 }

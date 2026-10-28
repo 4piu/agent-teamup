@@ -400,7 +400,7 @@ func TestMemberEnrolledEventOncePerAppliedIntent(t *testing.T) {
 		t.Fatal("refusal emitted member.enrolled")
 	}
 
-	page, err := room.repo.ListPublicEvents(room.ctx, 0, 100)
+	page, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,7 @@ func roomSnapshot(t *testing.T, state State) settings.Snapshot {
 
 func TestMemberOverridesLoadAndGiveEachMemberItsOwnValues(t *testing.T) {
 	root := newRoot(t)
-	put(t, root, "members/"+memberA+".json", `{"normal_delay_ms": 2000}`)
+	put(t, root, "members/"+memberA+".json", `{"format_version": 2, "normal_delay_ms": 2000}`)
 	p := open(t, root)
 	state := p.Current()
 	if got := state.Members[memberA]["normal_delay_ms"]; got != 2000 {
@@ -44,10 +44,12 @@ func TestMemberOverridesLoadAndGiveEachMemberItsOwnValues(t *testing.T) {
 
 func TestAnInvalidMemberFileIsRefusedNamingFileKeyAndReason(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
-		"range":        {`{"normal_delay_ms": 99999999}`, "members/" + memberA + ".json: normal_delay_ms: "},
-		"unknown key":  {`{"max_message_bytes": 1024}`, "members/" + memberA + ".json: max_message_bytes: "},
-		"not a number": {`{"normal_delay_ms": "fast"}`, "members/" + memberA + ".json: normal_delay_ms: "},
+		"range":        {`{"format_version": 2, "normal_delay_ms": 99999999}`, "members/" + memberA + ".json: normal_delay_ms: "},
+		"unknown key":  {`{"format_version": 2, "max_message_bytes": 1024}`, "members/" + memberA + ".json: max_message_bytes: "},
+		"not a number": {`{"format_version": 2, "normal_delay_ms": "fast"}`, "members/" + memberA + ".json: normal_delay_ms: "},
 		"not JSON":     {`{`, "members/" + memberA + ".json: "},
+		"no format":    {`{"normal_delay_ms": 2000}`, "members/" + memberA + ".json: format_version: "},
+		"wrong format": {`{"format_version": 1, "normal_delay_ms": 2000}`, "members/" + memberA + ".json: format_version: "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := newRoot(t)
@@ -72,15 +74,15 @@ func TestReloadAppliesAMemberFileAllOrNothingAndReportsOnlyThatMember(t *testing
 	if len(problems) > 0 {
 		t.Fatal(lines(problems))
 	}
-	put(t, root, "members/"+memberA+".json", `{"normal_delay_ms": 2000}`)
-	put(t, root, "members/"+memberB+".json", `{"low_delay_ms": 99999999999}`)
+	put(t, root, "members/"+memberA+".json", `{"format_version": 2, "normal_delay_ms": 2000}`)
+	put(t, root, "members/"+memberB+".json", `{"format_version": 2, "low_delay_ms": 99999999999}`)
 	if result := p.Reload(); result.Applied || len(result.Problems) != 1 {
 		t.Fatalf("a bad member file must refuse the whole reload: %+v", result)
 	}
 	if len(p.Current().Members) != 0 {
 		t.Fatal("a refused reload applied part of the files")
 	}
-	put(t, root, "members/"+memberB+".json", `{"low_delay_ms": 5000}`)
+	put(t, root, "members/"+memberB+".json", `{"format_version": 2, "low_delay_ms": 5000}`)
 	if result := p.Reload(); !result.Applied {
 		t.Fatalf("reload: %+v", result)
 	}
@@ -88,7 +90,7 @@ func TestReloadAppliesAMemberFileAllOrNothingAndReportsOnlyThatMember(t *testing
 		t.Fatalf("change members = %v, want both new override files", changes)
 	}
 	// Editing only A's file moves only A's effective revision.
-	put(t, root, "members/"+memberA+".json", `{"normal_delay_ms": 3000}`)
+	put(t, root, "members/"+memberA+".json", `{"format_version": 2, "normal_delay_ms": 3000}`)
 	if result := p.Reload(); !result.Applied {
 		t.Fatalf("second reload: %+v", result)
 	}
@@ -99,15 +101,15 @@ func TestReloadAppliesAMemberFileAllOrNothingAndReportsOnlyThatMember(t *testing
 
 func TestMemberStateRepairsADismissedFileAndRefusesAnUnknownOne(t *testing.T) {
 	root := newRoot(t)
-	put(t, root, "members/"+memberA+".json", `{"normal_delay_ms": 2000}`)
-	put(t, root, "members/"+memberB+".json", `{"normal_delay_ms": 3000}`)
+	put(t, root, "members/"+memberA+".json", `{"format_version": 2, "normal_delay_ms": 2000}`)
+	put(t, root, "members/"+memberB+".json", `{"format_version": 2, "normal_delay_ms": 3000}`)
 	p := open(t, root)
 	states := map[string]MemberState{memberA: MemberDismissed, memberB: MemberActive}
 	p.SetMemberState(func(id string) MemberState { return states[id] })
 	// Phase 2 at start: a dismissed member's file is deleted and logged, an
 	// unknown member's file is left out and logged, nothing refuses.
 	states["mem_00000000000000000000000008"] = MemberUnknown
-	put(t, root, "members/mem_00000000000000000000000008.json", `{"normal_delay_ms": 10}`)
+	put(t, root, "members/mem_00000000000000000000000008.json", `{"format_version": 2, "normal_delay_ms": 10}`)
 	// (the unknown file arrived after Open: reload sees it)
 	result := p.Reload()
 	if result.Applied || len(result.Problems) != 1 || result.Problems[0].String() != "members/mem_00000000000000000000000008.json: not a member" {
@@ -137,9 +139,9 @@ func TestMemberStateRepairsADismissedFileAndRefusesAnUnknownOne(t *testing.T) {
 
 func TestApplyMemberStateAtStartNeverRefuses(t *testing.T) {
 	root := newRoot(t)
-	put(t, root, "members/"+memberA+".json", `{"normal_delay_ms": 2000}`)
-	put(t, root, "members/"+memberB+".json", `{"normal_delay_ms": 3000}`)
-	put(t, root, "members/mem_00000000000000000000000008.json", `{"low_delay_ms": 10}`)
+	put(t, root, "members/"+memberA+".json", `{"format_version": 2, "normal_delay_ms": 2000}`)
+	put(t, root, "members/"+memberB+".json", `{"format_version": 2, "normal_delay_ms": 3000}`)
+	put(t, root, "members/mem_00000000000000000000000008.json", `{"format_version": 2, "low_delay_ms": 10}`)
 	p := open(t, root)
 	p.SetMemberState(func(id string) MemberState {
 		switch id {
@@ -175,7 +177,7 @@ func TestApplyMemberStateAtStartNeverRefuses(t *testing.T) {
 
 func TestDeleteMemberOverridesRemovesTheFileWithoutAMemberCheck(t *testing.T) {
 	root := newRoot(t)
-	put(t, root, "members/"+memberA+".json", `{"normal_delay_ms": 2000}`)
+	put(t, root, "members/"+memberA+".json", `{"format_version": 2, "normal_delay_ms": 2000}`)
 	p := open(t, root)
 	p.SetMemberState(func(string) MemberState { return MemberDismissed })
 	if err := p.DeleteMemberOverrides(memberA); err != nil {

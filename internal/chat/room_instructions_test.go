@@ -32,7 +32,7 @@ func TestRoomInstructionsDefaultEditClearAndReopen(t *testing.T) {
 		}
 		initial = reopened
 	}
-	events, err := room.repo.ListPublicEvents(room.ctx, 0, 100)
+	events, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

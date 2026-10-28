@@ -63,7 +63,7 @@ func TestMergedPublicEventPagingCrossesOverwriteRetirementAndGaps(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	first, err := room.repo.ListPublicEvents(room.ctx, sequence1-1, 2)
+	first, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, sequence1-1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,14 +88,14 @@ func TestMergedPublicEventPagingCrossesOverwriteRetirementAndGaps(t *testing.T) 
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	second, err := room.repo.ListPublicEvents(room.ctx, first.ThroughSequence, 2)
+	second, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, first.ThroughSequence, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(second.Events) != 2 || second.Events[0].Sequence != sequence3 || second.Events[1].Sequence != sequence4 || second.ThroughSequence != sequence4 || !second.HasMore {
 		t.Fatalf("second merged page = %#v", second)
 	}
-	last, err := room.repo.ListPublicEvents(room.ctx, second.ThroughSequence, 2)
+	last, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, second.ThroughSequence, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ SET next = (SELECT max(sequence) + 1 FROM durable_events) WHERE singleton = 1`);
 		t.Fatal(err)
 	}
 
-	first, err := room.repo.ListPublicEvents(room.ctx, int64(start), 2)
+	first, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(start), 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,14 +198,14 @@ SET next = (SELECT max(sequence) + 1 FROM durable_events) WHERE singleton = 1`);
 		first.Events[0].ResourceID != room.boot.Human.ID || first.ThroughSequence <= int64(start) || !first.HasMore {
 		t.Fatalf("first projected page = %#v", first)
 	}
-	second, err := room.repo.ListPublicEvents(room.ctx, first.ThroughSequence, 2)
+	second, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, first.ThroughSequence, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(second.Events) != 0 || second.ThroughSequence <= first.ThroughSequence || second.HasMore {
 		t.Fatalf("filtered suffix did not safely advance = %#v", second)
 	}
-	if _, err := room.repo.ListPublicEvents(room.ctx, second.ThroughSequence+1, 1); !errors.Is(err, ErrCursorBeyondWatermark) {
+	if _, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, second.ThroughSequence+1, 1); !errors.Is(err, ErrCursorBeyondWatermark) {
 		t.Fatalf("cursor beyond watermark = %v", err)
 	}
 }

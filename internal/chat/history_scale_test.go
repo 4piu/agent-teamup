@@ -95,7 +95,7 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 
 	eventCursor, acceptedEvents := int64(0), 0
 	for {
-		page, listErr := room.repo.ListPublicEvents(room.ctx, eventCursor, 100)
+		page, listErr := room.repo.ListPublicEvents(room.ctx, EventViewer{}, eventCursor, 100)
 		if listErr != nil {
 			t.Fatal(listErr)
 		}

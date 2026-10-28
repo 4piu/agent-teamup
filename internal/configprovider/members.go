@@ -1,6 +1,7 @@
 package configprovider
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -52,7 +54,15 @@ func parseMemberFile(name string, data []byte) (string, map[string]int64, []Prob
 	}
 	overrides := map[string]int64{}
 	var problems []Problem
+	if raw, ok := fields["format_version"]; !ok {
+		problems = append(problems, Problem{File: name, Key: "format_version", Reason: "is required (must be 2)"})
+	} else if string(bytes.TrimSpace(raw)) != strconv.Itoa(FormatVersion) {
+		problems = append(problems, Problem{File: name, Key: "format_version", Reason: "must be 2"})
+	}
 	for _, key := range order {
+		if key == "format_version" {
+			continue
+		}
 		allowed := false
 		for _, name := range OverrideKeys {
 			allowed = allowed || name == key

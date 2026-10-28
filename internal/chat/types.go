@@ -66,6 +66,10 @@ type Config struct {
 	// Gate admits hold creators. Nil admits everything, for tests that build
 	// the repository alone.
 	Gate *activity.Gate
+	// OnMemberDismissed is called once after a dismissal or leave has
+	// committed, with the member's ID and with no repository lock held, so it
+	// may call back into the repository.
+	OnMemberDismissed func(memberID string)
 }
 
 type ReplyDeadlineError struct{ Reason string }
@@ -418,9 +422,26 @@ type PublicDurableEvent struct {
 	ResourceRevision    *int64
 	CorrelationID       string
 	TargetServiceID     string
+	TargetMemberID      string
 	ServiceGeneration   *int64
 	LifecycleState      string
 	Tombstone           *bool
+}
+
+// EventViewer says who is reading durable events: a member (an agent, or a
+// person acting as one) or a service. The zero value is an operator who is not
+// acting as a member.
+type EventViewer struct {
+	MemberID string
+	Service  bool
+}
+
+// MemberRevision names a member and the effective settings revision it is told.
+type MemberRevision struct {
+	ID       string
+	Revision string
+	// Sections are the sections whose effective content changed for this member.
+	Sections []string
 }
 
 type PublicEventPage struct {

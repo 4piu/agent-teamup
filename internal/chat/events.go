@@ -41,7 +41,7 @@ func (r *Repository) PublicEventBounds(ctx context.Context) (int64, int64, error
 
 // ListPublicEvents scans at most limit durable rows. Filtering advances
 // ThroughSequence so callers can safely resume beyond private or unknown rows.
-func (r *Repository) ListPublicEvents(ctx context.Context, afterSequence int64, limit int) (PublicEventPage, error) {
+func (r *Repository) ListPublicEvents(ctx context.Context, viewer EventViewer, afterSequence int64, limit int) (PublicEventPage, error) {
 	if afterSequence < 0 {
 		return PublicEventPage{}, fmt.Errorf("%w: durable cursor cannot be negative", ErrInvalidRequest)
 	}
@@ -74,12 +74,12 @@ func (r *Repository) ListPublicEvents(ctx context.Context, afterSequence int64, 
 	rows, err := tx.QueryContext(ctx, `SELECT source,sequence,event_type,schema_version,
 e.committed_at_us, e.actor_role, e.actor_member_id, e.actor_service_id, e.affected_entity_type,
 e.affected_entity_id, e.affected_revision, e.correlation_id,
-b.service_id, b.represented_member_id,e.target_service_id,e.service_generation,e.lifecycle_state,
+b.service_id, b.represented_member_id,e.target_service_id,e.target_member_id,e.service_generation,e.lifecycle_state,
 resource_type,resource_id,resource_revision,tombstone
 FROM (
- SELECT 'event' source,sequence,event_type,schema_version,committed_at_us,actor_role,actor_member_id,actor_service_id,affected_entity_type,affected_entity_id,affected_revision,correlation_id,target_service_id,service_generation,lifecycle_state,NULL resource_type,NULL resource_id,NULL resource_revision,NULL tombstone FROM (SELECT * FROM durable_events WHERE sequence>? AND sequence<=? ORDER BY sequence LIMIT ?)
+ SELECT 'event' source,sequence,event_type,schema_version,committed_at_us,actor_role,actor_member_id,actor_service_id,affected_entity_type,affected_entity_id,affected_revision,correlation_id,target_service_id,target_member_id,service_generation,lifecycle_state,NULL resource_type,NULL resource_id,NULL resource_revision,NULL tombstone FROM (SELECT * FROM durable_events WHERE sequence>? AND sequence<=? ORDER BY sequence LIMIT ?)
  UNION ALL
- SELECT 'resource',sequence,'service.resource.updated',1,updated_at_us,'service',NULL,service_id,'resource',resource_id,revision,NULL,service_id,generation,NULL,resource_type,resource_id,revision,tombstone FROM (SELECT * FROM service_resources WHERE sequence>? AND sequence<=? AND retired=0 ORDER BY sequence LIMIT ?)
+ SELECT 'resource',sequence,'service.resource.updated',1,updated_at_us,'service',NULL,service_id,'resource',resource_id,revision,NULL,service_id,NULL,generation,NULL,resource_type,resource_id,revision,tombstone FROM (SELECT * FROM service_resources WHERE sequence>? AND sequence<=? AND retired=0 ORDER BY sequence LIMIT ?)
 ) e LEFT JOIN bridge_event_attribution b ON b.event_sequence=e.sequence
 ORDER BY sequence LIMIT ?`, afterSequence, watermark, limit, afterSequence, watermark, limit, limit)
 	if err != nil {
@@ -92,13 +92,13 @@ ORDER BY sequence LIMIT ?`, afterSequence, watermark, limit, afterSequence, wate
 		if err := rows.Scan(&raw.source, &raw.sequence, &raw.eventType, &raw.schemaVersion,
 			&raw.committedAtUS, &raw.actorRole, &raw.actorMemberID, &raw.directServiceID, &raw.entityType,
 			&raw.entityID, &raw.revision, &raw.correlationID,
-			&raw.serviceID, &raw.representedMemberID, &raw.targetServiceID, &raw.serviceGeneration, &raw.lifecycleState,
+			&raw.serviceID, &raw.representedMemberID, &raw.targetServiceID, &raw.targetMemberID, &raw.serviceGeneration, &raw.lifecycleState,
 			&raw.resourceType, &raw.resourceID, &raw.resourceRevision, &raw.tombstone); err != nil {
 			rows.Close()
 			return PublicEventPage{}, fmt.Errorf("scan durable event: %w", err)
 		}
 		page.ThroughSequence = raw.sequence
-		if event, ok := projectPublicEvent(raw); ok {
+		if event, ok := projectPublicEvent(raw); ok && viewer.sees(event) {
 			page.Events = append(page.Events, event)
 		}
 	}
@@ -131,6 +131,7 @@ type storedPublicEvent struct {
 	serviceID           sql.NullString
 	representedMemberID sql.NullString
 	targetServiceID     sql.NullString
+	targetMemberID      sql.NullString
 	serviceGeneration   sql.NullInt64
 	lifecycleState      sql.NullString
 	resourceType        sql.NullString
@@ -219,6 +220,9 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 	if raw.targetServiceID.Valid {
 		event.TargetServiceID = raw.targetServiceID.String
 	}
+	if raw.targetMemberID.Valid {
+		event.TargetMemberID = raw.targetMemberID.String
+	}
 	if raw.serviceGeneration.Valid {
 		value := raw.serviceGeneration.Int64
 		event.ServiceGeneration = &value
@@ -227,4 +231,23 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 		event.LifecycleState = raw.lifecycleState.String
 	}
 	return event, true
+}
+
+// sees is the one rule for who may read a projected event.
+func (v EventViewer) sees(event PublicDurableEvent) bool {
+	if v.Service {
+		return visibleToService(event)
+	}
+	return visibleTo(v.MemberID, event)
+}
+
+// visibleTo is the rule for a member (or an operator with no member, whose
+// memberID is empty): an event addressed to a member goes to that member only.
+func visibleTo(memberID string, event PublicDurableEvent) bool {
+	return event.TargetMemberID == "" || event.TargetMemberID == memberID
+}
+
+// visibleToService is the rule for a service: it never sees member-addressed events.
+func visibleToService(event PublicDurableEvent) bool {
+	return event.TargetMemberID == ""
 }

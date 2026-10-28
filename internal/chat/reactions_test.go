@@ -489,7 +489,7 @@ func TestReactionIsAnEventWithoutMailboxOrWake(t *testing.T) {
 	if err != nil || fmt.Sprint(after.ReadState) != fmt.Sprint(before.ReadState) {
 		t.Fatalf("read state changed: %+v vs %+v, %v", after.ReadState, before.ReadState, err)
 	}
-	page, err := room.repo.ListPublicEvents(room.ctx, 0, 100)
+	page, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -606,7 +606,7 @@ func TestBridgeMessageAdmissionAttributionReplayAndFence(t *testing.T) {
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM bridge_activity_records"); got != 1 {
 		t.Fatalf("bridge activity count = %d", got)
 	}
-	page, err := room.repo.ListPublicEvents(room.ctx, first.Message.AcceptedSequence-1, 10)
+	page, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, first.Message.AcceptedSequence-1, 10)
 	if err != nil || len(page.Events) == 0 {
 		t.Fatalf("bridge events = %#v, %v", page, err)
 	}
@@ -661,7 +661,7 @@ func TestBridgeAdmissionAttributesMessageEventToService(t *testing.T) {
 	if len(result.Message.ReadState) != 1 || result.Message.ReadState[0].State != EntryUnread {
 		t.Fatalf("bridge admission read state = %#v", result.Message.ReadState)
 	}
-	page, err := room.repo.ListPublicEvents(room.ctx, result.Message.AcceptedSequence-1, 10)
+	page, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, result.Message.AcceptedSequence-1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

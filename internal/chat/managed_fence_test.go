@@ -50,7 +50,7 @@ func TestManagedFenceLeavesEntriesUnreadAndAttributesEvent(t *testing.T) {
 	if got, err := room.repo.ManagedFenceStatus(room.ctx, actor, agent.Member.ID); err != nil || got.State != "fenced" || got.Revision != 1 {
 		t.Fatalf("status = %#v, %v", got, err)
 	}
-	events, err := room.repo.ListPublicEvents(room.ctx, 0, 100)
+	events, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
