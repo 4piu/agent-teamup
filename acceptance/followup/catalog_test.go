@@ -26,7 +26,7 @@ var catalog = []catalogRow{
 	{"FUC-3c,3e,3f,3h", nil, "S2: planned"},
 	{"FUC-4a,4b", []string{"TestFUC4TabsCoexistAndReplaceOnlyThemselves"}, "S5 (coded, not this phase)"},
 	{"FUC-4i", []string{"TestFUC4iInvalidTabRefused"}, "S5 (coded, not this phase)"},
-	{"FUC-4c..4h,4j,4k", nil, "S5: planned"},
+	{"FUC-4c,4d,4e,4j,4l; FUC-10", []string{"TestFUC4cSameTabDifferentClientsCoexist", "TestFUC4dReplacedHandleLifetime", "TestFUC4eOneTabLostOtherLives", "TestFUC4jConnectionIDIsStoredNowhere", "TestFUC4lClientAndTabArePairedOrAbsent", "TestFUC10TabChurnIsBounded", "TestFUC10CrashResidueIsSweptAfterRestart"}, "S5 slice (room routes and database; operator stand-in); 4f,4g,4h,4k, launcher/page/revoke/Duplicate Tab are browser-lane or integration"},
 	{"FUC-5a,5c,5d,5e", []string{"TestFUC5aRetiredRestartKey", "TestFUC5cHostRestartPolicyIsValidated", "TestFUC5eRoomCarriesNoRestartPolicy"}, "S4 slice; 5b (A29 on/off/last_state after a room restart), 5f, 5g, 5h need a real worker on the old host: integration, deferred unchanged"},
 	{"FUC-6a..6d,6f", []string{"TestFUC6aBadTemplateIsRefused", "TestFUC6bValidTemplateChangeApplies", "TestFUC6cCoreHasNoAppList", "TestFUC6dNoHostDeclaresTemplates", "TestFUC6fBrokenSchemaDoesNotRefuseStart"}, "S4 slice; 6b Create part, 6e, 6g need a real host: integration, deferred unchanged"},
 	{"FUC-7a", []string{"TestFUC7aHostRecordsLiveInData"}, "S1 piece (old P3 A3 oracle kept at the single database path)"},

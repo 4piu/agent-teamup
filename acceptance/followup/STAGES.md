@@ -34,3 +34,7 @@ Rule: **slice** = the observable is at the room API, CLI, a rebuilt connector or
 | FUC-5a, 5c, 5d, 5e; FUC-6a, 6b (room part), 6c, 6d, 6f; FUC-7b plugin-section arm; FUC-1e start; FUC-1m member-file half | S4 | slice | room files, CLI, `GET /v1/config`, a real session-manager bundle and a tester-owned fixture bundle with config_schemas. The S4-moved arms run with FU_STAGE=S4 |
 | FUC-5b (A29: off, on, last_state after a room restart), 5f (server_stop on every stop), 5g (killed room), 5h (plugin supervision) | S4 | integration | need a real managed worker on the old host stack (A29 calls it interim) and the service-session close code; deferred to the complete redesign candidate, unchanged |
 | FUC-6b Create part, 6e (host changes), 6g (uninstall) | S4 | integration | need a real host Create and a second host bundle; deferred unchanged |
+
+## S5 cases (2026-10-28)
+| FUC-4a, 4b, 4i (existing; 4i now reads A31 Q2), 4c, 4d (A7 retention), 4e, 4j, 4l (A31 Q2 pair rule); FUC-10 (50-tab churn, crash residue swept) | S5 | slice | room routes, the room's database (read-only SQL) and an operator stand-in; no launcher or page |
+| FUC-4f (member removed), 4g (room restart with two stand-ins), 4h (agents unchanged: P3 C1 covers), 4k; A31 Q1 revoke, Q3 Duplicate Tab / `load` nonce, A30 sessionStorage and the Reload banner; FU4-B; I1 (`connection-retry.spec.ts:197-222` "reload creates a new tab" must now read "reload keeps the tab ID", A30) | S5 | integration | need the launcher, a browser page or client logic; owned by the Web UI lane (Codex-Tester-2) |
