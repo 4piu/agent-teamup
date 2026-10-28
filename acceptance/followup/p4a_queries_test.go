@@ -426,17 +426,40 @@ func TestP4aC28bFixedSizeAndC33Budget(t *testing.T) {
 	f, h := p4Room(t)
 	a := f.p4Actor("volume")
 	ch := f.channelID(h)
+	// Both sessions are prerequisites. Keep renewal synchronous with setup,
+	// outside every summary measurement, without a background test goroutine.
+	const renewEvery = 20 * time.Second
+	var nextRenew time.Time
+	renewActors := func(force bool) {
+		if !force && time.Now().Before(nextRenew) {
+			return
+		}
+		for _, actor := range []struct{ name, handle string }{{"human sender", h}, {"agent reader", a.handle}} {
+			r := f.p4JSON("POST", "/v1/session:heartbeat", actor.handle, nil)
+			p4SetupCheck(t, r, 200, "")
+			expires, err := time.Parse(time.RFC3339Nano, r.header.Get("Teamup-Session-Expires-At"))
+			if err != nil || !expires.After(time.Now().Add(renewEvery)) {
+				t.Fatalf("P4A_SETUP_FAILURE: C33 %s heartbeat has no valid lease beyond next renewal", actor.name)
+			}
+			t.Logf("C33 renewed %s until %s", actor.name, expires.Format(time.RFC3339Nano))
+		}
+		nextRenew = time.Now().Add(renewEvery)
+	}
 	var small []byte
 	populationStart := time.Now()
+	renewActors(true)
 	for i := 1; i <= 10000; i++ {
 		if time.Since(populationStart) >= populationBudget {
 			t.Fatalf("P4A_SETUP_FAILURE: C33 API population exceeded %s after %d of 10000 rows; summary budget not measured", populationBudget, i-1)
 		}
+		renewActors(false)
 		f.p4Send(h, ch, []string{a.id}, fmt.Sprintf("volume-%d", i), "normal")
 		if i == 3 {
+			renewActors(true)
 			_, small = f.p4Summary(a, 0)
 		}
 		if i == 3000 {
+			renewActors(true)
 			_, large := f.p4Summary(a, 0)
 			if len(regexp.MustCompile(`:[0-9]+`).ReplaceAll(large, []byte(":0"))) != len(regexp.MustCompile(`:[0-9]+`).ReplaceAll(small, []byte(":0"))) {
 				t.Fatalf("summary grows with history: 3=%d 3000=%d", len(small), len(large))
@@ -444,6 +467,7 @@ func TestP4aC28bFixedSizeAndC33Budget(t *testing.T) {
 		}
 	}
 	t.Logf("C33 API population rows=10000 elapsed=%s", time.Since(populationStart))
+	renewActors(true)
 	start := time.Now()
 	s, _ := f.p4Summary(a, 0)
 	elapsed := time.Since(start)
