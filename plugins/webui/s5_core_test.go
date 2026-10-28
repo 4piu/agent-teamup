@@ -123,3 +123,73 @@ func TestSamePairStreamAdmissionDoesNotCancel(t *testing.T) {
 	}
 	l.cancelTabLeases("")
 }
+
+func TestCloseClientTabsUsesEmptyDeleteAndLeavesOtherClient(t *testing.T) {
+	client := newCoreClient("unused", nil)
+	var mu sync.Mutex
+	opens := 0
+	var closed []string
+	client.httpClient.Transport = budgetTransport(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		status := http.StatusOK
+		body := "{}"
+		if req.URL.Path == "/v1/sessions/operator" {
+			opens++
+			status = 201
+			body = fmt.Sprintf(`{"session_handle":"fake-close-%d","connector_protocol":1}`, opens)
+		}
+		if req.Method == http.MethodDelete {
+			if req.URL.Path != "/v1/session" || req.URL.RawQuery != "" || req.Body != nil {
+				t.Error("close changed DELETE wire")
+			}
+			closed = append(closed, req.Header.Get("Authorization"))
+			status = 204
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	for _, identity := range []struct{ client, tab string }{{testClientID, testTabID}, {testClientID, strings.Repeat("c", 32)}, {"other-client", strings.Repeat("d", 32)}} {
+		ctx := withBrowserConnection(context.Background(), identity.client, identity.tab, testLoadID)
+		if err := client.bootstrapOperator(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := client.closeClientTabs(context.Background(), testClientID); err != nil {
+		t.Fatal(err)
+	}
+	if len(closed) != 2 {
+		t.Fatalf("closed %d sessions, want2", len(closed))
+	}
+	client.mu.Lock()
+	remaining := len(client.tabs)
+	client.mu.Unlock()
+	if remaining != 1 {
+		t.Fatalf("other client's session was removed: %d", remaining)
+	}
+}
+
+func TestExpiredLeaseCallbackCannotEndNewLease(t *testing.T) {
+	f := newCoreFixture(t)
+	scheduler := &tabTestScheduler{}
+	l, err := newLauncher(testBootstrap(t, f.socketPath), Options{AfterFunc: scheduler.afterFunc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, release := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID, true)
+	l.renewTab(testClientID, testTabID, testLoadID)
+	scheduler.mu.Lock()
+	old := scheduler.timers[0]
+	latest := scheduler.timers[len(scheduler.timers)-1]
+	scheduler.mu.Unlock()
+	latest.callback()
+	release()
+	fresh, finish := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID, true)
+	defer finish()
+	old.callback()
+	select {
+	case <-fresh.Done():
+		t.Fatal("old callback expired a different lease with a reused generation")
+	default:
+	}
+	l.cancelTabLeases("")
+}

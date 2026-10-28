@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"math/rand"
 	"testing"
 	"time"
@@ -11,7 +12,9 @@ import (
 // as the current-key index across replacement, closure, expiry and restart.
 func TestHumanSessionModel(t *testing.T) {
 	clock := &fakeClock{now: epoch}
-	manager := newTestManager(t, "human-model", clock, deterministicEntropy(500))
+	entropy := deterministicEntropy(500)
+	manager := newTestManager(t, "human-model", clock, entropy)
+	var retired []Credential
 	type modelSession struct {
 		issued  Issued
 		status  Status
@@ -34,7 +37,7 @@ func TestHumanSessionModel(t *testing.T) {
 		}
 		manager.ReapExpired()
 		key := keys[rng.Intn(len(keys))]
-		switch rng.Intn(6) {
+		switch rng.Intn(7) {
 		case 0, 1:
 			issued, err := manager.Issue(IssueRequest{Role: RoleOperator, ActingMemberID: testActingMember, HumanKey: &key})
 			if err != nil {
@@ -70,6 +73,14 @@ func TestHumanSessionModel(t *testing.T) {
 			}
 		case 4:
 			clock.Advance(31 * time.Second)
+		case 6:
+			for _, m := range model {
+				retired = append(retired, m.issued.Handle)
+			}
+			model = map[string]*modelSession{}
+			current = map[HumanKey]string{}
+			manager = newTestManager(t, fmt.Sprintf("restart-%d", step), clock, entropy)
+
 		case 5:
 			manager.PurgeEnded()
 			for id, m := range model {
@@ -88,6 +99,29 @@ func TestHumanSessionModel(t *testing.T) {
 				m.status = StatusExpired
 				m.ended = now
 				delete(current, m.key)
+			}
+		}
+
+		for _, handle := range retired {
+			if _, err := manager.Lookup(handle); !errors.Is(err, ErrUnauthenticated) {
+				t.Fatalf("step %d restart revived an old handle: %v", step, err)
+			}
+		}
+		live := map[HumanKey]int{}
+		for _, snapshot := range manager.Snapshots() {
+			if snapshot.Status == StatusActive {
+				live[*snapshot.HumanKey]++
+			}
+		}
+		for key, count := range live {
+			if count != 1 || current[key] == "" {
+				t.Fatalf("step %d key %v has %d live sessions", step, key, count)
+			}
+		}
+		for _, key := range keys {
+			_, ok := manager.CurrentHumanSession(key)
+			if ok != (current[key] != "") {
+				t.Fatalf("step %d stale index for %v", step, key)
 			}
 		}
 
@@ -134,5 +168,25 @@ func TestHumanSessionPurgeKeepsSuccessorIndex(t *testing.T) {
 	}
 	if _, err := m.Lookup(old.Handle); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatal(err)
+	}
+}
+
+func TestPurgeEndedUsesCurrentConnectionTimeout(t *testing.T) {
+	clock := &fakeClock{now: epoch}
+	manager := newTestManager(t, "live-timeout", clock, deterministicEntropy(2))
+	issued := mustIssue(t, manager, RoleOperator)
+	manager.Close(issued.Handle)
+	clock.Advance(15 * time.Second)
+	if err := manager.SetConnectionTimeout(20 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	manager.PurgeEnded()
+	if _, err := manager.Lookup(issued.Handle); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("purged before current timeout: %v", err)
+	}
+	clock.Advance(5 * time.Second)
+	manager.PurgeEnded()
+	if _, err := manager.Lookup(issued.Handle); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("retained after current timeout: %v", err)
 	}
 }

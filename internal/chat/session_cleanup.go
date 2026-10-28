@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/storage"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 // DeleteEndedSessionsAtStartup removes only terminal, unreferenced history.
@@ -37,9 +38,6 @@ func deleteEndedSessionRows(ctx context.Context, tx *sql.Tx, cutoff *time.Time) 
 	query := `DELETE FROM logical_sessions WHERE status <> 'active'
  AND NOT EXISTS (SELECT 1 FROM messages WHERE sender_session_id = logical_sessions.session_id)
  AND NOT EXISTS (SELECT 1 FROM mailbox_entries WHERE acknowledged_by_session_id = logical_sessions.session_id)
- AND NOT EXISTS (SELECT 1 FROM deliveries WHERE executing_session_id = logical_sessions.session_id)
- AND NOT EXISTS (SELECT 1 FROM delivery_inputs WHERE owner_session_id = logical_sessions.session_id)
- AND NOT EXISTS (SELECT 1 FROM delivery_input_start_keys WHERE owner_session_id = logical_sessions.session_id)
  AND NOT EXISTS (SELECT 1 FROM agent_members WHERE current_session_id = logical_sessions.session_id)`
 	var args []any
 	if cutoff != nil {

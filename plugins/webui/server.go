@@ -608,13 +608,13 @@ func (launcher *launcher) resetTabDeadlineLocked(key string, lease *tabLease) {
 	if lease.timer != nil {
 		lease.timer.Stop()
 	}
-	lease.timer = launcher.options.AfterFunc(launcher.options.TabLease, func() { launcher.expireTab(key, generation) })
+	lease.timer = launcher.options.AfterFunc(launcher.options.TabLease, func() { launcher.expireTab(key, lease, generation) })
 }
 
-func (launcher *launcher) expireTab(key string, generation uint64) {
+func (launcher *launcher) expireTab(key string, expected *tabLease, generation uint64) {
 	launcher.mu.Lock()
 	lease := launcher.tabLeases[key]
-	if lease == nil || lease.generation != generation {
+	if lease != expected || lease == nil || lease.generation != generation {
 		launcher.mu.Unlock()
 		return
 	}

@@ -301,6 +301,21 @@ databases to bypass schema, pin or identity errors.
 
 ### Web UI pairing and trusted browsers
 
+Each browser tab has its own room connection. Different tabs coexist and keep
+you online while any connection remains live. An ordinary reload keeps that
+tab's ID; duplicating a tab copies it and the room replaces the older
+connection. The older page shows `This tab was replaced by a newer one.` Its
+**Reload** action clears the copied tab ID before reloading, so both pages can
+then remain connected. No message or room history is removed by replacement.
+
+Revoking a trusted browser closes all of that browser's tab connections. Its
+next request shows the trust screen; other trusted browsers keep working.
+A replaced connection remains recognizable for one `connection_timeout_ms`;
+after its ended bearer state is purged, its handle is unknown. Unreferenced
+ended session rows are also cleaned up; history that refers to a session is
+retained. Startup removes already-ended, unreferenced rows before serving.
+
+
 - "Web UI already running for this project": another `teamup webui` holds
   the project. Stop it, or use its address; a crashed one releases the lock
   when its process exits.

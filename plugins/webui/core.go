@@ -110,8 +110,8 @@ func (client *coreClient) wakeOnce(ctx context.Context) error {
 		return ctx.Err()
 	}
 	defer func() { <-client.wakeSlot }()
-	// Not client.mu: an operator bootstrap holds it across the request whose
-	// dial is waking the server.
+	// Not client.mu: bootstrap holds it across the request whose dial is
+	// waking the server.
 	if client.closing.Load() {
 		return errors.New("Teamup operator client is closed")
 	}
@@ -158,7 +158,6 @@ func withBrowserConnection(ctx context.Context, clientID, tab, load string) cont
 }
 
 type tabConn struct {
-	mu       sync.Mutex
 	clientID string
 	handle   roomHandle
 	ended    bool
@@ -166,6 +165,9 @@ type tabConn struct {
 }
 
 func (client *coreClient) tabConnection(ctx context.Context) (*tabConn, browserConnection, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, browserConnection{}, err
+	}
 	identity, ok := ctx.Value(browserConnectionContextKey{}).(browserConnection)
 	if !ok || identity.Client == "" || identity.Key.Tab == "" || identity.Key.Load == "" {
 		return nil, identity, errors.New("browser connection identity is required")
@@ -203,14 +205,15 @@ func (client *coreClient) operatorHandle(ctx context.Context, intent string) (ro
 	return client.connectionHandle(ctx, intent, conn, identity)
 }
 func (client *coreClient) connectionHandle(ctx context.Context, intent string, conn *tabConn, identity browserConnection) (roomHandle, error) {
-	conn.mu.Lock()
-	defer conn.mu.Unlock()
+	client.mu.Lock()
+	defer client.mu.Unlock()
 	if conn.ended {
+		if conn.handle == "" {
+			return "", errors.New("browser room connection is closed")
+		}
 		return conn.handle, nil
 	}
-	client.mu.Lock()
 	tooOld, closed := client.roomTooOld, client.closed
-	client.mu.Unlock()
 	if tooOld != nil {
 		return "", tooOld
 	}
@@ -255,12 +258,10 @@ func (client *coreClient) connectionHandle(ctx context.Context, intent string, c
 		var refusal *errRoomTooOld
 		errors.As(err, &refusal)
 		_ = client.closeHandle(ctx, doc.Handle)
-		client.mu.Lock()
 		if client.roomTooOld == nil {
 			client.roomTooOld = refusal
 			_, _ = fmt.Fprintln(launcherLog, "teamup-webui: "+refusal.Error()+" ("+refusal.diagnostic()+")")
 		}
-		client.mu.Unlock()
 		return "", refusal
 	}
 	conn.handle = doc.Handle
@@ -315,7 +316,7 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 		}
 		response.Body = io.NopCloser(bytes.NewReader(data))
 		replaced := coreErrorCode(data) == "replaced"
-		conn.mu.Lock()
+		client.mu.Lock()
 		if conn.handle == handle {
 			if replaced {
 				conn.ended = true
@@ -326,7 +327,7 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 				conn.handle = ""
 			}
 		}
-		conn.mu.Unlock()
+		client.mu.Unlock()
 		if replaced {
 			client.mu.Lock()
 			if client.tabs[identity.Key] == conn {
@@ -405,13 +406,13 @@ func (client *coreClient) closeTab(ctx context.Context, clientID string, key tab
 	return client.endConnection(ctx, conn)
 }
 func (client *coreClient) endConnection(ctx context.Context, conn *tabConn) error {
-	conn.mu.Lock()
+	client.mu.Lock()
 	conn.ended = true
 	if conn.cancel != nil {
 		conn.cancel()
 	}
 	handle := conn.handle
-	conn.mu.Unlock()
+	client.mu.Unlock()
 	if handle == "" {
 		return nil
 	}
