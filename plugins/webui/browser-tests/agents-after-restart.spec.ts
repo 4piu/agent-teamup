@@ -35,7 +35,7 @@ test("external restart config, absent policy and a literal unknown value are exp
  panel=await reopen(page);await readonlyRestart(panel,"Not set.");
  await expect(panel.getByText(`Not set. ${changeLocation}`,{exact:false})).toBeVisible();
  await request.post(`${mock}/test/at12`,{data:{setting:{mode:"valid",value:"fixture-custom-policy"}}});
- panel=await reopen(page);await readonlyRestart(panel,"fixture-custom-policy");
+ panel=await reopen(page);await readonlyRestart(panel,'"fixture-custom-policy"');
 });
 
 for(const status of [404,500] as const){
