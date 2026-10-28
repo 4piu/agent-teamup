@@ -1,0 +1,15 @@
+# P4 A32 room bounded-window case
+
+`TestP4aA32ExclusiveBeforeSequenceWindow`, slice. Authority: P4 A32 at dev-notes85f51343. Added after tester27dd05e0; other13 cases and driver unchanged. P4a-2/C-34(b)/connector read-ahead values are excluded.
+
+Eligible actor/route: real authenticated enrolled agent reading its own `GET /v1/members/{me}/messages`, with a human sender admitting rows through the real POST /v1/messages API. Shared followup scratch-room and transport helpers; no SQL seed, mocked room or product seam.
+
+1. Admit six distinct normal-priority messages; positively read their actual ascending accepted sequences and initial summary watermark S. Derive D from the second row, not a guessed number. Assert all six are visible and summary max equals the last row.
+2. Query `after_sequence=D&before_sequence=<an existing seed row's sequence>&order=newest&limit=3`. Expect only the two intervening rows, newest first, no has_more. This proves both exclusive boundaries, including a real row exactly at before_sequence. It is the first new-parameter request, so a baseline lacking the parameter fails here; subsequent concurrency checks are explicitly unreached on such a fail-first.
+3. Query `after_sequence=D&before_sequence=S+1&order=newest&limit=3`. Four seed rows are eligible; expect exactly the newest three, has_more=true. Assert every returned sequence is>D and<S+1.
+4. Across16 rounds, admit one newer message in a dedicated writer while the parent reads that same pinned query. Each admitted write must return201/ID. The parent owns all assertions; the writer uses the existing bounded transport, returns status/timing, and cooperatively stops on parent failure. Require at least one overlapping client request interval, or mark setup failure rather than claim concurrency. Every response must still have the exact same IDs/order/limit/has_more and never a sequence above S.
+5. Positively verify22 admitted rows total, a later summary watermark, and that all16 new IDs are selected by the already-supported `after_sequence=S` query with actual sequences>S. Finally raise the bounded limit to100: still exactly the four seed rows in(D,S], has_more=false, despite all newer arrivals.
+
+Bound: ordinary case Go90s/outer105s, per-call transport5s; sixteen small rounds. Both human and agent perform calls each round, renewing within the90s lease. Writer cleanup has a6s join bound after the existing5s call bound; no orphan writer on a failed read. Shared fixture cleanup then stops/removes or retains only the owned scratch room per grant. Record D/S, exact query/status, returned IDs and request interval evidence without handles. Preserve the first failure; zero retries. This is a room slice proof, not connector landing acceptance.
+
+Fail-first requested baseline: exact6dab783594dc6ae5ba241cf4eeeccf4392819176. No run before the integration owner's explicit grant. Reuse pinned core, build only the updated tester binary, run this one named case once, with isolation fingerprints and cleanup. A baseline400/unknown-parameter result is the expected product RED for the first bounded request; it does not prove any later concurrent arm.
