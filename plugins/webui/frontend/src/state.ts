@@ -794,7 +794,7 @@ export class RoomController {
       "The message may have been admitted. Retry only this exact request with its existing key. Sending again may duplicate."} : undefined;
   }
 
-  private openEvents(generation: number, cursor: number): void {
+  private openEvents(generation: number, cursor: number, resumed = false): void {
     const source = this.transport.events(`/api/v1/events?after_sequence=${encodeURIComponent(cursor)}`);
     this.source = source;
     let opened = false;
@@ -906,7 +906,8 @@ export class RoomController {
     source.onerror = () => {
       if (current()) {
         if (!opened) this.failUserRetry(generation, "unreachable");
-        this.recoverStream(generation);
+        // A resumed stream that never opened may be the room refusing this page, which an EventSource can't read (A16).
+        this.recoverStream(generation, undefined, resumed && !opened);
       }
     };
   }
@@ -935,7 +936,7 @@ export class RoomController {
     this.settleUserRetry(attempt);
   }
 
-  private recoverStream(generation: number, error?: string): void {
+  private recoverStream(generation: number, error?: string, probeFirst = false): void {
     if (generation !== this.generation || this.stopped) return;
     this.source?.close();
     this.runtime.setEventStreamConnected(false);
@@ -946,7 +947,7 @@ export class RoomController {
     if (error) { console.warn("Teamup room stream:", error); this.patch({connection: "disconnected", error: lostStreamText, connectionIssue: "response"}); }
     else { this.reportLost(undefined, "unreachable"); this.patch({streamLost: true}); }
     // A dropped stream keeps the view and reopens from its cursor (A9); only a stream that sent something invalid re-reads the room.
-    this.scheduleReconnect(generation, error === undefined && this.state.snapshot !== undefined);
+    this.scheduleReconnect(generation, error === undefined && this.state.snapshot !== undefined, probeFirst);
   }
 
   /**
@@ -960,15 +961,32 @@ export class RoomController {
     else this.patch({connection: "reconnecting"});
   }
 
-  private scheduleReconnect(generation: number, resume = false): void {
+  private scheduleReconnect(generation: number, resume = false, probeFirst = false): void {
     if (this.retryTimer !== undefined || this.stopped) return;
     const delay = Math.min(250 * (2 ** this.retry++), reconnectMaximumMilliseconds);
     this.retryTimer = this.transport.later(() => {
       this.retryTimer = undefined;
       if (generation !== this.generation || this.stopped) return;
-      if (resume) this.openEvents(generation, this.durableCursor);
+      if (resume && probeFirst) void this.resumeAfterGuardedRead(generation);
+      else if (resume) this.openEvents(generation, this.durableCursor, true);
       else void this.resynchronize("reconnecting");
     }, delay);
+  }
+
+  /**
+   * A16: one guarded read before the stream reopens from the same cursor. A refusal (409 teamup_updated, 401 replaced) ends
+   * the tab through the guarded transport; any other failure is one more failed attempt, and the next one reads first again.
+   */
+  private async resumeAfterGuardedRead(generation: number): Promise<void> {
+    try {
+      await this.transport.fetchJSON("/api/v1/project/limits");
+    } catch (error) {
+      if (generation !== this.generation || this.stopped) return;
+      this.reportLost(undefined, connectionIssue(error));
+      this.scheduleReconnect(generation, true, true);
+      return;
+    }
+    if (generation === this.generation && !this.stopped) this.openEvents(generation, this.durableCursor, true);
   }
 
   private scheduleAuthoritativeRefetch(generation: number): void {

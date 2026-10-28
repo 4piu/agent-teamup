@@ -398,6 +398,9 @@ describe("RoomController synchronization", () => {
     const controller = new RoomController(transport);
     await controller.start();
     transport.sources[0].emit("live.snapshot", live());
+    // The room is unreachable for two reads, failing the way fetch does with no server (A16 reads once before each reopen
+    // after a resumed stream failed to open), and answers the third.
+    transport.responses = [new TypeError("Failed to fetch"), new TypeError("Failed to fetch"), {}];
     transport.sources[0].onerror?.();
     expect(controller.current().connection).toBe("reconnecting");
     for (const index of [0, 1]) {
