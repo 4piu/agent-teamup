@@ -40,3 +40,9 @@ C-24f after dismissal now asserts the old handle's401 (no guessed error code), t
 A30 item2 audit: p4a_room_test.go and p4a_queries_test.go create all messages through real HTTP and make no direct recipient inserts, historical-schema construction or no-zero assertions. Historical0001/0011/0022/0023 fixtures are untouched. The post0036 migration test owns the no-zero check; these browser/API cases add no replacement migration oracle.
 
 Planned combined fail-first at product22a132a8: C-24f plus the two pending audited setup cases C-28 and C-28b instructions, one tester binary and pinned baseline core, each once/90s/zero retries. Existing eleven baseline REDs are reused, not re-run. Fail-closed runner stops on setup or unclassified failure. Baseline cases that already pass are recorded PASS, not forced RED. The SQL lifecycle sub-oracle is unexercised if a preceding missing record route fails first. No run until a heavy-slot grant after AT-219 acceptance.
+
+## S3 format-version correction (2026-10-28, msg_d3y9kkz2rvzmgz90wm3h859cyr)
+
+`p4Config` is the only P4a member-config writer. Its flat member override now includes `format_version: 2`, required by S3 `internal/configprovider/members.go:61-64` (verified at core base `22a132a8`). It still writes the same delay, reloads with an empty body and requires `outcome: applied`. Every oracle is unchanged.
+
+Audited all file writers in `acceptance/followup`: the sole member override writer was `p4Config`; `TestFUC7bStatePathKeyIsRefused` edits a plugin section, while S1b session-manager documents and binding registries use their own version-1 schemas and are unchanged. Backup restoration copies existing bytes; other writers produce service commands, binaries, logs or SQL evidence, not member configuration. Historical-schema fixtures are unchanged. No other helper requires this member-format fix. No test, build or runtime run was performed; the developer owns the corrected run.

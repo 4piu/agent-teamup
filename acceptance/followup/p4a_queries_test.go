@@ -233,7 +233,7 @@ func (f *fixture) p4Config(member string, delay int) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		f.t.Fatal(err)
 	}
-	b := []byte(fmt.Sprintf(`{"normal_delay_ms":%d}`, delay))
+	b := []byte(fmt.Sprintf(`{"format_version":2,"normal_delay_ms":%d}`, delay))
 	if err := os.WriteFile(filepath.Join(dir, member+".json"), b, 0600); err != nil {
 		f.t.Fatal(err)
 	}
