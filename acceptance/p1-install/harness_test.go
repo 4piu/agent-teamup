@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/testenv"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -90,6 +91,7 @@ func scratchParent() string {
 
 // TestMain removes the shared builds after the whole run.
 func TestMain(m *testing.M) {
+	testenv.ScrubHostHarness()
 	code := m.Run()
 	if sharedRoot != "" && os.Getenv("P1_KEEP") == "" {
 		_ = os.RemoveAll(sharedRoot)

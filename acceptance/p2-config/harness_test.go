@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/testenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,7 @@ const actionTimeout = 10 * time.Second
 var binary string
 
 func TestMain(m *testing.M) {
+	testenv.ScrubHostHarness()
 	binary = os.Getenv("P2_BINARY")
 	if !filepath.IsAbs(binary) {
 		fmt.Fprintln(os.Stderr, "P2_BINARY must name the absolute exact teamup-core build under test")
