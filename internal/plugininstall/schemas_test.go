@@ -5,8 +5,49 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestDeclaredConfigSchemasDuplicateDeclarationsFlagBothBundles(t *testing.T) {
+	root := testProject(t)
+	for _, id := range []string{"fixture.first", "fixture.second"} {
+		bundle := testBundle(t, "1.0.0")
+		path := filepath.Join(bundle, "manifest.json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err = json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["plugin_id"] = id
+		doc["config_schemas"] = map[string]string{"templates.json": "schema.json"}
+		data, _ = json.Marshal(doc)
+		if err = os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(bundle, "schema.json"), []byte(`{"type":"object"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = InstallLocal(context.Background(), root, bundle); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := DeclaredConfigSchemas(root)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries=%v %v", entries, err)
+	}
+	if entries[0].BundleID == entries[1].BundleID {
+		t.Fatal("duplicate result did not name both bundles")
+	}
+	for _, entry := range entries {
+		if !strings.Contains(entry.Problem, "more than one selected bundle declares templates.json") {
+			t.Fatalf("bundle %s was not flagged: %+v", entry.BundleID, entry)
+		}
+	}
+}
 
 func TestDeclaredConfigSchemasUsesSelectedFilesWithoutEnablement(t *testing.T) {
 	root := testProject(t)

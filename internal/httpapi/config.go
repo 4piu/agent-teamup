@@ -94,7 +94,9 @@ func (server *Server) getConfig(w http.ResponseWriter, r *http.Request, caller s
 	if caller.Role == session.RoleAgent {
 		memberID = caller.ActingMemberID
 	}
-	writeJSON(w, http.StatusOK, server.config.Document(r.Context(), memberID))
+	document := server.config.Document(r.Context(), memberID)
+	document.Problems = nonNilStrings(document.Problems)
+	writeJSON(w, http.StatusOK, document)
 }
 
 func (server *Server) reloadConfig(w http.ResponseWriter, r *http.Request, caller session.Session, _ chat.Actor) {

@@ -78,13 +78,13 @@ func TestConfigShowWithTheRoomStoppedShowsSavedValues(t *testing.T) {
 	}
 }
 
-func TestConfigShowRefusesAnInvalidFolderWithEveryProblemLine(t *testing.T) {
+func TestConfigShowDisplaysWarningClassProblemsAndValidDefaults(t *testing.T) {
 	file, run := stoppedProject(t)
 	if err := os.WriteFile(file, []byte(`{"format_version":2,"excerpt_bytes":1,"nope":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, out, diagnostic := run("show")
-	if code != ExitFailure || out != "" || !strings.Contains(diagnostic, "settings.json: excerpt_bytes:") || !strings.Contains(diagnostic, "settings.json: nope: unknown key") {
+	if code != ExitOK || diagnostic != "" || !strings.Contains(out, "settings.json: excerpt_bytes:") || !strings.Contains(out, "settings.json: nope: unknown key") {
 		t.Fatalf("exit %d, out %q, diagnostic %q", code, out, diagnostic)
 	}
 }

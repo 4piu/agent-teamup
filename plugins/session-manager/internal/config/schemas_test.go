@@ -9,6 +9,18 @@ import (
 	"testing"
 )
 
+func TestRestartPolicyStrictDecodeRejectsWorkerOverrides(t *testing.T) {
+	for _, body := range []string{
+		`{"restart_policy":{"default":"off","workers":{"a":"on"}}}`,
+		`{"restart_policy":{"default":"sometimes"}}`,
+		`{"restart_policy":{"default":3}}`,
+	} {
+		if _, err := (Document{FormatVersion: FormatVersion}).WithSections(nil, json.RawMessage(body)); err == nil {
+			t.Fatalf("invalid policy accepted: %s", body)
+		}
+	}
+}
+
 func TestBundleSchemaPropertiesMatchStrictHostStructs(t *testing.T) {
 	for _, tc := range []struct {
 		file     string

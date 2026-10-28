@@ -15,6 +15,7 @@ import (
 
 // A plugin is handed the room's current revision and only the sections it
 // uses; a reload changes what it is handed, a plugin with no file gets none.
+// Templates without an installed declaring host are not applied.
 func TestRoomConfigHandsEachPluginItsOwnSections(t *testing.T) {
 	configDir := t.TempDir()
 	writeConfigFile(t, configDir, "settings.json", `{"format_version":2}`)
@@ -26,7 +27,7 @@ func TestRoomConfigHandsEachPluginItsOwnSections(t *testing.T) {
 	}
 	manager := room.pluginConfig(plugins.SessionManagerPluginID)
 	if manager.Revision == "" || manager.Revision != room.provider.Current().Revision ||
-		string(manager.Sections["plugin"]) != `{"codex_binary":"/opt/codex"}` || len(manager.Sections["templates"]) == 0 {
+		string(manager.Sections["plugin"]) != `{"codex_binary":"/opt/codex"}` || len(manager.Sections["templates"]) != 0 {
 		t.Fatalf("session manager config = %+v", manager)
 	}
 	if other := room.pluginConfig("teamup.webui"); other.Revision == "" || len(other.Sections) != 0 {
