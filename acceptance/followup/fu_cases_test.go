@@ -182,12 +182,12 @@ func TestFUC3dProtocolFieldShapes(t *testing.T) {
 			r := f.do(http.MethodPost, route, "", body)
 			if a.accept {
 				if r.Status >= 400 {
-					t.Fatalf("%s on %s: inside the valid range and not below the minimum, must be accepted, got %d %s", a.name, route, r.Status, r.Body)
+					t.Errorf("%s on %s: inside the valid range and not below the minimum, must be accepted, got %d %s", a.name, route, r.Status, r.Body)
 				}
 				continue
 			}
 			if r.Status != http.StatusBadRequest || r.errorCode() != "invalid_request" || !strings.Contains(r.errorMessage(), "connector_protocol") {
-				t.Fatalf("%s on %s: want 400 invalid_request naming connector_protocol, got %d %s", a.name, route, r.Status, r.Body)
+				t.Errorf("%s on %s: want 400 invalid_request naming connector_protocol, got %d %s", a.name, route, r.Status, r.Body)
 			}
 		}
 	}
