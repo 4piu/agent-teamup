@@ -34,7 +34,7 @@ async function editCodex(page: Page) {
   const member = page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"});
   await member.getByRole("button", {name: "Actions for Codex 01a0b89d", exact: true}).click();
   await page.getByRole("menuitem", {name: "Edit details", exact: true}).click();
-  return page.getByRole("dialog", {name: "Edit Codex 01a0b89d", exact: true});
+  return page.getByRole("dialog").filter({has:page.getByRole("group",{name:"Picture",exact:true})});
 }
 function pictureWrites(page: Page) {
  const writes: Array<{expected_revision:number;avatar_seed?:string;display_name?:string;description?:string}>=[];

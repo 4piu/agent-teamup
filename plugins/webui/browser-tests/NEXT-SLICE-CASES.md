@@ -44,3 +44,9 @@ Every replacement below is authorized by A24/A25, not an attempt to make old beh
 ## Integration marking
 
 `real-room.spec.ts`'s legacy whole-room project alias case is remapped and explicitly annotated `integration`: external config name, second-tab reload and unchanged room identity. It is not run against that legacy full harness now; AT220-01 has independent slice coverage above. Existing W6-06/06b remain deferred to S5 for real replacement lifecycle. W6-09's replaced-frame slice arm does not claim that lifecycle proof. No direct-message composer cases are silently included.
+
+## First-run checkpoint
+
+Partial raw evidence is at `teamup-work/logs/P7/next-slice/fail-first/run-01/` on tester `297c1d96`, baseline content `cffbcd46`: desktop nine requirement REDs plus one setup failure (`AT220-01`, `write EPIPE`), phone ten not run. The batch was stopped because no heavy slot had been granted; these are retained observations, not an authorized completed fail-first batch or acceptance. No rerun occurred. All ten started rooms cleaned up, user-file fingerprints unchanged.
+
+After this checkpoint, the member-dialog locator is made stable across a name update: use the dialog containing the Picture group after checking its original accessible name during setup. Otherwise an old-name locator could falsely report the still-open renamed dialog as closed. This changes no oracle and needs runtime validation on the next granted run. All other case mechanics remain as at `297c1d96`. The next authorized batch must establish the new head's fail-first, the phone cases, and AT220-01 after its setup cause is resolved. Legacy fixture remaps are authored/syntax-checked only, not runtime-validated.

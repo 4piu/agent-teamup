@@ -27,7 +27,7 @@ async function target(){
 async function edit(page:Page,name="Avatar target"){
  const toggle=page.getByRole("button",{name:"Members",exact:true});if(page.viewportSize()!.width<600&&await toggle.getAttribute("aria-expanded")!=="true")await toggle.click();
  await page.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Edit details",exact:true}).click();
- const dialog=page.getByRole("dialog",{name:`Edit ${name}`,exact:true});await expect(dialog,"setup: real member form").toBeVisible();return dialog;
+ const dialog=page.getByRole("dialog",{name:`Edit ${name}`,exact:true});await expect(dialog,"setup: real member form").toBeVisible();return page.getByRole("dialog").filter({has:page.getByRole("group",{name:"Picture",exact:true})});
 }
 async function choose(dialog:Locator){const picture=dialog.getByRole("radio",{name:"Picture 3",exact:true});const src=await picture.evaluate(input=>input.closest("label")!.querySelector("img")!.src);await picture.check();return src;}
 function writes(page:Page,id:string){const result:unknown[]=[];page.on("request",r=>{if(new URL(r.url()).pathname.endsWith(`/api/v1/members/${id}`)&&r.method()==="PATCH")result.push(r.postDataJSON());});return result;}
