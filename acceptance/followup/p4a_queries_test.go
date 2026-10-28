@@ -30,10 +30,10 @@ func (f *fixture) p4Channel(h, name string) string {
 		}
 	}
 	_ = json.Unmarshal(r.body, &d)
-	if d.Channel.ID == "" {
+	if d.ID == "" {
 		f.t.Fatalf("fixture channel: %s", r.body)
 	}
-	return d.Channel.ID
+	return d.ID
 }
 func (f *fixture) p4Cohort(op, ch string, ids ...string) {
 	r := f.p4Request("GET", "/v1/channels/"+ch, op, nil, "")
@@ -44,7 +44,7 @@ func (f *fixture) p4Cohort(op, ch string, ids ...string) {
 		}
 	}
 	_ = json.Unmarshal(r.body, &d)
-	p4Check(f.t, f.p4JSON("PUT", "/v1/channels/"+ch+"/cohort", op, map[string]any{"expected_revision": d.Channel.Revision, "member_ids": ids}), 200, "")
+	p4Check(f.t, f.p4JSON("PUT", "/v1/channels/"+ch+"/cohort", op, map[string]any{"expected_revision": d.Revision, "member_ids": ids}), 200, "")
 }
 func p4VisibleRoom(t *testing.T) *p4Visibility {
 	t.Helper()
