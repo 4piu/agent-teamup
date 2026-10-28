@@ -128,8 +128,9 @@ live unconfirmed-cancellation escalation remains unverified.
 
 ## Back up the room
 
-`teamup backup [--to <dir>]` writes a consistent copy of the room's state. A
-backup includes the databases of hosts running on this machine. A remote host is backed up by its own means.
+`teamup backup [--to <dir>]` writes a consistent copy of the room's state.
+
+A backup includes the databases of hosts running on this machine. A remote host is backed up by its own means.
 
 ## Stop deliberately
 
