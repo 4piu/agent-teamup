@@ -23,24 +23,26 @@ type p4Visibility struct {
 
 func (f *fixture) p4Channel(h, name string) string {
 	r := f.p4JSON("POST", "/v1/channels", h, map[string]any{"name": name})
-	p4Check(f.t, r, 201, "")
+	p4SetupCheck(f.t, r, 201, "")
 	var d struct {
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(r.body, &d)
 	if d.ID == "" {
-		f.t.Fatalf("fixture channel: %s", r.body)
+		f.t.Fatalf("P4A_SETUP_FAILURE: fixture channel: %s", r.body)
 	}
 	return d.ID
 }
 func (f *fixture) p4Cohort(op, ch string, ids ...string) {
 	r := f.p4Request("GET", "/v1/channels/"+ch, op, nil, "")
-	p4Check(f.t, r, 200, "")
+	p4SetupCheck(f.t, r, 200, "")
 	var d struct {
 		Revision int `json:"revision"`
 	}
-	_ = json.Unmarshal(r.body, &d)
-	p4Check(f.t, f.p4JSON("PUT", "/v1/channels/"+ch+"/cohort", op, map[string]any{"expected_revision": d.Revision, "member_ids": ids}), 200, "")
+	if err := json.Unmarshal(r.body, &d); err != nil || d.Revision < 1 {
+		f.t.Fatalf("P4A_SETUP_FAILURE: invalid channel revision: %s", r.body)
+	}
+	p4SetupCheck(f.t, f.p4JSON("PUT", "/v1/channels/"+ch+"/cohort", op, map[string]any{"expected_revision": d.Revision, "member_ids": ids}), 200, "")
 }
 func p4VisibleRoom(t *testing.T) *p4Visibility {
 	t.Helper()
@@ -64,15 +66,56 @@ func (v *p4Visibility) emit(prefix string) (visible, hidden []string) {
 	visible = append(visible, f.p4Send(v.human, v.base, []string{v.m.id}, prefix+" private M", "urgent"))
 	return
 }
+
+// Durable SSE names describe the envelope; the JSON names the room event.
+func p4Event(fr frame, event string) (string, bool) {
+	if fr.Event != "durable.event" {
+		return "", false
+	}
+	var d struct {
+		Type       string `json:"event_type"`
+		ResourceID string `json:"resource_id"`
+	}
+	if json.Unmarshal([]byte(fr.Data), &d) != nil || d.Type != event {
+		return "", false
+	}
+	return d.ResourceID, true
+}
 func p4Contains(l *ledger, event, id string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, fr := range l.frames {
-		if fr.Event == event && strings.Contains(fr.Data, id) {
+		if resource, ok := p4Event(fr, event); ok && resource == id {
 			return true
 		}
 	}
 	return false
+}
+func p4Count(l *ledger, event string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, fr := range l.frames {
+		if _, ok := p4Event(fr, event); ok {
+			n++
+		}
+	}
+	return n
+}
+func (f *fixture) p4PositiveControl(l *ledger, ids []string) {
+	f.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		ready := true
+		for _, id := range ids {
+			ready = ready && p4Contains(l, "message.accepted", id)
+		}
+		if ready {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.t.Fatalf("P4A_SETUP_FAILURE: positive control did not establish stream events: %s", l.text())
 }
 func (f *fixture) p4StreamAssert(l *ledger, visible, hidden []string) {
 	f.t.Helper()
@@ -107,7 +150,7 @@ func (f *fixture) p4StreamAssert(l *ledger, visible, hidden []string) {
 	}
 }
 func (v *p4Visibility) seen(a p4Actor, ids ...string) {
-	p4Check(v.f.t, v.f.p4JSON("POST", "/v1/members/"+a.id+"/inbox:seen", a.handle, map[string]any{"ids": ids}), 200, "")
+	p4SetupCheck(v.f.t, v.f.p4JSON("POST", "/v1/members/"+a.id+"/inbox:seen", a.handle, map[string]any{"ids": ids}), 200, "")
 }
 func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	v := p4VisibleRoom(t)
@@ -116,7 +159,7 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	visible, hidden := v.emit("replay")
 	// Positive control proves hidden-X and private-N events exist before exclusion.
 	control := f.openLedger(v.n.handle, cursor)
-	f.p4StreamAssert(control, append([]string{visible[0]}, hidden...), nil)
+	f.p4PositiveControl(control, append([]string{visible[0]}, hidden...))
 	replay := f.openLedger(v.m.handle, cursor)
 	f.p4StreamAssert(replay, visible, hidden)
 	live := f.openLedger(v.m.handle, f.through(v.human))
@@ -151,32 +194,39 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	}
 	f.p4Instruction(v.operator, "/v1/room/instructions", "room instructions")
 	f.waitFor(5*time.Second, func() bool {
-		return p4Contains(live, "channel.instructions.updated", v.y) && live.count("room.instructions.updated") > 0
+		return p4Contains(live, "channel.instructions.updated", v.y) && p4Count(live, "room.instructions.updated") > 0
 	}, "visible instruction events")
 	f.p4Config(v.m.id, 2000)
-	f.waitFor(5*time.Second, func() bool { return live.count("config.changed") > 0 }, "addressed config.changed")
-	roomBefore := live.count("config.changed")
+	f.waitFor(5*time.Second, func() bool { return p4Count(live, "config.changed") > 0 }, "addressed config.changed")
+	roomBefore := p4Count(live, "config.changed")
 	f.must("config", "set", "low_delay_ms", "1234")
-	f.waitFor(5*time.Second, func() bool { return live.count("config.changed") > roomBefore }, "room-wide config.changed")
-	before := live.count("config.changed")
+	f.waitFor(5*time.Second, func() bool { return p4Count(live, "config.changed") > roomBefore }, "room-wide config.changed")
+	before := p4Count(live, "config.changed")
 	f.p4Config(v.n.id, 3000)
 	// A later visible message is a stream barrier after the other-target event.
 	barrier := f.p4Send(v.human, v.base, []string{v.m.id}, "config barrier", "normal")
 	f.p4StreamAssert(live, []string{barrier}, nil)
-	if live.count("config.changed") != before {
+	if p4Count(live, "config.changed") != before {
 		t.Fatalf("other member config leaked: %s", live.text())
 	}
 }
 func (f *fixture) p4Instruction(op, path, text string) {
+	f.t.Helper()
 	r := f.p4Request("GET", path, op, nil, "")
-	p4Check(f.t, r, 200, "")
 	var d struct {
 		Revision int `json:"revision"`
 	}
-	if json.Unmarshal(r.body, &d) != nil {
-		f.t.Fatal("instruction decode")
+	if r.status == 404 && strings.HasPrefix(path, "/v1/channels/") {
+		// Absent channel instruction is normal. Verify the refusal, then initialize
+		// through the same revision-zero PUT as TestInstructionEmptyTextHTTPUpdate.
+		p4SetupCheck(f.t, r, 404, "not_found")
+	} else {
+		p4SetupCheck(f.t, r, 200, "")
+		if err := json.Unmarshal(r.body, &d); err != nil {
+			f.t.Fatalf("P4A_SETUP_FAILURE: instruction decode: %v", err)
+		}
 	}
-	p4Check(f.t, f.p4JSON("PUT", path, op, map[string]any{"expected_revision": d.Revision, "text": text}), 200, "")
+	p4SetupCheck(f.t, f.p4JSON("PUT", path, op, map[string]any{"expected_revision": d.Revision, "text": text}), 200, "")
 }
 func (f *fixture) p4Config(member string, delay int) {
 	dir := filepath.Join(f.teamup(), "config", "members")
@@ -187,7 +237,15 @@ func (f *fixture) p4Config(member string, delay int) {
 	if err := os.WriteFile(filepath.Join(dir, member+".json"), b, 0600); err != nil {
 		f.t.Fatal(err)
 	}
-	p4Check(f.t, f.p4JSON("POST", "/v1/config:reload", f.operator(), map[string]any{}), 200, "")
+	// Reload requires an empty body, not a JSON object.
+	r := f.p4JSON("POST", "/v1/config:reload", f.operator(), nil)
+	p4SetupCheck(f.t, r, 200, "")
+	var result struct {
+		Outcome string `json:"outcome"`
+	}
+	if json.Unmarshal(r.body, &result) != nil || result.Outcome != "applied" {
+		f.t.Fatalf("P4A_SETUP_FAILURE: override reload was not applied: %s", r.body)
+	}
 }
 
 type p4Document struct {
@@ -294,7 +352,7 @@ func TestP4aC28bSummaryVisibility(t *testing.T) {
 		p4Check(t, f.p4Request("GET", a.messages()+":summary?after_sequence=0", v.m.handle, nil, ""), 404, "not_found")
 	}
 	old := v.m
-	v.m.handle = f.connect(v.m.subject, v.m.subject, nil).Handle
+	v.m = f.p4Reconnect(v.m)
 	p4Check(t, f.p4Request("GET", old.messages()+":summary?after_sequence=0", old.handle, nil, ""), 401, "replaced")
 }
 func bytesEqualJSON(a, b json.RawMessage) bool {

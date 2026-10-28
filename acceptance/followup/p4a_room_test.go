@@ -50,7 +50,7 @@ func (f *fixture) p4Request(method, path, handle string, body []byte, revision s
 	}
 	return p4Reply{resp.StatusCode, resp.Header.Clone(), b}
 }
-func p4Check(t *testing.T, r p4Reply, status int, code string) {
+func p4Verify(t *testing.T, r p4Reply, status int, code, prefix string) {
 	t.Helper()
 	var e struct {
 		Error struct {
@@ -58,16 +58,36 @@ func p4Check(t *testing.T, r p4Reply, status int, code string) {
 		}
 	}
 	_ = json.Unmarshal(r.body, &e)
-	if r.status != status || (code != "" && e.Error.Code != code) {
-		t.Fatalf("want HTTP %d %s; got HTTP %d %s", status, code, r.status, r.body)
+	if r.status == 0 {
+		t.Fatalf("P4A_SETUP_FAILURE: transport failed: %s", r.body)
 	}
+	if r.status != status || (code != "" && e.Error.Code != code) {
+		t.Fatalf("%s: want HTTP %d %s; got HTTP %d %s", prefix, status, code, r.status, r.body)
+	}
+}
+func p4Check(t *testing.T, r p4Reply, status int, code string) {
+	t.Helper()
+	p4Verify(t, r, status, code, "P4A_PRODUCT_FAILURE")
+}
+func p4SetupCheck(t *testing.T, r p4Reply, status int, code string) {
+	t.Helper()
+	p4Verify(t, r, status, code, "P4A_SETUP_FAILURE")
+}
+func (f *fixture) p4Reconnect(a p4Actor) p4Actor {
+	f.t.Helper()
+	c := f.connect(a.subject, a.subject, nil)
+	if c.Handle == "" {
+		f.t.Fatalf("P4A_SETUP_FAILURE: reconnect: %d %s", c.Result.Status, c.Result.Body)
+	}
+	a.handle = c.Handle
+	return a
 }
 func (f *fixture) p4Actor(name string) p4Actor {
 	f.t.Helper()
 	id := f.enroll(name, name)
 	c := f.connect(name, name, nil)
 	if c.Handle == "" {
-		f.t.Fatalf("fixture precondition: bootstrap %s: %d %s", name, c.Result.Status, c.Result.Body)
+		f.t.Fatalf("P4A_SETUP_FAILURE: bootstrap %s: %d %s", name, c.Result.Status, c.Result.Body)
 	}
 	return p4Actor{id, name, c.Handle}
 }
@@ -179,7 +199,7 @@ func TestP4aC24eReplaced(t *testing.T) {
 	old := a
 	c := f.connect(a.subject, a.subject, nil)
 	if c.Handle == "" {
-		t.Fatalf("fixture precondition reconnect: %s", c.Result.Body)
+		t.Fatalf("P4A_SETUP_FAILURE: reconnect: %s", c.Result.Body)
 	}
 	a.handle = c.Handle
 	for _, m := range []string{"GET", "PUT"} {
@@ -201,13 +221,13 @@ func TestP4aC24fLifecycle(t *testing.T) {
 	p4Check(t, f.p4Put(a, []byte(`{"persist":1}`), "0"), 204, "")
 	before := f.p4Get(a)
 	f.restart()
-	a.handle = f.connect(a.subject, a.subject, nil).Handle
+	a = f.p4Reconnect(a)
 	p4Same(t, before, f.p4Get(a))
 	h = f.sender()
 	m := f.member(h, a.id)
 	r = f.p4JSON("POST", "/v1/members/"+a.id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "p4-dismiss"})
 	if r.status != 200 && r.status != 202 {
-		t.Fatalf("fixture dismissal: %d %s", r.status, r.body)
+		t.Fatalf("P4A_SETUP_FAILURE: fixture dismissal: %d %s", r.status, r.body)
 	}
 	p4Check(t, f.p4Get(a), 404, "not_found")
 	if f.member(h, a.id).ID != a.id {
@@ -245,14 +265,14 @@ func (f *fixture) p4JSON(method, path, handle string, body any) p4Reply {
 func (f *fixture) p4Send(handle, channel string, recipients []string, text, priority string) string {
 	f.t.Helper()
 	r := f.p4JSON("POST", "/v1/messages", handle, map[string]any{"channel_id": channel, "recipient_member_ids": recipients, "content": map[string]any{"format": "text/plain", "text": text}, "priority": priority})
-	p4Check(f.t, r, 201, "")
+	p4SetupCheck(f.t, r, 201, "")
 	var d struct {
 		Message struct {
 			ID string `json:"id"`
 		}
 	}
 	if json.Unmarshal(r.body, &d) != nil || d.Message.ID == "" {
-		f.t.Fatalf("fixture send: %s", r.body)
+		f.t.Fatalf("P4A_SETUP_FAILURE: fixture send: %s", r.body)
 	}
 	return d.Message.ID
 }
