@@ -34,6 +34,8 @@ type State struct {
 	Problems     []Problem
 	HostProblems map[string]string
 	files        map[string][]byte
+	// unloadedFiles identifies declared files excluded by a bundle problem.
+	unloadedFiles map[string]bool
 }
 
 // Files returns a copy of every file's relative name and content.
@@ -149,7 +151,7 @@ func load(root string, opts Options) (State, map[string]string, []Problem) {
 func loadFiles(names []string, read func(string) ([]byte, bool, error), opts Options) (State, map[string]string, []Problem) {
 	validators, bundleProblems, hostProblems, skipped := schemaValidators(opts)
 	var problems []Problem
-	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}, HostProblems: hostProblems, Problems: bundleProblems}
+	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}, HostProblems: hostProblems, Problems: bundleProblems, unloadedFiles: skipped}
 	digests := map[string]string{}
 	for _, name := range names {
 		data, present, err := read(name)
@@ -400,6 +402,9 @@ func (p *Provider) diffLocked(old, next State) Change {
 			verb = "added"
 		case had && !has:
 			verb = "removed"
+		}
+		if next.unloadedFiles[name] {
+			verb = "not applied; the host is not loaded."
 		}
 		change.Lines = append(change.Lines, fmt.Sprintf("%s: %s", name, verb))
 		sections[SectionOf(name)] = true

@@ -455,7 +455,9 @@ continues to apply. Warnings remain in `teamup config show` and the server log
 until a successful reload. A malformed whole `settings.json` refuses startup.
 A missing or broken bundle schema leaves that bundle's host unloaded while
 the room starts. At reload, its declared files are excluded while the rest of
-the configuration applies; the bundle problem line remains visible. Repair or
+the configuration applies; the bundle problem line remains visible. A changed
+file belonging to that bundle reports `<file>: not applied; the host is not loaded.`
+instead of `changed`. Repair or
 reinstall the bundle and successfully reload to
 retry its enabled host. These configuration changes never restart an already
 running worker.

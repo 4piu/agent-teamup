@@ -114,3 +114,49 @@ func TestBrokenBundleDoesNotBlockOtherReloadsAndClearsAfterRepair(t *testing.T) 
 		t.Fatal("fixed bundle still blocked")
 	}
 }
+
+func TestReloadUnloadedBundleFilesAreReportedNotApplied(t *testing.T) {
+	root := newRoot(t)
+	files := []string{templatesFile, "plugins/broken.host.json", "plugins/healthy.host.json"}
+	for _, file := range files {
+		put(t, root, file, `{"value":"before"}`)
+	}
+	opts := Options{HostSchemaFiles: func() []string { return files }, HostSchemas: func(file string) (HostSchema, bool) {
+		host := "broken.host"
+		schema := []byte(`{"type":"object"}`)
+		if file == "plugins/healthy.host.json" {
+			host = "healthy.host"
+		}
+		if file == templatesFile {
+			schema = []byte(`{`)
+		}
+		return HostSchema{Host: host, Path: file + ".schema", Schema: schema}, true
+	}}
+	p, problems := Open(root, opts)
+	if p == nil || len(problems) != 0 {
+		t.Fatalf("open: %v", problems)
+	}
+	for _, file := range files {
+		put(t, root, file, `{"value":"after"}`)
+	}
+	result := p.Reload()
+	if !result.Applied {
+		t.Fatalf("reload: %+v", result)
+	}
+	lines := map[string]bool{}
+	for _, line := range result.Change.Lines {
+		lines[line] = true
+	}
+	for _, file := range []string{templatesFile, "plugins/broken.host.json"} {
+		if !lines[file+": not applied; the host is not loaded."] || lines[file+": changed"] {
+			t.Errorf("unloaded file %s: %v", file, result.Change.Lines)
+		}
+	}
+	if !lines["plugins/healthy.host.json: changed"] {
+		t.Errorf("healthy change not reported: %v", result.Change.Lines)
+	}
+	problem, blocked := p.HostSchemaProblem("broken.host")
+	if !blocked || !lines[problem] {
+		t.Errorf("bundle problem missing from output: %v", result.Change.Lines)
+	}
+}
