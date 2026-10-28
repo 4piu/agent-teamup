@@ -41,3 +41,7 @@ Consequently seven cases at each width still demand a removed action: C-2; C-3 s
 The eighth former failure, attachment sending while live events fail, needs only the A6/A9 notice mapping; all attachment oracles remain unchanged. The five formerly passing cases remain unchanged.
 
 This is mock-only maintenance evidence, not real-room acceptance. Raw run output, JSON per-case results and cleanup/isolation evidence are under `teamup-work/logs/P7/AT221/`.
+
+## Review T1: restore the scrolled-back precondition
+
+Both C-7 variants now first prove that populated history is scrollable, set `#message-scroller.scrollTop = 0`, cross two paint frames and require top=0 before the first loss. Every recovery round requires top=0, the same first message ID and its same relative row offset (within 1 CSS pixel), with before/after evidence attached. A26's counts remain exactly unchanged: one attempt per round, max one in flight, same cursor, and **zero snapshot, history and probe reads**. No older-page count exclusion is introduced: this fixture's programmatic scroll is the original precondition, not a wheel/touch paging gesture. Any unexpected paging request still fails the unchanged zero-history count. The S5/I1 tab-lifetime case is unchanged.

@@ -109,8 +109,18 @@ test("C-3 pre-open A26: eight serial attempts follow P3 backoff through its 10 s
   await info.attach("a26-backoff.json", {body: JSON.stringify({lost, attempts: log.attempts, failure_times: failures, expected_delays: delays, observed_intervals: intervals, counts: log.counts}), contentType: "application/json"});
 });
 for (const repeated of [false, true]) {
-  test(`C-7 ${repeated ? "rapid repeated loss/restore" : "one loss"} A26: one attempt owns the connection while recovery is pending`, async ({page}) => {
+  test(`C-7 ${repeated ? "rapid repeated loss/restore" : "one loss"} A26: one attempt owns recovery while scrolled back`, async ({page}, info) => {
     const log = await recoveryPage(page);
+    const scroller = page.locator("#message-scroller");
+    expect(await scroller.evaluate(node => node.scrollHeight > node.clientHeight), "setup: populated history actually scrolls").toBe(true);
+    await scroller.evaluate(node => {node.scrollTop = 0;});
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const position = () => scroller.evaluate(node => {
+      const row = node.querySelector("li[data-message-id]")!;
+      return {top: node.scrollTop, first: row.getAttribute("data-message-id"), offset: row.getBoundingClientRect().top - node.getBoundingClientRect().top};
+    });
+    const before = await position();
+    expect(before.top, "setup: reader is scrolled to the top, away from the newest messages").toBe(0);
     const rounds = repeated ? 3 : 1;
     for (let round = 0; round < rounds; round++) {
       let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
@@ -122,6 +132,11 @@ for (const repeated of [false, true]) {
         await page.waitForTimeout(1100);
         expect(log.attempts).toHaveLength(round + 1); expect(log.maximum()).toBe(1);
         release(); await recovered(page);
+        const after = await position();
+        expect(after.top, "C-7: recovery keeps the reader scrolled back").toBe(0);
+        expect(after.first).toBe(before.first);
+        expect(Math.abs(after.offset - before.offset), "C-7: same first-row anchor relative to the scroller").toBeLessThanOrEqual(1);
+        await info.attach(`c7-scroll-round-${round + 1}.json`, {body: JSON.stringify({before, after, counts: log.counts, attempts: log.attempts.length, maximum_in_flight: log.maximum()}), contentType: "application/json"});
       } finally {release();}
     }
     resumeOnly(log, rounds, 0);
