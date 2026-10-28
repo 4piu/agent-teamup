@@ -56,6 +56,6 @@ export function AgentsAfterRestartControl({store}: {store: AgentsAfterRestartSto
   return <FormSection title="Managed agents"><FormRow label="After the server restarts">
     {state.kind === "loading" && <p role="status">Loading…</p>}
     {state.kind === "error" && <Alert tone="error" title="Couldn't load restart behavior" detail={state.message} action={{label: "Try again", onClick: () => void store.load()}} />}
-    {state.kind === "value" && <p>{policyLabel(state.value)} Change it in plugins/teamup.session-manager.json.</p>}
+    {state.kind === "value" && <p>{policyLabel(state.value)}{state.value === undefined ? "" : "."} Change it in plugins/teamup.session-manager.json.</p>}
   </FormRow></FormSection>;
 }
