@@ -1198,18 +1198,14 @@ func protocolRefusal(client int) (apiError, bool) {
 // a client newer than the room is accepted.
 const maxProtocolNumber = 1<<53 - 1
 
-// protocolNumber is a request's connector_protocol. Missing and null read as 0,
-// an older client; a value that is not a whole number from 0 to 2^53-1 is
-// malformed and fails the decode, which answers 400 invalid_request naming the
+// protocolNumber is a request's connector_protocol. A missing field never reaches
+// this decoder and reads as 0, an older client. An explicit null is not a number,
+// so it is malformed like any value that is not a whole number from 0 to 2^53-1 and fails the decode, which answers 400 invalid_request naming the
 // field.
 type protocolNumber int
 
 func (n *protocolNumber) UnmarshalJSON(data []byte) error {
 	text := string(bytes.TrimSpace(data))
-	if text == "null" {
-		*n = 0
-		return nil
-	}
 	value, err := strconv.ParseInt(text, 10, 64)
 	if err != nil || value < 0 || value > maxProtocolNumber {
 		return errors.New("connector_protocol must be a whole number from 0 to 9007199254740991")

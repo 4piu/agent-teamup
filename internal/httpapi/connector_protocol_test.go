@@ -51,7 +51,7 @@ func TestNewerConnectorProtocolIsAccepted(t *testing.T) {
 // an older client and keep 409; there is no other upper bound.
 func TestConnectorProtocolMalformedValuesAreInvalidRequests(t *testing.T) {
 	for name, value := range map[string]string{
-		"negative": `-1`, "above 2^53-1": `9007199254740992`, "fraction": `1.5`, "text": `"1"`, "exponent": `1e2`, "object": `{}`,
+		"negative": `-1`, "null": `null`, "above 2^53-1": `9007199254740992`, "fraction": `1.5`, "text": `"1"`, "exponent": `1e2`, "object": `{}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
@@ -69,9 +69,9 @@ func TestConnectorProtocolMalformedValuesAreInvalidRequests(t *testing.T) {
 	}
 }
 
-func TestConnectorProtocolZeroNullAndMissingStillAnOlderClient(t *testing.T) {
+func TestConnectorProtocolZeroAndMissingStillAnOlderClient(t *testing.T) {
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
-	for _, body := range []string{`{"attach_human":false}`, `{"attach_human":false,"connector_protocol":0}`, `{"attach_human":false,"connector_protocol":null}`} {
+	for _, body := range []string{`{"attach_human":false}`, `{"attach_human":false,"connector_protocol":0}`} {
 		response := fixture.rawRequest(http.MethodPost, "/v1/sessions/operator", body, "", nil)
 		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"code":"teamup_updated"`) {
 			t.Fatalf("%s = %d %s, want 409 teamup_updated", body, response.Code, response.Body.String())
