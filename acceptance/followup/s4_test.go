@@ -344,9 +344,15 @@ func TestFUC6fBrokenBundleAtReloadIsIsolated(t *testing.T) {
 	if !strings.Contains(out, "restart_policy") && !strings.Contains(out, hostSection) {
 		t.Errorf("the healthy host's section change was not reported as applied:\n%s", out)
 	}
-	// Whether the broken bundle's own file counts as "not applied" is question Q-A32
-	// to Claude-Delivery-PM: the room lists it as changed while the host is unloaded.
-	t.Logf("reload output with the broken bundle:\n%s", out)
+	// A33: an unloaded bundle's own changed file prints `<file>: not applied; the
+	// host is not loaded.`, never `changed`, next to the bundle's problem line.
+	const notApplied = "plugins/fu.changes.json: not applied; the host is not loaded."
+	if !strings.Contains(out, notApplied) {
+		t.Errorf("the reload output lacks %q:\n%s", notApplied, out)
+	}
+	if strings.Contains(out, "plugins/fu.changes.json: changed") {
+		t.Errorf("the unloaded bundle's file is reported as changed:\n%s", out)
+	}
 	// Repair: the first reload after it clears the problem and the host loads.
 	for p, data := range original {
 		if err := os.WriteFile(p, data, 0o600); err != nil {
