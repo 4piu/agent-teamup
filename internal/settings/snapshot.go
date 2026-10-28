@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
+	"sort"
 	"strings"
 )
 
@@ -173,4 +175,40 @@ func roomRevision(values RoomValues) (string, error) {
 	}
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:])[:RevisionLength], nil
+}
+
+// EffectiveFor is the room's snapshot with one member's overrides applied. It
+// is pure: the overrides come from the caller, so this package knows nothing
+// of where they are kept. The revision is the hash of exactly the effective
+// values, so a change to one member's overrides never moves another member's
+// revision, and a member without overrides gets the hash of the room values.
+// An unknown key or a value outside its range is refused, naming the key.
+func EffectiveFor(room Snapshot, overrides map[string]int64) (Snapshot, error) {
+	values := room.Values
+	field := reflect.ValueOf(&values).Elem()
+	fieldType := field.Type()
+	index := make(map[string]int, fieldType.NumField())
+	for i := 0; i < fieldType.NumField(); i++ {
+		index[strings.Split(fieldType.Field(i).Tag.Get("json"), ",")[0]] = i
+	}
+	names := make([]string, 0, len(overrides))
+	for name := range overrides {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		i, known := index[name]
+		if !known {
+			return Snapshot{}, fmt.Errorf("%s is not a setting a member can override", name)
+		}
+		field.Field(i).SetInt(overrides[name])
+	}
+	if err := values.Settings(Defaults().DormantProbeIntervalMS).Validate(); err != nil {
+		return Snapshot{}, err
+	}
+	revision, err := roomRevision(values)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{Revision: revision, Values: values}, nil
 }
