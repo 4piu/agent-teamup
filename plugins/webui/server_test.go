@@ -40,6 +40,7 @@ type coreFixture struct {
 	messages                atomic.Int32
 	streams                 atomic.Int32
 	rejectAuth              atomic.Bool
+	roomProtocol            atomic.Value // optional JSON fragment such as `"connector_protocol":0,` for the bootstrap response
 	dropNextMessageResponse atomic.Bool
 	messageMu               sync.Mutex
 	messageBodies           map[string]string
@@ -86,7 +87,8 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 		fixture.bootstraps.Add(1)
 		writer.Header().Set("Content-Type", "application/json")
 		writer.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprintf(writer, `{"session_handle":%q,"session":{"expires_at":"2030-01-01T00:00:00Z"}}`, testCoreHandle)
+		protocol, _ := fixture.roomProtocol.Load().(string)
+		_, _ = fmt.Fprintf(writer, `{"session_handle":%q,%s"session":{"expires_at":"2030-01-01T00:00:00Z"}}`, testCoreHandle, protocol)
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/session:heartbeat":
 		if !fixture.authorized(request) {
 			http.Error(writer, "unauthorized", http.StatusUnauthorized)

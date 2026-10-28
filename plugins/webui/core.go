@@ -29,7 +29,6 @@ const (
 const (
 	teamupAuthorizationScheme = "TeamupSession"
 	maximumCoreResponseBytes  = 8 << 20
-	connectorProtocol         = 1
 )
 
 type coreClient struct {
@@ -38,7 +37,10 @@ type coreClient struct {
 	mu     sync.Mutex
 	handle string
 	closed bool
-	wake   func(context.Context) error
+	// roomTooOld remembers a local refusal of the room's protocol until the
+	// launcher restarts: no further bootstrap is attempted.
+	roomTooOld *errRoomTooOld
+	wake       func(context.Context) error
 	// wakeSlot serializes wakes; waiting for it honours the caller's context.
 	wakeSlot chan struct{}
 	closing  atomic.Bool
@@ -144,6 +146,9 @@ func (client *coreClient) bootstrapOperatorLocked(ctx context.Context, intent st
 	if client.closed {
 		return errors.New("Teamup operator client is closed")
 	}
+	if client.roomTooOld != nil {
+		return client.roomTooOld
+	}
 	if client.handle != "" {
 		return nil
 	}
@@ -163,11 +168,22 @@ func (client *coreClient) bootstrapOperatorLocked(ctx context.Context, intent st
 		return fmt.Errorf("open Teamup operator session: core returned %s", response.Status)
 	}
 	var document struct {
-		SessionHandle string `json:"session_handle"`
+		SessionHandle     string `json:"session_handle"`
+		ConnectorProtocol *int   `json:"connector_protocol"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(response.Body, maximumCoreResponseBytes+1))
 	if err := decoder.Decode(&document); err != nil || document.SessionHandle == "" {
 		return errors.New("open Teamup operator session: invalid core response")
+	}
+	if err := checkRoomProtocol(roomProtocolOrOne(document.ConnectorProtocol)); err != nil {
+		// The room issued a session before this launcher could judge it. Close
+		// it, remember the refusal, and bootstrap no more until restart.
+		var tooOld *errRoomTooOld
+		errors.As(err, &tooOld)
+		_ = client.closeHandle(ctx, document.SessionHandle)
+		client.roomTooOld = tooOld
+		_, _ = fmt.Fprintln(launcherLog, "teamup-webui: "+tooOld.Error()+" ("+tooOld.diagnostic()+")")
+		return tooOld
 	}
 	client.handle = document.SessionHandle
 	return nil
@@ -196,13 +212,18 @@ func (client *coreClient) close(ctx context.Context) error {
 	if handle == "" {
 		return nil
 	}
+	return client.closeHandle(ctx, handle)
+}
+
+// closeHandle ends one room session by its handle.
+func (client *coreClient) closeHandle(ctx context.Context, handle string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, "http://teamup/v1/session", nil)
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+handle)
 	request.Header.Set(intentHeader, intentPassive)
-	// A pooled connection may belong to a room that has just stopped. net/http does not retry a DELETE on it, so the close would
+	// A pooled connection may belong to a room that has just stopped. net/http does not retry a DELETE on it, so the close
 	// fail with "server closed idle connection" instead of finding no listener; a fresh connection reports the absence.
 	client.httpClient.CloseIdleConnections()
 	response, err := client.httpClient.Do(request)
@@ -289,8 +310,13 @@ func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Durat
 			return
 		case <-ticker.C:
 			heartbeatContext, cancel := context.WithTimeout(ctx, interval)
-			_ = client.heartbeat(heartbeatContext)
+			err := client.heartbeat(heartbeatContext)
 			cancel()
+			var tooOld *errRoomTooOld
+			if errors.As(err, &tooOld) {
+				// Refused once and logged once; the proxy answers the page.
+				return
+			}
 		}
 	}
 }

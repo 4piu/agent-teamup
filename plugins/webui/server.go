@@ -773,6 +773,19 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	defer cancelUpstream()
 	response, err := launcher.core.authorizedRequest(upstreamContext, request.Method, upstreamPath, body, headers, intent)
 	if err != nil {
+		var tooOld *errRoomTooOld
+		if errors.As(err, &tooOld) {
+			// A room below this launcher's minimum: the page gets the sentence as
+			// the message and the numbers only as details for its console.
+			writer.Header().Set("X-Teamup-Proxy-Admission", "not-sent")
+			writer.Header().Set("Content-Type", "application/json")
+			writer.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(writer).Encode(map[string]any{"error": map[string]any{
+				"code": "room_too_old", "message": tooOld.Error(),
+				"details": map[string]int{"room_protocol": tooOld.Room, "min_room_protocol": tooOld.Minimum},
+			}})
+			return
+		}
 		var requestError *coreRequestError
 		outcome := "unknown"
 		if errors.As(err, &requestError) && !requestError.mayHaveReachedCore {
