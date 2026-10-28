@@ -21,7 +21,8 @@ var catalog = []catalogRow{
 	{"FUC-2e,2f", []string{"TestFUC2eSendsDuringBackup", "TestFUC2fCommandLineShowsNoRetryText", "TestFUC2fConnectorShowsNoRetryText"}, "S1 piece (2f: command-line and connector arms; the page arm is planned)"},
 	{"FUC-3a,3b", []string{"TestFUC3aMinimumProtocolOnEveryRoute"}, "S2 (coded, not this phase)"},
 	{"FUC-3d", []string{"TestFUC3dProtocolFieldShapes"}, "S2 (coded, not this phase)"},
-	{"FUC-3c,3e..3h", nil, "S2: planned"},
+	{"FUC-3g", []string{"TestFUC3gClientRefusesARoomBelowItsMinimum", "TestFUC3gConnectorJoinRefusalLeavesOneOfflineMember", "TestFUC3gMissingFieldIsProtocolOne"}, "S2 slice: CLI and connector arms; the launcher arm (409 room_too_old, no second bootstrap in 60 s) is integration, deferred to the Web UI harness"},
+	{"FUC-3c,3e,3f,3h", nil, "S2: planned"},
 	{"FUC-4a,4b", []string{"TestFUC4TabsCoexistAndReplaceOnlyThemselves"}, "S5 (coded, not this phase)"},
 	{"FUC-4i", []string{"TestFUC4iInvalidTabRefused"}, "S5 (coded, not this phase)"},
 	{"FUC-4c..4h,4j,4k", nil, "S5: planned"},
@@ -32,7 +33,7 @@ var catalog = []catalogRow{
 	{"FUC-7c", []string{"TestFUC7cBackupCoversHostDatabase"}, "S1 piece"},
 	{"FUC-7d", []string{"TestFUC7dHostStoreWrongSchemaRefused"}, "S1 piece (old P3 A7 oracle kept)"},
 	{"FUC-7e", []string{"TestFUC7eCodexAttachUsesTheSingleDatabasePath"}, "S1 piece"},
-	{"FUC-8a..8d", []string{"TestFUC8cBackupDocsStateTheLocalHostLimit"}, "documentation read; 8c is S1 and coded, the rest are not S1"},
+	{"FUC-8a..8d", []string{"TestFUC8aApplyBoundIsATestDeadline", "TestFUC8cBackupDocsStateTheLocalHostLimit"}, "documentation read; 8c is S1 and coded, the rest are not S1"},
 	{"FUC-9a..9g", nil, "installed smoke, separately authorized, P8 stage; not coded here"},
 	{"FUC-10a..10h", nil, "S5: planned (VACUUM INTO copy of logical_sessions)"},
 	{"FUC-11a", []string{"TestFUC11aRateRefusalNamesItsSettings"}, "S1 piece"},
@@ -42,7 +43,7 @@ var catalog = []catalogRow{
 }
 
 func TestCatalogHasEveryRow(t *testing.T) {
-	if len(catalog) != 26 {
+	if len(catalog) != 27 {
 		t.Fatalf("catalog has %d rows, want 26", len(catalog))
 	}
 }
