@@ -80,6 +80,11 @@ func buildKeys() []Key {
 	return keys
 }
 
+// OverrideKeys are the only settings a member may override in
+// config/members/<member-id>.json. It is the single list; the allowed set and
+// the ranges (the same as the room-wide ones) are enforced when a file loads.
+var OverrideKeys = []string{"normal_delay_ms", "low_delay_ms"}
+
 // RemovedKeys are refused with a message that says why, instead of a bare
 // unknown key. The first three predate this release; the nine after them were
 // loaded but never used by anything.

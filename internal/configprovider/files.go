@@ -106,7 +106,7 @@ func listFiles(root string) ([]string, error) {
 			add(fixed)
 		}
 	}
-	for _, group := range []struct{ dir, suffix string }{{"plugins", ".json"}, {"instructions/channels", ".md"}} {
+	for _, group := range []struct{ dir, suffix string }{{"plugins", ".json"}, {"members", ".json"}, {"instructions/channels", ".md"}} {
 		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(group.dir)))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -217,6 +217,8 @@ func SectionOf(name string) string {
 		return "templates"
 	case strings.HasPrefix(name, "plugins/"):
 		return "plugins/" + strings.TrimSuffix(path.Base(name), ".json")
+	case strings.HasPrefix(name, "members/"):
+		return "members"
 	default:
 		return "instructions"
 	}

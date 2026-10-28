@@ -1,0 +1,235 @@
+package configprovider
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/settings"
+)
+
+// MemberState is what the room knows of a member ID named by an override file.
+type MemberState int
+
+const (
+	// MemberActive loads normally. It is also what an absent state function means.
+	MemberActive MemberState = iota
+	// MemberDismissed has a row but is gone from the room: its file is repaired.
+	MemberDismissed
+	// MemberUnknown never was a member: its file is a mistake to fix.
+	MemberUnknown
+)
+
+// removedLine is shown when a dismissed member's file is deleted.
+func removedLine(id string) string {
+	return fmt.Sprintf("members/%s.json: removed (member was removed).", id)
+}
+
+func notAMemberProblem(id string) Problem {
+	return Problem{File: "members/" + id + ".json", Reason: "not a member"}
+}
+
+// parseMemberFile reads one config/members/<member-id>.json: an object of
+// override keys, each checked against the same range as the room-wide key.
+func parseMemberFile(name string, data []byte) (string, map[string]int64, []Problem) {
+	id := strings.TrimSuffix(path.Base(name), ".json")
+	if identity.Validate(id, "mem") != nil {
+		return "", nil, []Problem{{File: name, Reason: "the file name must be a member ID (mem_ followed by 26 characters)"}}
+	}
+	fields, order, err := objectFields(data)
+	if err != nil {
+		return "", nil, []Problem{{File: name, Reason: err.Error()}}
+	}
+	defaults, derr := settings.NewSnapshot(settings.Defaults())
+	if derr != nil {
+		return "", nil, []Problem{{File: name, Reason: derr.Error()}}
+	}
+	overrides := map[string]int64{}
+	var problems []Problem
+	for _, key := range order {
+		allowed := false
+		for _, name := range OverrideKeys {
+			allowed = allowed || name == key
+		}
+		if !allowed {
+			problems = append(problems, Problem{File: name, Key: key, Reason: "is not a setting a member can override"})
+			continue
+		}
+		var value int64
+		if json.Unmarshal(fields[key], &value) != nil {
+			problems = append(problems, Problem{File: name, Key: key, Reason: "must be a whole number"})
+			continue
+		}
+		if _, err := settings.EffectiveFor(defaults, map[string]int64{key: value}); err != nil {
+			problems = append(problems, Problem{File: name, Key: key, Reason: strings.TrimPrefix(err.Error(), key+" ")})
+			continue
+		}
+		overrides[key] = value
+	}
+	if len(problems) > 0 {
+		return "", nil, problems
+	}
+	return id, overrides, nil
+}
+
+// EffectiveFor is the room snapshot with one member's overrides applied. A
+// member without a file gets the room values and their hash.
+func (s State) EffectiveFor(room settings.Snapshot, memberID string) (settings.Snapshot, error) {
+	return settings.EffectiveFor(room, s.Members[memberID])
+}
+
+func (s State) effectiveRevision(memberID string) string {
+	room, err := settings.NewSnapshot(s.Room.Settings)
+	if err != nil {
+		return ""
+	}
+	effective, err := s.EffectiveFor(room, memberID)
+	if err != nil {
+		return ""
+	}
+	return effective.Revision
+}
+
+// membersChanged lists the members with an override file in either state whose
+// effective revision differs.
+func membersChanged(old, next State) []string {
+	ids := map[string]bool{}
+	for id := range old.Members {
+		ids[id] = true
+	}
+	for id := range next.Members {
+		ids[id] = true
+	}
+	var out []string
+	for id := range ids {
+		if old.effectiveRevision(id) != next.effectiveRevision(id) {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SetMemberState installs the function that says what each member ID is. It is
+// set once the database is open (the second phase of a start); until then every
+// ID reads as active.
+func (p *Provider) SetMemberState(state func(id string) MemberState) {
+	p.mu.Lock()
+	p.memberState = state
+	p.mu.Unlock()
+}
+
+func (p *Provider) memberOf(id string) MemberState {
+	if p.memberState == nil {
+		return MemberActive
+	}
+	return p.memberState(id)
+}
+
+// removeMemberFile deletes config/members/<id>.json; an absent file is fine.
+func (p *Provider) removeMemberFile(id string) error {
+	err := os.Remove(filepath.Join(p.root, "members", id+".json"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// forgetMemberLocked drops a member's file from the loaded state.
+func (p *Provider) forgetMemberLocked(id string) {
+	name := "members/" + id + ".json"
+	delete(p.state.Members, id)
+	delete(p.state.files, name)
+	delete(p.digests, name)
+	p.state.Revision = Revision(p.state.files)
+}
+
+// ApplyMemberState is the second phase of a start. It never refuses: a
+// dismissed member's file is deleted, an unknown ID's file is left on disk but
+// out of the loaded state, and one line per file says what happened.
+func (p *Provider) ApplyMemberState() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ids := make([]string, 0, len(p.state.Members))
+	for id := range p.state.Members {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var lines []string
+	for _, id := range ids {
+		switch p.memberOf(id) {
+		case MemberDismissed:
+			if err := p.removeMemberFile(id); err != nil {
+				lines = append(lines, fmt.Sprintf("members/%s.json: could not be removed: %v", id, err))
+				delete(p.state.Members, id)
+				continue
+			}
+			p.forgetMemberLocked(id)
+			lines = append(lines, removedLine(id))
+		case MemberUnknown:
+			// Applies nothing; the file stays so it can be fixed or deleted.
+			delete(p.state.Members, id)
+			lines = append(lines, notAMemberProblem(id).String())
+		}
+	}
+	p.running = p.runningLocked(p.state)
+	return lines
+}
+
+// DeleteMemberOverrides removes a member's file once the member is gone. It
+// does not ask who the member is, so it works for one just dismissed, and a
+// missing file is a no-op.
+func (p *Provider) DeleteMemberOverrides(id string) error {
+	p.nmu.Lock()
+	defer p.nmu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.removeMemberFile(id); err != nil {
+		return err
+	}
+	if _, loaded := p.state.files["members/"+id+".json"]; loaded {
+		p.forgetMemberLocked(id)
+	}
+	return nil
+}
+
+// repairMembersLocked settles override files against the room's members before
+// a reload is judged. An unknown ID refuses the whole reload; a dismissed
+// member's file is deleted and the folder is read again.
+func (p *Provider) repairMembersLocked(next State, digests map[string]string, problems []Problem) (State, map[string]string, []Problem, []string) {
+	if p.memberState == nil || len(problems) > 0 {
+		return next, digests, problems, nil
+	}
+	ids := make([]string, 0, len(next.Members))
+	for id := range next.Members {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var dismissed []string
+	for _, id := range ids {
+		switch p.memberOf(id) {
+		case MemberUnknown:
+			problems = append(problems, notAMemberProblem(id))
+		case MemberDismissed:
+			dismissed = append(dismissed, id)
+		}
+	}
+	if len(problems) > 0 || len(dismissed) == 0 {
+		return next, digests, problems, nil
+	}
+	var lines []string
+	for _, id := range dismissed {
+		if err := p.removeMemberFile(id); err != nil {
+			return next, digests, []Problem{{File: "members/" + id + ".json", Reason: "could not be removed: " + err.Error()}}, nil
+		}
+		lines = append(lines, removedLine(id))
+	}
+	next, digests, problems = load(p.root, p.opts.Validators)
+	return next, digests, problems, lines
+}

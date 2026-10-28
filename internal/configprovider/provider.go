@@ -27,7 +27,10 @@ type State struct {
 	Templates    []byte
 	Plugins      map[string][]byte
 	Instructions map[string]string
-	files        map[string][]byte
+	// Members holds each member's overrides, keyed by member ID, from
+	// config/members/<id>.json. It carries only the override keys.
+	Members map[string]map[string]int64
+	files   map[string][]byte
 }
 
 // Files returns a copy of every file's relative name and content.
@@ -45,6 +48,10 @@ type Change struct {
 	Revision string
 	Sections []string
 	Lines    []string
+	// Members names the members whose effective settings changed and who have
+	// (or had) an override file, in ID order. Members without a file learn of a
+	// room-wide change from the room-wide event.
+	Members []string
 }
 
 type Options struct {
@@ -86,7 +93,8 @@ type Provider struct {
 	running State // start-only keys keep the value the room started with
 	digests map[string]string
 
-	failHook func(stage string) error
+	failHook    func(stage string) error
+	memberState func(id string) MemberState
 }
 
 // Open loads the folder, creating it empty when missing. Any problem is
@@ -133,7 +141,7 @@ func load(root string, validators map[string]Validator) (State, map[string]strin
 
 func loadFiles(names []string, read func(string) ([]byte, bool, error), validators map[string]Validator) (State, map[string]string, []Problem) {
 	var problems []Problem
-	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, files: map[string][]byte{}}
+	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}}
 	digests := map[string]string{}
 	for _, name := range names {
 		data, present, err := read(name)
@@ -164,6 +172,12 @@ func loadFiles(names []string, read func(string) ([]byte, bool, error), validato
 			id := strings.TrimSuffix(path.Base(name), ".json")
 			state.Plugins[id] = data
 			problems = append(problems, checkJSONSection(name, data, validators["plugins/"+id])...)
+		case strings.HasPrefix(name, "members/"):
+			id, overrides, ps := parseMemberFile(name, data)
+			problems = append(problems, ps...)
+			if len(ps) == 0 {
+				state.Members[id] = overrides
+			}
 		default:
 			if reason := checkInstruction(data); reason != "" {
 				problems = append(problems, Problem{File: name, Reason: reason})
@@ -290,17 +304,23 @@ func (p *Provider) Reload() Result {
 	defer p.nmu.Unlock()
 	p.mu.Lock()
 	next, digests, problems := load(p.root, p.opts.Validators)
+	var repaired []string
+	next, digests, problems, repaired = p.repairMembersLocked(next, digests, problems)
 	if len(problems) > 0 {
 		revision := p.state.Revision
 		p.mu.Unlock()
 		return Result{Problems: problems, Revision: revision}
 	}
-	if next.Revision == p.state.Revision {
+	if next.Revision == p.state.Revision && len(repaired) == 0 {
 		revision := p.state.Revision
 		p.mu.Unlock()
 		return Result{Revision: revision}
 	}
 	change := p.diffLocked(p.state, next)
+	change.Lines = append(change.Lines, repaired...)
+	if next.Revision == p.state.Revision {
+		change.Sections = append(change.Sections, "members")
+	}
 	p.state, p.digests = next, digests
 	saved, running := p.state, p.runningLocked(p.state)
 	p.mu.Unlock()
@@ -370,6 +390,7 @@ func (p *Provider) diffLocked(old, next State) Change {
 		change.Sections = append(change.Sections, s)
 	}
 	sort.Strings(change.Sections)
+	change.Members = membersChanged(old, next)
 	return change
 }
 
