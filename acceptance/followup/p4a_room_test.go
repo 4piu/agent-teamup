@@ -7,10 +7,15 @@ package followup
 // No models, native apps, installed owner room, or predecessor inbox protocol.
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -229,9 +234,55 @@ func TestP4aC24fLifecycle(t *testing.T) {
 	if r.status != 200 && r.status != 202 {
 		t.Fatalf("P4A_SETUP_FAILURE: fixture dismissal: %d %s", r.status, r.body)
 	}
-	p4Check(t, f.p4Get(a), 404, "not_found")
-	if f.member(h, a.id).ID != a.id {
-		t.Fatal("dismissal removed member row")
+	// A30: authentication rejects the dismissed handle before route dispatch.
+	p4Check(t, f.p4Get(a), 401, "")
+	f.p4DismissalRows(a.id)
+}
+
+// A30/FUC-10 method: VACUUM INTO provides a consistent standalone copy.
+// Open both the source and the copy read-only; inspect lifecycle state only
+// on the copy, without bypassing the dismissed handle's authentication.
+func (f *fixture) p4DismissalRows(member string) {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	livePath := filepath.Join(f.teamup(), "data", "room.sqlite3")
+	copyPath := filepath.Join(f.root, "dismissal-room-copy.sqlite3")
+	readonly := func(path string) string { return (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String() }
+	source, err := sql.Open("sqlite", readonly(livePath))
+	if err != nil {
+		f.t.Fatalf("P4A_SETUP_FAILURE: open snapshot source: %v", err)
+	}
+	if _, err = source.ExecContext(ctx, "VACUUM INTO ?", copyPath); err != nil {
+		_ = source.Close()
+		f.t.Fatalf("P4A_SETUP_FAILURE: VACUUM INTO owned copy: %v", err)
+	}
+	if err = source.Close(); err != nil {
+		f.t.Fatalf("P4A_SETUP_FAILURE: close snapshot source: %v", err)
+	}
+	copyDB, err := sql.Open("sqlite", readonly(copyPath))
+	if err != nil {
+		f.t.Fatalf("P4A_SETUP_FAILURE: open read-only copy: %v", err)
+	}
+	defer copyDB.Close()
+	var records, members int
+	if err = copyDB.QueryRowContext(ctx, "SELECT count(*) FROM client_records WHERE member_id = ?", member).Scan(&records); err != nil {
+		f.t.Fatalf("P4A_PRODUCT_FAILURE: inspect client_records on copy: %v", err)
+	}
+	if err = copyDB.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE member_id = ?", member).Scan(&members); err != nil {
+		f.t.Fatalf("P4A_PRODUCT_FAILURE: inspect members on copy: %v", err)
+	}
+	proof := map[string]any{"method": "VACUUM INTO, read-only SQL on copy", "copy": copyPath, "sha256": sha256File(f.t, copyPath), "member_id": member, "client_records_rows": records, "members_rows": members}
+	data, err := json.MarshalIndent(proof, "", "  ")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(f.root, "dismissal-sql-proof.json"), data, 0o600); err != nil {
+		f.t.Fatalf("P4A_SETUP_FAILURE: save SQL proof: %v", err)
+	}
+	f.t.Logf("A30 C-24f SQL proof: %s", data)
+	if records != 0 || members != 1 {
+		f.t.Fatalf("P4A_PRODUCT_FAILURE: dismissal copy has client_records=%d members=%d; want 0 and 1", records, members)
 	}
 }
 func TestP4aC24gBounds(t *testing.T) {

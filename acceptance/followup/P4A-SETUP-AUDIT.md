@@ -32,3 +32,11 @@ Setup HTTP operations use `p4SetupCheck` and the explicit `P4A_SETUP_FAILURE` ma
 ## Verification and limits
 
 Gofmt and git diff --check only; Python source parsed without execution. No baseline re-run or claim that the corrected setup has passed. Existing reference tests were inspected, not re-executed. Broad product oracles after each preserved first failure remain unexercised. Current evidence aggregate remains11 entry-point/product REDs,2 pending setup proofs. This audit authorizes no run, product change, weakened case or full acceptance verdict.
+
+## A30 update (dev-notes6b05d16e)
+
+C-24f after dismissal now asserts the old handle's401 (no guessed error code), then opens only its owned room DB read-only, runs `VACUUM INTO` a fresh file under the fixture root, and opens that copy read-only. Exact SQL counts require client_records(member_id)=0 and members(member_id)=1. The proof saves member ID, both counts, copy path and SHA256; FU_KEEP=1 must retain the copied evidence in the combined run. The existing pre-dismissal empty/revision/write/restart byte-preservation oracles stay.
+
+A30 item2 audit: p4a_room_test.go and p4a_queries_test.go create all messages through real HTTP and make no direct recipient inserts, historical-schema construction or no-zero assertions. Historical0001/0011/0022/0023 fixtures are untouched. The post0036 migration test owns the no-zero check; these browser/API cases add no replacement migration oracle.
+
+Planned combined fail-first at product22a132a8: C-24f plus the two pending audited setup cases C-28 and C-28b instructions, one tester binary and pinned baseline core, each once/90s/zero retries. Existing eleven baseline REDs are reused, not re-run. Fail-closed runner stops on setup or unclassified failure. Baseline cases that already pass are recorded PASS, not forced RED. The SQL lifecycle sub-oracle is unexercised if a preceding missing record route fails first. No run until a heavy-slot grant after AT-219 acceptance.
