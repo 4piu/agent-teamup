@@ -263,16 +263,21 @@ testAfterS5("W6-06b Reload gives the replaced page a new tab while both visible 
   } finally { await peer.page.close(); }
 });
 
-test("W6-07 every connection state obeys the desktop and 390 px standing screen rules", async ({page, context}, testInfo) => {
-  const opened = await openQuiet(page, testInfo); await connectedWithin(page, opened.origin_ms, 1000);
-  await context.setOffline(true);
+test("W6-07 every connection state obeys the desktop and 390 px standing screen rules", async ({page}, testInfo) => {
+  // Reuse W6-02's real stream cut: Chromium offline does not close an
+  // established loopback SSE connection, so it cannot establish this fault.
+  const fault = await room.protocolMismatchLauncher(false);
+  try {
+  const opened = await openQuiet(page, testInfo, "w6-open-preconditions.json", fault.launchURL, fault.output); await connectedWithin(page, opened.origin_ms, 1000);
+  const lostAt = Date.now();
+  fault.dropEvents();
   const notice = page.getByText("Lost the live connection. Reconnecting…", {exact: true});
-  await expect(notice).toBeVisible({timeout: 1000});
+  await expect(notice).toBeVisible({timeout: Math.max(1, lostAt + 1000 - Date.now())});
   const box = await notice.boundingBox(); const viewport = page.viewportSize();
   expect(box).not.toBeNull(); expect(viewport).not.toBeNull();
   expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await expect(page.locator("body")).not.toContainText(/upstream_unavailable|cursor_reset|connector_protocol|stack/i);
-  await testInfo.attach("w6-screen-rules.json", {body: JSON.stringify({project: testInfo.project.name, viewport, notice_box: box}, null, 2), contentType: "application/json"});
-  await context.setOffline(false);
+  await testInfo.attach("w6-screen-rules.json", {body: JSON.stringify({project: testInfo.project.name, viewport, notice_box: box, lost_at_ms: lostAt, visible_at_ms: Date.now(), fault: "established SSE stream destroyed"}, null, 2), contentType: "application/json"});
+  } finally { await fault.close(); }
 });
