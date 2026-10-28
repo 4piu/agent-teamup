@@ -1730,4 +1730,61 @@ describe("W-6 connection behavior", () => {
     expect(transport.requests).toHaveLength(requests);
     expect(source.closed).toBe(true);
   });
+
+  // Review B1, P7 A15/A16: an open page meets a room that restarted as a build refusing this protocol (A7, D8). A refused
+  // EventSource shows only an error before it opens, so the attempt after a resumed stream fails that way is one guarded
+  // read, and its refusal reaches the page within 1 s of the first refused reopen.
+  it("an open page whose room comes back refusing the protocol reaches the Reload banner within 1 s of the first refused reopen", async () => {
+    const {transport, controller} = await started([snapshot(4), page(3)]);
+    const first = transport.sources[0];
+    first.onopen?.();
+    first.emit("live.snapshot", live());
+    first.emit("durable.cursor", {through_sequence: 6});
+    transport.responses = Array.from({length: 20}, () => new HTTPError(409, {error: {code: "teamup_updated", message: "Teamup was updated. Restart this app to reconnect."}}));
+    const before = transport.requests.length;
+    first.onerror?.();
+    const ran = new Set<number>();
+    let sinceRefusedReopen: number | undefined;
+    for (let cycle = 0; cycle < 8 && !blocked(controller); cycle++) {
+      let index = transport.timers.length - 1;
+      while (index >= 0 && (transport.timers[index].cancelled || ran.has(index))) index--;
+      if (index < 0) break;
+      ran.add(index);
+      if (sinceRefusedReopen !== undefined) sinceRefusedReopen += transport.timers[index].delay;
+      const streams = transport.sources.length;
+      transport.runTimer(index);
+      await settle();
+      if (transport.sources.length > streams) {
+        transport.sources[transport.sources.length - 1].onerror?.();
+        sinceRefusedReopen ??= 0;
+      }
+    }
+    expect(blocked(controller)).toBe("teamup_updated");
+    expect(sinceRefusedReopen ?? 0).toBeLessThanOrEqual(1000);
+    expect(transport.requests.slice(before)).toEqual(["/api/v1/events?after_sequence=6", "/api/v1/project/limits"]);
+    const streams = transport.sources.length;
+    expect(transport.timers.filter((timer, at) => !timer.cancelled && !ran.has(at))).toHaveLength(0);
+    expect(transport.sources).toHaveLength(streams);
+  });
+
+  it("a resumed stream failing before it opens makes exactly one guarded read, then reopens from the same cursor", async () => {
+    const {transport, controller} = await started([snapshot(4), page(3), {}]);
+    const first = transport.sources[0];
+    first.onopen?.();
+    first.emit("live.snapshot", live("working"));
+    first.emit("durable.cursor", {through_sequence: 6});
+    const before = transport.requests.length;
+    first.onerror?.();
+    transport.runTimer(transport.timers.length - 1);
+    await settle();
+    expect(transport.requests.slice(before)).toEqual(["/api/v1/events?after_sequence=6"]);
+    transport.sources[1].onerror?.();
+    transport.runTimer(transport.timers.length - 1);
+    await settle();
+    expect(transport.requests.slice(before)).toEqual(["/api/v1/events?after_sequence=6", "/api/v1/project/limits", "/api/v1/events?after_sequence=6"]);
+    expect(controller.current().live?.runtime.state).toBe("working");
+    transport.sources[2].onopen?.();
+    expect(controller.current().connection).toBe("connected");
+    expect(blocked(controller)).toBeUndefined();
+  });
 });
