@@ -160,7 +160,7 @@ func (hub *liveHub) replaceMember(memberID string, online bool, sessionID string
 		hub.removeStatusLocked(memberID)
 		removedStatus = true
 	}
-	if !existed || prior.online != online || prior.sessionID != sessionID || prior.active != active || prior.member.DeliveryPaused != member.DeliveryPaused || prior.member.Revision != member.Revision || prior.member.ControlMode != member.ControlMode || removedStatus {
+	if !existed || prior.online != online || prior.sessionID != sessionID || prior.active != active || prior.member.DeliveryPaused != member.DeliveryPaused || prior.member.MailPaused != member.MailPaused || prior.member.Revision != member.Revision || prior.member.ControlMode != member.ControlMode || removedStatus {
 		member := hub.memberProjectionLocked(memberID)
 		hub.emitLocked(LiveEvent{Kind: "live.member", Member: &member})
 	}

@@ -51,7 +51,7 @@ func TestSendAcknowledgmentReplayPreservesOriginalResults(t *testing.T) {
 	if _, err := room.repo.AcknowledgeInbox(room.ctx, ActorFromSession(agent.Issued.Session), agent.Member.ID, []string{result.Message.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.store.DB().Exec(`INSERT INTO message_recipients(message_id,recipient_member_id) VALUES(?,?)`, foreign.Message.ID, room.boot.Human.ID); err != nil {
+	if _, err := room.store.DB().Exec(`INSERT INTO message_recipients(message_id,recipient_member_id,accepted_sequence) VALUES(?,?,?)`, foreign.Message.ID, room.boot.Human.ID, foreign.Message.AcceptedSequence); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := room.store.DB().Exec(`INSERT INTO mailbox_entries(message_id,recipient_member_id,channel_id,sequence,priority,state) VALUES(?,?,?,?,?,'unread')`, foreign.Message.ID, room.boot.Human.ID, foreign.Message.ChannelID, foreign.Message.AcceptedSequence, foreign.Message.Priority); err != nil {

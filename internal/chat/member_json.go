@@ -8,6 +8,7 @@ import (
 // MarshalJSON exposes the same canonical member fields on every room surface.
 func (member Member) MarshalJSON() ([]byte, error) {
 	var lastOnline, control, profile, avatar any
+	var mailPaused *bool
 	var dismissed *time.Time
 	if !member.DismissedAt.IsZero() {
 		t := member.DismissedAt.UTC()
@@ -20,6 +21,7 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		avatar = member.AvatarSeed
 	}
 	if member.Kind == MemberAgent {
+		mailPaused = &member.MailPaused
 		control = member.ControlMode
 		profile = member.Profile
 	}
@@ -34,6 +36,7 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		Activity       *MemberActivity `json:"activity"`
 		Runtime        json.RawMessage `json:"runtime"`
 		DeliveryPaused bool            `json:"delivery_paused"`
+		MailPaused     *bool           `json:"mail_paused,omitempty"`
 		LastOnlineAt   any             `json:"last_online_at"`
 		ControlMode    any             `json:"control_mode"`
 		Profile        any             `json:"profile,omitempty"`
@@ -46,7 +49,7 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		// Read-only; present only for an online agent's current session.
 		ConnectorBuildState string      `json:"connector_build_state,omitempty"`
 		WakeHealth          *WakeHealth `json:"wake_health,omitempty"`
-	}{member.ID, member.Kind, member.DisplayName, member.Description, avatar, member.Membership, member.Presence, member.Activity, member.Runtime, member.DeliveryPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed, humanStatusUTC(member.HumanStatus), member.ConnectorBuildState, wakeHealthUTC(member.WakeHealth)})
+	}{member.ID, member.Kind, member.DisplayName, member.Description, avatar, member.Membership, member.Presence, member.Activity, member.Runtime, member.DeliveryPaused, mailPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed, humanStatusUTC(member.HumanStatus), member.ConnectorBuildState, wakeHealthUTC(member.WakeHealth)})
 }
 func (member LiveMember) MarshalJSON() ([]byte, error) { return json.Marshal(member.Member) }
 

@@ -75,13 +75,22 @@ func (r *Repository) ListPublicEvents(ctx context.Context, viewer EventViewer, a
 e.committed_at_us, e.actor_role, e.actor_member_id, e.actor_service_id, e.affected_entity_type,
 e.affected_entity_id, e.affected_revision, e.correlation_id,
 b.service_id, b.represented_member_id,e.target_service_id,e.target_member_id,e.service_generation,e.lifecycle_state,
-resource_type,resource_id,resource_revision,tombstone
+resource_type,resource_id,resource_revision,tombstone,
+CASE WHEN e.affected_entity_type='message' THEN EXISTS(
+ SELECT 1 FROM messages vm JOIN channels vc ON vc.channel_id=vm.channel_id
+ WHERE vm.message_id=e.affected_entity_id AND vc.status='active'
+ AND EXISTS(SELECT 1 FROM message_recipients vr WHERE vr.message_id=vm.message_id AND vr.recipient_member_id=?)
+ AND (vc.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=vc.channel_id AND cm.member_id=?)))
+WHEN e.event_type='channel.instructions.updated' THEN EXISTS(
+ SELECT 1 FROM channels vc WHERE vc.channel_id=e.affected_entity_id AND vc.status='active'
+ AND (vc.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=vc.channel_id AND cm.member_id=?)))
+ELSE 1 END
 FROM (
  SELECT 'event' source,sequence,event_type,schema_version,committed_at_us,actor_role,actor_member_id,actor_service_id,affected_entity_type,affected_entity_id,affected_revision,correlation_id,target_service_id,target_member_id,service_generation,lifecycle_state,NULL resource_type,NULL resource_id,NULL resource_revision,NULL tombstone FROM (SELECT * FROM durable_events WHERE sequence>? AND sequence<=? ORDER BY sequence LIMIT ?)
  UNION ALL
  SELECT 'resource',sequence,'service.resource.updated',1,updated_at_us,'service',NULL,service_id,'resource',resource_id,revision,NULL,service_id,NULL,generation,NULL,resource_type,resource_id,revision,tombstone FROM (SELECT * FROM service_resources WHERE sequence>? AND sequence<=? AND retired=0 ORDER BY sequence LIMIT ?)
 ) e LEFT JOIN bridge_event_attribution b ON b.event_sequence=e.sequence
-ORDER BY sequence LIMIT ?`, afterSequence, watermark, limit, afterSequence, watermark, limit, limit)
+ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, viewer.MemberID, afterSequence, watermark, limit, afterSequence, watermark, limit, limit)
 	if err != nil {
 		return PublicEventPage{}, fmt.Errorf("read durable events: %w", err)
 	}
@@ -89,17 +98,21 @@ ORDER BY sequence LIMIT ?`, afterSequence, watermark, limit, afterSequence, wate
 	for rows.Next() {
 		rawCount++
 		var raw storedPublicEvent
+		var memberVisible bool
 		if err := rows.Scan(&raw.source, &raw.sequence, &raw.eventType, &raw.schemaVersion,
 			&raw.committedAtUS, &raw.actorRole, &raw.actorMemberID, &raw.directServiceID, &raw.entityType,
 			&raw.entityID, &raw.revision, &raw.correlationID,
 			&raw.serviceID, &raw.representedMemberID, &raw.targetServiceID, &raw.targetMemberID, &raw.serviceGeneration, &raw.lifecycleState,
-			&raw.resourceType, &raw.resourceID, &raw.resourceRevision, &raw.tombstone); err != nil {
+			&raw.resourceType, &raw.resourceID, &raw.resourceRevision, &raw.tombstone, &memberVisible); err != nil {
 			rows.Close()
 			return PublicEventPage{}, fmt.Errorf("scan durable event: %w", err)
 		}
 		page.ThroughSequence = raw.sequence
-		if event, ok := projectPublicEvent(raw); ok && viewer.sees(event) {
-			page.Events = append(page.Events, event)
+		if event, ok := projectPublicEvent(raw); ok {
+			event.memberVisible = memberVisible
+			if viewer.sees(event) {
+				page.Events = append(page.Events, event)
+			}
 		}
 	}
 	if err := closeRows(rows, "durable events"); err != nil {
@@ -244,7 +257,13 @@ func (v EventViewer) sees(event PublicDurableEvent) bool {
 // visibleTo is the rule for a member (or an operator with no member, whose
 // memberID is empty): an event addressed to a member goes to that member only.
 func visibleTo(memberID string, event PublicDurableEvent) bool {
-	return event.TargetMemberID == "" || event.TargetMemberID == memberID
+	if event.TargetMemberID != "" && event.TargetMemberID != memberID {
+		return false
+	}
+	if memberID != "" && (event.ResourceType == "message" || event.EventType == "channel.instructions.updated") {
+		return event.memberVisible
+	}
+	return true
 }
 
 // visibleToService is the rule for a service: it never sees member-addressed events.

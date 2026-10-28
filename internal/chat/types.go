@@ -135,6 +135,7 @@ type Member struct {
 	Activity       *MemberActivity
 	Runtime        json.RawMessage
 	DeliveryPaused bool
+	MailPaused     bool
 	ControlMode    string
 	Revision       int64
 	// AuthorityEpoch identifies the member's incarnation of authority. It
@@ -410,6 +411,8 @@ type DurableSnapshot struct {
 // PublicDurableEvent is the allowlisted, secret-free durable replay envelope.
 // The later SSE layer wraps it as a durable.event transport event.
 type PublicDurableEvent struct {
+	// Internal read metadata; never part of the public event document.
+	memberVisible       bool
 	Sequence            int64
 	EventType           string
 	CommittedAt         time.Time

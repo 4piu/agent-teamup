@@ -287,7 +287,7 @@ correlation_id, created_at_us, sender_session_id, reply_by_us) VALUES(?, ?, ?, ?
 		return SendMessageResult{}, fmt.Errorf("insert message: %w", err)
 	}
 	for _, recipientID := range prepared.recipients {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO message_recipients(message_id, recipient_member_id) VALUES(?, ?)", messageID, recipientID); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO message_recipients(message_id, recipient_member_id, accepted_sequence) VALUES(?, ?, ?)", messageID, recipientID, sequence); err != nil {
 			return SendMessageResult{}, fmt.Errorf("insert message recipient: %w", err)
 		}
 	}

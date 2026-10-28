@@ -169,6 +169,8 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_emoji", Message: err.Error()}
 	case errors.Is(err, chat.ErrReactionsChanged):
 		return apiError{Status: http.StatusConflict, Code: "reactions_changed", Message: "the message's reactions changed; restart the listing from its first page"}
+	case errors.Is(err, chat.ErrClientRecordTooLarge):
+		return apiError{Status: http.StatusRequestEntityTooLarge, Code: "record_too_large", Message: "record exceeds the room byte limit"}
 	case errors.Is(err, chat.ErrInvalidRequest):
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: err.Error()}
 	case errors.Is(err, session.ErrInvalidAuthorization), errors.Is(err, session.ErrUnauthenticated),

@@ -142,3 +142,15 @@ func TestViolationsReportsAForbiddenImport(t *testing.T) {
 		t.Fatalf("violations = %v", bad)
 	}
 }
+
+// P4 A28: the room core and HTTP layer must not depend on connectors.
+func TestRoomImportsNoConnector(t *testing.T) {
+	forbidden := func(path string) bool {
+		return path == module+"/internal/connectors" || strings.HasPrefix(path, module+"/internal/connectors/")
+	}
+	for _, pkg := range []string{"internal/chat", "internal/httpapi"} {
+		if bad := violations(imports(t, pkg), forbidden); len(bad) > 0 {
+			t.Errorf("%s imports connector code:\n%s", pkg, strings.Join(bad, "\n"))
+		}
+	}
+}

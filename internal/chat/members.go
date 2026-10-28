@@ -353,7 +353,7 @@ const memberSelect = `SELECT
 m.member_id, m.kind, m.display_name, m.description, m.status, m.revision, m.authority_epoch,
 m.created_at_us, m.updated_at_us, m.dismissed_at_us, m.last_online_at_us,
 m.human_status, m.human_status_automatic, m.human_status_updated_at_us, m.avatar_seed,
-a.profile, a.connector_namespace, a.connector_subject_value, a.current_session_id,
+a.profile, a.connector_namespace, a.connector_subject_value, a.current_session_id, coalesce(a.mail_paused,0),
 CASE
   WHEN m.kind = 'agent' THEN CASE WHEN a.current_session_id IS NULL THEN 0 ELSE 1 END
   ELSE CASE WHEN EXISTS (
@@ -382,7 +382,7 @@ func scanMember(row rowScanner) (Member, error) {
 		&member.ID, &member.Kind, &member.DisplayName, &description, &member.Membership,
 		&member.Revision, &member.AuthorityEpoch, &createdAt, &updatedAt, &dismissedAt, &lastOnline,
 		&status.State, &status.Automatic, &statusUpdated, &avatarSeed,
-		&profile, &namespace, &subject, &currentSession, &online,
+		&profile, &namespace, &subject, &currentSession, &member.MailPaused, &online,
 		&wakeState, &incidentID, &wakeReason, &wakeOpened, &wakeUpdated, &wakeSession,
 	); err != nil {
 		return Member{}, fmt.Errorf("scan member: %w", err)

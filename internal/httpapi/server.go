@@ -314,6 +314,10 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/messages/{message_id}/question-batch:withdraw", server.authenticatedNoQuery(server.withdrawQuestionBatch))
 	mux.HandleFunc("GET /v1/members/{member_id}/question-batches", server.authenticated(server.listQuestionBatches))
 	mux.HandleFunc("POST /v1/operator/mentions-backfill", server.authenticatedNoQuery(server.mentionBackfill))
+	mux.HandleFunc("GET /v1/members/{member_id}/client-record", server.authenticatedNoQuery(server.getClientRecord))
+	mux.HandleFunc("PUT /v1/members/{member_id}/client-record", server.authenticatedNoQuery(server.putClientRecord))
+	mux.HandleFunc("GET /v1/members/{member_id}/messages", server.authenticated(server.listOwnMessages))
+	mux.HandleFunc("GET /v1/members/{member_id}/messages:summary", server.authenticated(server.getOwnMessagesSummary))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox/summary", server.authenticatedNoQuery(server.getInboxSummary))
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:acknowledge", server.authenticatedFinishNoQuery(server.acknowledgeInbox))
@@ -362,6 +366,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/members/{member_id}/delivery-fence", "/v1/members/{member_id}/queue:clear",
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
+		"/v1/members/{member_id}/client-record", "/v1/members/{member_id}/messages", "/v1/members/{member_id}/messages:summary",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/wake-reports", "/v1/session/human-status", "/v1/events",
 		"/v1/attachments", "/v1/attachments/{attachment_id}",
 		"/v1/backup", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",

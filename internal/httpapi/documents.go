@@ -18,6 +18,7 @@ type memberDocument struct {
 	Activity       *chat.MemberActivity `json:"activity"`
 	Runtime        json.RawMessage      `json:"runtime"`
 	DeliveryPaused bool                 `json:"delivery_paused"`
+	MailPaused     *bool                `json:"mail_paused,omitempty"`
 	ControlMode    *string              `json:"control_mode"`
 	Revision       int64                `json:"revision"`
 	AuthorityEpoch int64                `json:"authority_epoch"`
@@ -49,10 +50,14 @@ type instructionDocument struct {
 }
 
 func memberToDocument(value chat.Member) memberDocument {
+	var paused *bool
+	if value.Kind == chat.MemberAgent {
+		paused = &value.MailPaused
+	}
 	return memberDocument{
 		ID: value.ID, Kind: string(value.Kind), DisplayName: value.DisplayName,
 		Description: value.Description, AvatarSeed: optionalString(value.AvatarSeed), Membership: string(value.Membership), Presence: value.Presence, Activity: value.Activity, Revision: value.Revision, AuthorityEpoch: value.AuthorityEpoch,
-		DeliveryPaused: value.DeliveryPaused, ControlMode: optionalString(value.ControlMode),
+		MailPaused: paused, DeliveryPaused: value.DeliveryPaused, ControlMode: optionalString(value.ControlMode),
 		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
 		DismissedAt: formatOptionalTime(value.DismissedAt), LastOnlineAt: optionalString(formatOptionalTime(value.LastOnlineAt)),
 		Profile: string(value.Profile),

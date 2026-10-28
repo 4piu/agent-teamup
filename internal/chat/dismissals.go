@@ -342,6 +342,9 @@ retired_at_us = (SELECT dismissed_at_us FROM members WHERE members.member_id = a
 WHERE member_id = ?`, member.ID); err != nil {
 		return DismissalOutcome{}, nil, fmt.Errorf("retire dismissed member: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM client_records WHERE member_id = ?", member.ID); err != nil {
+		return DismissalOutcome{}, nil, fmt.Errorf("delete dismissed client record: %w", err)
+	}
 	if err := r.faultAfterCutoffStep("retire"); err != nil {
 		return DismissalOutcome{}, nil, err
 	}
