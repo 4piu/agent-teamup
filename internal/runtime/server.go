@@ -487,16 +487,11 @@ func (server *childServer) initializeDomain() error {
 		}
 	}
 	pluginRepository, err := plugins.NewProjectRepository(store, registry, manager.ServerInstanceID(), plugins.ProjectRepositoryConfig{
-		OnDurableEventCommitted:  repository.NotifyDurableEventCommitted,
-		ServiceSessionManager:    serviceSessions,
-		SettingsHolder:           roomConfig.holder,
-		Gate:                     server.gate,
-		AgentsAfterServerRestart: roomConfig.agentsAfterServerRestart,
-		PluginConfig:             roomConfig.pluginConfig,
-		OnSettingFailure: func(err error) {
-			// Lands in the server's stderr log.
-			_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %v\n", err)
-		},
+		OnDurableEventCommitted: repository.NotifyDurableEventCommitted,
+		ServiceSessionManager:   serviceSessions,
+		SettingsHolder:          roomConfig.holder,
+		Gate:                    server.gate,
+		PluginConfig:            roomConfig.pluginConfig,
 	})
 	if err != nil {
 		_ = store.Close()
@@ -504,7 +499,7 @@ func (server *childServer) initializeDomain() error {
 	}
 	roomConfig.serviceTargets = pluginRepository.ConfigTargets
 	pluginHost, err := plugins.NewHost(pluginRepository, plugins.HostConfig{
-		ProjectID: server.projectID, SocketPath: server.socketPath,
+		ProjectID: server.projectID, SocketPath: server.socketPath, SchemaProblem: roomConfig.provider.HostSchemaProblem,
 	})
 	if err != nil {
 		_ = store.Close()
@@ -514,6 +509,7 @@ func (server *childServer) initializeDomain() error {
 	server.repository = repository
 	server.plugins = pluginRepository
 	server.pluginHost = pluginHost
+	roomConfig.retryBlocked = pluginHost.RetryBlocked
 	server.agentBootstrap = projectAgentBootstrapPolicy{plugins: pluginRepository}
 	server.reapInterval = manager.ReapInterval()
 	return nil
@@ -527,11 +523,10 @@ func (server *childServer) shutdownDomain(ctx context.Context) error {
 	if server.plugins != nil {
 		// One choice, captured as shutdown begins, classifies every session
 		// this shutdown closes.
-		choice := server.plugins.CaptureShutdownChoice()
 		if server.pluginHost != nil {
-			pluginErr = server.pluginHost.Shutdown(ctx, choice)
+			pluginErr = server.pluginHost.Shutdown(ctx)
 		} else {
-			pluginErr = server.plugins.ShutdownServiceSessions(ctx, choice)
+			pluginErr = server.plugins.ShutdownServiceSessions(ctx)
 		}
 	}
 	return errors.Join(pluginErr, server.repository.ShutdownSessions(ctx))

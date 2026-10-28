@@ -103,6 +103,7 @@ type PublishedResource struct {
 // Manifest is one validated plugin component. Path is populated by
 // LoadManifest and is not part of the JSON document.
 type Manifest struct {
+	ConfigSchemas       map[string]string   `json:"config_schemas,omitempty"`
 	Path                string              `json:"-"`
 	ManifestVersion     int                 `json:"manifest_version"`
 	PluginID            string              `json:"plugin_id"`

@@ -201,7 +201,7 @@ func TestServiceContextRequiresCurrentServiceCredential(t *testing.T) {
 	response := fixture.request(http.MethodGet, "/v1/session/service-context", "", serviceHandle, nil)
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
 		response.Body.String() != `{"service_id":"`+fixtureServiceID+`","service_generation":1,"enablement_revision":7,"intentional_stop_count":4,`+
-			`"agents_after_server_restart":"last_state","launch_purpose":"server_start"}`+"\n" {
+			`"launch_purpose":"server_start"}`+"\n" {
 		t.Fatalf("service context status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
 	}
 	for _, request := range []struct {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -78,7 +79,8 @@ func TestOnPromotesOnlyInServerStartSessionAtInitialization(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			binding, state, manager, current := clearedBindingAfterServerStop(t, "promotion-"+test.purpose+"-"+test.agents)
-			current.LaunchPurpose, current.AgentsAfterServerRestart = test.purpose, test.agents
+			current.LaunchPurpose = test.purpose
+			manager.config.RestartPolicy = &config.RestartPolicy{Default: test.agents}
 			client := &fakeServiceContextClient{value: current}
 			manager.SetServiceContextClient(client)
 			if err := manager.InitializeServiceContext(ctx); err != nil {
@@ -100,7 +102,8 @@ func TestOnPromotesOnlyInServerStartSessionAtInitialization(t *testing.T) {
 func TestRefreshNeverPromotesAndStoppedAfterPromotionStaysStopped(t *testing.T) {
 	ctx := authorizedContext()
 	binding, state, manager, current := clearedBindingAfterServerStop(t, "promotion-refresh")
-	current.LaunchPurpose, current.AgentsAfterServerRestart = "requested", "on"
+	current.LaunchPurpose = "requested"
+	manager.config.RestartPolicy = &config.RestartPolicy{Default: "on"}
 	client := &fakeServiceContextClient{value: current}
 	manager.SetServiceContextClient(client)
 	if err := manager.InitializeServiceContext(ctx); err != nil {
@@ -120,7 +123,8 @@ func TestRefreshNeverPromotesAndStoppedAfterPromotionStaysStopped(t *testing.T) 
 	}
 
 	promotedBinding, promotedState, promotingManager, promotedContext := clearedBindingAfterServerStop(t, "promotion-stop-after")
-	promotedContext.LaunchPurpose, promotedContext.AgentsAfterServerRestart = "server_start", "on"
+	promotedContext.LaunchPurpose = "server_start"
+	promotingManager.config.RestartPolicy = &config.RestartPolicy{Default: "on"}
 	promotingManager.SetServiceContextClient(&fakeServiceContextClient{value: promotedContext})
 	if err := promotingManager.InitializeServiceContext(ctx); err != nil {
 		t.Fatal(err)

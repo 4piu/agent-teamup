@@ -36,6 +36,7 @@ type ConfigEntry struct {
 
 // ConfigDocument is the answer to GET /v1/config.
 type ConfigDocument struct {
+	Problems  []string                   `json:"problems"`
 	Revision  string                     `json:"revision"`
 	Entries   []ConfigEntry              `json:"entries"`
 	Templates json.RawMessage            `json:"templates"`

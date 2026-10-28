@@ -19,7 +19,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/localruntime"
-	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -404,13 +403,13 @@ func resolveLifecycle(ctx context.Context, start string) (resolvedProject, error
 	}
 	defaults := settings.Defaults()
 	room := configprovider.DefaultRoom()
-	config := projectConfig{OnDemand: true, AgentsAfterServerRestart: plugins.DefaultAgentsAfterServerRestart, Settings: &defaults, Room: room}
+	config := projectConfig{OnDemand: true, Settings: &defaults, Room: room}
 	resolved := resolvedProject{project: selected, paths: paths, config: config, onDemandKnown: true}
-	// A refused folder leaves the defaults in place and is reported as a
-	// lifecycle warning; starting still fails with every problem line.
-	state, problems := configprovider.Check(configFolder(paths.ConfigDir), nil)
-	if len(problems) > 0 {
-		resolved.lifecycleError = ConfigProblems(problems)
+	// Parent and child use the same schema source and startup classification.
+	// Only a whole settings-file refusal prevents launching the child.
+	state, problems := checkRoomConfig(configFolder(paths.ConfigDir))
+	if fatal := configprovider.Refusals(problems); len(fatal) > 0 {
+		resolved.lifecycleError = ConfigProblems(fatal)
 		resolved.onDemandKnown = false
 	} else {
 		resolved.config = fromState(state)

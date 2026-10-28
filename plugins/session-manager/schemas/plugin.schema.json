@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "reconciliation_initial_backoff": {
+      "type": "string"
+    },
+    "reconciliation_max_backoff": {
+      "type": "string"
+    },
+    "codex_binary": {
+      "type": "string"
+    },
+    "claude_binary": {
+      "type": "string"
+    },
+    "copilot_binary": {
+      "type": "string"
+    },
+    "opencode_binary": {
+      "type": "string"
+    },
+    "teamup_binary": {
+      "type": "string"
+    },
+    "turn_log_max_turns_per_worker": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "process_scan_interval_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3600
+    },
+    "process_argv_preview_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16384
+    },
+    "process_cwd_preview_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16384
+    },
+    "managed_claude_launch_gap_ms": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 60000
+    },
+    "restart_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "enum": [
+            "off",
+            "last_state",
+            "on"
+          ]
+        }
+      },
+      "required": [
+        "default"
+      ]
+    }
+  }
+}

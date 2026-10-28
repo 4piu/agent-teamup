@@ -169,6 +169,15 @@ func requireObjectFields(data json.RawMessage, path string, names ...string) err
 }
 
 func validateManifest(manifest *Manifest) error {
+	for file, schema := range manifest.ConfigSchemas {
+		if file != "templates.json" && !(strings.HasPrefix(file, "plugins/") && strings.HasSuffix(file, ".json") && filepath.Base(file) == strings.TrimPrefix(file, "plugins/")) {
+			return fmt.Errorf("config_schemas: invalid config file %q", file)
+		}
+		if schema == "" || filepath.IsAbs(schema) || filepath.Clean(schema) != schema || schema == ".." || strings.HasPrefix(schema, "../") {
+			return fmt.Errorf("config_schemas %s: schema must be a bundle-relative path", file)
+		}
+	}
+
 	if manifest.ManifestVersion != ManifestVersion {
 		return fmt.Errorf("manifest_version must be %d", ManifestVersion)
 	}

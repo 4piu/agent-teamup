@@ -426,6 +426,38 @@ spawn that names a template the room doesn't list says so. A Copilot template
 must use `sandbox` `danger-full-access` and `approval_policy` `never`, and must
 set `model` and `reasoning_effort` together or omit both.
 
+The session manager owns restart behavior in its plugin section:
+
+```json
+{"restart_policy": {"default": "last_state"}}
+```
+
+The default is `last_state`: preserve each worker's running intent across a
+room restart. `on` also starts eligible stopped workers; `off` clears running
+intent at host initialization so no worker returns automatically. This step
+runs only for a host session launched by server startup. A worker started by
+the owner afterwards keeps running. The old room key
+`agents_after_server_restart` is retired; startup ignores it with a warning,
+and reload refuses it until it is removed.
+
+Installed bundles declare their configuration schemas in the manifest's
+`config_schemas` map, with configuration-file names as keys and bundle-relative
+schema paths as values. The session manager declares both `templates.json`
+and `plugins/teamup.session-manager.json`. Every selected bundle declares its
+schemas even while disabled. Reload validates the whole configuration against
+those schemas, applying everything or nothing, and reports each schema error
+with its file and JSON pointer. Without a declaring host, templates stay on
+disk but do not apply; the command reports `templates.json: not used (no
+installed host declares it).`
+
+At startup a defective file or setting is left out while valid configuration
+continues to apply. Warnings remain in `teamup config show` and the server log
+until a successful reload. A malformed whole `settings.json` refuses startup.
+A missing or broken bundle schema leaves that bundle's host unloaded while
+the room starts; repair or reinstall the bundle and successfully reload to
+retry its enabled host. These configuration changes never restart an already
+running worker.
+
 Starting several Claude workers at the same instant can make some of them fail. The
 session manager therefore starts Claude workers at least `managed_claude_launch_gap_ms` apart, one launch after another
 in the order they were asked. The key is optional in the plugin's settings file; the default is `3000` (3 seconds), and the

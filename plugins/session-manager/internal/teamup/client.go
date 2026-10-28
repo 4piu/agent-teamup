@@ -105,14 +105,13 @@ type Client struct {
 // ServiceContext is the core's current enabled-service generation and the
 // cumulative intentional-stop authority for this stable service identity.
 //
-// AgentsAfterServerRestart and LaunchPurpose are fixed when the session was
-// issued. A core without them reports neither, which promotes nothing.
+// LaunchPurpose identifies why this host session was issued. Restart policy
+// belongs to the host configuration.
 type ServiceContext struct {
-	ServiceID                string `json:"service_id"`
-	EnablementRevision       int64  `json:"enablement_revision"`
-	IntentionalStopCount     int64  `json:"intentional_stop_count"`
-	AgentsAfterServerRestart string `json:"agents_after_server_restart"`
-	LaunchPurpose            string `json:"launch_purpose"`
+	ServiceID            string `json:"service_id"`
+	EnablementRevision   int64  `json:"enablement_revision"`
+	IntentionalStopCount int64  `json:"intentional_stop_count"`
+	LaunchPurpose        string `json:"launch_purpose"`
 	// Config is the room's current configuration, which follows the room, not
 	// the launch. Absent when the room offers none.
 	Config *PluginConfig `json:"config,omitempty"`

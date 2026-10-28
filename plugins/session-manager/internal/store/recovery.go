@@ -209,3 +209,24 @@ ORDER BY j.binding_id,j.target_revision,j.command_id`, args...)
 	}
 	return out, rows.Err()
 }
+
+// ClearForServerStart applies the host's off policy once, before recovery.
+func (s *Store) ClearForServerStart(ctx context.Context, current ServiceContext) (int64, error) {
+	if err := validateServiceContext(current); err != nil {
+		return 0, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "UPDATE bindings SET desired_running=0,recovery_attempt_consumed=0 WHERE binding_state='managed' AND desired_running=1")
+	if err != nil {
+		return 0, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return count, tx.Commit()
+}

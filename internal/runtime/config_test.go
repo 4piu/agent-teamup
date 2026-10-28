@@ -31,7 +31,7 @@ func TestReadConfigDefaultsStrictnessAndEveryProblemLine(t *testing.T) {
 	configDir := t.TempDir()
 	// Missing folder: defaults, nothing created.
 	config, err := readConfig(configDir)
-	if err != nil || !config.OnDemand || config.Settings.IdleTimeoutMS != settings.Defaults().IdleTimeoutMS || string(config.AgentsAfterServerRestart) != "last_state" {
+	if err != nil || !config.OnDemand || config.Settings.IdleTimeoutMS != settings.Defaults().IdleTimeoutMS {
 		t.Fatalf("defaults = %+v, %v", config, err)
 	}
 	if _, statErr := os.Stat(configFolder(configDir)); !os.IsNotExist(statErr) {
@@ -40,15 +40,15 @@ func TestReadConfigDefaultsStrictnessAndEveryProblemLine(t *testing.T) {
 
 	writeConfigFile(t, configDir, "settings.json", `{"format_version":2,"on_demand":false,"agents_after_server_restart":"on","excerpt_bytes":300,"jobs_running_per_owner":5}`)
 	writeConfigFile(t, configDir, "instructions/room.md", "  \n")
-	_, err = readConfig(configDir)
-	problems, ok := err.(ConfigProblems)
-	if !ok || len(problems) != 2 {
-		t.Fatalf("error = %#v", err)
+	config, err = readConfig(configDir)
+	if err != nil || config.Settings.ExcerptBytes != 300 {
+		t.Fatalf("warning discarded valid configuration: %+v %v", config, err)
 	}
-	text := err.Error()
-	for _, want := range []string{"settings.json: jobs_running_per_owner: was removed;", "instructions/room.md: has only whitespace"} {
+	_, problems := checkRoomConfig(configFolder(configDir))
+	text := ConfigProblems(problems).Error()
+	for _, want := range []string{"settings.json: jobs_running_per_owner: was removed;", "instructions/room.md: has only whitespace", "agents_after_server_restart: retired;"} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("missing %q in:\n%s", want, text)
+			t.Fatalf("missing %q in %s", want, text)
 		}
 	}
 
@@ -57,7 +57,7 @@ func TestReadConfigDefaultsStrictnessAndEveryProblemLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	config, err = readConfig(configDir)
-	if err != nil || config.OnDemand || config.Settings.ExcerptBytes != 300 || string(config.AgentsAfterServerRestart) != "on" || len(config.Revision) != 12 {
+	if err != nil || config.OnDemand || config.Settings.ExcerptBytes != 300 || len(config.Revision) != 12 {
 		t.Fatalf("read = %+v, %v", config, err)
 	}
 }

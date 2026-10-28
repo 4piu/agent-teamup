@@ -191,6 +191,9 @@ if [[ $include_license == 1 ]]; then
   install -m 0644 -- "$license_source" "$stage_dir/LICENSE"
 fi
 install -m 0644 -- "$notice_source" "$stage_dir/THIRD_PARTY_NOTICES.txt"
+if [[ -d $module_dir/schemas ]]; then
+  cp -R -- "$module_dir/schemas" "$stage_dir/schemas"
+fi
 chmod 0644 -- "$manifest"
 
 file_description=$(file --brief "$binary")

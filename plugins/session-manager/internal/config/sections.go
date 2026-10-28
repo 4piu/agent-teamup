@@ -10,19 +10,31 @@ import (
 
 // pluginSection is the session manager's own file in the room's configuration
 // folder: its machine keys. Worker templates are a separate section.
+type RestartPolicy struct {
+	Default string `json:"default"`
+}
+
+func (d Document) RestartDefault() string {
+	if d.RestartPolicy == nil || d.RestartPolicy.Default == "" {
+		return "last_state"
+	}
+	return d.RestartPolicy.Default
+}
+
 type pluginSection struct {
-	ReconciliationInitialBackoff string `json:"reconciliation_initial_backoff"`
-	ReconciliationMaxBackoff     string `json:"reconciliation_max_backoff"`
-	TurnLogMaxTurnsPerWorker     int    `json:"turn_log_max_turns_per_worker"`
-	ProcessScanIntervalSeconds   int    `json:"process_scan_interval_seconds"`
-	ProcessArgvPreviewBytes      int    `json:"process_argv_preview_bytes"`
-	ProcessCWDPreviewBytes       int    `json:"process_cwd_preview_bytes"`
-	ManagedClaudeLaunchGapMs     *int   `json:"managed_claude_launch_gap_ms"`
-	CodexBinary                  string `json:"codex_binary"`
-	ClaudeBinary                 string `json:"claude_binary"`
-	CopilotBinary                string `json:"copilot_binary"`
-	OpenCodeBinary               string `json:"opencode_binary"`
-	TeamupBinary                 string `json:"teamup_binary"`
+	RestartPolicy                *RestartPolicy `json:"restart_policy"`
+	ReconciliationInitialBackoff string         `json:"reconciliation_initial_backoff"`
+	ReconciliationMaxBackoff     string         `json:"reconciliation_max_backoff"`
+	TurnLogMaxTurnsPerWorker     int            `json:"turn_log_max_turns_per_worker"`
+	ProcessScanIntervalSeconds   int            `json:"process_scan_interval_seconds"`
+	ProcessArgvPreviewBytes      int            `json:"process_argv_preview_bytes"`
+	ProcessCWDPreviewBytes       int            `json:"process_cwd_preview_bytes"`
+	ManagedClaudeLaunchGapMs     *int           `json:"managed_claude_launch_gap_ms"`
+	CodexBinary                  string         `json:"codex_binary"`
+	ClaudeBinary                 string         `json:"claude_binary"`
+	CopilotBinary                string         `json:"copilot_binary"`
+	OpenCodeBinary               string         `json:"opencode_binary"`
+	TeamupBinary                 string         `json:"teamup_binary"`
 }
 
 // template is one entry of the room's templates.json: today's profile fields
@@ -58,6 +70,15 @@ func (document Document) WithSections(templates, plugin json.RawMessage) (Docume
 		}
 	}
 	result := document
+	result.RestartPolicy = section.RestartPolicy
+	if section.RestartPolicy != nil && section.RestartPolicy.Default == "" {
+		return Document{}, errors.New("restart_policy.default is required")
+	}
+	switch result.RestartDefault() {
+	case "off", "on", "last_state":
+	default:
+		return Document{}, errors.New("restart_policy.default must be off, last_state or on")
+	}
 	result.Profiles = make(map[string]Profile, len(entries))
 	result.ReconciliationInitialBackoff = section.ReconciliationInitialBackoff
 	result.ReconciliationMaxBackoff = section.ReconciliationMaxBackoff

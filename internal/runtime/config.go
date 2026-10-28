@@ -13,7 +13,6 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/localruntime"
-	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
@@ -21,11 +20,10 @@ import (
 // see them while no server is involved. Every read goes through the
 // configuration provider's loader; nothing here parses a file.
 type projectConfig struct {
-	OnDemand                 bool
-	AgentsAfterServerRestart plugins.AgentsAfterServerRestart
-	Settings                 *settings.Settings
-	Room                     configprovider.Room
-	Revision                 string
+	OnDemand bool
+	Settings *settings.Settings
+	Room     configprovider.Room
+	Revision string
 }
 
 // ConfigProblems is a refused configuration folder: one line per problem.
@@ -45,20 +43,19 @@ func fromState(state configprovider.State) projectConfig {
 	room := state.Room
 	values := room.Settings
 	return projectConfig{
-		OnDemand:                 room.OnDemand,
-		AgentsAfterServerRestart: plugins.AgentsAfterServerRestart(room.AgentsAfterServerRestart),
-		Settings:                 &values,
-		Room:                     room,
-		Revision:                 state.Revision,
+		OnDemand: room.OnDemand,
+		Settings: &values,
+		Room:     room,
+		Revision: state.Revision,
 	}
 }
 
 // readConfig loads the folder strictly. Any problem is an error listing all
 // of them.
 func readConfig(configDir string) (projectConfig, error) {
-	state, problems := configprovider.Check(configFolder(configDir), nil)
-	if len(problems) > 0 {
-		return projectConfig{}, ConfigProblems(problems)
+	state, problems := checkRoomConfig(configFolder(configDir))
+	if fatal := configprovider.Refusals(problems); len(fatal) > 0 {
+		return projectConfig{}, ConfigProblems(fatal)
 	}
 	return fromState(state), nil
 }
@@ -70,7 +67,7 @@ func SavedConfig(ctx context.Context, start string) (configprovider.State, []con
 	if err != nil {
 		return configprovider.State{}, nil, err
 	}
-	state, problems := configprovider.Check(configFolder(resolved.paths.ConfigDir), nil)
+	state, problems := checkRoomConfig(configFolder(resolved.paths.ConfigDir))
 	return state, problems, nil
 }
 

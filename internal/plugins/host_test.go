@@ -425,7 +425,7 @@ func TestHostLifecycleMutationsSerializeWithProcessStart(t *testing.T) {
 		}()
 		waitForHostStartBoundary(t, reachedStart)
 		shutdown := make(chan error, 1)
-		go func() { shutdown <- host.Shutdown(context.Background(), AgentsOff) }()
+		go func() { shutdown <- host.Shutdown(context.Background()) }()
 		assertHostMutationBlocked(t, shutdown, "shutdown")
 		close(releaseStart)
 		if err := <-started; err != nil {
@@ -546,7 +546,7 @@ func TestHostShutdownHonorsCancelledDeadlineAndStillKills(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	begin := time.Now()
-	if err := host.Shutdown(ctx, AgentsOff); !errors.Is(err, context.Canceled) {
+	if err := host.Shutdown(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled shutdown error = %v", err)
 	}
 	if time.Since(begin) > 250*time.Millisecond {
@@ -1112,7 +1112,7 @@ while :; do sleep 1; done
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		_ = host.Shutdown(ctx, AgentsOff)
+		_ = host.Shutdown(ctx)
 	})
 	return fixture, host, paths
 }

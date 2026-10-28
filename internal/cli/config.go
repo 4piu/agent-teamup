@@ -101,13 +101,13 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 		if err != nil {
 			return commandError(stderr, "read configuration", err)
 		}
-		if len(problems) > 0 {
+		if len(configprovider.Refusals(problems)) > 0 {
 			for _, p := range problems {
 				_, _ = fmt.Fprintln(stderr, p.String())
 			}
 			return ExitFailure
 		}
-		document = httpapi.ConfigDocument{Revision: state.Revision, Plugins: map[string]json.RawMessage{}}
+		document = httpapi.ConfigDocument{Problems: []string{}, Revision: state.Revision, Plugins: map[string]json.RawMessage{}}
 		for _, entry := range configprovider.EntriesOf(state.Room) {
 			document.Entries = append(document.Entries, httpapi.ConfigEntry{Key: entry.Key, Saved: entry.Saved, Running: nil,
 				Default: entry.Default, StartOnly: entry.StartOnly, Meaning: entry.Meaning})
@@ -119,6 +119,9 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 			document.Plugins[id] = data
 		}
 		document.Members = state.Members
+		for _, p := range state.Problems {
+			document.Problems = append(document.Problems, p.String())
+		}
 	}
 	if jsonOutput {
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"running": running, "configuration": document})
@@ -128,6 +131,9 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 		_, _ = fmt.Fprintln(stdout, "The room isn't running. Showing saved values.")
 	}
 	_, _ = fmt.Fprintf(stdout, "Configuration %s.\n", document.Revision)
+	for _, problem := range document.Problems {
+		fmt.Fprintln(stdout, problem)
+	}
 	for _, entry := range document.Entries {
 		_, _ = fmt.Fprintln(stdout, formatConfigEntry(entry, running))
 	}

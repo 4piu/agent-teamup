@@ -624,6 +624,11 @@ func buildPlugin(ctx context.Context, root, outRoot, name string) (string, error
 			return "", err
 		}
 	}
+	if st, err := os.Stat(filepath.Join(module, "schemas")); err == nil && st.IsDir() {
+		if err := copyTree(filepath.Join(module, "schemas"), filepath.Join(bundle, "schemas")); err != nil {
+			return "", err
+		}
+	}
 	if st, err := os.Stat(filepath.Join(module, "config-defaults")); err == nil && st.IsDir() {
 		if err := copyTree(filepath.Join(module, "config-defaults"), filepath.Join(bundle, "config-defaults")); err != nil {
 			return "", err

@@ -51,6 +51,7 @@ func StateFile(active string) string { return filepath.Join(active, DefaultState
 
 // Document is the complete versioned manager configuration.
 type Document struct {
+	RestartPolicy *RestartPolicy     `json:"-"`
 	FormatVersion int                `json:"format_version"`
 	Profiles      map[string]Profile `json:"profiles"`
 	// ReconciliationInitialBackoff and ReconciliationMaxBackoff pace the

@@ -34,20 +34,22 @@ func (manager *NativeManager) InitializeServiceContext(ctx context.Context) erro
 	if err != nil {
 		return err
 	}
-	if current.LaunchPurpose != launchServerStart || current.AgentsAfterServerRestart != agentsOn {
+	if current.LaunchPurpose != launchServerStart {
 		return nil
 	}
-	_, err = manager.store.PromoteForServerStart(ctx, store.ServiceContext{
-		ServiceID: current.ServiceID, EnablementRevision: current.EnablementRevision,
-		IntentionalStopCount: current.IntentionalStopCount,
-	})
+	switch manager.config.RestartDefault() {
+	case "on":
+		_, err = manager.store.PromoteForServerStart(ctx, store.ServiceContext{ServiceID: current.ServiceID, EnablementRevision: current.EnablementRevision, IntentionalStopCount: current.IntentionalStopCount})
+	case "off":
+		_, err = manager.store.ClearForServerStart(ctx, store.ServiceContext{ServiceID: current.ServiceID, EnablementRevision: current.EnablementRevision, IntentionalStopCount: current.IntentionalStopCount})
+	}
+
 	return err
 }
 
 // The core's service-context values that allow promotion.
 const (
 	launchServerStart = "server_start"
-	agentsOn          = "on"
 )
 
 func (manager *NativeManager) refreshServiceContext(ctx context.Context) (teamup.ServiceContext, error) {

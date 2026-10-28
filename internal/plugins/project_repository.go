@@ -45,13 +45,6 @@ type ProjectRepositoryConfig struct {
 	// Gate admits hold creators (command claims and work holds). Nil admits
 	// everything, for tests that build the repository alone.
 	Gate *activity.Gate
-	// AgentsAfterServerRestart reads the project setting. It classifies
-	// sessions a lost server left open, at construction, and is captured into
-	// each issued session. Nil selects the default.
-	AgentsAfterServerRestart func() (AgentsAfterServerRestart, error)
-	// OnSettingFailure receives a setting read failure that was resolved to a
-	// counted stop. Nil discards it.
-	OnSettingFailure func(error)
 	// PluginConfig returns the current configuration revision and the
 	// sections one plugin uses. Nil offers none.
 	PluginConfig func(pluginID string) PluginConfig
@@ -91,10 +84,8 @@ type ProjectRepository struct {
 	servicePins map[string]servicePin
 	// serviceLaunches records each issued session's launch purpose and the
 	// setting captured with it, for that session's service context.
-	serviceLaunches          map[string]launchRecord
-	agentsAfterServerRestart func() (AgentsAfterServerRestart, error)
-	onSettingFailure         func(error)
-	pluginConfig             func(pluginID string) PluginConfig
+	serviceLaunches map[string]launchRecord
+	pluginConfig    func(pluginID string) PluginConfig
 	// admissionMu serializes a complete agent authorization+session creation
 	// against enablement commits. The order is admissionMu, registry lock,
 	// repository.mu, then SQLite; never acquire admissionMu while holding any
@@ -105,17 +96,6 @@ type ProjectRepository struct {
 	draining bool
 	settings *settings.Holder
 	gate     *activity.Gate
-}
-
-// CaptureShutdownChoice reads agents_after_server_restart once, when the
-// server's shutdown begins. A failure is reported and resolves to off, so
-// the stop is counted.
-func (repository *ProjectRepository) CaptureShutdownChoice() AgentsAfterServerRestart {
-	choice, err := ShutdownChoice(repository.agentsAfterServerRestart)
-	if err != nil && repository.onSettingFailure != nil {
-		repository.onSettingFailure(err)
-	}
-	return choice
 }
 
 // Settings returns a copy of the validated, currently inert project policy.
@@ -163,20 +143,14 @@ func NewProjectRepository(
 		store: store, registry: registry, serverInstanceID: serverInstanceID,
 		now: config.Now, entropy: config.Entropy, onDurableEventCommitted: config.OnDurableEventCommitted,
 		serviceSessions: config.ServiceSessionManager, serviceTerminals: make(map[string]struct{}),
-		serviceTerminalCodes:     make(map[string]string),
-		servicePins:              make(map[string]servicePin),
-		serviceLaunches:          make(map[string]launchRecord),
-		settings:                 holder,
-		gate:                     config.Gate,
-		agentsAfterServerRestart: config.AgentsAfterServerRestart,
-		onSettingFailure:         config.OnSettingFailure,
-		pluginConfig:             config.PluginConfig,
+		serviceTerminalCodes: make(map[string]string),
+		servicePins:          make(map[string]servicePin),
+		serviceLaunches:      make(map[string]launchRecord),
+		settings:             holder,
+		gate:                 config.Gate,
+		pluginConfig:         config.PluginConfig,
 	}
-	choice, settingErr := ShutdownChoice(config.AgentsAfterServerRestart)
-	if settingErr != nil && config.OnSettingFailure != nil {
-		config.OnSettingFailure(settingErr)
-	}
-	if err := repository.reconcileServiceSessions(context.Background(), choice); err != nil {
+	if err := repository.reconcileServiceSessions(context.Background()); err != nil {
 		return nil, err
 	}
 	return repository, nil

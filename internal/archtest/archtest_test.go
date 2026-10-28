@@ -5,12 +5,38 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+// Rule 2: installed hosts own template application rules and app names.
+func TestConfigProviderHasNoHostAppNames(t *testing.T) {
+	err := filepath.WalkDir(filepath.Join("..", "configprovider"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, name := range []string{"codex", "claude", "copilot", "opencode", "TemplateAdapters"} {
+			if strings.Contains(strings.ToLower(string(data)), strings.ToLower(name)) {
+				t.Errorf("%s contains host-owned app rule %q", path, name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 const module = "github.com/4piu/agent-teamup"
 

@@ -78,7 +78,7 @@ func TestLoaderRefusesEveryDefectAndReportsAllOfThem(t *testing.T) {
 		{"old retired", settingsFile, `{"format_version":2,"low_wake_after_ms":5}`, "settings.json: low_wake_after_ms: was removed;"},
 		{"missing format", settingsFile, `{"excerpt_bytes":100}`, "settings.json: format_version: is required"},
 		{"old format", settingsFile, `{"format_version":1}`, "settings.json: format_version: must be 2"},
-		{"bad agents", settingsFile, `{"format_version":2,"agents_after_server_restart":"maybe"}`, "agents_after_server_restart: must be off, last_state or on"},
+		{"retired agents", settingsFile, `{"format_version":2,"agents_after_server_restart":"maybe"}`, "agents_after_server_restart: retired;"},
 		{"display control", settingsFile, "{\"format_version\":2,\"display_name\":\"a\\u0007\"}", "display_name: must be 1 to 128"},
 		{"whitespace instruction", roomInstrFile, "  \n", "instructions/room.md: has only whitespace"},
 		{"templates not object", templatesFile, `[1]`, "templates.json: must be a JSON object"},
@@ -89,8 +89,8 @@ func TestLoaderRefusesEveryDefectAndReportsAllOfThem(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := newRoot(t)
 			put(t, root, tc.file, tc.text)
-			p, problems := Open(root, Options{})
-			if p != nil || len(problems) == 0 {
+			_, problems := Check(root, nil)
+			if len(problems) == 0 {
 				t.Fatal("bad file accepted")
 			}
 			if got := strings.Join(lines(problems), "\n"); !strings.Contains(got, tc.want) {
@@ -102,7 +102,7 @@ func TestLoaderRefusesEveryDefectAndReportsAllOfThem(t *testing.T) {
 		root := newRoot(t)
 		put(t, root, settingsFile, `{"format_version":2,"nope":1}`)
 		put(t, root, roomInstrFile, " ")
-		_, problems := Open(root, Options{})
+		_, problems := Check(root, nil)
 		if len(problems) != 2 {
 			t.Fatalf("problems: %v", lines(problems))
 		}
@@ -110,7 +110,7 @@ func TestLoaderRefusesEveryDefectAndReportsAllOfThem(t *testing.T) {
 	t.Run("two bad keys in one file report both", func(t *testing.T) {
 		root := newRoot(t)
 		put(t, root, settingsFile, `{"format_version":2,"a":1,"b":2}`)
-		_, problems := Open(root, Options{})
+		_, problems := Check(root, nil)
 		if len(problems) != 2 {
 			t.Fatalf("problems: %v", lines(problems))
 		}
@@ -457,52 +457,22 @@ func TestValidatorsCheckTemplatesAndPlugins(t *testing.T) {
 	validators := map[string]Validator{"templates": func(data []byte) []Problem {
 		return []Problem{{Key: "bad", Reason: "no such template field"}}
 	}}
-	_, problems := Open(root, Options{Validators: validators})
+	_, problems := CheckWithOptions(root, Options{Validators: validators})
 	if len(problems) != 1 || problems[0].String() != "templates.json: bad: no such template field" {
 		t.Fatalf("%v", lines(problems))
 	}
 }
 
-func TestTemplatesFormatIsCheckedByTheRoom(t *testing.T) {
-	good := `{"worker":{"adapter":"codex-app-server","model":"m","reasoning_effort":null,"sandbox":"workspace-write","approval_policy":"never","base_instructions":"x","allow_external_clients":true}}`
+func TestTemplatesAreUnusedWithoutADeclaringHost(t *testing.T) {
 	root := newRoot(t)
-	put(t, root, templatesFile, good)
-	if _, problems := Open(root, Options{}); len(problems) != 0 {
-		t.Fatalf("good template refused: %v", lines(problems))
+	text := `{"worker":{"adapter":"future-app","unknown_host_field":true}}`
+	put(t, root, templatesFile, text)
+	p, problems := Open(root, Options{})
+	if len(problems) > 0 || len(p.Current().Templates) != 0 || string(p.Current().Files()[templatesFile]) != text {
+		t.Fatalf("unclaimed templates altered/refused: %v", problems)
 	}
-	cases := map[string]string{
-		`{"w":{}}`:                       "templates.json: w.adapter: is required",
-		`{"w":{"adapter":"cursor-acp"}}`: "templates.json: w.adapter: must be one of",
-		`{"w":{"adapter":"claude-stream-json","sandbox":"open"}}`:                     "templates.json: w.sandbox: must be one of",
-		`{"w":{"adapter":"claude-stream-json","approval_policy":"ask"}}`:              `templates.json: w.approval_policy: must be "never"`,
-		`{"w":{"adapter":"claude-stream-json","reasoning_effort":3}}`:                 "templates.json: w.reasoning_effort: must be a string or null",
-		`{"w":{"adapter":"claude-stream-json","base_instructions":3}}`:                "templates.json: w.base_instructions: must be a string",
-		`{"w":{"adapter":"claude-stream-json","allow_external_clients":"yes"}}`:       "templates.json: w.allow_external_clients: must be true or false",
-		`{"w":{"adapter":"claude-stream-json","allow_external_clients":true}}`:        "w.allow_external_clients: is valid only for a codex-app-server template",
-		`{"w":{"adapter":"claude-stream-json","nope":1}}`:                             "templates.json: w.nope: unknown key",
-		`{"W":{"adapter":"claude-stream-json"}}`:                                      "templates.json: W: template ID must start",
-		`{"w":{"adapter":"claude-stream-json"},"w":{"adapter":"claude-stream-json"}}`: "templates.json: w: appears twice",
-		`{"w":{"adapter":"copilot-acp","sandbox":"read-only"}}`:                       "a copilot-acp template needs",
-		`{"w":"x"}`: "templates.json: w: must be an object",
-	}
-	for text, want := range cases {
-		root := newRoot(t)
-		put(t, root, templatesFile, text)
-		_, problems := Open(root, Options{})
-		if got := strings.Join(lines(problems), "\n"); !strings.Contains(got, want) {
-			t.Fatalf("%s\nwant %q in:\n%s", text, want, got)
-		}
-	}
-	// A format error refuses the whole reload and the old templates stay.
-	root = newRoot(t)
-	put(t, root, templatesFile, good)
-	p := open(t, root)
-	before := p.Current().Revision
-	put(t, root, templatesFile, `{"worker":{"adapter":"nope"}}`)
-	put(t, root, settingsFile, `{"format_version":2,"excerpt_bytes":500}`)
-	r := p.Reload()
-	if r.Applied || len(r.Problems) != 1 || p.Current().Revision != before || p.Current().Room.ExcerptBytes == 500 {
-		t.Fatalf("bad template reload applied something: %+v", r)
+	if len(p.Current().Problems) != 1 || p.Current().Problems[0].String() != "templates.json: not used (no installed host declares it)." {
+		t.Fatal("missing unused-template diagnostic")
 	}
 }
 
@@ -511,7 +481,7 @@ func TestTemplatesFormatIsCheckedByTheRoom(t *testing.T) {
 func TestSettingsReportEveryDefectInOneFile(t *testing.T) {
 	root := newRoot(t)
 	put(t, root, "settings.json", `{"format_version":2,"excerpt_bytes":1,"max_message_bytes":1,"idle_timeout_ms":"soon","nope":true}`)
-	_, problems := Open(root, Options{})
+	_, problems := Check(root, nil)
 	got := strings.Join(lines(problems), "\n")
 	for _, want := range []string{"settings.json: nope: unknown key", "settings.json: idle_timeout_ms:", "settings.json: excerpt_bytes:", "settings.json: max_message_bytes:"} {
 		if !strings.Contains(got, want) {

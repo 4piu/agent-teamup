@@ -1,0 +1,73 @@
+package plugininstall
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/toolchain"
+)
+
+type HostSchema struct {
+	BundleID, File, Path string
+	Schema               []byte
+	Problem              string
+}
+
+// DeclaredConfigSchemas reads selected bundle files only. Disabled selections
+// still declare schemas; no enablement or room database is consulted.
+func DeclaredConfigSchemas(projectRoot string) ([]HostSchema, error) {
+	doc, err := toolchain.Read(projectRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(doc.Plugins))
+	for id := range doc.Plugins {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []HostSchema
+	for _, id := range ids {
+		selected := doc.Plugins[id]
+		manifestPath := filepath.Join(projectRoot, selected.Manifest)
+		manifest, err := plugins.LoadManifest(manifestPath)
+		if err != nil {
+			out = append(out, HostSchema{BundleID: id, Path: "manifest.json", Problem: err.Error()})
+			continue
+		}
+		files := make([]string, 0, len(manifest.ConfigSchemas))
+		for file := range manifest.ConfigSchemas {
+			files = append(files, file)
+		}
+		sort.Strings(files)
+		for _, file := range files {
+			rel := manifest.ConfigSchemas[file]
+			entry := HostSchema{BundleID: id, File: file, Path: rel}
+			entry.Schema, err = os.ReadFile(filepath.Join(filepath.Dir(manifestPath), rel))
+			if err != nil {
+				entry.Problem = err.Error()
+			}
+			out = append(out, entry)
+		}
+	}
+	owners := map[string][]int{}
+	for i, e := range out {
+		if e.File != "" {
+			owners[e.File] = append(owners[e.File], i)
+		}
+	}
+	for file, indices := range owners {
+		if len(indices) > 1 {
+			for _, i := range indices {
+				out[i].Problem = fmt.Sprintf("more than one selected bundle declares %s", file)
+			}
+		}
+	}
+	return out, nil
+}

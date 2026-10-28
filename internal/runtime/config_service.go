@@ -34,6 +34,7 @@ type roomConfig struct {
 	// touch; nil until the plugin repository exists.
 	serviceTargets       func(ctx context.Context, sections []string) []string
 	setConnectionTimeout func(time.Duration) error
+	retryBlocked         func(context.Context) map[string]error
 }
 
 func (c *roomConfig) targets(sections []string) []string {
@@ -60,7 +61,9 @@ func (p providerInstructions) Write(name, text string) error {
 // the room runs with. Any problem stops the start with one line each.
 func openRoomConfig(folder string) (*roomConfig, error) {
 	config := &roomConfig{}
-	provider, problems := configprovider.Open(folder, configprovider.Options{OnChange: config.onChange})
+	opts := hostSchemaOptions(folder)
+	opts.OnChange = config.onChange
+	provider, problems := configprovider.Open(folder, opts)
 	if len(problems) > 0 {
 		return nil, ConfigProblems(problems)
 	}
@@ -69,6 +72,9 @@ func openRoomConfig(folder string) (*roomConfig, error) {
 		return nil, err
 	}
 	config.provider, config.holder = provider, holder
+	for _, problem := range provider.Current().Problems {
+		fmt.Fprintf(os.Stderr, "teamup: warning: %s\n", problem.String())
+	}
 	return config, nil
 }
 
@@ -82,6 +88,11 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 	report := func(err error) {
 		if err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: applying configuration %s: %v\n", change.Revision, err)
+		}
+	}
+	if c.retryBlocked != nil {
+		for _, err := range c.retryBlocked(context.Background()) {
+			report(err)
 		}
 	}
 	report(c.holder.Set(running.Room.Settings))
@@ -152,10 +163,6 @@ func (c *roomConfig) attachMembers(store *storage.Store) {
 	}
 }
 
-func (c *roomConfig) agentsAfterServerRestart() (plugins.AgentsAfterServerRestart, error) {
-	return plugins.ParseAgentsAfterServerRestart(c.provider.Current().Room.AgentsAfterServerRestart)
-}
-
 // pluginConfig is what one plugin is handed: the current revision and only the
 // sections it uses. Every file applies live, so it reads the current state.
 func (c *roomConfig) pluginConfig(pluginID string) plugins.PluginConfig {
@@ -171,7 +178,7 @@ func (c *roomConfig) snapshot() settings.Snapshot {
 // Document implements httpapi.ConfigService.
 func (c *roomConfig) Document(_ context.Context, memberID string) httpapi.ConfigDocument {
 	state := c.provider.Current()
-	document := httpapi.ConfigDocument{Revision: state.Revision, Entries: []httpapi.ConfigEntry{}, Plugins: map[string]json.RawMessage{}}
+	document := httpapi.ConfigDocument{Problems: problemLines(state.Problems), Revision: state.Revision, Entries: []httpapi.ConfigEntry{}, Plugins: map[string]json.RawMessage{}}
 	for _, entry := range c.provider.Entries() {
 		document.Entries = append(document.Entries, httpapi.ConfigEntry{Key: entry.Key, Saved: entry.Saved, Running: entry.Running,
 			Default: entry.Default, StartOnly: entry.StartOnly, Pending: entry.Pending, Meaning: entry.Meaning})
@@ -219,4 +226,12 @@ func (c *roomConfig) memberDismissed(memberID string) {
 	if err := c.provider.DeleteMemberOverrides(memberID); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: removing the overrides of member %s: %v\n", memberID, err)
 	}
+}
+
+func problemLines(ps []configprovider.Problem) []string {
+	out := []string{}
+	for _, p := range ps {
+		out = append(out, p.String())
+	}
+	return out
 }

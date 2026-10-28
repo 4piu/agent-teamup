@@ -46,80 +46,8 @@ const (
 	LaunchRecovery LaunchPurpose = "recovery"
 )
 
-// AgentsAfterServerRestart is the project setting that decides whether
-// managed agents come back after the server stops and starts again.
-type AgentsAfterServerRestart string
-
-const (
-	// AgentsOff brings no managed agent back by itself.
-	AgentsOff AgentsAfterServerRestart = "off"
-	// AgentsLastState keeps each binding's running intent as it was at the stop.
-	AgentsLastState AgentsAfterServerRestart = "last_state"
-	// AgentsOn brings back every eligible binding at the next server start.
-	AgentsOn AgentsAfterServerRestart = "on"
-)
-
-// DefaultAgentsAfterServerRestart is the owner-chosen default.
-const DefaultAgentsAfterServerRestart = AgentsLastState
-
-// ParseAgentsAfterServerRestart accepts exactly one of the three values.
-func ParseAgentsAfterServerRestart(value string) (AgentsAfterServerRestart, error) {
-	switch choice := AgentsAfterServerRestart(value); choice {
-	case AgentsOff, AgentsLastState, AgentsOn:
-		return choice, nil
-	default:
-		return "", fmt.Errorf("agents_after_server_restart must be off, last_state or on, not %q", value)
-	}
-}
-
-// Close codes for a server stop. A graceful stop under off and every stop
-// found open at the next start under off are counted as intentional; the
-// others keep running intent.
-const (
-	closeServerShutdown         = "server_shutdown"
-	closeServerShutdownRetained = "server_shutdown_retained"
-	closeServerRestart          = "server_restart"
-)
-
-// gracefulStopCode classifies a graceful server stop once, from the choice
-// captured when shutdown began.
-func gracefulStopCode(choice AgentsAfterServerRestart) string {
-	if choice == AgentsOff {
-		return closeServerShutdown
-	}
-	return closeServerShutdownRetained
-}
-
-// abruptStopCode classifies a session left open by a lost server, once, from
-// the setting in effect at the next start.
-func abruptStopCode(choice AgentsAfterServerRestart) string {
-	if choice == AgentsOff {
-		return closeServerShutdown
-	}
-	return closeServerRestart
-}
-
-// ShutdownChoice captures the setting once when shutdown begins. A read or
-// validation failure is returned with the counted choice off, so the stop is
-// counted rather than silently retained; the caller logs the error.
-func ShutdownChoice(read func() (AgentsAfterServerRestart, error)) (AgentsAfterServerRestart, error) {
-	if read == nil {
-		return DefaultAgentsAfterServerRestart, nil
-	}
-	choice, err := read()
-	if err != nil {
-		return AgentsOff, fmt.Errorf("read agents_after_server_restart; counting this stop: %w", err)
-	}
-	if _, err := ParseAgentsAfterServerRestart(string(choice)); err != nil {
-		return AgentsOff, fmt.Errorf("invalid agents_after_server_restart; counting this stop: %w", err)
-	}
-	return choice, nil
-}
-
-// launchRecord is what a session's service context reports about its launch.
 type launchRecord struct {
 	purpose LaunchPurpose
-	agents  AgentsAfterServerRestart
 }
 
 // servicePin is the validated bundle a service was last launched from. A
@@ -145,18 +73,17 @@ type ServiceSession struct {
 // intentional-stop authority. It contains no service credential or session
 // identifier.
 //
-// LaunchPurpose and AgentsAfterServerRestart are fixed when the session is
+// LaunchPurpose is fixed when the session is
 // issued: a manager promotes agents under the on setting only in a session
 // launched by the server start.
 type ServiceContext struct {
-	ServiceID                string                   `json:"service_id"`
-	ServiceGeneration        int64                    `json:"service_generation"`
-	EnablementRevision       int64                    `json:"enablement_revision"`
-	IntentionalStopCount     int64                    `json:"intentional_stop_count"`
-	AgentsAfterServerRestart AgentsAfterServerRestart `json:"agents_after_server_restart"`
-	LaunchPurpose            LaunchPurpose            `json:"launch_purpose"`
+	ServiceID            string        `json:"service_id"`
+	ServiceGeneration    int64         `json:"service_generation"`
+	EnablementRevision   int64         `json:"enablement_revision"`
+	IntentionalStopCount int64         `json:"intentional_stop_count"`
+	LaunchPurpose        LaunchPurpose `json:"launch_purpose"`
 	// Config is the room's current configuration revision with only the
-	// sections this plugin uses. Unlike the two settings above it follows the
+	// sections this plugin uses. Unlike launch purpose it follows the
 	// room, not the launch. Absent when the room offers none.
 	Config *PluginConfig `json:"config,omitempty"`
 }
@@ -175,13 +102,7 @@ func (repository *ProjectRepository) IssueServiceSession(
 	default:
 		return ServiceBootstrap{}, fmt.Errorf("invalid launch purpose %q", purpose)
 	}
-	// The setting is fixed for the session's lifetime. A failed read records
-	// off, so this session promotes nothing, and the launch continues.
-	agents, settingErr := ShutdownChoice(repository.agentsAfterServerRestart)
-	if settingErr != nil && repository.onSettingFailure != nil {
-		repository.onSettingFailure(settingErr)
-	}
-	launch := launchRecord{purpose: purpose, agents: agents}
+	launch := launchRecord{purpose: purpose}
 	repository.mu.Lock()
 	pin, pinned := repository.servicePins[pluginID]
 	repository.mu.Unlock()
@@ -461,9 +382,9 @@ func (repository *ProjectRepository) ServiceContext(
 	}
 	return ServiceContext{
 		ServiceID: service.ServiceID, ServiceGeneration: service.Generation, EnablementRevision: service.EnablementRevision,
-		IntentionalStopCount:     intentionalStopCount,
-		AgentsAfterServerRestart: launch.agents, LaunchPurpose: launch.purpose,
-		Config: repository.config(service.PluginID),
+		IntentionalStopCount: intentionalStopCount,
+		LaunchPurpose:        launch.purpose,
+		Config:               repository.config(service.PluginID),
 	}, nil
 }
 
@@ -566,7 +487,7 @@ AND EXISTS (SELECT 1 FROM plugin_enablements e
 	if readIntentionalStopCount {
 		if err := tx.QueryRowContext(ctx, `SELECT count(*)
 FROM plugin_service_sessions
-WHERE service_id = ? AND close_code IN ('server_shutdown', 'plugin_disabled', 'operator_stop')`,
+WHERE service_id = ? AND close_code IN ('plugin_disabled', 'operator_stop')`,
 			snapshot.ActingServiceID,
 		).Scan(&intentionalStopCount); err != nil {
 			_, _ = repository.serviceSessions.Revoke(credential)
@@ -754,8 +675,8 @@ WHERE session_id = ? AND status = 'active'`, snapshot.Status, snapshot.LastRenew
 
 // ShutdownServiceSessions closes this server's current service sessions with
 // the code for the shutdown choice captured when shutdown began.
-func (repository *ProjectRepository) ShutdownServiceSessions(ctx context.Context, choice AgentsAfterServerRestart) error {
-	code := gracefulStopCode(choice)
+func (repository *ProjectRepository) ShutdownServiceSessions(ctx context.Context) error {
+	code := "server_stop"
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
 	now := repository.now().UTC()
@@ -790,8 +711,8 @@ WHERE s.server_instance_id = ? ORDER BY c.service_id`, repository.serverInstance
 // reconcileServiceSessions closes, at server start, every session a lost
 // server left open. Each such row is classified once, by the setting in
 // effect at this start; a closed row is never classified again.
-func (repository *ProjectRepository) reconcileServiceSessions(ctx context.Context, choice AgentsAfterServerRestart) error {
-	code := abruptStopCode(choice)
+func (repository *ProjectRepository) reconcileServiceSessions(ctx context.Context) error {
+	code := "server_stop"
 	now := repository.now().UTC().UnixMicro()
 	tx, err := repository.store.BeginWrite(ctx)
 	if err != nil {

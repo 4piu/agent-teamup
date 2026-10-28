@@ -55,7 +55,7 @@ func TestAnInvalidMemberFileIsRefusedNamingFileKeyAndReason(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := newRoot(t)
 			put(t, root, "members/"+memberA+".json", tc.body)
-			_, problems := Open(root, Options{})
+			_, problems := Check(root, nil)
 			if len(problems) != 1 || !strings.HasPrefix(problems[0].String(), tc.want) {
 				t.Fatalf("problems = %v, want one starting %q", lines(problems), tc.want)
 			}
@@ -63,7 +63,7 @@ func TestAnInvalidMemberFileIsRefusedNamingFileKeyAndReason(t *testing.T) {
 	}
 	root := newRoot(t)
 	put(t, root, "members/not-a-member-id.json", `{}`)
-	if _, problems := Open(root, Options{}); len(problems) != 1 || !strings.Contains(problems[0].String(), "members/not-a-member-id.json") {
+	if _, problems := Check(root, nil); len(problems) != 1 || !strings.Contains(problems[0].String(), "members/not-a-member-id.json") {
 		t.Fatalf("a file whose name is not a member id = %v", lines(problems))
 	}
 }

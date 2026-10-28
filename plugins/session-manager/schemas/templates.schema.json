@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "propertyNames": {
+    "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+  },
+  "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "adapter"
+    ],
+    "properties": {
+      "supported_version": {
+        "type": "string"
+      },
+      "authentication_method": {
+        "type": "string"
+      },
+      "model": {
+        "type": "string"
+      },
+      "base_instructions": {
+        "type": "string"
+      },
+      "adapter": {
+        "enum": [
+          "codex-app-server",
+          "claude-stream-json",
+          "opencode-service",
+          "copilot-acp"
+        ]
+      },
+      "reasoning_effort": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "sandbox": {
+        "enum": [
+          "read-only",
+          "workspace-write",
+          "danger-full-access"
+        ]
+      },
+      "approval_policy": {
+        "const": "never"
+      },
+      "allow_external_clients": {
+        "type": "boolean"
+      }
+    },
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "allow_external_clients": {
+              "const": true
+            }
+          },
+          "required": [
+            "allow_external_clients"
+          ]
+        },
+        "then": {
+          "properties": {
+            "adapter": {
+              "const": "codex-app-server"
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "adapter": {
+              "const": "copilot-acp"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "sandbox": {
+              "const": "danger-full-access"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,151 @@
+package configprovider
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
+)
+
+// HostSchema is a bundle's declaration, supplied without a database lookup.
+type HostSchema struct {
+	Host, Path string
+	Schema     []byte
+	Problem    string
+}
+
+// Classify is shared by parent preflight and child startup. Reloads still
+// reject every defect atomically; only startup isolates defective portions.
+func Classify(problem Problem) bool {
+	return problem.File == settingsFile && problem.Key == ""
+}
+
+func Refusals(problems []Problem) []Problem {
+	var out []Problem
+	for _, p := range problems {
+		if Classify(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+type localSchemaLoader struct{}
+
+func (localSchemaLoader) Load(url string) (any, error) {
+	return nil, fmt.Errorf("external schema reference %q is not supported", url)
+}
+
+func compileSchema(data []byte) (*jsonschema.Schema, error) {
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
+	c.UseLoader(localSchemaLoader{})
+	const id = "urn:teamup:host-config"
+	if err = c.AddResource(id, doc); err != nil {
+		return nil, err
+	}
+	return c.Compile(id)
+}
+
+func schemaValidator(schema *jsonschema.Schema) Validator {
+	return func(data []byte) []Problem {
+		value, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+		if err != nil {
+			return []Problem{{Reason: err.Error()}}
+		}
+		err = schema.Validate(value)
+		if err == nil {
+			return nil
+		}
+		var ve *jsonschema.ValidationError
+		if !errors.As(err, &ve) {
+			return []Problem{{Reason: err.Error()}}
+		}
+		var out []Problem
+		var leaves func(*jsonschema.ValidationError)
+		leaves = func(e *jsonschema.ValidationError) {
+			if len(e.Causes) > 0 {
+				for _, cause := range e.Causes {
+					leaves(cause)
+				}
+				return
+			}
+			pointer := ""
+			for _, p := range e.InstanceLocation {
+				pointer += "/" + strings.ReplaceAll(strings.ReplaceAll(p, "~", "~0"), "/", "~1")
+			}
+			reason := e.ErrorKind.LocalizedString(message.NewPrinter(language.English))
+			if pointer == "" {
+				reason = ": " + reason
+			}
+			out = append(out, Problem{Key: pointer, Reason: reason})
+		}
+		leaves(ve)
+		return out
+	}
+}
+
+// schemaValidators compiles every selected declaration, including ones whose
+// config file is absent. Schema defects belong to the bundle, not the room.
+func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string]string) {
+	validators := map[string]Validator{}
+	for k, v := range opts.Validators {
+		validators[k] = v
+	}
+	var files []string
+	if opts.HostSchemaFiles != nil {
+		files = opts.HostSchemaFiles()
+	}
+	var problems []Problem
+	blocked := map[string]string{}
+	if opts.HostSchemaProblems != nil {
+		for _, p := range opts.HostSchemaProblems() {
+			problems = append(problems, p)
+			blocked[p.File] = p.String()
+		}
+	}
+	if opts.HostSchemas == nil || opts.HostSchemaFiles == nil {
+		return validators, problems, blocked
+	}
+	sort.Strings(files)
+	for _, file := range files {
+		hs, ok := opts.HostSchemas(file)
+		if !ok {
+			continue
+		}
+		var err error
+		var schema *jsonschema.Schema
+		if hs.Problem != "" {
+			err = errors.New(hs.Problem)
+		} else {
+			schema, err = compileSchema(hs.Schema)
+		}
+		if err != nil {
+			line := Problem{File: hs.Host, Reason: fmt.Sprintf("config_schemas %s: %v; the host is not loaded.", hs.Path, err)}
+			if blocked[hs.Host] != line.String() {
+				problems = append(problems, line)
+			}
+			blocked[hs.Host] = line.String()
+			validators[strings.TrimSuffix(file, ".json")] = func([]byte) []Problem { return []Problem{{Reason: "the declaring host's schema is unavailable"}} }
+			continue
+		}
+		validators[strings.TrimSuffix(file, ".json")] = schemaValidator(schema)
+	}
+	return validators, problems, blocked
+}
+
+func (p *Provider) HostSchemaProblem(host string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	line, ok := p.state.HostProblems[host]
+	return line, ok
+}

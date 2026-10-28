@@ -18,13 +18,6 @@ import (
 // FormatVersion is the value settings.json must carry in format_version.
 const FormatVersion = 2
 
-// Agents-after-restart values; the plugins package parses the same words.
-const (
-	agentsOff       = "off"
-	agentsLastState = "last_state"
-	agentsOn        = "on"
-)
-
 // Key is one setting in settings.json. The table below is the only list of
 // names: the loader, `teamup config show` and the writer all read it.
 type Key struct {
@@ -41,7 +34,6 @@ var Keys = buildKeys()
 var specialKeys = []Key{
 	{Name: "format_version", Meaning: "File format; must be 2.", kind: "format"},
 	{Name: "on_demand", StartOnly: true, Meaning: "Whether the room stops itself when idle and starts when something asks for it.", kind: "bool"},
-	{Name: "agents_after_server_restart", Meaning: "What happens to agents after the room restarts: off, last_state or on.", kind: "agents"},
 	{Name: "allow_dismissed_rejoin", Meaning: "Whether a dismissed agent may join the room again.", kind: "bool"},
 	{Name: "display_name", Meaning: "The room's name shown on the web page; null shows none.", kind: "display"},
 }
@@ -89,18 +81,19 @@ var OverrideKeys = []string{"normal_delay_ms", "low_delay_ms"}
 // unknown key. The first three predate this release; the nine after them were
 // loaded but never used by anything.
 var RemovedKeys = map[string]string{
-	"wake_reminder_interval_ms":   "there is no periodic reminder wake any more; delete the key",
-	"wake_coalesce_ms":            "replaced by normal_delay_ms, amend_ms and max_amendments",
-	"low_wake_after_ms":           "replaced by low_delay_ms (-1 means never)",
-	"watch_inline_observation_ms": "nothing used this setting; delete the key",
-	"watch_decision_deadline_ms":  "nothing used this setting; delete the key",
-	"jobs_running_per_owner":      "nothing used this setting; delete the key",
-	"jobs_running_per_room":       "nothing used this setting; delete the key",
-	"notice_budget_per_owner":     "nothing used this setting; delete the key",
-	"job_retention_hours":         "nothing used this setting; delete the key",
-	"recovery_backoff_min_ms":     "nothing used this setting; delete the key",
-	"recovery_backoff_max_ms":     "nothing used this setting; delete the key",
-	"operation_queue_capacity":    "nothing used this setting; delete the key",
+	"wake_reminder_interval_ms":   "was removed; there is no periodic reminder wake any more; delete the key",
+	"wake_coalesce_ms":            "was removed; replaced by normal_delay_ms, amend_ms and max_amendments",
+	"low_wake_after_ms":           "was removed; replaced by low_delay_ms (-1 means never)",
+	"watch_inline_observation_ms": "was removed; nothing used this setting; delete the key",
+	"watch_decision_deadline_ms":  "was removed; nothing used this setting; delete the key",
+	"jobs_running_per_owner":      "was removed; nothing used this setting; delete the key",
+	"jobs_running_per_room":       "was removed; nothing used this setting; delete the key",
+	"notice_budget_per_owner":     "was removed; nothing used this setting; delete the key",
+	"job_retention_hours":         "was removed; nothing used this setting; delete the key",
+	"recovery_backoff_min_ms":     "was removed; nothing used this setting; delete the key",
+	"recovery_backoff_max_ms":     "was removed; nothing used this setting; delete the key",
+	"operation_queue_capacity":    "was removed; nothing used this setting; delete the key",
+	"agents_after_server_restart": "retired; it is now restart_policy.default in plugins/teamup.session-manager.json",
 }
 
 func keyByName(name string) (Key, bool) {
@@ -115,15 +108,14 @@ func keyByName(name string) (Key, bool) {
 // Room is the typed content of settings.json with defaults applied.
 type Room struct {
 	settings.Settings
-	OnDemand                 bool
-	AgentsAfterServerRestart string
-	AllowDismissedRejoin     bool
-	DisplayName              *string
+	OnDemand             bool
+	AllowDismissedRejoin bool
+	DisplayName          *string
 }
 
 // DefaultRoom is the room when settings.json is missing or sparse.
 func DefaultRoom() Room {
-	return Room{Settings: settings.Defaults(), OnDemand: true, AgentsAfterServerRestart: agentsLastState}
+	return Room{Settings: settings.Defaults(), OnDemand: true}
 }
 
 func settingPointer(room *Room, name string) *int64 {
@@ -144,8 +136,6 @@ func (r Room) Value(name string) any {
 		return FormatVersion
 	case "on_demand":
 		return r.OnDemand
-	case "agents_after_server_restart":
-		return r.AgentsAfterServerRestart
 	case "allow_dismissed_rejoin":
 		return r.AllowDismissedRejoin
 	case "display_name":
@@ -180,12 +170,6 @@ func applyKey(room *Room, key Key, raw json.RawMessage) string {
 		} else {
 			room.AllowDismissedRejoin = *v
 		}
-	case "agents":
-		var v *string
-		if json.Unmarshal(raw, &v) != nil || v == nil || (*v != agentsOff && *v != agentsLastState && *v != agentsOn) {
-			return "must be off, last_state or on"
-		}
-		room.AgentsAfterServerRestart = *v
 	case "display":
 		var v *string
 		if json.Unmarshal(raw, &v) != nil {

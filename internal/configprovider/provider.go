@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -29,8 +30,10 @@ type State struct {
 	Instructions map[string]string
 	// Members holds each member's overrides, keyed by member ID, from
 	// config/members/<id>.json. It carries only the override keys.
-	Members map[string]map[string]int64
-	files   map[string][]byte
+	Members      map[string]map[string]int64
+	Problems     []Problem
+	HostProblems map[string]string
+	files        map[string][]byte
 }
 
 // Files returns a copy of every file's relative name and content.
@@ -56,7 +59,10 @@ type Change struct {
 
 type Options struct {
 	// Validators check templates ("templates") and plugin files ("plugins/<id>").
-	Validators map[string]Validator
+	Validators         map[string]Validator
+	HostSchemas        func(file string) (HostSchema, bool)
+	HostSchemaFiles    func() []string
+	HostSchemaProblems func() []Problem
 	// OnChange receives every applied reload or section write, once, after the
 	// files and the running state are updated, in order, and without the
 	// provider's lock held. It gets the saved state and the running state.
@@ -103,16 +109,17 @@ func Open(root string, opts Options) (*Provider, []Problem) {
 	if err := ensureRoot(root); err != nil {
 		return nil, []Problem{{File: ".", Reason: err.Error()}}
 	}
-	state, digests, problems := load(root, opts.Validators)
-	if len(problems) > 0 {
-		return nil, problems
+	state, digests, problems := load(root, opts)
+	if fatal := Refusals(problems); len(fatal) > 0 {
+		return nil, fatal
 	}
+	state.Problems = append(state.Problems, problems...)
 	return &Provider{root: root, opts: opts, state: state, running: state, digests: digests}, nil
 }
 
 // Check loads the folder without creating anything, for a stopped room.
 func Check(root string, validators map[string]Validator) (State, []Problem) {
-	state, _, problems := load(root, validators)
+	state, _, problems := load(root, Options{Validators: validators})
 	return state, problems
 }
 
@@ -131,17 +138,17 @@ func ensureRoot(root string) error {
 	return nil
 }
 
-func load(root string, validators map[string]Validator) (State, map[string]string, []Problem) {
+func load(root string, opts Options) (State, map[string]string, []Problem) {
 	names, err := listFiles(root)
 	if err != nil {
 		return State{Room: DefaultRoom()}, nil, []Problem{{File: ".", Reason: err.Error()}}
 	}
-	return loadFiles(names, func(name string) ([]byte, bool, error) { return readChecked(root, name) }, validators)
+	return loadFiles(names, func(name string) ([]byte, bool, error) { return readChecked(root, name) }, opts)
 }
 
-func loadFiles(names []string, read func(string) ([]byte, bool, error), validators map[string]Validator) (State, map[string]string, []Problem) {
-	var problems []Problem
-	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}}
+func loadFiles(names []string, read func(string) ([]byte, bool, error), opts Options) (State, map[string]string, []Problem) {
+	validators, problems, hostProblems := schemaValidators(opts)
+	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}, HostProblems: hostProblems}
 	digests := map[string]string{}
 	for _, name := range names {
 		data, present, err := read(name)
@@ -158,20 +165,27 @@ func loadFiles(names []string, read func(string) ([]byte, bool, error), validato
 		case name == settingsFile:
 			room, saved, ps := decodeSettings(data)
 			problems = append(problems, ps...)
-			if len(ps) == 0 {
-				state.Room, state.Saved = room, saved
-			}
+			state.Room, state.Saved = room, saved
 		case name == templatesFile:
 			state.Templates = data
 			validate := validators["templates"]
 			if validate == nil {
-				validate = ValidateTemplates
+				state.Problems = append(state.Problems, Problem{File: name, Reason: "not used (no installed host declares it)."})
+				state.Templates = nil
 			}
-			problems = append(problems, checkJSONSection(name, data, validate)...)
+			ps := checkJSONSection(name, data, validate)
+			problems = append(problems, ps...)
+			if len(ps) > 0 {
+				state.Templates = nil
+			}
 		case strings.HasPrefix(name, "plugins/"):
 			id := strings.TrimSuffix(path.Base(name), ".json")
 			state.Plugins[id] = data
-			problems = append(problems, checkJSONSection(name, data, validators["plugins/"+id])...)
+			ps := checkJSONSection(name, data, validators["plugins/"+id])
+			problems = append(problems, ps...)
+			if len(ps) > 0 {
+				delete(state.Plugins, id)
+			}
 		case strings.HasPrefix(name, "members/"):
 			id, overrides, ps := parseMemberFile(name, data)
 			problems = append(problems, ps...)
@@ -217,7 +231,7 @@ func decodeSettings(data []byte) (Room, map[string]bool, []Problem) {
 	var problems []Problem
 	for _, name := range order {
 		if why, removed := RemovedKeys[name]; removed {
-			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: "was removed; " + why})
+			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: why})
 			continue
 		}
 		key, ok := keyByName(name)
@@ -303,7 +317,7 @@ func (p *Provider) Reload() Result {
 	p.nmu.Lock()
 	defer p.nmu.Unlock()
 	p.mu.Lock()
-	next, digests, problems := load(p.root, p.opts.Validators)
+	next, digests, problems := load(p.root, p.opts)
 	var repaired []string
 	next, digests, problems, repaired = p.repairMembersLocked(next, digests, problems)
 	if len(problems) > 0 {
@@ -311,14 +325,20 @@ func (p *Provider) Reload() Result {
 		p.mu.Unlock()
 		return Result{Problems: problems, Revision: revision}
 	}
-	if next.Revision == p.state.Revision && len(repaired) == 0 {
+	if next.Revision == p.state.Revision && len(repaired) == 0 && reflect.DeepEqual(p.state.Problems, next.Problems) {
 		revision := p.state.Revision
 		p.mu.Unlock()
 		return Result{Revision: revision}
 	}
 	change := p.diffLocked(p.state, next)
-	change.Lines = append(change.Lines, repaired...)
 	if next.Revision == p.state.Revision {
+		change = Change{Revision: next.Revision}
+	}
+	change.Lines = append(change.Lines, repaired...)
+	for _, problem := range next.Problems {
+		change.Lines = append(change.Lines, problem.String())
+	}
+	if next.Revision == p.state.Revision && len(repaired) > 0 {
 		change.Sections = append(change.Sections, "members")
 	}
 	p.state, p.digests = next, digests
@@ -545,7 +565,7 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 	} else {
 		candidate[name] = data
 	}
-	next, problems := stateFromFiles(candidate, p.opts.Validators)
+	next, problems := stateFromFiles(candidate, p.opts)
 	if len(problems) > 0 {
 		return Change{}, problems, errors.New("Nothing written.")
 	}
@@ -561,13 +581,13 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 	return change, nil, nil
 }
 
-func stateFromFiles(files map[string][]byte, validators map[string]Validator) (State, []Problem) {
+func stateFromFiles(files map[string][]byte, opts Options) (State, []Problem) {
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	state, _, problems := loadFiles(names, func(name string) ([]byte, bool, error) { return files[name], true, nil }, validators)
+	state, _, problems := loadFiles(names, func(name string) ([]byte, bool, error) { return files[name], true, nil }, opts)
 	return state, problems
 }
 
@@ -668,4 +688,10 @@ func entries(saved, running Room) []Entry {
 			StartOnly: key.StartOnly, Pending: jsonText(s) != jsonText(r), Meaning: key.Meaning})
 	}
 	return out
+}
+
+func CheckWithOptions(root string, opts Options) (State, []Problem) {
+	state, _, problems := load(root, opts)
+	state.Problems = append(state.Problems, problems...)
+	return state, problems
 }

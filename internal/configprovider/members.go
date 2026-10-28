@@ -176,9 +176,18 @@ func (p *Provider) forgetMemberLocked(id string) {
 func (p *Provider) ApplyMemberState() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	ids := make([]string, 0, len(p.state.Members))
-	for id := range p.state.Members {
-		ids = append(ids, id)
+	ids := []string{}
+	names, listErr := listFiles(p.root)
+	if listErr != nil {
+		return []string{listErr.Error()}
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, "members/") {
+			id := strings.TrimSuffix(path.Base(name), ".json")
+			if memberIDShape.MatchString(id) {
+				ids = append(ids, id)
+			}
+		}
 	}
 	sort.Strings(ids)
 	var lines []string
@@ -187,7 +196,9 @@ func (p *Provider) ApplyMemberState() []string {
 		if checkErr != nil {
 			// Leave the file; the start goes on without it applied.
 			delete(p.state.Members, id)
-			lines = append(lines, checkFailedProblem(id, checkErr).String())
+			problem := checkFailedProblem(id, checkErr)
+			lines = append(lines, problem.String())
+			p.state.Problems = append(p.state.Problems, problem)
 			continue
 		}
 		switch state {
@@ -198,11 +209,20 @@ func (p *Provider) ApplyMemberState() []string {
 				continue
 			}
 			p.forgetMemberLocked(id)
+			kept := p.state.Problems[:0]
+			for _, problem := range p.state.Problems {
+				if problem.File != "members/"+id+".json" {
+					kept = append(kept, problem)
+				}
+			}
+			p.state.Problems = kept
 			lines = append(lines, removedLine(id))
 		case MemberUnknown:
 			// Applies nothing; the file stays so it can be fixed or deleted.
 			delete(p.state.Members, id)
-			lines = append(lines, notAMemberProblem(id).String())
+			problem := notAMemberProblem(id)
+			lines = append(lines, problem.String())
+			p.state.Problems = append(p.state.Problems, problem)
 		}
 	}
 	return lines
@@ -229,38 +249,61 @@ func (p *Provider) DeleteMemberOverrides(id string) error {
 // a reload is judged. An unknown ID refuses the whole reload; a dismissed
 // member's file is deleted and the folder is read again.
 func (p *Provider) repairMembersLocked(next State, digests map[string]string, problems []Problem) (State, map[string]string, []Problem, []string) {
-	if p.memberState == nil || len(problems) > 0 {
+	if p.memberState == nil {
 		return next, digests, problems, nil
 	}
-	ids := make([]string, 0, len(next.Members))
-	for id := range next.Members {
-		ids = append(ids, id)
+	files := map[string]bool{}
+	for file := range next.files {
+		files[file] = true
+	}
+	for _, problem := range problems {
+		files[problem.File] = true
+	}
+	ids := []string{}
+	for file := range files {
+		if strings.HasPrefix(file, "members/") {
+			id := strings.TrimSuffix(path.Base(file), ".json")
+			if memberIDShape.MatchString(id) {
+				ids = append(ids, id)
+			}
+		}
 	}
 	sort.Strings(ids)
-	var dismissed []string
+	var extra []Problem
+	dismissed := map[string]bool{}
 	for _, id := range ids {
-		state, checkErr := p.memberOf(id)
-		if checkErr != nil {
-			problems = append(problems, checkFailedProblem(id, checkErr))
+		member, err := p.memberOf(id)
+		if err != nil {
+			extra = append(extra, checkFailedProblem(id, err))
 			continue
 		}
-		switch state {
+		switch member {
 		case MemberUnknown:
-			problems = append(problems, notAMemberProblem(id))
+			extra = append(extra, notAMemberProblem(id))
 		case MemberDismissed:
-			dismissed = append(dismissed, id)
+			dismissed[id] = true
 		}
 	}
-	if len(problems) > 0 || len(dismissed) == 0 {
-		return next, digests, problems, nil
-	}
-	var lines []string
-	for _, id := range dismissed {
-		if err := p.removeMemberFile(id); err != nil {
-			return next, digests, []Problem{{File: "members/" + id + ".json", Reason: "could not be removed: " + err.Error()}}, nil
+	kept := []Problem{}
+	for _, problem := range problems {
+		id := strings.TrimSuffix(path.Base(problem.File), ".json")
+		if !strings.HasPrefix(problem.File, "members/") || !dismissed[id] {
+			kept = append(kept, problem)
 		}
-		lines = append(lines, removedLine(id))
 	}
-	next, digests, problems = load(p.root, p.opts.Validators)
-	return next, digests, problems, lines
+	kept = append(kept, extra...)
+	if len(kept) > 0 || len(dismissed) == 0 {
+		return next, digests, kept, nil
+	}
+	var repaired []string
+	for _, id := range ids {
+		if dismissed[id] {
+			if err := p.removeMemberFile(id); err != nil {
+				return next, digests, []Problem{{File: "members/" + id + ".json", Reason: "could not be removed: " + err.Error()}}, nil
+			}
+			repaired = append(repaired, removedLine(id))
+		}
+	}
+	next, digests, problems = load(p.root, p.opts)
+	return next, digests, problems, repaired
 }

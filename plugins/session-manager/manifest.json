@@ -12,6 +12,10 @@
     "executable": "teamup-session-manager",
     "arguments": []
   },
+  "config_schemas": {
+    "templates.json": "schemas/templates.schema.json",
+    "plugins/teamup.session-manager.json": "schemas/plugin.schema.json"
+  },
   "managed_adapters": [
     {"adapter_id": "claude-stream-json", "adapter_version": "1", "subject_namespace": "claude-code-session-v1"},
     {"adapter_id": "codex-app-server", "adapter_version": "1", "subject_namespace": "codex"},

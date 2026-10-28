@@ -98,11 +98,14 @@ type HostConfig struct {
 	StopGrace        time.Duration
 	BootstrapTimeout time.Duration
 	Now              func() time.Time
+	SchemaProblem    func(bundleID string) (string, bool)
 }
 
 // Host owns only processes that it started. It never persists or reconstructs
 // a PID and never supervises an independently launched process.
 type Host struct {
+	schemaProblem    func(string) (string, bool)
+	schemaBlocked    map[string]bool
 	repository       *ProjectRepository
 	projectID        string
 	socketPath       string
@@ -228,7 +231,7 @@ func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
 		processes:        make(map[string]*ownedProcess), last: make(map[string]ProcessStatus),
 		recoveryAttempts: make(map[string]int), recoveryPending: make(map[string]bool),
 		recoveryEpoch: make(map[string]uint64), transitions: make(map[string]string),
-		changeBuckets: make(map[string]serviceChangeBucket),
+		changeBuckets: make(map[string]serviceChangeBucket), schemaProblem: config.SchemaProblem, schemaBlocked: map[string]bool{},
 	}, nil
 }
 
@@ -424,6 +427,16 @@ func (host *Host) Disable(ctx context.Context, actor session.Session, pluginID s
 }
 
 func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose LaunchPurpose) (ProcessStatus, error) {
+	if host.schemaProblem != nil {
+		if problem, blocked := host.schemaProblem(pluginID); blocked {
+			host.mu.Lock()
+			host.schemaBlocked[pluginID] = true
+			host.mu.Unlock()
+			fmt.Fprintf(os.Stderr, "teamup: warning: %s\n", problem)
+			return ProcessStatus{}, errors.New(problem)
+		}
+	}
+
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return ProcessStatus{}, fmt.Errorf("plugin ID: %w", err)
 	}
@@ -1085,11 +1098,10 @@ func (host *Host) BeginDrain() bool {
 }
 
 // Shutdown signals every retained child before waiting, then kills only the
-// retained survivors under the caller's common deadline. choice is the
-// agents_after_server_restart value captured once when shutdown began; it
-// classifies every session this shutdown closes.
-func (host *Host) Shutdown(ctx context.Context, choice AgentsAfterServerRestart) error {
-	code := gracefulStopCode(choice)
+// retained survivors under the caller's common deadline. Every room stop
+// uses server_stop; the worker host owns restart policy.
+func (host *Host) Shutdown(ctx context.Context) error {
+	code := "server_stop"
 	host.BeginDrain()
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
@@ -1141,7 +1153,7 @@ func (host *Host) Shutdown(ctx context.Context, choice AgentsAfterServerRestart)
 		}
 		break
 	}
-	return errors.Join(shutdownErr, ctx.Err(), host.repository.ShutdownServiceSessions(ctx, choice))
+	return errors.Join(shutdownErr, ctx.Err(), host.repository.ShutdownServiceSessions(ctx))
 }
 
 func writeAll(writer io.Writer, data []byte) error {
@@ -1156,4 +1168,39 @@ func writeAll(writer io.Writer, data []byte) error {
 		data = data[written:]
 	}
 	return nil
+}
+
+// RetryBlocked retries only enabled bundles suppressed by a schema problem.
+func (host *Host) RetryBlocked(ctx context.Context) map[string]error {
+	host.mu.Lock()
+	ids := []string{}
+	for id := range host.schemaBlocked {
+		ids = append(ids, id)
+	}
+	host.mu.Unlock()
+	sort.Strings(ids)
+	result := map[string]error{}
+	for _, id := range ids {
+		if host.schemaProblem != nil {
+			if _, blocked := host.schemaProblem(id); blocked {
+				continue
+			}
+		}
+		enabled, err := host.repository.Get(ctx, id)
+		if err != nil {
+			result[id] = err
+			continue
+		}
+		if !enabled.Enabled {
+			continue
+		}
+		if _, err = host.startAutomatic(ctx, id); err != nil {
+			result[id] = err
+			continue
+		}
+		host.mu.Lock()
+		delete(host.schemaBlocked, id)
+		host.mu.Unlock()
+	}
+	return result
 }
