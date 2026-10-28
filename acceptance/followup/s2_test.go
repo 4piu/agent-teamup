@@ -222,3 +222,99 @@ func TestFUC8aApplyBoundIsATestDeadline(t *testing.T) {
 		t.Fatalf("%s has no A9 stating the 5 s is a test deadline, not a product limit", path)
 	}
 }
+
+// FUC-3g, session-closed oracle (A18): the client's handle exists only inside
+// the client, so the test serves the room itself for this case. The stand-in
+// answers the operator bootstrap with the real answer's shape, naming protocol
+// 1; a client whose minimum is 2 must refuse, then close the session it
+// opened: DELETE /v1/session carrying exactly the handle the stand-in issued,
+// and no later request using it.
+func TestFUC3gRefusingClientClosesItsSession(t *testing.T) {
+	f := newFixtureWithBuild(t, "-X github.com/4piu/agent-teamup/internal/connectorprotocol.minRoomProtocol=2")
+	f.up()
+	captured := f.do(http.MethodPost, "/v1/sessions/operator", "", protocolField(map[string]any{"attach_human": false}))
+	var doc map[string]any
+	if err := json.Unmarshal(captured.Body, &doc); err != nil || captured.Status >= 300 {
+		t.Fatalf("fixture precondition: capture a bootstrap answer: %d %s", captured.Status, captured.Body)
+	}
+	doc["connector_protocol"] = 1
+	const issued = "fu-standin-handle-0000000000000000000000000000"
+	doc["session_handle"] = issued
+	bootstrap, _ := json.Marshal(doc)
+	health := map[string]apiResult{}
+	for _, path := range []string{"/health", "/health/live", "/health/ready"} {
+		health[path] = f.do(http.MethodGet, path, "", nil)
+	}
+	recordPath := filepath.Join(f.teamup(), "run", "runtime.json")
+	rawRecord, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(rawRecord, &record); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, _ := record["socket_path"].(string)
+	f.down()
+	ticks, err := localruntime.ProcessStartTicks(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record["pid"], record["process_start_ticks"], record["state"] = os.Getpid(), ticks, "ready"
+	updated, _ := json.Marshal(record)
+	listener, err := net.Listen("unix", endpoint)
+	if err != nil {
+		t.Fatalf("fixture precondition: serve the project's endpoint %q: %v", endpoint, err)
+	}
+	t.Cleanup(func() { _ = listener.Close(); _ = os.Remove(recordPath) })
+	if err := os.WriteFile(recordPath, updated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var calls []string
+	go func() {
+		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			calls = append(calls, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if answer, ok := health[r.URL.Path]; ok && r.Method == http.MethodGet {
+				w.WriteHeader(answer.Status)
+				_, _ = w.Write(answer.Body)
+				return
+			}
+			if r.Method == http.MethodPost && r.URL.Path == "/v1/sessions/operator" {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(bootstrap)
+				return
+			}
+			if r.Method == http.MethodDelete && r.URL.Path == "/v1/session" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"stand-in room","details":{}}}`))
+		}))
+	}()
+	out, errOut, code := f.run("chat", "members")
+	mu.Lock()
+	seen := append([]string(nil), calls...)
+	mu.Unlock()
+	if code == 0 || !strings.Contains(out+errOut, newerRoomSentence) {
+		t.Fatalf("want a non-zero exit and %q; got exit %d, calls %v:\n%s%s", newerRoomSentence, code, seen, out, errOut)
+	}
+	closedAt := -1
+	for i, c := range seen {
+		if strings.HasPrefix(c, "DELETE /v1/session ") && strings.Contains(c, issued) {
+			closedAt = i
+		}
+	}
+	if closedAt < 0 {
+		t.Fatalf("the refusing client never closed its session (DELETE /v1/session with the issued handle); calls %v", seen)
+	}
+	for _, c := range seen[closedAt+1:] {
+		if strings.Contains(c, issued) {
+			t.Fatalf("the client used its handle after closing the session: %v", seen)
+		}
+	}
+}
