@@ -34,6 +34,13 @@ func (f *fixture) configExists(rel string) bool {
 // installChangeService builds the fixture bundle, installs it through the
 // entry's public install and enables it. Call after f.up().
 func (f *fixture) installChangeService() *changeService {
+	return f.installChangeServiceWith("manifest.json")
+}
+
+// installChangeServiceWith installs the fixture with the named manifest from
+// fixture-service/ (manifest-bridge.json has no published resources, so it also
+// installs on builds that predate the published-resource handshake).
+func (f *fixture) installChangeServiceWith(manifestFile string) *changeService {
 	f.t.Helper()
 	const pluginID = "fu.changes"
 	cs := &changeService{f: f, dir: filepath.Join(f.root, "service-"+pluginID)}
@@ -45,9 +52,19 @@ func (f *fixture) installChangeService() *changeService {
 		}
 	}
 	f.goBuildTagged(".", filepath.Join(bundle, "teamup-fu-fixture-service"), "./acceptance/followup/fixture-service", "acceptance")
-	manifest, err := os.ReadFile(filepath.Join(f.repoRoot(), "acceptance", "followup", "fixture-service", "manifest.json"))
+	manifest, err := os.ReadFile(filepath.Join(f.repoRoot(), "acceptance", "followup", "fixture-service", manifestFile))
 	if err != nil {
 		f.t.Fatal(err)
+	}
+	if manifestFile == "manifest-bridge.json" {
+		var doc map[string]any
+		if err := json.Unmarshal(manifest, &doc); err != nil {
+			f.t.Fatal(err)
+		}
+		doc["entrypoint"].(map[string]any)["arguments"] = []string{state}
+		if manifest, err = json.Marshal(doc); err != nil {
+			f.t.Fatal(err)
+		}
 	}
 	defaults, _ := json.Marshal(map[string]any{"state_dir": state})
 	for name, data := range map[string][]byte{"manifest.json": manifest, "THIRD_PARTY_NOTICES.txt": []byte("Test fixture has no third-party dependencies.\n"), "config-defaults/settings.json": defaults} {

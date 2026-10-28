@@ -12,7 +12,7 @@
       "version": 1,
       "description": "Read a fixture item.",
       "destructive": false,
-      "allowed_callers": ["operator"],
+      "allowed_callers": ["operator", "agent"],
       "input_schema": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {"resource_id": {"type": "string", "maxLength": 128}}, "required": ["resource_id"], "additionalProperties": false},
       "result_schema": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {"text": {"type": "string", "maxLength": 64}}, "additionalProperties": false}
     }

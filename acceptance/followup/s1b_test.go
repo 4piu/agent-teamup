@@ -542,3 +542,86 @@ func TestFUC8cBackupDocsStateTheLocalHostLimit(t *testing.T) {
 		t.Fatalf("the sentence is not inside a backup section of docs/recovery.md")
 	}
 }
+
+// --- FUC-2c bridge arm and FUC-2f connector arm ------------------------------
+
+// FUC-2c, bridge-create arm: a service session creates 200 bridge messages
+// inside 5 s; none is refused for its rate (F2, D3 to D5: the 429 goes from
+// messages, bridge messages and question-batch submit).
+func TestFUC2cBridgeCreateNeverRateRefused(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	op := f.operator()
+	to := f.enroll("fuc2c-bridge", "FUC2c Bridge Target")
+	channel := f.channelID(op)
+	cs := f.installChangeServiceWith("manifest-bridge.json")
+	const n = 200
+	name := "bridge001"
+	data, _ := json.Marshal(map[string]any{"name": name, "count": n, "kind": "bridge", "channel": channel, "recipient": to})
+	tmp := filepath.Join(cs.dir, "cmd", name+".tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(cs.dir, "cmd", name+".json")); err != nil {
+		t.Fatal(err)
+	}
+	var raw []byte
+	f.waitFor(30*time.Second, func() bool {
+		var err error
+		raw, err = os.ReadFile(filepath.Join(cs.dir, "out", name+".json"))
+		return err == nil
+	}, "the fixture service's bridge answer")
+	var out struct {
+		Codes        map[string]int `json:"codes"`
+		FirstRefusal string         `json:"first_refusal"`
+		ElapsedMS    int64          `json:"elapsed_ms"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("bridge answer: %v\n%s", err, raw)
+	}
+	if out.ElapsedMS > 5000 {
+		t.Fatalf("PRECONDITION NOT MET: %d bridge creates took %d ms; the case needs them inside 5 s", n, out.ElapsedMS)
+	}
+	if out.Codes["201"] != n {
+		t.Fatalf("bridge creates: %v (want %d x 201); first refusal: %s", out.Codes, n, out.FirstRefusal)
+	}
+}
+
+// FUC-2f, connector arm: a connector driven by a model-free host sends 60
+// messages in a row; no tool result and no connector log shows slow-down or
+// retry wording. (The page arm needs a browser and is not covered here.)
+func TestFUC2fConnectorShowsNoRetryText(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	op := f.sender()
+	const session = "5a1c0de0-2f2f-4222-8333-944455566677"
+	host := f.startClaude(session)
+	host.join("fu-2f-join")
+	channel := f.channelID(op)
+	person := f.humanID(op)
+	if person == "" {
+		t.Fatal("fixture precondition: no human member id")
+	}
+	const n = 60
+	start := time.Now()
+	var all strings.Builder
+	for i := 0; i < n; i++ {
+		text, isErr := host.try("send", map[string]any{
+			"session_id": session, "idempotency_key": fmt.Sprintf("fu-2f-%03d", i), "channel_id": channel,
+			"recipient_member_ids": []string{person}, "text": fmt.Sprintf("fuc2f-%03d", i),
+		})
+		all.WriteString(text + "\n")
+		if isErr {
+			t.Fatalf("connector send %d returned an error result: %s", i, text)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("PRECONDITION NOT MET: %d connector sends took %s; the case needs them inside 5 s of rate", n, elapsed)
+	}
+	text := strings.ToLower(all.String() + host.log())
+	for _, word := range []string{"slow down", "retry", "rate limit", "rate_limited", "too many"} {
+		if strings.Contains(text, word) {
+			t.Fatalf("a connector result or its log shows rate wording %q after the burst", word)
+		}
+	}
+}

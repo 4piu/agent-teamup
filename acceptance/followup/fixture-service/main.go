@@ -76,7 +76,7 @@ func main() {
 	}
 	health := func() {
 		_, _, _, _ = call(http.MethodPost, "/v1/services/"+doc.ServiceID+":health-and-operations",
-			`{"ready":true,"operations":[{"id":"fixture.resource.read","version":1,"allowed_callers":["operator"]}]}`)
+			`{"ready":true,"operations":[{"id":"fixture.resource.read","version":1,"allowed_callers":["operator","agent"]}]}`)
 	}
 	health()
 	data, status, _, err := call(http.MethodGet, "/v1/session/service-context", "")
@@ -85,6 +85,9 @@ func main() {
 		fatal(fmt.Errorf("service context: status %d err %v body %s", status, err, data))
 	}
 	dir := stateDir(sc)
+	if len(os.Args) > 1 && os.Args[1] != "" {
+		dir = os.Args[1] // bridge manifest: the state directory comes from the command line
+	}
 	if dir == "" {
 		fatal(fmt.Errorf("the plugin section carries no state_dir"))
 	}
@@ -112,6 +115,10 @@ func main() {
 		Name  string `json:"name"`
 		Count int    `json:"count"`
 		Start int    `json:"start"`
+		// Kind "bridge" posts Count bridge messages to Channel/Recipient.
+		Kind      string `json:"kind"`
+		Channel   string `json:"channel"`
+		Recipient string `json:"recipient"`
 	}
 	for ctx.Err() == nil {
 		entries, _ := filepath.Glob(filepath.Join(dir, "cmd", "*.json"))
@@ -123,6 +130,32 @@ func main() {
 			_ = os.Remove(path)
 			var c command
 			if json.Unmarshal(raw, &c) != nil || c.Name == "" {
+				continue
+			}
+			if c.Kind == "bridge" {
+				codes := map[string]int{}
+				first := ""
+				begin := time.Now()
+				for i := 0; i < c.Count; i++ {
+					payload, _ := json.Marshal(map[string]any{
+						"channel_id": c.Channel, "recipient_member_ids": []string{c.Recipient}, "priority": "normal",
+						"content":        map[string]any{"format": "text/plain", "text": fmt.Sprintf("bridge-%03d", i)},
+						"external_actor": map[string]any{"external_system": "fu-fixture", "external_actor_ref": "actor-1"},
+					})
+					resp, code, _, err := call(http.MethodPost, "/v1/bridge/messages", string(payload))
+					key := fmt.Sprint(code)
+					if err != nil {
+						key = "error"
+					}
+					codes[key]++
+					if code >= 300 && first == "" {
+						first = string(resp)
+					}
+				}
+				enc, _ := json.Marshal(map[string]any{"name": c.Name, "codes": codes, "first_refusal": first, "elapsed_ms": time.Since(begin).Milliseconds()})
+				tmp := filepath.Join(dir, "out", c.Name+".tmp")
+				_ = os.WriteFile(tmp, enc, 0o600)
+				_ = os.Rename(tmp, filepath.Join(dir, "out", c.Name+".json"))
 				continue
 			}
 			changes := make([]map[string]any, 0, c.Count)
