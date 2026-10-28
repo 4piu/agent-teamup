@@ -4,7 +4,9 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -121,6 +123,7 @@ func (c *roomConfig) snapshotFor(memberID string) settings.Snapshot {
 	room := c.snapshot()
 	effective, err := c.provider.Current().EffectiveFor(room, memberID)
 	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: member %s is told the room values because its overrides do not apply: %v\n", memberID, err)
 		return room
 	}
 	return effective
@@ -130,16 +133,18 @@ func (c *roomConfig) snapshotFor(memberID string) settings.Snapshot {
 // what each override file's member is. It never refuses; what it did is
 // logged.
 func (c *roomConfig) attachMembers(store *storage.Store) {
-	c.provider.SetMemberState(func(id string) configprovider.MemberState {
+	c.provider.SetMemberState(func(id string) (configprovider.MemberState, error) {
 		var status string
 		err := store.DB().QueryRow("SELECT status FROM members WHERE member_id = ?", id).Scan(&status)
 		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return configprovider.MemberUnknown, nil
 		case err != nil:
-			return configprovider.MemberUnknown
+			return configprovider.MemberUnknown, err
 		case status == "dismissed":
-			return configprovider.MemberDismissed
+			return configprovider.MemberDismissed, nil
 		default:
-			return configprovider.MemberActive
+			return configprovider.MemberActive, nil
 		}
 	})
 	for _, line := range c.provider.ApplyMemberState() {

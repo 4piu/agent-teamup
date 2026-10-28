@@ -133,17 +133,23 @@ func membersChanged(old, next State) []string {
 // SetMemberState installs the function that says what each member ID is. It is
 // set once the database is open (the second phase of a start); until then every
 // ID reads as active.
-func (p *Provider) SetMemberState(state func(id string) MemberState) {
+func (p *Provider) SetMemberState(state func(id string) (MemberState, error)) {
 	p.mu.Lock()
 	p.memberState = state
 	p.mu.Unlock()
 }
 
-func (p *Provider) memberOf(id string) MemberState {
+// memberOf asks what an ID is. An error means the room could not tell; it is
+// never read as "unknown".
+func (p *Provider) memberOf(id string) (MemberState, error) {
 	if p.memberState == nil {
-		return MemberActive
+		return MemberActive, nil
 	}
 	return p.memberState(id)
+}
+
+func checkFailedProblem(id string, err error) Problem {
+	return Problem{File: "members/" + id + ".json", Reason: "could not check whether this is a member: " + err.Error()}
 }
 
 // removeMemberFile deletes config/members/<id>.json; an absent file is fine.
@@ -177,7 +183,14 @@ func (p *Provider) ApplyMemberState() []string {
 	sort.Strings(ids)
 	var lines []string
 	for _, id := range ids {
-		switch p.memberOf(id) {
+		state, checkErr := p.memberOf(id)
+		if checkErr != nil {
+			// Leave the file; the start goes on without it applied.
+			delete(p.state.Members, id)
+			lines = append(lines, checkFailedProblem(id, checkErr).String())
+			continue
+		}
+		switch state {
 		case MemberDismissed:
 			if err := p.removeMemberFile(id); err != nil {
 				lines = append(lines, fmt.Sprintf("members/%s.json: could not be removed: %v", id, err))
@@ -226,7 +239,12 @@ func (p *Provider) repairMembersLocked(next State, digests map[string]string, pr
 	sort.Strings(ids)
 	var dismissed []string
 	for _, id := range ids {
-		switch p.memberOf(id) {
+		state, checkErr := p.memberOf(id)
+		if checkErr != nil {
+			problems = append(problems, checkFailedProblem(id, checkErr))
+			continue
+		}
+		switch state {
 		case MemberUnknown:
 			problems = append(problems, notAMemberProblem(id))
 		case MemberDismissed:

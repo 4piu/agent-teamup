@@ -94,7 +94,7 @@ type Provider struct {
 	digests map[string]string
 
 	failHook    func(stage string) error
-	memberState func(id string) MemberState
+	memberState func(id string) (MemberState, error)
 }
 
 // Open loads the folder, creating it empty when missing. Any problem is

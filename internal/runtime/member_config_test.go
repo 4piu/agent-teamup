@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/chat"
@@ -199,5 +200,20 @@ func TestConfigDocumentAnswersForItsCaller(t *testing.T) {
 	}
 	if folder.Members[a]["normal_delay_ms"] != 2000 || agent.Members != nil {
 		t.Fatalf("members: folder %v agent %v", folder.Members, agent.Members)
+	}
+}
+
+// Only "no such row" means "not a member"; a database error is reported as a
+// failed check.
+func TestReloadWithAnUnreadableDatabaseDoesNotSayNotAMember(t *testing.T) {
+	m := newMemberRoom(t, nil)
+	writeConfigFile(t, m.configDir, "members/"+m.boot.Human.ID+".json", memberFile(`"normal_delay_ms":2000`))
+	if err := m.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	result := m.room.Reload(context.Background())
+	if result.Applied || len(result.Problems) != 1 || strings.Contains(result.Problems[0].String(), "not a member") ||
+		!strings.Contains(result.Problems[0].String(), "could not check") {
+		t.Fatalf("reload = %+v", result)
 	}
 }

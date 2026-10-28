@@ -1,6 +1,7 @@
 package configprovider
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,7 +106,7 @@ func TestMemberStateRepairsADismissedFileAndRefusesAnUnknownOne(t *testing.T) {
 	put(t, root, "members/"+memberB+".json", `{"format_version": 2, "normal_delay_ms": 3000}`)
 	p := open(t, root)
 	states := map[string]MemberState{memberA: MemberDismissed, memberB: MemberActive}
-	p.SetMemberState(func(id string) MemberState { return states[id] })
+	p.SetMemberState(func(id string) (MemberState, error) { return states[id], nil })
 	// Phase 2 at start: a dismissed member's file is deleted and logged, an
 	// unknown member's file is left out and logged, nothing refuses.
 	states["mem_00000000000000000000000008"] = MemberUnknown
@@ -143,14 +144,14 @@ func TestApplyMemberStateAtStartNeverRefuses(t *testing.T) {
 	put(t, root, "members/"+memberB+".json", `{"format_version": 2, "normal_delay_ms": 3000}`)
 	put(t, root, "members/mem_00000000000000000000000008.json", `{"format_version": 2, "low_delay_ms": 10}`)
 	p := open(t, root)
-	p.SetMemberState(func(id string) MemberState {
+	p.SetMemberState(func(id string) (MemberState, error) {
 		switch id {
 		case memberA:
-			return MemberDismissed
+			return MemberDismissed, nil
 		case memberB:
-			return MemberActive
+			return MemberActive, nil
 		}
-		return MemberUnknown
+		return MemberUnknown, nil
 	})
 	lines := p.ApplyMemberState()
 	want := []string{
@@ -179,7 +180,7 @@ func TestDeleteMemberOverridesRemovesTheFileWithoutAMemberCheck(t *testing.T) {
 	root := newRoot(t)
 	put(t, root, "members/"+memberA+".json", `{"format_version": 2, "normal_delay_ms": 2000}`)
 	p := open(t, root)
-	p.SetMemberState(func(string) MemberState { return MemberDismissed })
+	p.SetMemberState(func(string) (MemberState, error) { return MemberDismissed, nil })
 	if err := p.DeleteMemberOverrides(memberA); err != nil {
 		t.Fatal(err)
 	}
@@ -207,9 +208,31 @@ func TestAFileNamedLikeAMemberIDButNonCanonicalIsNotAMember(t *testing.T) {
 	if len(problems) != 0 {
 		t.Fatalf("open: %v", lines(problems))
 	}
-	p.SetMemberState(func(string) MemberState { return MemberUnknown })
+	p.SetMemberState(func(string) (MemberState, error) { return MemberUnknown, nil })
 	result := p.Reload()
 	if result.Applied || len(result.Problems) != 1 || result.Problems[0].String() != "members/"+ghost+".json: not a member" {
 		t.Fatalf("reload = %+v", result)
+	}
+}
+
+// A failed membership check is not "not a member": a reload says the check
+// failed, and a start leaves every file alone and says so.
+func TestAFailedMembershipCheckIsNeverReportedAsNotAMember(t *testing.T) {
+	root := newRoot(t)
+	put(t, root, "members/"+memberA+".json", `{"format_version": 2, "normal_delay_ms": 2000}`)
+	p := open(t, root)
+	broken := errors.New("database is locked")
+	p.SetMemberState(func(string) (MemberState, error) { return MemberUnknown, broken })
+	result := p.Reload()
+	if result.Applied || len(result.Problems) != 1 || strings.Contains(result.Problems[0].String(), "not a member") ||
+		!strings.Contains(result.Problems[0].String(), "database is locked") {
+		t.Fatalf("reload = %+v", result)
+	}
+	lines := p.ApplyMemberState()
+	if len(lines) != 1 || strings.Contains(lines[0], "not a member") || !strings.Contains(lines[0], "database is locked") {
+		t.Fatalf("start lines = %v", lines)
+	}
+	if _, err := os.Stat(filepath.Join(root, "members", memberA+".json")); err != nil {
+		t.Fatalf("a failed check removed the file: %v", err)
 	}
 }
