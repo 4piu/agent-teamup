@@ -282,3 +282,79 @@ func TestFUC6fBrokenSchemaDoesNotRefuseStart(t *testing.T) {
 		t.Fatalf("no line like `fu.changes: config_schemas <path>: <reason>; the host is not loaded.` in the diagnostics:\n%s", f.diagnostics())
 	}
 }
+
+// FUC-6f at reload (A32 N2; use case: a broken installed bundle must not hold
+// the owner's other settings hostage). One bundle's schema is broken after the
+// room is up. At reload: that bundle's files are not applied, its host stays
+// unloaded and its problem line shows; unrelated settings and the other healthy
+// bundle still apply; the first reload after the repair clears the problem.
+func TestFUC6fBrokenBundleAtReloadIsIsolated(t *testing.T) {
+	f := newFixture(t)
+	f.installHost()
+	f.installChangeServiceWith("manifest-schema.json")
+	if out, code := f.reload(); code != 0 {
+		t.Fatalf("fixture precondition: reload with both bundles healthy: %d\n%s", code, out)
+	}
+	var schemas []string
+	_ = filepath.WalkDir(f.teamup(), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "schema.json" && strings.Contains(path, "fu.changes") {
+			schemas = append(schemas, path)
+		}
+		return nil
+	})
+	if len(schemas) == 0 {
+		t.Fatal("fixture precondition: the fixture bundle's installed schema file was not found")
+	}
+	original := map[string][]byte{}
+	for _, p := range schemas {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original[p] = data
+		if err := os.Chmod(p, 0o600); err != nil {
+			t.Fatalf("fixture precondition: make the installed schema writable: %v", err)
+		}
+		if err := os.WriteFile(p, []byte("{ not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An unrelated room setting, the healthy host's section, and a change to the
+	// broken bundle's own file, all in one reload.
+	f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "1500"))
+	f.writeCfg(hostSection, `{"restart_policy": {"default": "off"}}`+"\n")
+	f.writeCfg("templates.json", `{"z": {"adapter": "fixture-app"}}`+"\n")
+	out, code := f.reload()
+	problem := regexp.MustCompile(`fu\.changes: config_schemas \S+: .+; the host is not loaded\.`)
+	if code != 0 {
+		t.Fatalf("a broken bundle must not refuse the reload (A32): exit %d\n%s", code, out)
+	}
+	if !problem.MatchString(out + f.diagnostics()) {
+		t.Errorf("no problem line for the broken bundle in the reload output or diagnostics:\n%s", out)
+	}
+	if _, v := f.configAs(f.operator()); v != 1500 {
+		t.Errorf("the unrelated setting did not apply: normal_delay_ms reads %d, want 1500", v)
+	}
+	if !strings.Contains(out, "restart_policy") && !strings.Contains(out, hostSection) {
+		t.Errorf("the healthy host's section change was not reported as applied:\n%s", out)
+	}
+	if got := f.configTemplates(); strings.Contains(got, `"z"`) {
+		t.Errorf("the broken bundle's file was applied: running templates %s", got)
+	}
+	// Repair: the first reload after it clears the problem and the host loads.
+	for p, data := range original {
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, code = f.reload()
+	if code != 0 {
+		t.Fatalf("reload after the repair: exit %d\n%s", code, out)
+	}
+	if problem.MatchString(out) || problem.MatchString(f.diagnostics()) {
+		t.Errorf("the problem line outlived the repair:\n%s", out)
+	}
+	if got := f.configTemplates(); !strings.Contains(got, `"z"`) {
+		t.Errorf("after the repair the bundle's file must apply: running templates %s", got)
+	}
+}
