@@ -281,3 +281,35 @@ test("W6-07 every connection state obeys the desktop and 390 px standing screen 
   await testInfo.attach("w6-screen-rules.json", {body: JSON.stringify({project: testInfo.project.name, viewport, notice_box: box, lost_at_ms: lostAt, visible_at_ms: Date.now(), fault: "established SSE stream destroyed"}, null, 2), contentType: "application/json"});
   } finally { await fault.close(); }
 });
+
+// Slice W6-08 (P7 A7/A15, reviewer B1): protocol refusal after a real restart.
+test("W6-08 an already-open page reaches the update banner after a protocol-refusing room restart", async ({page}, testInfo) => {
+  const fault = await room.protocolMismatchLauncher(false);
+  try {
+    const opened = await openQuiet(page, testInfo, "w6-open-preconditions.json", fault.launchURL, fault.output);
+    await connectedWithin(page, opened.origin_ms, 1000);
+    const responses: Array<{at_ms: number; url: string; status: number}> = [];
+    page.on("response", response => {
+      if (new URL(response.url()).pathname.includes("/api/v1/")) responses.push({at_ms: Date.now(), url: response.url(), status: response.status()});
+    });
+    const restartAt = Date.now();
+    room.stopRoom();
+    fault.refuseProtocol();
+    room.startRoom();
+    const runningAt = Date.now();
+    // The real room generates the refusal: the proxy changes only the next
+    // operator bootstrap's protocol, using W6-05's existing fault mechanism.
+    // Allow the frozen P3 backoff (at most 10s), then A7's 1s banner deadline.
+    await expect.poll(() => fault.refusedAt(), {timeout: 11_000, message: "restarted room actually refuses the launcher's protocol"}).toBeGreaterThan(0);
+    const refusedAt = fault.refusedAt();
+    try {
+      await expect(page.getByText("Teamup was updated. Reload this page.", {exact: true})).toBeVisible({timeout: Math.max(1, refusedAt + 1000 - Date.now())});
+      await expect(page.getByRole("button", {name: "Reload", exact: true})).toHaveCount(1);
+      await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toHaveCount(0);
+      await expect(page.getByText("Connecting…", {exact: true})).toHaveCount(0);
+    } finally {
+      await testInfo.attach("w6-restart-protocol-refusal.json", {body: JSON.stringify({stage: "slice", restart_at_ms: restartAt, running_at_ms: runningAt,
+        refused_at_ms: refusedAt, observed_at_ms: Date.now(), responses, fault: "real restart, next bootstrap connector_protocol 1 to 0"}, null, 2), contentType: "application/json"});
+    }
+  } finally { await fault.close(); }
+});

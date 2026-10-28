@@ -7,7 +7,7 @@ import {join, resolve} from "node:path";
 type CoreResult<T> = {status: number; body: T};
 type Status = {state?: string; reachable?: boolean};
 export type ProtocolMismatchLaunch = {launchURL: string; output: () => string; refusedAt: () => number;
-  dropEvents: () => void; restoreEvents: () => void; close: () => Promise<void>};
+  dropEvents: () => void; restoreEvents: () => void; refuseProtocol: () => void; close: () => Promise<void>};
 
 const required = (name: string): string => {
   const value = process.env[name];
@@ -220,7 +220,7 @@ export class W6RealRoom {
     }
     return {launchURL, output: () => output, refusedAt: () => firstRefusalAt,
       dropEvents: () => { blockEvents = true; for (const request of eventRequests) request.destroy(); for (const response of eventResponses) response.destroy(); },
-      restoreEvents: () => { blockEvents = false; }, close};
+      restoreEvents: () => { blockEvents = false; }, refuseProtocol: () => { mutateProtocol = true; }, close};
   }
 
   async cleanup(): Promise<void> {
