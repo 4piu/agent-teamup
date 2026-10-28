@@ -1620,3 +1620,113 @@ describe("RoomController question batches", () => {
     expect(controller.current().messages.some((message) => message.id === "msg_q")).toBe(false);
   });
 });
+
+// W-6 (P7 A8-A10): the connection states, loss, reset and terminal refusals.
+// `blocked` is the RoomView field the page reads to show the Reload banner;
+// the tests name it so the page and the controller agree on one signal.
+describe("W-6 connection behavior", () => {
+  const started = async (responses: unknown[]) => {
+    const transport = new FakeTransport();
+    transport.responses = responses;
+    const controller = new RoomController(transport);
+    await controller.start();
+    return {transport, controller};
+  };
+  const blocked = (controller: RoomController) => (controller.current() as {blocked?: string}).blocked;
+
+  it("is connected when the stream opens, before any frame (quiet room, valid cursor)", async () => {
+    const {transport, controller} = await started([snapshot(4), page(3)]);
+    expect(controller.current().connection).toBe("connecting");
+    transport.sources[0].onopen?.();
+    expect(controller.current().connection).toBe("connected");
+    expect(controller.current().error).toBeUndefined();
+  });
+
+  it("keeps the view and cursor on loss, reconnects with the cursor without re-reading the room, and clears the loss on open", async () => {
+    const {transport, controller} = await started([snapshot(4), page(3)]);
+    const first = transport.sources[0];
+    first.onopen?.();
+    first.emit("live.snapshot", live("working"));
+    first.emit("durable.cursor", {through_sequence: 6});
+    first.onerror?.();
+    expect(controller.current().live?.runtime.state).toBe("working");
+    expect(controller.current().messages.length).toBeGreaterThan(0);
+    transport.runTimer(0);
+    await settle();
+    expect(transport.requests).toContain("/api/v1/events?after_sequence=6");
+    expect(transport.requests.filter((request) => request === "/api/v1/snapshot")).toHaveLength(1);
+    expect(controller.current().live?.runtime.state).toBe("working");
+    transport.sources[1].onopen?.();
+    expect(controller.current().connection).toBe("connected");
+    expect(controller.current().error).toBeUndefined();
+    expect(controller.current().connectionIssue).toBeUndefined();
+  });
+
+  it("replaces the view only on a cursor_reset snapshot, in one render with no empty state in between", async () => {
+    const {transport, controller} = await started([snapshot(4), page(3), snapshot(12), page(11)]);
+    const source = transport.sources[0];
+    source.onopen?.();
+    source.emit("live.snapshot", live("old"));
+    const seen: Array<{messages: number; live?: string}> = [];
+    controller.subscribe((view) => seen.push({messages: view.messages.length, live: view.live?.runtime.state}));
+    source.emit("live.snapshot", {...live("fresh"), cursor_reset: true, cursor: 12});
+    await settle();
+    expect(controller.current().messages[0].id).toBe("msg_11");
+    expect(controller.current().live?.runtime.state).toBe("fresh");
+    expect(seen.length).toBeGreaterThan(0);
+    for (const view of seen) {
+      expect(view.messages).toBeGreaterThan(0);
+      expect(view.live).toBeDefined();
+    }
+    expect(seen.filter((view) => view.messages > 0 && view.live === "fresh" && view.messages === controller.current().messages.length).length).toBeGreaterThan(0);
+  });
+
+  it("a live.snapshot without cursor_reset does not replace the messages", async () => {
+    const {transport, controller} = await started([snapshot(4), page(3)]);
+    const source = transport.sources[0];
+    source.emit("live.snapshot", live("a"));
+    const before = controller.current().messages;
+    source.emit("live.snapshot", live("b"));
+    expect(controller.current().messages).toBe(before);
+    expect(transport.requests.filter((request) => request === "/api/v1/snapshot")).toHaveLength(1);
+  });
+
+  it("the room's teamup_updated refusal stops the page at the Reload banner state with no retry", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [new HTTPError(409, {error: {code: "teamup_updated", message: "Teamup was updated. Restart this app to reconnect."}})];
+    const controller = new RoomController(transport);
+    await controller.start();
+    expect(blocked(controller)).toBe("teamup_updated");
+    expect(transport.timers.filter((timer) => !timer.cancelled)).toHaveLength(0);
+    expect(transport.sources).toHaveLength(0);
+  });
+
+  it("a stream's last connection.closed replaced event ends the tab: banner state, stream closed, no reconnect, no more requests", async () => {
+    const {transport, controller} = await started([snapshot(4), page(3)]);
+    const source = transport.sources[0];
+    source.onopen?.();
+    source.emit("live.snapshot", live());
+    const requests = transport.requests.length;
+    source.emit("connection.closed", {type: "connection.closed", reason: "replaced"});
+    source.onerror?.();
+    expect(blocked(controller)).toBe("replaced");
+    expect(source.closed).toBe(true);
+    expect(transport.timers.filter((timer) => !timer.cancelled)).toHaveLength(0);
+    expect(transport.requests).toHaveLength(requests);
+  });
+
+  it("a 401 replaced answer to a room request ends the tab the same way", async () => {
+    const {transport, controller} = await started([snapshot(4), page(3), new HTTPError(401, {error: {code: "replaced"}})]);
+    const source = transport.sources[0];
+    source.onopen?.();
+    source.emit("live.snapshot", live());
+    source.emit("durable.event", {sequence: 5, event_type: "channel.updated"});
+    transport.runTimer(0);
+    await settle();
+    expect(blocked(controller)).toBe("replaced");
+    const requests = transport.requests.length;
+    expect(transport.timers.slice(1).filter((timer) => !timer.cancelled)).toHaveLength(0);
+    expect(transport.requests).toHaveLength(requests);
+    expect(source.closed).toBe(true);
+  });
+});
