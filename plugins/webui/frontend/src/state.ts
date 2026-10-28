@@ -974,18 +974,12 @@ export class RoomController {
   }
 
   /**
-   * A16: one guarded read before the stream reopens from the same cursor. A refusal (409 teamup_updated, 401 replaced) ends
-   * the tab through the guarded transport; any other failure is one more failed attempt, and the next one reads first again.
+   * P7 A16/A17: one guarded read before the stream reopens from the same cursor. Only a refusal (409 teamup_updated,
+   * 401 replaced) ends the tab, through the guarded transport; any other answer, or none, still reopens, so a problem with
+   * this read can never stall reconnection.
    */
   private async resumeAfterGuardedRead(generation: number): Promise<void> {
-    try {
-      await this.transport.fetchJSON("/api/v1/project/limits");
-    } catch (error) {
-      if (generation !== this.generation || this.stopped) return;
-      this.reportLost(undefined, connectionIssue(error));
-      this.scheduleReconnect(generation, true, true);
-      return;
-    }
+    try { await this.transport.fetchJSON("/api/v1/room/instructions"); } catch { /* a refusal has already blocked the tab */ }
     if (generation === this.generation && !this.stopped) this.openEvents(generation, this.durableCursor, true);
   }
 
