@@ -1,0 +1,22 @@
+# Two-stage marking of the follow-up FUC cases (Claude-Tester, 2026-10-28, AGENTS two-stage testing)
+
+Rule: **slice** = the observable is at the room API, CLI, a rebuilt connector or a rebuilt host, on a real server, and no component on the route is still unbuilt. **integration** = the route crosses a component that is not rebuilt yet (the old page, an old connector, the old host or session manager) or needs the complete redesign candidate. Integration cases are deferred, unchanged: never dropped or weakened.
+
+| Case | Slice | Stage | Reason |
+|---|---|---|---|
+| FUC-1a..1j | S3 (1e start arm, 1j: S4) | slice | per-member overrides read through the room API and CLI |
+| FUC-2a, 2b, 2c (send, question submit, reactions, status, acknowledge), 2c bridge, 2d, 2e | S1 | slice | room API and CLI against a real server; bridge through a tester-owned service |
+| FUC-2f command-line arm, connector arm | S1 | slice | the CLI and the connector are rebuilt in S1 (their retry reader is removed there) |
+| FUC-2f page arm | S1 | integration | needs the Web UI plugin and a browser; owned by W-6 |
+| FUC-3a, 3b, 3d | S2 | slice | the three bootstrap routes on a real server |
+| FUC-3c, 3e..3h (client wording in each client) | S2 | integration for the page and any client not rebuilt in S2; slice for the CLI | per client |
+| FUC-4a, 4b, 4i, 4c..4h, 4j, 4k | S5 | slice for the room's tab handling; integration for anything the launcher or page does | |
+| FUC-5a..5h | S4 | slice (room/CLI); page wording is integration | |
+| FUC-6a..6g | S4 | slice (config_schemas through the room); the Settings page is integration | |
+| FUC-7a, 7c, 7d, 7e, 7b (standalone arm) | S1 | slice | the session manager and its attach command are rebuilt in S1 |
+| FUC-7b plugin-section arm | S1 | slice | the section is read by the rebuilt manager. Observed FAIL on fe40ba8c: reload applied the key (see acceptance record) |
+| FUC-8a, 8c | S1 | slice | documentation read |
+| FUC-8b | P4f, P5 | integration | schema scan of the real database at those handoffs |
+| FUC-9a..9g | P8 | integration | installed smoke, separately authorized |
+| FUC-10a..10h | S5 | slice | VACUUM INTO copy through the room |
+| FUC-11a, 11bc, 11 default burst, 11e | S1 | slice | plugin changes route on a real server |
