@@ -9,12 +9,39 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
+
+func TestDormantProbeStatusWarnsWhenItsSettingFallsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields string
+		interval     time.Duration
+		warning      bool
+	}{
+		{"wrong type", `"dormant_probe_interval_ms":"bad"`, 2 * time.Second, true},
+		{"out of range", `"dormant_probe_interval_ms":0`, 2 * time.Second, true},
+		{"unrelated warning preserves valid interval", `"dormant_probe_interval_ms":2750,"excerpt_bytes":"bad"`, 2750 * time.Millisecond, false},
+		{"valid default", `"dormant_probe_interval_ms":2000`, 2 * time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selected, err := project.Init(context.Background(), t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeConfigFile(t, filepath.Join(selected.Root, ".teamup"), "settings.json", `{"format_version":2,`+tc.fields+`}`)
+			interval, warning, err := DormantProbeIntervalStatus(selected.Root)
+			if err != nil || interval != tc.interval || warning != tc.warning {
+				t.Fatalf("interval=%s warning=%v err=%v; want %s, %v", interval, warning, err, tc.interval, tc.warning)
+			}
+		})
+	}
+}
 
 func writeConfigFile(t *testing.T, configDir, name, text string) {
 	t.Helper()

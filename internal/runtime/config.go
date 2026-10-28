@@ -24,6 +24,7 @@ type projectConfig struct {
 	Settings *settings.Settings
 	Room     configprovider.Room
 	Revision string
+	Problems []configprovider.Problem
 }
 
 // ConfigProblems is a refused configuration folder: one line per problem.
@@ -47,11 +48,12 @@ func fromState(state configprovider.State) projectConfig {
 		Settings: &values,
 		Room:     room,
 		Revision: state.Revision,
+		Problems: state.Problems,
 	}
 }
 
-// readConfig loads the folder strictly. Any problem is an error listing all
-// of them.
+// readConfig uses startup classification and retains warning diagnostics
+// alongside valid values. Whole-settings failures return an error.
 func readConfig(configDir string) (projectConfig, error) {
 	state, problems := checkRoomConfig(configFolder(configDir))
 	if fatal := configprovider.Refusals(problems); len(fatal) > 0 {
@@ -113,9 +115,8 @@ func DormantProbeInterval(start string) (time.Duration, error) {
 	return time.Duration(resolved.config.Settings.DormantProbeIntervalMS) * time.Millisecond, nil
 }
 
-// DormantProbeIntervalStatus also reports whether the saved folder could be
-// loaded. Dormant connectors use that bit only to make the compiled-default
-// fallback visible.
+// DormantProbeIntervalStatus also reports whether this setting fell back to
+// its compiled default. Dormant connectors use that bit to make it visible.
 func DormantProbeIntervalStatus(start string) (time.Duration, bool, error) {
 	resolved, err := resolveLifecycle(context.Background(), start)
 	if err != nil {
@@ -123,6 +124,11 @@ func DormantProbeIntervalStatus(start string) (time.Duration, bool, error) {
 	}
 	if resolved.lifecycleError != nil {
 		return time.Duration(settings.Defaults().DormantProbeIntervalMS) * time.Millisecond, true, nil
+	}
+	for _, problem := range resolved.config.Problems {
+		if problem.File == "settings.json" && problem.Key == "dormant_probe_interval_ms" {
+			return time.Duration(resolved.config.Settings.DormantProbeIntervalMS) * time.Millisecond, true, nil
+		}
 	}
 	return time.Duration(resolved.config.Settings.DormantProbeIntervalMS) * time.Millisecond, false, nil
 }
