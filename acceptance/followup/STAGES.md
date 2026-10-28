@@ -21,4 +21,3 @@ Rule: **slice** = the observable is at the room API, CLI, a rebuilt connector or
 | FUC-9a..9g | P8 | integration | installed smoke, separately authorized |
 | FUC-10a..10h | S5 | slice | VACUUM INTO copy through the room |
 | FUC-11a, 11bc, 11 default burst, 11e | S1 | slice | plugin changes route on a real server |
-
