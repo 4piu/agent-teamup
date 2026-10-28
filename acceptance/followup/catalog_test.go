@@ -13,7 +13,7 @@ type catalogRow struct {
 // Every follow-up case id from the independent case list (notes 5564e47).
 // A row with no tests is planned, never dropped; installed FUC-9 is P8-stage.
 var catalog = []catalogRow{
-	{"FUC-1a..1j", nil, "S3 (1e start arm and 1j are S4): planned"},
+	{"FUC-1a..1i,1k..1m", []string{"TestFUC1aOverrideReachesOnlyItsMember", "TestFUC1cdDefaultMovesAndOverrideRemoved", "TestFUC1eInvalidOverrideAppliesNothing", "TestFUC1eDefectiveOverrideAtStartIsLeftOut", "TestFUC1fHandEditBlocksWriteUntilReload", "TestFUC1gOverridePersistsAcrossRestart", "TestFUC1hRemovalDeletesTheOverride", "TestFUC1iOneReloadOneEventPerClient", "TestFUC1kDismissedMembersFileIsRepaired", "TestFUC1lUnknownMemberFile", "TestFUC1mStartOrder"}, "S3 slice (1k..1m: A21 Q4 and A22); 1j is S4"},
 	{"FUC-2a", []string{"TestFUC2aNoSendRateLimit"}, "S1 piece (baseline fail-first run: old chat limiter, 429 on send 20)"},
 	{"FUC-2b", []string{"TestFUC2bTwoMembersAtOnce"}, "S1 piece"},
 	{"FUC-2c", []string{"TestFUC2cOtherChatCommandsNeverRateRefused", "TestFUC2cBridgeCreateNeverRateRefused"}, "S1 piece (charged arm: question-batch submit; unchanged arms: reactions, status, acknowledge; bridge create: TestFUC2cBridgeCreateNeverRateRefused)"},
