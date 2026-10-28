@@ -346,6 +346,9 @@ func TestFUC6fBrokenBundleAtReloadIsIsolated(t *testing.T) {
 	}
 	// A33: an unloaded bundle's own changed file prints `<file>: not applied; the
 	// host is not loaded.`, never `changed`, next to the bundle's problem line.
+	if f.servedPluginKey("fu.changes", "k") {
+		t.Errorf("state: the broken bundle's changed key k is already served while its host is unloaded")
+	}
 	const notApplied = "plugins/fu.changes.json: not applied; the host is not loaded."
 	if !strings.Contains(out, notApplied) {
 		t.Errorf("the reload output lacks %q:\n%s", notApplied, out)
@@ -366,4 +369,28 @@ func TestFUC6fBrokenBundleAtReloadIsIsolated(t *testing.T) {
 	if problem.MatchString(out) || problem.MatchString(f.diagnostics()) {
 		t.Errorf("the problem line outlived the repair:\n%s", out)
 	}
+	if !f.servedPluginKey("fu.changes", "k") {
+		t.Errorf("state: after the repair the bundle's key k is not served")
+	}
+}
+
+// servedPluginKey reads GET /v1/config as the operator and reports whether the
+// served configuration carries key in plugin id's section (T1: a state oracle).
+func (f *fixture) servedPluginKey(id, key string) bool {
+	f.t.Helper()
+	r := f.do("GET", "/v1/config", f.operator(), nil)
+	var doc struct {
+		Plugins map[string]json.RawMessage `json:"plugins"`
+	}
+	r.decode(f.t, &doc)
+	section, ok := doc.Plugins[id]
+	if !ok {
+		return false // an unloaded bundle's section is not served at all
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(section, &fields); err != nil {
+		f.t.Fatalf("section for %s is not an object: %s", id, section)
+	}
+	_, present := fields[key]
+	return present
 }
