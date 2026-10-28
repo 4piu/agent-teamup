@@ -12,16 +12,20 @@
     ],
     "properties": {
       "supported_version": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 16384
       },
       "authentication_method": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 16384
       },
       "model": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 16384
       },
       "base_instructions": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 16384
       },
       "adapter": {
         "enum": [
@@ -35,7 +39,8 @@
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "maxLength": 16384
       },
       "sandbox": {
         "enum": [
@@ -88,5 +93,6 @@
         }
       }
     ]
-  }
+  },
+  "maxProperties": 64
 }
