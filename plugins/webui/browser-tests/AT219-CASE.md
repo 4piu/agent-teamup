@@ -23,3 +23,20 @@ All new cases are slice, real page/room, desktop and390px. Each writes the fixtu
 - AT219-04: proxy-fault only the real page's config read with HTTP500. Show today's `Couldn't load restart behavior` and `Try again`; remove fault and click Try again, then the absent-value line appears and error clears. Capture fault count and recovery reached. If the old page never reads config, missing expected error plus old route trace is product failure, not a fabricated response.
 
 First failure stops each case. Recovery checks after a missing error/banner remain unexercised, never silently passed. No assertions about layout/implementation beyond A21's read-only line. No browser run or slot grant yet for these additions.
+
+## Legacy restart mock-spec mapping (A21, msg_pbfmej9cgh4sthf6z29n08hwb4)
+
+These replacements follow the explicit contract removal of editing; they do not relax the new read-only oracles. Only agents-after-restart.spec.ts changes its obsolete first two cases; unrelated host tests stay byte-identical.
+
+| Removed legacy assertion | A21 replacement |
+|---|---|
+| Default last_state radio is checked | Current config label `Restart agents that were running`, change-file sentence, no `(default)` suffix, zero radios/save controls |
+| Clicking on radio saves; on radio becomes checked | Change the mock plugin config externally to on; reopen Settings; read-only `Restart all unpaused agents` plus change-file sentence |
+| Closing/reopening retains the saved on selection | Close/reopen remains exercised; latest external on value must be read back as a noneditable line |
+| A PUT conflict shows `Changed elsewhere; showing the current setting.` and off radio checked | Editing/PUT conflict removed; external off config displays `Keep agents stopped` and the change-file sentence with no edit control |
+| Retired route404 shows `Newer Teamup server required` and a terminal CLI instruction | GET/config404 is a read failure: exact `Couldn't load restart behavior`, `Try again`, no radios, then retry recovers to Not set after restoring the config read |
+| Legacy editing-state alternatives | A21 absent => exact Not set sentence; unknown value => literal configured value plus the same change-file sentence; config500 also retains the read error and recovers |
+
+Preserved without removal: light/dark screenshots including viewport width in filenames; Axe `.settings-panel` zero-violations check; Settings close/reopen; the manager-update/stop-reason restart dialog and focus assertions; failed live-feed never shown as zero workers; Add-agent restart when only Adopt is outdated. The latter three test bodies are verified byte-identical to parentbf17489f. Existing connection-retry C-9/C-10/C-12 oracles remain unchanged by the earlier N1 route migration.
+
+Static diff/coverage preservation check only; no browser run, candidate acceptance or new fail-first claim. The earlier real-room AT219-02/03/04 proofs at217beb99 remain the recorded first failures, including AT219-04's explicitly unreached500/recovery branch.

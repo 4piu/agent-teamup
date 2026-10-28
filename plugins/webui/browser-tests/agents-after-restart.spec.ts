@@ -1,23 +1,53 @@
 import AxeBuilder from "@axe-core/playwright";
-import {expect,test,type Page} from "@playwright/test";
+import {expect,test,type Page,type Locator} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 
 const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function settings(page:Page){await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await page.getByRole("button",{name:"Settings",exact:true}).click();return page.getByRole("dialog",{name:"Settings",exact:true});}
 test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 
-test("the restart setting saves and reloads with accessible responsive states",async({page},info)=>{
- let panel=await settings(page),group=panel.getByRole("group",{name:"After the server restarts"});
- await expect(group.getByRole("radio",{name:/Restart agents that were running/})).toBeChecked();await group.getByRole("radio",{name:/Restart all unpaused agents/}).click();await expect(group.getByRole("radio",{name:/Restart all unpaused agents/})).toBeChecked();
- await panel.getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();panel=page.getByRole("dialog",{name:"Settings",exact:true});group=panel.getByRole("group",{name:"After the server restarts"});await expect(group.getByRole("radio",{name:/Restart all unpaused agents/})).toBeChecked();
+const changeLocation="Change it in plugins/teamup.session-manager.json.";
+async function reopen(page:Page){await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();return page.getByRole("dialog",{name:"Settings",exact:true});}
+async function readonlyRestart(panel:Locator,label:string){
+ const group=panel.getByRole("group",{name:"After the server restarts"});
+ await expect(group.getByText(label,{exact:false})).toBeVisible();
+ await expect(group.getByText(changeLocation,{exact:false})).toBeVisible();
+ await expect(group.getByRole("radio")).toHaveCount(0);
+ await expect(group.getByRole("button")).toHaveCount(0);
+ await expect(group).not.toContainText("(default)");
+ return group;
+}
+
+test("the read-only restart line reloads with accessible responsive states",async({page,request},info)=>{
+ let panel=await settings(page);
+ await readonlyRestart(panel,"Restart agents that were running");
+ // A21 removes saving here. External plugin config is read again on reopen.
+ await request.post(`${mock}/test/at12`,{data:{setting:{mode:"valid",value:"on"}}});
+ panel=await reopen(page);await readonlyRestart(panel,"Restart all unpaused agents");
  for(const theme of ["light","dark"] as const){await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);await page.screenshot({path:info.outputPath(`agents-after-restart-${theme}-${page.viewportSize()!.width}.png`)});}
  expect((await new AxeBuilder({page}).include(".settings-panel").analyze()).violations).toEqual([]);
 });
 
-test("changed elsewhere and an older server are explicit",async({page,request})=>{
- await request.post(`${mock}/test/at12`,{data:{setting:{mode:"changed",current:{state:"valid",value:"off",source:"config"}}}});let panel=await settings(page),group=panel.getByRole("group",{name:"After the server restarts"});await group.getByRole("radio",{name:/Restart all unpaused agents/}).click();await expect(panel.getByText("Changed elsewhere; showing the current setting.",{exact:true})).toBeVisible();await expect(group.getByRole("radio",{name:/Keep agents stopped/})).toBeChecked();
- await panel.getByRole("button",{name:"Close",exact:true}).click();await request.post(`${mock}/test/at12`,{data:{setting:{mode:"404"}}});await page.getByRole("button",{name:"Settings",exact:true}).click();panel=page.getByRole("dialog",{name:"Settings",exact:true});const older=panel.getByRole("alert").filter({hasText:"Newer Teamup server required"});await expect(older).toHaveCount(1);await expect(older).toContainText("Use teamup server agents-after-restart in a terminal.");await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
+test("external restart config, absent policy and a literal unknown value are explicit",async({page,request})=>{
+ await request.post(`${mock}/test/at12`,{data:{setting:{mode:"valid",value:"off"}}});
+ let panel=await settings(page);await readonlyRestart(panel,"Keep agents stopped");
+ await request.post(`${mock}/test/at12`,{data:{setting:{mode:"absent"}}});
+ panel=await reopen(page);await readonlyRestart(panel,"Not set.");
+ await expect(panel.getByText(`Not set. ${changeLocation}`,{exact:false})).toBeVisible();
+ await request.post(`${mock}/test/at12`,{data:{setting:{mode:"valid",value:"fixture-custom-policy"}}});
+ panel=await reopen(page);await readonlyRestart(panel,"fixture-custom-policy");
 });
+
+for(const status of [404,500] as const){
+ test(`a restart config read ${status} keeps its read error and recovers on Try again`,async({page,request})=>{
+  await request.post(`${mock}/test/at12`,{data:{setting:{mode:String(status)}}});
+  const panel=await settings(page);const error=panel.getByRole("alert").filter({hasText:"Couldn't load restart behavior"});
+  await expect(error).toBeVisible();const retry=error.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeVisible();
+  await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
+  await request.post(`${mock}/test/at12`,{data:{setting:{mode:"absent"}}});await retry.click();
+  await readonlyRestart(panel,"Not set.");await expect(error).toHaveCount(0);
+ });
+}
 
 test("manager update and stop reason copy use the managed-agent restart dialog",async({page,request})=>{
  await request.post(`${mock}/test/at12`,{data:{plugin:{restart_needed:true,runtime_state:"stopping",runtime_reason:"stop_unconfirmed"},impact:true}});const panel=await settings(page);await panel.getByRole("tab",{name:"Plugins",exact:true}).click();
