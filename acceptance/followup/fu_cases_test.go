@@ -135,10 +135,11 @@ func TestFUC3aMinimumProtocolOnEveryRoute(t *testing.T) {
 	_ = before
 }
 
-// FUC-3d (follow-up A23): the protocol field is a positive integer up to 2^53-1
-// and has no other upper bound. Inside the range and not below the minimum it
-// is accepted (1<<40 is); outside it, or not a number, or missing, the answer is
-// 400 invalid_request naming connector_protocol. Checked on all three routes.
+// FUC-3d (follow-up A23 as narrowed by A24): a missing field or an integer from 0
+// up to the minimum minus 1 is an older client: 409 teamup_updated. Negative,
+// fractional, non-number (null included) or above 2^53-1 is malformed: 400
+// invalid_request naming connector_protocol. No upper bound otherwise: 1<<40 and
+// 2^53-1 are accepted. Checked on all three routes.
 func TestFUC3dProtocolFieldShapes(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -146,18 +147,19 @@ func TestFUC3dProtocolFieldShapes(t *testing.T) {
 		name    string
 		literal string // "" = omit the field
 		accept  bool
+		older   bool // an older client: 409 teamup_updated
 	}
 	arms := []arm{
-		{"large (1<<40)", "1099511627776", true},
-		{"largest allowed (2^53-1)", "9007199254740991", true},
-		{"text", `"1"`, false},
-		{"null", "null", false},
-		{"zero", "0", false},
-		{"negative", "-1", false},
-		{"fraction", "1.5", false},
-		{"2^53", "9007199254740992", false},
-		{"overflow", "1e30", false},
-		{"missing", "", false},
+		{name: "large (1<<40)", literal: "1099511627776", accept: true},
+		{name: "largest allowed (2^53-1)", literal: "9007199254740991", accept: true},
+		{name: "text", literal: `"1"`},
+		{name: "null", literal: "null"},
+		{name: "zero", literal: "0", older: true},
+		{name: "negative", literal: "-1"},
+		{name: "fraction", literal: "1.5"},
+		{name: "2^53", literal: "9007199254740992"},
+		{name: "overflow", literal: "1e30"},
+		{name: "missing", older: true},
 	}
 	n := 0
 	for _, a := range arms {
@@ -183,6 +185,12 @@ func TestFUC3dProtocolFieldShapes(t *testing.T) {
 			if a.accept {
 				if r.Status >= 400 {
 					t.Errorf("%s on %s: inside the valid range and not below the minimum, must be accepted, got %d %s", a.name, route, r.Status, r.Body)
+				}
+				continue
+			}
+			if a.older {
+				if r.Status != http.StatusConflict || r.errorCode() != "teamup_updated" || r.errorMessage() != updateSentence {
+					t.Errorf("%s on %s: an older client, want 409 teamup_updated with today's text, got %d %s", a.name, route, r.Status, r.Body)
 				}
 				continue
 			}
