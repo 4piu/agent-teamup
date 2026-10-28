@@ -1,12 +1,14 @@
 import {afterEach,beforeEach,it,expect,vi} from "vitest";
 import {BrowserAccess} from "./browser-session";
 import {createBrowserTransport,HTTPError} from "./transport";
+const accesses=new Set<BrowserAccess>();
+function createAccess(...args:ConstructorParameters<typeof BrowserAccess>):BrowserAccess {const access=new BrowserAccess(...args);accesses.add(access);return access;}
 const entry={projectID:"p",publicPrefix:"/p/"},path=`/p/c/${"n".repeat(43)}/`;
 const success=()=>new Response(JSON.stringify({project_id:"p",client_id:`wcl_${"a".repeat(32)}`,csrf_token:"csrf"}));
 const deferred=<T>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>resolve=done);return{resolve,promise};};
-afterEach(()=>vi.unstubAllGlobals());
+afterEach(()=>{for(const access of accesses)access.dispose();accesses.clear();vi.unstubAllGlobals();});
 async function held(kind:string){
- const activation=vi.fn<typeof fetch>().mockImplementation(async()=>success());const access=new BrowserAccess(entry,path,activation);await access.start();const transport=createBrowserTransport(access, access.path);const entered=deferred<void>();let release!:()=>void;
+ const activation=vi.fn<typeof fetch>().mockImplementation(async()=>success());const access=createAccess(entry,path,activation);await access.start();const transport=createBrowserTransport(access, access.path);const entered=deferred<void>();let release!:()=>void;
  if(kind==="fetch"){
   const response=deferred<Response>();vi.stubGlobal("fetch",vi.fn(()=>{entered.resolve();return response.promise;}));release=()=>response.resolve(new Response(JSON.stringify({error:{code:"activation_required",message:"Activate this browser first."}}),{status:401}));
  }else{
@@ -32,7 +34,7 @@ it("a waiter spanning activation captures the ready generation actually selected
  // AT-122 D2/C-10: a hide no longer supersedes an activation in flight, so the second hide/show adds no third attempt and the
  // one answer is the generation the waiter's refusal is bound to.
  const answer=deferred<Response>();const activation=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise).mockResolvedValueOnce(success());
- const access=new BrowserAccess(entry,path,activation);await access.start();access.visibility(false);access.visibility(true);
+ const access=createAccess(entry,path,activation);await access.start();access.visibility(false);access.visibility(true);
  const response=deferred<Response>(),entered=deferred<void>();vi.stubGlobal("fetch",vi.fn(()=>{entered.resolve();return response.promise}));
  const result=createBrowserTransport(access, access.path).fetchJSON("/api/v1/snapshot").catch(error=>error);
  access.visibility(false);access.visibility(true);answer.resolve(success());await entered.promise;
