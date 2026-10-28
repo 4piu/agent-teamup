@@ -1,0 +1,170 @@
+//go:build linux
+
+package runtime
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
+	"github.com/4piu/agent-teamup/internal/storage"
+)
+
+const (
+	runtimeMemberA = "mem_00000000000000000000000000"
+	runtimeMemberB = "mem_00000000000000000000000004"
+)
+
+func memberFile(overrides string) string {
+	return `{"format_version":2,` + overrides + `}`
+}
+
+type memberRoom struct {
+	configDir  string
+	room       *roomConfig
+	store      *storage.Store
+	repository *chat.Repository
+	boot       chat.BootstrapResult
+}
+
+func newMemberRoom(t *testing.T, files map[string]string) *memberRoom {
+	t.Helper()
+	configDir := t.TempDir()
+	writeConfigFile(t, configDir, "settings.json", `{"format_version":2}`)
+	for name, text := range files {
+		writeConfigFile(t, configDir, name, text)
+	}
+	room, err := openRoomConfig(configFolder(configDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(runtimeTestProjectID, filepath.Join(t.TempDir(), "state", "room.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	room.attachMembers(store)
+	manager, err := session.NewManager("runtime-member-test", session.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := chat.New(context.Background(), store, manager, chat.Config{
+		SettingsHolder: room.holder, Instructions: providerInstructions{provider: room.provider},
+		OnMemberDismissed: room.memberDismissed,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot, err := repository.BootstrapProject(context.Background(), "Owner", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	room.repository = repository
+	return &memberRoom{configDir: configDir, room: room, store: store, repository: repository, boot: boot}
+}
+
+func (m *memberRoom) count(t *testing.T, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := m.store.DB().QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func (m *memberRoom) effective(t *testing.T, id string) settings.Snapshot {
+	t.Helper()
+	return m.room.snapshotFor(id)
+}
+
+// An override-only change tells that member alone, with that member's own new
+// revision and sections, and sends no room-wide event; another member's
+// revision is untouched.
+func TestAnOverrideOnlyReloadIsAddressedToThatMemberAlone(t *testing.T) {
+	m := newMemberRoom(t, nil)
+	a := m.boot.Human.ID
+	bBefore := m.effective(t, runtimeMemberB).Revision
+	writeConfigFile(t, m.configDir, "members/"+a+".json", memberFile(`"normal_delay_ms":2000`))
+	result := m.room.Reload(context.Background())
+	if !result.Applied || len(result.Problems) != 0 {
+		t.Fatalf("reload = %+v", result)
+	}
+	if got := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed'"); got != 1 {
+		t.Fatalf("config.changed events = %d, want only A's", got)
+	}
+	want := m.effective(t, a)
+	if want.Values.NormalDelayMS != 2000 {
+		t.Fatalf("A effective = %+v", want)
+	}
+	if got := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id=? AND json_extract(payload_json,'$.revision')=? AND json_extract(payload_json,'$.sections[0]')='settings'", a, want.Revision); got != 1 {
+		t.Fatal("A's event does not carry A's revision and sections")
+	}
+	if m.effective(t, runtimeMemberB).Revision != bBefore {
+		t.Fatal("B's revision moved")
+	}
+}
+
+// A room-wide change that also changes a member's values sends both events:
+// the room-wide one with the folder revision, and the member's own.
+func TestARoomWideChangeAlsoTellsAMemberWhoseValuesChanged(t *testing.T) {
+	m := newMemberRoom(t, nil)
+	a := m.boot.Human.ID
+	writeConfigFile(t, m.configDir, "members/"+a+".json", memberFile(`"normal_delay_ms":2000`))
+	m.room.Reload(context.Background())
+	before := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed'")
+	writeConfigFile(t, m.configDir, "settings.json", `{"format_version":2,"low_delay_ms":9000}`)
+	if result := m.room.Reload(context.Background()); !result.Applied {
+		t.Fatalf("reload = %+v", result)
+	}
+	if got := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed'") - before; got != 2 {
+		t.Fatalf("events = %d, want the room-wide one and A's", got)
+	}
+	folder := m.room.provider.Current().Revision
+	if got := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id IS NULL AND json_extract(payload_json,'$.revision')=?", folder); got != 1 {
+		t.Fatal("the room-wide event does not carry the folder revision")
+	}
+}
+
+// Phase 2 of a start never refuses: an unknown ID's file stays on disk, is
+// left out of the loaded state and applies nothing.
+func TestStartLeavesAnUnknownMembersFileOutAndOnDisk(t *testing.T) {
+	file := "members/" + runtimeMemberB + ".json"
+	m := newMemberRoom(t, map[string]string{file: memberFile(`"normal_delay_ms":2000`)})
+	if _, ok := m.room.provider.Current().Members[runtimeMemberB]; ok {
+		t.Fatal("an unknown member's overrides are loaded")
+	}
+	if _, err := os.Stat(filepath.Join(configFolder(m.configDir), file)); err != nil {
+		t.Fatalf("the file was touched: %v", err)
+	}
+	if m.effective(t, runtimeMemberB).Values.NormalDelayMS == 2000 {
+		t.Fatal("an unknown member's overrides apply")
+	}
+}
+
+// A broken member file stops the start in phase 1, before the database exists.
+func TestABrokenMemberFileRefusesInPhaseOne(t *testing.T) {
+	configDir := t.TempDir()
+	writeConfigFile(t, configDir, "settings.json", `{"format_version":2}`)
+	writeConfigFile(t, configDir, "members/"+runtimeMemberA+".json", `{"format_version":2,"normal_delay_ms":99999999}`)
+	if _, err := openRoomConfig(configFolder(configDir)); err == nil {
+		t.Fatal("start accepted an out-of-range override")
+	}
+}
+
+// The dismissal hook removes the member's file, and works for a member that no
+// longer exists.
+func TestMemberDismissedRemovesTheOverrideFile(t *testing.T) {
+	m := newMemberRoom(t, nil)
+	file := filepath.Join(configFolder(m.configDir), "members", m.boot.Human.ID+".json")
+	writeConfigFile(t, m.configDir, "members/"+m.boot.Human.ID+".json", memberFile(`"normal_delay_ms":2000`))
+	m.room.Reload(context.Background())
+	m.room.memberDismissed(m.boot.Human.ID)
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("file still there: %v", err)
+	}
+	m.room.memberDismissed(m.boot.Human.ID)
+}

@@ -190,3 +190,11 @@ func (c *roomConfig) Reload(context.Context) configprovider.Result { return c.pr
 func (c *roomConfig) Write(_ context.Context, section, expectedRevision string, values map[string]json.RawMessage) (configprovider.Change, []configprovider.Problem, error) {
 	return c.provider.WriteSection(section, expectedRevision, values)
 }
+
+// memberDismissed removes a dismissed or departed member's override file. It
+// is the chat repository's OnMemberDismissed hook.
+func (c *roomConfig) memberDismissed(memberID string) {
+	if err := c.provider.DeleteMemberOverrides(memberID); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: removing the overrides of member %s: %v\n", memberID, err)
+	}
+}

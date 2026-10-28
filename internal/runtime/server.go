@@ -449,14 +449,10 @@ func (server *childServer) initializeDomain() error {
 		return fmt.Errorf("create logical-session manager: %w", err)
 	}
 	repository, err := chat.New(context.Background(), store, manager, chat.Config{
-		SettingsHolder: roomConfig.holder,
-		Instructions:   providerInstructions{provider: roomConfig.provider},
-		Gate:           server.gate,
-		OnMemberDismissed: func(memberID string) {
-			if err := roomConfig.provider.DeleteMemberOverrides(memberID); err != nil {
-				_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: removing the overrides of member %s: %v\n", memberID, err)
-			}
-		},
+		SettingsHolder:    roomConfig.holder,
+		Instructions:      providerInstructions{provider: roomConfig.provider},
+		Gate:              server.gate,
+		OnMemberDismissed: roomConfig.memberDismissed,
 	})
 	if err != nil {
 		_ = store.Close()
