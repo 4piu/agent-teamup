@@ -7,6 +7,8 @@ import (
 	"io"
 	"sort"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 )
 
 func writeChatOutput(writer io.Writer, command string, value any, jsonOutput bool) error {
@@ -239,6 +241,17 @@ func chatRuntimeError(stderr io.Writer, jsonOutput bool, err error) int {
 	var apiErr *cliAPIError
 	if errors.As(err, &apiErr) {
 		code, message = apiErr.Code, apiErr.Message
+	}
+	var tooOld *connectorprotocol.RoomTooOldError
+	if errors.As(err, &tooOld) {
+		// The user line names no numbers; the protocol numbers follow as detail.
+		code = "room_too_old"
+		if jsonOutput {
+			_ = json.NewEncoder(stderr).Encode(map[string]any{"error": map[string]string{"code": code, "message": message, "detail": tooOld.Diagnostic()}})
+		} else {
+			_, _ = fmt.Fprintf(stderr, "teamup: %s\nteamup: detail: %s\n", message, tooOld.Diagnostic())
+		}
+		return ExitFailure
 	}
 	writeChatDiagnostic(stderr, jsonOutput, code, message)
 	return ExitFailure

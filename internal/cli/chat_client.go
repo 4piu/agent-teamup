@@ -129,8 +129,9 @@ func (client *chatAPIClient) bootstrap(ctx context.Context, attached bool) (chat
 		return chatSession{}, err
 	}
 	value := struct {
-		SessionHandle string `json:"session_handle"`
-		Session       struct {
+		SessionHandle     string `json:"session_handle"`
+		ConnectorProtocol *int   `json:"connector_protocol"`
+		Session           struct {
 			ExpiresAt string `json:"expires_at"`
 		} `json:"session"`
 		Member *struct {
@@ -139,6 +140,12 @@ func (client *chatAPIClient) bootstrap(ctx context.Context, attached bool) (chat
 	}{}
 	if err := json.Unmarshal(data, &value); err != nil || value.SessionHandle == "" {
 		return chatSession{}, errors.New("local API returned an invalid session response")
+	}
+	if err := connectorprotocol.CheckRoom(connectorprotocol.RoomProtocol(value.ConnectorProtocol)); err != nil {
+		// The room issued a session before this client could judge it. Close
+		// that session; the refusal is local and is never retried.
+		_ = client.closeSession(ctx, chatSession{Handle: value.SessionHandle})
+		return chatSession{}, err
 	}
 	expires, err := time.Parse(time.RFC3339Nano, value.Session.ExpiresAt)
 	if err != nil {
