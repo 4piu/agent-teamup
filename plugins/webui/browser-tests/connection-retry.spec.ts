@@ -11,65 +11,120 @@ test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/seed-demo`);
 });
 
-async function forceDisconnected(page: import("@playwright/test").Page) {
-  let reconnect = false;
-  const fail = (route: import("@playwright/test").Route) => reconnect ? route.continue() : route.abort("failed");
-  await page.route("**/api/v1/events?*", fail);
+// P7 A26 replaces the seven manual-live-Retry cases; ordinary-read Retry below stays.
+async function recoveryPage(page: import("@playwright/test").Page) {
   await openPaired(page);
-  await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
-  return () => { reconnect = true; };
+  await expect(page.locator(".connection"), "setup: stream opened before loss").toHaveAttribute("data-state", "connected");
+  const attempts: Array<{at: number; cursor: string | null}> = [];
+  const active = new Set<import("@playwright/test").Request>();
+  let maximum = 0;
+  const counts = {snapshot: 0, history: 0, probe: 0};
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/api/v1/events")) {
+      attempts.push({at: Date.now(), cursor: url.searchParams.get("after_sequence")});
+      active.add(request); maximum = Math.max(maximum, active.size);
+    }
+    if (url.pathname.endsWith("/api/v1/snapshot")) counts.snapshot++;
+    if (url.pathname.endsWith("/api/v1/messages") && url.searchParams.has("channel_id")) counts.history++;
+    if (url.pathname.endsWith("/api/v1/room/instructions")) counts.probe++;
+  });
+  page.on("requestfinished", request => active.delete(request));
+  page.on("requestfailed", request => active.delete(request));
+  const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();
+  return {attempts, counts, cursor: String(snapshot.through_sequence), maximum: () => maximum};
 }
-
-test("C-2: Retry completes when the replacement stream opens (P7 A8.1)", async ({page}) => {
-  const reconnect = await forceDisconnected(page);
-  const requests: string[] = [];
-  page.on("request", request => requests.push(new URL(request.url()).pathname));
-  let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
-  await page.route("**/api/v1/snapshot", async route => { await held; await route.continue(); }, {times: 1});
-  reconnect();
-  await page.getByRole("button", {name: "Retry", exact: true}).click();
-  await expect(page.getByText("Reconnecting…", {exact: true})).toBeVisible();
-  release();
-  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-  await expect(page.locator(".ui-notice-stack").getByText("Reconnecting…", {exact: true})).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Retrying…", exact: true})).toHaveCount(0);
-  expect(requests.filter(path => path.endsWith("/api/v1/snapshot"))).toHaveLength(1);
-  expect(requests.filter(path => path.endsWith("/api/v1/events"))).toHaveLength(1);
+async function drop(page: import("@playwright/test").Page, duplicate = false) {
+  const at = Date.now();
+  await page.request.post(`${mock}/test/recovery`, {data: {drop: true, quiet: true, duplicate}});
+  await expect(page.getByText(streamLossText, {exact: true})).toBeVisible({timeout: Math.max(1, at + 1000 - Date.now())});
+  await expect(page.getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);
+  return at;
+}
+async function recovered(page: import("@playwright/test").Page) {
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 11_000});
+  await expect(page.getByText(streamLossText, {exact: true})).toHaveCount(0);
+  await expect(page.getByText(/Connected(?: again)?/, {exact: true})).toHaveCount(0);
+}
+function resumeOnly(log: Awaited<ReturnType<typeof recoveryPage>>, attempts: number, probes: number) {
+  expect(log.attempts).toHaveLength(attempts);
+  expect(log.attempts.map(a => a.cursor)).toEqual(Array(attempts).fill(log.cursor));
+  expect(log.counts).toEqual({snapshot: 0, history: 0, probe: probes});
+  expect(log.maximum(), "A26: no overlapping reconnect requests").toBe(1);
+}
+test("C-2 A26: automatic recovery completes on quiet stream headers without a snapshot frame", async ({page}) => {
+  const log = await recoveryPage(page);
+  await drop(page); await recovered(page);
+  resumeOnly(log, 1, 0);
 });
-
-for (const failure of ["snapshot", "history", "pre-snapshot stream"] as const) {
-  test(`C-3: ${failure} failure settles the explicit Retry and leaves it available`, async ({page}) => {
-    const reconnect = await forceDisconnected(page);
-    // A6.4/A9.2 replace the old additional unreachable detail with the sole loss notice.
-    await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
-    const pattern = failure === "snapshot" ? "**/api/v1/snapshot" : failure === "history" ? "**/api/v1/messages?*" : "**/api/v1/events?*";
-    await page.route(pattern, route => route.abort("failed"), {times: 1});
-    reconnect();
-    await page.getByRole("button", {name: "Retry", exact: true}).click();
-    await expect(page.getByRole("button", {name: "Retry", exact: true})).toBeEnabled();
-    await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
-    await expect(page.getByText("Still can't reach the room.", {exact: true})).toBeVisible();
+for (const arm of ["snapshot", "history"] as const) {
+  test(`C-3 ${arm} A26: cursor replay keeps every old item and adds new items exactly once`, async ({page}) => {
+    const log = await recoveryPage(page);
+    const old = await page.locator("#message-scroller li[data-message-id]").evaluateAll(nodes => nodes.map(n => ({id: n.getAttribute("data-message-id"), text: n.querySelector(".message-content")?.textContent ?? ""})));
+    expect(old.length, "setup: populated history").toBeGreaterThan(0);
+    let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
+    await page.route("**/api/v1/events?*", async route => {await held; await route.continue();}, {times: 1});
+    try {
+      await drop(page, arm === "history");
+      await expect.poll(() => log.attempts.length).toBe(1);
+      const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();
+      for (let index = 1; index <= 2; index++) {
+        const id = `msg_a26_${arm}_${index}`;
+        const response = await page.request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: snapshot.through_sequence + index,
+          sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["human_self"], priority: "normal",
+          content: {format: "text/plain", text: `A26 ${arm} new ${index}`}, created_at: new Date().toISOString(), read_state: [], attachments: []}});
+        expect(response.ok()).toBe(true);
+      }
+      release(); await recovered(page);
+      for (let index = 1; index <= 2; index++) {
+        const row = page.locator(`[data-message-id="msg_a26_${arm}_${index}"]`);
+        await expect(row).toHaveCount(1); await expect(row).toContainText(`A26 ${arm} new ${index}`);
+      }
+      for (const row of old) {const item=page.locator(`[data-message-id="${row.id}"]`);await expect(item).toHaveCount(1);await expect(item.locator(".message-content")).toHaveText(row.text);}
+      // Read-state updates can change receipt text, so pin the old message body, not incidental relative times.
+      const ids = await page.locator("#message-scroller li[data-message-id]").evaluateAll(nodes => nodes.map(n => n.getAttribute("data-message-id")));
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids).toEqual([...old.map(row => row.id), `msg_a26_${arm}_1`, `msg_a26_${arm}_2`]);
+      resumeOnly(log, 1, 0);
+    } finally {release();}
   });
 }
-
-for (const clicks of [1, 2] as const) {
-  test(`C-7: ${clicks === 1 ? "one click" : "a double click"} owns one snapshot, history and stream request while scrolled back`, async ({page}) => {
-    const reconnect = await forceDisconnected(page);
-    await page.locator("#message-scroller").evaluate(node => { node.scrollTop = 0; });
-    const counts = {snapshot: 0, history: 0, stream: 0};
-    page.on("request", request => {
-      const url = new URL(request.url());
-      if (url.pathname.endsWith("/api/v1/snapshot")) counts.snapshot++;
-      if (url.pathname.endsWith("/api/v1/messages") && url.searchParams.has("channel_id")) counts.history++;
-      if (url.pathname.endsWith("/api/v1/events")) counts.stream++;
-    });
-    const retry = page.getByRole("button", {name: "Retry", exact: true});
-    reconnect();
-    if (clicks === 1) await retry.click();
-    else await retry.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
-    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-    expect(counts).toEqual({snapshot: 1, history: 1, stream: 1});
+test("C-3 pre-open A26: eight serial attempts follow P3 backoff through its 10 s cap with one probe each", async ({page}, info) => {
+  test.setTimeout(60_000);
+  const log = await recoveryPage(page);
+  const failures: number[] = [];
+  let remaining = 7;
+  await page.route("**/api/v1/events?*", async route => {
+    if (remaining-- > 0) {failures.push(Date.now()); await route.abort("failed");} else await route.continue();
+  });
+  const lost = await drop(page);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 45_000});
+  await recovered(page); resumeOnly(log, 8, 7);
+  const delays = [250, 500, 1000, 2000, 4000, 8000, 10000, 10000];
+  const intervals = log.attempts.map((attempt, i) => attempt.at - (i === 0 ? lost : failures[i - 1]));
+  for (let i = 0; i < intervals.length; i++) {
+    expect(intervals[i], `attempt ${i + 1} not before P3 delay minus clock/scheduling tolerance`).toBeGreaterThanOrEqual(delays[i] - 40);
+    expect(intervals[i], `attempt ${i + 1} occurs by configured backoff + 1 s`).toBeLessThanOrEqual(delays[i] + 1000);
+  }
+  await info.attach("a26-backoff.json", {body: JSON.stringify({lost, attempts: log.attempts, failure_times: failures, expected_delays: delays, observed_intervals: intervals, counts: log.counts}), contentType: "application/json"});
+});
+for (const repeated of [false, true]) {
+  test(`C-7 ${repeated ? "rapid repeated loss/restore" : "one loss"} A26: one attempt owns the connection while recovery is pending`, async ({page}) => {
+    const log = await recoveryPage(page);
+    const rounds = repeated ? 3 : 1;
+    for (let round = 0; round < rounds; round++) {
+      let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
+      await page.route("**/api/v1/events?*", async route => {await held; await route.continue();}, {times: 1});
+      try {
+        await drop(page); await expect.poll(() => log.attempts.length).toBe(round + 1);
+        if (repeated) for (let n = 0; n < 3; n++) await page.request.post(`${mock}/test/recovery`, {data: {drop: true, quiet: true}});
+        // Longer than the first two P3 delays: a pending attempt must not spawn another timer's request.
+        await page.waitForTimeout(1100);
+        expect(log.attempts).toHaveLength(round + 1); expect(log.maximum()).toBe(1);
+        release(); await recovered(page);
+      } finally {release();}
+    }
+    resumeOnly(log, rounds, 0);
   });
 }
 
@@ -117,19 +172,15 @@ for (const limits of ["loading", "failed"] as const) {
   });
 }
 
-test("a user retry is visible while its snapshot is pending", async ({page}) => {
-  await openPaired(page);
-  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-  await page.route("**/api/v1/events?*", (route) => route.abort("failed"));
-  await page.reload();
-  await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/v1/snapshot", async (route) => { await held; await route.continue(); }, {times: 1});
-  await page.getByRole("button", {name: "Retry", exact: true}).click();
-  await expect(page.getByText("Reconnecting…", {exact: true})).toBeVisible();
-  await expect(page.getByRole("button", {name: "Retrying…", exact: true})).toBeDisabled();
-  release();
+test("A26 pending recovery: one loss notice appears within 1 s, stays while pending and clears on open", async ({page}) => {
+  const log = await recoveryPage(page);
+  let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
+  await page.route("**/api/v1/events?*", async route => {await held; await route.continue();}, {times: 1});
+  try {
+    await drop(page); await expect.poll(() => log.attempts.length).toBe(1);
+    await page.waitForTimeout(1100); await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
+    expect(log.attempts).toHaveLength(1); release(); await recovered(page); resumeOnly(log, 1, 0);
+  } finally {release();}
 });
 
 test("attachment limits load and permit a file send even while live events fail", async ({page}) => {

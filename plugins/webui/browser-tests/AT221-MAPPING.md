@@ -1,4 +1,25 @@
-# AT-221 connection-retry mapping
+# AT-221 current mapping — P7 A26
+
+Authority: P7 A26, following A6.4/A8/A9/A15-A17. All seven former live Retry cases are re-expressed, not skipped. There are still 13 cases per width (26 total). Product/shipping content remains cffbcd46. Ordinary failed-read Retry checks (C-10) stay unchanged.
+
+| Retired oracle | Current at-least-as-strict A26 oracle |
+|---|---|
+| C-2 click starts one snapshot + one stream and waits for first snapshot | One automatic reopen, same cursor, **zero** snapshot/history reads and zero probes; quiet SSE headers suffice (A8.1), connection normal and loss notice cleared |
+| C-3 snapshot failure settles Retry | Cursor replay adds two pending items while preserving all prior IDs, body text and order; no missing/duplicate/stale body; zero full snapshot/history reads |
+| C-3 history failure settles Retry | Same item-completeness check with each durable replay frame duplicated, asserting each ID once; no full snapshot/history reads |
+| C-3 pre-snapshot stream failure settles Retry | Eight strictly serial attempts, seven pre-open failures, seven and only seven guarded instruction probes, no snapshot/history reread; cursor identical on all attempts; intervals 250/500/1000/2000/4000/8000/10000/10000 ms, proving doubling and the 10 s cap |
+| C-7 one click owns one request each | One pending automatic reopen held longer than the first two backoff delays; still exactly one request in flight, same cursor, zero full rereads/probes |
+| C-7 double click deduplicates work | Three loss/recovery rounds with rapid repeated cut/restore signals while each attempt is held; exactly one attempt per round and maximum one active request, zero full rereads/probes |
+| User Retry stays visible while pending | Sole loss notice within 1 s, remains through a 1.1 s pending reopen and clears on stream open, no manual Retry, no success banner, exactly one reopen |
+
+Backoff samples use real browser/network timers. Each lower bound allows 40 ms of wall-clock/scheduling measurement tolerance; each upper bound is configured delay + 1 s. Raw timestamps, expected delays and counts are attached. The longer 60 s test deadline permits the two 10 s capped intervals and does not enlarge any retry delay oracle. All ordinary cases retain original 30 s case / 5 s expect timeouts.
+
+The shared mock fault helper closes only existing room event responses. Its quiet stream flushes real SSE headers, and its replay emits stored durable message envelopes after the requested cursor (optionally twice). It supplies data/faults, never page state or product methods. Other mock behavior is unchanged. Each case first proves an opened stream; failed initial connect is never substituted for stream loss.
+
+The six other cases retain their original attachment/ordinary-read/lease assertions; the attachment/live-failure prerequisite uses A6.4's sole notice. This is mock test maintenance, not real-room acceptance.
+
+## Historical first mapping at 74f535b6
+
 
 Base: redesign cffbcd4655f1d70514b950a058e181eb444bbd62. Test maintenance only; shipping assets unchanged. Each of the 13 cases runs once at desktop and 390 px, serially, zero retries, using a private mock port.
 

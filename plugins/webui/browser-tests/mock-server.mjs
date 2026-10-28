@@ -30,6 +30,7 @@ const baselineSnapshot = {
   caller: {role: "operator", member_id: "human_self"}, live
 };
 let snapshot = structuredClone(baselineSnapshot);
+let recovery = {quiet:false,duplicate:false,recording:false,events:[]};
 // coreDown models the room having stopped behind the Web UI proxy (S1): every
 // API request fails as the proxy reports it, and open streams end.
 let coreDown = false;
@@ -95,9 +96,10 @@ function asset(response, name, type) {
   response.writeHead(200, {...securityHeaders, "Content-Type": type});
   createReadStream(join(root, "assets", name)).pipe(response);
 }
-function events(request, response, event, value) {
+function events(request, response, event, value, quiet = false) {
   response.writeHead(200, {...securityHeaders, "Content-Type": "text/event-stream", "X-Accel-Buffering": "no"});
-  response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
+  response.flushHeaders();
+  if (!quiet) response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
   const heartbeat = setInterval(() => {
     if (!response.destroyed && !response.writableEnded) response.write(": heartbeat\n\n");
   }, 1000);
@@ -296,13 +298,18 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/release-message-response" && request.method === "POST") { for (const release of heldMessageReleases.splice(0)) release(); return json(response, {ok: true}); }
   if (url.pathname === "/test/lose-next-message-response" && request.method === "POST") { loseNextMessageResponse = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/last-channel-create") return json(response, lastChannelCreate ?? null);
+  if (url.pathname === "/test/recovery" && request.method === "POST") {
+    const input=await body(request);recovery={...recovery,...input};
+    if(input.drop){recovery.recording=true;for(const stream of roomStreams)stream.end();}
+    return json(response,{ok:true});
+  }
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
   if (url.pathname === "/test/mailbox" && request.method === "POST") { ({history, inbox} = await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/mailbox-calls") return json(response, mailboxCalls);
   if (url.pathname === "/test/search-calls") return json(response, searchCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
-    roomInstructionCalls = [];
+    roomInstructionCalls = [];recovery={quiet:false,duplicate:false,recording:false,events:[]};
     attachmentFiles = new Map(); attachmentLimits = {...defaultAttachmentLimits};
     projectName = {revision: 0, alias: null};
     formerMemberReads=0;failFormerMemberReads=0;failMentionPages=0;
@@ -369,6 +376,7 @@ createServer(async (request, response) => {
     history.push(message);
     snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
     const event = {sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: message.id};
+    if(recovery.recording)recovery.events.push(event);
     for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
     return json(response, {ok: true});
   }
@@ -713,7 +721,10 @@ createServer(async (request, response) => {
     publishSnapshot(value); return json(response, {human_status: next});
   }
   if (request.method === "GET" && path === "/api/v1/events") {
-    events(request, response, "live.snapshot", snapshot.live);
+    events(request, response, "live.snapshot", snapshot.live, recovery.quiet);
+    for(const event of recovery.events.filter(e=>e.sequence>Number(url.searchParams.get("after_sequence")??0))){
+      const wire=`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`;response.write(wire);if(recovery.duplicate)response.write(wire);
+    }
     roomStreams.add(response);
     return;
   }
