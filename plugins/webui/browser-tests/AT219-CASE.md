@@ -11,3 +11,15 @@ Evidence: exact tester/product heads and binary hashes, current settings revisio
 Harness reuse: w6-real-fixture.ts is copied unchanged from tester9974f463 (real server, exact external binaries, actual pairing, scratch-only profiles and cleanup); auth-helpers.ts already exists at210d745e. No mock server or product code is added. Environment names retain TEAMUP_W6_* for compatibility with that shared harness; writable directories are under scratch/P7/AT219/. Baseline manager/core/Web UI binaries must all come from exact210d745e and committed assets, without frontend rebuild.
 
 Authoring checks: git diff --check only. No build, Playwright collection or browser run yet. Slot request is required before browser execution. This file is a case definition, not a fail-first verdict.
+
+## P7 A21 additions (msg_y5f82vw8e64x1x0kqdyg255mhg)
+
+Rebased onto landed da03d8d4; shared W-6 fixture kept at the landed version. AT219-01 remains unchanged with its preserved210d745e fail-first evidence.
+
+All new cases are slice, real page/room, desktop and390px. Each writes the fixture's plugin config with mode0600, reloads it via empty-body POST, and verifies GET /v1/config's actual plugins["teamup.session-manager"].restart_policy.default. No host service or native worker is started. Page pairing/snapshot/Connected and Settings dialog are setup preconditions.
+
+- AT219-02 (three parameterized cases): off => Keep agents stopped; last_state => Restart agents that were running; on => Restart all unpaused agents. Each displays the change sentence and has no editable restart radiogroup. Marked to run again when S4 lands.
+- AT219-03: absent restart_policy.default => `Not set. Change it in plugins/teamup.session-manager.json.`; no guessed default or legacy control.
+- AT219-04: proxy-fault only the real page's config read with HTTP500. Show today's `Couldn't load restart behavior` and `Try again`; remove fault and click Try again, then the absent-value line appears and error clears. Capture fault count and recovery reached. If the old page never reads config, missing expected error plus old route trace is product failure, not a fabricated response.
+
+First failure stops each case. Recovery checks after a missing error/banner remain unexercised, never silently passed. No assertions about layout/implementation beyond A21's read-only line. No browser run or slot grant yet for these additions.
