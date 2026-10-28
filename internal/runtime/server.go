@@ -201,6 +201,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		PluginAdministration:  server.pluginHost,
 		Config:                server.config,
 		SettingsSnapshot:      server.config.snapshot,
+		SettingsSnapshotFor:   server.config.snapshotFor,
 		ServiceDirectory:      server.pluginHost,
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
@@ -422,6 +423,7 @@ func (server *childServer) initializeDomain() error {
 	if err != nil {
 		return fmt.Errorf("open project chat database: %w", err)
 	}
+	roomConfig.attachMembers(store)
 	// The gate exists before any repository, because every hold creator
 	// reserves through it.
 	server.idleTimeout = time.Duration(running.IdleTimeoutMS) * time.Millisecond
@@ -450,6 +452,11 @@ func (server *childServer) initializeDomain() error {
 		SettingsHolder: roomConfig.holder,
 		Instructions:   providerInstructions{provider: roomConfig.provider},
 		Gate:           server.gate,
+		OnMemberDismissed: func(memberID string) {
+			if err := roomConfig.provider.DeleteMemberOverrides(memberID); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: removing the overrides of member %s: %v\n", memberID, err)
+			}
+		},
 	})
 	if err != nil {
 		_ = store.Close()

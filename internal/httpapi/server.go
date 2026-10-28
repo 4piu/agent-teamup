@@ -90,7 +90,10 @@ type Config struct {
 	// Config serves the configuration routes; nil answers config_unavailable.
 	Config ConfigService
 	// SettingsSnapshot returns the live room settings for agent bootstrap.
-	SettingsSnapshot      func() settings.Snapshot
+	SettingsSnapshot func() settings.Snapshot
+	// SettingsSnapshotFor returns the settings one member is told: the room
+	// values with that member's overrides. Nil means no member has overrides.
+	SettingsSnapshotFor   func(memberID string) settings.Snapshot
 	ServiceDirectory      ServiceDirectory
 	ServiceAuthentication ServiceAuthentication
 	ServiceCommands       ServiceCommands
@@ -116,6 +119,7 @@ type Server struct {
 	pluginAdministration  PluginAdministration
 	config                ConfigService
 	settingsSnapshot      func() settings.Snapshot
+	settingsSnapshotFor   func(memberID string) settings.Snapshot
 	serviceDirectory      ServiceDirectory
 	serviceAuthentication ServiceAuthentication
 	serviceCommands       ServiceCommands
@@ -151,6 +155,10 @@ func New(config Config) (*Server, error) {
 			return snapshot
 		}
 	}
+	if config.SettingsSnapshotFor == nil {
+		snapshot := config.SettingsSnapshot
+		config.SettingsSnapshotFor = func(string) settings.Snapshot { return snapshot() }
+	}
 	if config.AgentBootstrap == nil {
 		config.AgentBootstrap = DenyAgentBootstrap{}
 	}
@@ -183,6 +191,7 @@ func New(config Config) (*Server, error) {
 		pluginAdministration:  config.PluginAdministration,
 		config:                config.Config,
 		settingsSnapshot:      config.SettingsSnapshot,
+		settingsSnapshotFor:   config.SettingsSnapshotFor,
 		serviceDirectory:      config.ServiceDirectory,
 		serviceAuthentication: config.ServiceAuthentication,
 		serviceCommands:       config.ServiceCommands,
@@ -838,7 +847,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		Member:       memberToDocument(attachment.Member),
 		ChannelIDs:   nonNilStrings(attachment.ChannelIDs),
 		Instructions: instructionsToDocuments(attachment.Instructions),
-		Settings:     server.settingsSnapshot(),
+		Settings:     server.settingsSnapshotFor(attachment.Member.ID),
 	}
 	server.onPresenceChanged()
 	writeJSON(writer, http.StatusCreated, response)

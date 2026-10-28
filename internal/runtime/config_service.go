@@ -15,6 +15,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/settings"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 // roomConfig connects the configuration provider to the running room: the
@@ -91,7 +92,59 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 			report(c.repository.SyncInstructions(context.Background()))
 		}
 	}
-	report(c.repository.AppendConfigChanged(context.Background(), change.Revision, change.Sections, c.targets(change.Sections)))
+	// An override file is a "members" section that no one but its member
+	// hears of: the room-wide and service events leave it out, so an
+	// override-only change has no room-wide event.
+	sections := make([]string, 0, len(change.Sections))
+	for _, section := range change.Sections {
+		if section != "members" {
+			sections = append(sections, section)
+		}
+	}
+	room, err := settings.NewSnapshot(running.Room.Settings)
+	report(err)
+	var members []chat.MemberRevision
+	for _, id := range change.Members {
+		effective, err := running.EffectiveFor(room, id)
+		if err != nil {
+			report(err)
+			continue
+		}
+		members = append(members, chat.MemberRevision{ID: id, Revision: effective.Revision, Sections: []string{"settings"}})
+	}
+	report(c.repository.AppendConfigChanged(context.Background(), change.Revision, sections, c.targets(sections), members))
+}
+
+// snapshotFor is the settings one member is told: the room values with that
+// member's overrides, and the revision of exactly those values.
+func (c *roomConfig) snapshotFor(memberID string) settings.Snapshot {
+	room := c.snapshot()
+	effective, err := c.provider.Current().EffectiveFor(room, memberID)
+	if err != nil {
+		return room
+	}
+	return effective
+}
+
+// attachMembers is the second phase of a start: with the database open, say
+// what each override file's member is. It never refuses; what it did is
+// logged.
+func (c *roomConfig) attachMembers(store *storage.Store) {
+	c.provider.SetMemberState(func(id string) configprovider.MemberState {
+		var status string
+		err := store.DB().QueryRow("SELECT status FROM members WHERE member_id = ?", id).Scan(&status)
+		switch {
+		case err != nil:
+			return configprovider.MemberUnknown
+		case status == "dismissed":
+			return configprovider.MemberDismissed
+		default:
+			return configprovider.MemberActive
+		}
+	})
+	for _, line := range c.provider.ApplyMemberState() {
+		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %s\n", line)
+	}
 }
 
 func (c *roomConfig) agentsAfterServerRestart() (plugins.AgentsAfterServerRestart, error) {

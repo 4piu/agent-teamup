@@ -70,7 +70,7 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 		Members: make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
 		Cohorts: make([]cohortDocument, 0, len(durable.Cohorts)), Instructions: instructionsToDocuments(durable.Instructions),
 		EnabledServices: make([]enabledServiceDocument, 0, len(durable.EnabledServices)),
-		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID, ServiceID: caller.ActingServiceID}, Live: live, Settings: server.settingsSnapshot(),
+		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID, ServiceID: caller.ActingServiceID}, Live: live, Settings: server.settingsFor(caller),
 	}
 	for _, member := range durable.Members {
 		document.Members = append(document.Members, memberToDocument(member))
@@ -170,6 +170,7 @@ type publicDurableEventDocument struct {
 	ResourceRevision    *int64 `json:"resource_revision,omitempty"`
 	CorrelationID       string `json:"correlation_id,omitempty"`
 	TargetServiceID     string `json:"target_service_id,omitempty"`
+	TargetMemberID      string `json:"target_member_id,omitempty"`
 	ServiceGeneration   *int64 `json:"service_generation,omitempty"`
 	State               string `json:"state,omitempty"`
 	Tombstone           *bool  `json:"tombstone,omitempty"`
@@ -181,7 +182,7 @@ func durableEventDocument(event chat.PublicDurableEvent) publicDurableEventDocum
 		ActorRole: event.ActorRole, ActorMemberID: event.ActorMemberID, ActorServiceID: event.ActorServiceID,
 		RepresentedMemberID: event.RepresentedMemberID, ResourceType: event.ResourceType,
 		ResourceID: event.ResourceID, ResourceRevision: event.ResourceRevision, CorrelationID: event.CorrelationID,
-		TargetServiceID: event.TargetServiceID, ServiceGeneration: event.ServiceGeneration, State: event.LifecycleState, Tombstone: event.Tombstone,
+		TargetServiceID: event.TargetServiceID, TargetMemberID: event.TargetMemberID, ServiceGeneration: event.ServiceGeneration, State: event.LifecycleState, Tombstone: event.Tombstone,
 	}
 }
 
@@ -238,6 +239,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		watermark = currentWatermark
 	}
 	defer server.repository.UnregisterLive(registration)
+	viewer := chat.EventViewer{MemberID: auth.ActingMemberID, Service: serviceStream}
 	if !server.beginStream() {
 		writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is not ready"})
 		return
@@ -270,7 +272,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 	if reset {
 		cursor = watermark
 	}
-	page, err := server.repository.ListPublicEvents(request.Context(), cursor, 100)
+	page, err := server.repository.ListPublicEvents(request.Context(), viewer, cursor, 100)
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -286,7 +288,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 	if !server.writeSSE(writer, initialLive) || !server.writeSSE(writer, initialBuffered) {
 		return
 	}
-	if !server.writeDurablePages(writer, request, &cursor, page) {
+	if !server.writeDurablePages(writer, request, viewer, &cursor, page) {
 		return
 	}
 	if err := http.NewResponseController(writer).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
@@ -339,7 +341,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 				}
 				break
 			}
-			if !server.scanDurable(writer, request, &cursor) {
+			if !server.scanDurable(writer, request, viewer, &cursor) {
 				return
 			}
 		case <-keepaliveC:
@@ -475,18 +477,18 @@ func encodeLiveEvents(events []chat.LiveEvent) ([]byte, error) {
 	return result.Bytes(), nil
 }
 
-func (server *Server) scanDurable(writer http.ResponseWriter, request *http.Request, cursor *int64) bool {
+func (server *Server) scanDurable(writer http.ResponseWriter, request *http.Request, viewer chat.EventViewer, cursor *int64) bool {
 	if server.onDurableScan != nil {
 		server.onDurableScan()
 	}
-	page, err := server.repository.ListPublicEvents(request.Context(), *cursor, 100)
+	page, err := server.repository.ListPublicEvents(request.Context(), viewer, *cursor, 100)
 	if err != nil {
 		return false
 	}
-	return server.writeDurablePages(writer, request, cursor, page)
+	return server.writeDurablePages(writer, request, viewer, cursor, page)
 }
 
-func (server *Server) writeDurablePages(writer http.ResponseWriter, request *http.Request, cursor *int64, page chat.PublicEventPage) bool {
+func (server *Server) writeDurablePages(writer http.ResponseWriter, request *http.Request, viewer chat.EventViewer, cursor *int64, page chat.PublicEventPage) bool {
 	for {
 		lastWritten := *cursor
 		for _, event := range page.Events {
@@ -507,7 +509,7 @@ func (server *Server) writeDurablePages(writer http.ResponseWriter, request *htt
 			return true
 		}
 		var err error
-		page, err = server.repository.ListPublicEvents(request.Context(), *cursor, 100)
+		page, err = server.repository.ListPublicEvents(request.Context(), viewer, *cursor, 100)
 		if err != nil {
 			return false
 		}
@@ -549,4 +551,14 @@ func (server *Server) putHumanStatus(writer http.ResponseWriter, request *http.R
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"human_status": humanStatusToDocument(&status)})
+}
+
+// settingsFor is the settings a caller is told: an agent gets its own effective
+// settings (the room values with its overrides); an operator, whether or not
+// acting as a member, and a service get the room values.
+func (server *Server) settingsFor(caller session.Session) settings.Snapshot {
+	if caller.Role == session.RoleAgent && caller.ActingMemberID != "" {
+		return server.settingsSnapshotFor(caller.ActingMemberID)
+	}
+	return server.settingsSnapshot()
 }

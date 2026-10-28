@@ -188,7 +188,6 @@ func (p *Provider) ApplyMemberState() []string {
 			lines = append(lines, notAMemberProblem(id).String())
 		}
 	}
-	p.running = p.runningLocked(p.state)
 	return lines
 }
 
