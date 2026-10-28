@@ -325,6 +325,78 @@ func testFailure(point string) bool {
 type transactionBackup struct {
 	root    string
 	entries map[string]bool
+	// pluginStore lists the plugin program directories (id, id/version and
+	// id/version/digest, relative to .teamup/programs/plugins) that existed
+	// before the transaction, and whether the store itself existed. Published
+	// bundles are content-addressed, so rollback removes exactly the ones the
+	// transaction added and leaves every earlier install in place.
+	pluginStore       map[string]bool
+	pluginStoreExists bool
+}
+
+func pluginStoreRoot(projectRoot string) string {
+	return filepath.Join(projectRoot, ".teamup", "programs", "plugins")
+}
+
+// listPluginStore returns the id, id/version and id/version/digest directories.
+func listPluginStore(projectRoot string) (map[string]bool, bool, error) {
+	root := pluginStoreRoot(projectRoot)
+	found := map[string]bool{}
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return found, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	if err := walkPluginLevel(root, "", 1, found); err != nil {
+		return nil, false, err
+	}
+	return found, true, nil
+}
+
+func walkPluginLevel(root, rel string, depth int, found map[string]bool) error {
+	entries, err := os.ReadDir(filepath.Join(root, rel))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		child := filepath.Join(rel, entry.Name())
+		found[child] = true
+		if depth < 3 {
+			if err := walkPluginLevel(root, child, depth+1, found); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// removeAddedPlugins removes the plugin program directories the transaction
+// created: the topmost directory that was not there before.
+func (b transactionBackup) removeAddedPlugins(projectRoot string) error {
+	root := pluginStoreRoot(projectRoot)
+	if !b.pluginStoreExists {
+		return os.RemoveAll(root)
+	}
+	after, exists, err := listPluginStore(projectRoot)
+	if err != nil || !exists {
+		return err
+	}
+	for rel := range after {
+		if b.pluginStore[rel] {
+			continue
+		}
+		parent := filepath.Dir(rel)
+		if parent != "." && !b.pluginStore[parent] {
+			continue // a deeper directory of an added one; removed with it
+		}
+		if err := os.RemoveAll(filepath.Join(root, rel)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func makeTransactionBackup(projectRoot, backupRoot string) (transactionBackup, error) {
@@ -332,6 +404,11 @@ func makeTransactionBackup(projectRoot, backupRoot string) (transactionBackup, e
 	if err := os.MkdirAll(backupRoot, 0o700); err != nil {
 		return b, err
 	}
+	store, exists, err := listPluginStore(projectRoot)
+	if err != nil {
+		return b, err
+	}
+	b.pluginStore, b.pluginStoreExists = store, exists
 	for _, rel := range []string{"toolchain.json", "plugin-bundles.json", "plugins", "plugin-config"} {
 		src := filepath.Join(projectRoot, ".teamup", rel)
 		info, err := os.Lstat(src)
@@ -360,6 +437,9 @@ func makeTransactionBackup(projectRoot, backupRoot string) (transactionBackup, e
 }
 
 func (b transactionBackup) restore(projectRoot string) error {
+	if err := b.removeAddedPlugins(projectRoot); err != nil {
+		return err
+	}
 	for _, rel := range []string{"toolchain.json", "plugin-bundles.json", "plugins", "plugin-config"} {
 		dst := filepath.Join(projectRoot, ".teamup", rel)
 		if err := os.RemoveAll(dst); err != nil {

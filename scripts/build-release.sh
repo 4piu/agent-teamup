@@ -107,7 +107,11 @@ expected_json="{\"name\":\"teamup\",\"version\":\"${version}\",\"commit\":\"${co
 actual_json=$($binary version --json)
 [[ $actual_json == "$expected_json" ]] || fail "built executable reports unexpected version metadata"
 manager_json=$(cd -- "$work_dir" && "$manager" version --json)
-expected_manager_json="{\"schema_version\":1,\"manager\":$expected_json,\"core_status\":\"no_project\"}"
+# The standalone manager also states whether its build can be trusted to name one
+# exact tree (internal/buildinfo.CurrentIdentity); a release stamped with its full
+# commit and built with -buildvcs=false is clean.
+expected_manager_object="${expected_json%\}},\"dirty\":false}"
+expected_manager_json="{\"schema_version\":1,\"manager\":$expected_manager_object,\"core_status\":\"no_project\"}"
 [[ $manager_json == "$expected_manager_json" ]] || fail "built standalone manager reports unexpected version metadata"
 $binary licenses >"$work_dir/embedded-notices"
 cmp -s "$repo_dir/internal/notices/THIRD_PARTY_NOTICES.txt" "$work_dir/embedded-notices" ||
