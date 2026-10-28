@@ -38,6 +38,9 @@ func TestBundleSchemaPropertiesMatchStrictHostStructs(t *testing.T) {
 		if tc.template {
 			schema = schema["additionalProperties"].(map[string]any)
 		}
+		if strict, ok := schema["additionalProperties"].(bool); !ok || strict {
+			t.Fatalf("%s must refuse unknown fields", tc.file)
+		}
 		properties := schema["properties"].(map[string]any)
 		got := []string{}
 		for key := range properties {
@@ -53,7 +56,11 @@ func TestBundleSchemaPropertiesMatchStrictHostStructs(t *testing.T) {
 			t.Fatalf("%s: schema=%v struct=%v", tc.file, got, want)
 		}
 		if !tc.template {
-			nested := properties["restart_policy"].(map[string]any)["properties"].(map[string]any)
+			policy := properties["restart_policy"].(map[string]any)
+			if strict, ok := policy["additionalProperties"].(bool); !ok || strict {
+				t.Fatal("restart policy must refuse unknown fields")
+			}
+			nested := policy["properties"].(map[string]any)
 			if len(nested) != 1 || nested["default"] == nil {
 				t.Fatal("restart policy schema drift")
 			}
