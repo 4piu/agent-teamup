@@ -264,6 +264,11 @@ func TestFUC6fBrokenSchemaDoesNotRefuseStart(t *testing.T) {
 		t.Fatal("fixture precondition: the installed bundle's schema file was not found under .teamup")
 	}
 	for _, p := range schemas {
+		// Installed bundle files are read-only (mode 0400); this controlled
+		// fault injection makes the file writable first.
+		if err := os.Chmod(p, 0o600); err != nil {
+			t.Fatalf("fixture precondition: make the installed schema writable: %v", err)
+		}
 		if err := os.WriteFile(p, []byte("{ not json"), 0o600); err != nil {
 			t.Fatal(err)
 		}
