@@ -12,10 +12,11 @@ import (
 )
 
 type MemberMessageFilter struct {
-	MemberID      string
-	AfterSequence int64
-	Limit         int
-	Newest        bool
+	MemberID       string
+	AfterSequence  int64
+	BeforeSequence *int64
+	Limit          int
+	Newest         bool
 }
 
 type MessagePrioritySummary struct {
@@ -50,6 +51,9 @@ func (r *Repository) ListMemberMessages(ctx context.Context, filter MemberMessag
 	if err := validateMemberMessageCursor(filter.MemberID, filter.AfterSequence); err != nil {
 		return MessagePage{}, err
 	}
+	if filter.BeforeSequence != nil && *filter.BeforeSequence < 0 {
+		return MessagePage{}, fmt.Errorf("%w: invalid upper message cursor", ErrInvalidRequest)
+	}
 	if filter.Limit == 0 {
 		filter.Limit = defaultHistoryLimit
 	}
@@ -64,11 +68,16 @@ func (r *Repository) ListMemberMessages(ctx context.Context, filter MemberMessag
 	// Select envelopes through the same column/scanner contract as history.
 	columns := strings.SplitN(messageSelect, "\nFROM messages m", 2)[0]
 	from := strings.Replace(memberMessageFrom, "WHERE mr.recipient_member_id", "LEFT JOIN message_bridge_sources s ON s.message_id=m.message_id\nWHERE mr.recipient_member_id", 1)
+	args := []any{filter.MemberID, filter.AfterSequence, filter.MemberID}
+	if filter.BeforeSequence != nil {
+		from += " AND mr.accepted_sequence<?"
+		args = append(args, *filter.BeforeSequence)
+	}
 	direction := "ASC"
 	if filter.Newest {
 		direction = "DESC"
 	}
-	rows, err := tx.QueryContext(ctx, columns+from+" ORDER BY mr.accepted_sequence "+direction+" LIMIT ?", filter.MemberID, filter.AfterSequence, filter.MemberID, filter.Limit+1)
+	rows, err := tx.QueryContext(ctx, columns+from+" ORDER BY mr.accepted_sequence "+direction+" LIMIT ?", append(args, filter.Limit+1)...)
 	if err != nil {
 		return MessagePage{}, fmt.Errorf("select member messages: %w", err)
 	}

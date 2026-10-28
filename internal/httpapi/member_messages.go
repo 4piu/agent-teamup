@@ -28,7 +28,7 @@ func (server *Server) listOwnMessages(writer http.ResponseWriter, request *http.
 	if !ok {
 		return
 	}
-	if err := validateQuery(request, "after_sequence", "limit", "order"); err != nil {
+	if err := validateQuery(request, "after_sequence", "before_sequence", "limit", "order"); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
@@ -36,6 +36,15 @@ func (server *Server) listOwnMessages(writer http.ResponseWriter, request *http.
 	if err != nil {
 		writeError(writer, invalidRequest(err))
 		return
+	}
+	var before *int64
+	if _, present := request.URL.Query()["before_sequence"]; present {
+		value, err := memberQueryInt(request, "before_sequence", 0)
+		if err != nil {
+			writeError(writer, invalidRequest(err))
+			return
+		}
+		before = &value
 	}
 	limit, err := memberQueryInt(request, "limit", 50)
 	if err != nil || limit < 1 || limit > 100 {
@@ -47,7 +56,7 @@ func (server *Server) listOwnMessages(writer http.ResponseWriter, request *http.
 		writeError(writer, invalidRequest(errors.New("order must be newest or omitted")))
 		return
 	}
-	page, err := server.repository.ListMemberMessages(request.Context(), chat.MemberMessageFilter{MemberID: memberID, AfterSequence: after, Limit: int(limit), Newest: len(order) == 1})
+	page, err := server.repository.ListMemberMessages(request.Context(), chat.MemberMessageFilter{MemberID: memberID, AfterSequence: after, BeforeSequence: before, Limit: int(limit), Newest: len(order) == 1})
 	if err != nil {
 		writeError(writer, mapError(err))
 		return

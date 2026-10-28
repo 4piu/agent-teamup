@@ -12,7 +12,7 @@ member ID:
 |---|---|
 | `GET /v1/members/{member_id}/client-record` | Exact stored JSON bytes and `Teamup-Revision`. Before the first write: 204 and revision 0. |
 | `PUT /v1/members/{member_id}/client-record` | Send exact JSON bytes with the last-read `Teamup-Revision`. Success: 204 and the next revision. A stale revision: 409 `revision_conflict` and the current revision, with no change. |
-| `GET /v1/members/{member_id}/messages?after_sequence=N&limit=L` | Addressed, currently readable messages from other senders after N, in ascending sequence order. `order=newest` returns descending order. `has_more` reports further matching messages. |
+| `GET /v1/members/{member_id}/messages?after_sequence=N&limit=L` | Addressed, currently readable messages from other senders after N, in ascending sequence order. Optional `before_sequence=B` excludes sequences at or above B. `order=newest` returns descending order. `has_more` reports further matching messages inside the requested bounds. |
 | `GET /v1/members/{member_id}/messages:summary?after_sequence=N&instructions_after=I` | Counts and oldest send times for urgent, normal and low messages, the newest matching sequence, and current instruction sources changed after I. |
 
 The page limit is 1–100, default 50. A sequence cursor is exclusive. An empty
