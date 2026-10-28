@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -631,12 +632,12 @@ func (server *Server) authenticatedFinish(next authenticatedHandler) http.Handle
 }
 
 type OperatorBootstrapRequest struct {
-	AttachHuman       *bool `json:"attach_human"`
-	ConnectorProtocol int   `json:"connector_protocol"`
+	AttachHuman       *bool          `json:"attach_human"`
+	ConnectorProtocol protocolNumber `json:"connector_protocol"`
 }
 
 type AgentBootstrapRequest struct {
-	ConnectorProtocol int                    `json:"connector_protocol,omitempty"`
+	ConnectorProtocol protocolNumber         `json:"connector_protocol,omitempty"`
 	AdapterID         string                 `json:"adapter_id"`
 	AdapterVersion    string                 `json:"adapter_version"`
 	SubjectNamespace  string                 `json:"subject_namespace"`
@@ -709,7 +710,7 @@ func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *htt
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	if refusal, refused := protocolRefusal(body.ConnectorProtocol); refused {
+	if refusal, refused := protocolRefusal(int(body.ConnectorProtocol)); refused {
 		writeError(writer, refusal)
 		return
 	}
@@ -754,7 +755,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
 		return
 	}
-	if refusal, refused := protocolRefusal(body.ConnectorProtocol); refused {
+	if refusal, refused := protocolRefusal(int(body.ConnectorProtocol)); refused {
 		writeError(writer, refusal)
 		return
 	}
@@ -844,14 +845,14 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 }
 
 type agentJoinRequest struct {
-	ConnectorProtocol int    `json:"connector_protocol"`
-	AdapterID         string `json:"adapter_id"`
-	AdapterVersion    string `json:"adapter_version"`
-	SubjectNamespace  string `json:"subject_namespace"`
-	SubjectValue      string `json:"subject_value"`
-	DisplayName       string `json:"display_name"`
-	Description       string `json:"description,omitempty"`
-	IdempotencyKey    string `json:"idempotency_key"`
+	ConnectorProtocol protocolNumber `json:"connector_protocol"`
+	AdapterID         string         `json:"adapter_id"`
+	AdapterVersion    string         `json:"adapter_version"`
+	SubjectNamespace  string         `json:"subject_namespace"`
+	SubjectValue      string         `json:"subject_value"`
+	DisplayName       string         `json:"display_name"`
+	Description       string         `json:"description,omitempty"`
+	IdempotencyKey    string         `json:"idempotency_key"`
 }
 
 // agentJoinResponse carries no member for refused_dismissed: the subject has
@@ -883,7 +884,7 @@ func (server *Server) agentJoinHandler(writer http.ResponseWriter, request *http
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
 		return
 	}
-	if refusal, refused := protocolRefusal(body.ConnectorProtocol); refused {
+	if refusal, refused := protocolRefusal(int(body.ConnectorProtocol)); refused {
 		writeError(writer, refusal)
 		return
 	}
@@ -1190,4 +1191,29 @@ func protocolRefusal(client int) (apiError, bool) {
 		details["min_connector_protocol"], details["connector_protocol"] = refused.Minimum, refused.Current
 	}
 	return apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: err.Error(), Details: details}, true
+}
+
+// maxProtocolNumber is the largest protocol a request may state: the largest
+// integer a JSON number carries exactly. There is no other upper bound, since
+// a client newer than the room is accepted.
+const maxProtocolNumber = 1<<53 - 1
+
+// protocolNumber is a request's connector_protocol. Missing and null read as 0,
+// an older client; a value that is not a whole number from 0 to 2^53-1 is
+// malformed and fails the decode, which answers 400 invalid_request naming the
+// field.
+type protocolNumber int
+
+func (n *protocolNumber) UnmarshalJSON(data []byte) error {
+	text := string(bytes.TrimSpace(data))
+	if text == "null" {
+		*n = 0
+		return nil
+	}
+	value, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || value < 0 || value > maxProtocolNumber {
+		return errors.New("connector_protocol must be a whole number from 0 to 9007199254740991")
+	}
+	*n = protocolNumber(value)
+	return nil
 }

@@ -399,7 +399,7 @@ func TestOpenAPIBootstrapResponsesStateTheRoomProtocol(t *testing.T) {
 	}
 	for _, name := range []string{"AgentBootstrapRequest", "AgentJoinRequest"} {
 		field, _ := resolveJSONPointer(root, "components/schemas/"+name+"/properties/connector_protocol").(map[string]any)
-		if _, exact := field["const"]; exact || field["minimum"] == nil {
+		if _, exact := field["const"]; exact || field["minimum"] != float64(0) || field["maximum"] != float64(9007199254740991) {
 			t.Errorf("%s still pins connector_protocol to one value: %v", name, field)
 		}
 	}
