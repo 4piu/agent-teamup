@@ -45,7 +45,7 @@ import "./accent-presets.css";
 import "./styles.css";
 import {Button, Input, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
-import {failureText, lostStreamText} from "./failure";
+import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {replyRecipientState, scheduleReplyDeadline} from "./reply-deadline";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
@@ -988,7 +988,7 @@ export function disconnectedNotice(room: RoomView): string | undefined {
   return "Disconnected.";
 }
 
-const blockedText = {teamup_updated: "Teamup was updated. Reload this page.", replaced: "This tab was replaced by a newer one."} as const;
+const blockedText = {teamup_updated: "Teamup was updated. Reload this page.", replaced: "This tab was replaced by a newer one.", room_too_old: roomTooOldText} as const;
 
 // The label shows only while connecting or after a loss; the normal state and a terminal refusal say nothing here (A6 item 4, A9).
 function connectionLabel(room: RoomView): string {

@@ -226,8 +226,9 @@ export class RoomController {
 
   /**
    * W-6: the room's own refusals end this tab. `teamup_updated` (409) means the room expects another protocol; `replaced` (401)
-   * means a newer connection took over. Either is terminal until the person reloads: every room request made through the
-   * guarded transport after it is refused here, without leaving the page.
+   * means a newer connection took over; the launcher's `room_too_old` (409, P7 A18) means the room is older than this app.
+   * Each is terminal until the person reloads: every room request made through the guarded transport after it is refused
+   * here, without leaving the page.
    */
   private guarded(base: RoomTransport): RoomTransport {
     const refusal = (error: unknown): NonNullable<RoomView["blocked"]> | undefined => {
@@ -235,6 +236,7 @@ export class RoomController {
       const code = (error.document as {error?: {code?: unknown}} | null | undefined)?.error?.code;
       if (error.status === 409 && code === "teamup_updated") return "teamup_updated";
       if (error.status === 401 && code === "replaced") return "replaced";
+      if (error.status === 409 && code === "room_too_old") return "room_too_old";
       return undefined;
     };
     return {
