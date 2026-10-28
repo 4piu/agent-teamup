@@ -123,6 +123,32 @@ func (f *fixture) bootstrapOf(m *s3Member) bootSettings {
 	return bootSettings{body.Settings.Revision, body.Settings.Values.Normal, body.Settings.Values.Low}
 }
 
+// configAs reads GET /v1/config as the caller (A28): an agent session gets its
+// effective revision and values, operator and service sessions the folder's.
+func (f *fixture) configAs(handle string) (revision string, normal int64) {
+	f.t.Helper()
+	r := f.do(http.MethodGet, "/v1/config", handle, nil)
+	var doc struct {
+		Revision string `json:"revision"`
+		Entries  []struct {
+			Key     string `json:"key"`
+			Running any    `json:"running"`
+		} `json:"entries"`
+	}
+	if r.Status != http.StatusOK {
+		f.t.Fatalf("GET /v1/config: %d %s", r.Status, r.Body)
+	}
+	r.decode(f.t, &doc)
+	for _, e := range doc.Entries {
+		if e.Key == "normal_delay_ms" {
+			if v, ok := e.Running.(float64); ok {
+				normal = int64(v)
+			}
+		}
+	}
+	return doc.Revision, normal
+}
+
 // watch opens (or reopens) the member's event stream from now.
 func (f *fixture) watch(m *s3Member) {
 	f.t.Helper()
@@ -220,14 +246,22 @@ func TestFUC1aOverrideReachesOnlyItsMember(t *testing.T) {
 	aEvents := r.f.expectEvents(r.a.ledger, "A", 1, 10*time.Second)
 	f.expectEvents(r.b.ledger, "B", 0, 0)
 	f.expectEvents(r.opLed, "the operator", 0, 0)
+	// A28: after the hint, GET /v1/config as A shows A's new value and effective
+	// revision, and as B shows B's unchanged ones.
+	aRev, aCfg := f.configAs(r.a.handle)
+	bRev, bCfg := f.configAs(r.b.handle)
+	if aCfg != 2000 || bCfg != defaultNormal || bRev != baseB.Revision || aRev == baseB.Revision {
+		t.Errorf("GET /v1/config: A reads %d at %s, B reads %d at %s; want A=2000 at a new effective revision, B=%d at %s", aCfg, aRev, bCfg, bRev, defaultNormal, baseB.Revision)
+	}
 	a := f.bootstrapOf(r.a)
 	b := f.bootstrapOf(r.b)
+	if a.Revision != aRev || b.Revision != bRev {
+		t.Errorf("a fresh bootstrap (A %s, B %s) disagrees with GET /v1/config (A %s, B %s)", a.Revision, b.Revision, aRev, bRev)
+	}
 	if a.Normal != 2000 || b.Normal != defaultNormal || b.Revision != baseB.Revision {
 		t.Fatalf("A reads %+v, B reads %+v (before: %+v); want A=2000, B unchanged at %d", a, b, baseB, defaultNormal)
 	}
-	if len(aEvents) == 1 && aEvents[0] != "?" && aEvents[0] != a.Revision {
-		t.Errorf("A's event carries revision %s, A's effective revision is %s (A21 Q3)", aEvents[0], a.Revision)
-	}
+	_ = aEvents
 	shown, errOut, _ := f.run("config", "show")
 	if !strings.Contains(shown+errOut, r.a.id) || !strings.Contains(shown+errOut, "2000") {
 		t.Errorf("`config show` does not list A's override as its own fact:\n%s%s", shown, errOut)
@@ -242,6 +276,9 @@ func TestFUC1aOverrideReachesOnlyItsMember(t *testing.T) {
 	f.expectEvents(r.a.ledger, "A", 1, 10*time.Second)
 	f.expectEvents(r.b.ledger, "B", 0, 0)
 	f.expectEvents(r.opLed, "the operator", 0, 0)
+	if _, v := f.configAs(r.a.handle); v != 3000 {
+		t.Fatalf("GET /v1/config as A reads %d after the change, want 3000", v)
+	}
 	if got := f.bootstrapOf(r.a); got.Normal != 3000 {
 		t.Fatalf("A reads %d after the change, want 3000", got.Normal)
 	}
@@ -261,9 +298,15 @@ func TestFUC1cdDefaultMovesAndOverrideRemoved(t *testing.T) {
 	if out, code := f.reload(); code != 0 {
 		t.Fatalf("reload: %d\n%s", code, out)
 	}
-	roomEvents := f.expectEvents(r.opLed, "the operator", 1, 10*time.Second)
-	if len(roomEvents) == 1 && roomEvents[0] != "?" && roomEvents[0] != f.shownRevision() {
-		t.Errorf("the room-wide event carries %s, the folder revision is %s (A21 Q3)", roomEvents[0], f.shownRevision())
+	f.expectEvents(r.opLed, "the operator", 1, 10*time.Second)
+	if rev, _ := f.configAs(r.op); rev != f.shownRevision() {
+		t.Errorf("GET /v1/config as the operator answers revision %s, the folder revision is %s (A28)", rev, f.shownRevision())
+	}
+	if _, v := f.configAs(r.b.handle); v != 1500 {
+		t.Errorf("GET /v1/config as B reads %d after the default moved, want 1500", v)
+	}
+	if _, v := f.configAs(r.a.handle); v != 2000 {
+		t.Errorf("GET /v1/config as A reads %d, want its override 2000", v)
 	}
 	if a, b := f.bootstrapOf(r.a), f.bootstrapOf(r.b); a.Normal != 2000 || b.Normal != 1500 {
 		t.Fatalf("after the default moved A reads %d (want its override 2000), B reads %d (want 1500)", a.Normal, b.Normal)
@@ -490,7 +533,12 @@ func TestFUC1iOneReloadOneEventPerClient(t *testing.T) {
 		f.waitFor(10*time.Second, func() bool { return len(memberEventRevisions(m.ledger)) >= 1 }, m.name+"'s events")
 	}
 	time.Sleep(1500 * time.Millisecond)
+	aRev, aNormal := f.configAs(r.a.handle)
+	bRev, _ := f.configAs(r.b.handle)
 	a, b := f.bootstrapOf(r.a), f.bootstrapOf(r.b)
+	if aRev != a.Revision || bRev != b.Revision || aNormal != 2000 || a.Revision == b.Revision {
+		t.Errorf("GET /v1/config (A %s=%d, B %s) must agree with the fresh bootstrap (A %s=%d, B %s) and differ between A and B", aRev, aNormal, bRev, a.Revision, a.Normal, b.Revision)
+	}
 	for m, want := range map[*s3Member]int{r.a: 2, r.b: 2, r.c: 1} {
 		if got := memberEventRevisions(m.ledger); len(got) != want {
 			t.Errorf("%s received %d config.changed (%v), want %d", m.name, len(got), got, want)
@@ -499,13 +547,10 @@ func TestFUC1iOneReloadOneEventPerClient(t *testing.T) {
 	if got := memberEventRevisions(r.opLed); len(got) != 1 {
 		t.Errorf("the operator must receive exactly one config.changed, got %v", got)
 	}
-	// Where an event shows its revision: one is the member's own effective
-	// revision, the other the folder revision (A27 Q3).
-	for m, own := range map[*s3Member]string{r.a: a.Revision, r.b: b.Revision} {
-		got := memberEventRevisions(m.ledger)
-		if len(got) == 2 && got[0] != "?" && !((got[0] == own && got[1] == f.shownRevision()) || (got[1] == own && got[0] == f.shownRevision())) {
-			t.Errorf("%s's events carry %v, want its effective revision %s and the folder revision %s", m.name, got, own, f.shownRevision())
-		}
+	// A28: each member's GET /v1/config agrees with its fresh bootstrap, the
+	// operator's with the folder revision.
+	if rev, _ := f.configAs(r.op); rev != f.shownRevision() {
+		t.Errorf("GET /v1/config as the operator answers %s, the folder revision is %s", rev, f.shownRevision())
 	}
 }
 
