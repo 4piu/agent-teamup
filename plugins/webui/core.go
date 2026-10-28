@@ -48,6 +48,12 @@ type coreClient struct {
 
 // A failed operator bootstrap cannot have sent the requested API mutation.
 // Once Do starts, a network error cannot prove that the core did not commit it.
+// coreRefusal is the room's own protocol refusal (409 teamup_updated), kept so
+// the browser sees the genuine code instead of a generic 502 (W-6 A7).
+type coreRefusal struct{ document []byte }
+
+func (refusal *coreRefusal) Error() string { return "the Teamup room refused this protocol" }
+
 type coreRequestError struct {
 	cause              error
 	mayHaveReachedCore bool
@@ -164,7 +170,15 @@ func (client *coreClient) bootstrapOperatorLocked(ctx context.Context, intent st
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusCreated {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumCoreResponseBytes))
+		data, _ := io.ReadAll(io.LimitReader(response.Body, maximumCoreResponseBytes))
+		var refusal struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if response.StatusCode == http.StatusConflict && json.Unmarshal(data, &refusal) == nil && refusal.Error.Code == "teamup_updated" {
+			return &coreRefusal{document: data}
+		}
 		return fmt.Errorf("open Teamup operator session: core returned %s", response.Status)
 	}
 	var document struct {

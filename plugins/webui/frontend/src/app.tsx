@@ -215,11 +215,14 @@ export function App({controller, browserAccess}: AppProps) {
   const historyScroll = useHistoryOnScroll();
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
   // The notices at the top of the main content: in the page flow, never over the composer or the messages (contract UI-2 §5).
-  const lost = disconnectedNotice(room);
+  const lost = room.blocked ? undefined : room.streamLost ? lostStreamText : disconnectedNotice(room);
   const connectionNotice: StackNotice[] = lost ? [{key: "disconnected", tone: "warning", title: lost,
-    detail: room.retrying ? <Button size="sm" variant="outline" disabled>Retrying…</Button> : room.live?.runtime.state === "stopping" ? undefined : connectionFailureDetail(room),
-    action: room.retrying ? undefined : {label: "Retry", onClick: () => void controller.retryConnection()}}] : [];
-  const notices: StackNotice[] = [...connectionNotice, ...backgroundNotices(room, controller)];
+    detail: room.streamLost ? undefined : room.retrying ? <Button size="sm" variant="outline" disabled>Retrying…</Button> : room.live?.runtime.state === "stopping" ? undefined : connectionFailureDetail(room),
+    action: room.streamLost || room.retrying ? undefined : {label: "Retry", onClick: () => void controller.retryConnection()}}] : [];
+  // A terminal refusal (W-6) is the only notice: nothing else is asked of the room until the page is reloaded.
+  const blockedNotice: StackNotice[] = room.blocked ? [{key: "blocked", tone: "warning", title: blockedText[room.blocked],
+    action: {label: "Reload", onClick: () => window.location.reload()}}] : [];
+  const notices: StackNotice[] = room.blocked ? blockedNotice : [...connectionNotice, ...backgroundNotices(room, controller)];
   const checkUnreadBoundary = () => {
     const entry = controller.current().unreadEntry;
     const scroller = scroll.scrollerRef.current;
@@ -487,7 +490,7 @@ export function App({controller, browserAccess}: AppProps) {
           the profile dot, which greys on a confirmed disconnect. */}
       <p className="visually-hidden" role="status" aria-live="polite">{sidebar.announcement}</p>
       <div className="connection visually-hidden" data-state={room.connection} role="status" aria-live="polite">
-        {connectionLabel(room.connection)}
+        {connectionLabel(room)}
       </div>
       <IconButton className="quick-preference" icon={notifications.enabled ? "bell" : "bellOff"} aria-pressed={notifications.enabled}
         aria-disabled={bell.disabled}
@@ -985,10 +988,14 @@ export function disconnectedNotice(room: RoomView): string | undefined {
   return "Disconnected.";
 }
 
-function connectionLabel(state: RoomView["connection"]): string {
-  switch (state) {
-    case "connected": return "Connected";
-    case "reconnecting": return "Reconnecting…";
+const blockedText = {teamup_updated: "Teamup was updated. Reload this page.", replaced: "This tab was replaced by a newer one."} as const;
+
+// The label shows only while connecting or after a loss; the normal state and a terminal refusal say nothing here (A6 item 4, A9).
+function connectionLabel(room: RoomView): string {
+  if (room.blocked) return "";
+  switch (room.connection) {
+    case "connected": return "";
+    case "reconnecting": return room.streamLost ? "" : "Reconnecting…";
     case "disconnected": return "Disconnected";
     default: return "Connecting…";
   }

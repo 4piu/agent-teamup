@@ -202,4 +202,37 @@ describe("room shell", () => {
     expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "unreachable", userRetryFailed: true})).toBe("Still can't reach the room.");
     expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "response", userRetryFailed: true})).toBe("The room still returned an error.");
   });
+
+  describe("W-6 connection states", () => {
+    const shown = (patch: Partial<RoomView>) => {
+      const view: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false, ...patch};
+      const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
+      return renderToStaticMarkup(<TestApp controller={controller} />);
+    };
+    const label = (markup: string) => /class="connection visually-hidden"[^>]*>([^<]*)</.exec(markup)?.[1];
+
+    it("says nothing about the connection when it is connected, and never shows a Connected banner", () => {
+      const markup = shown({});
+      expect(label(markup)).toBe("");
+      expect(markup).not.toContain("Connected");
+      expect(markup).not.toContain("Lost the live connection");
+    });
+
+    it("shows the label only while connecting, and the loss text alone after a stream loss", () => {
+      expect(label(shown({connection: "connecting"}))).toBe("Connecting…");
+      const lost = shown({connection: "reconnecting", streamLost: true});
+      expect(lost.split("Lost the live connection. Reconnecting…")).toHaveLength(2);
+      expect(lost).not.toContain("Retry");
+      expect(label(lost)).toBe("");
+    });
+
+    it.each([["teamup_updated", "Teamup was updated. Reload this page."], ["replaced", "This tab was replaced by a newer one."]] as const)("a %s tab shows its text with Reload and no connecting label", (blocked, text) => {
+      const markup = shown({connection: "disconnected", blocked});
+      expect(markup.split(text)).toHaveLength(2);
+      expect(markup).toContain(">Reload<");
+      expect(label(markup)).toBe("");
+      expect(markup).not.toContain("Connecting…");
+      expect(markup).not.toContain("Disconnected");
+    });
+  });
 });

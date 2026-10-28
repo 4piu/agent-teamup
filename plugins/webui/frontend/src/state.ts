@@ -10,7 +10,7 @@ import {ProjectStore} from "./project";
 import {AgentsAfterRestartStore} from "./agents-after-restart";
 import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, QuestionAnswer, QuestionBatch, QuestionBatchPage, QuestionBatchResult} from "./types";
 import {newerBatch, type AnswersPayload} from "./question-batch";
-import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
+import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomRequestInit, type RoomTransport} from "./transport";
 import {failureText, lostStreamText, OwnWording} from "./failure";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
@@ -158,7 +158,10 @@ export class RoomController {
   readonly lastTurns: LastTurnStore;
   private readonly managerPort: RuntimePort;
 
-  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined)); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
+  private readonly transport: RoomTransport;
+  private pendingReset?: {live: LiveSnapshot; cursor: number};
+
+  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined)); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
     let commandRevisions=new Map<string,number>(), bindingIDs=new Set<string>();
     this.runtime.subscribe(view=>{const nextBindings=new Set(view.bindings.map(binding=>binding.binding_id));for(const id of bindingIDs)if(!nextBindings.has(id))this.lastTurns.retire(id);bindingIDs=nextBindings;
       const canReadTurns=managerOperation(managerService(view.plugins,view.services),"worker.turns")!==undefined;if(canReadTurns)for(const binding of view.bindings)this.lastTurns.observe(binding);
@@ -219,6 +222,41 @@ export class RoomController {
 
   async start(): Promise<void> {
     await this.resynchronize("connecting");
+  }
+
+  /**
+   * W-6: the room's own refusals end this tab. `teamup_updated` (409) means the room expects another protocol; `replaced` (401)
+   * means a newer connection took over. Either is terminal until the person reloads: every room request made through the
+   * guarded transport after it is refused here, without leaving the page.
+   */
+  private guarded(base: RoomTransport): RoomTransport {
+    const refusal = (error: unknown): NonNullable<RoomView["blocked"]> | undefined => {
+      if (!(error instanceof HTTPError)) return undefined;
+      const code = (error.document as {error?: {code?: unknown}} | null | undefined)?.error?.code;
+      if (error.status === 409 && code === "teamup_updated") return "teamup_updated";
+      if (error.status === 401 && code === "replaced") return "replaced";
+      return undefined;
+    };
+    return {
+      // The answer is not wrapped in another promise: the side handler runs before the caller's own, and adds no turn to its timing.
+      fetchJSON: <T,>(path: string, init?: RoomRequestInit): Promise<T> => {
+        if (this.state.blocked) return Promise.reject(new Error("This page is waiting for a reload."));
+        const answer = base.fetchJSON<T>(path, init);
+        answer.catch((error) => { const blocked = refusal(error); if (blocked) this.block(blocked); });
+        return answer;
+      },
+      events: (path) => base.events(path),
+      later: (callback, milliseconds) => base.later(callback, milliseconds),
+      cancelLater: (handle) => base.cancelLater(handle)
+    };
+  }
+
+  private block(blocked: NonNullable<RoomView["blocked"]>): void {
+    if (this.state.blocked || this.stopped) return;
+    this.patch({blocked, connection: "disconnected", error: undefined, connectionIssue: undefined, retrying: false, streamLost: undefined, userRetryFailed: undefined});
+    this.pendingReset = undefined;
+    if (this.acceptedTimer !== undefined) this.transport.cancelLater(this.acceptedTimer);
+    this.stop();
   }
 
   stop(): void {
@@ -561,7 +599,7 @@ export class RoomController {
       // A refresh of the channel being read keeps the range the reader had
       // loaded: it re-reads that whole range from the room, so messages
       // deleted meanwhile still disappear.
-      const keepFrom = selectedChannelID === this.state.selectedChannelID ? this.state.messages[0]?.accepted_sequence : undefined;
+      const keepFrom = selectedChannelID === this.state.selectedChannelID && !this.pendingReset ? this.state.messages[0]?.accepted_sequence : undefined;
       const page = selectedChannelID
         ? await this.fetchHistoryThrough(selectedChannelID, snapshot.through_sequence, keepFrom)
         : {messages: [], has_more: false} satisfies MessagePage;
@@ -576,7 +614,14 @@ export class RoomController {
       this.presentedAcknowledgments.clear();
       if (this.unreadChannelActive) this.enterUnreadChannel(selectedChannelID ?? "");
       if (selectedChannelID !== this.state.selectedChannelID) { this.pagingError = undefined; this.pagingErrorDismissed = false; }
-      if (keepStream) {
+      const reset = keepStream ? this.pendingReset : undefined;
+      if (reset) {
+        // cursor_reset (A9): the whole view is replaced in one patch, so nothing is blanked on the way.
+        this.pendingReset = undefined;
+        this.durableCursor = Math.max(this.durableCursor, reset.cursor);
+        this.patch({snapshot, live: reset.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
+        this.finishUserRetry(generation);
+      } else if (keepStream) {
         // The open stream owns the durable cursor and the live member state;
         // a snapshot read beside it may be older than what it delivered.
         // Read state the stream already advanced (an acknowledgment that
@@ -752,31 +797,43 @@ export class RoomController {
   private openEvents(generation: number, cursor: number): void {
     const source = this.transport.events(`/api/v1/events?after_sequence=${encodeURIComponent(cursor)}`);
     this.source = source;
-    let first = true;
+    let opened = false;
     const current = () => generation === this.generation && !this.stopped && this.source === source;
-    const requireSnapshotFirst = (kind: string): boolean => {
-      if (!first) return true;
-      if (kind === "live.snapshot") {
-        first = false;
-        return true;
-      }
-      this.failUserRetry(generation, "response");
-      this.recoverStream(generation, "The room stream did not begin with a live snapshot.");
-      return false;
-    };
+    // A stream that is open is connected (A8): a valid cursor in a quiet room gets headers and then nothing until a live
+    // event, and no frame is owed first. Any event may be the first frame of a resumed stream.
+    const requireSnapshotFirst = (_kind: string): boolean => true;
 
     source.onopen = () => {
-      // A stream reopened by a refresh keeps showing "connected".
-      if (current() && this.state.connection !== "connected" && this.state.connection !== "disconnected") this.patch({connection: "reconnecting"});
+      if (!current()) return;
+      opened = true;
+      this.retry = 0;
+      this.runtime.setEventStreamConnected(true);
+      this.patch({connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
+      this.finishUserRetry(generation);
     };
+    source.addEventListener("connection.closed", (event) => {
+      if (!current()) return;
+      try {
+        if (parseEvent<{reason?: unknown}>(event).reason === "replaced") this.block("replaced");
+      } catch { /* an unreadable close is a plain loss, handled by the stream error that follows */ }
+    });
     source.addEventListener("live.snapshot", (event) => {
       if (!current() || !requireSnapshotFirst("live.snapshot")) return;
       try {
-        const live = parseEvent<LiveSnapshot>(event);
+        const live = parseEvent<LiveSnapshot & {cursor_reset?: boolean; cursor?: number}>(event);
         if (!validLiveSnapshot(live)) throw new Error();
+        opened = true;
         this.retry = 0;
         this.runtime.setEventStreamConnected(true);
-        this.patch({live, connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined});
+        if (live.cursor_reset === true) {
+          // The room could not replay from this tab's cursor: the view is replaced as one step when the room has been re-read.
+          if (!Number.isSafeInteger(live.cursor)) throw new Error();
+          this.pendingReset = {live, cursor: live.cursor!};
+          this.patch({connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
+          void this.resynchronize("refresh");
+          return;
+        }
+        this.patch({live, connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
         this.finishUserRetry(generation);
       } catch {
         this.failUserRetry(generation, "response");
@@ -848,7 +905,7 @@ export class RoomController {
     };
     source.onerror = () => {
       if (current()) {
-        if (first) this.failUserRetry(generation, "unreachable");
+        if (!opened) this.failUserRetry(generation, "unreachable");
         this.recoverStream(generation);
       }
     };
@@ -885,9 +942,11 @@ export class RoomController {
     this.source = undefined;
     // A room that sent something invalid is reported at once; a dropped
     // stream is reported only if reconnecting keeps failing.
+    this.pendingReset = undefined;
     if (error) { console.warn("Teamup room stream:", error); this.patch({connection: "disconnected", error: lostStreamText, connectionIssue: "response"}); }
-    else this.reportLost(undefined, "unreachable");
-    this.scheduleReconnect(generation);
+    else { this.reportLost(undefined, "unreachable"); this.patch({streamLost: true}); }
+    // A dropped stream keeps the view and reopens from its cursor (A9); only a stream that sent something invalid re-reads the room.
+    this.scheduleReconnect(generation, error === undefined && this.state.snapshot !== undefined);
   }
 
   /**
@@ -901,12 +960,14 @@ export class RoomController {
     else this.patch({connection: "reconnecting"});
   }
 
-  private scheduleReconnect(generation: number): void {
+  private scheduleReconnect(generation: number, resume = false): void {
     if (this.retryTimer !== undefined || this.stopped) return;
     const delay = Math.min(250 * (2 ** this.retry++), reconnectMaximumMilliseconds);
     this.retryTimer = this.transport.later(() => {
       this.retryTimer = undefined;
-      if (generation === this.generation && !this.stopped) void this.resynchronize("reconnecting");
+      if (generation !== this.generation || this.stopped) return;
+      if (resume) this.openEvents(generation, this.durableCursor);
+      else void this.resynchronize("reconnecting");
     }, delay);
   }
 

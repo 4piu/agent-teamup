@@ -786,6 +786,15 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 			}})
 			return
 		}
+		var refusal *coreRefusal
+		if errors.As(err, &refusal) {
+			// The room's protocol refusal reaches the page as it was written, so the page can ask for a reload.
+			writer.Header().Set("X-Teamup-Proxy-Admission", "not-sent")
+			writer.Header().Set("Content-Type", "application/json")
+			writer.WriteHeader(http.StatusConflict)
+			_, _ = writer.Write(refusal.document)
+			return
+		}
 		var requestError *coreRequestError
 		outcome := "unknown"
 		if errors.As(err, &requestError) && !requestError.mayHaveReachedCore {
@@ -803,6 +812,10 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	copySafeResponseHeaders(writer.Header(), response.Header)
 	writer.WriteHeader(response.StatusCode)
 	if isSSE && response.StatusCode == http.StatusOK && strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
+		// The headers go out now: a quiet room sends no body until a live event, and EventSource opens on headers (W-6 A8).
+		if flusher, ok := writer.(http.Flusher); ok {
+			flusher.Flush()
+		}
 		copySSE(writer, response.Body)
 		return
 	}

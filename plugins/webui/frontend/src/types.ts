@@ -482,6 +482,10 @@ export interface RoomView {
   /** A user-requested reconnect is pending until its replacement stream proves live. */
   retrying?: boolean;
   connectionIssue?: "unreachable" | "response";
+  /** The live stream dropped and is being reopened from the tab's cursor; the view is kept. */
+  streamLost?: boolean;
+  /** Terminal until the person reloads: the room expects another protocol, or a newer connection replaced this tab. */
+  blocked?: "teamup_updated" | "replaced";
   /** The last failed reconnect was explicitly requested by the user. */
   userRetryFailed?: boolean;
   snapshot?: RoomSnapshot;

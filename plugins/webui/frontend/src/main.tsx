@@ -100,6 +100,8 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
     }
   };
   access.subscribe(changed);
+  // A terminal refusal (W-6) leaves the page making no further request until it is reloaded.
+  controller.subscribe(view => {if (view.blocked) {access.dispose();presence?.close();}});
   react.render(<StrictMode><BrowserStorageProvider store={preferences}><BrowserResources base={access.path}><AuthenticatedApp access={access} controller={controller} notice={notice} /></BrowserResources></BrowserStorageProvider></StrictMode>);
   if (access.state === "ready") changed();
   else void access.start().catch(() => {});
