@@ -125,7 +125,10 @@ func TestServiceContextProjectsRetainedIntentionalStopsUnderCurrentAuthority(t *
 	current = closeAndReplace(current, "operator_restart")
 	assertContext(current, 1, 1)
 	current = closeAndReplace(current, "server_shutdown")
-	assertContext(current, 1, 2)
+	// C4: old server_shutdown history stays stored but no longer counts.
+	assertContext(current, 1, 1)
+	current = closeAndReplace(current, "server_stop")
+	assertContext(current, 1, 1)
 
 	disabled, err := fixture.repository.Disable(ctx, fixture.actor, projectRepositoryPluginID)
 	if err != nil {
@@ -145,7 +148,7 @@ func TestServiceContextProjectsRetainedIntentionalStopsUnderCurrentAuthority(t *
 			enabled.Enablement.ServiceID, reenabled.Enablement.ServiceID)
 	}
 	current = issue()
-	assertContext(current, reenabled.Enablement.Revision, 3)
+	assertContext(current, reenabled.Enablement.Revision, 2)
 }
 
 func TestDisableAtomicallyFencesServiceSession(t *testing.T) {

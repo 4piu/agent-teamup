@@ -135,7 +135,7 @@ func (r *Repository) RegisterRecoveryAuthority(ctx context.Context, actor Manage
 			return ErrRecoveryAuthorityConflict
 		}
 		var stops int64
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM plugin_service_sessions WHERE service_id=? AND close_code IN ('server_shutdown','plugin_disabled','operator_stop')`, actor.ServiceID).Scan(&stops); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM plugin_service_sessions WHERE service_id=? AND close_code IN ('plugin_disabled','operator_stop')`, actor.ServiceID).Scan(&stops); err != nil {
 			return err
 		}
 		if stops != req.ServiceContext.IntentionalStopCount {

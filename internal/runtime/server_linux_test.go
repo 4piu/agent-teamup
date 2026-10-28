@@ -283,7 +283,7 @@ func TestCompleteDomainDrainRevokesSessionsWithinSharedDeadline(t *testing.T) {
 		operator.Session.ID).Scan(&status, &code); err != nil {
 		t.Fatal(err)
 	}
-	if status != "revoked" || code != "server_stop" {
+	if status != "revoked" || code != "server_shutdown" {
 		t.Fatalf("shutdown session status=%q code=%q", status, code)
 	}
 	if time.Now().After(server.shutdownDeadline()) {

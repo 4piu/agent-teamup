@@ -113,6 +113,48 @@ func TestRecoveryAuthorityCannotCrossItsRegisteredTarget(t *testing.T) {
 	}
 }
 
+func TestRecoveryAuthorityIgnoresRetainedServerShutdownHistory(t *testing.T) {
+	for _, intentional := range []bool{false, true} {
+		t.Run(map[bool]string{false: "server stops only", true: "mixed intentional history"}[intentional], func(t *testing.T) {
+			room := newRoomFixture(t)
+			actor := installManagedServiceFixture(t, room)
+			first, err := claimRegistered(t, room, actor, ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "codex", Value: "recovery-history"}, DisplayName: "Worker", BindingID: "binding-history", AcquisitionID: "old-acquisition"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			released, err := room.repo.ReleaseManagedControl(room.ctx, actor, ManagedControlReleaseRequest{MemberID: first.MemberID, Owner: *first.Owner})
+			if err != nil {
+				t.Fatal(err)
+			}
+			codes := []string{"server_shutdown", "server_stop"}
+			var stops int64
+			if intentional {
+				codes = append(codes, "plugin_disabled", "operator_stop")
+				stops = 2
+			}
+			for _, code := range codes {
+				now := room.clock.Now().UnixMicro()
+				if _, err := room.store.DB().Exec(`INSERT INTO plugin_service_sessions(session_id,service_id,enablement_revision,server_instance_id,status,issued_at_us,last_renewed_at_us,expires_at_us,closed_at_us,close_code) VALUES(?,?,1,'old-instance','revoked',?,?,?,?,?)`, mustGenerateID(t, "ses"), actor.ServiceID, now, now, now, now, code); err != nil {
+					t.Fatal(err)
+				}
+			}
+			command := "cmd_manager_recovery_history"
+			if _, err := room.store.DB().Exec(`INSERT INTO service_work_holds(service_id,hold_id,created_at_us) VALUES(?,?,?)`, actor.ServiceID, "res:"+command, room.clock.Now().UnixMicro()); err != nil {
+				t.Fatal(err)
+			}
+			req := RecoveryAuthorityRequest{CommandID: command, BindingID: "binding-history", BindingRevision: 1, MemberID: first.MemberID, MemberEpoch: *first.MemberEpoch, SourceOwner: *released.Owner, ServiceContext: RecoveryServiceContext{ServiceID: actor.ServiceID, EnablementRevision: actor.EnablementRevision, IntentionalStopCount: stops}, HoldID: "res:" + command}
+			// C4: retained server_shutdown and new server_stop rows do not count.
+			if result, err := room.repo.RegisterRecoveryAuthority(room.ctx, actor, req); err != nil || result.State != "active" {
+				t.Fatalf("register with C4 stop count %d: result=%+v err=%v", stops, result, err)
+			}
+			var retained int
+			if err := room.store.DB().QueryRow(`SELECT count(*) FROM plugin_service_sessions WHERE service_id=? AND close_code='server_shutdown'`, actor.ServiceID).Scan(&retained); err != nil || retained != 1 {
+				t.Fatalf("historical row changed: count=%d err=%v", retained, err)
+			}
+		})
+	}
+}
+
 func TestControlOwnerPersistsAndComparesEffectAuthority(t *testing.T) {
 	room := newRoomFixture(t)
 	actor := installManagedServiceFixture(t, room)
