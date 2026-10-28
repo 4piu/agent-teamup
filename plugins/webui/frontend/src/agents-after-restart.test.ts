@@ -21,7 +21,7 @@ describe("read-only host restart policy", () => {
   ])("shows the current label for %s with no write control", async (value, label) => {
     const wire = transport([document({restart_policy: {default: value}})]);
     const store = new AgentsAfterRestartStore(wire); await store.load();
-    expect(line(store)).toBe(`Managed agentsAfter the server restarts${label} ${change}`);
+    expect(line(store)).toBe(`Managed agentsAfter the server restarts${label}. ${change}`);
     expect(markup(store)).not.toMatch(/radiogroup|type="radio"|\(default\)/);
     expect("save" in store).toBe(false);
     expect(wire.fetchJSON).toHaveBeenCalledExactlyOnceWith("/api/v1/config");
@@ -34,7 +34,7 @@ describe("read-only host restart policy", () => {
     ["fast", '"fast"'], [17, "17"], [null, "null"], [false, "false"], [{mode: "fast"}, '{"mode":"fast"}']
   ])("renders literal JSON %j without an edit action", async (value, literal) => {
     const store = new AgentsAfterRestartStore(transport([document({restart_policy: {default: value}})])); await store.load();
-    expect(line(store)).toBe(`Managed agentsAfter the server restarts${literal} ${change}`);
+    expect(line(store)).toBe(`Managed agentsAfter the server restarts${literal}. ${change}`);
     expect(markup(store)).not.toContain("Choose a value to replace it");
   });
   it("keeps the read error and retry then recovers to the latest line", async () => {
@@ -43,7 +43,7 @@ describe("read-only host restart policy", () => {
     expect(line(store)).toContain(`Couldn't load restart behavior${serverText}Try again`);
     expect(line(store)).not.toContain("Not set");
     await store.load();
-    expect(line(store)).toBe(`Managed agentsAfter the server restartsRestart all unpaused agents ${change}`);
+    expect(line(store)).toBe(`Managed agentsAfter the server restartsRestart all unpaused agents. ${change}`);
     expect(wire.fetchJSON).toHaveBeenNthCalledWith(2, "/api/v1/config");
   });
 });
