@@ -19,7 +19,7 @@ func TestCoreClientRefusesARoomBelowItsMinimumAndRemembersIt(t *testing.T) {
 	fixture := newCoreFixture(t)
 	fixture.roomProtocol.Store(`"connector_protocol":0,"min_connector_protocol":1,`)
 	client := newCoreClient(fixture.socketPath, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(testBrowserContext(), 2*time.Second)
 	defer cancel()
 	err := client.bootstrapOperator(ctx)
 	var tooOld *errRoomTooOld
@@ -45,7 +45,7 @@ func TestCoreClientRefusesARoomBelowItsMinimumAndRemembersIt(t *testing.T) {
 func TestCoreClientReadsAMissingRoomProtocolAsOne(t *testing.T) {
 	fixture := newCoreFixture(t)
 	client := newCoreClient(fixture.socketPath, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(testBrowserContext(), 2*time.Second)
 	defer cancel()
 	if err := client.bootstrapOperator(ctx); err != nil {
 		t.Fatalf("a room without connector_protocol was refused: %v", err)

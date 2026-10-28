@@ -456,6 +456,7 @@ func (launcher *launcher) activateBrowser(writer http.ResponseWriter, request *h
 			writeConfigError(writer, http.StatusInternalServerError, "trust_unwritable", "The trusted browser list could not be saved.", nil)
 			return
 		}
+		launcher.closeClientTabs(id)
 		launcher.setBrowserCookie(writer, "", -1)
 		writeConfigError(writer, http.StatusUnauthorized, "expired", "This browser was unused too long and must be paired again.", nil)
 		return
@@ -488,7 +489,6 @@ func (launcher *launcher) activateBrowser(writer http.ResponseWriter, request *h
 	}
 	launcher.activated[id] = token
 	launcher.authMu.Unlock()
-	launcher.startHeartbeat()
 	launcher.setBrowserCookie(writer, id+"."+credential, browserCookieMaxAge)
 	writeBrowserJSON(writer, map[string]any{"project_id": launcher.bootstrap.ProjectID, "client_id": id, "csrf_token": token})
 }
@@ -668,6 +668,7 @@ func (launcher *launcher) revokeClient(writer http.ResponseWriter, request *http
 	launcher.denyLocked(id, except)
 	revision := launcher.trust.Revision
 	launcher.authMu.Unlock()
+	launcher.closeClientTabs(id)
 	if self {
 		launcher.setBrowserCookie(writer, "", -1)
 	}

@@ -19,7 +19,8 @@ const invalidActivation = "The browser activation response was invalid.";
 // while the tab is hidden (activation is idempotent on the server, which only records the time).
 // An episode is one run of attempts: the first, then at most one silent retry 1 s later, ending ready, network or denied.
 export class BrowserAccess implements BrowserSession {
-  readonly tabID = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
+  readonly tabID: string;
+  readonly loadID = randomBrowserID();
   csrfToken = "";
   state: AccessState = "activating";
   error = "";
@@ -42,7 +43,12 @@ export class BrowserAccess implements BrowserSession {
   private leaseEstablished = false;
   private leaseRetry = 0;
   private readonly pageShow = () => {if (!this.stopped && this.state === "ready") this.scheduleLease(0);};
-  constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {this.visible = visible;if (typeof window !== "undefined") window.addEventListener("pageshow", this.pageShow);}
+  constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {
+    const key=tabStorageKey(entry.projectID), stored=sessionStorage.getItem(key);
+    if (stored!==null && !/^[0-9a-f]{32}$/.test(stored)) throw new Error("The stored browser tab ID is invalid. Clear this project's tab storage to continue.");
+    this.tabID=stored??randomBrowserID();if(stored===null)sessionStorage.setItem(key,this.tabID);
+    this.visible = visible;if (typeof window !== "undefined") window.addEventListener("pageshow", this.pageShow);}
+  forgetTabID(): void {sessionStorage.removeItem(tabStorageKey(this.entry.projectID));}
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   private publish() {for (const listener of this.listeners) listener();}
   async start(): Promise<void> {if (this.generation === 0) this.episode(); await this.wait();}
@@ -150,7 +156,7 @@ export class BrowserAccess implements BrowserSession {
     const generation = this.generation;
     try {
       const response = await launcherJSON<{renew_after_ms: number}>(this.fetcher, `${this.path}browser-session:alive`, {
-        method: "POST", headers: {"Content-Type": "application/json", "X-Teamup-CSRF": this.csrfToken}, body: JSON.stringify({tab: this.tabID})
+        method: "POST", headers: {"Content-Type": "application/json", "X-Teamup-CSRF": this.csrfToken}, body: JSON.stringify({tab: this.tabID, load: this.loadID})
       });
       if (!Number.isFinite(response?.renew_after_ms) || response.renew_after_ms <= 0) throw new Error("The browser tab renewal response is invalid.");
       this.leaseCadence = response.renew_after_ms;this.leaseEstablished = true;this.leaseRetry = 0;next = this.leaseCadence;
@@ -183,3 +189,6 @@ export class BrowserAccess implements BrowserSession {
     void task.finally(() => {if (this.checking === check) this.checking = undefined;});return task;
   }
 }
+
+export function tabStorageKey(projectID: string): string {return `teamup:browser-tab:${projectID}`;}
+function randomBrowserID(): string {return Array.from(crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,"0")).join("");}

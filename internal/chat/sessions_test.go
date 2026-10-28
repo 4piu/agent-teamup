@@ -35,7 +35,8 @@ func TestHumanTabReplacementAndCleanup(t *testing.T) {
 	if err != nil || !member.Online {
 		t.Fatalf("presence %v %v", member, err)
 	}
-	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "replaced", first.Session.ID)
+	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "revoked", first.Session.ID)
+	assertString(t, room.store.DB(), "SELECT close_code FROM logical_sessions WHERE session_id = ?", "replaced", first.Session.ID)
 	room.clock.Advance(session.DefaultLeaseDuration)
 	if err := room.repo.SweepEndedSessions(room.ctx); err != nil {
 		t.Fatal(err)

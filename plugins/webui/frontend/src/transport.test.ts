@@ -45,7 +45,7 @@ describe("activation transport boundary", () => {
     }
     vi.stubGlobal("XMLHttpRequest", XHR);
     try {
-      const transport = createBrowserTransport({csrfToken:"token",state:"ready",wait:async()=>{await wait;return ()=>{};},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}}, `/test/c/${"n".repeat(43)}/`);
+      const transport = createBrowserTransport({tabID:"0123456789abcdef0123456789abcdef",loadID:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",csrfToken:"token",state:"ready",wait:async()=>{await wait;return ()=>{};},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}}, `/test/c/${"n".repeat(43)}/`);
       const read = transport.fetchJSON("/api/v1/snapshot");
       const form = new FormData();form.append("file",new Blob(["data"]),"a.txt");
       const upload = transport.fetchJSON("/api/v1/attachments",{method:"POST",body:form});
@@ -59,7 +59,7 @@ describe("activation transport boundary", () => {
     const {createBrowserTransport, TransportResponseLostError} = await import("./transport");
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     try {
-      const transport = createBrowserTransport({csrfToken:"token",state:"ready",wait:async()=>()=>{},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}}, `/test/c/${"n".repeat(43)}/`);
+      const transport = createBrowserTransport({tabID:"0123456789abcdef0123456789abcdef",loadID:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",csrfToken:"token",state:"ready",wait:async()=>()=>{},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}}, `/test/c/${"n".repeat(43)}/`);
       const lost = async (path: string, method?: string) => transport.fetchJSON(path, method ? {method} : undefined).catch((error) => error as TransportResponseLostError);
       for (const method of [undefined, "GET", "HEAD"]) expect(await lost("/api/v1/snapshot", method)).toMatchObject({read: true});
       for (const method of ["POST", "PUT", "DELETE"]) expect(await lost("/api/v1/messages", method)).toMatchObject({read: false});
@@ -72,7 +72,7 @@ describe("activation transport boundary", () => {
     vi.stubGlobal("EventSource",Source);
     const checkStream=vi.fn().mockResolvedValue(undefined),wait=vi.fn().mockResolvedValue(undefined);
     try {
-      const stream=sessionEvents("/presence",{csrfToken:"token",wait,checkStream,state:"ready",refused:()=>{},track:()=>()=>{}},true);
+      const stream=sessionEvents("/presence",{tabID:"0123456789abcdef0123456789abcdef",loadID:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",csrfToken:"token",wait,checkStream,state:"ready",refused:()=>{},track:()=>()=>{}},true);
       await Promise.resolve();sources[0].onerror?.();await Promise.resolve();await Promise.resolve();expect(checkStream).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(250);expect(sources).toHaveLength(2);expect(wait).toHaveBeenCalledTimes(2);
       sources[1].onerror?.();await Promise.resolve();await Promise.resolve();stream.close();await vi.advanceTimersByTimeAsync(1000);expect(sources).toHaveLength(2);
@@ -85,7 +85,7 @@ it("keeps independent transport bases for fetch, multipart and events while the 
   const {createBrowserTransport} = await import("./transport");
   const paths: string[] = [];
   const fetcher = vi.fn(async (path: string) => {paths.push(path);return new Response('{"ok":true}');});
-  const session = {csrfToken:"token",tabID:"0123456789abcdef0123456789abcdef",state:"ready",wait:async()=>()=>{},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}};
+  const session = {tabID:"0123456789abcdef0123456789abcdef",loadID:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",csrfToken:"token",state:"ready",wait:async()=>()=>{},refused:()=>{},checkStream:async()=>{},track:()=>()=>{}};
   class XHR {
     upload = {};status = 200;responseText = '{"ok":true}';onload?:()=>void;
     open(_method: string, path: string) {paths.push(path);}
@@ -106,7 +106,7 @@ it("keeps independent transport bases for fetch, multipart and events while the 
     await first.fetchJSON("/api/v1/attachments", {method:"POST",body});
     const one = first.events("/api/v1/events?after=9"), two = second.events("/api/v1/events?after=8");
     await Promise.resolve();await Promise.resolve();
-    expect(paths).toEqual([`${a}api/v1/snapshot`,`${b}trusted-clients`,`${a}api/v1/attachments`,`${a}api/v1/events?after=9&tab=${session.tabID}`,`${b}api/v1/events?after=8&tab=${session.tabID}`]);
+    expect(paths).toEqual([`${a}api/v1/snapshot?tab=${session.tabID}&load=${session.loadID}`,`${b}trusted-clients`,`${a}api/v1/attachments?tab=${session.tabID}&load=${session.loadID}`,`${a}api/v1/events?after=9&tab=${session.tabID}&load=${session.loadID}`,`${b}api/v1/events?after=8&tab=${session.tabID}&load=${session.loadID}`]);
     expect(document.baseURI).toBe("http://localhost/public/");one.close();two.close();
   } finally {vi.unstubAllGlobals();}
 });

@@ -34,9 +34,10 @@ const (
 type coreClient struct {
 	httpClient *http.Client
 
-	mu     sync.Mutex
-	handle string
-	closed bool
+	mu                sync.Mutex
+	tabs              map[tabLoadKey]*tabConn
+	heartbeatInterval time.Duration
+	closed            bool
 	// roomTooOld remembers a local refusal of the room's protocol until the
 	// launcher restarts: no further bootstrap is attempted.
 	roomTooOld *errRoomTooOld
@@ -76,8 +77,11 @@ func withWake(ctx context.Context) context.Context {
 // there (the on-demand server idled out), wake starts the server and the dial
 // is repeated once. A failed dial never reached the core, so repeating it
 // cannot duplicate an effect.
-func newCoreClient(socketPath string, wake func(context.Context) error) *coreClient {
-	client := &coreClient{wake: wake, wakeSlot: make(chan struct{}, 1)}
+func newCoreClient(socketPath string, wake func(context.Context) error, interval ...time.Duration) *coreClient {
+	client := &coreClient{wake: wake, wakeSlot: make(chan struct{}, 1), tabs: map[tabLoadKey]*tabConn{}}
+	if len(interval) > 0 {
+		client.heartbeatInterval = interval[0]
+	}
 	transport := &http.Transport{
 		DisableCompression: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -138,71 +142,201 @@ func (client *coreClient) activity(ctx context.Context) error {
 	return nil
 }
 
-// bootstrapOperator opens the session when a human launches the Web UI, which
-// is a use.
-func (client *coreClient) bootstrapOperator(ctx context.Context) error {
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	return client.bootstrapOperatorLocked(withWake(ctx), intentUse)
+// roomHandle never leaves this file. The room, not the launcher, decides
+// replacement. A load retains the connection it admitted, even when a newer
+// load with the same tab bootstraps and replaces it in the room.
+type roomHandle string
+type tabLoadKey struct{ Tab, Load string }
+type browserConnection struct {
+	Client string
+	Key    tabLoadKey
+}
+type browserConnectionContextKey struct{}
+
+func withBrowserConnection(ctx context.Context, clientID, tab, load string) context.Context {
+	return context.WithValue(ctx, browserConnectionContextKey{}, browserConnection{clientID, tabLoadKey{tab, load}})
 }
 
-// bootstrapOperatorLocked inherits the intent of the request that needs the
-// session, so a passive read never bootstraps as a use.
-func (client *coreClient) bootstrapOperatorLocked(ctx context.Context, intent string) error {
+type tabConn struct {
+	mu       sync.Mutex
+	clientID string
+	handle   roomHandle
+	ended    bool
+	cancel   context.CancelFunc
+}
+
+func (client *coreClient) tabConnection(ctx context.Context) (*tabConn, browserConnection, error) {
+	identity, ok := ctx.Value(browserConnectionContextKey{}).(browserConnection)
+	if !ok || identity.Client == "" || identity.Key.Tab == "" || identity.Key.Load == "" {
+		return nil, identity, errors.New("browser connection identity is required")
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
 	if client.closed {
-		return errors.New("Teamup operator client is closed")
+		return nil, identity, errors.New("Teamup operator client is closed")
 	}
 	if client.roomTooOld != nil {
-		return client.roomTooOld
+		return nil, identity, client.roomTooOld
 	}
-	if client.handle != "" {
-		return nil
+	if client.tabs == nil {
+		client.tabs = map[tabLoadKey]*tabConn{}
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://teamup/v1/sessions/operator", bytes.NewBufferString(fmt.Sprintf(`{"attach_human":true,"connector_protocol":%d}`, connectorProtocol)))
+	conn := client.tabs[identity.Key]
+	if conn == nil {
+		conn = &tabConn{clientID: identity.Client}
+		client.tabs[identity.Key] = conn
+	}
+	if conn.clientID != identity.Client {
+		return nil, identity, errors.New("browser connection belongs to another client")
+	}
+	return conn, identity, nil
+}
+func (client *coreClient) bootstrapOperator(ctx context.Context) error {
+	_, err := client.operatorHandle(withWake(ctx), intentUse)
+	return err
+}
+func (client *coreClient) operatorHandle(ctx context.Context, intent string) (roomHandle, error) {
+	conn, identity, err := client.tabConnection(ctx)
 	if err != nil {
-		return err
+		return "", err
+	}
+	return client.connectionHandle(ctx, intent, conn, identity)
+}
+func (client *coreClient) connectionHandle(ctx context.Context, intent string, conn *tabConn, identity browserConnection) (roomHandle, error) {
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+	if conn.ended {
+		return conn.handle, nil
+	}
+	client.mu.Lock()
+	tooOld, closed := client.roomTooOld, client.closed
+	client.mu.Unlock()
+	if tooOld != nil {
+		return "", tooOld
+	}
+	if closed {
+		return "", errors.New("Teamup operator client is closed")
+	}
+	if conn.handle != "" {
+		return conn.handle, nil
+	}
+	data, _ := json.Marshal(struct {
+		AttachHuman bool   `json:"attach_human"`
+		Protocol    int    `json:"connector_protocol"`
+		Client      string `json:"client"`
+		Tab         string `json:"tab"`
+	}{true, connectorProtocol, identity.Client, identity.Key.Tab})
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://teamup/v1/sessions/operator", bytes.NewReader(data))
+	if err != nil {
+		return "", err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set(intentHeader, intent)
 	response, err := client.httpClient.Do(request)
 	if err != nil {
-		return fmt.Errorf("open Teamup operator session: %w", err)
+		return "", fmt.Errorf("open Teamup operator session: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusCreated {
 		data, _ := io.ReadAll(io.LimitReader(response.Body, maximumCoreResponseBytes))
-		var refusal struct {
-			Error struct {
-				Code string `json:"code"`
-			} `json:"error"`
+		if response.StatusCode == http.StatusConflict && coreErrorCode(data) == "teamup_updated" {
+			return "", &coreRefusal{document: data}
 		}
-		if response.StatusCode == http.StatusConflict && json.Unmarshal(data, &refusal) == nil && refusal.Error.Code == "teamup_updated" {
-			return &coreRefusal{document: data}
+		return "", fmt.Errorf("open Teamup operator session: core returned %s", response.Status)
+	}
+	var doc struct {
+		Handle   roomHandle `json:"session_handle"`
+		Protocol *int       `json:"connector_protocol"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, maximumCoreResponseBytes+1)).Decode(&doc); err != nil || doc.Handle == "" {
+		return "", errors.New("open Teamup operator session: invalid core response")
+	}
+	if err := checkRoomProtocol(roomProtocolOrOne(doc.Protocol)); err != nil {
+		var refusal *errRoomTooOld
+		errors.As(err, &refusal)
+		_ = client.closeHandle(ctx, doc.Handle)
+		client.mu.Lock()
+		if client.roomTooOld == nil {
+			client.roomTooOld = refusal
+			_, _ = fmt.Fprintln(launcherLog, "teamup-webui: "+refusal.Error()+" ("+refusal.diagnostic()+")")
 		}
-		return fmt.Errorf("open Teamup operator session: core returned %s", response.Status)
+		client.mu.Unlock()
+		return "", refusal
 	}
-	var document struct {
-		SessionHandle     string `json:"session_handle"`
-		ConnectorProtocol *int   `json:"connector_protocol"`
+	conn.handle = doc.Handle
+	if client.heartbeatInterval > 0 && conn.cancel == nil {
+		heartbeatCtx, cancel := context.WithCancel(withBrowserConnection(context.Background(), identity.Client, identity.Key.Tab, identity.Key.Load))
+		conn.cancel = cancel
+		go client.heartbeatLoop(heartbeatCtx, client.heartbeatInterval)
 	}
-	decoder := json.NewDecoder(io.LimitReader(response.Body, maximumCoreResponseBytes+1))
-	if err := decoder.Decode(&document); err != nil || document.SessionHandle == "" {
-		return errors.New("open Teamup operator session: invalid core response")
-	}
-	if err := checkRoomProtocol(roomProtocolOrOne(document.ConnectorProtocol)); err != nil {
-		// The room issued a session before this launcher could judge it. Close
-		// it, remember the refusal, and bootstrap no more until restart.
-		var tooOld *errRoomTooOld
-		errors.As(err, &tooOld)
-		_ = client.closeHandle(ctx, document.SessionHandle)
-		client.roomTooOld = tooOld
-		_, _ = fmt.Fprintln(launcherLog, "teamup-webui: "+tooOld.Error()+" ("+tooOld.diagnostic()+")")
-		return tooOld
-	}
-	client.handle = document.SessionHandle
-	return nil
+	return conn.handle, nil
 }
-
+func coreErrorCode(data []byte) string {
+	var d struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(data, &d)
+	return d.Error.Code
+}
+func (client *coreClient) authorizedRequest(ctx context.Context, method, path string, body io.Reader, headers http.Header, intent string) (*http.Response, error) {
+	if intent == intentUse {
+		ctx = withWake(ctx)
+	}
+	conn, identity, err := client.tabConnection(ctx)
+	if err != nil {
+		return nil, &coreRequestError{cause: err}
+	}
+	handle, err := client.connectionHandle(ctx, intent, conn, identity)
+	if err != nil {
+		return nil, &coreRequestError{cause: err}
+	}
+	request, err := http.NewRequestWithContext(ctx, method, "http://teamup"+path, body)
+	if err != nil {
+		return nil, &coreRequestError{cause: err}
+	}
+	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+string(handle))
+	request.Header.Set(intentHeader, intent)
+	for k, values := range headers {
+		for _, v := range values {
+			request.Header.Add(k, v)
+		}
+	}
+	response, err := client.httpClient.Do(request)
+	if err != nil {
+		return nil, &coreRequestError{cause: err, mayHaveReachedCore: true}
+	}
+	if response.StatusCode == http.StatusUnauthorized {
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, maximumCoreResponseBytes+1))
+		response.Body.Close()
+		if readErr != nil {
+			return nil, &coreRequestError{cause: readErr, mayHaveReachedCore: true}
+		}
+		response.Body = io.NopCloser(bytes.NewReader(data))
+		replaced := coreErrorCode(data) == "replaced"
+		conn.mu.Lock()
+		if conn.handle == handle {
+			if replaced {
+				conn.ended = true
+				if conn.cancel != nil {
+					conn.cancel()
+				}
+			} else {
+				conn.handle = ""
+			}
+		}
+		conn.mu.Unlock()
+		if replaced {
+			client.mu.Lock()
+			if client.tabs[identity.Key] == conn {
+				delete(client.tabs, identity.Key)
+			}
+			client.mu.Unlock()
+		}
+	}
+	return response, nil
+}
 func (client *coreClient) heartbeat(ctx context.Context) error {
 	response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/session:heartbeat", nil, nil, intentPassive)
 	if err != nil {
@@ -215,36 +349,84 @@ func (client *coreClient) heartbeat(ctx context.Context) error {
 	}
 	return nil
 }
-
+func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			timed, cancel := context.WithTimeout(ctx, interval)
+			err := client.heartbeat(timed)
+			cancel()
+			var tooOld *errRoomTooOld
+			if errors.As(err, &tooOld) {
+				return
+			}
+		}
+	}
+}
 func (client *coreClient) close(ctx context.Context) error {
 	client.closing.Store(true)
 	client.mu.Lock()
-	handle := client.handle
-	client.handle = ""
 	client.closed = true
 	client.mu.Unlock()
+	return client.closeClientTabs(ctx, "")
+}
+func (client *coreClient) closeClientTabs(ctx context.Context, clientID string) error {
+	client.mu.Lock()
+	var connections []*tabConn
+	for key, conn := range client.tabs {
+		if clientID == "" || conn.clientID == clientID {
+			delete(client.tabs, key)
+			connections = append(connections, conn)
+		}
+	}
+	client.mu.Unlock()
+	var result error
+	for _, conn := range connections {
+		result = errors.Join(result, client.endConnection(ctx, conn))
+	}
+	return result
+}
+func (client *coreClient) closeTab(ctx context.Context, clientID string, key tabLoadKey) error {
+	client.mu.Lock()
+	conn := client.tabs[key]
+	if conn != nil && conn.clientID == clientID {
+		delete(client.tabs, key)
+	} else {
+		conn = nil
+	}
+	client.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	return client.endConnection(ctx, conn)
+}
+func (client *coreClient) endConnection(ctx context.Context, conn *tabConn) error {
+	conn.mu.Lock()
+	conn.ended = true
+	if conn.cancel != nil {
+		conn.cancel()
+	}
+	handle := conn.handle
+	conn.mu.Unlock()
 	if handle == "" {
 		return nil
 	}
 	return client.closeHandle(ctx, handle)
 }
-
-// closeHandle ends one room session by its handle.
-func (client *coreClient) closeHandle(ctx context.Context, handle string) error {
+func (client *coreClient) closeHandle(ctx context.Context, handle roomHandle) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, "http://teamup/v1/session", nil)
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+handle)
+	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+string(handle))
 	request.Header.Set(intentHeader, intentPassive)
-	// A pooled connection may belong to a room that has just stopped. net/http does not retry a DELETE on it, so the close
-	// fail with "server closed idle connection" instead of finding no listener; a fresh connection reports the absence.
 	client.httpClient.CloseIdleConnections()
 	response, err := client.httpClient.Do(request)
 	if err != nil {
-		// No listener at the core's endpoint: the room is unavailable there
-		// (it idles out while the tab is unused), and the session cannot be
-		// closed through it. That is a clean exit, not a failure.
 		if coreGone(err) {
 			return nil
 		}
@@ -256,83 +438,6 @@ func (client *coreClient) closeHandle(ctx context.Context, handle string) error 
 		return fmt.Errorf("close Teamup session returned %s", response.Status)
 	}
 	return nil
-}
-
-func (client *coreClient) authorizedRequest(ctx context.Context, method, path string, body io.Reader, headers http.Header, intent string) (*http.Response, error) {
-	if intent == intentUse {
-		ctx = withWake(ctx)
-	}
-	handle, err := client.operatorHandle(ctx, intent)
-	if err != nil {
-		return nil, &coreRequestError{cause: err}
-	}
-	request, err := http.NewRequestWithContext(ctx, method, "http://teamup"+path, body)
-	if err != nil {
-		return nil, &coreRequestError{cause: err}
-	}
-	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+handle)
-	request.Header.Set(intentHeader, intent)
-	for key, values := range headers {
-		for _, value := range values {
-			request.Header.Add(key, value)
-		}
-	}
-	response, err := client.httpClient.Do(request)
-	if err != nil {
-		return nil, &coreRequestError{cause: err, mayHaveReachedCore: true}
-	}
-	if response.StatusCode == http.StatusUnauthorized {
-		// Sessions are intentionally process-local. A restarted core rejects the
-		// old handle; invalidate only the exact handle used for this request so
-		// the next browser read or heartbeat performs a fresh same-UID operator
-		// bootstrap. The rejected request itself is never retried implicitly.
-		client.invalidateRejectedHandle(handle)
-	}
-	return response, nil
-}
-
-func (client *coreClient) operatorHandle(ctx context.Context, intent string) (string, error) {
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	if client.closed {
-		return "", errors.New("Teamup operator client is closed")
-	}
-	if client.handle == "" {
-		if err := client.bootstrapOperatorLocked(ctx, intent); err != nil {
-			return "", err
-		}
-	}
-	return client.handle, nil
-}
-
-func (client *coreClient) invalidateRejectedHandle(rejected string) {
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	if !client.closed && client.handle == rejected {
-		client.handle = ""
-	}
-}
-
-// heartbeatLoop renews the operator session. The session heartbeat is a
-// passive finalizer: it never counts as a use, so it never keeps the room up.
-func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			heartbeatContext, cancel := context.WithTimeout(ctx, interval)
-			err := client.heartbeat(heartbeatContext)
-			cancel()
-			var tooOld *errRoomTooOld
-			if errors.As(err, &tooOld) {
-				// Refused once and logged once; the proxy answers the page.
-				return
-			}
-		}
-	}
 }
 
 // coreGone reports a dial failure that verifies no listener at the core's

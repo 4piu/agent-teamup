@@ -646,8 +646,10 @@ func (server *Server) authenticatedFinish(next authenticatedHandler) http.Handle
 }
 
 type OperatorBootstrapRequest struct {
-	AttachHuman       *bool          `json:"attach_human"`
-	ConnectorProtocol protocolNumber `json:"connector_protocol"`
+	Client            json.RawMessage `json:"client,omitempty"`
+	Tab               json.RawMessage `json:"tab,omitempty"`
+	AttachHuman       *bool           `json:"attach_human"`
+	ConnectorProtocol protocolNumber  `json:"connector_protocol"`
 }
 
 type AgentBootstrapRequest struct {
@@ -732,7 +734,16 @@ func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *htt
 		writeError(writer, invalidRequest(errors.New("attach_human is required and query parameters are not accepted")))
 		return
 	}
-	issued, err := server.repository.IssueOperatorSession(request.Context(), *body.AttachHuman)
+	var keys []session.HumanKey
+	if body.Client != nil || body.Tab != nil {
+		var client, tab string
+		if body.Client == nil || body.Tab == nil || json.Unmarshal(body.Client, &client) != nil || json.Unmarshal(body.Tab, &tab) != nil || strings.TrimSpace(client) == "" || len(tab) != 32 || strings.Trim(tab, "0123456789abcdef") != "" {
+			writeError(writer, invalidRequest(errors.New("client and tab must be provided together; tab must be 32 lowercase hexadecimal characters")))
+			return
+		}
+		keys = []session.HumanKey{{Client: client, Tab: tab}}
+	}
+	issued, err := server.repository.IssueOperatorSession(request.Context(), *body.AttachHuman, keys...)
 	if err != nil {
 		writeError(writer, mapError(err))
 		return

@@ -1,4 +1,5 @@
-import {describe, it, expect, vi} from "vitest";
+beforeEach(()=>{const data=new Map<string,string>();vi.stubGlobal("sessionStorage",{getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>{data.set(key,value);},removeItem:(key:string)=>{data.delete(key);}});});
+import {describe, it, expect, vi, beforeEach} from "vitest";
 import {BrowserAccess, authDenied} from "./browser-session";
 import {HTTPError, sessionEvents, TransportResponseLostError} from "./transport";
 const entry={projectID:"p",publicPrefix:"/p/"}, path=`/p/c/${"n".repeat(43)}/`;
@@ -161,9 +162,9 @@ describe("a gate that never strands a trusted browser (AT-122)",()=>{
   const {fetcher,calls}=scripted("offline","ok");const access=new BrowserAccess(entry,path,fetcher,true);void access.start().catch(()=>{});
   const opened:string[]=[];vi.stubGlobal("EventSource",class{constructor(readonly url:string){opened.push(url);}close(){}addEventListener(){}onopen=null;onerror=null;onmessage=null;});
   try {
-   const errors=vi.fn();const stream=sessionEvents(`${path}events`,access);stream.onerror=errors;
+   const errors=vi.fn();const stream=sessionEvents(`${path}api/v1/events?tab=${access.tabID}&load=${access.loadID}`,access);stream.onerror=errors;
    await vi.advanceTimersByTimeAsync(999);expect(opened).toEqual([]);expect(errors).not.toHaveBeenCalled();
-   await vi.advanceTimersByTimeAsync(1);expect(opened).toEqual([`${path}events?tab=${access.tabID}`]);expect(errors).not.toHaveBeenCalled();stream.close();
+   await vi.advanceTimersByTimeAsync(1);expect(opened).toEqual([`${path}api/v1/events?tab=${access.tabID}&load=${access.loadID}`]);expect(errors).not.toHaveBeenCalled();stream.close();
   } finally {vi.unstubAllGlobals();}
  }));
  it("C-12: dispose or deny leaves no pending fetch or timer and publishes nothing later",()=>withClock(async()=>{
@@ -231,10 +232,10 @@ it("renews one page tab on startup and the returned interval while hidden",async
   const access=new BrowserAccess(entry,path,fetcher);await access.start();access.visibility(false);
   await vi.advanceTimersByTimeAsync(0);
   const first=fetcher.mock.calls.find(call=>String(call[0]).endsWith("browser-session:alive"));
-  expect(first?.[1]).toMatchObject({method:"POST",body:JSON.stringify({tab:access.tabID})});expect(access.tabID).toMatch(/^[0-9a-f]{32}$/);
+  expect(first?.[1]).toMatchObject({method:"POST",body:JSON.stringify({tab:access.tabID,load:access.loadID})});expect(access.tabID).toMatch(/^[0-9a-f]{32}$/);
   await vi.advanceTimersByTimeAsync(1200);
   expect(fetcher.mock.calls.filter(call=>String(call[0]).endsWith("browser-session:alive"))).toHaveLength(2);
-  const reloaded=new BrowserAccess(entry,path,fetcher);expect(reloaded.tabID).not.toBe(access.tabID);access.dispose();reloaded.dispose();
+  const reloaded=new BrowserAccess(entry,path,fetcher);expect(reloaded.tabID).toBe(access.tabID);expect(reloaded.loadID).not.toBe(access.loadID);access.dispose();reloaded.dispose();
  } finally {vi.useRealTimers();}
 });
 

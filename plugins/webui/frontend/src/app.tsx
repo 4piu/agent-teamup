@@ -221,7 +221,7 @@ export function App({controller, browserAccess}: AppProps) {
     action: room.streamLost || room.retrying ? undefined : {label: "Retry", onClick: () => void controller.retryConnection()}}] : [];
   // A terminal refusal (W-6) is the only notice: nothing else is asked of the room until the page is reloaded.
   const blockedNotice: StackNotice[] = room.blocked ? [{key: "blocked", tone: "warning", title: blockedText[room.blocked],
-    action: {label: "Reload", onClick: () => window.location.reload()}}] : [];
+    action: {label: "Reload", onClick: () => {if(room.blocked === "replaced") browserAccess?.forgetTabID();window.location.reload();}}}] : [];
   const notices: StackNotice[] = room.blocked ? blockedNotice : [...connectionNotice, ...backgroundNotices(room, controller)];
   const checkUnreadBoundary = () => {
     const entry = controller.current().unreadEntry;

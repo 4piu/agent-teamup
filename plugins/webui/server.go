@@ -157,11 +157,9 @@ type launcher struct {
 	stop           chan struct{}
 	// stopped ends with stop; proxied core requests (notably the browser's
 	// event stream) are bound to it so shutdown does not wait them out.
-	stopped         context.Context
-	stopCancel      context.CancelFunc
-	heartbeatOnce   sync.Once
-	heartbeatCancel context.CancelFunc
-	tabLeases       map[string]*tabLease
+	stopped    context.Context
+	stopCancel context.CancelFunc
+	tabLeases  map[string]*tabLease
 
 	// authMu guards browser trust: the cached trust document, this run's
 	// activations and their CSRF tokens, use times, the request registry and
@@ -198,7 +196,7 @@ func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) 
 	}
 	stopped, stopCancel := context.WithCancel(context.Background())
 	return &launcher{
-		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath, options.Wake), public: public,
+		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath, options.Wake, options.HeartbeatInterval), public: public,
 		cookieName: browserCookieNamePrefix + bootstrap.ProjectID, secureCookie: public != nil && public.scheme == "https",
 		stop: make(chan struct{}), tabConnected: make(chan struct{}, 1), stopped: stopped, stopCancel: stopCancel,
 		tabLeases: map[string]*tabLease{},
@@ -451,23 +449,6 @@ func (launcher *launcher) serveAsset(writer http.ResponseWriter, name, contentTy
 	_, _ = writer.Write(data)
 }
 
-// startHeartbeat keeps the operator session alive once a browser has
-// activated. The session itself opens on the first room request.
-func (launcher *launcher) startHeartbeat() {
-	launcher.heartbeatOnce.Do(func() {
-		heartbeatContext, heartbeatCancel := context.WithCancel(context.Background())
-		launcher.mu.Lock()
-		if launcher.stopping {
-			launcher.mu.Unlock()
-			heartbeatCancel()
-			return
-		}
-		launcher.heartbeatCancel = heartbeatCancel
-		launcher.mu.Unlock()
-		go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval)
-	})
-}
-
 // browserPresence is a launcher-local stream that tells an open tab the
 // client is still running. It deliberately does not depend on the core Unix
 // server, so a tab can tell "client gone" from "room temporarily unavailable".
@@ -482,12 +463,12 @@ func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *h
 		return
 	}
 	defer grant.done()
-	tab, ok := browserTab(request)
+	tab, load, ok := browserPair(request)
 	if !ok {
 		http.Error(writer, "invalid browser tab", http.StatusBadRequest)
 		return
 	}
-	streamContext, release := launcher.claimTabStream(grant.ctx, grant.clientID, tab, false)
+	streamContext, release := launcher.claimTabStream(grant.ctx, grant.clientID, tab, load, false)
 	defer release()
 	flusher, ok := writer.(http.Flusher)
 	if !ok {
@@ -532,89 +513,92 @@ type TabLeaseAfterFunc func(time.Duration, func()) TabLeaseTimer
 
 type tabLease struct {
 	clientID       string
-	room, presence *tabStream
+	identity       tabLoadKey
+	room, presence map[*tabStream]bool
 	timer          TabLeaseTimer
 	generation     uint64
 }
 
-func browserTab(request *http.Request) (string, bool) {
-	values := request.URL.Query()["tab"]
-	returnValue := ""
-	if len(values) == 1 {
-		returnValue = values[0]
+func browserTab(request *http.Request) (string, bool) { return browserID(request, "tab") }
+func browserID(request *http.Request, name string) (string, bool) {
+	values := request.URL.Query()[name]
+	if len(values) != 1 {
+		return "", false
 	}
-	return returnValue, len(values) == 1 && browserTabPattern.MatchString(returnValue)
+	return values[0], browserTabPattern.MatchString(values[0])
 }
-
+func browserPair(request *http.Request) (string, string, bool) {
+	tab, a := browserID(request, "tab")
+	load, b := browserID(request, "load")
+	return tab, load, a && b
+}
 func withoutTabQuery(values url.Values) url.Values {
 	copy := make(url.Values, len(values))
 	for name, entries := range values {
-		copy[name] = append([]string(nil), entries...)
+		if name != "tab" && name != "load" {
+			copy[name] = append([]string(nil), entries...)
+		}
 	}
-	copy.Del("tab")
 	return copy
 }
-
-func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab string, room bool) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(parent)
-	stream := &tabStream{cancel: cancel}
-	key := clientID + "\x00" + tab
-	launcher.mu.Lock()
+func tabLeaseKey(clientID, tab, load string) string { return clientID + "\x00" + tab + "\x00" + load }
+func (launcher *launcher) leaseLocked(clientID, tab, load string) *tabLease {
+	key := tabLeaseKey(clientID, tab, load)
 	lease := launcher.tabLeases[key]
 	if lease == nil {
-		lease = &tabLease{clientID: clientID}
+		lease = &tabLease{clientID: clientID, identity: tabLoadKey{tab, load}, room: map[*tabStream]bool{}, presence: map[*tabStream]bool{}}
+		if launcher.tabLeases == nil {
+			launcher.tabLeases = map[string]*tabLease{}
+		}
 		launcher.tabLeases[key] = lease
 	}
 	launcher.resetTabDeadlineLocked(key, lease)
+	return lease
+}
+
+// Multiple calls may share a connection. Admission never cancels another call:
+// only the room determines replacement. Each call releases just its own entry.
+func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, load string, room bool) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	stream := &tabStream{cancel: cancel}
+	key := tabLeaseKey(clientID, tab, load)
+	launcher.mu.Lock()
+	lease := launcher.leaseLocked(clientID, tab, load)
 	if room {
-		if lease.room != nil {
-			lease.room.cancel()
-		}
-		lease.room = stream
+		lease.room[stream] = true
 	} else {
-		if lease.presence != nil {
-			lease.presence.cancel()
-		} else {
+		if len(lease.presence) == 0 {
 			launcher.liveTabs++
 			select {
 			case launcher.tabConnected <- struct{}{}:
 			default:
 			}
 		}
-		lease.presence = stream
+		lease.presence[stream] = true
 	}
 	launcher.mu.Unlock()
 	return ctx, func() {
 		cancel()
 		launcher.mu.Lock()
-		if current := launcher.tabLeases[key]; current != nil {
-			if room && current.room == stream {
-				current.room = nil
-			}
-			if !room && current.presence == stream {
-				current.presence = nil
-				if launcher.liveTabs > 0 {
+		current := launcher.tabLeases[key]
+		if current == lease {
+			if room {
+				delete(current.room, stream)
+			} else if current.presence[stream] {
+				delete(current.presence, stream)
+				if len(current.presence) == 0 && launcher.liveTabs > 0 {
 					launcher.liveTabs--
 				}
 			}
-			if current.room == nil && current.presence == nil {
-				if current.timer != nil {
-					current.timer.Stop()
-				}
-				delete(launcher.tabLeases, key)
-			}
+			// Keep the lease until its existing deadline. A reconnect of this same
+			// pair reuses its room connection rather than admitting a new session.
 		}
 		launcher.mu.Unlock()
 	}
 }
-
-func (launcher *launcher) renewTab(clientID, tab string) {
-	key := clientID + "\x00" + tab
+func (launcher *launcher) renewTab(clientID, tab, load string) {
 	launcher.mu.Lock()
-	lease := launcher.tabLeases[key]
-	if lease != nil {
-		launcher.resetTabDeadlineLocked(key, lease)
-	}
+	launcher.leaseLocked(clientID, tab, load)
 	launcher.mu.Unlock()
 }
 
@@ -635,19 +619,22 @@ func (launcher *launcher) expireTab(key string, generation uint64) {
 		return
 	}
 	delete(launcher.tabLeases, key)
-	if lease.presence != nil && launcher.liveTabs > 0 {
+	if len(lease.presence) > 0 && launcher.liveTabs > 0 {
 		launcher.liveTabs--
 	}
-	room, presence := lease.room, lease.presence
 	launcher.mu.Unlock()
-	if room != nil {
-		room.cancel()
+	for stream := range lease.room {
+		stream.cancel()
 	}
-	if presence != nil {
-		presence.cancel()
+	for stream := range lease.presence {
+		stream.cancel()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), launcher.options.ShutdownTimeout)
+	defer cancel()
+	if err := launcher.core.closeTab(ctx, lease.clientID, lease.identity); err != nil {
+		_, _ = fmt.Fprintln(launcherLog, "teamup-webui: close expired tab:", err)
 	}
 }
-
 func (launcher *launcher) cancelTabLeases(clientID string) {
 	var streams []*tabStream
 	launcher.mu.Lock()
@@ -658,20 +645,27 @@ func (launcher *launcher) cancelTabLeases(clientID string) {
 		if lease.timer != nil {
 			lease.timer.Stop()
 		}
-		if lease.room != nil {
-			streams = append(streams, lease.room)
+		for stream := range lease.room {
+			streams = append(streams, stream)
 		}
-		if lease.presence != nil {
-			streams = append(streams, lease.presence)
-			if launcher.liveTabs > 0 {
-				launcher.liveTabs--
-			}
+		for stream := range lease.presence {
+			streams = append(streams, stream)
+		}
+		if len(lease.presence) > 0 && launcher.liveTabs > 0 {
+			launcher.liveTabs--
 		}
 		delete(launcher.tabLeases, key)
 	}
 	launcher.mu.Unlock()
 	for _, stream := range streams {
 		stream.cancel()
+	}
+}
+func (launcher *launcher) closeClientTabs(clientID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), launcher.options.ShutdownTimeout)
+	defer cancel()
+	if err := launcher.core.closeClientTabs(ctx, clientID); err != nil {
+		_, _ = fmt.Fprintln(launcherLog, "teamup-webui: close browser sessions:", err)
 	}
 }
 
@@ -686,16 +680,17 @@ func (launcher *launcher) browserSessionAlive(writer http.ResponseWriter, reques
 		return
 	}
 	var document struct {
-		Tab string `json:"tab"`
+		Tab  string `json:"tab"`
+		Load string `json:"load"`
 	}
 	if !decodeBrowserJSON(writer, request, &document) {
 		return
 	}
-	if !browserTabPattern.MatchString(document.Tab) {
+	if !browserTabPattern.MatchString(document.Tab) || !browserTabPattern.MatchString(document.Load) {
 		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "The browser tab renewal is invalid.", nil)
 		return
 	}
-	launcher.renewTab(grant.clientID, document.Tab)
+	launcher.renewTab(grant.clientID, document.Tab, document.Load)
 	writeBrowserJSON(writer, map[string]int64{"renew_after_ms": (launcher.options.TabLease / 6).Milliseconds()})
 }
 
@@ -724,15 +719,17 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		http.Error(writer, "invalid event-stream origin", http.StatusForbidden)
 		return
 	}
-	var releaseTab func()
+	tab, load, valid := browserPair(request)
+	if !valid {
+		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "A valid browser tab and load are required.", nil)
+		return
+	}
+	request.URL.RawQuery = withoutTabQuery(request.URL.Query()).Encode()
+	grant.ctx = withBrowserConnection(grant.ctx, grant.clientID, tab, load)
+	launcher.renewTab(grant.clientID, tab, load)
 	if isSSE {
-		tab, valid := browserTab(request)
-		if !valid {
-			http.Error(writer, "invalid browser tab", http.StatusBadRequest)
-			return
-		}
-		request.URL.RawQuery = withoutTabQuery(request.URL.Query()).Encode()
-		grant.ctx, releaseTab = launcher.claimTabStream(grant.ctx, grant.clientID, tab, true)
+		var releaseTab func()
+		grant.ctx, releaseTab = launcher.claimTabStream(grant.ctx, grant.clientID, tab, load, true)
 		defer releaseTab()
 	}
 	// Multipart messages stream to core, which owns configured file/count
@@ -904,9 +901,6 @@ func (launcher *launcher) shutdown() error {
 	launcher.mu.Lock()
 	if launcher.activityCancel != nil {
 		launcher.activityCancel()
-	}
-	if launcher.heartbeatCancel != nil {
-		launcher.heartbeatCancel()
 	}
 	launcher.mu.Unlock()
 

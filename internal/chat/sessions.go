@@ -11,7 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
-func (r *Repository) IssueOperatorSession(ctx context.Context, attachHuman bool) (session.Issued, error) {
+func (r *Repository) IssueOperatorSession(ctx context.Context, attachHuman bool, humanKeys ...session.HumanKey) (session.Issued, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.drainRequested.Load() {
@@ -25,16 +25,40 @@ func (r *Repository) IssueOperatorSession(ctx context.Context, attachHuman bool)
 			return session.Issued{}, fmt.Errorf("find human member: %w", err)
 		}
 	}
-	issued, err := r.sessions.Issue(session.IssueRequest{Role: session.RoleOperator, ActingMemberID: humanID})
+	var key *session.HumanKey
+	var prior session.Session
+	if len(humanKeys) > 1 {
+		return session.Issued{}, ErrInvalidRequest
+	}
+	if len(humanKeys) == 1 {
+		value := humanKeys[0]
+		value.Member = humanID
+		key = &value
+		prior, _ = r.sessions.CurrentHumanSession(value)
+	}
+	issued, err := r.sessions.Issue(session.IssueRequest{Role: session.RoleOperator, ActingMemberID: humanID, HumanKey: key})
 	if err != nil {
 		return session.Issued{}, err
 	}
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
-		return insertLogicalSession(ctx, tx, issued.Session, "", "")
+		if err := insertLogicalSession(ctx, tx, issued.Session, "", ""); err != nil {
+			return err
+		}
+		if prior.ID != "" {
+			return terminalizeDurableSessionByID(ctx, tx, prior.ID, r.now().UnixMicro(), "replaced")
+		}
+		return nil
 	})
 	if err != nil {
 		_, _ = r.sessions.Revoke(issued.Handle)
 		return session.Issued{}, err
+	}
+	if prior.ID != "" {
+		_, _ = r.sessions.ReplaceID(prior.ID)
+		r.live.replaceSession(prior.ID)
+	}
+	if key != nil {
+		r.sessions.IndexHumanSession(*key, issued.Session.ID)
 	}
 	if humanID != "" {
 		r.syncLiveMemberAfterCommitLocked(ctx, humanID, true)

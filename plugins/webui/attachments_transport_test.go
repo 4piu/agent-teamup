@@ -10,7 +10,7 @@ import (
 
 func TestAttachmentProxyStreamsMultipartPastJSONCapAndKeepsDownloadHeaders(t *testing.T) {
 	core := newCoreClient("unused", nil)
-	core.handle = testCoreHandle
+	core.tabs = map[tabLoadKey]*tabConn{{testTabID, testLoadID}: {clientID: testClientID, handle: testCoreHandle}}
 	var length int64
 	var readError error
 	core.httpClient.Transport = budgetTransport(func(request *http.Request) (*http.Response, error) {
@@ -30,6 +30,7 @@ func TestAttachmentProxyStreamsMultipartPastJSONCapAndKeepsDownloadHeaders(t *te
 	instance, cookie, _ := activatedTestLauncher(core)
 	call := func(method, route, media string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, "http://127.0.0.1:12345"+route, strings.NewReader(strings.Repeat("x", maximumBrowserBodyBytes+1)))
+		addTestBrowserIdentity(request)
 		request.AddCookie(cookie)
 		request.Header.Set("Origin", "http://127.0.0.1:12345")
 		request.Header.Set("X-Teamup-CSRF", "csrf")

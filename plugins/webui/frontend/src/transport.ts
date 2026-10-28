@@ -1,6 +1,7 @@
 export interface BrowserSession {
   csrfToken: string;
-  tabID?: string;
+  tabID: string;
+  loadID: string;
   wait: () => Promise<(error: unknown) => void>;
   refused: (error: unknown) => void;
   checkStream: () => Promise<void>;
@@ -41,9 +42,13 @@ export const reconnectDelay = (attempt: number): number => Math.min(250 * 2 ** a
 // Decision: bind resources to an explicit authenticated prefix, not the page URL.
 // Serves: a clean project address with scoped cookies. Evidence: fetch, XHR and
 // SSE shared the document base. Alternative: redirects expose it. Cost: one base.
-export function browserURL(path: string, authenticatedBase: string): string {
-  const suffix = path.replace(/^\//, "");
-  return `${authenticatedBase}${suffix}`;
+export function browserURL(path: string, authenticatedBase: string, tabID?: string, loadID?: string): string {
+  const suffix=path.replace(/^\//, "");
+  if (!suffix.startsWith("api/")) return `${authenticatedBase}${suffix}`;
+  if (!tabID || !loadID) throw new Error("The browser tab identity is unavailable.");
+  const [route,query]=suffix.split("?",2), values=new URLSearchParams(query);
+  values.set("tab",tabID);values.set("load",loadID);
+  return `${authenticatedBase}${route}?${values}`;
 }
 export function createBrowserTransport(session: BrowserSession, authenticatedBase: string): RoomTransport {
   return {
@@ -53,11 +58,11 @@ export function createBrowserTransport(session: BrowserSession, authenticatedBas
       const headers = new Headers(init?.headers);
       if (method !== "GET" && method !== "HEAD") headers.set("X-Teamup-CSRF", session.csrfToken);
       if (init?.body instanceof FormData) {
-        try {return await uploadJSON<T>(browserURL(path, authenticatedBase), init, headers);}
+        try {return await uploadJSON<T>(browserURL(path, authenticatedBase, session.tabID, session.loadID), init, headers);}
         catch (error) {refused(error);throw error;}
       }
       let response: Response;
-      try { response = await fetch(browserURL(path, authenticatedBase), {...init, method, headers, credentials: "same-origin"}); }
+      try { response = await fetch(browserURL(path, authenticatedBase, session.tabID, session.loadID), {...init, method, headers, credentials: "same-origin"}); }
       catch (error) { throw new TransportResponseLostError(error, method === "GET" || method === "HEAD"); }
       if (!response.ok) {
         let document: unknown;
@@ -77,7 +82,7 @@ export function createBrowserTransport(session: BrowserSession, authenticatedBas
       try { return (init?.decodeJSON ? init.decodeJSON(await response.text()) : await response.json()) as T; }
       catch (error) { throw new TransportResponseLostError(error, method === "GET" || method === "HEAD"); }
     },
-    events(path: string): EventSourceLike { return sessionEvents(browserURL(path, authenticatedBase), session); },
+    events(path: string): EventSourceLike { return sessionEvents(browserURL(path, authenticatedBase, session.tabID, session.loadID), session); },
     later(callback, milliseconds) { return window.setTimeout(callback, milliseconds); },
     cancelLater(handle) { window.clearTimeout(handle); }
   };
@@ -149,7 +154,8 @@ export function sessionEvents(path: string, session: BrowserSession, reconnect =
   const open = async () => {
     try {
       await session.wait(); if (closed) return;
-      const tabPath = session.tabID ? `${path}${path.includes("?") ? "&" : "?"}tab=${encodeURIComponent(session.tabID)}` : path;
+      const localPresence=path.split("?")[0].endsWith("/browser-presence");
+      const tabPath = localPresence ? `${path}${path.includes("?") ? "&" : "?"}tab=${encodeURIComponent(session.tabID)}&load=${encodeURIComponent(session.loadID)}` : path;
       native = new EventSource(tabPath);
       for (const [type, listener] of listeners) native.addEventListener(type, listener as EventListener);
       native.onopen = () => {retry = 0;stream.onopen?.();};

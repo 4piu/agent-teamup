@@ -26,6 +26,23 @@ import (
 	"time"
 )
 
+const testTabID = "0123456789abcdef0123456789abcdef"
+const testLoadID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func testBrowserContext() context.Context {
+	return withBrowserConnection(context.Background(), testClientID, testTabID, testLoadID)
+}
+func addTestBrowserIdentity(request *http.Request) {
+	q := request.URL.Query()
+	if !q.Has("tab") {
+		q.Set("tab", testTabID)
+	}
+	if !q.Has("load") {
+		q.Set("load", testLoadID)
+	}
+	request.URL.RawQuery = q.Encode()
+}
+
 const testCoreHandle = "core-handle-must-never-reach-browser"
 
 type coreFixture struct {
@@ -80,7 +97,13 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 	switch {
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/sessions/operator":
 		data, _ := io.ReadAll(request.Body)
-		if string(data) != `{"attach_human":true,"connector_protocol":1}` || request.Header.Get("Authorization") != "" {
+		var body struct {
+			Attach   bool   `json:"attach_human"`
+			Protocol int    `json:"connector_protocol"`
+			Client   string `json:"client"`
+			Tab      string `json:"tab"`
+		}
+		if json.Unmarshal(data, &body) != nil || !body.Attach || body.Protocol != 1 || body.Client == "" || !browserTabPattern.MatchString(body.Tab) || request.Header.Get("Authorization") != "" {
 			http.Error(writer, "bad bootstrap", http.StatusBadRequest)
 			return
 		}
@@ -191,7 +214,7 @@ func (fixture *coreFixture) authorized(request *http.Request) bool {
 func TestCoreClientRebootstrapsAfterProcessLocalSessionRejection(t *testing.T) {
 	fixture := newCoreFixture(t)
 	client := newCoreClient(fixture.socketPath, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(testBrowserContext(), time.Second)
 	defer cancel()
 	if err := client.bootstrapOperator(ctx); err != nil {
 		t.Fatal(err)
@@ -367,7 +390,7 @@ const testClientID = "wcl_0123456789abcdef0123456789abcdef"
 // activatedTestLauncher is a bare launcher with one activated client, for
 // handler tests that call the proxy directly; its cookie and CSRF token.
 func activatedTestLauncher(core *coreClient) (*launcher, *http.Cookie, string) {
-	instance := &launcher{core: core, stopped: context.Background(), cookieName: "test-cookie", options: Options{Now: time.Now},
+	instance := &launcher{core: core, stopped: testBrowserContext(), cookieName: "test-cookie", options: Options{Now: time.Now, TabLease: time.Minute, ShutdownTimeout: time.Second, AfterFunc: func(time.Duration, func()) TabLeaseTimer { return &tabTestTimer{} }}, tabLeases: map[string]*tabLease{},
 		trust:     trustDocument{Clients: []trustedClient{{ID: testClientID, CredentialSHA256: credentialDigest("credential")}}},
 		activated: map[string]string{testClientID: "csrf"}, lastUsed: map[string]time.Time{}, registry: map[string]map[*registration]bool{}}
 	return instance, &http.Cookie{Name: "test-cookie", Value: testClientID + ".credential"}, "csrf"
@@ -381,6 +404,9 @@ func browserRequest(t *testing.T, method, target string, cookie *http.Cookie, bo
 	}
 	if cookie != nil {
 		request.AddCookie(cookie)
+	}
+	if strings.Contains(request.URL.Path, "/api/") || strings.HasSuffix(request.URL.Path, "/browser-presence") {
+		addTestBrowserIdentity(request)
 	}
 	return request
 }
@@ -581,7 +607,7 @@ func TestProxyMarksPostCommitResponseLossAndDefinitePreSendFailure(t *testing.T)
 
 	// A failed operator bootstrap happens before this API request is constructed.
 	running.instance.core.mu.Lock()
-	running.instance.core.handle = ""
+	running.instance.core.tabs = map[tabLoadKey]*tabConn{}
 	running.instance.core.mu.Unlock()
 	_ = fixture.server.Close()
 	_ = fixture.listener.Close()
@@ -639,8 +665,8 @@ func TestCoreSSEFlushes(t *testing.T) {
 		cancel   context.CancelFunc
 	}
 	open := func() stream {
-		ctx, cancel := context.WithCancel(context.Background())
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef", nil)
+		ctx, cancel := context.WithCancel(testBrowserContext())
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef&load="+testLoadID, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -667,7 +693,7 @@ func TestCoreSSEFlushes(t *testing.T) {
 	_ = opened.response.Body.Close()
 }
 
-func TestTabLeaseReplacesStreamsAndExpiresBothKinds(t *testing.T) {
+func TestTabLeaseNeverReplacesStreamsAndExpiresAllCalls(t *testing.T) {
 	fixture := newCoreFixture(t)
 	scheduler := &tabTestScheduler{}
 	running := startTestLauncher(t, fixture, Options{TabLease: 180 * time.Second, AfterFunc: scheduler.afterFunc})
@@ -686,7 +712,7 @@ func TestTabLeaseReplacesStreamsAndExpiresBothKinds(t *testing.T) {
 		return response
 	}
 	openPresence := func(tab string) (*http.Response, context.CancelFunc) {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(testBrowserContext())
 		request := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab="+tab, cookie, nil).WithContext(ctx)
 		request.Header.Set("Origin", running.origin)
 		response, err := http.DefaultClient.Do(request)
@@ -716,7 +742,7 @@ func TestTabLeaseReplacesStreamsAndExpiresBothKinds(t *testing.T) {
 
 	replacementEvents := openEvents(firstTab)
 	responses = append(responses, replacementEvents)
-	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 1 })
+	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 2 })
 	replacementPresence, cancelReplacement := openPresence(firstTab)
 	defer cancelReplacement()
 	tabs := liveTabCount()
@@ -728,7 +754,7 @@ func TestTabLeaseReplacesStreamsAndExpiresBothKinds(t *testing.T) {
 	responses = append(responses, secondEvents)
 	secondPresence, cancelSecondPresence := openPresence(secondTab)
 	defer cancelSecondPresence()
-	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 2 && liveTabCount() == 2 })
+	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 3 && liveTabCount() == 2 })
 
 	scheduler.fireCurrent()
 	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 0 && !running.instance.tabLive() })
@@ -776,6 +802,10 @@ func TestEventAndPresenceStreamsRequireValidTab(t *testing.T) {
 	cookie, csrf := signInBrowser(t, running)
 	for _, route := range []string{"/browser-presence", "/browser-presence?tab=BAD", "/browser-presence?tab=0123456789abcdef0123456789abcdef&tab=0123456789abcdef0123456789abcdef", "/api/v1/events?after_sequence=0", "/api/v1/events?tab=BAD"} {
 		request := browserRequest(t, http.MethodGet, running.baseURL+route, cookie, nil)
+		request.URL.RawQuery = strings.SplitN(route, "?", 2)[len(strings.SplitN(route, "?", 2))-1]
+		if !strings.Contains(route, "?") {
+			request.URL.RawQuery = ""
+		}
 		request.Header.Set("Origin", running.origin)
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
@@ -789,7 +819,7 @@ func TestEventAndPresenceStreamsRequireValidTab(t *testing.T) {
 	if fixture.streams.Load() != 0 {
 		t.Fatalf("invalid tabs registered %d core streams", fixture.streams.Load())
 	}
-	alive := browserRequest(t, http.MethodPost, running.baseURL+"/browser-session:alive", cookie, strings.NewReader(`{"tab":"0123456789abcdef0123456789abcdef"}`))
+	alive := browserRequest(t, http.MethodPost, running.baseURL+"/browser-session:alive", cookie, strings.NewReader(`{"tab":"0123456789abcdef0123456789abcdef","load":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`))
 	alive.Header.Set("Origin", running.origin)
 	alive.Header.Set("Content-Type", "application/json")
 	alive.Header.Set("X-Teamup-CSRF", csrf)
@@ -807,8 +837,8 @@ func TestEventAndPresenceStreamsRequireValidTab(t *testing.T) {
 	running.instance.mu.Lock()
 	entries := len(running.instance.tabLeases)
 	running.instance.mu.Unlock()
-	if entries != 0 {
-		t.Fatalf("alive allocated %d unknown tab entries", entries)
+	if entries != 1 {
+		t.Fatalf("alive did not establish one bounded pair lease: %d", entries)
 	}
 	extra := browserRequest(t, http.MethodPost, running.baseURL+"/browser-session:alive", cookie, strings.NewReader(`{"tab":"0123456789abcdef0123456789abcdef","client_id":"wcl_bad"}`))
 	extra.Header.Set("Origin", running.origin)
@@ -831,11 +861,11 @@ func TestTabLeaseStaleTimerAndSlotOnlyCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	roomParent, cancelRoom := context.WithCancel(context.Background())
-	presenceParent, cancelPresence := context.WithCancel(context.Background())
-	room, releaseRoom := launcher.claimTabStream(roomParent, testClientID, "0123456789abcdef0123456789abcdef", true)
-	presence, releasePresence := launcher.claimTabStream(presenceParent, testClientID, "0123456789abcdef0123456789abcdef", false)
-	launcher.renewTab(testClientID, "0123456789abcdef0123456789abcdef")
+	roomParent, cancelRoom := context.WithCancel(testBrowserContext())
+	presenceParent, cancelPresence := context.WithCancel(testBrowserContext())
+	room, releaseRoom := launcher.claimTabStream(roomParent, testClientID, "0123456789abcdef0123456789abcdef", testLoadID, true)
+	presence, releasePresence := launcher.claimTabStream(presenceParent, testClientID, "0123456789abcdef0123456789abcdef", testLoadID, false)
+	launcher.renewTab(testClientID, "0123456789abcdef0123456789abcdef", testLoadID)
 	scheduler.mu.Lock()
 	stale := scheduler.timers[0]
 	current := scheduler.timers[len(scheduler.timers)-1]
@@ -876,7 +906,7 @@ func TestBrowserPresenceSurvivesCoreOutage(t *testing.T) {
 	running := startTestLauncher(t, fixture, Options{})
 	cookie, _ := signInBrowser(t, running)
 
-	wrongOrigin := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", cookie, nil)
+	wrongOrigin := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef&load="+testLoadID, cookie, nil)
 	wrongOrigin.Header.Set("Origin", "http://127.0.0.1:1")
 	response, err := http.DefaultClient.Do(wrongOrigin)
 	if err != nil {
@@ -887,8 +917,8 @@ func TestBrowserPresenceSurvivesCoreOutage(t *testing.T) {
 	}
 	_ = response.Body.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", nil)
+	ctx, cancel := context.WithCancel(testBrowserContext())
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef&load="+testLoadID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -986,7 +1016,12 @@ func TestConcurrentLaunchersKeepIndependentBrowserSessions(t *testing.T) {
 func TestHeartbeatRunsUntilShutdown(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 15 * time.Millisecond})
-	_, _ = signInBrowser(t, running)
+	cookie, _ := signInBrowser(t, running)
+	response, err := http.DefaultClient.Do(browserRequest(t, http.MethodGet, running.baseURL+"/api/v1/snapshot", cookie, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
 	waitFor(t, time.Second, func() bool { return fixture.heartbeats.Load() >= 2 })
 	if err := running.instance.shutdown(); err != nil {
 		t.Fatal(err)
@@ -998,7 +1033,7 @@ func TestHeartbeatRunsUntilShutdown(t *testing.T) {
 
 func TestRunUsesInjectedBrowserOpener(t *testing.T) {
 	fixture := newCoreFixture(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(testBrowserContext())
 	defer cancel()
 	opened := make(chan string, 1)
 	err := Run(ctx, testBootstrap(t, fixture.socketPath), Options{
@@ -1025,7 +1060,7 @@ func TestRunUsesInjectedBrowserOpener(t *testing.T) {
 func TestRunCancelsHungBrowserOpenerOnStop(t *testing.T) {
 	fixture := newCoreFixture(t)
 	openerStopped := make(chan struct{})
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	ctx, cancel := context.WithTimeout(testBrowserContext(), 40*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	err := Run(ctx, testBootstrap(t, fixture.socketPath), Options{
@@ -1158,7 +1193,7 @@ func TestBrowserSessionUseKeepsMutationChecks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			core := newCoreClient("unused", nil)
-			core.handle = testCoreHandle
+			core.tabs = map[tabLoadKey]*tabConn{{testTabID, testLoadID}: {clientID: testClientID, handle: testCoreHandle}}
 			core.httpClient.Transport = budgetTransport(func(request *http.Request) (*http.Response, error) {
 				calls++
 				if request.Method != http.MethodPost || request.URL.Path != "/v1/activity" || request.Header.Get(intentHeader) != intentUse || request.Body != nil {
@@ -1168,6 +1203,7 @@ func TestBrowserSessionUseKeepsMutationChecks(t *testing.T) {
 			})
 			instance, cookie, _ := activatedTestLauncher(core)
 			request := httptest.NewRequest(tc.method, origin+tc.route, nil)
+			addTestBrowserIdentity(request)
 			request.AddCookie(cookie)
 			request.Header.Set("Origin", tc.origin)
 			request.Header.Set("X-Teamup-CSRF", tc.csrf)
@@ -1203,7 +1239,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 	}
 	seen := map[string]observed{}
 	core := newCoreClient("unused", nil)
-	core.handle = testCoreHandle
+	core.tabs = map[tabLoadKey]*tabConn{{testTabID, testLoadID}: {clientID: testClientID, handle: testCoreHandle}}
 	core.httpClient.Transport = budgetTransport(func(request *http.Request) (*http.Response, error) {
 		if _, bounded := request.Context().Deadline(); bounded {
 			t.Fatalf("%s %s gained a deadline", request.Method, request.URL.Path)
@@ -1231,6 +1267,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 			body = strings.NewReader(tc.body)
 		}
 		request := httptest.NewRequest(tc.method, testOrigin+tc.path, body)
+		addTestBrowserIdentity(request)
 		request.AddCookie(cookie)
 		request.Header.Set("Origin", testOrigin)
 		request.Header.Set("X-Teamup-CSRF", "csrf")
@@ -1286,7 +1323,7 @@ func TestCoreClientIntentAndGoneServerClose(t *testing.T) {
 	client.httpClient.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", fixture.socketPath)
 	}}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(testBrowserContext(), time.Second)
 	defer cancel()
 	if err := client.bootstrapOperator(ctx); err != nil {
 		t.Fatal(err)
@@ -1350,18 +1387,18 @@ func TestCoreGoneOnlyForVerifiedAbsence(t *testing.T) {
 	}
 	// close keeps a non-absence dial failure as an error.
 	client := newCoreClient("unused", nil)
-	client.handle = testCoreHandle
+	client.tabs = map[tabLoadKey]*tabConn{{testTabID, testLoadID}: {clientID: testClientID, handle: testCoreHandle}}
 	client.httpClient.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 		return nil, dial(syscall.EACCES)
 	}}
-	if err := client.close(context.Background()); err == nil {
+	if err := client.close(testBrowserContext()); err == nil {
 		t.Fatal("a permission failure on close was treated as a clean close")
 	}
 }
 
 func TestRunPrintsStartupAndSurvivesBrowserOpenFailure(t *testing.T) {
 	fixture := newCoreFixture(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(testBrowserContext())
 	defer cancel()
 	var output safeBuffer
 	done := make(chan error, 1)
@@ -1432,7 +1469,7 @@ func TestUseWakesStoppedCoreButPassiveDoesNot(t *testing.T) {
 		return nil
 	}
 	client := newCoreClient(fixture.socketPath, wake)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(testBrowserContext(), 2*time.Second)
 	defer cancel()
 	if _, err := client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil, intentPassive); err == nil {
 		t.Fatal("passive request reached a stopped core")
@@ -1464,8 +1501,8 @@ func TestLiveTabPulsesActivity(t *testing.T) {
 	if fixture.activities.Load() != 0 {
 		t.Fatalf("activity sent with no tab connected: %d", fixture.activities.Load())
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", nil)
+	ctx, cancel := context.WithCancel(testBrowserContext())
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef&load="+testLoadID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1504,7 +1541,7 @@ func TestWakeHonorsCallerCancellation(t *testing.T) {
 		close(wakeCancelled)
 		return ctx.Err()
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(testBrowserContext(), 50*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	if err := client.bootstrapOperator(ctx); err == nil {
@@ -1519,15 +1556,15 @@ func TestWakeHonorsCallerCancellation(t *testing.T) {
 		t.Fatal("request did not end with its context")
 	}
 	// The slot is free again: a new, already-cancelled request does not wait.
-	cancelled, cancelNow := context.WithCancel(context.Background())
+	cancelled, cancelNow := context.WithCancel(testBrowserContext())
 	cancelNow()
 	if err := client.wakeOnce(cancelled); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled wake = %v", err)
 	}
-	closeContext, cancelClose := context.WithTimeout(context.Background(), time.Second)
+	closeContext, cancelClose := context.WithTimeout(testBrowserContext(), time.Second)
 	defer cancelClose()
 	_ = client.close(closeContext)
-	if err := client.wakeOnce(context.Background()); err == nil {
+	if err := client.wakeOnce(testBrowserContext()); err == nil {
 		t.Fatal("closed client woke the server")
 	}
 	if wakes.Load() != 1 {
@@ -1652,7 +1689,7 @@ func TestStartupWarnsOnlyForPlainHTTPBeyondLoopback(t *testing.T) {
 		{"127.0.0.1:0", "https://example.com/teamup/", false}, {"127.0.0.1:0", "http://example.com/teamup/", true},
 	} {
 		listen, warn := test.listen, test.warn
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(testBrowserContext())
 		var output safeBuffer
 		err := Run(ctx, testBootstrap(t, fixture.socketPath), Options{
 			Listen: listen, PublicURL: test.publicURL, ShutdownTimeout: time.Second, Output: &output,
@@ -1674,7 +1711,7 @@ func TestShutdownEndsProxiedEventStreams(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{ShutdownTimeout: 10 * time.Second})
 	cookie, _ := signInBrowser(t, running)
-	request, err := http.NewRequest(http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef", nil)
+	request, err := http.NewRequest(http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef&load="+testLoadID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1825,18 +1862,18 @@ func TestTwoProjectsBehindHTTPSPathProxy(t *testing.T) {
 		if response, _ := do(http.MethodGet, authenticated+"app.js", "", "", ""); response.StatusCode != http.StatusOK {
 			t.Fatalf("authenticated asset %s = %s", prefix, response.Status)
 		}
-		if response, data := do(http.MethodGet, authenticated+"api/v1/snapshot", "", "", ""); response.StatusCode != http.StatusOK {
+		if response, data := do(http.MethodGet, authenticated+"api/v1/snapshot?tab="+testTabID+"&load="+testLoadID, "", "", ""); response.StatusCode != http.StatusOK {
 			t.Fatalf("snapshot %s = %s %s", prefix, response.Status, data)
 		}
-		if response, _ := do(http.MethodPost, authenticated+"api/v1/session:use", publicOrigin, "", ""); response.StatusCode != http.StatusForbidden {
+		if response, _ := do(http.MethodPost, authenticated+"api/v1/session:use?tab="+testTabID+"&load="+testLoadID, publicOrigin, "", ""); response.StatusCode != http.StatusForbidden {
 			t.Fatalf("write without CSRF %s = %s", prefix, response.Status)
 		}
-		if response, data := do(http.MethodPost, authenticated+"api/v1/session:use", publicOrigin, activation.CSRF, ""); response.StatusCode != http.StatusNoContent {
+		if response, data := do(http.MethodPost, authenticated+"api/v1/session:use?tab="+testTabID+"&load="+testLoadID, publicOrigin, activation.CSRF, ""); response.StatusCode != http.StatusNoContent {
 			t.Fatalf("write %s = %s %s", prefix, response.Status, data)
 		}
 
 		// The core event stream flows through the proxy.
-		request, err := http.NewRequest(http.MethodGet, authenticated+"api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef", nil)
+		request, err := http.NewRequest(http.MethodGet, authenticated+"api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef&load="+testLoadID, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,0 +1,125 @@
+package webui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestCoreTabSingleFlightAndRoomReplacement(t *testing.T) {
+	client := newCoreClient("unused", nil)
+	var mu sync.Mutex
+	boots := 0
+	current := map[string]string{}
+	owners := map[string]string{}
+	client.httpClient.Transport = budgetTransport(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		status := 200
+		body := `{}`
+		if req.URL.Path == "/v1/sessions/operator" {
+			var d struct {
+				Client string          `json:"client"`
+				Tab    string          `json:"tab"`
+				Load   json.RawMessage `json:"load"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&d); err != nil || d.Client != testClientID || d.Load != nil {
+				t.Errorf("bootstrap identity %v %v", d, err)
+			}
+			boots++
+			handle := fmt.Sprintf("fake-%d", boots)
+			key := d.Client + "/" + d.Tab
+			current[key] = handle
+			owners[handle] = key
+			status = 201
+			body = fmt.Sprintf(`{"session_handle":%q,"connector_protocol":1}`, handle)
+		} else {
+			handle := strings.TrimPrefix(req.Header.Get("Authorization"), "TeamupSession ")
+			if current[owners[handle]] != handle {
+				status = 401
+				body = `{"error":{"code":"replaced","message":"room's original refusal"}}`
+			}
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	a := testBrowserContext()
+	b := withBrowserConnection(context.Background(), testClientID, strings.Repeat("b", 32), testLoadID)
+	get := func(ctx context.Context) int {
+		res, err := client.authorizedRequest(ctx, "GET", "/v1/snapshot", nil, nil, intentPassive)
+		if err != nil {
+			t.Error(err)
+			return 0
+		}
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	var group sync.WaitGroup
+	for range 20 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			if get(a) != 200 {
+				t.Error("first tab refused")
+			}
+		}()
+	}
+	group.Wait()
+	if boots != 1 {
+		t.Fatalf("single-flight %d", boots)
+	}
+	if get(b) != 200 || boots != 2 {
+		t.Fatal("independent tab failed")
+	}
+	duplicate := withBrowserConnection(context.Background(), testClientID, testTabID, strings.Repeat("c", 32))
+	if get(duplicate) != 200 || boots != 3 {
+		t.Fatal("new load did not bootstrap")
+	}
+	res, err := client.authorizedRequest(a, "GET", "/v1/snapshot", nil, nil, intentPassive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 401 || string(data) != `{"error":{"code":"replaced","message":"room's original refusal"}}` || boots != 3 {
+		t.Fatalf("not genuine replacement: %d %s, boots %d", res.StatusCode, data, boots)
+	}
+	if get(b) != 200 {
+		t.Fatal("replacement affected other tab")
+	}
+	client.mu.Lock()
+	count := len(client.tabs)
+	client.mu.Unlock()
+	if count != 2 {
+		t.Fatalf("ended connection retained: %d", count)
+	}
+}
+func TestSamePairStreamAdmissionDoesNotCancel(t *testing.T) {
+	fixture := newCoreFixture(t)
+	l, err := newLauncher(testBootstrap(t, fixture.socketPath), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, one := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID, true)
+	defer one()
+	second, two := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID, true)
+	defer two()
+	select {
+	case <-first.Done():
+		t.Fatal("launcher decided replacement")
+	case <-second.Done():
+		t.Fatal("new call ended")
+	default:
+	}
+	one()
+	select {
+	case <-second.Done():
+		t.Fatal("sibling release cancelled current stream")
+	default:
+	}
+	l.cancelTabLeases("")
+}

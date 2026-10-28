@@ -76,8 +76,12 @@ type Config struct {
 // session's identifier on the wire; Manager resolves it to the session.
 type Credential string
 
+// HumanKey is the room-owned identity of one human browser tab.
+type HumanKey struct{ Member, Client, Tab string }
+
 // Session is a snapshot of logical session state.
 type Session struct {
+	HumanKey         *HumanKey
 	ID               string
 	ConnectionID     string
 	ServerInstanceID string
@@ -100,6 +104,7 @@ type Issued struct {
 }
 
 type IssueRequest struct {
+	HumanKey        *HumanKey
 	Role            Role
 	ActingMemberID  string
 	ActingServiceID string
@@ -125,6 +130,7 @@ type Manager struct {
 	entropy                 io.Reader
 	byHandle                map[Credential]*record
 	byID                    map[string]Credential
+	byHumanKey              map[HumanKey]string
 }
 
 func NewManager(serverInstanceID string, config Config) (*Manager, error) {
@@ -164,6 +170,7 @@ func NewManager(serverInstanceID string, config Config) (*Manager, error) {
 		entropy:                 config.Entropy,
 		byHandle:                make(map[Credential]*record),
 		byID:                    make(map[string]Credential),
+		byHumanKey:              make(map[HumanKey]string),
 	}, nil
 }
 
@@ -215,6 +222,10 @@ func (m *Manager) Snapshots() []Session {
 }
 
 func (m *Manager) Issue(request IssueRequest) (Issued, error) {
+	if request.HumanKey != nil && (request.Role != RoleOperator || request.HumanKey.Member != request.ActingMemberID || request.HumanKey.Client == "" || request.HumanKey.Tab == "") {
+		return Issued{}, errors.New("human key requires an operator and its member, client and tab")
+	}
+
 	switch request.Role {
 	case RoleOperator:
 		if request.ActingServiceID != "" {
@@ -268,6 +279,7 @@ func (m *Manager) Issue(request IssueRequest) (Issued, error) {
 		now := m.clock.Now().UTC()
 		snapshot := Session{
 			ID:               id,
+			HumanKey:         cloneHumanKey(request.HumanKey),
 			ConnectionID:     hex.EncodeToString(connectionRaw),
 			ServerInstanceID: m.serverInstanceID,
 			Role:             request.Role,
@@ -474,4 +486,55 @@ func ParseAuthorizationHeader(header http.Header) (Credential, error) {
 		}
 	}
 	return ParseAuthorizationValues(values)
+}
+
+func cloneHumanKey(key *HumanKey) *HumanKey {
+	if key == nil {
+		return nil
+	}
+	copy := *key
+	return &copy
+}
+
+// CurrentHumanSession is read under the repository's admission lock; publication
+// of the successor index is separate from Issue so a failed durable write cannot
+// evict its predecessor.
+func (m *Manager) CurrentHumanSession(key HumanKey) (Session, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	handle, ok := m.byID[m.byHumanKey[key]]
+	if !ok {
+		return Session{}, false
+	}
+	rec := m.byHandle[handle]
+	if rec.session.Status != StatusActive {
+		return Session{}, false
+	}
+	return rec.session, true
+}
+func (m *Manager) IndexHumanSession(key HumanKey, id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if handle, ok := m.byID[id]; ok {
+		rec := m.byHandle[handle]
+		if rec.session.Status == StatusActive && rec.session.HumanKey != nil && *rec.session.HumanKey == key {
+			m.byHumanKey[key] = id
+		}
+	}
+}
+func (m *Manager) PurgeEnded() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cutoff := m.clock.Now().UTC().Add(-m.leaseDuration)
+	for handle, rec := range m.byHandle {
+		s := rec.session
+		if s.Status == StatusActive || s.ClosedAt.After(cutoff) {
+			continue
+		}
+		delete(m.byHandle, handle)
+		delete(m.byID, s.ID)
+		if s.HumanKey != nil && m.byHumanKey[*s.HumanKey] == s.ID {
+			delete(m.byHumanKey, *s.HumanKey)
+		}
+	}
 }

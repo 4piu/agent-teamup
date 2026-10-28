@@ -1,4 +1,4 @@
-import {afterEach,it,expect,vi} from "vitest";
+import {afterEach,beforeEach,it,expect,vi} from "vitest";
 import {BrowserAccess} from "./browser-session";
 import {createBrowserTransport,HTTPError} from "./transport";
 const entry={projectID:"p",publicPrefix:"/p/"},path=`/p/c/${"n".repeat(43)}/`;
@@ -40,3 +40,5 @@ it("a waiter spanning activation captures the ready generation actually selected
  // The refusal was bound to the generation actually selected, so it is current: AT-122 A2 starts a silent re-activation, not a denial.
  expect(access.state).toBe("activating");await access.wait();expect(access.state).toBe("ready");expect(activation).toHaveBeenCalledTimes(3);
 });
+
+beforeEach(()=>{const data=new Map<string,string>();vi.stubGlobal("sessionStorage",{getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>{data.set(key,value);},removeItem:(key:string)=>{data.delete(key);}});});

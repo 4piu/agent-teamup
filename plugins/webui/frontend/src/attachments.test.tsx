@@ -44,10 +44,10 @@ describe("attachments", () => {
   it("never renders images inline and keeps removed names without links", () => {
     const item = {id: "att_x", file_name: "<image>.png", media_type: "image/png", size_bytes: 1, sha256: "a".repeat(64), removed: false};
     const base = `/public/c/${"a".repeat(43)}/`;
-    const html = renderToStaticMarkup(<BrowserResources base={base}><AttachmentItem item={item} controller={{} as RoomController} owner={false} /></BrowserResources>);
+    const html = renderToStaticMarkup(<BrowserResources tabID={"a".repeat(32)} loadID={"b".repeat(32)} base={base}><AttachmentItem item={item} controller={{} as RoomController} owner={false} /></BrowserResources>);
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;image&gt;.png");
-    const removed = renderToStaticMarkup(<BrowserResources base={base}><AttachmentItem item={{...item, removed: true}} controller={{} as RoomController} owner /></BrowserResources>);
+    const removed = renderToStaticMarkup(<BrowserResources tabID={"a".repeat(32)} loadID={"b".repeat(32)} base={base}><AttachmentItem item={{...item, removed: true}} controller={{} as RoomController} owner /></BrowserResources>);
     expect(removed).toContain("removed");
     expect(removed).not.toContain("href=");
   });

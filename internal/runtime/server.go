@@ -255,6 +255,10 @@ waitForStop:
 				server.beginDrain()
 				break waitForStop
 			}
+			if err := server.repository.SweepEndedSessions(context.Background()); err != nil {
+				server.beginDrain()
+				break waitForStop
+			}
 			if server.pluginHost != nil {
 				if err := server.pluginHost.ReapExpired(context.Background()); err != nil {
 					server.beginDrain()
@@ -424,6 +428,10 @@ func (server *childServer) initializeDomain() error {
 		return fmt.Errorf("open project chat database: %w", err)
 	}
 	roomConfig.attachMembers(store)
+	if err := chat.DeleteEndedSessionsAtStartup(context.Background(), store); err != nil {
+		_ = store.Close()
+		return fmt.Errorf("clean ended sessions at startup: %w", err)
+	}
 	// The gate exists before any repository, because every hold creator
 	// reserves through it.
 	server.idleTimeout = time.Duration(running.IdleTimeoutMS) * time.Millisecond
