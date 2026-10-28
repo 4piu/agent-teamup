@@ -69,7 +69,10 @@ test("connection loss greys the profile dot without changing declared status", a
   const picker = await ownProfile(page);
   const dot = picker.locator(".declared-status-dot");
   await expect(dot).toHaveAttribute("data-status", "available");
+  const notice = page.locator(".ui-notice-stack .ui-alert");
+  const lossAt = Date.now();
   await request.post(`${mock}/test/core-down`);
+  await expect(notice.locator(".ui-alert-title")).toHaveText("Lost the live connection. Reconnecting…", {timeout: Math.max(1, lossAt + 1000 - Date.now())});
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "disconnected", {timeout: 15000});
   await expect(dot).toHaveAttribute("data-status", "offline");
   await expect(picker).toHaveAttribute("data-status", "available"); await expect(picker).toHaveAttribute("title", /Offline/);
@@ -78,13 +81,19 @@ test("connection loss greys the profile dot without changing declared status", a
     await page.keyboard.press("Escape");
     await expect.poll(async () => { const box = (await page.locator("#channel-panel").boundingBox())!; return box.x + box.width; }).toBeLessThanOrEqual(0);
   }
-  const notice = page.locator(".ui-notice-stack .ui-alert");
-  await expect(notice.locator(".ui-alert-title")).toHaveText("Disconnected.");
-  await expect(notice.locator(".ui-alert-detail")).toHaveText("The room returned an error.");
-  await expect(notice.getByRole("button", {name: "Retry", exact: true})).toBeVisible();
+  // P7 A6.4/A9.2/A26: loss has one notice, no extra detail or live Retry.
+  await expect(notice).toHaveCount(1);
+  await expect(notice.locator(".ui-alert-title")).toHaveText("Lost the live connection. Reconnecting…");
+  await expect(notice.locator(".ui-alert-detail")).toHaveCount(0);
+  await expect(notice.getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);
   await expect(notice).not.toContainText(/502|`/);
   await page.screenshot({path: info.outputPath("disconnected-notice.png")});
   await request.post(`${mock}/test/core-up`);
+  // Recovery must be automatic; no click substitutes for the live reconnect.
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 11000});
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByText(/Connected(?: again)?/, {exact: true})).toHaveCount(0);
   await ownProfile(page);
   await expect(dot).toHaveAttribute("data-status", "available", {timeout: 15000});
+  await expect(picker).toHaveAttribute("data-status", "available");
 });
