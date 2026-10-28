@@ -25,9 +25,7 @@ func (f *fixture) p4Channel(h, name string) string {
 	r := f.p4JSON("POST", "/v1/channels", h, map[string]any{"name": name})
 	p4Check(f.t, r, 201, "")
 	var d struct {
-		Channel struct {
-			ID string `json:"id"`
-		}
+		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(r.body, &d)
 	if d.ID == "" {
@@ -39,9 +37,7 @@ func (f *fixture) p4Cohort(op, ch string, ids ...string) {
 	r := f.p4Request("GET", "/v1/channels/"+ch, op, nil, "")
 	p4Check(f.t, r, 200, "")
 	var d struct {
-		Channel struct {
-			Revision int `json:"revision"`
-		}
+		Revision int `json:"revision"`
 	}
 	_ = json.Unmarshal(r.body, &d)
 	p4Check(f.t, f.p4JSON("PUT", "/v1/channels/"+ch+"/cohort", op, map[string]any{"expected_revision": d.Revision, "member_ids": ids}), 200, "")
