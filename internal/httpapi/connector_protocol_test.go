@@ -58,6 +58,7 @@ func TestConnectorProtocolMalformedValuesAreInvalidRequests(t *testing.T) {
 			for _, route := range []struct{ path, body string }{
 				{"/v1/sessions/operator", `{"attach_human":false,"connector_protocol":` + value + `}`},
 				{"/v1/sessions/agent", strings.TrimSuffix(buildBootstrap(""), "}") + `,"connector_protocol":` + value + `}`},
+				{"/v1/sessions/agent:join", `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"malformed","display_name":"Worker","idempotency_key":"malformed-protocol","connector_protocol":` + value + `}`},
 			} {
 				response := fixture.rawRequest(http.MethodPost, route.path, route.body, "", nil)
 				if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_request"`) ||

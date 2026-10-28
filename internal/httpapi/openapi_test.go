@@ -393,8 +393,15 @@ func TestOpenAPIBootstrapResponsesStateTheRoomProtocol(t *testing.T) {
 	}
 	details, _ := resolveJSONPointer(root, "components/schemas/ErrorDetails/properties").(map[string]any)
 	for _, field := range []string{"connector_protocol", "min_connector_protocol"} {
-		if _, present := details[field]; !present {
+		declared, present := details[field].(map[string]any)
+		if !present {
 			t.Errorf("ErrorDetails does not declare %s", field)
+			continue
+		}
+		// A refusal states the ROOM's protocol and minimum, which are at least 1;
+		// the request field (minimum 0) is a different thing.
+		if declared["minimum"] != float64(1) || declared["maximum"] != nil {
+			t.Errorf("ErrorDetails.%s must be the room's value (minimum 1, no request maximum): %v", field, declared)
 		}
 	}
 	for _, name := range []string{"AgentBootstrapRequest", "AgentJoinRequest"} {
