@@ -1764,7 +1764,7 @@ describe("W-6 connection behavior", () => {
     }
     expect(blocked(controller)).toBe("teamup_updated");
     expect(sinceRefusedReopen ?? 0).toBeLessThanOrEqual(1000);
-    expect(transport.requests.slice(before)).toEqual(["/api/v1/events?after_sequence=6", "/api/v1/project/limits"]);
+    expect(transport.requests.slice(before)).toEqual(["/api/v1/events?after_sequence=6", "/api/v1/room/instructions"]);
     const streams = transport.sources.length;
     expect(transport.timers.filter((timer, at) => !timer.cancelled && !ran.has(at))).toHaveLength(0);
     expect(transport.sources).toHaveLength(streams);
@@ -1784,10 +1784,32 @@ describe("W-6 connection behavior", () => {
     transport.sources[1].onerror?.();
     transport.runTimer(transport.timers.length - 1);
     await settle();
-    expect(transport.requests.slice(before)).toEqual(["/api/v1/events?after_sequence=6", "/api/v1/project/limits", "/api/v1/events?after_sequence=6"]);
+    expect(transport.requests.slice(before)).toEqual(["/api/v1/events?after_sequence=6", "/api/v1/room/instructions", "/api/v1/events?after_sequence=6"]);
     expect(controller.current().live?.runtime.state).toBe("working");
     transport.sources[2].onopen?.();
     expect(controller.current().connection).toBe("connected");
     expect(blocked(controller)).toBeUndefined();
+  });
+  // P7 A17: only a refusal stops the tab. Any other probe result (another status, or no answer at all) still reopens from
+  // the same cursor, so a route problem can never stall reconnection.
+  it("a probe answered with anything but a refusal still reopens from the same cursor", async () => {
+    for (const answer of [new HTTPError(404, {error: {code: "not_found"}}), new HTTPError(502, {error: {code: "upstream_unavailable"}}), new TypeError("Failed to fetch")]) {
+      const {transport, controller} = await started([snapshot(4), page(3), answer]);
+      const first = transport.sources[0];
+      first.onopen?.();
+      first.emit("live.snapshot", live("working"));
+      first.emit("durable.cursor", {through_sequence: 6});
+      const before = transport.requests.length;
+      first.onerror?.();
+      transport.runTimer(transport.timers.length - 1);
+      await settle();
+      transport.sources[1].onerror?.();
+      transport.runTimer(transport.timers.length - 1);
+      await settle();
+      expect(transport.requests.slice(before)).toEqual(["/api/v1/events?after_sequence=6", "/api/v1/room/instructions", "/api/v1/events?after_sequence=6"]);
+      transport.sources[2].onopen?.();
+      expect(controller.current().connection).toBe("connected");
+      expect(blocked(controller)).toBeUndefined();
+    }
   });
 });
