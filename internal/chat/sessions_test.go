@@ -57,6 +57,14 @@ func TestFailedHumanReplacementLeavesPriorSessionLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stream, _, err := room.repo.RegisterLive(room.ctx, first.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.repo.UnregisterLive(stream)
+	if _, err := room.repo.CaptureLive(room.ctx, stream); err != nil {
+		t.Fatal(err)
+	}
 	_, err = room.store.DB().Exec(`CREATE TRIGGER s5_reject BEFORE INSERT ON logical_sessions BEGIN SELECT RAISE(ABORT, 'injected admission failure'); END`)
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +76,19 @@ func TestFailedHumanReplacementLeavesPriorSessionLive(t *testing.T) {
 		t.Fatalf("prior session lost: %v", err)
 	}
 	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "active", first.Session.ID)
+	key.Member = room.boot.Human.ID
+	if current, ok := room.sessions.CurrentHumanSession(key); !ok || current.ID != first.Session.ID {
+		t.Fatalf("failed admission lost prior index: %v %v", current, ok)
+	}
+	if events, err := room.repo.DrainLive(stream); err != nil || len(events) != 0 {
+		t.Fatalf("failed admission changed prior stream: %v %v", events, err)
+	}
+	select {
+	case <-stream.Done():
+		t.Fatal("failed admission ended prior stream")
+	default:
+	}
+
 }
 
 func TestEndedSessionReferenceGuardsAndMemoryPurge(t *testing.T) {
