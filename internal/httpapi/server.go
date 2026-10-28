@@ -678,21 +678,25 @@ type sessionDocument struct {
 }
 
 type operatorBootstrapResponse struct {
-	SessionHandle string          `json:"session_handle"`
-	ConnectionID  string          `json:"connection_id"`
-	Session       sessionDocument `json:"session"`
-	Member        *memberDocument `json:"member,omitempty"`
+	SessionHandle        string          `json:"session_handle"`
+	ConnectionID         string          `json:"connection_id"`
+	ConnectorProtocol    int             `json:"connector_protocol"`
+	MinConnectorProtocol int             `json:"min_connector_protocol"`
+	Session              sessionDocument `json:"session"`
+	Member               *memberDocument `json:"member,omitempty"`
 }
 
 type agentBootstrapResponse struct {
-	RoomInstructions roomInstructionsDocument `json:"room_instructions"`
-	SessionHandle    string                   `json:"session_handle"`
-	ConnectionID     string                   `json:"connection_id"`
-	Session          sessionDocument          `json:"session"`
-	Member           memberDocument           `json:"member"`
-	ChannelIDs       []string                 `json:"channel_ids"`
-	Instructions     []instructionDocument    `json:"instructions"`
-	Settings         settings.Snapshot        `json:"settings"`
+	RoomInstructions     roomInstructionsDocument `json:"room_instructions"`
+	SessionHandle        string                   `json:"session_handle"`
+	ConnectionID         string                   `json:"connection_id"`
+	ConnectorProtocol    int                      `json:"connector_protocol"`
+	MinConnectorProtocol int                      `json:"min_connector_protocol"`
+	Session              sessionDocument          `json:"session"`
+	Member               memberDocument           `json:"member"`
+	ChannelIDs           []string                 `json:"channel_ids"`
+	Instructions         []instructionDocument    `json:"instructions"`
+	Settings             settings.Snapshot        `json:"settings"`
 }
 
 func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *http.Request) {
@@ -705,8 +709,8 @@ func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *htt
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	if body.ConnectorProtocol != connectorprotocol.Current() {
-		writeError(writer, apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: "Teamup was updated. Restart this app to reconnect."})
+	if refusal, refused := protocolRefusal(body.ConnectorProtocol); refused {
+		writeError(writer, refusal)
 		return
 	}
 	if request.URL.RawQuery != "" || body.AttachHuman == nil {
@@ -720,6 +724,7 @@ func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *htt
 	}
 	response := operatorBootstrapResponse{
 		SessionHandle: string(issued.Handle), ConnectionID: issued.Session.ConnectionID, Session: sessionToDocument(issued.Session),
+		ConnectorProtocol: connectorprotocol.Current(), MinConnectorProtocol: connectorprotocol.Minimum(),
 	}
 	if issued.Session.ActingMemberID != "" {
 		member, err := server.repository.GetMember(request.Context(), issued.Session.ActingMemberID)
@@ -749,8 +754,8 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
 		return
 	}
-	if body.ConnectorProtocol != connectorprotocol.Current() {
-		writeError(writer, apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: "Teamup was updated. Restart this app to reconnect."})
+	if refusal, refused := protocolRefusal(body.ConnectorProtocol); refused {
+		writeError(writer, refusal)
 		return
 	}
 	if ValidateAgentBootstrapIdentity(body) != nil ||
@@ -824,14 +829,15 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		return
 	}
 	response := agentBootstrapResponse{
-		RoomInstructions: roomInstructionsToDocument(attachment.RoomInstructions),
-		SessionHandle:    string(attachment.Issued.Handle),
-		ConnectionID:     attachment.Issued.Session.ConnectionID,
-		Session:          sessionToDocument(attachment.Issued.Session),
-		Member:           memberToDocument(attachment.Member),
-		ChannelIDs:       nonNilStrings(attachment.ChannelIDs),
-		Instructions:     instructionsToDocuments(attachment.Instructions),
-		Settings:         server.settingsSnapshot(),
+		RoomInstructions:  roomInstructionsToDocument(attachment.RoomInstructions),
+		SessionHandle:     string(attachment.Issued.Handle),
+		ConnectionID:      attachment.Issued.Session.ConnectionID,
+		ConnectorProtocol: connectorprotocol.Current(), MinConnectorProtocol: connectorprotocol.Minimum(),
+		Session:      sessionToDocument(attachment.Issued.Session),
+		Member:       memberToDocument(attachment.Member),
+		ChannelIDs:   nonNilStrings(attachment.ChannelIDs),
+		Instructions: instructionsToDocuments(attachment.Instructions),
+		Settings:     server.settingsSnapshot(),
 	}
 	server.onPresenceChanged()
 	writeJSON(writer, http.StatusCreated, response)
@@ -851,11 +857,13 @@ type agentJoinRequest struct {
 // agentJoinResponse carries no member for refused_dismissed: the subject has
 // only retired rows and no member was admitted for this key.
 type agentJoinResponse struct {
-	RoomInstructions   *roomInstructionsDocument `json:"room_instructions"`
-	Outcome            string                    `json:"outcome"`
-	Replayed           bool                      `json:"replayed"`
-	Member             *memberDocument           `json:"member"`
-	EnrollmentRevision *int64                    `json:"enrollment_revision"`
+	ConnectorProtocol    int                       `json:"connector_protocol"`
+	MinConnectorProtocol int                       `json:"min_connector_protocol"`
+	RoomInstructions     *roomInstructionsDocument `json:"room_instructions"`
+	Outcome              string                    `json:"outcome"`
+	Replayed             bool                      `json:"replayed"`
+	Member               *memberDocument           `json:"member"`
+	EnrollmentRevision   *int64                    `json:"enrollment_revision"`
 }
 
 // agentJoinHandler records an explicit BYOC enrollment. It never issues a
@@ -875,8 +883,8 @@ func (server *Server) agentJoinHandler(writer http.ResponseWriter, request *http
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
 		return
 	}
-	if body.ConnectorProtocol != connectorprotocol.Current() {
-		writeError(writer, apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: "Teamup was updated. Restart this app to reconnect."})
+	if refusal, refused := protocolRefusal(body.ConnectorProtocol); refused {
+		writeError(writer, refusal)
 		return
 	}
 	identity := AgentBootstrapRequest{
@@ -906,7 +914,8 @@ func (server *Server) agentJoinHandler(writer http.ResponseWriter, request *http
 		writeError(writer, mapError(err))
 		return
 	}
-	response := agentJoinResponse{Outcome: string(result.Outcome), Replayed: result.Replayed}
+	response := agentJoinResponse{Outcome: string(result.Outcome), Replayed: result.Replayed,
+		ConnectorProtocol: connectorprotocol.Current(), MinConnectorProtocol: connectorprotocol.Minimum()}
 	if result.RoomInstructions != nil {
 		policy := roomInstructionsToDocument(*result.RoomInstructions)
 		response.RoomInstructions = &policy
@@ -1165,4 +1174,20 @@ func nonNilStrings(values []string) []string {
 		return []string{}
 	}
 	return values
+}
+
+// protocolRefusal turns a client protocol below the room's minimum into the
+// teamup_updated refusal. The message stays the sentence every client shows;
+// the numbers travel in details for diagnostics.
+func protocolRefusal(client int) (apiError, bool) {
+	err := connectorprotocol.Check(client)
+	if err == nil {
+		return apiError{}, false
+	}
+	var refused *connectorprotocol.RefusedError
+	details := map[string]any{}
+	if errors.As(err, &refused) {
+		details["min_connector_protocol"], details["connector_protocol"] = refused.Minimum, refused.Current
+	}
+	return apiError{Status: http.StatusConflict, Code: "teamup_updated", Message: err.Error(), Details: details}, true
 }

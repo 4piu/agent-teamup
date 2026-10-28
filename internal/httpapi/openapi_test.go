@@ -228,7 +228,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"idempotency_conflict", "revision_conflict", "member_already_online", "member_dismissed", "not_a_member",
 		"stale_session", "channel_archived", "resource_conflict",
 		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
-		"rate_limited", "batch_too_large", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
+		"rate_limited", "teamup_updated", "batch_too_large", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
 		"not_admitted_draining", "hold_released",
 		"cleanup_hold_required", "control_not_consumed", "binding_not_retired", "binding_retired", "control_result_conflict", "native_deletion_unsupported",
 	} {
@@ -360,6 +360,47 @@ func TestOpenAPIConfigSchemasAreClosedAndCarryTheErrorCodes(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("Error code enum misses %s", want)
+		}
+	}
+}
+
+// F3: every bootstrap and join response states the room's protocol and its
+// minimum, and a teamup_updated refusal carries both in its details.
+func TestOpenAPIBootstrapResponsesStateTheRoomProtocol(t *testing.T) {
+	data, err := os.ReadFile("../../protocol/openapi-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root any
+	if err := json.Unmarshal(data, &root); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"BootstrapResponse", "AgentBootstrapResponse", "AgentJoinResponse"} {
+		schema, ok := resolveJSONPointer(root, "components/schemas/"+name).(map[string]any)
+		if !ok {
+			t.Fatalf("missing schema %s", name)
+		}
+		properties, _ := schema["properties"].(map[string]any)
+		required, _ := schema["required"].([]any)
+		for _, field := range []string{"connector_protocol", "min_connector_protocol"} {
+			if _, present := properties[field]; !present {
+				t.Errorf("%s does not declare %s", name, field)
+			}
+			if !containsJSONText(required, field) {
+				t.Errorf("%s does not require %s", name, field)
+			}
+		}
+	}
+	details, _ := resolveJSONPointer(root, "components/schemas/ErrorDetails/properties").(map[string]any)
+	for _, field := range []string{"connector_protocol", "min_connector_protocol"} {
+		if _, present := details[field]; !present {
+			t.Errorf("ErrorDetails does not declare %s", field)
+		}
+	}
+	for _, name := range []string{"AgentBootstrapRequest", "AgentJoinRequest"} {
+		field, _ := resolveJSONPointer(root, "components/schemas/"+name+"/properties/connector_protocol").(map[string]any)
+		if _, exact := field["const"]; exact || field["minimum"] == nil {
+			t.Errorf("%s still pins connector_protocol to one value: %v", name, field)
 		}
 	}
 }
