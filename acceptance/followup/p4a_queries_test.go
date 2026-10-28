@@ -51,9 +51,9 @@ func p4VisibleRoom(t *testing.T) *p4Visibility {
 	v.x = f.p4Channel(h, "hidden-X")
 	v.y = f.p4Channel(h, "visible-Y")
 	v.left = f.p4Channel(h, "left-L")
-	f.p4Cohort(v.operator, v.x, v.humanID, v.n.id)
-	f.p4Cohort(v.operator, v.y, v.humanID, v.m.id, v.n.id)
-	f.p4Cohort(v.operator, v.left, v.humanID, v.m.id, v.n.id)
+	f.p4Cohort(v.operator, v.x, v.n.id)
+	f.p4Cohort(v.operator, v.y, v.m.id, v.n.id)
+	f.p4Cohort(v.operator, v.left, v.m.id, v.n.id)
 	return v
 }
 func (v *p4Visibility) emit(prefix string) (visible, hidden []string) {
@@ -140,7 +140,7 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	if p4Contains(live, "channel.instructions.updated", v.x) {
 		t.Fatalf("hidden X instruction leaked: %s", live.text())
 	}
-	f.p4Cohort(v.operator, v.x, v.humanID, v.n.id, v.m.id)
+	f.p4Cohort(v.operator, v.x, v.n.id, v.m.id)
 	newID := f.p4Send(v.human, v.x, []string{v.m.id, v.n.id}, "joined X", "low")
 	f.p4StreamAssert(live, []string{newID}, hidden)
 	joinedReplay := f.openLedger(v.m.handle, cursor)
@@ -264,7 +264,7 @@ func TestP4aC28bSummaryVisibility(t *testing.T) {
 	visible, _ := v.emit("summary")
 	left := f.p4Send(v.human, v.left, []string{v.m.id}, "left channel", "low")
 	_ = left
-	f.p4Cohort(v.operator, v.left, v.humanID, v.n.id)
+	f.p4Cohort(v.operator, v.left, v.n.id)
 	f.p4Send(v.m.handle, v.base, []string{v.m.id}, "own message", "urgent")
 	s, _ := f.p4Summary(v.m, 0)
 	if s.Count != 2 || s.Normal.Count != 1 || s.Urgent.Count != 1 || s.Low.Count != 0 || s.Low.Oldest != nil {
@@ -311,7 +311,7 @@ func TestP4aC28bInstructionSummary(t *testing.T) {
 	f.p4Instruction(v.operator, "/v1/channels/"+v.y+"/instructions", "Y first")
 	f.p4Instruction(v.operator, "/v1/channels/"+v.x+"/instructions", "X hidden")
 	f.p4Instruction(v.operator, "/v1/channels/"+v.left+"/instructions", "L old")
-	f.p4Cohort(v.operator, v.left, v.humanID, v.n.id)
+	f.p4Cohort(v.operator, v.left, v.n.id)
 	f.p4Instruction(v.operator, "/v1/room/instructions", "room newest")
 	s, _ := f.p4Summary(v.m, start)
 	c := s.Instructions.Changed
