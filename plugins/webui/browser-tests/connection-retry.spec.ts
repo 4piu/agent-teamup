@@ -1,6 +1,9 @@
 import {expect, test} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 
+// P7 A6.4 and A9.2: stream loss has one notice; it recovers automatically.
+const streamLossText = "Lost the live connection. Reconnecting…";
+
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? "4179"}`;
 
 test.beforeEach(async ({request}) => {
@@ -13,11 +16,11 @@ async function forceDisconnected(page: import("@playwright/test").Page) {
   const fail = (route: import("@playwright/test").Route) => reconnect ? route.continue() : route.abort("failed");
   await page.route("**/api/v1/events?*", fail);
   await openPaired(page);
-  await expect(page.getByText("Disconnected.", {exact: true})).toBeVisible();
+  await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
   return () => { reconnect = true; };
 }
 
-test("C-2: Retry completes only when the replacement stream delivers its first valid live snapshot", async ({page}) => {
+test("C-2: Retry completes when the replacement stream opens (P7 A8.1)", async ({page}) => {
   const reconnect = await forceDisconnected(page);
   const requests: string[] = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));
@@ -38,13 +41,14 @@ test("C-2: Retry completes only when the replacement stream delivers its first v
 for (const failure of ["snapshot", "history", "pre-snapshot stream"] as const) {
   test(`C-3: ${failure} failure settles the explicit Retry and leaves it available`, async ({page}) => {
     const reconnect = await forceDisconnected(page);
-    await expect(page.getByText("Can't reach the room.", {exact: true})).toBeVisible();
+    // A6.4/A9.2 replace the old additional unreachable detail with the sole loss notice.
+    await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
     const pattern = failure === "snapshot" ? "**/api/v1/snapshot" : failure === "history" ? "**/api/v1/messages?*" : "**/api/v1/events?*";
     await page.route(pattern, route => route.abort("failed"), {times: 1});
     reconnect();
     await page.getByRole("button", {name: "Retry", exact: true}).click();
     await expect(page.getByRole("button", {name: "Retry", exact: true})).toBeEnabled();
-    await expect(page.getByText("Disconnected.", {exact: true})).toBeVisible();
+    await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
     await expect(page.getByText("Still can't reach the room.", {exact: true})).toBeVisible();
   });
 }
@@ -118,7 +122,7 @@ test("a user retry is visible while its snapshot is pending", async ({page}) => 
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await page.route("**/api/v1/events?*", (route) => route.abort("failed"));
   await page.reload();
-  await expect(page.getByText("Disconnected.", {exact: true})).toBeVisible();
+  await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/api/v1/snapshot", async (route) => { await held; await route.continue(); }, {times: 1});
@@ -131,7 +135,7 @@ test("a user retry is visible while its snapshot is pending", async ({page}) => 
 test("attachment limits load and permit a file send even while live events fail", async ({page}) => {
   await page.route("**/api/v1/events?*", (route) => route.abort("failed"));
   await openPaired(page);
-  await expect(page.getByText("Disconnected.", {exact: true})).toBeVisible();
+  await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
   await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "proof.log", mimeType: "text/plain", buffer: Buffer.from("proof")});
   await expect(page.getByText("Checking file limits…", {exact: true})).toHaveCount(0);
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
