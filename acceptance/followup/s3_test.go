@@ -297,6 +297,8 @@ var s3Defects = []defect{
 	{name: "out of range", content: memberJSON("normal_delay_ms", "-5"), key: "normal_delay_ms"},
 	{name: "not a delivery key", content: memberJSON("excerpt_bytes", "300"), key: "excerpt_bytes"},
 	{name: "retired key", content: memberJSON("agents_after_server_restart", `"restart"`), key: "agents_after_server_restart"},
+	{name: "missing format_version", content: "{\n  \"normal_delay_ms\": 2000\n}\n", key: "format_version"},
+	{name: "wrong format_version", content: fileWith(1, "normal_delay_ms", "2000"), key: "format_version"},
 	{name: "empty file", content: ""},
 	{name: "unreadable", content: memberJSON("normal_delay_ms", "2000"), mode: 0o000},
 }
@@ -481,34 +483,31 @@ func TestFUC1iOneReloadOneEventPerClient(t *testing.T) {
 	if out, code := f.reload(); code != 0 {
 		t.Fatalf("reload: %d\n%s", code, out)
 	}
-	// Case list FUC-1i: each connector gets exactly one config.changed. A21 Q3
-	// may instead give A and B two (their own member event plus the room-wide
-	// one); that is question Q4 to Claude-PM, and perClientEvents below is the
-	// one place that changes.
+	// A27 Q3: a room-wide change that also changes a member's effective values
+	// sends both events. A and B each get their own member event plus the
+	// room-wide one; C, with no override, gets the room-wide event only.
 	for _, m := range []*s3Member{r.a, r.b, r.c} {
 		f.waitFor(10*time.Second, func() bool { return len(memberEventRevisions(m.ledger)) >= 1 }, m.name+"'s events")
 	}
 	time.Sleep(1500 * time.Millisecond)
 	a, b := f.bootstrapOf(r.a), f.bootstrapOf(r.b)
-	for _, m := range []*s3Member{r.a, r.b, r.c} {
-		if got := memberEventRevisions(m.ledger); len(got) != perClientEvents {
-			t.Errorf("%s received %d config.changed (%v), want %d", m.name, len(got), got, perClientEvents)
+	for m, want := range map[*s3Member]int{r.a: 2, r.b: 2, r.c: 1} {
+		if got := memberEventRevisions(m.ledger); len(got) != want {
+			t.Errorf("%s received %d config.changed (%v), want %d", m.name, len(got), got, want)
 		}
 	}
 	if got := memberEventRevisions(r.opLed); len(got) != 1 {
 		t.Errorf("the operator must receive exactly one config.changed, got %v", got)
 	}
-	// Where the event shows its revision, each member's must be its own.
-	if got := memberEventRevisions(r.a.ledger); len(got) == 1 && got[0] != "?" && got[0] != a.Revision && got[0] != f.shownRevision() {
-		t.Errorf("A's event carries %s, neither A's effective revision %s nor the folder revision", got[0], a.Revision)
-	}
-	if got := memberEventRevisions(r.b.ledger); len(got) == 1 && got[0] != "?" && got[0] != b.Revision && got[0] != f.shownRevision() {
-		t.Errorf("B's event carries %s, neither B's effective revision %s nor the folder revision", got[0], b.Revision)
+	// Where an event shows its revision: one is the member's own effective
+	// revision, the other the folder revision (A27 Q3).
+	for m, own := range map[*s3Member]string{r.a: a.Revision, r.b: b.Revision} {
+		got := memberEventRevisions(m.ledger)
+		if len(got) == 2 && got[0] != "?" && !((got[0] == own && got[1] == f.shownRevision()) || (got[1] == own && got[0] == f.shownRevision())) {
+			t.Errorf("%s's events carry %v, want its effective revision %s and the folder revision %s", m.name, got, own, f.shownRevision())
+		}
 	}
 }
-
-// perClientEvents is the number of config.changed one reload gives a connector.
-const perClientEvents = 1
 
 // FUC-1k (A21 Q4): a file left for a dismissed member is repaired, not refused.
 func TestFUC1kDismissedMembersFileIsRepaired(t *testing.T) {
