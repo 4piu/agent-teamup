@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,7 +30,8 @@ func TestCoreClientRefusesARoomBelowItsMinimumAndRemembersIt(t *testing.T) {
 	if fixture.bootstraps.Load() != 1 || fixture.closes.Load() != 1 {
 		t.Fatalf("bootstraps=%d closes=%d, want the issued session closed once", fixture.bootstraps.Load(), fixture.closes.Load())
 	}
-	// Remembered: further use answers the same refusal with no new bootstrap.
+	// The refusal is launcher-wide: another pair must not bootstrap.
+	ctx = withBrowserConnection(ctx, testClientID, strings.Repeat("b", 32), strings.Repeat("c", 32))
 	if _, err := client.operatorHandle(ctx, intentPassive); !errors.As(err, &tooOld) {
 		t.Fatalf("operatorHandle err = %v, want the remembered refusal", err)
 	}

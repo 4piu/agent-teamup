@@ -46,7 +46,8 @@ export function browserURL(path: string, authenticatedBase: string, tabID?: stri
   const suffix=path.replace(/^\//, "");
   if (!suffix.startsWith("api/")) return `${authenticatedBase}${suffix}`;
   if (!tabID || !loadID) throw new Error("The browser tab identity is unavailable.");
-  const [route,query]=suffix.split("?",2), values=new URLSearchParams(query);
+  const separator=suffix.indexOf("?"), route=separator<0?suffix:suffix.slice(0,separator);
+  const values=new URLSearchParams(separator<0?undefined:suffix.slice(separator+1));
   values.set("tab",tabID);values.set("load",loadID);
   return `${authenticatedBase}${route}?${values}`;
 }

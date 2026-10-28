@@ -17,4 +17,12 @@ it("every API resource has one tab/load, retaining ordinary query values",()=>{
  const tab="a".repeat(32),load="b".repeat(32);
  expect(browserURL("/api/v1/messages?limit=3","/c/n/",tab,load)).toBe(`/c/n/api/v1/messages?limit=3&tab=${tab}&load=${load}`);
  expect(browserURL("/api/v1/attachments/a/content?tab=old&load=old","/c/n/",tab,load)).toBe(`/c/n/api/v1/attachments/a/content?tab=${tab}&load=${load}`);
+ expect(new URL("https://example.test"+browserURL("/api/v1/messages?q=why?now","/c/n/",tab,load)).searchParams.get("q")).toBe("why?now");
+});
+
+it("fails visibly on unavailable or malformed saved tab storage without replacing it",()=>{
+ const setItem=vi.fn();vi.stubGlobal("sessionStorage",{getItem:()=>"invalid",setItem,removeItem:vi.fn()});
+ expect(()=>new BrowserAccess({projectID:"p",publicPrefix:"/"},"/c/n/",fetch)).toThrow("stored browser tab ID is invalid");expect(setItem).not.toHaveBeenCalled();
+ vi.stubGlobal("sessionStorage",{getItem:()=>{throw new Error("storage unavailable");},setItem,removeItem:vi.fn()});
+ expect(()=>new BrowserAccess({projectID:"p",publicPrefix:"/"},"/c/n/",fetch)).toThrow("storage unavailable");expect(setItem).not.toHaveBeenCalled();vi.unstubAllGlobals();
 });
