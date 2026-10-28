@@ -523,34 +523,22 @@ func TestFUC7bStatePathInSettingsFileIsNotHonoured(t *testing.T) {
 
 // --- FUC-8c -------------------------------------------------------------------
 
-// FUC-8c (F11): the documentation of `teamup backup` states the local-host
-// limit: a remote host is backed up by its own means. Read-only check.
+// FUC-8c (F11, A14): docs/recovery.md, in its backup section, states the
+// local-host limit in these exact words. Read-only check.
 func TestFUC8cBackupDocsStateTheLocalHostLimit(t *testing.T) {
 	f := newFixture(t)
-	root := f.repoRoot()
-	var docs []string
-	_ = filepath.Walk(filepath.Join(root, "docs"), func(path string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() && strings.HasSuffix(path, ".md") {
-			docs = append(docs, path)
-		}
-		return nil
-	})
-	readme := filepath.Join(root, "README.md")
-	docs = append(docs, readme)
-	var mentions []string
-	for _, path := range docs {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		text := strings.ToLower(string(data))
-		if !strings.Contains(text, "teamup backup") {
-			continue
-		}
-		mentions = append(mentions, path)
-		if strings.Contains(text, "remote host") && strings.Contains(text, "own means") {
-			return
-		}
+	data, err := os.ReadFile(filepath.Join(f.repoRoot(), "docs", "recovery.md"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatalf("no document describing `teamup backup` (found: %v) says that a remote host is backed up by its own means", mentions)
+	const sentence = "A backup includes the databases of hosts running on this machine. A remote host is backed up by its own means."
+	text := string(data)
+	at := strings.Index(text, sentence)
+	if at < 0 {
+		t.Fatalf("docs/recovery.md does not contain the sentence %q", sentence)
+	}
+	heading := strings.LastIndex(text[:at], "\n#")
+	if heading < 0 || !strings.Contains(strings.ToLower(text[heading:at]), "backup") {
+		t.Fatalf("the sentence is not inside a backup section of docs/recovery.md")
+	}
 }
