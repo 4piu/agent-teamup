@@ -117,10 +117,6 @@ func TestFUC2cOtherChatCommandsNeverRateRefused(t *testing.T) {
 	f.up()
 	op := f.operator()
 	agentID := f.enroll("fuc2c", "FUC2c Agent")
-	agent := f.connect("fuc2c", "FUC2c Agent", nil)
-	if agent.Handle == "" {
-		t.Fatalf("fixture precondition: agent connection refused: %d %s", agent.Result.Status, agent.Result.Body)
-	}
 	person := f.sender()
 	channel := f.channelID(op)
 	socket := f.socket()
@@ -154,6 +150,13 @@ func TestFUC2cOtherChatCommandsNeverRateRefused(t *testing.T) {
 			}
 			time.Sleep(300 * time.Millisecond)
 		}
+	}
+
+	// The agent connects only now: a session left idle through a slow setup
+	// would time out and answer 401.
+	agent := f.connect("fuc2c", "FUC2c Agent", nil)
+	if agent.Handle == "" {
+		t.Fatalf("fixture precondition: agent connection refused: %d %s", agent.Result.Status, agent.Result.Body)
 	}
 
 	// Charged arm: 200 question-batch submits by one member.
@@ -504,7 +507,11 @@ func TestFUC7bStatePathInSettingsFileIsNotHonoured(t *testing.T) {
 	}
 	relocated := f.publishDescriptor(filepath.Join(elsewhere, "moved.sqlite3"), "relocated")
 	settings := filepath.Join(active, "session-manager.json")
-	body := fmt.Sprintf(`{"format_version":1,"state_path":%q,"profiles":{}}`+"\n", filepath.Join(elsewhere, "moved.sqlite3"))
+	relative, err := filepath.Rel(active, filepath.Join(elsewhere, "moved.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"format_version":1,"state_path":%q,"profiles":{}}`+"\n", relative)
 	if err := os.WriteFile(settings, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
