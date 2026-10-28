@@ -10,6 +10,7 @@ Rule: **slice** = the observable is at the room API, CLI, a rebuilt connector or
 | FUC-2f page arm | S1 | integration | needs the Web UI plugin and a browser; owned by W-6 |
 | FUC-3a, 3b, 3d | S2 | slice | the three bootstrap routes on a real server |
 | FUC-3c, 3e..3h (client wording in each client) | S2 | integration for the page and any client not rebuilt in S2; slice for the CLI | per client |
+| FUC-3g launcher arm | S2 | slice | TestFUC3gLauncherRefusesOlderRoomWithoutRetry: native Web UI launcher to real room, no frontend/browser page; launcher minimum-2 build, exact 409/text, closed-handle 401 and no second bootstrap during 60 s of requests (A17/A18, delivery assignment 2026-10-28) |
 | FUC-4a, 4b, 4i, 4c..4h, 4j, 4k | S5 | slice for the room's tab handling; integration for anything the launcher or page does | |
 | FUC-5a..5h | S4 | slice (room/CLI); page wording is integration | |
 | FUC-6a..6g | S4 | slice (config_schemas through the room); the Settings page is integration | |
@@ -20,3 +21,4 @@ Rule: **slice** = the observable is at the room API, CLI, a rebuilt connector or
 | FUC-9a..9g | P8 | integration | installed smoke, separately authorized |
 | FUC-10a..10h | S5 | slice | VACUUM INTO copy through the room |
 | FUC-11a, 11bc, 11 default burst, 11e | S1 | slice | plugin changes route on a real server |
+

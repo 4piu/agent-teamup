@@ -21,7 +21,7 @@ var catalog = []catalogRow{
 	{"FUC-2e,2f", []string{"TestFUC2eSendsDuringBackup", "TestFUC2fCommandLineShowsNoRetryText", "TestFUC2fConnectorShowsNoRetryText"}, "S1 piece (2f: command-line and connector arms; the page arm is planned)"},
 	{"FUC-3a,3b", []string{"TestFUC3aMinimumProtocolOnEveryRoute"}, "S2 (coded, not this phase)"},
 	{"FUC-3d", []string{"TestFUC3dProtocolFieldShapes"}, "S2 (coded, not this phase)"},
-	{"FUC-3g", []string{"TestFUC3gClientRefusesARoomBelowItsMinimum", "TestFUC3gConnectorJoinRefusalLeavesOneOfflineMember", "TestFUC3gMissingFieldIsProtocolOne", "TestFUC3gRefusingClientClosesItsSession"}, "S2 slice: CLI and connector arms; the launcher arm (409 room_too_old, no second bootstrap in 60 s) is integration, deferred to the Web UI harness"},
+	{"FUC-3g", []string{"TestFUC3gClientRefusesARoomBelowItsMinimum", "TestFUC3gConnectorJoinRefusalLeavesOneOfflineMember", "TestFUC3gMissingFieldIsProtocolOne", "TestFUC3gRefusingClientClosesItsSession", "TestFUC3gLauncherRefusesOlderRoomWithoutRetry"}, "S2 slice: CLI, connector and launcher-to-room arms; launcher needs no old page (A17/A18)"},
 	{"FUC-3c,3e,3f,3h", nil, "S2: planned"},
 	{"FUC-4a,4b", []string{"TestFUC4TabsCoexistAndReplaceOnlyThemselves"}, "S5 (coded, not this phase)"},
 	{"FUC-4i", []string{"TestFUC4iInvalidTabRefused"}, "S5 (coded, not this phase)"},

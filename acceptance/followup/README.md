@@ -22,3 +22,16 @@ Smallest fail-first command (needs a grant): one build, one test, 60 s cap:
       go test -tags acceptance -count=1 -timeout 2m -run '^TestFUC3aMinimumProtocolOnEveryRoute$' -v ./acceptance/followup
 
 Expected at the base build: fails on protocol 2 being refused.
+
+
+S2 FUC-3g launcher slice uses the same real-room fixture with an externally
+pinned Web UI executable; it starts no browser/frontend. Build that executable
+from the product head with minimum 2, using the single
+`launcherMinimumLinkerSymbol` constant in `launcher_test.go`, then set
+`FU_WEBUI_BINARY` and `FU_WEBUI_EXPECTED_SHA256` alongside the existing exact
+core inputs. Run only `TestFUC3gLauncherRefusesOlderRoomWithoutRetry` (90 s
+passing-path budget; no retry). The transparent recording proxy forwards the
+real core responses; it observes bootstrap/DELETE while the actor makes real
+paired/activated launcher requests. The final oracle checks 409/code/exact
+sentence, exact closed-handle 401 and 60 s without a second bootstrap. The
+first wrong response stops immediately, preserving baseline failure.
