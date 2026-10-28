@@ -33,10 +33,15 @@ def main():
     for name in args.cases:
         if (args.record / 'PREEMPT').exists():
             break
+        # The 10k API population is setup, not the measured <200 ms query.
+        # Its explicit case budget keeps the Go and outer process caps aligned.
+        go_timeout = 300 if name == 'TestP4aC28bFixedSizeAndC33Budget' else 90
+        outer_timeout = go_timeout + 15
         command = [str(binary), '-test.run', '^' + name + '$', '-test.v',
-                   '-test.count=1', '-test.timeout=90s']
+                   '-test.count=1', f'-test.timeout={go_timeout}s']
         item = {'case': name, 'command': command, 'tester_head': head,
                 'tester_binary_sha256': args.sha256,
+                'go_timeout_seconds': go_timeout, 'outer_timeout_seconds': outer_timeout,
                 'core_path': os.environ.get('FU_BINARY'),
                 'core_sha256': os.environ.get('FU_EXPECTED_SHA256'),
                 'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
@@ -46,7 +51,7 @@ def main():
             log.flush()
             try:
                 code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
-                                      timeout=105, check=False).returncode
+                                      timeout=outer_timeout, check=False).returncode
             except subprocess.TimeoutExpired:
                 code = 124
         output = path.read_text()

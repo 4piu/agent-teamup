@@ -417,11 +417,21 @@ func TestP4aRoomOrderAndReceipts(t *testing.T) {
 	}
 }
 func TestP4aC28bFixedSizeAndC33Budget(t *testing.T) {
+	// The API-populated dataset is a prerequisite, separate from the final
+	// measured summary query. Leave cleanup time before either driver cap.
+	const populationBudget = 240 * time.Second
+	if deadline, ok := t.Deadline(); ok && time.Until(deadline) < populationBudget+30*time.Second {
+		t.Fatal("P4A_SETUP_FAILURE: C33 requires -test.timeout=300s (driver outer cap 315s) for API population and cleanup")
+	}
 	f, h := p4Room(t)
 	a := f.p4Actor("volume")
 	ch := f.channelID(h)
 	var small []byte
+	populationStart := time.Now()
 	for i := 1; i <= 10000; i++ {
+		if time.Since(populationStart) >= populationBudget {
+			t.Fatalf("P4A_SETUP_FAILURE: C33 API population exceeded %s after %d of 10000 rows; summary budget not measured", populationBudget, i-1)
+		}
 		f.p4Send(h, ch, []string{a.id}, fmt.Sprintf("volume-%d", i), "normal")
 		if i == 3 {
 			_, small = f.p4Summary(a, 0)
@@ -433,6 +443,7 @@ func TestP4aC28bFixedSizeAndC33Budget(t *testing.T) {
 			}
 		}
 	}
+	t.Logf("C33 API population rows=10000 elapsed=%s", time.Since(populationStart))
 	start := time.Now()
 	s, _ := f.p4Summary(a, 0)
 	elapsed := time.Since(start)
