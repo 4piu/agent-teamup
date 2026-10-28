@@ -23,7 +23,7 @@ type ServiceChangeRateLimited struct {
 }
 
 func (e *ServiceChangeRateLimited) Error() string {
-	return fmt.Sprintf("service change rate exceeded: service_change_rate_per_s is %d and service_change_burst is %d", e.RatePerS, e.Burst)
+	return fmt.Sprintf("service change rate exceeded (service_change_rate_per_s=%d, service_change_burst=%d)", e.RatePerS, e.Burst)
 }
 
 // ServiceChangeTooLarge refuses a batch with more changes than the bucket can
@@ -34,7 +34,7 @@ type ServiceChangeTooLarge struct {
 }
 
 func (e *ServiceChangeTooLarge) Error() string {
-	return fmt.Sprintf("a batch of %d changes is larger than service_change_burst, which is %d; send smaller batches or raise the setting", e.Count, e.Burst)
+	return fmt.Sprintf("service change batch of %d exceeds service_change_burst (%d)", e.Count, e.Burst)
 }
 
 type serviceChangeBucket struct {

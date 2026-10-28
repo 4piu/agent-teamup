@@ -17,12 +17,23 @@ const module = "github.com/4piu/agent-teamup"
 // imports returns, for every .go file under dir (relative to the module
 // root), the import paths it declares.
 func imports(t *testing.T, dir string) map[string][]string {
+	return importsWhere(t, dir, func(string) bool { return false })
+}
+
+// importsWhere is imports with a filter: skip receives the path of a directory
+// relative to the module root and prunes it when it returns true.
+func importsWhere(t *testing.T, dir string, skip func(rel string) bool) map[string][]string {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	out := map[string][]string{}
 	err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if entry.IsDir() {
+			if rel, relErr := filepath.Rel(root, path); relErr == nil && skip(rel) {
+				return filepath.SkipDir
+			}
 		}
 		if entry.IsDir() || !strings.HasSuffix(path, ".go") {
 			return nil
@@ -75,7 +86,11 @@ func TestChatImportsNeitherConfigProviderNorAnyPlugin(t *testing.T) {
 	}
 }
 
-// Rule 3: no room package imports a shipped plugin.
+// Rule 3: no room package imports a shipped plugin. The scan covers the whole
+// root module. Skipped, with the reason: plugins/ holds the plugins themselves
+// (separate modules), third_party/ is vendored code, acceptance/ and
+// experiments/ are black-box and exploratory harnesses outside the product,
+// and dev-notes/ and the build and node directories hold no room code.
 func TestNoRoomPackageImportsTheSessionManagerOrTheWebUI(t *testing.T) {
 	forbidden := func(path string) bool {
 		for _, plugin := range []string{"/plugins/session-manager", "/plugins/webui"} {
@@ -85,10 +100,11 @@ func TestNoRoomPackageImportsTheSessionManagerOrTheWebUI(t *testing.T) {
 		}
 		return false
 	}
-	for _, dir := range []string{"internal", "cmd", "localapi", "protocol"} {
-		if bad := violations(imports(t, dir), forbidden); len(bad) > 0 {
-			t.Fatalf("room package under %s imports a plugin:\n%s", dir, strings.Join(bad, "\n"))
-		}
+	skipped := map[string]bool{"plugins": true, "third_party": true, "acceptance": true, "experiments": true,
+		"dev-notes": true, "build": true, "node_modules": true, ".git": true, ".teamup": true, ".opencode": true}
+	files := importsWhere(t, ".", func(rel string) bool { return skipped[rel] })
+	if bad := violations(files, forbidden); len(bad) > 0 {
+		t.Fatalf("a room package imports a plugin:\n%s", strings.Join(bad, "\n"))
 	}
 }
 

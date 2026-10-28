@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsAcknowledge(t *testing.T) {
+func TestDrainGatesOrdinaryMutationsWithoutRenewalAndAllowsAcknowledge(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "drain-gate")
 	sent := simplifiedSend(t, room, agent.Member.ID, "drain-gate-unread", "normal", "")

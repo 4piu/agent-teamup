@@ -54,8 +54,11 @@ func TestServiceChangesRouteAndNamedErrors(t *testing.T) {
 		if tc.status == 429 && response.Header().Get("Retry-After") != "2" {
 			t.Fatalf("retry-after=%q", response.Header().Get("Retry-After"))
 		}
-		if tc.status == 429 && (!strings.Contains(response.Body.String(), "service_change_rate_per_s is 100") || !strings.Contains(response.Body.String(), "service_change_burst is 500")) {
+		if tc.status == 429 && !strings.Contains(response.Body.String(), "service change rate exceeded (service_change_rate_per_s=100, service_change_burst=500)") {
 			t.Fatalf("429 body does not name both settings: %s", response.Body.String())
+		}
+		if tc.status == 413 && !strings.Contains(response.Body.String(), "service change batch of 501 exceeds service_change_burst (500)") {
+			t.Fatalf("413 body does not use the contract text: %s", response.Body.String())
 		}
 		if tc.status == 413 && (response.Header().Get("Retry-After") != "" || strings.Contains(response.Body.String(), "retry_after")) {
 			t.Fatalf("413 carries retry guidance: headers=%v body=%s", response.Header(), response.Body.String())

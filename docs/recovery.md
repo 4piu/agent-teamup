@@ -126,6 +126,11 @@ the owned child stop but returned `end_turn`, not cancellation acknowledgement;
 live unconfirmed-cancellation escalation remains unverified.
 [Public ACP Pause/Stop task remain unavailable](harness-support.md).
 
+## Back up the room
+
+`teamup backup [--to <dir>]` writes a consistent copy of the room's state. A
+backup includes the databases of hosts running on this machine. A remote host is backed up by its own means.
+
 ## Stop deliberately
 
 ```sh

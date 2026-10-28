@@ -412,8 +412,12 @@ smaller value applies. Changes take effect after the next server start.
 Three more optional keys bound plugin change publication and event delivery.
 A service may publish changes to its resources at `service_change_rate_per_s`
 changes per second, with bursts up to `service_change_burst` changes; a
-publication over the limit is refused with `429` and a `Retry-After` in
-seconds. After any room change is stored, event streams wait
+publication the bucket cannot cover yet is refused with `429`
+(`rate_limited`), a `Retry-After` in seconds, and a message that names both
+settings. A single publication of more than `service_change_burst` changes can
+never pass, so it is refused at once with `413` (`batch_too_large`), a message
+naming `service_change_burst`, and no `Retry-After`: send smaller batches or raise the
+setting. After any room change is stored, event streams wait
 `event_batch_window_ms` and then deliver everything stored in that window
 together; `0` delivers at once.
 
