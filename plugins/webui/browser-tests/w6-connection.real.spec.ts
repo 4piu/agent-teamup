@@ -313,3 +313,32 @@ test("W6-08 an already-open page reaches the update banner after a protocol-refu
     }
   } finally { await fault.close(); }
 });
+
+// W6-08 arm, slice, P7 A18: genuine launcher minimum refusal at reconnect.
+test("W6-08 room_too_old at the reconnect probe is terminal for 60 s", async ({page}, testInfo) => {
+  const fault = await room.protocolMismatchLauncher(false);
+  const requests: Array<{url: string; at_ms: number}> = [];
+  page.on("request", request => requests.push({url: request.url(), at_ms: Date.now()}));
+  try {
+    const opened = await openQuiet(page, testInfo, "w6-open-preconditions.json", fault.launchURL, fault.output);
+    await connectedWithin(page, opened.origin_ms, 1000);
+    const probe = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/v1/room/instructions") && response.status() === 409);
+    fault.refuseRoomProtocol();
+    room.stopRoom(); room.startRoom();
+    const runningAt = Date.now();
+    const response = await probe;
+    const refusedAt = Date.now();
+    const refusal = await response.json() as {error: {code: string; message: string; details?: unknown}};
+    expect(refusal.error.code, "setup: actual launcher produced the minimum-room refusal").toBe("room_too_old");
+    try {
+      await expect(page.getByText("This app needs a newer Teamup room. Update Teamup in this project to continue.", {exact: true})).toBeVisible({timeout: Math.max(1,refusedAt+1000-Date.now())});
+      await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toHaveCount(0);
+      const terminalCount = requests.length;
+      await page.waitForTimeout(60_000);
+      expect(requests, "terminal refusal makes no request for 60 s").toHaveLength(terminalCount);
+    } finally {
+      await testInfo.attach("w6-room-too-old-probe.json", {body: JSON.stringify({stage:"slice", running_at_ms:runningAt,refused_at_ms:refusedAt,
+        probe_status:response.status(),refusal,requests,observed_at_ms:Date.now()},null,2),contentType:"application/json"});
+    }
+  } finally {await fault.close();}
+});

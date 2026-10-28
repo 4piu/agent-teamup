@@ -7,7 +7,7 @@ import {join, resolve} from "node:path";
 type CoreResult<T> = {status: number; body: T};
 type Status = {state?: string; reachable?: boolean};
 export type ProtocolMismatchLaunch = {launchURL: string; output: () => string; refusedAt: () => number;
-  dropEvents: () => void; restoreEvents: () => void; refuseProtocol: () => void; close: () => Promise<void>};
+  dropEvents: () => void; restoreEvents: () => void; refuseProtocol: () => void; refuseRoomProtocol: () => void; close: () => Promise<void>};
 
 const required = (name: string): string => {
   const value = process.env[name];
@@ -144,7 +144,7 @@ export class W6RealRoom {
     const proxyEndpoint = `@teamup-v1-u${process.getuid?.()}-${fakeID}`;
     const proxySocket = `\0${proxyEndpoint.slice(1)}`;
     const upstreamSocket = `\0teamup-v1-u${process.getuid?.()}-${this.roomID}`;
-    let firstRefusalAt = 0, blockEvents = false;
+    let firstRefusalAt = 0, blockEvents = false, reportOldRoom = false;
     const upstreamRequests = new Set<ClientRequest>();
     const downstreamResponses = new Set<ServerResponse>();
     const eventRequests = new Set<ClientRequest>();
@@ -171,6 +171,24 @@ export class W6RealRoom {
             response.on("data", chunk => capture.push(chunk));
             response.on("end", () => writeFileSync(join(this.evidence, "protocol-refusal.json"), JSON.stringify({at_ms: firstRefusalAt,
               mutation: "connector_protocol:1→0", status: response.statusCode, upstream_body: Buffer.concat(capture).toString()}, null, 2)));
+          }
+          if (reportOldRoom && bootstrapRequest && response.statusCode === 201) {
+            // Fault only the successful bootstrap's room-version field. The
+            // actual launcher checks its minimum, closes the issued handle,
+            // and generates room_too_old itself; no 409 is fabricated.
+            const chunks: Buffer[] = [];
+            response.on("data", chunk => chunks.push(chunk));
+            response.on("end", () => {
+              const document = JSON.parse(Buffer.concat(chunks).toString()) as {session_handle?: string; connector_protocol?: number};
+              if (!document.session_handle) {outgoing.destroy(new Error("bootstrap positive control has no handle"));return;}
+              const original = document.connector_protocol ?? 1;
+              document.connector_protocol = 0;
+              const body = JSON.stringify(document);
+              const headers = {...response.headers};delete headers["transfer-encoding"];headers["content-length"] = String(Buffer.byteLength(body));
+              writeFileSync(join(this.evidence,"room-version-fault.json"),JSON.stringify({at_ms:Date.now(),upstream_status:201,original_protocol:original,reported_protocol:0,expected_launcher_minimum:1},null,2));
+              outgoing.writeHead(201,headers);outgoing.end(body);
+            });
+            response.on("error",()=>outgoing.destroy());return;
           }
           outgoing.writeHead(response.statusCode ?? 502, response.headers);
           outgoing.flushHeaders(); response.pipe(outgoing);
@@ -220,7 +238,7 @@ export class W6RealRoom {
     }
     return {launchURL, output: () => output, refusedAt: () => firstRefusalAt,
       dropEvents: () => { blockEvents = true; for (const request of eventRequests) request.destroy(); for (const response of eventResponses) response.destroy(); },
-      restoreEvents: () => { blockEvents = false; }, refuseProtocol: () => { mutateProtocol = true; }, close};
+      restoreEvents: () => { blockEvents = false; }, refuseProtocol: () => { mutateProtocol = true; }, refuseRoomProtocol: () => { reportOldRoom = true; }, close};
   }
 
   async cleanup(): Promise<void> {
