@@ -72,7 +72,7 @@ for (const clicks of [1, 2] as const) {
 test("C-9: a held limits read shows loading and disables an attachment send until the limits arrive", async ({page}) => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
-  await page.route("**/api/v1/project/limits", async route => { await held; await route.continue(); });
+  await page.route("**/api/v1/config", async route => { await held; await route.continue(); });
   await openPaired(page);
   await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "held.txt", mimeType: "text/plain", buffer: Buffer.from("held")});
   await expect(page.getByText("Checking file limits…", {exact: true})).toBeVisible();
@@ -84,7 +84,7 @@ test("C-9: a held limits read shows loading and disables an attachment send unti
 
 test("C-10: a failed limits read exposes one clean Retry and Retry performs exactly one read", async ({page}) => {
   let reads = 0;
-  await page.route("**/api/v1/project/limits", async route => {
+  await page.route("**/api/v1/config", async route => {
     reads++;
     await route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: {code: "fixture_secret", message: "raw cause must stay hidden"}})});
   });
@@ -103,7 +103,7 @@ for (const limits of ["loading", "failed"] as const) {
   test(`C-12: a message without attachments sends while limits are ${limits}`, async ({page, request}) => {
     let release: (() => void) | undefined;
     const held = new Promise<void>(resolve => { release = resolve; });
-    await page.route("**/api/v1/project/limits", route => limits === "loading" ? held.then(() => route.continue()) : route.abort("failed"), {times: 1});
+    await page.route("**/api/v1/config", route => limits === "loading" ? held.then(() => route.continue()) : route.abort("failed"), {times: 1});
     await openPaired(page);
     await page.getByRole("textbox", {name: "Message", exact: true}).fill(`No attachment, limits ${limits}`);
     await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();

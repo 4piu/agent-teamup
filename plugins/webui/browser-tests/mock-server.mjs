@@ -465,20 +465,21 @@ createServer(async (request, response) => {
   }
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
   if (request.method === "GET" && path === "/api/v1/project") return json(response, snapshot.project);
-  if (request.method === "GET" && path === "/api/v1/project/limits") return json(response, attachmentLimits);
-  if (path === "/api/v1/project/agents-after-server-restart") {
-    if(request.method==="GET"){
-      if(agentsAfterRestart.mode==="404")return json(response,{error:{code:"not_found"}},404);
-      if(agentsAfterRestart.mode==="unavailable")return json(response,{error:{code:"config_unavailable"}},503,{"X-Teamup-Proxy-Admission":"not-sent"});
-      if(agentsAfterRestart.mode==="invalid")return json(response,{error:{code:"setting_invalid"},stored:agentsAfterRestart.stored},409);
-      return json(response,{value:agentsAfterRestart.value,source:agentsAfterRestart.source,applies_from:"next_server_stop"});
+  if (request.method === "GET" && path === "/api/v1/config") {
+    if (agentsAfterRestart.mode === "500") return json(response, {error:{code:"internal",message:"fixture config read failure"}}, 500);
+    if (agentsAfterRestart.mode === "unavailable") return json(response, {error:{code:"config_unavailable"}}, 503, {"X-Teamup-Proxy-Admission":"not-sent"});
+    if (agentsAfterRestart.mode === "404") return json(response, {error:{code:"not_found"}}, 404);
+    const plugins = {};
+    if (agentsAfterRestart.mode !== "absent") {
+      const value = agentsAfterRestart.mode === "invalid" ? agentsAfterRestart.stored
+        : agentsAfterRestart.mode === "changed" ? agentsAfterRestart.current.value : agentsAfterRestart.value;
+      plugins["teamup.session-manager"] = {restart_policy:{default:value}};
     }
-    if(request.method==="PUT"){
-      const input=await body(request);
-      if(agentsAfterRestart.mode==="changed")return json(response,{error:{code:"setting_changed"},current:agentsAfterRestart.current},409);
-      if(agentsAfterRestart.mode==="unavailable")return json(response,{error:{code:"config_unavailable"}},503,{"X-Teamup-Proxy-Admission":"not-sent"});
-      agentsAfterRestart={mode:"valid",value:input.value,source:"config"};return json(response,{value:input.value,source:"config",applies_from:"next_server_stop"});
-    }
+    return json(response, {
+      revision:"fixture-config-1",
+      entries:Object.entries(attachmentLimits).map(([key,value]) => ({key,saved:value,running:value,default:value,start_only:false,applies_at_next_start:false,meaning:"Fixture attachment limit"})),
+      templates:{}, plugins
+    });
   }
   if (request.method === "GET" && path === "/api/v1/attachments") {
     const order = url.searchParams.get("order"), channel = url.searchParams.get("channel_id") ?? "";
