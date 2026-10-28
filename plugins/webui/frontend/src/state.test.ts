@@ -5,6 +5,31 @@ import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBindin
 import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
 
+describe("attachment limits from the running configuration", () => {
+  const document = () => ({revision: "abcdef012345", templates: {}, plugins: {}, entries: [
+    {key: "max_message_attachments", running: 3, saved: 9, default: 5},
+    {key: "max_message_bytes", running: 8192, saved: 100, default: 200},
+    {key: "max_attachment_bytes", running: 4096, saved: 2048, default: 1024}
+  ]});
+  it("uses exact running keys through the current GET route", async () => {
+    const transport = new FakeTransport(); transport.responses.push(document());
+    const limits = await new RoomController(transport).attachmentLimits();
+    expect(limits).toEqual({max_attachment_bytes: 4096, max_message_attachments: 3, max_message_bytes: 8192});
+    expect(transport.calls).toEqual([{path: "/api/v1/config", init: undefined}]);
+  });
+  it.each([undefined, null, {}, {entries: null}, {entries: []}])("rejects an incomplete document %j", async (value) => {
+    const transport = new FakeTransport(); transport.responses.push(value);
+    await expect(new RoomController(transport).attachmentLimits()).rejects.toThrow("The room did not provide valid attachment limits.");
+  });
+  for (const key of ["max_attachment_bytes", "max_message_attachments", "max_message_bytes"]) {
+    it.each([undefined, null, 0, -1, 1.5, "4096", Number.MAX_SAFE_INTEGER + 1])(`rejects invalid running ${key} %j without saved/default substitution`, async (value) => {
+      const config = document(); (config.entries.find(entry => entry.key === key)! as {running: unknown}).running = value;
+      const transport = new FakeTransport(); transport.responses.push(config);
+      await expect(new RoomController(transport).attachmentLimits()).rejects.toThrow("The room did not provide valid attachment limits.");
+    });
+  }
+});
+
 it("selects only fetched binding-scoped commands as last-turn triggers",()=>{expect(lastTurnCommandBinding({operation_id:"worker.message",arguments:{binding_id:"bnd_a"}})).toBe("bnd_a");expect(lastTurnCommandBinding({operation_id:"worker.message",arguments:{binding_id:"bnd_b"}})).toBe("bnd_b");expect(lastTurnCommandBinding({operation_id:"worker.inspect",arguments:{binding_id:"bnd_a"}})).toBeUndefined();expect(lastTurnCommandBinding({operation_id:"worker.message-cancel",arguments:{turn_id:"trn_a"}})).toBeUndefined();});
 
 class FakeSource implements EventSourceLike {

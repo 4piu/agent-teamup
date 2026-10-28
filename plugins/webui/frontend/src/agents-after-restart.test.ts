@@ -1,16 +1,49 @@
-import {describe,expect,it,vi} from "vitest";
-import {AgentsAfterRestartStore} from "./agents-after-restart";
-import {HTTPError,TransportResponseLostError,type RoomTransport} from "./transport";
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
+import {describe, expect, it, vi} from "vitest";
+import {AgentsAfterRestartControl, AgentsAfterRestartStore} from "./agents-after-restart";
+import {HTTPError, type RoomTransport} from "./transport";
+import {serverText} from "./failure";
 
-const transport=(answers:Array<unknown>)=>({fetchJSON:vi.fn(async()=>{const answer=answers.shift();if(answer instanceof Error)throw answer;return answer;})}) as unknown as RoomTransport;
-const invalid=(stored:unknown)=>new HTTPError(409,{error:{code:"setting_invalid"},stored});
+const change = "Change it in plugins/teamup.session-manager.json.";
+const document = (plugin: unknown) => ({entries: [], plugins: {"teamup.session-manager": plugin}});
+const transport = (answers: unknown[]) => ({fetchJSON: vi.fn(async () => {
+  const answer = answers.shift(); if (answer instanceof Error) throw answer; return answer;
+})}) as unknown as RoomTransport;
+const markup = (store: AgentsAfterRestartStore) => renderToStaticMarkup(createElement(AgentsAfterRestartControl, {store}));
+const line = (store: AgentsAfterRestartStore) => markup(store).replace(/<[^>]*>/g, "").replaceAll("&quot;", '"').replaceAll("&#x27;", "'");
 
-describe("agents after server restart setting",()=>{
-  it.each([["sometimes"],[null],[3]])("keeps the exact invalid JSON value %j for repair",async(stored)=>{const wire=transport([invalid(stored),{value:"on",source:"config"}]);const store=new AgentsAfterRestartStore(wire);await store.load();expect(store.current()).toEqual({kind:"invalid",stored});await store.save("on");expect((wire.fetchJSON as ReturnType<typeof vi.fn>).mock.calls[1][1].body).toBe(JSON.stringify({value:"on",expected_value:stored}));});
-  it("adopts valid and invalid changed-elsewhere answers without resending",async()=>{const wire=transport([{value:"off",source:"config"},new HTTPError(409,{error:{code:"setting_changed"},current:{state:"valid",value:"on",source:"config"}}),new HTTPError(409,{error:{code:"setting_changed"},current:{state:"invalid",stored:3}})]);const store=new AgentsAfterRestartStore(wire);await store.load();await store.save("on");expect(store.current()).toMatchObject({kind:"valid",value:"on",notice:"Changed elsewhere; showing the current setting."});await store.save("off");expect(store.current()).toMatchObject({kind:"invalid",stored:3});expect(wire.fetchJSON).toHaveBeenCalledTimes(3);});
-  it("distinguishes unavailable, older core and retryable failures",async()=>{for(const [error,kind] of [[new HTTPError(503,{error:{code:"config_unavailable"}}),"unavailable"],[new HTTPError(404,{}),"older"],[new TransportResponseLostError(new TypeError("network failed"),true),"error"]] as const){const store=new AgentsAfterRestartStore(transport([error]));await store.load();expect(store.current().kind).toBe(kind);}});
-  it("recognizes a definitive config response wrapped by mutation transport",async()=>{const wire=transport([{value:"off",source:"default"},new TransportResponseLostError(new HTTPError(503,{error:{code:"config_unavailable"}}))]);const store=new AgentsAfterRestartStore(wire);await store.load();await store.save("on");expect(store.current().kind).toBe("unavailable");});
-  it("keeps the last read value after another save error so Retry can reload",async()=>{const wire=transport([{value:"off",source:"config"},new HTTPError(400,{error:{code:"invalid_request"}}),{value:"on",source:"config"}]);const store=new AgentsAfterRestartStore(wire);await store.load();await store.save("on");expect(store.current()).toMatchObject({kind:"error",prior:{state:"valid",value:"off"}});await store.load();expect(store.current()).toMatchObject({kind:"valid",value:"on"});});
-  it("keeps the last read value across a retryable reload failure",async()=>{const wire=transport([{value:"on",source:"config"},new TransportResponseLostError(new TypeError("network failed"),true)]);const store=new AgentsAfterRestartStore(wire);await store.load();await store.load();expect(store.current()).toEqual({kind:"error",message:"Can't reach the room. Check your connection and try again.",prior:{state:"valid",value:"on",source:"config"}});});
-  it.each([[new HTTPError(409,{error:{code:"setting_invalid"},stored:null}),"invalid"],[new HTTPError(503,{error:{code:"config_unavailable"}}),"unavailable"],[new HTTPError(404,{}),"older"]] as const)("drops the last read controls after a definitive reload response",async(error,kind)=>{const store=new AgentsAfterRestartStore(transport([{value:"on",source:"config"},error]));await store.load();await store.load();expect(store.current().kind).toBe(kind);expect("prior" in store.current()).toBe(false);});
+describe("read-only host restart policy", () => {
+  it.each([
+    ["off", "Keep agents stopped"],
+    ["last_state", "Restart agents that were running"],
+    ["on", "Restart all unpaused agents"]
+  ])("shows the current label for %s with no write control", async (value, label) => {
+    const wire = transport([document({restart_policy: {default: value}})]);
+    const store = new AgentsAfterRestartStore(wire); await store.load();
+    expect(line(store)).toBe(`Managed agentsAfter the server restarts${label} ${change}`);
+    expect(markup(store)).not.toMatch(/radiogroup|type="radio"|\(default\)/);
+    expect("save" in store).toBe(false);
+    expect(wire.fetchJSON).toHaveBeenCalledExactlyOnceWith("/api/v1/config");
+  });
+  it.each([{}, {plugins: {}}, document({}), document({restart_policy: {}}), document({restart_policy: "fast"}), document({restart_policy: null})])("shows absence without guessing a default for %j", async (config) => {
+    const store = new AgentsAfterRestartStore(transport([config])); await store.load();
+    expect(line(store)).toBe(`Managed agentsAfter the server restartsNot set. ${change}`);
+  });
+  it.each([
+    ["fast", '"fast"'], [17, "17"], [null, "null"], [false, "false"], [{mode: "fast"}, '{"mode":"fast"}']
+  ])("renders literal JSON %j without an edit action", async (value, literal) => {
+    const store = new AgentsAfterRestartStore(transport([document({restart_policy: {default: value}})])); await store.load();
+    expect(line(store)).toBe(`Managed agentsAfter the server restarts${literal} ${change}`);
+    expect(markup(store)).not.toContain("Choose a value to replace it");
+  });
+  it("keeps the read error and retry then recovers to the latest line", async () => {
+    const wire = transport([new HTTPError(500, {}), document({restart_policy: {default: "on"}})]);
+    const store = new AgentsAfterRestartStore(wire); await store.load();
+    expect(line(store)).toContain(`Couldn't load restart behavior${serverText}Try again`);
+    expect(line(store)).not.toContain("Not set");
+    await store.load();
+    expect(line(store)).toBe(`Managed agentsAfter the server restartsRestart all unpaused agents ${change}`);
+    expect(wire.fetchJSON).toHaveBeenNthCalledWith(2, "/api/v1/config");
+  });
 });

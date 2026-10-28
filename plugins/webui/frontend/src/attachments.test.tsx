@@ -1,11 +1,17 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {attachmentBytes, attachmentErrors, attachmentKind, AttachmentItem, DraftAttachments} from "./attachments";
+import {attachmentBytes, attachmentErrors, attachmentKind, AttachmentItem, AttachmentPicker, DraftAttachments} from "./attachments";
 import {BrowserResources} from "./browser-resources";
 import {RoomController, TransportResponseLostError, type RoomTransport} from "./state";
 import type {RoomRequestInit} from "./transport";
 
 describe("attachments", () => {
+  it("shows the configured file-size and count hint without changing its accessible label", () => {
+    const html = renderToStaticMarkup(<AttachmentPicker files={[]} setFiles={() => undefined} disabled={false}
+      limits={{max_attachment_bytes: 4096, max_message_attachments: 3, max_message_bytes: 8192}} />);
+    expect(html).toContain('data-tooltip="Attach files · 4 KB each · up to 3"');
+    expect(html).toContain('aria-label="Attach files"');
+  });
   it("uses the ordered image/plain-text/download policy", () => {
     expect(attachmentKind({media_type: "image/png", file_name: "a.log"})).toBe("image");
     expect(attachmentKind({media_type: "application/octet-stream", file_name: "a.LOG"})).toBe("text");
