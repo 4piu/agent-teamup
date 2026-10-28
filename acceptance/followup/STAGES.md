@@ -29,3 +29,8 @@ Rule: **slice** = the observable is at the room API, CLI, a rebuilt connector or
 | FUC-1e start arm (TestFUC1eDefectiveOverrideAtStartIsLeftOut), FUC-1m member-file half (TestFUC1mMemberFileProblemsNeverRefuseStart) | S4 | slice | warn-and-start is A9, S4; the S3 interim stops the room on a broken member file at start. Moved unchanged to acceptance/followup/s4_startup_test.go; skipped unless FU_STAGE=S4 |
 | FUC-1m settings.json half (TestFUC1mStartOrder) | S3 | slice | refused-start guard |
 | FUC-1m never-started arm (TestFUC1mNeverStartedProjectCreatesNoDatabase) | S3 | slice | refused start on a never-started project leaves no room.sqlite3 (reviewer R1 / MS8); passes on fcc85a75 as a guard |
+
+## S4 cases (2026-10-28)
+| FUC-5a, 5c, 5d, 5e; FUC-6a, 6b (room part), 6c, 6d, 6f; FUC-7b plugin-section arm; FUC-1e start; FUC-1m member-file half | S4 | slice | room files, CLI, `GET /v1/config`, a real session-manager bundle and a tester-owned fixture bundle with config_schemas. The S4-moved arms run with FU_STAGE=S4 |
+| FUC-5b (A29: off, on, last_state after a room restart), 5f (server_stop on every stop), 5g (killed room), 5h (plugin supervision) | S4 | integration | need a real managed worker on the old host stack (A29 calls it interim) and the service-session close code; deferred to the complete redesign candidate, unchanged |
+| FUC-6b Create part, 6e (host changes), 6g (uninstall) | S4 | integration | need a real host Create and a second host bundle; deferred unchanged |

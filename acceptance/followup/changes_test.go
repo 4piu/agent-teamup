@@ -66,6 +66,15 @@ func (f *fixture) installChangeServiceWith(manifestFile string) *changeService {
 			f.t.Fatal(err)
 		}
 	}
+	if manifestFile == "manifest-schema.json" {
+		schema, err := os.ReadFile(filepath.Join(f.repoRoot(), "acceptance", "followup", "fixture-service", "schema.json"))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bundle, "schema.json"), schema, 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+	}
 	defaults, _ := json.Marshal(map[string]any{"state_dir": state})
 	for name, data := range map[string][]byte{"manifest.json": manifest, "THIRD_PARTY_NOTICES.txt": []byte("Test fixture has no third-party dependencies.\n"), "config-defaults/settings.json": defaults} {
 		if err := os.WriteFile(filepath.Join(bundle, name), data, 0o600); err != nil {

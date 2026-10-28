@@ -58,6 +58,7 @@ func TestFUC2bTwoMembersAtOnce(t *testing.T) {
 // unknown (F8, A13 D1), at reload with nothing applied, and at start with the
 // room up and the key named (A9).
 func TestFUC7bStatePathKeyIsRefused(t *testing.T) {
+	s4Only(t) // A20: the plugin-section arm is an S4 case
 	f := newFixture(t)
 	f.installSessionManager()
 	f.up()

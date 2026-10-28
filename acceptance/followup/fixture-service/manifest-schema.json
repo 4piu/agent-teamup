@@ -1,0 +1,59 @@
+{
+  "manifest_version": 2,
+  "plugin_id": "fu.changes",
+  "component_kind": "service",
+  "display_name": "Follow-up change-limiter fixture service",
+  "plugin_version": "1.0.0",
+  "protocol": {
+    "min": 2,
+    "max": 2
+  },
+  "entrypoint": {
+    "executable": "teamup-fu-fixture-service",
+    "arguments": []
+  },
+  "operations": [
+    {
+      "id": "fixture.resource.read",
+      "version": 1,
+      "description": "Read a fixture item.",
+      "destructive": false,
+      "allowed_callers": [
+        "operator",
+        "agent"
+      ],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "resource_id"
+        ],
+        "additionalProperties": false
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "resource_disclosures": {
+    "network": "Connects only to the project-local Teamup Unix socket supplied at launch.",
+    "files": "Reads command files from and writes results to the test-owned state directory named in its own configuration section."
+  },
+  "config_schemas": {
+    "templates.json": "schema.json"
+  }
+}
