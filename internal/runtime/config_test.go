@@ -27,6 +27,22 @@ func writeConfigFile(t *testing.T, configDir, name, text string) {
 	}
 }
 
+func TestRetryBlockedHostReadsNewRunningSettings(t *testing.T) {
+	m := newMemberRoom(t, nil)
+	retried := false
+	m.room.retryBlocked = func(context.Context) map[string]error {
+		retried = true
+		if got := m.room.holder.Get().ExcerptBytes; got != 500 {
+			t.Errorf("retry saw stale running settings: %d", got)
+		}
+		return nil
+	}
+	writeConfigFile(t, m.configDir, "settings.json", `{"format_version":2,"excerpt_bytes":500}`)
+	if result := m.room.Reload(context.Background()); !result.Applied || !retried {
+		t.Fatalf("successful reload did not retry: %+v", result)
+	}
+}
+
 func TestReadConfigDefaultsStrictnessAndEveryProblemLine(t *testing.T) {
 	configDir := t.TempDir()
 	// Missing folder: defaults, nothing created.

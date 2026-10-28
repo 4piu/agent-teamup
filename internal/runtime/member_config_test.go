@@ -147,13 +147,17 @@ func TestStartLeavesAnUnknownMembersFileOutAndOnDisk(t *testing.T) {
 	}
 }
 
-// A broken member file stops the start in phase 1, before the database exists.
-func TestABrokenMemberFileRefusesInPhaseOne(t *testing.T) {
+// Startup excludes a defective member override and retains its diagnostic.
+func TestABrokenMemberFileWarnsInPhaseOne(t *testing.T) {
 	configDir := t.TempDir()
 	writeConfigFile(t, configDir, "settings.json", `{"format_version":2}`)
 	writeConfigFile(t, configDir, "members/"+runtimeMemberA+".json", `{"format_version":2,"normal_delay_ms":99999999}`)
-	if _, err := openRoomConfig(configFolder(configDir)); err == nil {
-		t.Fatal("start accepted an out-of-range override")
+	room, err := openRoomConfig(configFolder(configDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(room.provider.Current().Members) != 0 || len(room.provider.Current().Problems) != 1 {
+		t.Fatalf("bad override not excluded with diagnostic: %+v", room.provider.Current())
 	}
 }
 

@@ -92,7 +92,7 @@ func ProjectPaths(ctx context.Context, start string) (localruntime.Paths, error)
 // WriteStoppedConfig validates and writes one section's values with the room
 // stopped, through the provider's writer. The caller holds the lifecycle lock.
 func WriteStoppedConfig(configDir, section string, values map[string]json.RawMessage) (configprovider.Change, error) {
-	provider, problems := configprovider.Open(configFolder(configDir), configprovider.Options{})
+	provider, problems := configprovider.Open(configFolder(configDir), hostSchemaOptions(configFolder(configDir)))
 	if len(problems) > 0 {
 		return configprovider.Change{}, ConfigProblems(problems)
 	}

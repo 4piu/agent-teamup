@@ -90,11 +90,6 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: applying configuration %s: %v\n", change.Revision, err)
 		}
 	}
-	if c.retryBlocked != nil {
-		for _, err := range c.retryBlocked(context.Background()) {
-			report(err)
-		}
-	}
 	report(c.holder.Set(running.Room.Settings))
 	if c.setConnectionTimeout != nil {
 		report(c.setConnectionTimeout(time.Duration(running.Room.Settings.ConnectionTimeoutMS) * time.Millisecond))
@@ -126,6 +121,11 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 		members = append(members, chat.MemberRevision{ID: id, Revision: effective.Revision, Sections: []string{"settings"}})
 	}
 	report(c.repository.AppendConfigChanged(context.Background(), change.Revision, sections, c.targets(sections), members))
+	if c.retryBlocked != nil {
+		for _, err := range c.retryBlocked(context.Background()) {
+			report(err)
+		}
+	}
 }
 
 // snapshotFor is the settings one member is told: the room values with that
