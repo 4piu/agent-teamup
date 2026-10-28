@@ -19,8 +19,8 @@ type HostSchema struct {
 	Problem    string
 }
 
-// Classify is shared by parent preflight and child startup. Reloads still
-// reject every defect atomically; only startup isolates defective portions.
+// Classify is shared by parent preflight and child startup. Configuration
+// file defects refuse reload atomically; bundle defects remain isolated.
 func Classify(problem Problem) bool {
 	return problem.File == settingsFile && problem.Kind == FileProblem
 }
@@ -96,7 +96,7 @@ func schemaValidator(schema *jsonschema.Schema) Validator {
 
 // schemaValidators compiles every selected declaration, including ones whose
 // config file is absent. Schema defects belong to the bundle, not the room.
-func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string]string) {
+func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string]string, map[string]bool) {
 	validators := map[string]Validator{}
 	for k, v := range opts.Validators {
 		validators[k] = v
@@ -107,6 +107,8 @@ func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string
 	}
 	var problems []Problem
 	blocked := map[string]string{}
+	skipped := map[string]bool{}
+	owners := map[string]string{}
 	if opts.HostSchemaProblems != nil {
 		for _, p := range opts.HostSchemaProblems() {
 			problems = append(problems, p)
@@ -114,7 +116,7 @@ func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string
 		}
 	}
 	if opts.HostSchemas == nil || opts.HostSchemaFiles == nil {
-		return validators, problems, blocked
+		return validators, problems, blocked, skipped
 	}
 	sort.Strings(files)
 	for _, file := range files {
@@ -122,6 +124,7 @@ func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string
 		if !ok {
 			continue
 		}
+		owners[file] = hs.Host
 		var err error
 		var schema *jsonschema.Schema
 		if hs.Problem != "" {
@@ -135,12 +138,19 @@ func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string
 				problems = append(problems, line)
 			}
 			blocked[hs.Host] = line.String()
-			validators[strings.TrimSuffix(file, ".json")] = func([]byte) []Problem { return []Problem{{Reason: "the declaring host's schema is unavailable"}} }
 			continue
 		}
 		validators[strings.TrimSuffix(file, ".json")] = schemaValidator(schema)
 	}
-	return validators, problems, blocked
+	// One broken declaration isolates every file owned by that bundle, even
+	// when its other schemas compiled successfully. Other bundles still apply.
+	for file, host := range owners {
+		if _, bad := blocked[host]; bad {
+			skipped[file] = true
+			delete(validators, strings.TrimSuffix(file, ".json"))
+		}
+	}
+	return validators, problems, blocked, skipped
 }
 
 func (p *Provider) HostSchemaProblem(host string) (string, bool) {

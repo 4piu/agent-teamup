@@ -55,3 +55,62 @@ func TestBrokenSchemaRepairNotifiesWithoutConfigEdit(t *testing.T) {
 		t.Fatal("schema repair did not clear bundle problem")
 	}
 }
+
+func TestBrokenBundleDoesNotBlockOtherReloadsAndClearsAfterRepair(t *testing.T) {
+	root := newRoot(t)
+	put(t, root, settingsFile, `{"format_version":2,"excerpt_bytes":300}`)
+	put(t, root, templatesFile, `{"value":"before"}`)
+	put(t, root, "plugins/broken.host.json", `{"other":"before"}`)
+	put(t, root, "plugins/healthy.host.json", `{"value":"before"}`)
+	valid := []byte(`{"type":"object","additionalProperties":{"type":"string"}}`)
+	broken := false
+	opts := Options{HostSchemaFiles: func() []string {
+		return []string{templatesFile, "plugins/broken.host.json", "plugins/healthy.host.json"}
+	}, HostSchemas: func(file string) (HostSchema, bool) {
+		host := "broken.host"
+		if file == "plugins/healthy.host.json" {
+			host = "healthy.host"
+		}
+		schema := valid
+		if broken && file == templatesFile {
+			schema = []byte(`{`)
+		}
+		return HostSchema{Host: host, Path: file + ".schema", Schema: schema}, true
+	}}
+	p, ps := Open(root, opts)
+	if p == nil || len(ps) != 0 {
+		t.Fatalf("initial open: %v", ps)
+	}
+	broken = true
+	put(t, root, settingsFile, `{"format_version":2,"excerpt_bytes":400}`)
+	// Even the broken bundle's other, valid schema must not validate/apply its file.
+	put(t, root, templatesFile, `{`)
+	put(t, root, "plugins/broken.host.json", `{"other":7}`)
+	put(t, root, "plugins/healthy.host.json", `{"value":"after"}`)
+	result := p.Reload()
+	if !result.Applied || len(result.Problems) != 0 || p.Running().Room.ExcerptBytes != 400 || !strings.Contains(string(p.Current().Plugins["healthy.host"]), "after") {
+		t.Fatalf("broken bundle blocked unrelated reload: %+v", result)
+	}
+	if len(p.Current().Templates) != 0 || len(p.Current().Plugins["broken.host"]) != 0 {
+		t.Fatal("broken bundle files applied")
+	}
+	if _, blocked := p.HostSchemaProblem("broken.host"); !blocked || len(p.Current().Problems) != 1 || !strings.Contains(strings.Join(result.Change.Lines, "\n"), "the host is not loaded.") {
+		t.Fatalf("missing bundle problem: %+v", result)
+	}
+	// Config-file defects in a healthy bundle still refuse everything atomically.
+	put(t, root, settingsFile, `{"format_version":2,"excerpt_bytes":500}`)
+	put(t, root, "plugins/healthy.host.json", `{"value":7}`)
+	if result := p.Reload(); result.Applied || len(result.Problems) == 0 || p.Running().Room.ExcerptBytes != 400 {
+		t.Fatalf("healthy config defect partially applied: %+v", result)
+	}
+	broken = false
+	put(t, root, templatesFile, `{"value":"repaired"}`)
+	put(t, root, "plugins/broken.host.json", `{"other":"repaired"}`)
+	put(t, root, "plugins/healthy.host.json", `{"value":"after"}`)
+	if result := p.Reload(); !result.Applied || len(p.Current().Problems) != 0 || p.Running().Room.ExcerptBytes != 500 || !strings.Contains(string(p.Current().Templates), "repaired") {
+		t.Fatalf("repair did not clear/reapply on first reload: %+v", result)
+	}
+	if _, blocked := p.HostSchemaProblem("broken.host"); blocked {
+		t.Fatal("fixed bundle still blocked")
+	}
+}

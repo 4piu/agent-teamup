@@ -103,8 +103,8 @@ type Provider struct {
 	memberState func(id string) (MemberState, error)
 }
 
-// Open loads the folder, creating it empty when missing. Any problem is
-// returned and no provider is made.
+// Open loads the folder, creating it empty when missing. Whole-settings
+// failures refuse; other problems are reported in the applied state.
 func Open(root string, opts Options) (*Provider, []Problem) {
 	if err := ensureRoot(root); err != nil {
 		return nil, []Problem{{File: ".", Reason: err.Error()}}
@@ -147,13 +147,16 @@ func load(root string, opts Options) (State, map[string]string, []Problem) {
 }
 
 func loadFiles(names []string, read func(string) ([]byte, bool, error), opts Options) (State, map[string]string, []Problem) {
-	validators, problems, hostProblems := schemaValidators(opts)
-	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}, HostProblems: hostProblems}
+	validators, bundleProblems, hostProblems, skipped := schemaValidators(opts)
+	var problems []Problem
+	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}, HostProblems: hostProblems, Problems: bundleProblems}
 	digests := map[string]string{}
 	for _, name := range names {
 		data, present, err := read(name)
 		if err != nil {
-			problems = append(problems, Problem{File: name, Reason: err.Error()})
+			if !skipped[name] {
+				problems = append(problems, Problem{File: name, Reason: err.Error()})
+			}
 			continue
 		}
 		if !present {
@@ -161,6 +164,9 @@ func loadFiles(names []string, read func(string) ([]byte, bool, error), opts Opt
 		}
 		state.files[name] = data
 		digests[name] = digest(data)
+		if skipped[name] {
+			continue
+		}
 		switch {
 		case name == settingsFile:
 			room, saved, ps := decodeSettings(data)
@@ -309,7 +315,8 @@ func (p *Provider) SetFailHook(hook func(stage string) error) {
 	p.mu.Unlock()
 }
 
-// Reload re-reads everything. It applies all of it, or nothing.
+// Reload re-reads everything. Configuration file defects refuse atomically;
+// broken bundles' declarations are excluded while other configuration applies.
 func (p *Provider) Reload() Result {
 	p.nmu.Lock()
 	defer p.nmu.Unlock()
