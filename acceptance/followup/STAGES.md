@@ -24,3 +24,7 @@ Rule: **slice** = the observable is at the room API, CLI, a rebuilt connector or
 
 ## S3 cases (FUC-1), added 2026-10-28
 | FUC-1a, 1b, 1c, 1d, 1e (refusal and start), 1f, 1g, 1h, 1i, 1k, 1l, 1m | S3 | slice | room files, CLI, bootstrap answers and event streams on a real server; no connector or page code runs |
+
+## S3/S4 split (A22, S3 map rev 11, 2026-10-28)
+| FUC-1e start arm (TestFUC1eDefectiveOverrideAtStartIsLeftOut), FUC-1m member-file half (TestFUC1mMemberFileProblemsNeverRefuseStart) | S4 | slice | warn-and-start is A9, S4; the S3 interim stops the room on a broken member file at start. Moved unchanged to acceptance/followup/s4_startup_test.go; skipped unless FU_STAGE=S4 |
+| FUC-1m settings.json half (TestFUC1mStartOrder) | S3 | slice | refused-start guard |

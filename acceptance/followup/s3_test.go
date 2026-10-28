@@ -419,27 +419,6 @@ func TestFUC1eInvalidOverrideAppliesNothing(t *testing.T) {
 	}
 }
 
-// FUC-1e, at start (A9, A22): a defective override file is left out with its
-// problem line and the room starts; its member reads the default.
-func TestFUC1eDefectiveOverrideAtStartIsLeftOut(t *testing.T) {
-	r := newS3Room(t)
-	f := r.f
-	f.writeCfg("members/"+r.a.id+".json", "{ not json")
-	f.down()
-	f.up()
-	if f.socket() == "" {
-		t.Fatal("the room did not start with a defective member override")
-	}
-	shown, errOut, _ := f.run("config", "show")
-	logs := readLogs(filepath.Join(f.teamup(), "logs"))
-	if !strings.Contains(shown+errOut+logs, "members/"+r.a.id+".json") {
-		t.Fatalf("neither `config show` nor the logs name the left-out file:\n%s%s", shown, errOut)
-	}
-	if got := f.bootstrapOf(r.a); got.Normal != defaultNormal {
-		t.Fatalf("A reads %d, want the default %d", got.Normal, defaultNormal)
-	}
-}
-
 // FUC-1f: a hand edit of an override blocks a write until reload, then both kept.
 func TestFUC1fHandEditBlocksWriteUntilReload(t *testing.T) {
 	r := newS3Room(t)
@@ -627,7 +606,6 @@ func TestFUC1mStartOrder(t *testing.T) {
 		return hex.EncodeToString(sum.Sum(nil))
 	}
 	before := hash()
-	good := f.readCfg("settings.json")
 	f.writeCfg("settings.json", "{ not json")
 	out, errOut, code := f.run("server", "up", "-d")
 	if code == 0 || !strings.Contains(out+errOut, "settings.json") {
@@ -635,13 +613,5 @@ func TestFUC1mStartOrder(t *testing.T) {
 	}
 	if after := hash(); after != before {
 		t.Fatal("a refused start changed the room's database")
-	}
-	// Member-file problems never refuse the start.
-	f.writeCfg("settings.json", good)
-	f.writeCfg("members/"+r.a.id+".json", "{ not json")
-	f.writeCfg("members/mem_0000000000000000000000000z.json", memberJSON("normal_delay_ms", "2000"))
-	f.up()
-	if f.socket() == "" {
-		t.Fatal("a defective, or unknown, member file refused the start")
 	}
 }
