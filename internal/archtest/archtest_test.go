@@ -2,6 +2,7 @@
 package archtest
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -151,6 +152,41 @@ func TestRoomImportsNoConnector(t *testing.T) {
 	for _, pkg := range []string{"internal/chat", "internal/httpapi"} {
 		if bad := violations(imports(t, pkg), forbidden); len(bad) > 0 {
 			t.Errorf("%s imports connector code:\n%s", pkg, strings.Join(bad, "\n"))
+		}
+	}
+}
+
+// P4a-1 stores raw JSON; neither layer may decode the opaque body.
+func TestClientRecordFilesNeverDecode(t *testing.T) {
+	for _, name := range []string{"internal/chat/client_record.go", "internal/httpapi/client_record.go"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bad := recordDecodeSelectors(t, string(data)); len(bad) > 0 {
+			t.Errorf("%s decodes opaque records: %v", name, bad)
+		}
+	}
+}
+func recordDecodeSelectors(t *testing.T, source string) []string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), "record.go", source, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bad []string
+	ast.Inspect(file, func(node ast.Node) bool {
+		if expr, ok := node.(*ast.SelectorExpr); ok && (expr.Sel.Name == "Unmarshal" || expr.Sel.Name == "Decode") {
+			bad = append(bad, expr.Sel.Name)
+		}
+		return true
+	})
+	return bad
+}
+func TestRecordGuardSeesDecoderMutations(t *testing.T) {
+	for _, body := range []string{`package record; import "encoding/json";func f(b []byte){var v any;json.Unmarshal(b,&v)}`, `package record; import "encoding/json";func f(d *json.Decoder){var v any;d.Decode(&v)}`} {
+		if len(recordDecodeSelectors(t, body)) != 1 {
+			t.Fatal("record decoder escaped guard")
 		}
 	}
 }

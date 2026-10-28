@@ -45,3 +45,26 @@ func TestMailPauseCanonicalAndLiveProjection(t *testing.T) {
 		t.Fatal("human setter accepted")
 	}
 }
+
+func TestMailPauseFailureAndRestart(t *testing.T) {
+	room := newRoomFixture(t)
+	a := mustAttachAgent(t, room, "pause-restart")
+	if err := room.repo.SetMailPaused(room.ctx, a.Member.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.store.DB().Exec(`CREATE TRIGGER fail_pause BEFORE UPDATE OF mail_paused ON agent_members BEGIN SELECT RAISE(ABORT,'pause fault'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.repo.SetMailPaused(room.ctx, a.Member.ID, false); err == nil {
+		t.Fatal("write fault accepted")
+	}
+	live := room.repo.live.memberProjectionLocked(a.Member.ID)
+	if !live.Member.MailPaused {
+		t.Fatal("failed write changed live state")
+	}
+	restartR8Room(t, room, Config{}, "pause-restart")
+	m, err := room.repo.GetMember(room.ctx, a.Member.ID)
+	if err != nil || !m.MailPaused {
+		t.Fatalf("restart lost flag: %+v %v", m, err)
+	}
+}

@@ -175,3 +175,10 @@ the boundary before pushing; CI runs the same script:
 
 For packaging and command details beyond the helper, run
 `teamup help install` or the relevant contextual help page.
+
+## Agent message queries and checkpoints
+
+The [message storage and checkpoint APIs](message-delivery.md) keep connector
+progress opaque and independent of message receipts. Their page, summary,
+raw-record revision header and agent-only pause field are specified in the
+[OpenAPI document](../protocol/openapi-v1.json).
