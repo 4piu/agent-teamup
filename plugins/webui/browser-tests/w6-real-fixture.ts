@@ -113,7 +113,9 @@ export class W6RealRoom {
     const socketPath = `\0teamup-v1-u${process.getuid?.()}-${this.roomID}`;
     return new Promise((resolveCall, reject) => {
       const payload = value === undefined ? undefined : JSON.stringify(value);
-      const request = unixRequest({socketPath, method, path, headers: {
+      // Blocking CLI restart leaves Node's pooled Unix socket stale until the
+      // event loop resumes. Each scratch control request owns one connection.
+      const request = unixRequest({socketPath, agent: false, method, path, headers: {
         ...(payload ? {"Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload)} : {}),
         ...(handle ? {Authorization: `TeamupSession ${handle}`} : {}), ...headers
       }}, response => {

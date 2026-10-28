@@ -60,3 +60,9 @@ After this first run, the stale-member fault handler is corrected to inject once
 ## Profile connection-loss maintenance under W-6 / A26
 
 The legacy profile loss case keeps its initial available dot, eventual disconnected state, offline dot, unchanged available declaration, Offline title, phone panel/geometry checks and available-dot recovery timeout exactly unchanged. Under P7 A6.4/A9.2/A26, old Disconnected./separate-detail/Retry assertions become exactly one `Lost the live connection. Reconnecting…` notice, no detail and no live Retry. Notice appears within1s, retained raw-error exclusion/screenshots stay, and core-up must recover automatically within11s with the notice cleared and no success banner. The final declared status is also checked available. This is a targeted mock maintenance case, not a next-slice product acceptance claim.
+
+## Demonstrated EPIPE fixture correction
+
+The bounded real-room diagnostic under grant msg_4nqt8gx59qwp1nrj8z7n7gjt3c uses two independent disposable rooms. Both have an idle pooled Unix socket before and immediately after the identical blocking restart. The default keepAlive arm reuses that stale socket and gets EPIPE on the first operator bootstrap; agent:false uses a fresh socket and gets201 with a handle. Record: next-slice/real-followup/diagnostic-02/diagnostic-result.json. Each arm ran once. A preceding launcher-only error (missing evidence directory) started no core/runtime arm and is retained separately.
+
+The shared scratch coreCall helper now sets agent:false. This adds no request retry, session fallback, route/body/header/oracle change or product edit. The next-slice test cases remain byte-identical to4852e80e. Under the same grant, desktopAT220-01 may now run once, followed by ten phone cases once each, with their original120s case caps and committed assets.
