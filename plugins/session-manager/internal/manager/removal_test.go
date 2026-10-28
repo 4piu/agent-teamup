@@ -718,7 +718,7 @@ func TestCommittedHoldReleaseLostThenStoreReopen(t *testing.T) {
 	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(ctx, path, "prj_0123456789abcdefghjkmnpqrs")
+	state, err := openFixtureStore(ctx, path, "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -738,7 +738,7 @@ func TestCommittedHoldReleaseLostThenStoreReopen(t *testing.T) {
 	if err := state.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if state, err = store.Open(ctx, path, "prj_0123456789abcdefghjkmnpqrs"); err != nil {
+	if state, err = openFixtureStore(ctx, path, "prj_0123456789abcdefghjkmnpqrs"); err != nil {
 		t.Fatal(err)
 	}
 	manager.store = state

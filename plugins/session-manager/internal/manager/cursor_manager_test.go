@@ -194,14 +194,13 @@ func cursorManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeCurs
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := openFixtureStore(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = state.Close() })
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"),
-		Profiles: map[string]config.Profile{"cursor": {
+		FormatVersion: config.FormatVersion, Profiles: map[string]config.Profile{"cursor": {
 			Adapter: config.CursorAdapterID, SupportedVersion: config.CursorPinnedVersion,
 			Workspace: t.TempDir(), Model: "cursor-small", ReasoningEffort: "low",
 			Sandbox: "danger-full-access", ApprovalPolicy: "never",

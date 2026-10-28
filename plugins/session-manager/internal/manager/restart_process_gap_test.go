@@ -34,7 +34,7 @@ func TestRestartMissingProcessCaptureRemainsUnknown(t *testing.T) {
 	}
 	var previous store.Binding
 	for restart := 0; restart < 2; restart++ {
-		reopened, err := store.Open(ctx, manager.config.StatePath, "prj_0123456789abcdefghjkmnpqrs")
+		reopened, err := openFixtureStore(ctx, fixtureStatePath(manager), "prj_0123456789abcdefghjkmnpqrs")
 		if err != nil {
 			t.Fatal(err)
 		}

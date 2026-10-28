@@ -97,12 +97,12 @@ func TestLiveCopilotCurrentManagedRoundTrip(t *testing.T) {
 		t.Fatalf("install disposable Copilot connector: %v", err)
 	}
 	statePath := filepath.Join(artifacts, "manager-state", "state.sqlite3")
-	state, err := store.Open(gateCtx, statePath, projectID)
+	state, err := openFixtureStore(gateCtx, statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = state.Close() })
-	document := config.Document{FormatVersion: config.FormatVersion, StatePath: statePath, Workspace: workspace,
+	document := config.Document{FormatVersion: config.FormatVersion, Workspace: workspace,
 		Profiles: map[string]config.Profile{"copilot-current-live": {
 			Adapter: config.CopilotAdapterID, Workspace: workspace, CopilotBinary: copilotBinary,
 			TeamupBinary: selectedLiveCoreBinary(workspace), Model: model, ReasoningEffort: effort,

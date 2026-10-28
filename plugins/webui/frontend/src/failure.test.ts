@@ -72,8 +72,8 @@ describe("failure sentences (AT-144 D4)", () => {
 
   it("gives the statuses D4 left open their own sentences", () => {
     expect(describeFailure(failure(410, {code: "attachment_removed", message: "the operator removed this attachment"}))).toBe("This file was removed.");
-    expect(describeFailure(failure(429, {code: "rate_limited", details: {retry_after_ms: 1200}}))).toBe("Too many requests. Try again in 2 seconds.");
-    expect(describeFailure(failure(429, {code: "rate_limited", details: {retry_after_ms: 1}}))).toBe("Too many requests. Try again in 1 second.");
+    // The room no longer sends retry_after_ms; a 429 (an agent-status, stream or plugin limit) always reads the same.
+    expect(describeFailure(failure(429, {code: "rate_limited", details: {retry_after_ms: 1200}}))).toBe("Too many requests. Wait a moment and try again.");
     expect(describeFailure(failure(429, {code: "rate_limited", message: "command rate limit reached"}))).toBe("Too many requests. Wait a moment and try again.");
     expect(describeFailure(failure(503, {code: "server_stopping"}))).toBe("The room is restarting. Try again in a moment.");
     expect(describeFailure(failure(503, {code: "channel_cleanup_pending"}))).toBe("This channel is still being deleted. Try again in a moment.");

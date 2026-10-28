@@ -158,7 +158,7 @@ func TestClaimLinkWriteFailureRecoversOnlyThroughExactClaimReplay(t *testing.T) 
 	if _, err := m.registerCreatedBinding(ctx, testCommand, b); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", m.config.StatePath)
+	db, err := sql.Open("sqlite", fixtureStatePath(m))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestUnlinkedClaimRepairNeverForgetsOrAdoptsASubjectReplacement(t *testing.T
 	ctx := authorizedContext()
 	m, s, _ := nativeManagerFixture(t)
 	owners := m.owners.(*fakeControlOwnerClient)
-	db, err := sql.Open("sqlite", m.config.StatePath)
+	db, err := sql.Open("sqlite", fixtureStatePath(m))
 	if err != nil {
 		t.Fatal(err)
 	}

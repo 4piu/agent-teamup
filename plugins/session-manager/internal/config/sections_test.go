@@ -27,7 +27,7 @@ func baseDocument(t *testing.T) Document {
 
 func TestBaseIgnoresTheOldSettingsFile(t *testing.T) {
 	document := baseDocument(t)
-	if len(document.Profiles) != 0 || document.Workspace == "" || filepath.Base(document.StatePath) != DefaultStateFile {
+	if len(document.Profiles) != 0 || document.Workspace == "" {
 		t.Fatalf("base = %+v", document)
 	}
 }
@@ -93,10 +93,12 @@ func TestSectionsRefuseBadInputAndLeaveTheBaseUnchanged(t *testing.T) {
 	}
 }
 
-func TestSectionsStatePathMovesTheDatabaseWithinTheActiveDirectory(t *testing.T) {
+func TestStateFileIsOneFixedNameInTheActiveDirectory(t *testing.T) {
+	if got := StateFile("/active"); got != filepath.Join("/active", DefaultStateFile) {
+		t.Fatalf("state file = %q", got)
+	}
 	base := baseDocument(t)
-	document, err := base.WithSections(nil, []byte(`{"state_path":"db/manager.sqlite3"}`))
-	if err != nil || filepath.Dir(filepath.Dir(document.StatePath)) != filepath.Dir(base.StatePath) {
-		t.Fatalf("state path = %q %v", document.StatePath, err)
+	if _, err := base.WithSections(nil, []byte(`{"state_path":"db/manager.sqlite3"}`)); err == nil || !strings.Contains(err.Error(), "state_path") {
+		t.Fatalf("a state_path key in the plugin section = %v, want it refused as unknown", err)
 	}
 }

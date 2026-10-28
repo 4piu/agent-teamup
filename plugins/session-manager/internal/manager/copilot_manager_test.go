@@ -366,14 +366,13 @@ func copilotManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeCop
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := openFixtureStore(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = state.Close() })
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"),
-		Profiles: map[string]config.Profile{"copilot": {
+		FormatVersion: config.FormatVersion, Profiles: map[string]config.Profile{"copilot": {
 			Adapter: config.CopilotAdapterID, SupportedVersion: config.CopilotPinnedVersion,
 			Workspace: t.TempDir(), Model: "auto", ReasoningEffort: "low",
 			Sandbox: "danger-full-access", ApprovalPolicy: "never",

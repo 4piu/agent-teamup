@@ -25,7 +25,6 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
 const codexFullCrashHelperEnvironment = "TEAMUP_TEST_CODEX_FULL_CRASH_HELPER"
@@ -210,7 +209,7 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		t.Fatal("crashed manager's App Server endpoint accepted a connection")
 	}
 
-	state, err := store.Open(authorizedContext(), statePath, projectID)
+	state, err := openFixtureStore(authorizedContext(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +272,7 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 	codexBinary := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_CODEX")
 	workspace := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_WORKSPACE")
 	model := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_MODEL")
-	state, err := store.Open(authorizedContext(), statePath, projectID)
+	state, err := openFixtureStore(authorizedContext(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +343,7 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 
 func fullCrashDocument(statePath, workspace, codexBinary, teamupBinary, model string) config.Document {
 	return config.Document{
-		FormatVersion: config.FormatVersion, StatePath: statePath, Workspace: workspace,
+		FormatVersion: config.FormatVersion, Workspace: workspace,
 		Profiles: map[string]config.Profile{"codex-crash-live": {
 			Adapter:   config.CodexAdapterID,
 			Workspace: workspace, CodexBinary: codexBinary, TeamupBinary: teamupBinary,

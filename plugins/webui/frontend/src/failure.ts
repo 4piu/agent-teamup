@@ -24,7 +24,7 @@ export const rejectedText = "The room didn't accept this. Check what you entered
 export const lostStreamText = "Lost the live connection. Reconnecting…";
 export const tooLargeText = "This is larger than the room allows.";
 
-interface ErrorBody {code?: string; message?: string; details?: {setting?: string; limit?: number; limit_bytes?: number; retry_after_ms?: number}}
+interface ErrorBody {code?: string; message?: string; details?: {setting?: string; limit?: number; limit_bytes?: number}}
 
 function errorBody(error: HTTPError): ErrorBody {
   const body = (error.document as {error?: ErrorBody} | null | undefined)?.error;
@@ -73,11 +73,8 @@ function badRequestText(body: ErrorBody): string {
   return rejectedText;
 }
 
-function rateLimitedText(body: ErrorBody): string {
-  const wait = body.details?.retry_after_ms;
-  if (typeof wait !== "number" || !Number.isFinite(wait) || wait <= 0) return "Too many requests. Wait a moment and try again.";
-  const seconds = Math.max(1, Math.ceil(wait / 1000));
-  return `Too many requests. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
+function rateLimitedText(): string {
+  return "Too many requests. Wait a moment and try again.";
 }
 
 /**
@@ -131,7 +128,7 @@ export function describeFailure(failed: unknown): string {
       return conflictText;
     }
     case "gone": return errorBody(error as HTTPError).code === "attachment_removed" ? "This file was removed." : goneText;
-    case "rate-limited": return rateLimitedText(errorBody(error as HTTPError));
+    case "rate-limited": return rateLimitedText();
     case "stopping": {
       const code = errorBody(error as HTTPError).code;
       if (code === "channel_cleanup_pending") return "This channel is still being deleted. Try again in a moment.";

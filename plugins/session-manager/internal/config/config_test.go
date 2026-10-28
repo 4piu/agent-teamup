@@ -14,7 +14,6 @@ func TestLoadValidPinnedProfile(t *testing.T) {
 	path := filepath.Join(directory, "manager.json")
 	document := `{
   "format_version": 1,
-  "state_path": "state/manager.sqlite3",
   "profiles": {
     "reviewer": {
       "adapter": "codex-app-server",
@@ -35,9 +34,6 @@ func TestLoadValidPinnedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.StatePath != filepath.Join(directory, "state", "manager.sqlite3") {
-		t.Fatalf("state path = %q", loaded.StatePath)
-	}
 	if loaded.Profiles["reviewer"].Model != "gpt-5.6-luna" || !loaded.Profiles["reviewer"].AllowExternalClients || loaded.Profiles["reviewer"].Workspace != "" {
 		t.Fatalf("profile = %#v", loaded.Profiles["reviewer"])
 	}
@@ -53,7 +49,7 @@ func TestLoadEmptyProjectActiveDirectoryNeedsNoNamedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Workspace != project || len(document.Profiles) != 0 || document.StatePath != filepath.Join(active, DefaultStateFile) {
+	if document.Workspace != project || len(document.Profiles) != 0 {
 		t.Fatalf("project config = %+v", document)
 	}
 	if err := document.Validate(); err != nil {
@@ -71,7 +67,7 @@ func TestBaseAcceptsClassifiedSessionManagerDataDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Workspace != project || document.StatePath != filepath.Join(data, DefaultStateFile) {
+	if document.Workspace != project {
 		t.Fatalf("classified data paths = %+v", document)
 	}
 }
@@ -83,7 +79,7 @@ func TestActiveDirectoryRebindsWorkspaceAndStateAfterMove(t *testing.T) {
 	if err := os.MkdirAll(active, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	settings := []byte(`{"format_version":1,"state_path":"state/manager.sqlite3","profiles":{"reviewer":{"adapter":"codex-app-server","model":"gpt-5.6-luna","reasoning_effort":"low","sandbox":"danger-full-access","approval_policy":"never"}}}`)
+	settings := []byte(`{"format_version":1,"profiles":{"reviewer":{"adapter":"codex-app-server","model":"gpt-5.6-luna","reasoning_effort":"low","sandbox":"danger-full-access","approval_policy":"never"}}}`)
 	if err := os.WriteFile(filepath.Join(active, "session-manager.json"), settings, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +87,7 @@ func TestActiveDirectoryRebindsWorkspaceAndStateAfterMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if before.Workspace != first || before.Profiles["reviewer"].Workspace != first || before.StatePath != filepath.Join(active, "state", "manager.sqlite3") {
+	if before.Workspace != first || before.Profiles["reviewer"].Workspace != first {
 		t.Fatalf("initial room paths = %+v", before)
 	}
 	second := filepath.Join(base, "second")
@@ -103,7 +99,7 @@ func TestActiveDirectoryRebindsWorkspaceAndStateAfterMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Workspace != second || after.Profiles["reviewer"].Workspace != second || after.StatePath != filepath.Join(movedActive, "state", "manager.sqlite3") {
+	if after.Workspace != second || after.Profiles["reviewer"].Workspace != second {
 		t.Fatalf("moved room paths = %+v", after)
 	}
 	retained, err := os.ReadFile(filepath.Join(movedActive, "session-manager.json"))
@@ -138,7 +134,7 @@ func TestActiveDirectoryRebindsWhenOnlyTeamupDirectoryMoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if document.Workspace != second || document.StatePath != filepath.Join(movedActive, DefaultStateFile) {
+	if document.Workspace != second {
 		t.Fatalf("room-only move retained an old path: %+v", document)
 	}
 }
@@ -155,14 +151,14 @@ func TestLoadActiveDirectoryRejectsSymlinkedTreeAndExternalState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Load(active); err == nil {
-		t.Fatal("external session manager state path was accepted")
+		t.Fatal("a state_path key in session-manager.json was accepted")
 	}
 	settings = []byte(`{"format_version":1,"state_path":` + quote(filepath.Join(active, "manager.sqlite3")) + `,"profiles":{}}`)
 	if err := os.WriteFile(filepath.Join(active, "session-manager.json"), settings, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Load(active); err == nil {
-		t.Fatal("absolute room-local state path was accepted")
+		t.Fatal("a state_path key in session-manager.json was accepted")
 	}
 	if err := os.Remove(filepath.Join(active, "session-manager.json")); err != nil {
 		t.Fatal(err)
@@ -218,7 +214,7 @@ func TestValidateAllowsNonModelEnrollmentPolicy(t *testing.T) {
 			if adapter == QwenAdapterID {
 				profile.AuthenticationMethod = "oauth-personal"
 			}
-			document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"policy": profile}}
+			document := Document{FormatVersion: FormatVersion, Profiles: map[string]Profile{"policy": profile}}
 			if err := document.Validate(); err != nil {
 				t.Fatalf("non-model profile rejected before native observation: %v", err)
 			}
@@ -244,7 +240,7 @@ func TestValidateRejectsUnsupportedOrInteractiveProfile(t *testing.T) {
 	}
 	for name, profile := range tests {
 		t.Run(name, func(t *testing.T) {
-			document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"reviewer": profile}}
+			document := Document{FormatVersion: 1, Profiles: map[string]Profile{"reviewer": profile}}
 			if err := document.Validate(); err == nil {
 				t.Fatal("Validate accepted unsupported profile")
 			}
@@ -259,7 +255,7 @@ func TestValidateAcceptsEveryExactConformedCodexVersion(t *testing.T) {
 			Workspace: "/tmp/work", Model: "gpt-5.6-luna", ReasoningEffort: "low",
 			Sandbox: "danger-full-access", ApprovalPolicy: "never",
 		}
-		document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"reviewer": profile}}
+		document := Document{FormatVersion: FormatVersion, Profiles: map[string]Profile{"reviewer": profile}}
 		if err := document.Validate(); err != nil {
 			t.Fatalf("exact conformed Codex version %q rejected: %v", version, err)
 		}
@@ -298,7 +294,7 @@ func TestValidatePinnedClaudeProfile(t *testing.T) {
 		Workspace: "/tmp/work", Model: "haiku", ReasoningEffort: "low",
 		Sandbox: "danger-full-access", ApprovalPolicy: "never", ClaudeBinary: "/opt/claude",
 	}
-	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"claude": profile}}
+	document := Document{FormatVersion: 1, Profiles: map[string]Profile{"claude": profile}}
 	if err := document.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +318,7 @@ func TestValidateOpenCodeAllowsNativeDefaultVariant(t *testing.T) {
 		Workspace: "/tmp/work", Model: "provider/nested/model",
 		Sandbox: "danger-full-access", ApprovalPolicy: "never", OpenCodeBinary: "/opt/opencode",
 	}
-	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"opencode": profile}}
+	document := Document{FormatVersion: 1, Profiles: map[string]Profile{"opencode": profile}}
 	if err := document.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +330,7 @@ func TestValidatePinnedCopilotProfile(t *testing.T) {
 		Workspace: "/tmp/work", Model: "auto", ReasoningEffort: "low",
 		Sandbox: "danger-full-access", ApprovalPolicy: "never", CopilotBinary: "/opt/copilot",
 	}
-	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"copilot": profile}}
+	document := Document{FormatVersion: 1, Profiles: map[string]Profile{"copilot": profile}}
 	if err := document.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +359,7 @@ func TestValidatePinnedCursorProfile(t *testing.T) {
 		Workspace: "/tmp/work", Model: "cursor-small", ReasoningEffort: "low",
 		Sandbox: "danger-full-access", ApprovalPolicy: "never", CursorBinary: "/opt/agent",
 	}
-	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"cursor": profile}}
+	document := Document{FormatVersion: 1, Profiles: map[string]Profile{"cursor": profile}}
 	if err := document.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +399,7 @@ func TestValidatePinnedCandidateACPProfiles(t *testing.T) {
 	}
 	for name, profile := range tests {
 		t.Run(name, func(t *testing.T) {
-			document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{name: profile}}
+			document := Document{FormatVersion: FormatVersion, Profiles: map[string]Profile{name: profile}}
 			if err := document.Validate(); err != nil {
 				t.Fatal(err)
 			}
@@ -429,7 +425,7 @@ func TestValidateCandidateAuthenticationMethodScope(t *testing.T) {
 		Workspace: "/tmp/work", Model: "qwen3-coder", ReasoningEffort: "low",
 		Sandbox: "danger-full-access", ApprovalPolicy: "never", QwenBinary: "/opt/qwen",
 	}
-	document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"qwen": qwen}}
+	document := Document{FormatVersion: FormatVersion, Profiles: map[string]Profile{"qwen": qwen}}
 	if err := document.Validate(); err == nil {
 		t.Fatal("Validate accepted a Qwen profile without an explicit authentication method")
 	}
@@ -462,7 +458,7 @@ func TestValidatePinnedOpenCodeProfile(t *testing.T) {
 		Workspace: "/tmp/work", Model: "opencode/fixture", ReasoningEffort: "low",
 		Sandbox: "danger-full-access", ApprovalPolicy: "never", OpenCodeBinary: "/opt/opencode",
 	}
-	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"opencode": profile}}
+	document := Document{FormatVersion: 1, Profiles: map[string]Profile{"opencode": profile}}
 	if err := document.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +484,7 @@ func TestValidateRejectsCrossAdapterBinary(t *testing.T) {
 		Workspace: "/tmp/work", Model: "gpt-5.6-luna", ReasoningEffort: "low",
 		Sandbox: "danger-full-access", ApprovalPolicy: "never", ClaudeBinary: "/opt/claude",
 	}
-	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"codex": profile}}
+	document := Document{FormatVersion: 1, Profiles: map[string]Profile{"codex": profile}}
 	if err := document.Validate(); err == nil {
 		t.Fatal("Validate accepted Claude executable in Codex profile")
 	}
@@ -518,7 +514,7 @@ func TestValidateRejectsExternalClientsForNonCodexAdapters(t *testing.T) {
 		},
 	}
 	for _, profile := range profiles {
-		document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"worker": profile}}
+		document := Document{FormatVersion: FormatVersion, Profiles: map[string]Profile{"worker": profile}}
 		if err := document.Validate(); err == nil || !strings.Contains(err.Error(), "valid only for a Codex profile") {
 			t.Fatalf("external clients accepted for adapter %q: %v", profile.Adapter, err)
 		}
@@ -530,7 +526,7 @@ func quote(value string) string {
 }
 
 func TestTurnLogRetentionDefaultsAndRejectsNonPositiveValues(t *testing.T) {
-	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{}}
+	document := Document{FormatVersion: 1, Profiles: map[string]Profile{}}
 	if got, err := document.TurnLogRetention(); err != nil || got != 2000 {
 		t.Fatalf("default = %d %v", got, err)
 	}
@@ -549,7 +545,7 @@ func TestTurnLogRetentionDefaultsAndRejectsNonPositiveValues(t *testing.T) {
 
 func TestTurnLogRetentionIsReadFromThePluginPrivateJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"format_version":1,"state_path":"state.sqlite3","turn_log_max_turns_per_worker":7,"profiles":{}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"turn_log_max_turns_per_worker":7,"profiles":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	document, err := Load(path)
@@ -575,7 +571,7 @@ func TestProcessObservationMaximumPreviewSettings(t *testing.T) {
 
 // C-5: the Claude launch gap defaults to 3 s, accepts 0 to 60000 ms, and refuses anything else, including a string.
 func TestClaudeLaunchGapDefaultsAndBounds(t *testing.T) {
-	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{}}
+	document := Document{FormatVersion: 1, Profiles: map[string]Profile{}}
 	if got, err := document.ClaudeLaunchGap(); err != nil || got != 3*time.Second {
 		t.Fatalf("default = %v %v", got, err)
 	}
@@ -606,27 +602,58 @@ func TestClaudeLaunchGapIsReadFromThePluginPrivateJSON(t *testing.T) {
 		}
 		return Load(path)
 	}
-	document, err := load(`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":0,"profiles":{}}`)
+	document, err := load(`{"format_version":1,"managed_claude_launch_gap_ms":0,"profiles":{}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, err := document.ClaudeLaunchGap(); err != nil || got != 0 {
 		t.Fatalf("an explicit 0 = %v %v", got, err)
 	}
-	if document, err = load(`{"format_version":1,"state_path":"state.sqlite3","profiles":{}}`); err != nil {
+	if document, err = load(`{"format_version":1,"profiles":{}}`); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := document.ClaudeLaunchGap(); got != 3*time.Second {
 		t.Fatalf("a missing key = %v", got)
 	}
 	for _, body := range []string{
-		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":9223372036854775807,"profiles":{}}`,
-		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":-1,"profiles":{}}`,
-		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":60001,"profiles":{}}`,
-		`{"format_version":1,"state_path":"state.sqlite3","managed_claude_launch_gap_ms":"3000","profiles":{}}`,
+		`{"format_version":1,"managed_claude_launch_gap_ms":9223372036854775807,"profiles":{}}`,
+		`{"format_version":1,"managed_claude_launch_gap_ms":-1,"profiles":{}}`,
+		`{"format_version":1,"managed_claude_launch_gap_ms":60001,"profiles":{}}`,
+		`{"format_version":1,"managed_claude_launch_gap_ms":"3000","profiles":{}}`,
 	} {
 		if _, err := load(body); err == nil {
 			t.Fatalf("accepted: %s", body)
 		}
+	}
+}
+
+func TestActiveDirectoryAcceptsDirectoryOrFileAndChecksTheTree(t *testing.T) {
+	project := t.TempDir()
+	active := filepath.Join(project, ".teamup", "data", "plugins", "teamup.session-manager")
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(active, "session-manager.json")
+	if err := os.WriteFile(file, []byte(`{"format_version":1,"profiles":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"directory": active, "file": file} {
+		got, err := ActiveDirectory(path)
+		if err != nil || got != active || StateFile(got) != filepath.Join(active, DefaultStateFile) {
+			t.Fatalf("%s: active=%q err=%v", name, got, err)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(outside, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ActiveDirectory(outside); err == nil {
+		t.Fatal("a file outside the canonical active directory was accepted")
+	}
+	if _, err := ActiveDirectory(""); err == nil {
+		t.Fatal("an empty path was accepted")
+	}
+	if _, err := ActiveDirectory(filepath.Join(active, "missing.json")); err == nil {
+		t.Fatal("a missing file was accepted")
 	}
 }

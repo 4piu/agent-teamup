@@ -5,15 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sort"
-	"strings"
 )
 
 // pluginSection is the session manager's own file in the room's configuration
 // folder: its machine keys. Worker templates are a separate section.
 type pluginSection struct {
-	StatePath                    string `json:"state_path"`
 	ReconciliationInitialBackoff string `json:"reconciliation_initial_backoff"`
 	ReconciliationMaxBackoff     string `json:"reconciliation_max_backoff"`
 	TurnLogMaxTurnsPerWorker     int    `json:"turn_log_max_turns_per_worker"`
@@ -69,17 +66,6 @@ func (document Document) WithSections(templates, plugin json.RawMessage) (Docume
 	result.ProcessArgvPreviewBytes = section.ProcessArgvPreviewBytes
 	result.ProcessCWDPreviewBytes = section.ProcessCWDPreviewBytes
 	result.ManagedClaudeLaunchGapMs = section.ManagedClaudeLaunchGapMs
-	if section.StatePath != "" {
-		if filepath.IsAbs(section.StatePath) {
-			return Document{}, errors.New("plugin settings: state_path must be relative to the session manager's active directory")
-		}
-		active := filepath.Dir(document.StatePath)
-		moved := filepath.Join(active, section.StatePath)
-		if relative, err := filepath.Rel(active, moved); err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return Document{}, errors.New("plugin settings: state_path must stay in the session manager's active directory")
-		}
-		result.StatePath = filepath.Clean(moved)
-	}
 	ids := make([]string, 0, len(entries))
 	for id := range entries {
 		ids = append(ids, id)

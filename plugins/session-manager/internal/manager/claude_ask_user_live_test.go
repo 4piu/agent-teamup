@@ -14,7 +14,6 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
 // TestLiveClaudeManagedAsksUserByMessage pins UC-M7 end to end: a managed
@@ -75,13 +74,13 @@ func TestLiveClaudeManagedAsksUserByMessage(t *testing.T) {
 	})
 
 	statePath := filepath.Join(artifacts, "manager-state", "state.sqlite3")
-	state, err := store.Open(authorizedContext(), statePath, projectID)
+	state, err := openFixtureStore(authorizedContext(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = state.Close() })
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: statePath, Workspace: workspace,
+		FormatVersion: config.FormatVersion, Workspace: workspace,
 		Profiles: map[string]config.Profile{"claude-live": {
 			Adapter:   config.ClaudeAdapterID,
 			Workspace: workspace, ClaudeBinary: claudeBinary, TeamupBinary: selectedLiveCoreBinary(workspace),

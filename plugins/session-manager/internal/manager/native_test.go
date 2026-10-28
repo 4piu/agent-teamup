@@ -1418,13 +1418,13 @@ func nativeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeRunt
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := openFixtureStore(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { state.Close() })
 	workspace := t.TempDir()
-	document := config.Document{FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"), Profiles: map[string]config.Profile{
+	document := config.Document{FormatVersion: config.FormatVersion, Profiles: map[string]config.Profile{
 		"default": {Adapter: config.CodexAdapterID, SupportedVersion: config.CodexPinnedVersion, Workspace: workspace, Model: "fixture-model", ReasoningEffort: "low", Sandbox: "danger-full-access", ApprovalPolicy: "never"},
 	}}
 	runtime := &fakeRuntime{}

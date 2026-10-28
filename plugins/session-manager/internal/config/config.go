@@ -44,11 +44,14 @@ const (
 
 var profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
 
-// Document is the complete versioned manager configuration. StatePath is
-// resolved relative to the configuration file after decoding.
+// StateFile is the manager's database: DefaultStateFile in its active
+// directory. It is the only place that derives the location; nothing configures
+// it.
+func StateFile(active string) string { return filepath.Join(active, DefaultStateFile) }
+
+// Document is the complete versioned manager configuration.
 type Document struct {
 	FormatVersion int                `json:"format_version"`
-	StatePath     string             `json:"state_path,omitempty"`
 	Profiles      map[string]Profile `json:"profiles"`
 	// ReconciliationInitialBackoff and ReconciliationMaxBackoff pace the
 	// observation of uncertain operations and the retry of unacknowledged
@@ -128,19 +131,6 @@ func Load(path string) (Document, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return Document{}, errors.New("decode configuration: trailing JSON data")
 	}
-	absoluteConfig, err := filepath.Abs(path)
-	if err != nil {
-		return Document{}, fmt.Errorf("resolve configuration path: %w", err)
-	}
-	if filepath.IsAbs(document.StatePath) {
-		return Document{}, errors.New("state_path must be relative to the session manager settings")
-	}
-	if document.StatePath == "" {
-		document.StatePath = filepath.Join(filepath.Dir(absoluteConfig), DefaultStateFile)
-	} else if !filepath.IsAbs(document.StatePath) {
-		document.StatePath = filepath.Join(filepath.Dir(absoluteConfig), document.StatePath)
-	}
-	document.StatePath = filepath.Clean(document.StatePath)
 	for id, profile := range document.Profiles {
 		if profile.Sandbox == "" {
 			profile.Sandbox = "danger-full-access"
@@ -174,10 +164,6 @@ func loadActiveDirectory(path string) (Document, error) {
 			profile.Workspace = workspace
 			document.Profiles[id] = profile
 		}
-		relativeState, err := filepath.Rel(active, document.StatePath)
-		if err != nil || relativeState == "." || relativeState == ".." || strings.HasPrefix(relativeState, ".."+string(filepath.Separator)) {
-			return Document{}, errors.New("session manager state must remain in its project active directory")
-		}
 		document.Workspace = workspace
 		if err := document.Validate(); err != nil {
 			return Document{}, err
@@ -186,19 +172,41 @@ func loadActiveDirectory(path string) (Document, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Document{}, fmt.Errorf("inspect session manager settings: %w", err)
 	}
-	return Document{FormatVersion: FormatVersion, StatePath: filepath.Join(active, DefaultStateFile), Profiles: map[string]Profile{}, Workspace: workspace}, nil
+	return Document{FormatVersion: FormatVersion, Profiles: map[string]Profile{}, Workspace: workspace}, nil
 }
 
-// Base is the document the service starts from: the workspace and the default
-// state location of the canonical project active directory, with no profiles.
+// Base is the document the service starts from: the workspace of the canonical
+// project active directory, with no profiles.
 // Everything else comes from the room's configuration sections
 // (WithSections); the old session-manager.json is not read.
 func Base(path string) (Document, error) {
-	active, workspace, err := checkedActiveDirectory(path)
+	_, workspace, err := checkedActiveDirectory(path)
 	if err != nil {
 		return Document{}, err
 	}
-	return Document{FormatVersion: FormatVersion, StatePath: filepath.Join(active, DefaultStateFile), Profiles: map[string]Profile{}, Workspace: workspace}, nil
+	return Document{FormatVersion: FormatVersion, Profiles: map[string]Profile{}, Workspace: workspace}, nil
+}
+
+// ActiveDirectory resolves a --config argument, a manager active directory or
+// a settings file inside one, to the checked canonical active directory. The
+// database location is StateFile of the result.
+func ActiveDirectory(path string) (string, error) {
+	if path == "" {
+		return "", errors.New("configuration path is required")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("inspect configuration: %w", err)
+	}
+	if !(info.IsDir() && info.Mode()&os.ModeSymlink == 0) {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return "", fmt.Errorf("resolve configuration path: %w", err)
+		}
+		path = filepath.Dir(absolute)
+	}
+	active, _, err := checkedActiveDirectory(path)
+	return active, err
 }
 
 // checkedActiveDirectory verifies the canonical, unlinked project tree around
@@ -226,9 +234,6 @@ func checkedActiveDirectory(path string) (active, workspace string, err error) {
 func (document Document) Validate() error {
 	if document.FormatVersion != FormatVersion {
 		return fmt.Errorf("unsupported format_version %d", document.FormatVersion)
-	}
-	if !filepath.IsAbs(document.StatePath) || filepath.Clean(document.StatePath) != document.StatePath {
-		return errors.New("state_path must resolve to a canonical absolute path")
 	}
 	if len(document.Profiles) > MaximumProfiles {
 		return fmt.Errorf("profiles must contain at most %d entries", MaximumProfiles)

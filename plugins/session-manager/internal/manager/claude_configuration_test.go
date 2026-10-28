@@ -231,7 +231,7 @@ func TestClaudeConfigureNeverCallsTheSetterWithoutItsBoundary(t *testing.T) {
 	})
 	t.Run("failed advance", func(t *testing.T) {
 		manager, _, spawned, native := configurableClaudeFixture(t)
-		db, err := sql.Open("sqlite", manager.config.StatePath)
+		db, err := sql.Open("sqlite", fixtureStatePath(manager))
 		if err != nil {
 			t.Fatal(err)
 		}

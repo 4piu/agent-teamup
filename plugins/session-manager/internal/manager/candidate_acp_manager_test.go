@@ -175,7 +175,7 @@ func TestCandidateACPUnexpectedControllerAndBridgeLossReconcile(t *testing.T) {
 func TestCandidateACPConstructorRejectsForgedAndDuplicateDescriptors(t *testing.T) {
 	manager, state, runtime := candidateACPManagerFixture(t, config.GrokAdapterID, true)
 	_ = manager
-	document := config.Document{FormatVersion: config.FormatVersion, StatePath: filepath.Join(t.TempDir(), "state.sqlite3"), Profiles: map[string]config.Profile{"candidate": candidateProfile(config.GrokAdapterID, t.TempDir())}}
+	document := config.Document{FormatVersion: config.FormatVersion, Profiles: map[string]config.Profile{"candidate": candidateProfile(config.GrokAdapterID, t.TempDir())}}
 	forged := *runtime
 	forged.descriptor.Label = "forged"
 	if _, err := NewAllHarnessManagerWithCandidates(state, document, &fakeRuntime{}, nil, nil, nil, nil, &forged); err == nil {
@@ -192,13 +192,13 @@ func candidateACPManagerFixture(t *testing.T, adapter string, enabled bool) (*Na
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := openFixtureStore(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = state.Close() })
 	profile := candidateProfile(adapter, t.TempDir())
-	document := config.Document{FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"), Profiles: map[string]config.Profile{"candidate": profile}}
+	document := config.Document{FormatVersion: config.FormatVersion, Profiles: map[string]config.Profile{"candidate": profile}}
 	runtime := &fakeCandidateACPRuntime{descriptor: candidateACPDescriptors[adapter]}
 	var candidates []CandidateACPRuntime
 	if enabled {

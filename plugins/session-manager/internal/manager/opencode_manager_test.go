@@ -617,15 +617,14 @@ func openCodeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeOp
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := openFixtureStore(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = state.Close() })
 	workspace := t.TempDir()
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"),
-		Workspace: workspace,
+		FormatVersion: config.FormatVersion, Workspace: workspace,
 		Profiles: map[string]config.Profile{"opencode": {
 			Adapter: config.OpenCodeAdapterID, SupportedVersion: config.OpenCodePinnedVersion,
 			Workspace: workspace, Model: "provider/model", ReasoningEffort: "low",

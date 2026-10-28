@@ -16,7 +16,6 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
 // TestLiveCodexManagedExactIdentityRoundTrip is the exact-identity
@@ -123,7 +122,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	t.Cleanup(func() { _, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force") })
 
 	statePath := filepath.Join(artifacts, "manager-state", "state.sqlite3")
-	state, err := store.Open(authorizedContext(), statePath, projectID)
+	state, err := openFixtureStore(authorizedContext(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +132,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		model = "gpt-5.6-luna"
 	}
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: statePath, Workspace: workspace,
+		FormatVersion: config.FormatVersion, Workspace: workspace,
 		Profiles: map[string]config.Profile{"codex-live": {
 			Adapter:   config.CodexAdapterID,
 			Workspace: workspace, CodexBinary: codexBinary, TeamupBinary: selectedLiveCoreBinary(workspace),

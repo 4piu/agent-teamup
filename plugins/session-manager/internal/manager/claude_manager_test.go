@@ -379,7 +379,7 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := openFixtureStore(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,8 +390,7 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 		Sandbox: "danger-full-access", ApprovalPolicy: "never",
 	}
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"),
-		Profiles: map[string]config.Profile{"claude": profile},
+		FormatVersion: config.FormatVersion, Profiles: map[string]config.Profile{"claude": profile},
 	}
 	codexRuntime := &fakeRuntime{}
 	claudeRuntime := &fakeClaudeRuntime{}
@@ -596,14 +595,14 @@ func claudeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeClau
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.Open(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	state, err := openFixtureStore(authorizedContext(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = state.Close() })
 	noGap := 0 // these tests are not about launch spacing; the gate has its own tests
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"), ManagedClaudeLaunchGapMs: &noGap,
+		FormatVersion: config.FormatVersion, ManagedClaudeLaunchGapMs: &noGap,
 		Profiles: map[string]config.Profile{"claude": {
 			Adapter: config.ClaudeAdapterID, SupportedVersion: config.ClaudePinnedVersion,
 			Workspace: t.TempDir(), Model: "haiku", ReasoningEffort: "low",

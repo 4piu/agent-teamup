@@ -119,7 +119,7 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 		// thread creation by Spawn. No default is guessed here.
 		return profile, profileID, nil
 	}
-	if err := (config.Document{FormatVersion: config.FormatVersion, StatePath: manager.config.StatePath, Profiles: map[string]config.Profile{profileID: profile}}).Validate(); err != nil {
+	if err := (config.Document{FormatVersion: config.FormatVersion, Profiles: map[string]config.Profile{profileID: profile}}).Validate(); err != nil {
 		return config.Profile{}, "", err
 	}
 	return profile, profileID, nil

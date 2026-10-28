@@ -7,7 +7,6 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
 func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
@@ -27,7 +26,7 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			state, err := store.Open(authorizedContext(), before.StatePath, "prj_0123456789abcdefghjkmnpqrs")
+			state, err := openFixtureStore(authorizedContext(), config.StateFile(active), "prj_0123456789abcdefghjkmnpqrs")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,7 +67,7 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			movedState, err := store.Open(authorizedContext(), after.StatePath, "prj_0123456789abcdefghjkmnpqrs")
+			movedState, err := openFixtureStore(authorizedContext(), config.StateFile(movedActive), "prj_0123456789abcdefghjkmnpqrs")
 			if err != nil {
 				t.Fatal(err)
 			}

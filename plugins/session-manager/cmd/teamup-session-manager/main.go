@@ -176,11 +176,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 }
 
 func loadCodexAttachDescriptor(configPath, bindingID string) (codex.AttachDescriptor, error) {
-	document, err := config.Load(configPath)
+	active, err := config.ActiveDirectory(configPath)
 	if err != nil {
 		return codex.AttachDescriptor{}, err
 	}
-	registry, err := codex.NewAttachRegistry(document.StatePath)
+	registry, err := codex.NewAttachRegistry(config.StateFile(active))
 	if err != nil {
 		return codex.AttachDescriptor{}, err
 	}
@@ -263,10 +263,15 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err = ensureStateDirectory(document.StatePath); err != nil {
+	active, err := config.ActiveDirectory(bootstrap.DataPath)
+	if err != nil {
 		return err
 	}
-	state, err := store.Open(ctx, document.StatePath, bootstrap.ProjectID)
+	stateFile := config.StateFile(active)
+	if err = ensureStateDirectory(stateFile); err != nil {
+		return err
+	}
+	state, err := store.Open(ctx, stateFile, bootstrap.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -280,7 +285,7 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return errors.New("resolve session manager executable")
 	}
-	runtime, err := manager.NewLocalCodexRuntime(executable, nil, document.StatePath)
+	runtime, err := manager.NewLocalCodexRuntime(executable, nil, stateFile)
 	if err != nil {
 		return err
 	}

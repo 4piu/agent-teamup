@@ -12,7 +12,7 @@ import (
 
 func eraseFixtureProcessRecord(t *testing.T, m *NativeManager, bindingID string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", m.config.StatePath)
+	db, err := sql.Open("sqlite", fixtureStatePath(m))
 	if err != nil {
 		t.Fatal(err)
 	}

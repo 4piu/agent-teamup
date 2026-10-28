@@ -150,7 +150,7 @@ func TestCopilotConfigAndLaunchValidateSameChoices(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			profile := base
 			mutate(&profile)
-			validateErr := (config.Document{FormatVersion: config.FormatVersion, StatePath: "/tmp/fixture.sqlite3", Profiles: map[string]config.Profile{"fixture": profile}}).Validate()
+			validateErr := (config.Document{FormatVersion: config.FormatVersion, Profiles: map[string]config.Profile{"fixture": profile}}).Validate()
 			_, launchErr := copilotArguments(profile)
 			if (validateErr == nil) != (launchErr == nil) {
 				t.Fatalf("config=%v launch=%v", validateErr, launchErr)

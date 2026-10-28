@@ -413,8 +413,9 @@ Teamup cannot silently grant that trust.
 The session manager works without any settings. It derives the project
 workspace from its active directory and stores its state database there. Its
 own settings are the file `.teamup/config/plugins/teamup.session-manager.json`
-(its binary paths, timings and `state_path`, which must be relative to the
-active directory and stay within it), and named worker templates are
+(its binary paths and timings; the state database is always
+`session-manager.sqlite3` in the active directory and no setting moves it), and
+named worker templates are
 `.teamup/config/templates.json`: one object mapping a template ID to the
 adapter, model, reasoning effort, sandbox, approval policy, base instructions
 and the other profile fields. After editing either file, run
