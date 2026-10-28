@@ -135,45 +135,61 @@ func TestFUC3aMinimumProtocolOnEveryRoute(t *testing.T) {
 	_ = before
 }
 
-// FUC-3d: the protocol field's shapes (A2/A6 item 8; case list FUC-3d: "refused
-// with teamup_updated where the value is below the minimum, and the existing
-// invalid-request answer where the body is malformed"). The rule is a minimum
-// (FU-3: protocol 2 is accepted), so a large integer that fits is not below the
-// minimum and is accepted. A number that does not fit an integer is malformed.
+// FUC-3d (follow-up A23): the protocol field is a positive integer up to 2^53-1
+// and has no other upper bound. Inside the range and not below the minimum it
+// is accepted (1<<40 is); outside it, or not a number, or missing, the answer is
+// 400 invalid_request naming connector_protocol. Checked on all three routes.
 func TestFUC3dProtocolFieldShapes(t *testing.T) {
 	f := newFixture(t)
 	f.up()
-	post := func(raw string) apiResult {
-		return f.do(http.MethodPost, "/v1/sessions/operator", "", json.RawMessage(`{"attach_human":false,"connector_protocol":`+raw+`}`))
+	type arm struct {
+		name    string
+		literal string // "" = omit the field
+		accept  bool
 	}
-	for name, c := range map[string]struct {
-		raw  string
-		want string // "" = accepted
-	}{
-		"text":     {`"1"`, "invalid_request"},
-		"null":     {`null`, ""},
-		"negative": {`-1`, "teamup_updated"},
-		"zero":     {`0`, "teamup_updated"},
-		"large":    {fmt.Sprint(int64(1) << 40), ""},
-		"overflow": {`1e30`, "invalid_request"},
-	} {
-		r := post(c.raw)
-		switch {
-		case name == "null":
-			// A null is not a number: the contract's two answers are the refusal below the minimum or the malformed-body answer.
-			if r.Status < 400 || (r.errorCode() != "teamup_updated" && r.errorCode() != "invalid_request") {
-				t.Fatalf("null protocol: want teamup_updated or invalid_request, got %d %s", r.Status, r.Body)
+	arms := []arm{
+		{"large (1<<40)", "1099511627776", true},
+		{"largest allowed (2^53-1)", "9007199254740991", true},
+		{"text", `"1"`, false},
+		{"null", "null", false},
+		{"zero", "0", false},
+		{"negative", "-1", false},
+		{"fraction", "1.5", false},
+		{"2^53", "9007199254740992", false},
+		{"overflow", "1e30", false},
+		{"missing", "", false},
+	}
+	n := 0
+	for _, a := range arms {
+		for _, route := range []string{"/v1/sessions/operator", "/v1/sessions/agent", "/v1/sessions/agent:join"} {
+			n++
+			var body map[string]any
+			switch route {
+			case "/v1/sessions/operator":
+				body = map[string]any{"attach_human": false}
+			case "/v1/sessions/agent":
+				body = agentBody("fuc3d-agent", "FUC3d Agent")
+			default:
+				body = agentBody(fmt.Sprintf("fuc3d-join-%d", n), "FUC3d Join")
+				body["idempotency_key"] = fmt.Sprintf("fuc3d-join-%d", n)
 			}
-		case c.want == "":
-			if r.Status >= 400 {
-				t.Fatalf("%s protocol %s is not below the minimum and must be accepted (FU-3), got %d %s", name, c.raw, r.Status, r.Body)
+			if a.literal != "" {
+				body["connector_protocol"] = json.RawMessage(a.literal)
 			}
-		default:
-			if r.Status < 400 || r.errorCode() != c.want {
-				t.Fatalf("%s protocol %s: want %s, got %d %s", name, c.raw, c.want, r.Status, r.Body)
+			if route == "/v1/sessions/agent" && a.accept {
+				f.enroll("fuc3d-agent", "FUC3d Agent")
+			}
+			r := f.do(http.MethodPost, route, "", body)
+			if a.accept {
+				if r.Status >= 400 {
+					t.Fatalf("%s on %s: inside the valid range and not below the minimum, must be accepted, got %d %s", a.name, route, r.Status, r.Body)
+				}
+				continue
+			}
+			if r.Status != http.StatusBadRequest || r.errorCode() != "invalid_request" || !strings.Contains(r.errorMessage(), "connector_protocol") {
+				t.Fatalf("%s on %s: want 400 invalid_request naming connector_protocol, got %d %s", a.name, route, r.Status, r.Body)
 			}
 		}
-		t.Logf("%s protocol %s -> %d %s", name, c.raw, r.Status, r.errorCode())
 	}
 }
 
