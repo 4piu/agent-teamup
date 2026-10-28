@@ -66,8 +66,12 @@ func (f *fixture) installChangeServiceWith(manifestFile string) *changeService {
 			f.t.Fatal(err)
 		}
 	}
-	if manifestFile == "manifest-schema.json" {
-		schema, err := os.ReadFile(filepath.Join(f.repoRoot(), "acceptance", "followup", "fixture-service", "schema.json"))
+	if strings.HasPrefix(manifestFile, "manifest-schema") {
+		schemaFile := "schema.json"
+		if manifestFile == "manifest-schema-own.json" {
+			schemaFile = "schema-own.json"
+		}
+		schema, err := os.ReadFile(filepath.Join(f.repoRoot(), "acceptance", "followup", "fixture-service", schemaFile))
 		if err != nil {
 			f.t.Fatal(err)
 		}
