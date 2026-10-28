@@ -31,6 +31,17 @@ func (f *fixture) repoRoot() string {
 	return strings.TrimSpace(string(out))
 }
 
+// goBuildTagged is goBuild with a build tag.
+func (f *fixture) goBuildTagged(dir, output, target, tag string) {
+	f.t.Helper()
+	cmd := exec.Command("go", "build", "-tags", tag, "-o", output, target)
+	cmd.Dir = filepath.Join(f.repoRoot(), dir)
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		f.t.Fatalf("build %s/%s: %v\n%s", dir, target, err, out)
+	}
+}
+
 // goBuild builds target (relative to dir, a directory inside the repository).
 func (f *fixture) goBuild(dir, output, target string) {
 	f.t.Helper()

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+
+	_ "modernc.org/sqlite"
 )
 
 var connectionIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)

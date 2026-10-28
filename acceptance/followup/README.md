@@ -10,6 +10,12 @@ changed and its older oracles (for example C7 "two" refused) stay as written.
 source only: it type-checks (`go vet -tags acceptance`), nothing has been built
 or run.
 
+Current slice: **S1** (FUC-2, FUC-7, FUC-11). S2..S5 cases already coded stay
+as written and are not part of this phase; all other cases are planned in
+`catalog_test.go`, never dropped. FUC-11 uses a tester-owned fixture service
+(`fixture-service/`, bundle id `fu.changes`) that posts batches when the test
+drops a command file. Baseline evidence: `logs/P2P3-followup/S1/manifest.md`.
+
 Smallest fail-first command (needs a grant): one build, one test, 60 s cap:
 
     FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> FU_SCRATCH=<scratch> \

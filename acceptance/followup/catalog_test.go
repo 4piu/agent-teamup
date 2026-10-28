@@ -13,26 +13,36 @@ type catalogRow struct {
 // Every follow-up case id from the independent case list (notes 5564e47).
 // A row with no tests is planned, never dropped; installed FUC-9 is P8-stage.
 var catalog = []catalogRow{
-	{"FUC-1a..1j", nil, "piece: needs member override files; planned next"},
-	{"FUC-2a", []string{"TestFUC2aNoSendRateLimit"}, "piece"},
-	{"FUC-2b..2f", nil, "planned (2d/11 need the service session route)"},
-	{"FUC-3a,3b", []string{"TestFUC3aMinimumProtocolOnEveryRoute"}, "piece"},
-	{"FUC-3d", []string{"TestFUC3dProtocolFieldShapes"}, "piece"},
-	{"FUC-3c,3e..3h", nil, "planned (3e/3f real connector and test-build minimum flag: not named at base)"},
-	{"FUC-4a,4b", []string{"TestFUC4TabsCoexistAndReplaceOnlyThemselves"}, "piece"},
-	{"FUC-4i", []string{"TestFUC4iInvalidTabRefused"}, "piece"},
-	{"FUC-4c..4h,4j", nil, "planned"},
-	{"FUC-5a..5h", nil, "planned (5f reads server_stop from service-session rows on a VACUUM INTO copy)"},
-	{"FUC-6a..6g", nil, "planned (needs a fixture host bundle with config_schemas)"},
-	{"FUC-7a..7d", nil, "planned"},
-	{"FUC-8a..8d", nil, "documentation read, no test code"},
+	{"FUC-1a..1j", nil, "S3 (1e start arm and 1j are S4): planned"},
+	{"FUC-2a", []string{"TestFUC2aNoSendRateLimit"}, "S1 piece (baseline fail-first run: old chat limiter, 429 on send 20)"},
+	{"FUC-2b", []string{"TestFUC2bTwoMembersAtOnce"}, "S1 piece"},
+	{"FUC-2c", nil, "S1: planned, needs the reaction/status/ack route list from the S1 developer's map"},
+	{"FUC-2d", []string{"TestFUC11aRateRefusalNamesItsSettings"}, "S1: the negative control is FUC-11a"},
+	{"FUC-2e,2f", nil, "S1: planned (backup under burst; client wording)"},
+	{"FUC-3a,3b", []string{"TestFUC3aMinimumProtocolOnEveryRoute"}, "S2 (coded, not this phase)"},
+	{"FUC-3d", []string{"TestFUC3dProtocolFieldShapes"}, "S2 (coded, not this phase)"},
+	{"FUC-3c,3e..3h", nil, "S2: planned"},
+	{"FUC-4a,4b", []string{"TestFUC4TabsCoexistAndReplaceOnlyThemselves"}, "S5 (coded, not this phase)"},
+	{"FUC-4i", []string{"TestFUC4iInvalidTabRefused"}, "S5 (coded, not this phase)"},
+	{"FUC-4c..4h,4j,4k", nil, "S5: planned"},
+	{"FUC-5a..5h", nil, "S4: planned"},
+	{"FUC-6a..6g", nil, "S4: planned (needs a fixture host bundle with config_schemas)"},
+	{"FUC-7a", []string{"TestFUC7aHostRecordsLiveInData"}, "S1 piece (old P3 A3 oracle kept at the single database path)"},
+	{"FUC-7b", []string{"TestFUC7bStatePathKeyIsRefused"}, "S1 piece: plugin section arm; the standalone session-manager.json arm is planned"},
+	{"FUC-7c", nil, "S1: planned (backup covers the host database)"},
+	{"FUC-7d", []string{"TestFUC7dHostStoreWrongSchemaRefused"}, "S1 piece (old P3 A7 oracle kept)"},
+	{"FUC-7e", nil, "S1: planned, needs the codex attach route and flag spellings from the S1 developer's map"},
+	{"FUC-8a..8d", nil, "documentation read; 8c is S1"},
 	{"FUC-9a..9g", nil, "installed smoke, separately authorized, P8 stage; not coded here"},
-	{"FUC-10a..10h", nil, "planned (VACUUM INTO copy of logical_sessions)"},
-	{"FUC-11a..11e", nil, "planned (POST /v1/services/{service_id}/changes as a service session)"},
+	{"FUC-10a..10h", nil, "S5: planned (VACUUM INTO copy of logical_sessions)"},
+	{"FUC-11a", []string{"TestFUC11aRateRefusalNamesItsSettings"}, "S1 piece"},
+	{"FUC-11b,11c,11d", []string{"TestFUC11bcOversizedBatchIsRefusedAtOnce"}, "S1 piece (includes the configured-burst boundary and the raise by setting)"},
+	{"FUC-11b default 500/501", []string{"TestFUC11DefaultBurstHasNoHiddenCap"}, "S1 piece (A13 D6)"},
+	{"FUC-11e", []string{"TestFUC2aNoSendRateLimit"}, "S1: chat sends stay unlimited; covered by 2a on the same room kind"},
 }
 
 func TestCatalogHasEveryRow(t *testing.T) {
-	if len(catalog) != 16 {
-		t.Fatalf("catalog has %d rows, want 16", len(catalog))
+	if len(catalog) != 26 {
+		t.Fatalf("catalog has %d rows, want 26", len(catalog))
 	}
 }
