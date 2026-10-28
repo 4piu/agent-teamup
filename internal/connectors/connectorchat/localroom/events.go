@@ -32,7 +32,7 @@ func (room *Room) events(ctx context.Context) {
 		}
 		if err != nil {
 			room.setEventsConnected(current.generation, false)
-			if errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) || errors.Is(err, errClosed) {
+			if errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) || errors.Is(err, ErrRoomNeedsUpdate) || errors.Is(err, errClosed) {
 				_ = room.finishFence()
 				return
 			}

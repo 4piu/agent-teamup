@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"net/http"
 	"regexp"
 
@@ -71,6 +72,7 @@ func Enroll(ctx context.Context, options Options, key string) (JoinResult, error
 	}
 	defer client.CloseIdleConnections()
 	var response struct {
+		ConnectorProtocol  *int            `json:"connector_protocol"`
 		RoomInstructions   json.RawMessage `json:"room_instructions"`
 		Outcome            JoinOutcome     `json:"outcome"`
 		Replayed           *bool           `json:"replayed"`
@@ -87,6 +89,11 @@ func Enroll(ctx context.Context, options Options, key string) (JoinResult, error
 	case JoinEnrolled, JoinDismissed, JoinRefusedDismissed, JoinManagedOwned:
 	default:
 		return JoinResult{}, errors.New("Teamup join returned an unknown outcome")
+	}
+	// The join route issues no session, so there is nothing to close; the
+	// room has already recorded the join and the member stays enrolled.
+	if err := connectorprotocol.CheckRoom(connectorprotocol.RoomProtocol(response.ConnectorProtocol)); err != nil {
+		return JoinResult{}, err
 	}
 	if response.Replayed == nil || len(response.Member) == 0 || len(response.EnrollmentRevision) == 0 {
 		return JoinResult{}, errors.New("incomplete Teamup join response")

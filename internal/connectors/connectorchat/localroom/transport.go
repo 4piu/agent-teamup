@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"io"
 	"net/http"
@@ -132,12 +133,19 @@ var (
 	ErrManagedOwned    = errors.New("this conversation's Teamup member is under managed control")
 	ErrReplaced        = errors.New("Another connection took over this member.")
 	ErrTeamupUpdated   = errors.New("Teamup was updated. Restart this app to reconnect.")
+	// ErrRoomNeedsUpdate matches the local refusal of a room below this
+	// client's own minimum (connectorprotocol.CheckRoom).
+	ErrRoomNeedsUpdate error = &connectorprotocol.RoomTooOldError{}
 )
 
 // AttachmentTerminalCause shares definite bootstrap refusal classification
 // with adapter-owned room engines. Only a structured HTTP 409 is authority;
 // transport failures and error text never become terminal outcomes.
 func AttachmentTerminalCause(err error) error {
+	var tooOld *connectorprotocol.RoomTooOldError
+	if errors.As(err, &tooOld) {
+		return tooOld
+	}
 	var failure interface {
 		APIErrorStatus() int
 		APIErrorCode() string
@@ -170,7 +178,7 @@ func isUnauthorized(err error) bool {
 }
 
 func reconnectable(err error) bool {
-	if errors.Is(err, errClosed) || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) || errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) {
+	if errors.Is(err, errClosed) || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) || errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) || errors.Is(err, ErrRoomNeedsUpdate) {
 		return false
 	}
 	if errors.Is(err, errResponseTooLarge) || errors.Is(err, errResponseInvalid) {

@@ -85,6 +85,13 @@ func (*RoomTooOldError) Error() string {
 	return "This app needs a newer Teamup room. Update Teamup in this project to continue."
 }
 
+// Is lets errors.Is match any room-too-old refusal against a *RoomTooOldError
+// target, whatever its numbers.
+func (*RoomTooOldError) Is(target error) bool {
+	_, ok := target.(*RoomTooOldError)
+	return ok
+}
+
 // Diagnostic names the numbers behind the refusal.
 func (e *RoomTooOldError) Diagnostic() string {
 	return fmt.Sprintf("room protocol %d, this app needs room protocol %d or newer", e.Room, e.Minimum)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"net"
 	"net/http"
 	"os"
@@ -307,8 +308,12 @@ func (room *Room) establish(ctx context.Context, observedGeneration uint64, thro
 		// Decide the permanent fence while still serialized, so no waiting
 		// establish can recover this Room; cleanup happens after unlock.
 		room.markFenced(cause)
-		if errors.Is(cause, ErrReplaced) || errors.Is(cause, ErrTeamupUpdated) {
+		if errors.Is(cause, ErrReplaced) || errors.Is(cause, ErrTeamupUpdated) || errors.Is(cause, ErrRoomNeedsUpdate) {
 			fmt.Fprintln(os.Stderr, cause.Error())
+			var tooOld *connectorprotocol.RoomTooOldError
+			if errors.As(cause, &tooOld) {
+				fmt.Fprintln(os.Stderr, "detail: "+tooOld.Diagnostic())
+			}
 		}
 		return fmt.Errorf("%w: %w", errClosed, cause)
 	}
@@ -506,6 +511,13 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 	if err := response.Settings.Validate(); err != nil {
 		_ = room.closeSession(client, response.SessionHandle)
 		return nil, connectorchat.BootstrapResponse{}, errors.New("The Teamup server sent settings this connector can't use. Update Teamup and reconnect.")
+	}
+	if err := connectorprotocol.CheckRoom(connectorprotocol.RoomProtocol(response.ConnectorProtocol)); err != nil {
+		// The room issued a session before this connector could judge it:
+		// close it, and refuse for good (no reconnect loop).
+		_ = room.closeSession(client, response.SessionHandle)
+		client.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, err
 	}
 	if response.RoomInstructions == nil {
 		cleanup := room.closeSession(client, response.SessionHandle)

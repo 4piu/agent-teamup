@@ -24,6 +24,9 @@ type BootstrapResponse struct {
 	RoomInstructions *RoomInstructions `json:"room_instructions"`
 	SessionHandle    string            `json:"session_handle"`
 	ConnectionID     string            `json:"connection_id"`
+	// ConnectorProtocol is the room's protocol. A room that predates the field
+	// omits it, which means protocol 1; read it with connectorprotocol.RoomProtocol.
+	ConnectorProtocol *int `json:"connector_protocol"`
 	Session          struct {
 		ID string `json:"id"`
 	} `json:"session"`
