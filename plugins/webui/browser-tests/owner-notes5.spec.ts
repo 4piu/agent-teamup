@@ -12,7 +12,7 @@ import {openProjectRename} from "./preference-controls";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function load(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
 }
 async function selectChannel(page: Page, name: string) {
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
@@ -26,13 +26,9 @@ async function settings(page: Page) {
 async function rename(page: Page) {
   return openProjectRename(page);
 }
-async function setAlias(request: APIRequestContext, expected_alias: string | null, alias: string | null) {
-  const response = await request.put(`${mock}/test/room/project`, {data: {expected_alias, alias}});
-  expect(response.ok()).toBe(true);
-  return response.json();
-}
+async function setName(request:APIRequestContext,display_name:string|null){const r=await request.post(`${mock}/test/project-config`,{data:{display_name}});expect(r.ok()).toBe(true);}
 async function focusReload(page: Page) {
-  const reply = page.waitForResponse((response) => response.url().endsWith("/project") && response.request().method() === "GET");
+  const reply = page.waitForResponse((response) => response.url().endsWith("/api/v1/config") && response.request().method() === "GET");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await reply;
 }
@@ -106,7 +102,7 @@ test("last-used recipients are per channel, remembered after reload and restored
   expect(await page.evaluate(() => localStorage.getItem('teamup.webui.v1:["prj_browser_test","/test-launch/","recipient-default"]'))).toBe('"last"');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('teamup.webui.v1:["prj_browser_test","/test-launch/","last-recipients"]')!))).toEqual({chn_global: ["mem_codex"], chn_webui: ["human_peer"]});
   await page.reload();
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   await selectChannel(page, "global");
   await expect(page.locator(".recipient-chips li")).toHaveText(["Codex 01a0b89d"]);
   await selectChannel(page, "webui");
@@ -194,150 +190,37 @@ test("theme stays in Settings and sound stays in the app bar after reload", asyn
   await expect(again.getByRole("radio", {name: "Dark", exact: true})).toBeChecked();
 });
 
-test("project rename is trimmed, shared across pages, retained on reload and cleared with null", async ({page, context, request}) => {
-  const writes: unknown[] = [];
-  page.on("request", (req) => { if (req.url().endsWith("/project") && req.method() === "PUT") writes.push(req.postDataJSON()); });
-  await load(page);
-  await expect(page.getByRole("heading", {level: 1})).toHaveText("Teamup");
-  const dialog = await rename(page);
-  // The name is a text box in General; Save and Cancel appear only once it differs.
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
-  await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("  协作 🚀  ");
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
-  await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
-  await expect(page.getByRole("heading", {level: 1})).toHaveText("协作 🚀");
-  await expect(page).toHaveTitle("协作 🚀 · Teamup");
-  expect(writes).toEqual([{expected_alias: null, alias: "协作 🚀"}]);
-  expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 1, alias: "协作 🚀"});
-  const other = await context.newPage();
-  await load(other);
-  await expect(other.getByRole("heading", {level: 1})).toHaveText("协作 🚀");
-  await other.close();
-  await page.reload();
-  await expect(page).toHaveTitle("协作 🚀 · Teamup");
-  const clear = await rename(page);
-  await clear.getByRole("textbox", {name: "Project name", exact: true}).fill("");
-  await clear.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(page).toHaveTitle("Teamup");
-  await expect(page.getByRole("heading", {level: 1})).toHaveText("Teamup");
-  expect(writes[1]).toEqual({expected_alias: "协作 🚀", alias: null});
+test("A24: configured project name is shared across pages, reloads and clears to Teamup",async({page,context,request})=>{
+ await setName(request,"协作 🚀");await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText("协作 🚀");await expect(page).toHaveTitle("协作 🚀 · Teamup");const dialog=await rename(page);await expect(dialog.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toBeVisible();await expect(dialog.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);const peer=await context.newPage();await load(peer);await expect(peer.getByRole("heading",{level:1})).toHaveText("协作 🚀");await peer.close();await page.reload();await expect(page).toHaveTitle("协作 🚀 · Teamup");await setName(request,null);await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Teamup");await expect(page).toHaveTitle("Teamup");
 });
 
-test("a conflicting alias save preserves the draft and requires explicit rebasing", async ({page, request}) => {
-  await setAlias(request, null, "First");
-  await load(page);
-  const dialog = await rename(page);
-  const input = dialog.getByRole("textbox", {name: "Project name", exact: true});
-  await input.fill("My draft");
-  await setAlias(request, "First", "Someone else's name");
-  await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  // §5.5: one warning Alert, "Changed elsewhere", with Use theirs and Keep mine; the refused save adds no second alert.
-  await expect(dialog.getByRole("alert")).toHaveCount(1);
-  await expect(dialog.getByRole("alert")).toContainText("Changed elsewhere");
-  await expect(input).toHaveValue("My draft");
-  await expect(dialog.getByRole("alert")).toContainText("Current name: Someone else's name.");
-  await expect(dialog.getByRole("button", {name: "Use theirs", exact: true})).toBeVisible();
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
-  await dialog.getByRole("button", {name: "Keep mine", exact: true}).click();
-  await expect(input).toHaveValue("My draft");
-  await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
-  expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 3, alias: "My draft"});
+test("A24: read-only config replaces alias CAS and exposes no save or conflict actions",async({page,request})=>{
+ await setName(request,"First");await load(page);const dialog=await rename(page);await setName(request,"Someone else's name");await focusReload(page);await expect(dialog).toContainText("Someone else's name");await expect(dialog.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(dialog.getByRole("button",{name:/^(Save|Keep mine|Use theirs)$/})).toHaveCount(0);await expect(dialog.getByRole("alert").filter({hasText:"Changed elsewhere"})).toHaveCount(0);
 });
 
-test("a project-name draft is not overwritten by a focus refresh and Cancel writes nothing", async ({page, request}) => {
-  await load(page);
-  const dialog = await rename(page);
-  await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("Unsaved");
-  await setAlias(request, null, "New shared name");
-  await focusReload(page);
-  // §5.5: the draft stays, beside one "Changed elsewhere" Alert that offers Use theirs and Keep mine.
-  await expect(dialog.getByRole("alert")).toHaveCount(1);
-  await expect(dialog.getByRole("alert")).toContainText("Changed elsewhere");
-  await expect(dialog.getByRole("alert")).toContainText("Current name: New shared name.");
-  await expect(dialog.getByRole("button", {name: "Use theirs", exact: true})).toBeVisible();
-  await expect(dialog.getByRole("button", {name: "Keep mine", exact: true})).toBeVisible();
-  await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue("Unsaved");
-  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
-  // Cancelling drops the draft; the box then shows the name saved elsewhere, and nothing was written.
-  await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue("New shared name");
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
-  expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 1, alias: "New shared name"});
+test("A24: external name refresh has no editable draft or Cancel and writes nothing",async({page,request})=>{
+ const writes:string[]=[];page.on("request",r=>{if(r.method()!=="GET"&&/\/(project|config)$/.test(new URL(r.url()).pathname))writes.push(r.url());});await load(page);const dialog=await rename(page);await setName(request,"New shared name");await focusReload(page);await expect(dialog).toContainText("New shared name");await expect(dialog.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(dialog.getByRole("button",{name:"Cancel",exact:true})).toHaveCount(0);expect(writes).toEqual([]);
 });
 
-test("a delayed older project read cannot roll back a committed rename", async ({page}) => {
-  await load(page);
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  let intercepted!: () => void;
-  const started = new Promise<void>((resolve) => { intercepted = resolve; });
-  await page.route("**/c/*/project", async (route) => {
-    if (route.request().method() !== "GET") return route.continue();
-    intercepted(); await gate;
-    return route.fulfill({contentType: "application/json", body: JSON.stringify({revision: 0, alias: null})});
-  });
-  try {
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await started;
-    const dialog = await rename(page);
-    await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("Newest");
-    await dialog.getByRole("button", {name: "Save", exact: true}).click();
-    await expect(page).toHaveTitle("Newest · Teamup");
-    const reply = page.waitForResponse((response) => response.url().endsWith("/project") && response.request().method() === "GET");
-    release(); await reply;
-    await expect(page.getByRole("heading", {level: 1})).toHaveText("Newest");
-    await expect(page).toHaveTitle("Newest · Teamup");
-  } finally { release(); }
+test("A24: delayed older config read cannot roll back a newer running-name read",async({page,request})=>{
+ await load(page);let release!:()=>void;const gate=new Promise<void>(r=>release=r);let start!:()=>void;const pending=new Promise<void>(r=>start=r);await page.route("**/api/v1/config",async route=>{const response=await route.fetch();start();await gate;await route.fulfill({response});},{times:1});
+ try{await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await pending;await setName(request,"Newest");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");release();await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await expect(page).toHaveTitle("Newest · Teamup");}finally{release();}
 });
 
-test("a refused alias save shows the error and keeps the typed name", async ({page}) => {
-  await page.route("**/c/*/project", (route) => route.request().method() === "PUT"
-    ? route.fulfill({status: 500, contentType: "application/json", body: JSON.stringify({error: {code: "project_unwritable", message: "project.json is not writable"}})}) : route.continue());
-  await load(page);
-  const dialog = await rename(page);
-  await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("Keep this");
-  await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(dialog.getByRole("alert")).toHaveText("project.json is not writable");
-  await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue("Keep this");
-  await expect(page.getByRole("heading", {level: 1})).toHaveText("Teamup");
+test("A24: a failed config name read is visible and never enables a local save",async({page})=>{
+ await page.route("**/api/v1/config",route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("alert").filter({hasText:/Config read failed|room returned an error/i}).first()).toBeVisible();await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
 });
 
-test("a focus-detected rename can be explicitly rebased before any refused save", async ({page, request}) => {
-  await load(page);
-  const dialog = await rename(page);
-  await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("My name");
-  await setAlias(request, null, "Their name");
-  await focusReload(page);
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
-  await dialog.getByRole("button", {name: "Keep mine", exact: true}).click();
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
-  await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(page).toHaveTitle("My name · Teamup");
+test("A24: focus reload displays externally configured name without an edit or rebase",async({page,request})=>{
+ await load(page);const dialog=await rename(page);await setName(request,"Their name");await focusReload(page);await expect(dialog).toContainText("Their name");await expect(dialog.getByRole("button",{name:"Keep mine",exact:true})).toHaveCount(0);await expect(dialog.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
 });
 
-test("the project-name field accepts 128 Unicode code points without silently truncating emoji", async ({page}) => {
-  await load(page);
-  const dialog = await rename(page);
-  const name = "🚀".repeat(128);
-  await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill(name);
-  await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue(name);
-  await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(page.getByRole("heading", {level: 1})).toHaveText(name);
-  expect(await page.locator(".topbar").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+test("A24: a configured 128-code-point Unicode name renders without truncating emoji",async({page,request})=>{
+ const name="🚀".repeat(128);await setName(request,name);await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText(name);expect(await page.locator(".topbar").evaluate(n=>n.scrollWidth-n.clientWidth)).toBeLessThanOrEqual(1);const panel=await rename(page);await expect(panel).toContainText(name);await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
 });
 
-test("overlong project names stay intact and explain the code-point limit before saving", async ({page, request}) => {
-  await load(page);
-  const dialog = await rename(page);
-  const input = dialog.getByRole("textbox", {name: "Project name", exact: true});
-  const name = "🚀".repeat(129);
-  await input.fill(name);
-  await expect(input).toHaveValue(name);
-  await expect(input).toHaveAttribute("aria-invalid", "true");
-  await expect(dialog).toContainText("129 characters; the limit is 128.");
-  await expect(dialog.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
-  expect(await (await request.get(`${mock}/test/room/project`)).json()).toEqual({revision: 0, alias: null});
+test("A24: name validation belongs to config; the read-only page has no editor or save",async({page,request})=>{
+ await setName(request,"Configured name");await load(page);const panel=await rename(page);await expect(panel).toContainText("Configured name");await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(panel.getByRole("button",{name:"Save",exact:true})).toHaveCount(0);await expect(panel.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toBeVisible();
 });
 
 test("the owner's composed Markdown is admitted as Markdown and rendered with line breaks", async ({page, request}) => {
@@ -382,12 +265,8 @@ test("same-sender messages to different people show a fresh header; reordered id
   await expect(third.locator(".message-avatar img")).toHaveCount(0);
 });
 
-test("an unreadable project file is visible instead of being presented as an absent alias", async ({page}) => {
-  await page.route("**/c/*/project", (route) => route.fulfill({status: 500, contentType: "application/json",
-    body: JSON.stringify({error: {code: "project_unreadable", message: "project.json is not a valid project settings document; fix or remove it"}})}));
-  await load(page);
-  await rename(page);
-  await expect(page.getByRole("alert").filter({hasText: "fix or remove it"})).toBeVisible();
+test("A24: an unreadable config is visible instead of being presented as an absent name",async({page})=>{
+ await page.route("**/api/v1/config",route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config document could not be read"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("alert").filter({hasText:/Config document could not be read|room returned an error/i}).first()).toBeVisible();
 });
 
 test("Add agent stays unavailable during later runtime polls", async ({page}) => {

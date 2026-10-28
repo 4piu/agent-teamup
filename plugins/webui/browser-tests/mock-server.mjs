@@ -17,8 +17,8 @@ const defaultAttachmentLimits = {max_message_bytes: 16384, max_attachment_bytes:
 let attachmentLimits = {...defaultAttachmentLimits};
 let attachmentFiles = new Map();
 const members = [
-  {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now},
-  {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now}
+  {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now},
+  {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now}
 ];
 const live = {members: structuredClone(members), runtime: {state: "ready", idle_grace_active: false}};
 for (const list of [members, live.members]) for (const member of list) member.human_status = {state: "available", automatic: false, updated_at: now};
@@ -65,9 +65,9 @@ let reactionReactorConflict = false;
 let heldReactionReads = [];
 let lastChannelCreate;
 let rejectNextChannelCreate = false;
-let avatarChoices = {revision: 0, members: {}};
+
 let sidebarOrder = {revision: 0, channels: [], members: []}; let sidebarOrderPuts = []; let sidebarOrderFailNext;
-let projectName = {revision: 0, alias: null};
+let projectDisplayName = null;
 let formerMemberReads = 0, failFormerMemberReads = 0;
 let failMentionPages = 0;
 let agentsAfterRestart = {mode:"valid",value:"last_state",source:"default"};
@@ -111,6 +111,7 @@ function events(request, response, event, value, quiet = false) {
 // Like the real core, a member whose live state changed is sent on the open
 // streams as a live.member event, besides the durable invalidation.
 function publishSnapshot(value) {
+  for(const list of [value.members,value.live?.members])for(const member of list??[])if(member.avatar_seed===undefined)member.avatar_seed=null;
   const before = new Map((snapshot.live?.members ?? []).map((member) => [member.id, JSON.stringify(member)]));
   snapshot = value;
   const changed = (snapshot.live?.members ?? []).filter((member) => before.get(member.id) !== JSON.stringify(member));
@@ -216,34 +217,6 @@ createServer(async (request, response) => {
     }
     url.pathname = "/test-launch/" + local;
   }
-  if (url.pathname === "/test-launch/project" && request.method === "GET") return json(response, projectName);
-  if (url.pathname === "/test-launch/project" && request.method === "PUT") {
-    const invalid = () => json(response, {error: {code: "invalid_request", message: "The project name must contain 1–128 characters and no control characters, or null to clear it."}}, 400);
-    let input;
-    try { input = await body(request); } catch { return invalid(); }
-    if (input === null || typeof input !== "object" || Array.isArray(input)) return invalid();
-    const optional = (value) => value === null || typeof value === "string";
-    // Unicode White_Space and Cc match Go's TrimSpace and IsControl.
-    const alias = typeof input.alias === "string" ? input.alias.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "") : input.alias;
-    if (!optional(input.expected_alias) || !optional(alias) || Object.keys(input).some((key) => !["expected_alias", "alias"].includes(key)) ||
-      (alias !== null && (Array.from(alias).length < 1 || Array.from(alias).length > 128 || /\p{Cc}/u.test(alias)))) {
-      return invalid();
-    }
-    if (projectName.alias !== input.expected_alias) return json(response, {error: {code: "revision_conflict",
-      message: "The project name was changed elsewhere. Review it and save again."}, current: projectName}, 409);
-    projectName = {revision: projectName.revision + 1, alias};
-    return json(response, projectName);
-  }
-  if (url.pathname === "/test-launch/avatars" && request.method === "GET") return json(response, avatarChoices);
-  if (url.pathname === "/test-launch/avatars" && request.method === "PUT") {
-    const input = await body(request);
-    if ((avatarChoices.members[input.member_id]?.seed ?? null) !== input.expected_seed) return json(response, {error: {code: "revision_conflict",
-      message: "This picture was changed elsewhere. Review the current picture and choose again."}, current: avatarChoices}, 409);
-    const members = {...avatarChoices.members};
-    if (input.seed === null) delete members[input.member_id]; else members[input.member_id] = {seed: input.seed};
-    avatarChoices = {revision: avatarChoices.revision + 1, members};
-    return json(response, avatarChoices);
-  }
   // The owner's order for the channel and member lists: one revisioned document, replaced whole.
   if (url.pathname === "/test-launch/sidebar-order" && request.method === "GET") return json(response, sidebarOrder);
   if (url.pathname === "/test-launch/sidebar-order" && request.method === "PUT") {
@@ -258,7 +231,18 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/sidebar-order" && request.method === "POST") { sidebarOrder = await body(request); return json(response, {ok: true}); }
   if (url.pathname === "/test/sidebar-order" && request.method === "GET") return json(response, {document: sidebarOrder, puts: sidebarOrderPuts});
   if (url.pathname === "/test/sidebar-order-fail-next" && request.method === "POST") { sidebarOrderFailNext = await body(request); return json(response, {ok: true}); }
-  if (url.pathname === "/test/avatars" && request.method === "POST") { avatarChoices = await body(request); return json(response, {ok: true}); }
+  if (url.pathname === "/test/project-config" && request.method === "POST") { const input = await body(request); projectDisplayName = input.display_name; return json(response, {ok:true}); }
+  // Canonical member fixtures use the same revision and seed ownership as the room.
+  if (url.pathname === "/test/member" && request.method === "POST") {
+    const {member_id,...fields} = await body(request);
+    const current = snapshot.members.find(member=>member.id===member_id);
+    if (!current) return json(response,{error:{code:"not_found"}},404);
+    const changed = {...current,...fields,revision:current.revision+1};
+    const replace = members=>members.map(member=>member.id===member_id?changed:member);
+    publishSnapshot({...snapshot,through_sequence:snapshot.through_sequence+1,members:replace(snapshot.members),live:{...snapshot.live,members:replace(snapshot.live.members)}});
+    for(const stream of roomStreams)stream.write(`event: live.member\ndata: ${JSON.stringify(changed)}\n\n`);
+    return json(response,changed);
+  }
   if (url.pathname === "/health") return json(response, {ok: true});
   if (url.pathname === "/test/room-instruction-calls") return json(response, roomInstructionCalls);
   if (url.pathname === "/test/room-instructions" && request.method === "POST") {
@@ -312,9 +296,8 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/reset" && request.method === "POST") {
     roomInstructionCalls = [];recovery={quiet:false,duplicate:false,recording:false,events:[]};
     attachmentFiles = new Map(); attachmentLimits = {...defaultAttachmentLimits};
-    projectName = {revision: 0, alias: null};
+    projectDisplayName = null;
     formerMemberReads=0;failFormerMemberReads=0;failMentionPages=0;
-    avatarChoices = {revision: 0, members: {}};
     sidebarOrder = {revision: 0, channels: [], members: []}; sidebarOrderPuts = []; sidebarOrderFailNext = undefined;
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     for (const release of heldMessageReleases.splice(0)) release(); holdNextMessageResponse = false; loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false; candidatePages = undefined;
@@ -486,7 +469,7 @@ createServer(async (request, response) => {
     }
     return json(response, {
       revision:"fixture-config-1",
-      entries:Object.entries(attachmentLimits).map(([key,value]) => ({key,saved:value,running:value,default:value,start_only:false,applies_at_next_start:false,meaning:"Fixture attachment limit"})),
+      entries:Object.entries({...attachmentLimits,display_name:projectDisplayName}).map(([key,value]) => ({key,saved:value,running:value,default:value,start_only:false,applies_at_next_start:false,meaning:"Fixture attachment limit"})),
       templates:{}, plugins
     });
   }
@@ -841,6 +824,9 @@ createServer(async (request, response) => {
         global: false, status: "active", revision: 1, created_at: now, updated_at: now}]});
     return json(response, snapshot.channels.at(-1), 201);
   }
+  if(request.method === "GET" && path === "/api/v1/members")return json(response,{members:snapshot.members});
+  const oneMember = path.match(/^\/api\/v1\/members\/([^/:]+)$/);
+  if(request.method === "GET" && oneMember){const m=snapshot.members.find(m=>m.id===oneMember[1]);return m?json(response,m):json(response,{error:{code:"not_found"}},404);}
   // Member administration from the person menu: details, profile, removal.
   const memberPath = path.match(/^\/api\/v1\/members\/([^/:]+)(:dismiss|\/profile|\/dismissal)?$/);
   if (memberPath && !(memberPath[2] === undefined && request.method === "GET")) {
@@ -850,11 +836,13 @@ createServer(async (request, response) => {
     if (suffix === "/dismissal") return json(response, {dismissal_id: "dsm_demo", member_id: id, kind: "dismiss", created_at: now, options: null, cleanup: {state: "none"}});
     const input = await body(request);
     lastMemberMutation = {path, method: request.method, body: input};
+    if (!suffix && request.method === "PATCH" && input.expected_revision !== member.revision) return json(response,{error:{code:"revision_conflict",message:"The member changed elsewhere."}},409);
     const changed = suffix === ":dismiss" ? {...member, membership: "dismissed", dismissed_at: now, presence: "offline", revision: member.revision + 1}
       : suffix === "/profile" ? {...member, profile: input.profile, revision: member.revision + 1}
-      : {...member, display_name: input.display_name, description: input.description, revision: member.revision + 1};
+      : {...member, ...(input.display_name !== undefined ? {display_name:input.display_name} : {}), ...(input.description !== undefined ? {description:input.description} : {}), ...(input.avatar_seed !== undefined ? {avatar_seed:input.avatar_seed || null} : {}), revision: member.revision + 1};
     const replace = (members) => members.map((item) => item.id === id ? changed : item);
     publishSnapshot({...snapshot, through_sequence: snapshot.through_sequence + 1, members: replace(snapshot.members), live: {...snapshot.live, members: replace(snapshot.live.members)}});
+    for(const stream of roomStreams)stream.write(`event: live.member\ndata: ${JSON.stringify(changed)}\n\n`);
     return json(response, suffix === ":dismiss" ? {dismissal: {dismissal_id: "dsm_demo"}, member: changed} : changed);
   }
   // Channel administration: metadata, cohort and archiving bump the channel

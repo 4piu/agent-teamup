@@ -301,31 +301,12 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   expect(removed.status()).toBe(410);
 });
 
-test("real launcher shares a persisted project alias and clears it without changing room identity", async ({page, context}) => {
-  await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  const before = await page.request.get(new URL("api/v1/snapshot", page.url()).href);
-  const projectIdentity = (await before.json()).project;
-  const dialog = await openProjectRename(page);
-  await dialog.getByRole("textbox", {name: "Project name", exact: true}).fill("  Disposable 协作 🚀  ");
-  await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(page).toHaveTitle("Disposable 协作 🚀 · Teamup");
-  const other = await context.newPage();
-  try {
-    await pairFromTerminal(other, launchURL, () => browserOutput);
-    await expect(other.getByRole("heading", {level: 1})).toHaveText("Disposable 协作 🚀");
-    await other.reload();
-    await expect(other).toHaveTitle("Disposable 协作 🚀 · Teamup");
-    const projectURL = new URL("project", other.url()).href;
-    expect(await (await other.request.get(projectURL)).json()).toEqual({revision: 1, alias: "Disposable 协作 🚀"});
-    const clear = await openProjectRename(other);
-    await clear.getByRole("textbox", {name: "Project name", exact: true}).fill("");
-    await clear.getByRole("button", {name: "Save", exact: true}).click();
-    await expect(other).toHaveTitle("Teamup");
-    expect(await (await other.request.get(projectURL)).json()).toEqual({revision: 2, alias: null});
-    const after = await other.request.get(new URL("api/v1/snapshot", other.url()).href);
-    expect((await after.json()).project).toEqual(projectIdentity);
-  } finally { await other.close(); }
+test("AT220-01 integration: configured project name survives second-tab reload without changing identity", async ({page,context},info)=>{
+ info.annotations.push({type:"stage",description:"integration: legacy real-room harness and full redesign gate; new slice coverage is next-slice.real.spec.ts"});
+ teamup("config","set","display_name","Disposable 协作 🚀");teamup("config","reload");
+ await pairFromTerminal(page,launchURL,()=>browserOutput);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");const before=await (await page.request.get(new URL("api/v1/snapshot",page.url()).href)).json();
+ const panel=await openProjectRename(page);await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(page).toHaveTitle("Disposable 协作 🚀 · Teamup");const other=await context.newPage();
+ try{await pairFromTerminal(other,launchURL,()=>browserOutput);await other.reload();await expect(other).toHaveTitle("Disposable 协作 🚀 · Teamup");const config=await (await other.request.get(new URL("api/v1/config",other.url()).href)).json();expect(config.entries.find((e:{key:string})=>e.key==="display_name").running).toBe("Disposable 协作 🚀");const after=await (await other.request.get(new URL("api/v1/snapshot",other.url()).href)).json();expect(after.project).toEqual(before.project);}finally{await other.close();}
 });
 
 test("real core preserves exact browser admission and shows live read state", async ({page}) => {

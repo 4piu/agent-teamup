@@ -24,8 +24,8 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await expect(page.getByRole("button", {name: "Message sound", exact: true})).toBeVisible();
   await page.getByRole("button", {name: "Settings", exact: true}).click();
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
-  await expect(settings.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue("");
-  await expect(settings.getByRole("textbox", {name: "Project name", exact: true})).toHaveAttribute("placeholder", "Teamup");
+  await expect(settings.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
+  await expect(settings.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toBeVisible();
   await expect(settings.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
   await expect(settings.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
   await expect(settings.getByRole("checkbox", {name: /Show a notification/})).toHaveCount(0);
@@ -39,19 +39,9 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await page.screenshot({path: info.outputPath(`profile-${theme}.png`)});
 });
 
-test("an unchanged project name shows no Save or Cancel and writes nothing; the box has no redundant label or helper", async ({page, request}, info) => {
-  let writes = 0; page.on("request", (req) => { if (req.url().endsWith("/project") && req.method() === "PUT") writes++; });
-  for (const alias of [null, "Current name"]) {
-    if (alias) { await request.put(`${mock}/test/room/project`, {data: {expected_alias: null, alias}}); await page.reload(); }
-    const dialog = await openProjectRename(page);
-    await expect(dialog.getByRole("textbox", {name: "Project name", exact: true})).toHaveValue(alias ?? "");
-    await expect(dialog.locator(".project-name-form label, .project-name-form .field-note")).toHaveCount(0);
-    await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
-    await expect(dialog.getByRole("button", {name: "Cancel", exact: true})).toHaveCount(0);
-    await page.screenshot({path: info.outputPath(`rename-${alias ? "named" : "default"}.png`)});
-    expect(writes).toBe(0);
-    await expect(page.getByRole("heading", {level: 1})).toHaveText(alias ?? "Teamup");
-  }
+test("A24: a read-only project name shows its change command and never writes",async({page,request},info)=>{
+ const writes:string[]=[];page.on("request",r=>{if(r.method()!=="GET"&&/\/(project|config)$/.test(new URL(r.url()).pathname))writes.push(r.url());});
+ for(const name of [null,"Current name"]){await request.post(`${mock}/test/project-config`,{data:{display_name:name}});await page.reload();const panel=await openProjectRename(page);await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(panel.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toBeVisible();await expect(panel.getByRole("button",{name:/^(Save|Cancel)$/})).toHaveCount(0);await page.screenshot({path:info.outputPath(`name-${name?"named":"default"}.png`)});await expect(page.getByRole("heading",{level:1})).toHaveText(name??"Teamup");}expect(writes).toEqual([]);
 });
 
 test("a manual status failure is dismissible and a later successful choice clears it", async ({page}, info) => {
