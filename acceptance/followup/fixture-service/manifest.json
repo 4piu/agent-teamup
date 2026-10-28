@@ -4,17 +4,66 @@
   "component_kind": "service",
   "display_name": "Follow-up change-limiter fixture service",
   "plugin_version": "1.0.0",
-  "protocol": {"min": 2, "max": 2},
-  "entrypoint": {"executable": "teamup-fu-fixture-service", "arguments": []},
+  "protocol": {
+    "min": 2,
+    "max": 2
+  },
+  "entrypoint": {
+    "executable": "teamup-fu-fixture-service",
+    "arguments": []
+  },
   "operations": [
     {
       "id": "fixture.resource.read",
       "version": 1,
       "description": "Read a fixture item.",
       "destructive": false,
-      "allowed_callers": ["operator", "agent"],
-      "input_schema": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {"resource_id": {"type": "string", "maxLength": 128}}, "required": ["resource_id"], "additionalProperties": false},
-      "result_schema": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {"text": {"type": "string", "maxLength": 64}}, "additionalProperties": false}
+      "allowed_callers": [
+        "operator",
+        "agent"
+      ],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "resource_id"
+        ],
+        "additionalProperties": false
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "service_generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "resource_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "resource_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "service_generation",
+          "resource_id",
+          "resource_revision"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "resource_disclosures": {
@@ -26,7 +75,11 @@
       "type": "fixture_item",
       "id_pattern": "^item_[0-9]+$",
       "max_active": 100000,
-      "read_operation": {"operation_id": "fixture.resource.read", "operation_version": 1, "id_field": "resource_id"}
+      "read_operation": {
+        "operation_id": "fixture.resource.read",
+        "operation_version": 1,
+        "id_field": "resource_id"
+      }
     }
   ]
 }

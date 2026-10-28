@@ -56,7 +56,7 @@ func (f *fixture) installChangeServiceWith(manifestFile string) *changeService {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if manifestFile == "manifest-bridge.json" {
+	{
 		var doc map[string]any
 		if err := json.Unmarshal(manifest, &doc); err != nil {
 			f.t.Fatal(err)
@@ -160,6 +160,11 @@ func (f *fixture) setSettings(handle string, values map[string]any) {
 	f.t.Helper()
 	var doc struct {
 		Revision string `json:"revision"`
+	}
+	// The install writes the plugin's section file; the room must absorb that
+	// edit before an operator can change settings.
+	if out, errOut, code := f.run("config", "reload"); code != 0 {
+		f.t.Fatalf("fixture precondition: config reload: exit %d\n%s%s", code, out, errOut)
 	}
 	f.do(http.MethodGet, "/v1/config", handle, nil).decode(f.t, &doc)
 	r := f.do(http.MethodPut, "/v1/config/settings", handle, map[string]any{"expected_revision": doc.Revision, "values": values})
