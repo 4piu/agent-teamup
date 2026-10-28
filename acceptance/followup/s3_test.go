@@ -331,7 +331,7 @@ func TestFUC1cdDefaultMovesAndOverrideRemoved(t *testing.T) {
 type defect struct {
 	name, content string
 	key           string // named in the problem line when the defect is a key problem
-	mode          os.FileMode
+	unreadable    bool
 }
 
 var s3Defects = []defect{
@@ -343,7 +343,7 @@ var s3Defects = []defect{
 	{name: "missing format_version", content: "{\n  \"normal_delay_ms\": 2000\n}\n", key: "format_version"},
 	{name: "wrong format_version", content: fileWith(1, "normal_delay_ms", "2000"), key: "format_version"},
 	{name: "empty file", content: ""},
-	{name: "unreadable", content: memberJSON("normal_delay_ms", "2000"), mode: 0o000},
+	{name: "unreadable", content: memberJSON("normal_delay_ms", "2000"), unreadable: true},
 }
 
 // FUC-1e: an invalid override applies nothing, wherever it sits among valid edits.
@@ -366,13 +366,13 @@ func TestFUC1eInvalidOverrideAppliesNothing(t *testing.T) {
 				rel := "members/" + id + ".json"
 				if id == badID {
 					f.writeCfg(rel, d.content)
-					if d.mode != 0 {
-						_ = os.Chmod(f.cfgPath(rel), d.mode)
+					if d.unreadable {
+						_ = os.Chmod(f.cfgPath(rel), 0o000)
 					}
 				} else {
 					f.writeCfg(rel, memberJSON("normal_delay_ms", "2500"))
 				}
-				if d.mode == 0 || id != badID {
+				if !d.unreadable || id != badID {
 					writtenFiles[rel] = f.readCfg(rel)
 				}
 			}
