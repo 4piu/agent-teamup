@@ -1,4 +1,4 @@
-package connectorchat
+package messagewire
 
 import (
 	"bytes"

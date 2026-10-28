@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/4piu/agent-teamup/internal/activity"
 	"github.com/4piu/agent-teamup/internal/chat"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/messagewire"
 	"github.com/4piu/agent-teamup/internal/session"
 )
@@ -483,15 +483,15 @@ func (value *messagePriority) UnmarshalJSON(data []byte) error {
 }
 
 type messageCreateRequest struct {
-	AcknowledgeIDs     connectorchat.AcknowledgmentIDs `json:"acknowledge_ids,omitempty"`
-	ChannelID          string                          `json:"channel_id"`
-	RecipientMemberIDs []string                        `json:"recipient_member_ids"`
-	SelectorProvenance json.RawMessage                 `json:"selector_provenance,omitempty"`
-	Priority           messagePriority                 `json:"priority"`
-	Content            contentRequest                  `json:"content"`
-	ReplyToMessageID   string                          `json:"reply_to_message_id,omitempty"`
-	ReplyBy            *string                         `json:"reply_by,omitempty"`
-	ReplyWithinMS      *replyWithinMS                  `json:"reply_within_ms,omitempty"`
+	AcknowledgeIDs     messagewire.AcknowledgmentIDs `json:"acknowledge_ids,omitempty"`
+	ChannelID          string                        `json:"channel_id"`
+	RecipientMemberIDs []string                      `json:"recipient_member_ids"`
+	SelectorProvenance json.RawMessage               `json:"selector_provenance,omitempty"`
+	Priority           messagePriority               `json:"priority"`
+	Content            contentRequest                `json:"content"`
+	ReplyToMessageID   string                        `json:"reply_to_message_id,omitempty"`
+	ReplyBy            *string                       `json:"reply_by,omitempty"`
+	ReplyWithinMS      *replyWithinMS                `json:"reply_within_ms,omitempty"`
 	// QuestionBatch is decoded strictly by chat.ParseQuestionBatch.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
 	// Mentions is decoded strictly by chat.ParseMentions.
@@ -669,7 +669,7 @@ func (server *Server) getMessage(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, mapError(err))
 		return
 	}
-	foreground := request.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentPassive
+	foreground := request.Header.Get(activity.IntentHeader) != activity.IntentPassive
 	if err := server.repository.NoteInboxRead(request.Context(), actor.MemberID, snapshot.ID, []string{value.ID}, nil, foreground); err != nil {
 		writeError(writer, mapError(err))
 		return
