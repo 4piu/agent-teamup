@@ -33,6 +33,29 @@ func (f *fixture) installSessionManager() string {
 			f.t.Fatal(err)
 		}
 	}
+	// The manifest may declare schema files inside the bundle (config_schemas);
+	// copy the product's schemas/ directory unchanged when it exists.
+	schemas := filepath.Join(f.repoRoot(), "plugins", "session-manager", "schemas")
+	if info, err := os.Stat(schemas); err == nil && info.IsDir() {
+		err := filepath.WalkDir(schemas, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(schemas, path)
+			dst := filepath.Join(bundle, "schemas", rel)
+			if d.IsDir() {
+				return os.MkdirAll(dst, 0o700)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(dst, data, 0o600)
+		})
+		if err != nil {
+			f.t.Fatalf("fixture precondition: copy the host's schemas: %v", err)
+		}
+	}
 	entry := filepath.Join(f.root, "teamup-entry")
 	if _, err := os.Lstat(entry); err != nil {
 		f.goBuild("", entry, "./cmd/teamup")
