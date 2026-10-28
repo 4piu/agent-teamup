@@ -223,30 +223,27 @@ func decodeSettings(data []byte) (Room, map[string]bool, []Problem) {
 	room, saved := DefaultRoom(), map[string]bool{}
 	fields, order, err := objectFields(data)
 	if err != nil {
-		if key, rest, ok := strings.Cut(err.Error(), ": "); ok && !strings.Contains(key, " ") {
-			return room, saved, []Problem{{File: settingsFile, Key: key, Reason: rest}}
-		}
 		return room, saved, []Problem{{File: settingsFile, Reason: err.Error()}}
 	}
 	var problems []Problem
 	for _, name := range order {
 		if why, removed := RemovedKeys[name]; removed {
-			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: why})
+			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: why, Kind: KeyProblem})
 			continue
 		}
 		key, ok := keyByName(name)
 		if !ok {
-			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: "unknown key"})
+			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: "unknown key", Kind: KeyProblem})
 			continue
 		}
 		if reason := applyKey(&room, key, fields[name]); reason != "" {
-			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: reason})
+			problems = append(problems, Problem{File: settingsFile, Key: name, Reason: reason, Kind: KeyProblem})
 			continue
 		}
 		saved[name] = true
 	}
 	if _, ok := fields["format_version"]; !ok {
-		problems = append(problems, Problem{File: settingsFile, Key: "format_version", Reason: fmt.Sprintf("is required and must be %d", FormatVersion)})
+		problems = append(problems, Problem{File: settingsFile, Key: "format_version", Reason: fmt.Sprintf("is required and must be %d", FormatVersion), Kind: KeyProblem})
 	}
 	// Range problems are reported too, one per key, even when other keys have
 	// problems: a key that failed to decode keeps its default and passes.
@@ -262,7 +259,7 @@ func decodeSettings(data []byte) (Room, map[string]bool, []Problem) {
 			problems = append(problems, Problem{File: settingsFile, Reason: err.Error()})
 			break
 		}
-		problems = append(problems, Problem{File: settingsFile, Key: key, Reason: rest})
+		problems = append(problems, Problem{File: settingsFile, Key: key, Reason: rest, Kind: KeyProblem})
 		*target = *known
 	}
 	return room, saved, problems

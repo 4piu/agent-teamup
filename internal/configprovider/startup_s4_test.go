@@ -36,6 +36,65 @@ func TestStartupMalformedSettingsStillRefuses(t *testing.T) {
 	}
 }
 
+func TestStartupWholeSettingsParseFailuresRefuse(t *testing.T) {
+	for name, body := range map[string]string{
+		"invalid JSON":  `{"format_version":2,"normal_delay_ms":`,
+		"not object":    `[2,5000]`,
+		"duplicate key": `{"format_version":2,"normal_delay_ms":5000,"normal_delay_ms":6000}`,
+		"trailing data": `{"format_version":2,"normal_delay_ms":5000} {}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := newRoot(t)
+			put(t, root, settingsFile, body)
+			_, problems := CheckWithOptions(root, Options{})
+			if len(problems) != 1 || len(Refusals(problems)) != 1 {
+				t.Fatalf("whole-file failure did not refuse parent preflight: %v", problems)
+			}
+			if p, ps := Open(root, Options{}); p != nil || len(ps) != 1 {
+				t.Fatalf("whole-file failure started child on defaults: provider=%v problems=%v", p, ps)
+			}
+		})
+	}
+}
+
+func TestSettingsProblemClassificationUsesKind(t *testing.T) {
+	for _, tc := range []struct {
+		problem Problem
+		refuse  bool
+	}{
+		{Problem{File: settingsFile, Key: "duplicate", Kind: FileProblem}, true},
+		{Problem{File: settingsFile, Kind: KeyProblem}, false},
+		{Problem{File: templatesFile, Kind: FileProblem}, false},
+	} {
+		if got := Classify(tc.problem); got != tc.refuse {
+			t.Fatalf("kind=%v file=%s key=%q: refuse=%v, want %v", tc.problem.Kind, tc.problem.File, tc.problem.Key, got, tc.refuse)
+		}
+	}
+}
+
+func TestStartupPerKeySettingsProblemsWarn(t *testing.T) {
+	for name, field := range map[string]string{
+		"unknown": `"unknown":true`,
+		"removed": `"wake_coalesce_ms":2`,
+		"retired": `"agents_after_server_restart":"off"`,
+		"range":   `"excerpt_bytes":-1`,
+		"type":    `"excerpt_bytes":"bad"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := newRoot(t)
+			put(t, root, settingsFile, `{"format_version":2,"normal_delay_ms":5000,`+field+`}`)
+			_, problems := CheckWithOptions(root, Options{})
+			if len(problems) != 1 || len(Refusals(problems)) != 0 {
+				t.Fatalf("per-key failure refused parent preflight: %v", problems)
+			}
+			p, ps := Open(root, Options{})
+			if p == nil || len(ps) != 0 || p.Running().Room.NormalDelayMS != 5000 || len(p.Current().Problems) != 1 {
+				t.Fatalf("per-key warning lost valid settings: provider=%v problems=%v", p, ps)
+			}
+		})
+	}
+}
+
 func TestStartupDefectiveDismissedMemberFileIsRemoved(t *testing.T) {
 	root := newRoot(t)
 	id := "mem_00000000000000000000000000"

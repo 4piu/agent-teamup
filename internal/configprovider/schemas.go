@@ -22,7 +22,7 @@ type HostSchema struct {
 // Classify is shared by parent preflight and child startup. Reloads still
 // reject every defect atomically; only startup isolates defective portions.
 func Classify(problem Problem) bool {
-	return problem.File == settingsFile && problem.Key == ""
+	return problem.File == settingsFile && problem.Kind == FileProblem
 }
 
 func Refusals(problems []Problem) []Problem {

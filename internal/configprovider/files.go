@@ -31,8 +31,21 @@ const (
 	roomInstrFile = "instructions/room.md"
 )
 
+type ProblemKind uint8
+
+const (
+	// FileProblem includes I/O and whole-file parse failures. Its zero value
+	// makes a new settings failure refuse unless it is explicitly per-key.
+	FileProblem ProblemKind = iota
+	KeyProblem
+)
+
 // Problem is one refused value or file, reported as `<file>: <key>: <reason>`.
-type Problem struct{ File, Key, Reason string }
+// Kind distinguishes settings parse failures from decoded per-key problems.
+type Problem struct {
+	File, Key, Reason string
+	Kind              ProblemKind
+}
 
 func (p Problem) String() string {
 	if p.Key == "" {
