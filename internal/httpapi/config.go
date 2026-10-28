@@ -14,7 +14,10 @@ import (
 // ConfigService is the running room's configuration provider as the routes
 // see it.
 type ConfigService interface {
-	Document(context.Context) ConfigDocument
+	// Document answers for its caller: memberID is the agent session's member,
+	// whose effective values and revision it returns; empty is the folder view
+	// (operator and service sessions).
+	Document(ctx context.Context, memberID string) ConfigDocument
 	Reload(context.Context) configprovider.Result
 	Write(ctx context.Context, section, expectedRevision string, values map[string]json.RawMessage) (configprovider.Change, []configprovider.Problem, error)
 }
@@ -37,6 +40,9 @@ type ConfigDocument struct {
 	Entries   []ConfigEntry              `json:"entries"`
 	Templates json.RawMessage            `json:"templates"`
 	Plugins   map[string]json.RawMessage `json:"plugins"`
+	// Members lists each member's override file (key to value). The folder view
+	// only: an agent reads its own values in entries.
+	Members map[string]map[string]int64 `json:"members,omitempty"`
 }
 
 // ConfigReloadResult is the answer to POST /v1/config:reload.
@@ -75,7 +81,7 @@ func (server *Server) configUnavailable(w http.ResponseWriter) bool {
 	return false
 }
 
-func (server *Server) getConfig(w http.ResponseWriter, r *http.Request, _ session.Session, _ chat.Actor) {
+func (server *Server) getConfig(w http.ResponseWriter, r *http.Request, caller session.Session, _ chat.Actor) {
 	if err := requireEmptyBody(r); err != nil {
 		writeError(w, invalidRequest(err))
 		return
@@ -83,7 +89,11 @@ func (server *Server) getConfig(w http.ResponseWriter, r *http.Request, _ sessio
 	if server.configUnavailable(w) {
 		return
 	}
-	writeJSON(w, http.StatusOK, server.config.Document(r.Context()))
+	memberID := ""
+	if caller.Role == session.RoleAgent {
+		memberID = caller.ActingMemberID
+	}
+	writeJSON(w, http.StatusOK, server.config.Document(r.Context(), memberID))
 }
 
 func (server *Server) reloadConfig(w http.ResponseWriter, r *http.Request, caller session.Session, _ chat.Actor) {

@@ -8,11 +8,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
@@ -37,11 +37,15 @@ func notAMemberProblem(id string) Problem {
 	return Problem{File: "members/" + id + ".json", Reason: "not a member"}
 }
 
+// memberIDShape is a member ID by form only: a file for a name of this form
+// that is no member is "not a member", whatever its last character.
+var memberIDShape = regexp.MustCompile(`^mem_[0-9a-hjkmnp-tv-z]{26}$`)
+
 // parseMemberFile reads one config/members/<member-id>.json: an object of
 // override keys, each checked against the same range as the room-wide key.
 func parseMemberFile(name string, data []byte) (string, map[string]int64, []Problem) {
 	id := strings.TrimSuffix(path.Base(name), ".json")
-	if identity.Validate(id, "mem") != nil {
+	if !memberIDShape.MatchString(id) {
 		return "", nil, []Problem{{File: name, Reason: "the file name must be a member ID (mem_ followed by 26 characters)"}}
 	}
 	fields, order, err := objectFields(data)

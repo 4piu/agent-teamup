@@ -118,6 +118,7 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 		for id, data := range state.Plugins {
 			document.Plugins[id] = data
 		}
+		document.Members = state.Members
 	}
 	if jsonOutput {
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"running": running, "configuration": document})
@@ -140,6 +141,21 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 	sort.Strings(ids)
 	for _, id := range ids {
 		_, _ = fmt.Fprintf(stdout, "plugins/%s.json: %d bytes\n", id, len(document.Plugins[id]))
+	}
+	memberIDs := make([]string, 0, len(document.Members))
+	for id := range document.Members {
+		memberIDs = append(memberIDs, id)
+	}
+	sort.Strings(memberIDs)
+	for _, id := range memberIDs {
+		keys := make([]string, 0, len(document.Members[id]))
+		for key := range document.Members[id] {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			_, _ = fmt.Fprintf(stdout, "members/%s.json: %s: %d\n", id, key, document.Members[id][key])
+		}
 	}
 	return ExitOK
 }

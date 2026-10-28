@@ -166,7 +166,7 @@ func TestRoomConfigReloadAppliesLiveKeysAndRecordsOneEvent(t *testing.T) {
 	writeConfigFile(t, configDir, "settings.json", `{"format_version":2,"excerpt_bytes":300,"idle_timeout_ms":1200000}`)
 	room.Reload(context.Background())
 	var pending bool
-	for _, entry := range room.Document(context.Background()).Entries {
+	for _, entry := range room.Document(context.Background(), "").Entries {
 		if entry.Key == "idle_timeout_ms" {
 			pending = entry.Pending && entry.Saved == int64(1200000) && entry.Running == int64(600000)
 		}

@@ -164,7 +164,7 @@ func (c *roomConfig) snapshot() settings.Snapshot {
 }
 
 // Document implements httpapi.ConfigService.
-func (c *roomConfig) Document(context.Context) httpapi.ConfigDocument {
+func (c *roomConfig) Document(_ context.Context, memberID string) httpapi.ConfigDocument {
 	state := c.provider.Current()
 	document := httpapi.ConfigDocument{Revision: state.Revision, Entries: []httpapi.ConfigEntry{}, Plugins: map[string]json.RawMessage{}}
 	for _, entry := range c.provider.Entries() {
@@ -181,6 +181,23 @@ func (c *roomConfig) Document(context.Context) httpapi.ConfigDocument {
 	sort.Strings(ids)
 	for _, id := range ids {
 		document.Plugins[id] = json.RawMessage(state.Plugins[id])
+	}
+	if memberID != "" {
+		// An agent reads what it is told: its effective values and revision.
+		document.Revision = c.snapshotFor(memberID).Revision
+		overrides := state.Members[memberID]
+		for i, entry := range document.Entries {
+			if value, ok := overrides[entry.Key]; ok {
+				document.Entries[i].Saved, document.Entries[i].Running = value, value
+			}
+		}
+		return document
+	}
+	if len(state.Members) > 0 {
+		document.Members = map[string]map[string]int64{}
+		for id, overrides := range state.Members {
+			document.Members[id] = overrides
+		}
 	}
 	return document
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
@@ -167,4 +168,36 @@ func TestMemberDismissedRemovesTheOverrideFile(t *testing.T) {
 		t.Fatalf("file still there: %v", err)
 	}
 	m.room.memberDismissed(m.boot.Human.ID)
+}
+
+// GET /v1/config answers for its caller: an agent reads its own effective
+// values and revision, the operator the folder's.
+func TestConfigDocumentAnswersForItsCaller(t *testing.T) {
+	m := newMemberRoom(t, nil)
+	a := m.boot.Human.ID
+	writeConfigFile(t, m.configDir, "members/"+a+".json", memberFile(`"normal_delay_ms":2000`))
+	m.room.Reload(context.Background())
+	folder := m.room.Document(context.Background(), "")
+	agent := m.room.Document(context.Background(), a)
+	other := m.room.Document(context.Background(), runtimeMemberB)
+	if folder.Revision != m.room.provider.Current().Revision || agent.Revision != m.effective(t, a).Revision || agent.Revision == folder.Revision {
+		t.Fatalf("revisions: folder %s, agent %s", folder.Revision, agent.Revision)
+	}
+	if other.Revision != m.effective(t, runtimeMemberB).Revision {
+		t.Fatalf("another member's revision = %s", other.Revision)
+	}
+	value := func(document httpapi.ConfigDocument) any {
+		for _, entry := range document.Entries {
+			if entry.Key == "normal_delay_ms" {
+				return entry.Running
+			}
+		}
+		return nil
+	}
+	if value(agent) != int64(2000) || value(folder) == int64(2000) || value(other) == int64(2000) {
+		t.Fatalf("running normal_delay_ms: agent %v folder %v other %v", value(agent), value(folder), value(other))
+	}
+	if folder.Members[a]["normal_delay_ms"] != 2000 || agent.Members != nil {
+		t.Fatalf("members: folder %v agent %v", folder.Members, agent.Members)
+	}
 }

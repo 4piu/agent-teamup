@@ -17,7 +17,7 @@ import (
 // providerConfig serves the routes from a real provider over a temp folder.
 type providerConfig struct{ provider *configprovider.Provider }
 
-func (c providerConfig) Document(context.Context) ConfigDocument {
+func (c providerConfig) Document(context.Context, string) ConfigDocument {
 	document := ConfigDocument{Revision: c.provider.Current().Revision, Entries: []ConfigEntry{}, Plugins: map[string]json.RawMessage{}}
 	for _, e := range c.provider.Entries() {
 		document.Entries = append(document.Entries, ConfigEntry{Key: e.Key, Saved: e.Saved, Running: e.Running, Default: e.Default,

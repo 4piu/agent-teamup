@@ -53,7 +53,7 @@ func TestOneRevisionIsServedEverywhere(t *testing.T) {
 	}
 	check := func() {
 		t.Helper()
-		bootstrap, shown := room.snapshot().Revision, room.Document(context.Background()).Revision
+		bootstrap, shown := room.snapshot().Revision, room.Document(context.Background(), "").Revision
 		if len(bootstrap) != 12 || bootstrap != shown || bootstrap != room.pluginConfig("teamup.webui").Revision {
 			t.Fatalf("bootstrap %q, config show %q, plugin %q", bootstrap, shown, room.pluginConfig("teamup.webui").Revision)
 		}

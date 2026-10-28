@@ -196,3 +196,20 @@ func TestDeleteMemberOverridesRemovesTheFileWithoutAMemberCheck(t *testing.T) {
 		t.Fatalf("a reload after the delete saw a stale difference: %+v", result)
 	}
 }
+
+// A name of member-ID form is read as one whatever its last character; the
+// room then says whether it is a member.
+func TestAFileNamedLikeAMemberIDButNonCanonicalIsNotAMember(t *testing.T) {
+	root := newRoot(t)
+	const ghost = "mem_0000000000000000000000000z"
+	put(t, root, "members/"+ghost+".json", `{"format_version": 2, "normal_delay_ms": 2000}`)
+	p, problems := Open(root, Options{})
+	if len(problems) != 0 {
+		t.Fatalf("open: %v", lines(problems))
+	}
+	p.SetMemberState(func(string) MemberState { return MemberUnknown })
+	result := p.Reload()
+	if result.Applied || len(result.Problems) != 1 || result.Problems[0].String() != "members/"+ghost+".json: not a member" {
+		t.Fatalf("reload = %+v", result)
+	}
+}
