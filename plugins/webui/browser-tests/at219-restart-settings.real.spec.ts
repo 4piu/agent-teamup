@@ -35,8 +35,7 @@ for(const [value,label] of [["off","Keep agents stopped"],["last_state","Restart
  test(`AT219-02 slice: restart policy ${value} has its read-only label and change location`,async({page},info)=>{
   info.annotations.push({type:"rerun",description:"Required again when S4 lands (P7 A21)."});
   await setPolicy(value,info);const panel=await settings(page);
-  await expect(panel.getByText(label,{exact:false})).toBeVisible({timeout:5000});
-  await expect(panel.getByText(change,{exact:false})).toBeVisible({timeout:5000});
+  await expect(panel.getByText(`${label}. ${change}`,{exact:false})).toBeVisible({timeout:5000});
   await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
  });
 }

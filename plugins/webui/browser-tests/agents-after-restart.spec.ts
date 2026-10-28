@@ -10,8 +10,8 @@ const changeLocation="Change it in plugins/teamup.session-manager.json.";
 async function reopen(page:Page){await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();return page.getByRole("dialog",{name:"Settings",exact:true});}
 async function readonlyRestart(panel:Locator,label:string){
  const group=panel.getByRole("group",{name:"After the server restarts"});
- await expect(group.getByText(label,{exact:false})).toBeVisible();
- await expect(group.getByText(changeLocation,{exact:false})).toBeVisible();
+ const stopped=label.endsWith(".")?label:`${label}.`;
+ await expect(group.getByText(`${stopped} ${changeLocation}`,{exact:false})).toBeVisible();
  await expect(group.getByRole("radio")).toHaveCount(0);
  await expect(group.getByRole("button")).toHaveCount(0);
  await expect(group).not.toContainText("(default)");

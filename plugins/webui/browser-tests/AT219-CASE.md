@@ -40,3 +40,7 @@ These replacements follow the explicit contract removal of editing; they do not 
 Preserved without removal: light/dark screenshots including viewport width in filenames; Axe `.settings-panel` zero-violations check; Settings close/reopen; the manager-update/stop-reason restart dialog and focus assertions; failed live-feed never shown as zero workers; Add-agent restart when only Adopt is outdated. The latter three test bodies are verified byte-identical to parentbf17489f. Existing connection-retry C-9/C-10/C-12 oracles remain unchanged by the earlier N1 route migration.
 
 Static diff/coverage preservation check only; no browser run, candidate acceptance or new fail-first claim. The earlier real-room AT219-02/03/04 proofs at217beb99 remain the recorded first failures, including AT219-04's explicitly unreached500/recovery branch.
+
+## A23 punctuation amendment
+
+AT219-02 and the remapped mock spec now assert the combined `<label>. Change it in plugins/teamup.session-manager.json.` line, rather than separate label/sentence fragments. The mock literal-value row requires the same full stop. `Not set.` stays single-stopped. All no-radio/save/default-suffix, accessibility/theme/reopen, error-recovery and unrelated host oracles remain unchanged. Authoring only; no new browser run.
