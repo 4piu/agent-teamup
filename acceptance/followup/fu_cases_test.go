@@ -135,26 +135,45 @@ func TestFUC3aMinimumProtocolOnEveryRoute(t *testing.T) {
 	_ = before
 }
 
-// FUC-3d: a protocol field that is not a number is a malformed request (A2/A6 item 8).
+// FUC-3d: the protocol field's shapes (A2/A6 item 8; case list FUC-3d: "refused
+// with teamup_updated where the value is below the minimum, and the existing
+// invalid-request answer where the body is malformed"). The rule is a minimum
+// (FU-3: protocol 2 is accepted), so a large integer that fits is not below the
+// minimum and is accepted. A number that does not fit an integer is malformed.
 func TestFUC3dProtocolFieldShapes(t *testing.T) {
 	f := newFixture(t)
 	f.up()
-	for name, value := range map[string]any{"text": "1", "null": nil, "negative": -1, "huge": 1 << 40} {
-		r := f.do(http.MethodPost, "/v1/sessions/operator", "", map[string]any{"attach_human": false, "connector_protocol": value})
-		if r.Status < 400 {
-			t.Fatalf("%s: accepted: %d %s", name, r.Status, r.Body)
-		}
-		switch name {
-		case "text":
-			if r.errorCode() != "invalid_request" {
-				t.Fatalf("text protocol: want invalid_request, got %d %s", r.Status, r.Body)
+	post := func(raw string) apiResult {
+		return f.do(http.MethodPost, "/v1/sessions/operator", "", json.RawMessage(`{"attach_human":false,"connector_protocol":`+raw+`}`))
+	}
+	for name, c := range map[string]struct {
+		raw  string
+		want string // "" = accepted
+	}{
+		"text":     {`"1"`, "invalid_request"},
+		"null":     {`null`, ""},
+		"negative": {`-1`, "teamup_updated"},
+		"zero":     {`0`, "teamup_updated"},
+		"large":    {fmt.Sprint(int64(1) << 40), ""},
+		"overflow": {`1e30`, "invalid_request"},
+	} {
+		r := post(c.raw)
+		switch {
+		case name == "null":
+			// A null is not a number: the contract's two answers are the refusal below the minimum or the malformed-body answer.
+			if r.Status < 400 || (r.errorCode() != "teamup_updated" && r.errorCode() != "invalid_request") {
+				t.Fatalf("null protocol: want teamup_updated or invalid_request, got %d %s", r.Status, r.Body)
 			}
-		case "negative":
-			if r.errorCode() != "teamup_updated" {
-				t.Fatalf("negative protocol is below the minimum: want teamup_updated, got %d %s", r.Status, r.Body)
+		case c.want == "":
+			if r.Status >= 400 {
+				t.Fatalf("%s protocol %s is not below the minimum and must be accepted (FU-3), got %d %s", name, c.raw, r.Status, r.Body)
+			}
+		default:
+			if r.Status < 400 || r.errorCode() != c.want {
+				t.Fatalf("%s protocol %s: want %s, got %d %s", name, c.raw, c.want, r.Status, r.Body)
 			}
 		}
-		t.Logf("%s protocol -> %d %s", name, r.Status, r.errorCode())
+		t.Logf("%s protocol %s -> %d %s", name, c.raw, r.Status, r.errorCode())
 	}
 }
 
