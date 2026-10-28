@@ -18,17 +18,8 @@ import (
 
 const r8HistoryMessages = 1025
 
-func r8StressRateLimits() RateLimits {
-	return RateLimits{
-		CreateActorBurst: 2000, CreateActorPerMinute: 2000,
-		CreateProjectBurst: 2000, CreateProjectPerMinute: 2000,
-		CommandAgentBurst: 2000, CommandAgentPerMinute: 2000,
-		CommandProjectBurst: 2000, CommandProjectPerMinute: 2000,
-	}
-}
-
 func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
-	config := Config{RateLimits: r8StressRateLimits()}
+	config := Config{}
 	room := newRoomFixtureWithConfig(t, config)
 	firstChannel, err := room.repo.CreateChannel(room.ctx, room.actor, "history-a-key", "history-a", "")
 	if err != nil {
@@ -299,7 +290,7 @@ func restartR8Room(t *testing.T, room *roomFixture, config Config, instanceID st
 	if err != nil {
 		t.Fatal(err)
 	}
-	config.Clock, config.RateClock = room.clock, room.clock
+	config.Clock = room.clock
 	if config.Instructions == nil {
 		config.Instructions = room.files
 	}

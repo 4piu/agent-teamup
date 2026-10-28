@@ -39,7 +39,6 @@ var (
 	ErrInvalidRequest        = errors.New("invalid chat request")
 	ErrInvalidReplyDeadline  = errors.New("invalid reply deadline")
 	ErrResourceLimit         = errors.New("chat resource limit reached")
-	ErrRateLimited           = errors.New("chat command rate limit reached")
 	ErrServerStopping        = errors.New("server is stopping")
 	ErrBridgeServiceFence    = errors.New("bridge service session is not current")
 	ErrNotEnrolled           = errors.New("agent conversation is not enrolled")
@@ -53,11 +52,9 @@ type Clock interface {
 }
 
 type Config struct {
-	Clock      Clock
-	RateClock  Clock
-	Entropy    io.Reader
-	RateLimits RateLimits
-	Live       LiveConfig
+	Clock   Clock
+	Entropy io.Reader
+	Live    LiveConfig
 	// Settings seeds the holder when SettingsHolder is nil.
 	// Nil selects project defaults; an explicit set must be fully valid.
 	Settings *settings.Settings
@@ -71,45 +68,10 @@ type Config struct {
 	Gate *activity.Gate
 }
 
-const (
-	DefaultCreateActorBurst        = 20
-	DefaultCreateActorPerMinute    = 60
-	DefaultCreateProjectBurst      = 100
-	DefaultCreateProjectPerMinute  = 600
-	DefaultCommandAgentBurst       = 64
-	DefaultCommandAgentPerMinute   = 600
-	DefaultCommandProjectBurst     = 256
-	DefaultCommandProjectPerMinute = 4096
-)
-
-// RateLimits configures the process-local token buckets shared by message and
-// redelivery creates, and by delivery start and finish commands. Zero fields
-// select defaults; tests may inject smaller positive values.
-type RateLimits struct {
-	CreateActorBurst        int
-	CreateActorPerMinute    int
-	CreateProjectBurst      int
-	CreateProjectPerMinute  int
-	CommandAgentBurst       int
-	CommandAgentPerMinute   int
-	CommandProjectBurst     int
-	CommandProjectPerMinute int
-}
-
-// RateLimitError contains bounded operational retry guidance without exposing
-// any private session identity.
-type RateLimitError struct {
-	Scope      string
-	RetryAfter time.Duration
-}
-
 type ReplyDeadlineError struct{ Reason string }
 
 func (e *ReplyDeadlineError) Error() string { return ErrInvalidReplyDeadline.Error() + ": " + e.Reason }
 func (e *ReplyDeadlineError) Unwrap() error { return ErrInvalidReplyDeadline }
-
-func (e *RateLimitError) Error() string { return ErrRateLimited.Error() }
-func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
 
 const (
 	DefaultAgentEvidenceSkew   = 5 * time.Second

@@ -153,7 +153,7 @@ func TestBridgeSendReceiptIncludesSelectorAndSourceBeforeCommit(t *testing.T) {
 }
 
 func TestEncodedSizeRefusalDoesNotChargeCreateRate(t *testing.T) {
-	room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{CreateActorBurst: 1, CreateActorPerMinute: 1, CreateProjectBurst: 1, CreateProjectPerMinute: 1}})
+	room := newRoomFixture(t)
 	request := basicMessageRequest(room, "size-before-rate", []string{room.boot.Human.ID})
 	request.ContentText = strings.Repeat("<&>", 4000)
 	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); err == nil {

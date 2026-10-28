@@ -114,7 +114,7 @@ func TestHumanSenderOwnsNoReplyOverdueNotice(t *testing.T) {
 }
 
 func TestReplyDeadlineVolume200ByThree(t *testing.T) {
-	config := Config{Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}, RateLimits: RateLimits{CreateActorBurst: 1000, CreateActorPerMinute: 1000, CreateProjectBurst: 1000, CreateProjectPerMinute: 1000, CommandAgentBurst: 64, CommandAgentPerMinute: 600, CommandProjectBurst: 256, CommandProjectPerMinute: 4096}}
+	config := Config{Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}}
 	room := newRoomFixtureWithConfig(t, config)
 	sender := mustAttachAgent(t, room, "reply-volume-sender")
 	var recipients []string

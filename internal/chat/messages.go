@@ -83,12 +83,11 @@ type sendAcknowledgmentReceipt struct {
 }
 
 type messageAdmission struct {
-	actor     Actor
-	sender    Member
-	rateScope string
-	bridge    *BridgeMessageActor
-	source    *BridgeSource
-	digest    [sha256.Size]byte
+	actor  Actor
+	sender Member
+	bridge *BridgeMessageActor
+	source *BridgeSource
+	digest [sha256.Size]byte
 	// renamed collects attachment files stored by this admission.
 	renamed *[]string
 }
@@ -138,7 +137,7 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 		}
 
 		result, err = r.admitMessageTx(ctx, tx, prepared, messageAdmission{
-			actor: actor, sender: sender, rateScope: createRateScope(actor.Role, sender.ID), digest: prepared.digest,
+			actor: actor, sender: sender, digest: prepared.digest,
 			renamed: &renamed,
 		})
 		return err
@@ -199,7 +198,7 @@ func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessage
 		source.Kind, source.ServiceID, source.PluginID = "bridge", bridge.ServiceID, bridge.PluginID
 		result, err = r.admitMessageTx(ctx, tx, prepared, messageAdmission{
 			actor: Actor{Role: session.RoleOperator, MemberID: humanID}, sender: sender,
-			rateScope: "service:" + bridge.ServiceID, bridge: &bridge, source: &source, digest: prepared.digest,
+			bridge: &bridge, source: &source, digest: prepared.digest,
 		})
 		return err
 	})
@@ -371,10 +370,6 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 		if _, err := tx.ExecContext(ctx, `INSERT INTO message_send_receipts(message_id, result_json) VALUES(?, ?)`, messageID, string(body)); err != nil {
 			return SendMessageResult{}, fmt.Errorf("record send acknowledgment receipt: %w", err)
 		}
-	}
-	// A size refusal rolls back the entire admission and charges no rate use.
-	if err := r.rates.chargeCreate(r.rateClock.Now(), admission.rateScope); err != nil {
-		return SendMessageResult{}, err
 	}
 	return result, nil
 }

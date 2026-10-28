@@ -512,7 +512,7 @@ func (r *Repository) admitQuestionBatchReplyTx(ctx context.Context, tx *sql.Tx, 
 		return "", fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
 	admitted, err := r.admitMessageTx(ctx, tx, prepared, messageAdmission{
-		actor: actor, sender: answerer, rateScope: createRateScope(actor.Role, answerer.ID), digest: prepared.digest,
+		actor: actor, sender: answerer, digest: prepared.digest,
 	})
 	if err != nil {
 		return "", err

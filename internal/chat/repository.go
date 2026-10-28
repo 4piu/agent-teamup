@@ -31,7 +31,6 @@ type Repository struct {
 	store                      *storage.Store
 	sessions                   *session.Manager
 	clock                      Clock
-	rateClock                  Clock
 	entropy                    io.Reader
 	live                       *liveHub
 	mu                         sync.Mutex
@@ -40,7 +39,6 @@ type Repository struct {
 	wroteEvent                 bool
 	pendingTerminals           map[string]session.Session
 	deliveryListAfterWatermark func()
-	rates                      *commandRateLimiter
 	drainRequested             atomic.Bool
 	allowDismissedRejoin       atomic.Bool
 	draining                   bool
@@ -114,25 +112,17 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if config.Clock == nil {
 		config.Clock = systemClock{}
 	}
-	if config.RateClock == nil {
-		config.RateClock = config.Clock
-	}
 	if config.Entropy == nil {
 		config.Entropy = rand.Reader
-	}
-	config.RateLimits = normalizeRateLimits(config.RateLimits)
-	if !validRateLimits(config.RateLimits) {
-		return nil, errors.New("chat rate limits must be positive")
 	}
 	live, err := newLiveHub(config.Clock, config.Live)
 	if err != nil {
 		return nil, err
 	}
 	repository := &Repository{
-		store: store, sessions: sessions, clock: config.Clock, rateClock: config.RateClock,
+		store: store, sessions: sessions, clock: config.Clock,
 		entropy: config.Entropy,
 		live:    live, pendingTerminals: make(map[string]session.Session),
-		rates:                    newCommandRateLimiter(config.RateLimits),
 		deletingChannels:         make(map[string]struct{}),
 		settings:                 holder,
 		instructions:             instructionFiles(config.Instructions),
@@ -156,41 +146,6 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	repository.scheduleReplyDeadline()
 	repository.mu.Unlock()
 	return repository, nil
-}
-
-func normalizeRateLimits(limits RateLimits) RateLimits {
-	if limits.CreateActorBurst == 0 {
-		limits.CreateActorBurst = DefaultCreateActorBurst
-	}
-	if limits.CreateActorPerMinute == 0 {
-		limits.CreateActorPerMinute = DefaultCreateActorPerMinute
-	}
-	if limits.CreateProjectBurst == 0 {
-		limits.CreateProjectBurst = DefaultCreateProjectBurst
-	}
-	if limits.CreateProjectPerMinute == 0 {
-		limits.CreateProjectPerMinute = DefaultCreateProjectPerMinute
-	}
-	if limits.CommandAgentBurst == 0 {
-		limits.CommandAgentBurst = DefaultCommandAgentBurst
-	}
-	if limits.CommandAgentPerMinute == 0 {
-		limits.CommandAgentPerMinute = DefaultCommandAgentPerMinute
-	}
-	if limits.CommandProjectBurst == 0 {
-		limits.CommandProjectBurst = DefaultCommandProjectBurst
-	}
-	if limits.CommandProjectPerMinute == 0 {
-		limits.CommandProjectPerMinute = DefaultCommandProjectPerMinute
-	}
-	return limits
-}
-
-func validRateLimits(limits RateLimits) bool {
-	return limits.CreateActorBurst > 0 && limits.CreateActorPerMinute > 0 &&
-		limits.CreateProjectBurst > 0 && limits.CreateProjectPerMinute > 0 &&
-		limits.CommandAgentBurst > 0 && limits.CommandAgentPerMinute > 0 &&
-		limits.CommandProjectBurst > 0 && limits.CommandProjectPerMinute > 0
 }
 
 func (r *Repository) now() time.Time {

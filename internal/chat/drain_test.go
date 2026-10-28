@@ -7,9 +7,7 @@ import (
 )
 
 func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsAcknowledge(t *testing.T) {
-	room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{
-		CreateActorBurst: 3, CreateActorPerMinute: 3, CreateProjectBurst: 3, CreateProjectPerMinute: 3,
-	}})
+	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "drain-gate")
 	sent := simplifiedSend(t, room, agent.Member.ID, "drain-gate-unread", "normal", "")
 	before, err := room.repo.LookupSession(room.ctx, agent.Issued.Handle)
@@ -36,14 +34,9 @@ func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsAcknowled
 	if !after.ExpiresAt.Equal(before.ExpiresAt) || !after.LastRenewedAt.Equal(before.LastRenewedAt) {
 		t.Fatalf("drain heartbeat renewed session: before=%#v after=%#v", before, after)
 	}
-	rateScope := createRateScope(room.actor.Role, room.actor.MemberID)
-	rateBefore := room.repo.rates.createActors[rateScope]
 	request := basicMessageRequest(room, "drain-rejected-message", []string{room.boot.Human.ID})
 	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); !errors.Is(err, ErrServerStopping) {
 		t.Fatalf("message during drain = %v", err)
-	}
-	if got := room.repo.rates.createActors[rateScope]; got != rateBefore {
-		t.Fatalf("rejected message changed create-rate bucket: before=%#v after=%#v", rateBefore, got)
 	}
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM messages"); got != beforeMessages {
 		t.Fatalf("rejected message count = %d, want %d", got, beforeMessages)
