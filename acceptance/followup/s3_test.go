@@ -615,3 +615,34 @@ func TestFUC1mStartOrder(t *testing.T) {
 		t.Fatal("a refused start changed the room's database")
 	}
 }
+
+// FUC-1m, never-started arm (A22; reviewer R1): a project that has never been
+// started has no room.sqlite3. A broken settings.json refuses the start, and
+// afterwards room.sqlite3 still does not exist: storage was never opened, so no
+// migration ran. (The hashed-database arm above would pass even if storage
+// opened first, because an already-migrated database stays byte-identical.)
+func TestFUC1mNeverStartedProjectCreatesNoDatabase(t *testing.T) {
+	f := newFixture(t)
+	dataDir := filepath.Join(f.teamup(), "data")
+	exists := func() []string {
+		entries, _ := os.ReadDir(dataDir)
+		var out []string
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "room.sqlite3") {
+				out = append(out, e.Name())
+			}
+		}
+		return out
+	}
+	if got := exists(); len(got) != 0 {
+		t.Fatalf("fixture precondition: a never-started project already has %v", got)
+	}
+	f.writeCfg("settings.json", "{ not json")
+	out, errOut, code := f.run("server", "up", "-d")
+	if code == 0 || !strings.Contains(out+errOut, "settings.json") {
+		t.Fatalf("an unparseable settings.json must refuse the start naming the file; got exit %d:\n%s%s", code, out, errOut)
+	}
+	if got := exists(); len(got) != 0 {
+		t.Fatalf("a refused start created %v: storage was opened (and migrated) before the configuration was read", got)
+	}
+}
