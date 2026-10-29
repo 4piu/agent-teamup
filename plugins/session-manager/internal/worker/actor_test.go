@@ -66,15 +66,30 @@ func TestClaudeCapabilityRefusalsAfterStateAdmission(t *testing.T) {
 		{"running", "idle", "stop_task", "The worker has no task running."},
 		{"running", "busy", "stop_task", "Claude Code can't stop a running task from Teamup."},
 	} {
-		got, err := commandRefusal(row.state, row.subState, "", row.kind)
+		got, err := admitCommand(row.state, row.subState, "", row.kind, claudeCapabilityRefusal)
 		if err != nil {
 			t.Fatal(err)
-		}
-		if got == "" {
-			got = claudeCapabilityRefusal(row.kind)
 		}
 		if got != row.want {
 			t.Fatalf("%+v: got %q", row, got)
 		}
+	}
+}
+
+func TestAdmissionDoesNotConsultAdapterForStateRefusal(t *testing.T) {
+	for _, kind := range []string{"start", "stop", "clear", "compact", "change_model", "stop_task", "remove"} {
+		got, err := admitCommand("removed", "", "", kind, func(string) string {
+			t.Fatal("removed worker reached adapter")
+			return ""
+		})
+		if err != nil || got != "The worker was removed." {
+			t.Fatalf("%s: refusal=%q err=%v", kind, got, err)
+		}
+	}
+	if _, err := admitCommand("invalid", "", "", "stop", func(string) string {
+		t.Fatal("invalid state reached adapter")
+		return ""
+	}); err == nil {
+		t.Fatal("invalid state accepted")
 	}
 }
