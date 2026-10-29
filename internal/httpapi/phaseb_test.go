@@ -500,3 +500,89 @@ func TestEventRoomAuthenticationFallbackClassification(t *testing.T) {
 		}
 	}
 }
+
+// room.md §3.4: service events go to people, including unattached operators,
+// and never to agent streams. The final room event bounds the negative check.
+func TestP6EventStreamRoleAudience(t *testing.T) {
+	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	operator, _ := bootstrapOperator(t, fixture, true)
+	unattached, _ := bootstrapOperator(t, fixture, false)
+	agent, _ := bootstrapTestAgent(t, fixture, "p6-stream-audience")
+	var after int64
+	if err := fixture.store.DB().QueryRow(`SELECT next-1 FROM project_sequence`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	serviceID := "svc_00000000000000000000000000"
+	now := time.Now().UTC().UnixMicro()
+	if _, err := fixture.store.DB().Exec(`INSERT INTO plugin_enablements(plugin_id,component_kind,service_id,enabled,approved_registration_path,approved_registration_revision,revision,created_at_us,updated_at_us) VALUES('fixture.audience','service',?,1,'/fixture',1,1,?,?)`, serviceID, now, now); err != nil {
+		t.Fatal(err)
+	}
+	events := []string{"service.enablement.updated", "service.runtime.updated", "service.resources.reset", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown"}
+	for i, name := range events {
+		kind, id := "service", serviceID
+		if strings.HasPrefix(name, "service.command.") {
+			kind, id = "service_command", "cmd_00000000000000000000000000"
+		}
+		if _, err := fixture.store.DB().Exec(`INSERT INTO durable_events(event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,operation,payload_json) VALUES(?,?,1,?,'system',?,?,'audience','{}')`, fmt.Sprintf("evt_%026d", i+1), name, now, kind, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var resourceSequence int64
+	if err := fixture.store.DB().QueryRow(`SELECT max(sequence)+1 FROM durable_events`).Scan(&resourceSequence); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.store.DB().Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,revision,sequence,updated_at_us) VALUES(?,'fixture','audience',1,?,?)`, serviceID, resourceSequence, now); err != nil {
+		t.Fatal(err)
+	}
+	events = append(events, "service.resource.updated")
+	if _, err := fixture.store.DB().Exec(`INSERT INTO durable_events(sequence,event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,operation,payload_json) VALUES(?,'evt_00000000000000000000000099','config.changed',1,?,'system','room',?,'audience.end','{}')`, resourceSequence+1, now, apiTestProjectID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.store.DB().Exec(`UPDATE project_sequence SET next=(SELECT max(sequence)+1 FROM durable_events) WHERE singleton=1`); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(fixture.handler)
+	defer server.Close()
+	for _, actor := range []struct {
+		name, handle string
+		person       bool
+	}{{"agent", agent, false}, {"operator", operator, true}, {"unattached_operator", unattached, true}} {
+		t.Run(actor.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			request, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/events?after_sequence=%d", server.URL, after), nil)
+			request.Header.Set("Authorization", session.AuthorizationScheme+" "+actor.handle)
+			request.Header.Set("Accept", "text/event-stream")
+			response, err := server.Client().Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("stream status %d", response.StatusCode)
+			}
+			reader := bufio.NewReader(response.Body)
+			seen := map[string]int{}
+			for {
+				frame := readSSEEvent(t, reader)
+				if strings.Contains(frame, `"event_type":"config.changed"`) {
+					break
+				}
+				for _, name := range events {
+					if strings.Contains(frame, `"event_type":"`+name+`"`) {
+						seen[name]++
+					}
+				}
+			}
+			for _, name := range events {
+				want := 0
+				if actor.person {
+					want = 1
+				}
+				if seen[name] != want {
+					t.Errorf("%s count=%d, want %d", name, seen[name], want)
+				}
+			}
+		})
+	}
+}
