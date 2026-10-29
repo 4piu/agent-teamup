@@ -37,10 +37,12 @@ for (const invalid of ["model", "effort"] as const) test(`P6 I9: unlisted templa
   expect(fixture.posts).toHaveLength(0);
 });
 
-test("P6 I9: model without effort sends null and has no effort selector", async ({page}) => {
+test("P6 I9: model without effort keeps a disabled Effort row and sends null", async ({page}) => {
   const fixture = await p6Fixture(page), dialog = await openP6Add(page);
   await dialog.getByRole("combobox", {name:"Template", exact:true}).selectOption("second");
-  await expect(dialog.getByRole("combobox", {name:"Effort", exact:true})).toHaveCount(0);
+  await expect(dialog.getByRole("combobox", {name:"Effort", exact:true})).toBeVisible();
+  await expect(dialog.getByRole("combobox", {name:"Effort", exact:true})).toBeDisabled();
+  await expect(dialog.getByRole("combobox", {name:"Effort", exact:true}).locator("option")).toHaveText(["Not offered by this model"]);
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("No levels");
   await dialog.getByRole("button", {name:"Create", exact:true}).click();
   await expect.poll(() => fixture.posts.length).toBe(1);
@@ -67,7 +69,8 @@ for (const count of [0, 2]) test(`P6 I9 / R-37: ${count} hosts show the exact ho
   const fixture = await p6Fixture(page); fixture.hosts = count ? [p6Host(), p6Host("svc_00000000000000000000000002")] : [];
   const dialog = await openP6Add(page);
   await expect(dialog).toContainText(count ? "More than one machine can run agents. Teamup can't choose between them yet." : "Managed agents are starting or not running. Check them in Settings.");
-  await expect(dialog.getByRole("button", {name:/^(Create|Add)$/})).toHaveCount(0);
+  await expect(dialog.getByRole("button", {name:"Create", exact:true})).toBeVisible();
+  await expect(dialog.getByRole("button", {name:"Create", exact:true})).toBeDisabled();
   expect(fixture.posts).toHaveLength(0);
 });
 

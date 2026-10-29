@@ -361,7 +361,7 @@ test("A24: an old snapshot cannot roll back a successful newer avatar save",asyn
  try{await page.request.post(`${mock}/test/member`,{data:{member_id:"mem_codex",description:"Trigger canonical reread"}});await pending;await picture.check();await dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true}).click();await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);const avatar=page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');await expect(avatar).toHaveAttribute("src",src);const finished=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/api/v1/snapshot"));release();await (await finished).finished();await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(avatar).toHaveAttribute("src",src);}finally{release();}
 });
 
-test("P6 R-46: Add agent keeps its first-frame form and geometry while capabilities load", async ({page}) => {
+test("P6 R-46a: Add agent keeps its first-frame form and geometry while capabilities load", async ({page}) => {
   await loadDemo(page);
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
@@ -380,7 +380,7 @@ test("P6 R-46: Add agent keeps its first-frame form and geometry while capabilit
     await members(page);
     await page.getByRole("button", {name: "Add agent", exact: true}).click();
     const dialog = page.getByRole("dialog", {name: "Add agent", exact: true});
-    await expect(dialog.getByRole("status")).toHaveText("Loading…");
+    await expect(dialog.getByRole("combobox", {name:"Template", exact:true}).locator("option")).toHaveText(["Loading…"]);
     const first = await page.evaluate(() => (window as unknown as {firstAgentFrame: {height: number; hasForm: boolean}}).firstAgentFrame);
     expect(first.hasForm).toBe(true);
     const loadingHeight = (await dialog.boundingBox())!.height;

@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-29: reconciled R-46a in four existing suites and added the complete dialog-state caller suite; assertion audit preserves first-frame and both geometry bounds. Static collection passes; new-head runtime and five-suite migration remain pending.
+
 - 2026-10-29: migrated member-preload, no-silent-failures, opencode-picker and owner-notes4; 47 original declarations reviewed, 157 total classification rows, 29 unchanged callbacks. Two retained first failures sent for UI-owner investigation; five suites remain.
 
 - 2026-10-29: migrated applied-model, dialog-controls and dialog-results against 283ac444; 17 original declarations classified (one cache duplicate consolidated), 16 surviving declarations, all surviving operation guards and geometry/a11y checks retained or transferred. Nine legacy suites remain.
@@ -81,9 +83,11 @@ Two **first failures remain** and were not retried: no-silent-failures host Refr
 
 The integrated candidate is held while those findings resolve. Delivery's real-server desktop/phone once-each grant is recorded in msg_sjwkb32eb1g4q03dm476g13x24, but execution follows migration completion and the exact reviewed candidate with committed assets (a fix requires a new head). No integrated acceptance has run. Further quota/context/model/removal cases remain pending.
 
-## New ruling received at this checkpoint — pending case reconciliation
+## R-46a case reconciliation completed; runtime pending
 
-Design PM `msg_ctcs1ex7e4kybjm8ch80vsferg`, dev-notes `a828197`, adds R-46a and edits R-46 after this batch ran. The first-frame form and ±2 px geometry property stand. Before the next runtime run, replace the loading-status sentinel with Template `Loading…`, add desktop failed/no_host/many_hosts geometry rows, and update no-effort controls to visible, disabled `Not offered by this model`. This affects the effort-switch and no-level cases in opencode-picker and related earlier R-46 cases; their prior passes prove the earlier rule only. The 43 passing keys above are historical proof, not a current-rule all-green verdict. These oracle updates and new cases are pending alongside the five legacy suites. The Refresh cause is confirmed by the UI owner; its fix/new-head validation remains separate. Neither failed browser key was retried.
+Design PM `msg_ctcs1ex7e4kybjm8ch80vsferg`, dev-notes `a828197`, adds R-46a and edits R-46. The first-frame form and ±2 px bounds remain verbatim. Updated owner-notes4/applied-model to the loading Template sentinel, all earlier no-level selectors to visible/disabled exact `Not offered by this model`, and no-host/many-host Create to visible/disabled. Added `p6-dialog-states.spec.ts`: both modes across ready/failed/no_host/many_hosts/no_template after loading, retained form/drafts, paired reads, 5s recovery, no reread for terminal host/template states, and `No conversations to add`. Geometry runs at exact 1280×800 and 390×844 where specified.
+
+`r46a-assertion-audit.json`, `r46a-assertion-review.md`, `r46a-assertion-diff.patch` preserve exact old/new assertions. The four existing files replace seven obsolete expression spellings under the new rule only; all other assertions survive, with additional checks. New suite collection is 30 runtime keys; the five affected suites collect 114 total (no server/run). The initial collection failed before tests because node_modules was missing; the owned link resolved collection. No failed product key was retried. Earlier 43 passes remain historical, and new-head R-46a validation is pending.
 
 ## Remaining conversion queue
 
