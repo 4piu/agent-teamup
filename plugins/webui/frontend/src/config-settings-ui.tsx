@@ -44,6 +44,12 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   const currentDraft = !dirty && !saving ? draftValue(entry) : draft;
   const changed = dirty && document.revision !== base.revision;
   const id = useId();
+  const reloaded = useRef(view.reloadVersion);
+  useEffect(()=>{
+    if (reloaded.current === view.reloadVersion) return;
+    reloaded.current = view.reloadVersion;
+    setBase({entry,revision:document.revision});setFailure(undefined);
+  },[view.reloadVersion,entry,document.revision]);
   useEffect(()=>{
     if (!dirty && !saving && document.revision !== base.revision) {setBase({entry,revision:document.revision});setDraft(draftValue(entry));}
   },[dirty,saving,entry,document.revision,base.revision]);

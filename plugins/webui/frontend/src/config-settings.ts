@@ -41,12 +41,13 @@ interface View {
   reloading?: boolean;
   reloadText?: string;
   reloadProblems?: string[];
+  reloadVersion: number;
   problems: string[];
 }
 /** One configuration owner. Revisions are opaque; request order, never revision sorting,
  * retires stale reads. A write fences event-driven reads until its answer arrives. */
 export class ConfigSettingsStore {
-  private view: View = {plugins:[],problems:[],pluginsLoading:true};
+  private view: View = {plugins:[],problems:[],pluginsLoading:true,reloadVersion:0};
   private listeners = new Set<()=>void>();
   private read = 0;
   private invalidated = false;
@@ -91,7 +92,8 @@ export class ConfigSettingsStore {
     try {
       const result = await this.transport.fetchJSON<{outcome:"applied"|"unchanged"|"refused";problems:string[]}>("/api/v1/config:reload",{method:"POST"});
       this.publish({reloadText:result.outcome === "applied" ? "Reloaded." : result.outcome === "unchanged" ? "Nothing changed." : "Reload refused:",reloadProblems:result.problems});
-      await this.readDocument();
+      const confirmed = await this.readDocument();
+      if (confirmed) this.publish({reloadVersion:this.view.reloadVersion+1});
     } catch (error) {this.publish({reloadText:failureText(error)});}
     finally {const refresh = this.invalidated;this.invalidated = false;this.publish({reloading:false});if (refresh) void this.load();}
   }

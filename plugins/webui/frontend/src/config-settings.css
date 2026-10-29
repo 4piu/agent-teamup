@@ -1,4 +1,8 @@
 .config-settings { min-width: 0; }
+.ui-dialog.settings-panel { display: flex; flex-direction: column; overflow: hidden; }
+.ui-dialog.settings-panel:not([open]) { display: none; }
+.settings-panel > header, .settings-panel > .settings-tabs-wrap { flex: none; }
+.settings-panel > .settings-body { flex: 1; min-height: 0; overflow: auto; }
 .config-toolbar { display: flex; justify-content: flex-end; margin-bottom: var(--space-4); }
 .config-entry-form { display: flex; align-items: center; gap: var(--space-2); }
 .config-entry-form > input { min-width: 0; flex: 1; width: 100%; }

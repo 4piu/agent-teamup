@@ -45,6 +45,19 @@ describe("W-1 integration R-8/R-9",()=>{
   expect(host.textContent).toContain("Leave it empty to show no name.");await fill(host.querySelector('input[aria-label="display_name"]')!,"");await submit();
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body))).toEqual({expected_revision:"opaque",values:{display_name:null}});
  });
+ it("explicit Reload keeps a stale edit and saves it against the reread revision",async()=>{
+  let current=doc("Old");const writes:unknown[]=[];
+  const fetchJSON=vi.fn(async(path:string,init?:RequestInit)=>{
+   if(path.endsWith("config:reload"))return {outcome:"unchanged",problems:[]};
+   if(init?.method==="PUT"){writes.push(JSON.parse(String(init.body)));throw new HTTPError(409,{error:{code:"config_stale"}});}
+   return current;
+  });
+  const store=new ConfigSettingsStore(wire(fetchJSON));await act(async()=>root.render(<ConfigSettings store={store}/>));await fill(host.querySelector("input")!,"Kept draft");
+  current={...doc("Other writer"),revision:"new-opaque"};await act(async()=>store.load());await submit();
+  const reload=[...host.querySelectorAll("button")].find(button=>button.textContent==="Reload"&&button.closest('[role="alert"]'))!;
+  await act(async()=>reload.click());expect(host.querySelector("input")!.value).toBe("Kept draft");await submit();
+  expect(writes.at(-1)).toEqual({expected_revision:"new-opaque",values:{display_name:"Kept draft"}});
+ });
  it.each(["   ","é".repeat(65)])("rejects empty/over-byte member names while keeping drafts: %j",async value=>{
   const updateMember=vi.fn(async()=>{});await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
   await fill(host.querySelector("input")!,value);await submit();expect(updateMember).not.toHaveBeenCalled();expect(host.textContent).toContain("Enter a name of up to 128 bytes.");expect(host.querySelector("input")!.value).toBe(value);
