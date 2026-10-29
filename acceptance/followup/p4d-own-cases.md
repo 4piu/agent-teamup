@@ -1,6 +1,6 @@
 # P4d-own model-free fail-first cases
 
-Changelog: 2026-10-29 — reconcile native acceptance and managed exclusions to704e6d4f; add assigned legacy join/resume reconciliation and ReplayMode stand-in. Earlier: initial cases at product base7e9293fb; retired-epoch helper corrected before real-room assertions; all first failures preserved externally.
+Changelog: 2026-10-29 — apply P4 acceptance fetch_interval_ms2000 to real-room fixture; preserve D-4 timing and same-ID assertions (a98fe450; first default30000 failure retained). Earlier: 2026-10-29 — reconcile native acceptance and managed exclusions to704e6d4f; add assigned legacy join/resume reconciliation and ReplayMode stand-in. Earlier: initial cases at product base7e9293fb; retired-epoch helper corrected before real-room assertions; all first failures preserved externally.
 
 Inputs only: dev-notes704e6d4f, `implementation/system/connector.md` §4.2/§5 and `implementation/interfaces/p4d-own.yaml`. These tests add no production behavior. Build tag `p4down` excludes the new cases from ordinary root runs. The separately assigned legacy join/resume reconciliation remains in its existing root test.
 
@@ -11,7 +11,7 @@ umask 022
 go test -tags p4down -count=1 -timeout 15m -run '^TestP4dOwn' -v ./cmd/teamup-core ./opencodebootstrap
 ```
 
-Use a normal user and a private short `/tmp`, HOME, XDG directories and IPC. The runtime harness creates/installs/stops its own real room and selected project executable. The generated-plugin harness uses a scripted bridge and fake native Session/event API; no model or real OpenCode is called. No shared ports or live room. Fail-first runner and evidence: `teamup-work/logs/P4d-own/tester/`.
+Use a normal user and a private short `/tmp`, HOME, XDG directories and IPC. Real-room cases explicitly set `fetch_interval_ms: 2000`, as prescribed by the P4 delivery contract’s Acceptance settings; each case supplies its normal delay. D-4 observes the35s uncertainty timeout plus the2s fetch retry interval within its unchanged34..38s bound. The runtime harness creates/installs/stops its own real room and selected project executable. The generated-plugin harness uses a scripted bridge and fake native Session/event API; no model or real OpenCode is called. No shared ports or live room. Fail-first runner and evidence: `teamup-work/logs/P4d-own/tester/`.
 
 | ID | Go case suffix | Normative oracle |
 |---|---|---|
