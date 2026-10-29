@@ -16,6 +16,24 @@ func (workerFixtureConfig) Document(context.Context, string) ConfigDocument {
 	return ConfigDocument{Templates: json.RawMessage(`{"worker":{"adapter":"claude-stream-json"}}`)}
 }
 
+type workerEmptyTemplatesConfig struct{ ConfigService }
+
+func (workerEmptyTemplatesConfig) Document(context.Context, string) ConfigDocument {
+	return ConfigDocument{}
+}
+
+func TestHTTPWorkerCreateWithoutAppliedTemplates(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	_, directory := installHTTPWorkerHost(t, fixture)
+	operator, _ := bootstrapOperator(t, fixture, true)
+	fixture.server.config = workerEmptyTemplatesConfig{}
+	body := `{"kind":"create","args":{"host":"` + directory.info.ServiceID + `","template":"worker","folder":"/fixture","model":"model","effort":null,"display_name":"HTTP worker","description":""},"idempotency_key":"no-template"}`
+	response := fixture.request(http.MethodPost, "/v1/workers", body, operator, nil)
+	if response.Code != 422 || !strings.Contains(response.Body.String(), `"code":"unknown_value"`) || !strings.Contains(response.Body.String(), `Unknown template: worker.`) {
+		t.Fatalf("no applied templates: %d %s", response.Code, response.Body)
+	}
+}
+
 func createHTTPWorker(t *testing.T, fixture *apiFixture, operator, host string) chat.CreateWorkerResponse {
 	t.Helper()
 	fixture.server.config = workerFixtureConfig{}

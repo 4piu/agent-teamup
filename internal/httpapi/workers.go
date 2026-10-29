@@ -65,9 +65,11 @@ func (server *Server) createWorker(writer http.ResponseWriter, request *http.Req
 		var templates map[string]struct {
 			Adapter string `json:"adapter"`
 		}
-		if err := json.Unmarshal(server.config.Document(request.Context(), "").Templates, &templates); err != nil {
-			writeWorkerError(writer, err)
-			return
+		if raw := server.config.Document(request.Context(), "").Templates; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &templates); err != nil {
+				writeWorkerError(writer, err)
+				return
+			}
 		}
 		admission.TemplateAdapter = templates[selection.Template].Adapter
 	}
