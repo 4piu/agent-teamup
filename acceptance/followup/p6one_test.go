@@ -650,7 +650,7 @@ func sorted(s []string) []string {
 }
 
 // C16b (R-31, interface file DismissalResult): dismissing an agent the person
-// runs themselves relays nothing (command_id null); asking to delete its
+// runs themselves relays nothing (command_id present and null); asking to delete its
 // native session gives option_not_applied.
 func TestP6C16bDismissOwnApp(t *testing.T) {
 	f := newFixture(t)
@@ -675,7 +675,7 @@ func TestP6C16bDismissOwnApp(t *testing.T) {
 		if del {
 			want = "option_not_applied"
 		}
-		if res.Status != http.StatusOK || result.Result != want || result.CommandID != nil {
+		if res.Status != http.StatusOK || result.Result != want || result.CommandID != nil || !strings.Contains(string(res.Body), `"command_id":null`) {
 			t.Errorf("dismiss own app (delete_native_session %v): want result %s with command_id null, got %d %s", del, want, res.Status, res.Body)
 		}
 	}
