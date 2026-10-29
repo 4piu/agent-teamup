@@ -24,9 +24,17 @@ async function width(field:Locator,reference:Locator,standardMax?:number){
 test("P-1 R-4 changed-elsewhere uses existing inline warning styling",async({page})=>{
  await open(page);const panel=await settings(page),row=entry(panel,"display_name");await draft(row,"Keep my draft");room.teamup("config","set","connection_timeout_ms","92000");
  const notice=row.getByText(changed,{exact:true});await expect(notice).toBeVisible();await expect(row.getByRole("textbox")).toHaveValue("Keep my draft");
- const invalid=entry(panel,"connection_timeout_ms");await draft(invalid,-1);await invalid.getByRole("button",{name:"Save",exact:true}).click();
- const refusal=invalid.locator(".validation-error");await expect(refusal).toBeVisible();await capture(page,"P-1-warning-and-refusal");
- expect(await notice.evaluate(el=>getComputedStyle(el).color),"P-1: same computed ink as actual inline refusal").toBe(await refusal.evaluate(el=>getComputedStyle(el).color));
+ // Clarified P-1 at dev-notes 13357cb: use a real channel-conflict Alert as colour oracle.
+ const actual=await notice.evaluate(el=>getComputedStyle(el).color);
+ expect.soft(await notice.evaluate(el=>Boolean(el.closest('.ui-alert[data-tone="warning"]'))),"P-1: Changed elsewhere uses Alert tone warning").toBe(true);
+ await capture(page,"P-1-config-warning");await page.keyboard.press("Escape");
+ const snap=await room.coreCall<{channels:Array<{id:string;name:string;revision:number}>}>("GET","/v1/snapshot",undefined,operator);expect(snap.status).toBe(200);const channel=snap.body.channels[0];
+ if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Channels",exact:true}).click();
+ await page.locator(".channel-button").filter({hasText:`# ${channel.name}`}).click();await page.getByRole("button",{name:"Edit channel",exact:true}).click();
+ await page.getByRole("textbox",{name:"Description",exact:true}).fill("Kept channel edit");
+ expect((await room.coreCall("PATCH",`/v1/channels/${channel.id}`,{expected_revision:channel.revision,name:channel.name,description:"Changed by second writer"},operator)).status,"setup: real channel metadata conflict").toBe(200);
+ const warning=page.locator('.channel-settings .ui-alert[data-tone="warning"]').filter({hasText:"Changed elsewhere"});await expect(warning).toBeVisible();
+ await capture(page,"P-1-channel-warning-oracle");expect(actual,"P-1: computed ink matches real channel conflict Alert warning").toBe(await warning.evaluate(el=>getComputedStyle(el).color));
 });
 test("P-2 R-15 away label and minutes control stay on one desktop line",async({page})=>{
  await open(page);const popover=await profile(page),select=popover.getByRole("combobox",{name:"Set me away after",exact:true});await expect(select).toBeVisible();
@@ -58,7 +66,12 @@ test("P-4 R-3 Reload results stay in Settings header across every tab for ten se
   await expect(panel.getByText(result,{exact:outcome!=="refused"})).toHaveCount(0,{timeout:2500});await panel.getByRole("tab",{name:"General",exact:true}).click();
  }
 });
-test("P-5 R-15 human presence appears once in detail and badge contains only a dot",async({page})=>{
+test("P-5 R-15 presence words occur only in detail while other badge words stay",async({page})=>{
+ // A model-free self-run agent that really attached and disconnected supplies last-seen.
+ const identity={adapter_id:"polish-scripted",adapter_version:"1",subject_namespace:"polish",subject_value:"offline-agent",display_name:"Polish offline agent",connector_protocol:1};
+ const joined=await room.coreCall<{member:{id:string}}>("POST","/v1/sessions/agent:join",{...identity,idempotency_key:"polish-offline-agent"});expect(joined.status,"setup: enroll real agent").toBe(200);
+ const attached=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/agent",identity);expect(attached.status,"setup: real model-free agent attached").toBe(201);
+ expect((await room.coreCall("DELETE","/v1/session",undefined,attached.body.session_handle)).status,"setup: real agent disconnected").toBe(204);
  // Establish the human presence before either the browser snapshot or live snapshot.
  const present=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:true,connector_protocol:1});expect(present.status).toBe(201);humanLease=present.body.session_handle;
  // Real observer credentials make the room human another member, rather than self.
@@ -69,7 +82,18 @@ test("P-5 R-15 human presence appears once in detail and badge contains only a d
  await open(page);const snap=await room.coreCall<{members:Array<{id:string;kind:string;display_name:string;presence:string}>}>("GET","/v1/members",undefined,operator);expect(snap.status).toBe(200);
  const human=snap.body.members.find(m=>m.kind==="human")!;expect(human,"setup: real room human").toBeTruthy();expect(human.presence).toBe("online");
  if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Members",exact:true}).click();
- const row=page.locator("#roster-panel .person").filter({has:page.getByText(human.display_name,{exact:true})});await expect(row).toHaveCount(1);await expect(row.locator(".member-presence")).toContainText("Online");await capture(page,"P-5-person-presence");
- expect.soft((await row.innerText()).match(/\bOnline\b/g),"P-5: Online occurs once").toHaveLength(1);await expect(row.locator(".person-badge"),"P-5: badge contains no word").toHaveText("");
- await expect(row.locator(".person-badge i, .person-badge .ui-badge-dot, .person-badge .declared-status-dot, .person-badge .presence-dot"),"P-5: dot remains").toHaveCount(1);
+ const row=page.locator("#roster-panel .person").filter({has:page.getByText(human.display_name,{exact:true})});await expect(row).toHaveCount(1);await expect(row.locator(".member-presence")).toContainText("Online");
+ // Clarified P-5 at dev-notes 2a348ad: non-presence words must remain.
+ for(const [state,label] of [["available","Available"],["busy","Busy"],["away","Away"]] as const){
+  expect((await room.coreCall("PUT","/v1/session/human-status",{state,automatic:false},humanLease)).status,"setup: real declared human status").toBe(200);
+  await expect(row.locator(".person-badge"),`P-5: retain ${label}`).toHaveText(label);
+  await expect(row.locator(".member-presence")).toContainText(`Online · ${label}`);
+  expect((await row.innerText()).match(/\bOnline\b/g),"P-5: Online occurs once").toHaveLength(1);
+ }
+ const members=await room.coreCall<{members:Array<{id:string;presence:string;last_online_at:string|null}>}>("GET","/v1/members",undefined,operator);expect(members.status).toBe(200);
+ const offline=members.body.members.find(m=>m.id===joined.body.member.id)!;expect(offline.presence,"setup: room confirms offline agent").toBe("offline");expect(offline.last_online_at,"setup: real last-seen timestamp").toBeTruthy();
+ const agent=page.locator("#roster-panel .person").filter({has:page.getByText(identity.display_name,{exact:true})});await expect(agent.locator(".member-presence")).toContainText("Offline · last seen");await capture(page,"P-5-offline-agent-and-preserved-person-status");
+ expect.soft((await agent.innerText()).match(/\bOffline\b/g),"P-5: Offline occurs once").toHaveLength(1);
+ await expect(agent.locator(".person-badge"),"P-5: presence-only badge contains no word").toHaveText("");
+ await expect(agent.locator(".person-badge .ui-badge-dot"),"P-5: presence-only badge retains dot").toHaveCount(1);
 });
