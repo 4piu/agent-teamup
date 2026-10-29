@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -88,10 +91,17 @@ func newConnectorRoom(t *testing.T, f *fixture) *connectorRoom {
 func newConnectorRoomAs(t *testing.T, f *fixture, subject string) *connectorRoom {
 	t.Helper()
 	ctx := context.Background()
-	room, err := localroom.New(ctx, localroom.Options{
+	options := localroom.Options{
 		ProjectRoot: f.project, Subject: subject,
 		Profile: connectorchat.Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture", DisplayPrefix: "P4a2", Description: "P4a-2 stand-in"},
-	})
+	}
+	// Attaching needs a joined member: join first (a replay when the subject
+	// already joined).
+	joined, err := localroom.Enroll(ctx, options, "p4a2-join-"+subject)
+	if err != nil || joined.Outcome != localroom.JoinEnrolled {
+		t.Fatalf("fixture precondition: the connector cannot join: %v (outcome %q)", err, joined.Outcome)
+	}
+	room, err := localroom.New(ctx, options)
 	if err != nil {
 		t.Fatalf("fixture precondition: the connector cannot attach: %v", err)
 	}
@@ -240,7 +250,16 @@ func (f *fixture) newFaultProxy(t *testing.T) *faultProxy {
 	if err != nil {
 		t.Fatalf("fixture precondition: probe the scratch room: %v", err)
 	}
-	name := "@teamup-p4a2-proxy-" + randomHex32()
+	// The connector accepts only the canonical endpoint shape, so the proxy
+	// listens under a fresh project ID of its own (same UID).
+	proxyID, err := identity.Generate("prj")
+	if err != nil {
+		t.Fatalf("fixture precondition: proxy project ID: %v", err)
+	}
+	name, err := localruntime.AbstractEndpoint(proxyID, os.Geteuid())
+	if err != nil {
+		t.Fatalf("fixture precondition: proxy endpoint: %v", err)
+	}
 	listener, err := net.Listen("unix", name)
 	if err != nil {
 		t.Fatalf("fixture precondition: listen on the proxy endpoint: %v", err)
