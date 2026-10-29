@@ -308,8 +308,9 @@ type managedDeliveryPort struct {
 	room interface{ OwnMember() connectorchat.Member }
 }
 
-func (*managedDeliveryPort) Name() string    { return "claude-stream-json" }
-func (*managedDeliveryPort) Capacity() int64 { return managedLinkMaximumFrame }
+func (*managedDeliveryPort) ReplayMode() localroom.ReplayMode { return localroom.ReplayNewID }
+func (*managedDeliveryPort) Name() string                     { return "claude-stream-json" }
+func (*managedDeliveryPort) Capacity() int64                  { return managedLinkMaximumFrame }
 func (*managedDeliveryPort) EncodedSize(prompt connectorchat.Prompt) int {
 	encoded, _ := json.Marshal(managedLandFrame(prompt, false, "00000000-0000-4000-8000-000000000000"))
 	return len(encoded)
