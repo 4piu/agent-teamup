@@ -5,6 +5,31 @@ import (
 	"testing"
 )
 
+func TestMailPauseEmitsLiveMember(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "pause-publication")
+	observer, _, err := room.repo.RegisterLive(room.ctx, room.operator.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.repo.UnregisterLive(observer)
+	if _, err := room.repo.DrainLive(observer); err != nil {
+		t.Fatal(err)
+	}
+	for _, paused := range []bool{true, false} {
+		if err := room.repo.SetMailPaused(room.ctx, agent.Member.ID, paused); err != nil {
+			t.Fatal(err)
+		}
+		events, err := room.repo.DrainLive(observer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(events) != 1 || events[0].Kind != "live.member" || events[0].Member == nil || events[0].Member.MemberID != agent.Member.ID || events[0].Member.Member.MailPaused != paused {
+			t.Fatalf("SetMailPaused(%v) must emit one live.member with its new value: %+v", paused, events)
+		}
+	}
+}
+
 func TestMailPauseCanonicalAndLiveProjection(t *testing.T) {
 	room := newRoomFixture(t)
 	a := mustAttachAgent(t, room, "pause")
