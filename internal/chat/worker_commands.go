@@ -388,64 +388,9 @@ func (r *Repository) CreateWorkerCommand(ctx context.Context, actor Actor, membe
 			command = recorded
 			return nil
 		}
-		member, err := reportMemberTx(ctx, tx, memberID)
-		if err != nil {
-			return err
-		}
-		var mode string
-		if err := tx.QueryRowContext(ctx, `SELECT control_mode FROM agent_members WHERE member_id=?`, memberID).Scan(&mode); err != nil {
-			return err
-		}
-		roomKind := request.Kind == "pause" || request.Kind == "resume"
-		if mode == "byoc" && !roomKind && request.Kind != "remove" {
-			return workerError(409, "byoc_worker", "This agent runs outside Teamup. Start or stop it in its own app.")
-		}
-		var target, admitted string
-		if !roomKind && mode == "managed" {
-			err := tx.QueryRowContext(ctx, `SELECT coalesce(
-(SELECT host_id FROM worker_reports WHERE member_id=?),
-(SELECT target_host_id FROM worker_commands WHERE member_id=? AND kind IN ('create','add_existing') ORDER BY created_at_us,command_id LIMIT 1))`, memberID, memberID).Scan(&target)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			admitted, err = r.liveWorkerHostSessionTx(ctx, tx, target)
-			if err != nil {
-				return err
-			}
-			if admitted == "" && request.Kind != "remove" {
-				return workerError(409, "host_offline", "The worker's host is offline.")
-			}
-		}
-		var from *WorkerSubject
-		if request.Kind == "clear" {
-			from = &WorkerSubject{Namespace: member.ConnectorNamespace, Value: member.ConnectorSubjectValue}
-		}
-		command, err = r.insertWorkerCommandTx(ctx, tx, actor, memberID, request.Kind, request.IdempotencyKey, request.Args, target, admitted, from)
-		if err != nil {
-			return err
-		}
-		if roomKind {
-			if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET mail_paused=? WHERE member_id=?`, request.Kind == "pause", memberID); err != nil {
-				return err
-			}
-			command, err = r.finishWorkerCommandTx(ctx, tx, command.CommandID, WorkerCommandResult{Outcome: "done", Text: ""})
-			if err != nil {
-				return err
-			}
-		} else if request.Kind == "remove" {
-			cutoff, err := r.dismissBySystemTx(ctx, tx, memberID, "removed", command.CommandID)
-			if err != nil {
-				return err
-			}
-			cutoffs = append(cutoffs, cutoff)
-			if mode == "byoc" {
-				command, err = r.finishWorkerCommandTx(ctx, tx, command.CommandID, WorkerCommandResult{Outcome: "done", Text: "", Result: json.RawMessage(`{"type":"remove","conversation":"unchanged"}`)})
-				if err != nil {
-					return err
-				}
-			}
-		}
-		return r.appendWorkerCommandEventTx(ctx, tx, actor, command, target)
+		var err error
+		command, cutoffs, err = r.createWorkerCommandTx(ctx, tx, actor, memberID, request)
+		return err
 	})
 	if err == nil {
 		committed = cutoffs
@@ -455,6 +400,77 @@ func (r *Repository) CreateWorkerCommand(ctx context.Context, actor Actor, membe
 		}
 	}
 	return command, err
+}
+
+// createWorkerCommandTx admits a validated command and its room effects in the
+// caller's transaction. The caller publishes cutoff effects after commit.
+func (r *Repository) createWorkerCommandTx(ctx context.Context, tx *sql.Tx, actor Actor, memberID string, request WorkerCommandRequest) (WorkerCommand, []workerCutoff, error) {
+	var cutoffs []workerCutoff
+	member, err := reportMemberTx(ctx, tx, memberID)
+	if err != nil {
+		return WorkerCommand{}, nil, err
+	}
+	var mode string
+	if err := tx.QueryRowContext(ctx, `SELECT control_mode FROM agent_members WHERE member_id=?`, memberID).Scan(&mode); err != nil {
+		return WorkerCommand{}, nil, err
+	}
+	roomKind := request.Kind == "pause" || request.Kind == "resume"
+	if mode == "byoc" && !roomKind && request.Kind != "remove" {
+		return WorkerCommand{}, nil, workerError(409, "byoc_worker", "This agent runs outside Teamup. Start or stop it in its own app.")
+	}
+	var target, admitted string
+	if !roomKind && mode == "managed" {
+		err := tx.QueryRowContext(ctx, `SELECT coalesce(
+(SELECT host_id FROM worker_reports WHERE member_id=?),
+(SELECT target_host_id FROM worker_commands WHERE member_id=? AND kind IN ('create','add_existing') ORDER BY created_at_us,command_id LIMIT 1))`, memberID, memberID).Scan(&target)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return WorkerCommand{}, nil, err
+		}
+		admitted, err = r.liveWorkerHostSessionTx(ctx, tx, target)
+		if err != nil {
+			return WorkerCommand{}, nil, err
+		}
+		if admitted == "" && request.Kind != "remove" {
+			return WorkerCommand{}, nil, workerError(409, "host_offline", "The worker's host is offline.")
+		}
+	}
+	var from *WorkerSubject
+	if request.Kind == "clear" {
+		from = &WorkerSubject{Namespace: member.ConnectorNamespace, Value: member.ConnectorSubjectValue}
+	}
+	command, err := r.insertWorkerCommandTx(ctx, tx, actor, memberID, request.Kind, request.IdempotencyKey, request.Args, target, admitted, from)
+	if err != nil {
+		return WorkerCommand{}, nil, err
+	}
+	if roomKind {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET mail_paused=? WHERE member_id=?`, request.Kind == "pause", memberID); err != nil {
+			return WorkerCommand{}, nil, err
+		}
+		command, err = r.finishWorkerCommandTx(ctx, tx, command.CommandID, WorkerCommandResult{Outcome: "done", Text: ""})
+		if err != nil {
+			return WorkerCommand{}, nil, err
+		}
+	} else if request.Kind == "remove" {
+		dismissalCommandID := command.CommandID
+		if mode == "byoc" {
+			dismissalCommandID = ""
+		}
+		cutoff, err := r.dismissBySystemTx(ctx, tx, memberID, "removed", dismissalCommandID)
+		if err != nil {
+			return WorkerCommand{}, nil, err
+		}
+		cutoffs = append(cutoffs, cutoff)
+		if mode == "byoc" {
+			command, err = r.finishWorkerCommandTx(ctx, tx, command.CommandID, WorkerCommandResult{Outcome: "done", Text: "", Result: json.RawMessage(`{"type":"remove","conversation":"unchanged"}`)})
+			if err != nil {
+				return WorkerCommand{}, nil, err
+			}
+		}
+	}
+	if err := r.appendWorkerCommandEventTx(ctx, tx, actor, command, target); err != nil {
+		return WorkerCommand{}, nil, err
+	}
+	return command, cutoffs, nil
 }
 
 func (r *Repository) ListWorkerCommands(ctx context.Context, actor Actor, memberID string, limit int, before string) (WorkerCommandPage, error) {

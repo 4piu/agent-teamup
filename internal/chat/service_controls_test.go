@@ -256,7 +256,7 @@ func TestServiceControlCurrentCleanupViewDoesNotRewriteMutationReplay(t *testing
 				t.Fatalf("current: %+v %v", current, err)
 			}
 			replay, err := room.repo.DismissMember(room.ctx, room.actor, request)
-			if err != nil || !replay.Replayed || replay.Cleanup != CleanupPending || string(replay.Response) != string(first.Response) {
+			if err != nil || !replay.Replayed || replay.CommandID != nil || string(replay.Response) != string(first.Response) {
 				t.Fatalf("frozen replay: %+v %v", replay, err)
 			}
 		})

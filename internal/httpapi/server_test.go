@@ -658,13 +658,11 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 		Replayed    bool           `json:"replayed"`
 		DismissalID string         `json:"dismissal_id"`
 		Member      memberDocument `json:"member"`
-		Cleanup     struct {
-			State string `json:"state"`
-		} `json:"cleanup"`
+		CommandID   *string        `json:"command_id"`
 	}
 	decodeResponse(t, dismiss, &dismissed)
 	if dismiss.Code != http.StatusOK || dismissed.Result != "dismissed" || dismissed.Replayed || dismissed.Member.Membership != "dismissed" ||
-		dismissed.Member.AuthorityEpoch != 2 || dismissed.Cleanup.State != "none" {
+		dismissed.Member.AuthorityEpoch != 2 || dismissed.CommandID != nil {
 		t.Fatalf("dismiss status=%d body=%s", dismiss.Code, dismiss.Body.String())
 	}
 	// The exact retry, with its now-stale revision, returns the recorded

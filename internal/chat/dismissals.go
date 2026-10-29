@@ -47,6 +47,7 @@ type DismissalOutcome struct {
 	DismissalID string
 	Member      Member
 	Cleanup     string
+	CommandID   *string
 	Replayed    bool
 	Response    json.RawMessage
 }
@@ -56,6 +57,7 @@ type DismissalRecord struct {
 	DismissalID         string
 	MemberID            string
 	Kind                string
+	CommandID           *string
 	CreatedAt           time.Time
 	DeleteNativeSession *bool
 	EpochBefore         *int64
@@ -77,14 +79,10 @@ type ControlRecord struct {
 }
 
 type dismissalResponse struct {
-	Result      string          `json:"result"`
-	DismissalID string          `json:"dismissal_id"`
-	Member      Member          `json:"member"`
-	Cleanup     dismissalReport `json:"cleanup"`
-}
-
-type dismissalReport struct {
-	State string `json:"state"`
+	Result      string  `json:"result"`
+	DismissalID string  `json:"dismissal_id"`
+	Member      Member  `json:"member"`
+	CommandID   *string `json:"command_id"`
 }
 
 // DismissMember finally dismisses an agent member. The scoped request key is
@@ -123,9 +121,6 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, request Dis
 			outcome = replayed
 			return err
 		}
-		if request.DeleteNativeSession {
-			return ErrNativeDeletionUnsupported
-		}
 		member, err := getMemberTx(ctx, tx, request.MemberID, "")
 		if err != nil {
 			return err
@@ -133,17 +128,36 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, request Dis
 		if member.Kind != MemberAgent {
 			return ErrForbidden
 		}
+		if member.Membership == MemberDismissed {
+			return workerError(409, "member_removed", "The worker was removed.")
+		}
 		if !request.Confirm {
 			return ErrConfirmationRequired
 		}
 		if member.Revision != request.ExpectedRevision {
 			return ErrStaleRevision
 		}
-		if member.Membership == MemberDismissed {
-			outcome, err = existingDismissalOutcomeTx(ctx, tx, member, request.DeleteNativeSession)
+		var controlMode string
+		if err := tx.QueryRowContext(ctx, `SELECT control_mode FROM agent_members WHERE member_id=?`, member.ID).Scan(&controlMode); err != nil {
+			return err
+		}
+		if controlMode == "managed" {
+			_, cutoffs, admitErr := r.createWorkerCommandTx(ctx, tx, actor, member.ID, WorkerCommandRequest{
+				Kind: "remove", Args: json.RawMessage(`{"conversation":"keep"}`), IdempotencyKey: request.IdempotencyKey,
+			})
+			if admitErr != nil {
+				return admitErr
+			}
+			if len(cutoffs) != 1 {
+				return fmt.Errorf("%w: remove did not dismiss its member", ErrInvariant)
+			}
+			outcome, revoked = cutoffs[0].outcome, cutoffs[0].revoked
 		} else {
 			revision := request.ExpectedRevision
 			outcome, revoked, err = r.cutoffTx(ctx, tx, actor, member, "dismiss", scope, &revision, request.DeleteNativeSession)
+			if request.DeleteNativeSession {
+				outcome.Result = DismissalOptionNotApplied
+			}
 		}
 		if err != nil {
 			return err
@@ -244,15 +258,15 @@ WHERE actor_scope = ? AND kind = ? AND idempotency_key = ?`, scope, kind, key).S
 		return DismissalOutcome{}, false, ErrIdempotencyConflict
 	}
 	var snapshot struct {
-		Result      string          `json:"result"`
-		DismissalID string          `json:"dismissal_id"`
-		Cleanup     dismissalReport `json:"cleanup"`
+		Result      string  `json:"result"`
+		DismissalID string  `json:"dismissal_id"`
+		CommandID   *string `json:"command_id"`
 	}
 	if err := json.Unmarshal([]byte(response), &snapshot); err != nil {
 		return DismissalOutcome{}, false, fmt.Errorf("%w: control response snapshot: %v", ErrInvariant, err)
 	}
 	return DismissalOutcome{
-		Result: snapshot.Result, DismissalID: snapshot.DismissalID, Cleanup: snapshot.Cleanup.State,
+		Result: snapshot.Result, DismissalID: snapshot.DismissalID, CommandID: snapshot.CommandID,
 		Replayed: true, Response: json.RawMessage(response),
 	}, true, nil
 }
@@ -261,7 +275,7 @@ func recordControlRequestTx(ctx context.Context, tx *sql.Tx, scope, kind, key st
 	memberID string, deleteNative bool, outcome *DismissalOutcome, now int64) error {
 	response, err := json.Marshal(dismissalResponse{
 		Result: outcome.Result, DismissalID: outcome.DismissalID, Member: outcome.Member,
-		Cleanup: dismissalReport{State: outcome.Cleanup},
+		CommandID: outcome.CommandID,
 	})
 	if err != nil {
 		return err
@@ -279,21 +293,6 @@ result_code, dismissal_id, response_json, created_at_us
 	}
 	outcome.Response = response
 	return nil
-}
-
-// existingDismissalOutcomeTx reports a distinct new request against a member
-// that is already dismissed. Options are reported as recorded; a historical
-// delete option is never upgraded or applied by a new request.
-func existingDismissalOutcomeTx(ctx context.Context, tx *sql.Tx, member Member, deleteNative bool) (DismissalOutcome, error) {
-	record, err := loadDismissalTx(ctx, tx, member.ID)
-	if err != nil {
-		return DismissalOutcome{}, err
-	}
-	result := DismissalAlreadyDismissed
-	if record.DeleteNativeSession == nil && deleteNative || record.DeleteNativeSession != nil && *record.DeleteNativeSession != deleteNative {
-		result = DismissalOptionNotApplied
-	}
-	return DismissalOutcome{Result: result, DismissalID: record.DismissalID, Member: member, Cleanup: record.Cleanup}, nil
 }
 
 // cutoffTx is C1's one cutoff transaction, in its order: the dismissal record,
@@ -401,7 +400,12 @@ WHERE member_id = ?`, member.ID); err != nil {
 	if controls > 0 {
 		cleanup = CleanupPending
 	}
-	return DismissalOutcome{Result: DismissalDismissed, DismissalID: dismissalID, Member: dismissed, Cleanup: cleanup}, revoked, nil
+	var recordedCommand *string
+	if len(commandIDs) > 0 && commandIDs[0] != "" {
+		value := commandIDs[0]
+		recordedCommand = &value
+	}
+	return DismissalOutcome{Result: DismissalDismissed, DismissalID: dismissalID, Member: dismissed, Cleanup: cleanup, CommandID: recordedCommand}, revoked, nil
 }
 
 // CutoffSteps names the cutoff's steps in order, for fault injection.
@@ -505,15 +509,19 @@ func loadDismissalTx(ctx context.Context, tx *sql.Tx, memberID string) (Dismissa
 	var record DismissalRecord
 	var createdAt int64
 	var deleteNative, epochBefore, epochAfter sql.NullInt64
+	var commandID sql.NullString
 	err := tx.QueryRowContext(ctx, `SELECT dismissal_id, kind, created_at_us, delete_native_session, epoch_before, epoch_after,
-delivery_disposition, notice_disposition FROM member_dismissals WHERE member_id = ?`, memberID).Scan(
+delivery_disposition, notice_disposition, command_id FROM member_dismissals WHERE member_id = ?`, memberID).Scan(
 		&record.DismissalID, &record.Kind, &createdAt, &deleteNative, &epochBefore, &epochAfter,
-		&record.DeliveryDisposition, &record.NoticeDisposition)
+		&record.DeliveryDisposition, &record.NoticeDisposition, &commandID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DismissalRecord{}, ErrNotDismissed
 	}
 	if err != nil {
 		return DismissalRecord{}, fmt.Errorf("read dismissal: %w", err)
+	}
+	if commandID.Valid {
+		record.CommandID = &commandID.String
 	}
 	record.MemberID = memberID
 	record.CreatedAt = fromUnixMicro(createdAt)

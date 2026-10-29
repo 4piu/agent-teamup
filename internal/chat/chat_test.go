@@ -580,10 +580,8 @@ func TestDismissalClosesUnreadEntriesAndNotifiesSenders(t *testing.T) {
 	if _, err := room.repo.AcknowledgeInbox(room.ctx, agentActor, agent.Member.ID, []string{unread.Message.ID}); err == nil {
 		t.Fatal("late acknowledgment after dismissal was accepted")
 	}
-	again, err := dismissMember(room, room.actor, agent.Member.ID)
-	if err != nil || again.Result != DismissalAlreadyDismissed || again.DismissalID != dismissed.DismissalID {
-		t.Fatalf("second dismissal = %#v, %v", again, err)
-	}
+	_, err = dismissMember(room, room.actor, agent.Member.ID)
+	requireWorkerError(t, err, "member_removed")
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices WHERE owner_member_id = ?", 1, room.boot.Human.ID)
 }
 

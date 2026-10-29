@@ -113,3 +113,41 @@ func TestHTTPWorkerNameValueRulesFollowShapeValidation(t *testing.T) {
 		t.Fatalf("wrong name type: %d %s", response.Code, response.Body)
 	}
 }
+
+func TestHTTPManagedDismissUsesRemoveAndReplacementDismissalWire(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	_, directory := installHTTPWorkerHost(t, fixture)
+	operator, _ := bootstrapOperator(t, fixture, true)
+	created := createHTTPWorker(t, fixture, operator, directory.info.ServiceID)
+	body := `{"expected_revision":1,"confirm":true,"options":{"delete_native_session":true},"idempotency_key":"legacy-dismiss"}`
+	path := "/v1/members/" + created.MemberID + ":dismiss"
+	response := fixture.request(http.MethodPost, path, body, operator, nil)
+	if response.Code != 200 {
+		t.Fatalf("dismiss: %d %s", response.Code, response.Body)
+	}
+	assertContractSchema(t, "/components/schemas/DismissalResult", response.Body.Bytes())
+	var result map[string]any
+	decodeResponse(t, response, &result)
+	if result["command_id"] == nil || result["cleanup"] != nil || result["replayed"] != false {
+		t.Fatalf("dismiss: %s", response.Body)
+	}
+	record := fixture.request(http.MethodGet, "/v1/members/"+created.MemberID+"/dismissal", "", operator, nil)
+	if record.Code != 200 {
+		t.Fatalf("record: %d %s", record.Code, record.Body)
+	}
+	assertContractSchema(t, "/components/schemas/Dismissal", record.Body.Bytes())
+	var document map[string]any
+	decodeResponse(t, record, &document)
+	if len(document) != 6 || document["command_id"] != result["command_id"] || document["kind"] != "system" || document["delete_native_session"] != false {
+		t.Fatalf("record: %s", record.Body)
+	}
+	retry := fixture.request(http.MethodPost, path, body, operator, nil)
+	if retry.Code != 200 || retry.Body.String() != strings.Replace(response.Body.String(), `"replayed":false`, `"replayed":true`, 1) {
+		t.Fatalf("retry: %d %s", retry.Code, retry.Body)
+	}
+	body = strings.Replace(body, `"legacy-dismiss"`, `"new-key"`, 1)
+	refused := fixture.request(http.MethodPost, path, body, operator, nil)
+	if refused.Code != 409 || !strings.Contains(refused.Body.String(), `"code":"member_removed"`) {
+		t.Fatalf("removed: %d %s", refused.Code, refused.Body)
+	}
+}
