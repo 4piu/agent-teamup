@@ -17,11 +17,11 @@ async function expectAccessible(page: Page) {
 
 test.beforeEach(async ({request}) => { await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reset`); });
 
-test("room dismissal retains the native conversation and offers no deletion", async ({page, request}, testInfo) => {
+test("P6 R-31: BYOC dismissal retains the native conversation and offers no deletion", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const worker = {id: "mem_dismiss", kind: "agent", display_name: "Dismiss worker", membership: "active", authority_epoch: 1,
-    presence: "online", runtime: null, activity: {status: "idle", reason: null, observed_at: "2026-10-11T12:00:00Z", historical: false}, delivery_paused: false, last_online_at: null, control_mode: "managed", revision: 1,
+    presence: "online", runtime: null, activity: {status: "idle", reason: null, observed_at: "2026-10-11T12:00:00Z", historical: false}, mail_paused: false, last_online_at: null, control_mode: "byoc", worker:null, revision: 1,
     created_at: "2026-10-11T12:00:00Z", updated_at: "2026-10-11T12:00:00Z"};
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, members: [...original.members, worker]}});
   await loadRoom(page);
@@ -173,7 +173,7 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
-  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:null,control_mode:"byoc",revision:1, created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
+  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"offline",runtime: null, activity:null,mail_paused:false,last_online_at:null,control_mode:"byoc",revision:1, created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
   const prepared = {...original, through_sequence: 1, channels: [...original.channels, build], members: [...original.members, worker]};
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: prepared});
   await loadRoom(page);
@@ -250,94 +250,57 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await page.keyboard.press("Escape"); await expect(details).toBeFocused();
 });
 
-test("managed Pause and separate Stop task require current adapter inspection", async ({page, request}, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop", "one run is enough; a narrow viewport keeps Members closed");
-  // This exercises the cold inspection gates; keep automatic Members
-  // preparation off, rather than racing it against the manual inspection.
-  await page.setViewportSize({width: 390, height: 844});
-  const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
-  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"online",runtime: null, activity:{status:"unknown",reason:null,observed_at:null,historical:false},delivery_paused:false,last_online_at:null,control_mode:"managed",revision:1,
-    created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
-  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, members: [...original.members, worker]}});
-  const now = "2026-09-21T12:00:00Z";
-  const binding = {binding_id: "bnd_00000000000000000000000000", origin_command_id: "cmd_00000000000000000000000000", revision: 1,
-    binding_state: "managed", pause_state: "none", profile_id: "default", member_id: worker.id, conversation_state: "available",
-    controller_state: "ready", turn_state: "working", attachment_state: "online", availability_code: "ready",
-    availability_observed_at: now, created_at: now, updated_at: now};
-  const operations = ["worker.list", "worker.inspect", "controller.pause", "controller.stop-task"].map((id) => ({id, version: 1, description: id,
-    destructive: id === "controller.pause" || id === "controller.stop-task", allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}}));
-  let pauseRequested = false;
-  let stopRequested = false;
-  let sequence = 0;
-  let lastPause: Record<string, unknown> | undefined;
-  let lastStop: Record<string, unknown> | undefined;
-  let refusePause = true;
-  await page.route("**/api/v1/**", async (route) => {
-    const url = new URL(route.request().url());
-    const path = url.pathname;
-    const reply = async (value: unknown) => route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(value)});
-    if (path.endsWith("/api/v1/plugins")) return reply({plugins: [{plugin_id: "teamup.session-manager", component_kind: "service", state: "active",
-      service_id: "svc_manager", enabled: true, enablement_revision: 1, restart_needed: false, managed_adapters: []}]});
-    if (path.endsWith("/api/v1/services")) return reply({services: [{service_id: "svc_manager", plugin_id: "teamup.session-manager",
-      enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations}]});
-    if (path.endsWith("/api/v1/service-commands") && route.request().method() === "GET") return reply({commands: [], through_creation_sequence: 0, has_more: false});
-    if (path.endsWith("/api/v1/services/svc_manager/commands") && route.request().method() === "POST") {
-      const input = route.request().postDataJSON() as {operation_id: string; arguments: Record<string, unknown>};
-      if (input.operation_id === "controller.pause" && refusePause) {
-        return route.fulfill({status: 409, contentType: "application/json", body: JSON.stringify({error: {code: "refused", message: "The manager refused to pause this worker."}})});
-      }
-      sequence++;
-      if (input.operation_id === "controller.pause") { pauseRequested = true; lastPause = input.arguments; }
-      if (input.operation_id === "controller.stop-task") { stopRequested = true; lastStop = input.arguments; }
-      const current = stopRequested ? {...binding, pause_state: "pausing", turn_state: "unknown", revision: 3} :
-        pauseRequested ? {...binding, pause_state: "pausing", revision: 2} : binding;
-      const result = input.operation_id === "worker.list" ? {bindings: [current], next_cursor: null} :
-        input.operation_id === "worker.inspect" ? {...current, adapter_id: "codex-app-server"} : current;
-      return reply({command: {creation_sequence: sequence, command_id: `cmd_${sequence}`, service_id: "svc_manager",
-        operation_id: input.operation_id, operation_version: 1, destructive: input.operation_id === "controller.pause" || input.operation_id === "controller.stop-task",
-        arguments: input.arguments, requester_role: "operator", state: "succeeded", revision: 2,
-        created_at: now, updated_at: now, result}});
-    }
-    return route.continue();
+test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a separate command",async({page,request},testInfo)=>{
+  test.skip(testInfo.project.name!=="desktop","one run is enough; a narrow viewport keeps Members closed");
+  await page.setViewportSize({width:390,height:844});
+  const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT??4179}`;
+  await request.post(`${mock}/test/seed-demo`);
+  const snapshot=await(await request.get(`${mock}/test/snapshot`)).json();
+  const worker=snapshot.members.find((member:{id:string})=>member.id==="mem_worker1");
+  worker.display_name="Worker";
+  for(const members of [snapshot.members,snapshot.live.members])Object.assign(members.find((member:{id:string})=>member.id===worker.id),worker);
+  await request.post(`${mock}/test/snapshot`,{data:snapshot});
+  let refuse=true;const posts:Array<{kind:string;args:unknown;idempotency_key:string}>=[];
+  await page.route(url=>url.pathname.endsWith(`/api/v1/workers/${worker.id}/commands`),route=>{
+    if(route.request().method()!=="POST")return route.continue();
+    const input=route.request().postDataJSON();
+    if(input.kind==="pause" && refuse)return route.fulfill({status:409,json:{error:{code:"refused",message:"The room refused to pause this worker."}}});
+    posts.push(input);return route.continue();
   });
   await loadRoom(page);
-  // Worker records are diagnostics; actions live in the member menu.
-  await page.getByRole("button", {name: "Settings"}).click();
-  const panel = page.getByRole("dialog", {name: "Settings"});
-  await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
-  const workerView = panel.locator(".binding");
-  await expect(workerView.locator(".binding-id")).toContainText("bnd_00000000000000000000000000");
-  await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
-  await workerView.getByRole("button", {name: "Inspect binding"}).click();
-  await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
-  await expect(workerView.getByText("Secondary controls")).toHaveCount(0);
-  await panel.getByRole("button", {name: "Close", exact: true}).click();
-  await page.getByRole("button", {name: "Members", exact: true}).click();
-  const person = page.locator("#roster-panel .person").filter({hasText: "Worker"});
-  await person.getByRole("button", {name: "Actions for Worker", exact: true}).click();
-  await page.getByRole("menuitem", {name: "Pause", exact: true}).click();
-  const pauseDialog = page.getByRole("dialog", {name: "Pause Worker?", exact: true});
-  await expect(pauseDialog.getByRole("button", {name: "Cancel", exact: true})).toBeFocused();
-  // A4: a refusal keeps the dialog open with exactly one Alert at the top of its body, and the primary action is enabled again.
-  await pauseDialog.getByRole("button", {name: "Pause", exact: true}).click();
-  await expect(pauseDialog.getByRole("alert")).toHaveCount(1);
-  await expect(pauseDialog.getByRole("alert")).toContainText("The manager refused to pause this worker.");
-  await expect(pauseDialog.getByRole("button", {name: "Pause", exact: true})).toBeEnabled();
-  expect(lastPause).toBeUndefined();
-  // A4: success closes the dialog and returns focus to "Actions for Worker".
-  refusePause = false;
-  await pauseDialog.getByRole("button", {name: "Pause", exact: true}).click();
-  await expect(pauseDialog).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Actions for Worker", exact: true})).toBeFocused();
-  expect(lastPause).toEqual({binding_id: binding.binding_id, expected_revision: 1});
-  await person.getByRole("button", {name: "Actions for Worker", exact: true}).click();
-  await page.getByRole("menuitem", {name: "Stop current task", exact: true}).click();
-  const stopDialog = page.getByRole("dialog", {name: "Stop Worker's current task?", exact: true});
-  await expect(stopDialog.getByRole("button", {name: "Cancel", exact: true})).toBeFocused();
-  await stopDialog.getByRole("button", {name: "Stop task", exact: true}).click();
-  expect(lastStop).toEqual({binding_id: binding.binding_id, expected_revision: 2});
-  await expect(stopDialog).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Actions for Worker", exact: true})).toBeFocused();
+  await page.getByRole("button",{name:"Settings"}).click();
+  const panel=page.getByRole("dialog",{name:"Settings"});
+  await panel.getByRole("tab",{name:"Diagnostics",exact:true}).click();
+  await expect(panel.locator(".binding")).toHaveCount(0);
+  await expect(panel.getByRole("button",{name:"Pause worker"})).toHaveCount(0);
+  await expect(panel.getByRole("button",{name:"Inspect binding"})).toHaveCount(0);
+  await expect(panel.getByText("Secondary controls")).toHaveCount(0);
+  await panel.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"Members",exact:true}).click();
+  const person=page.locator("#roster-panel .person").filter({hasText:"Worker"});
+  const opener=person.getByRole("button",{name:"Actions for Worker",exact:true});
+  await opener.click();await page.getByRole("menuitem",{name:"Pause room delivery",exact:true}).click();
+  const dialog=page.getByRole("dialog",{name:"Pause room delivery for Worker?",exact:true});
+  await expect(dialog.getByRole("button",{name:"Cancel",exact:true})).toBeFocused();
+  await dialog.getByRole("button",{name:"Pause room delivery",exact:true}).click();
+  await expect(dialog.getByRole("alert")).toHaveCount(1);
+  await expect(dialog.getByRole("alert")).toContainText("The room refused to pause this worker.");
+  await expect(dialog.getByRole("button",{name:"Pause room delivery",exact:true})).toBeEnabled();
+  expect(posts).toHaveLength(0);
+  refuse=false;await dialog.getByRole("button",{name:"Pause room delivery",exact:true}).click();
+  await expect(dialog).toHaveCount(0);await expect(opener).toBeFocused();
+  expect(posts).toEqual([{kind:"pause",args:{},idempotency_key:expect.any(String)}]);
+  const after=await(await request.get(`${mock}/test/snapshot`)).json();
+  expect(after.members.find((member:{id:string})=>member.id===worker.id).worker).toEqual(worker.worker);
+  await expect(person.locator(".person-badge")).toHaveText("Working · mail paused");
+  await opener.click();await page.getByRole("menuitem",{name:"Stop current task",exact:true}).click();
+  const stop=page.getByRole("dialog",{name:"Stop current task for Worker?",exact:true});
+  await expect(stop.getByRole("button",{name:"Cancel",exact:true})).toBeFocused();
+  await stop.getByRole("button",{name:"Stop current task",exact:true}).click();
+  expect(posts[1]).toEqual({kind:"stop_task",args:{},idempotency_key:expect.any(String)});
+  const ledger=await(await request.get(`${mock}/test/worker-posts`)).json();
+  await request.post(`${mock}/test/finish-command`,{data:{command_id:ledger.posts[1].command_id,state:"done"}});
+  await expect(stop).toHaveCount(0);await expect(opener).toBeFocused();
 });
 
 test("phone exposes one keyboard-safe drawer without overflow", async ({page}, testInfo) => {
@@ -378,9 +341,9 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   const original=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const now="2026-09-21T12:00:00Z";
   const agents=[
-    {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",presence:"online",runtime:{harness:null,plan:null,credits:null,session_cost:null,cwd:null,model:{id:"gpt-x",effort:"high",observed_at:now,source:"codex.rollout.turn_context",historical:false},context:{used_tokens:103360,window_tokens:258400,observed_at:now,source:"codex.rollout.token_count",historical:false},limits:[{bucket_id:"codex",bucket_label:null,slot:"primary",kind:"weekly",window_minutes:10080,used_percent:87,resets_at:now,observed_at:now,source:"codex.rollout.token_count",historical:false}],branch:{name:"main",observed_at:now,source:"codex.rollout.session_meta",historical:false},subagents:{running:2,observed_at:now,source:"claude.hook.subagent",historical:false},compaction:{in_progress:true,last_finished_at:null,observed_at:now,source:"claude.hook.compact",historical:false},title:{text:"Release review",kind:"custom",observed_at:now,source:"claude.hook.session_start",historical:false}}, activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:true,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
-    {id:"agent_offline",kind:"agent",display_name:"Offline worker",membership:"active",presence:"offline",runtime: null, activity:{status:"idle",reason:null,observed_at:now,historical:true},delivery_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
-    {id:"agent_unavailable",kind:"agent",display_name:"Quota worker",membership:"active",presence:"online",runtime: null, activity:{status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,historical:false},delivery_paused:false,last_online_at:now,control_mode:"managed",revision:1,created_at:now,updated_at:now}
+    {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",presence:"online",runtime:{harness:null,plan:null,credits:null,session_cost:null,cwd:null,model:{id:"gpt-x",effort:"high",observed_at:now,source:"codex.rollout.turn_context",historical:false},context:{used_tokens:103360,window_tokens:258400,observed_at:now,source:"codex.rollout.token_count",historical:false},limits:[{bucket_id:"codex",bucket_label:null,slot:"primary",kind:"weekly",window_minutes:10080,used_percent:87,resets_at:now,observed_at:now,source:"codex.rollout.token_count",historical:false}],branch:{name:"main",observed_at:now,source:"codex.rollout.session_meta",historical:false},subagents:{running:2,observed_at:now,source:"claude.hook.subagent",historical:false},compaction:{in_progress:true,last_finished_at:null,observed_at:now,source:"claude.hook.compact",historical:false},title:{text:"Release review",kind:"custom",observed_at:now,source:"claude.hook.session_start",historical:false}}, activity:{status:"busy",reason:null,observed_at:now,historical:false},mail_paused:true,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
+    {id:"agent_offline",kind:"agent",display_name:"Offline worker",membership:"active",presence:"offline",runtime: null, activity:{status:"idle",reason:null,observed_at:now,historical:true},mail_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
+    {id:"agent_unavailable",kind:"agent",display_name:"Quota worker",membership:"active",presence:"online",runtime: null, activity:{status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,historical:false},mail_paused:false,worker:null,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now}
   ];
   const members=[...original.members,...agents];
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`,{data:{...original,members,live:{...original.live,members}}});
@@ -474,48 +437,36 @@ test("read avatars, unread badge, presentation acknowledgment and an explicit no
   await expectAccessible(page);
 });
 
-test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",async({page,request},testInfo)=>{
+test("P6 R-30/R-35: BYOC Pause/Resume uses worker commands and leaves native Stop separate",async({page,request},testInfo)=>{
   test.skip(testInfo.project.name!=="desktop","desktop control flow");
-  const original=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
+  const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT??4179}`;
+  const original=await(await request.get(`${mock}/test/snapshot`)).json();
   const now="2026-09-21T12:00:00Z";
-  const agent={id:"agent_byoc",kind:"agent",display_name:"BYOC worker",membership:"active",presence:"online",runtime: null, activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now};
-  const members=[...original.members,agent];let current={...original,members,live:{...original.live,members}};
-  await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`,{data:current});
-  let fence={member_id:agent.id,state:"released",revision:0,operation_token:""};
-  const posts:Array<{path:string;body:Record<string,unknown>}>=[];
-  await page.route("**/api/v1/members/agent_byoc**",async route=>{
-    const path=new URL(route.request().url()).pathname;
-    if(route.request().method()==="GET") return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({fence,replayed:false})});
-    const body=route.request().postDataJSON();
-    posts.push({path,body});
-    const paused=path.endsWith(":fence-deliveries");
-    fence={member_id:agent.id,state:paused?"fenced":"released",revision:fence.revision+1,operation_token:String(body.operation_token)};
-    const changed={...agent,delivery_paused:paused};
-    const updatedMembers=[...original.members,changed];
-    current={...current,members:updatedMembers,live:{...current.live,members:updatedMembers}};
-    await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`,{data:current});
-    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({fence,replayed:false})});
-  });
+  const agent={id:"agent_byoc",kind:"agent",display_name:"BYOC worker",membership:"active",presence:"online",runtime:null,worker:null,activity:{status:"busy",reason:null,observed_at:now,historical:false},mail_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now};
+  const members=[...original.members,agent];await request.post(`${mock}/test/snapshot`,{data:{...original,members,live:{...original.live,members}}});
   await loadRoom(page);
   const person=page.locator(".person").filter({hasText:"BYOC worker"});
   await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
-  await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
+  await page.getByRole("menuitem",{name:"Pause room delivery"}).click();
   const confirm=page.getByRole("dialog",{name:"Pause room delivery for BYOC worker?"});
   await expect(confirm).toContainText("stay unread in its mailbox");
-  await confirm.getByRole("button",{name:"Pause delivery"}).click();
+  await confirm.getByRole("button",{name:"Pause room delivery",exact:true}).click();
+  await expect(confirm).toHaveCount(0);
   let card=await openMemberCard(page,person);
   await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toContainText("Paused");
   await closeMemberCard(page);
   await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
-  await page.getByRole("menuitem", {name: "Resume room delivery"}).click();
+  await page.getByRole("menuitem",{name:"Resume room delivery"}).click();
+  const resume=page.getByRole("dialog",{name:"Resume room delivery for BYOC worker?"});
+  await resume.getByRole("button",{name:"Resume room delivery",exact:true}).click();await expect(resume).toHaveCount(0);
   card=await openMemberCard(page,person);
   await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toContainText("Active");
   await closeMemberCard(page);
+  const {posts}=await(await request.get(`${mock}/test/worker-posts`)).json();
   expect(posts).toHaveLength(2);
-  expect(posts[0].path).toContain("/v1/members/agent_byoc:fence-deliveries");
-  expect(posts[0].body.expected_revision).toBe(0);
-  expect(posts[1].path).toContain("/v1/members/agent_byoc:release-deliveries");
-  expect(posts[1].body).toEqual({expected_revision:1,operation_token:posts[0].body.operation_token});
+  expect(posts[0]).toMatchObject({member_id:agent.id,kind:"pause",args:{},idempotency_key:expect.any(String)});
+  expect(posts[1]).toMatchObject({member_id:agent.id,kind:"resume",args:{},idempotency_key:expect.any(String)});
+  expect(posts[1].idempotency_key).not.toBe(posts[0].idempotency_key);
   await expect(person.getByRole("button",{name:/Stop task/})).toHaveCount(0);
 });
 

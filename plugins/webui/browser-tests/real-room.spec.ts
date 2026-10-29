@@ -1,3 +1,4 @@
+import {openMemberCard,closeMemberCard} from "./member-card-helpers";
 import {pairFromTerminal} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
@@ -131,39 +132,36 @@ test.afterAll(async () => {
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-real-webui-"))) rmSync(artifacts, {recursive: true, force: true});
 });
 
-test("real core BYOC Pause and Resume use the fence envelope and preserve its token", async ({page}) => {
+test("P6 R-30/R-35: real core BYOC Pause and Resume use worker commands and preserve identity", async ({page}) => {
   const attached = await joinAgent(roomID, "real-webui-pause", "Pause Probe");
   expect(attached.status).toBe(201);
   const memberID = attached.body.member.id;
   try {
     await pairFromTerminal(page, launchURL, () => browserOutput);
-    await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-    const person = page.locator("#roster-panel .person").filter({hasText: "Pause Probe"});
-    await person.getByRole("button", {name: "Actions for Pause Probe"}).click();
-    await page.getByRole("menuitem", {name: "Pause room delivery", exact: true}).click();
-    const paused = page.waitForResponse((response) => response.request().method() === "POST" &&
-      new URL(response.url()).pathname.endsWith(`/members/${memberID}:fence-deliveries`));
-    await page.getByRole("dialog", {name: "Pause room delivery for Pause Probe?"}).getByRole("button", {name: "Pause delivery", exact: true}).click();
-    const pauseResponse = await paused;
-    expect(pauseResponse.status()).toBe(200);
-    const pauseBody = pauseResponse.request().postDataJSON();
-    expect(pauseBody.expected_revision).toBe(0);
-    expect(pauseBody.operation_token).toMatch(/^[0-9a-f-]{36}$/);
-    expect((await pauseResponse.json()).fence.state).toBe("fenced");
-    const memberURL = new URL(`api/v1/members/${memberID}`, page.url()).href;
-    await expect.poll(async () => (await (await page.request.get(memberURL)).json()).delivery_paused).toBe(true);
-    await expect(person.getByText("Online · delivery paused", {exact: true})).toBeVisible();
-    await person.getByRole("button", {name: "Actions for Pause Probe"}).click();
-    const resumed = page.waitForResponse((response) => response.request().method() === "POST" &&
-      new URL(response.url()).pathname.endsWith(`/members/${memberID}:release-deliveries`));
-    await page.getByRole("menuitem", {name: "Resume room delivery", exact: true}).click();
-    const resumeResponse = await resumed;
-    expect(resumeResponse.status()).toBe(200);
-    expect(resumeResponse.request().postDataJSON()).toEqual({expected_revision: 1, operation_token: pauseBody.operation_token});
-    expect((await resumeResponse.json()).fence.state).toBe("released");
-    await expect.poll(async () => (await (await page.request.get(memberURL)).json()).delivery_paused).toBe(false);
+    await expect(page.getByRole("status").filter({hasText:"Connected"})).toBeVisible();
+    if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
+    const person = page.locator("#roster-panel .person").filter({hasText:"Pause Probe"});
+    const memberURL = new URL(`api/v1/members/${memberID}`,page.url()).href;
+    const commands:Array<{kind:string;args:unknown;idempotency_key:string}>=[];
+    for(const kind of ["pause","resume"]) {
+      const label=kind==="pause"?"Pause room delivery":"Resume room delivery";
+      await person.getByRole("button",{name:"Actions for Pause Probe"}).click();
+      await page.getByRole("menuitem",{name:label,exact:true}).click();
+      const response=page.waitForResponse(response=>response.request().method()==="POST" && new URL(response.url()).pathname.endsWith(`/workers/${memberID}/commands`));
+      await page.getByRole("dialog",{name:`${label} for Pause Probe?`,exact:true}).getByRole("button",{name:label,exact:true}).click();
+      const admission=await response;
+      expect(admission.status()).toBe(201);
+      const body=admission.request().postDataJSON();commands.push(body);
+      expect(body).toEqual({kind,args:{},idempotency_key:expect.any(String)});
+      expect(body.idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
+      expect(await admission.json()).toMatchObject({member_id:memberID,kind,state:"done"});
+      await expect.poll(async()=>(await(await page.request.get(memberURL)).json()).mail_paused).toBe(kind==="pause");
+      const member=await(await page.request.get(memberURL)).json();expect(member.id).toBe(memberID);expect(member.control_mode).toBe("byoc");
+      const card=await openMemberCard(page,person);await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toContainText(kind==="pause"?"Paused":"Active");await closeMemberCard(page);
+    }
+    expect(commands[1].idempotency_key).not.toBe(commands[0].idempotency_key);
   } finally {
-    const closed = await coreCall(roomID, "DELETE", "/v1/session", undefined, attached.body.session_handle);
+    const closed = await coreCall(roomID,"DELETE","/v1/session",undefined,attached.body.session_handle);
     expect(closed.status).toBe(204);
   }
 });

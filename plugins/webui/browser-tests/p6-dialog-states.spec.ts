@@ -1,129 +1,225 @@
-import {expect, test, type Locator, type Page} from "@playwright/test";
-import {p6Fixture, p6Host, openP6Add, mock} from "./p6-fixture";
-
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { p6Fixture, p6Host, openP6Add, mock } from "./p6-fixture";
 // R-46/R-46a at dev-notes a828197. These are caller cases; real-server
 // acceptance requires the reviewed combined candidate and committed assets.
-test.afterEach(async ({request}) => {await request.post(`${mock}/test/reset`);});
-const select = (dialog: Locator, name: string) => dialog.getByRole("combobox", {name, exact:true});
-const field = (dialog: Locator, name: string) => dialog.getByRole("textbox", {name, exact:true});
-type FirstFrame = {height:number; hasForm:boolean; controls:string[]};
+test.afterEach(async ({ request }) => { await request.post(`${mock}/test/reset`); });
+const select = (dialog: Locator, name: string) => dialog.getByRole("combobox", { name, exact: true });
+const field = (dialog: Locator, name: string) => dialog.getByRole("textbox", { name, exact: true });
+type FirstFrame = {
+    height: number;
+    hasForm: boolean;
+    controls: string[];
+};
 async function captureFirstFrame(page: Page) {
-  await page.evaluate(() => {
-    const show = HTMLDialogElement.prototype.showModal;
-    HTMLDialogElement.prototype.showModal = function () {
-      show.call(this);
-      (window as unknown as {p6First:FirstFrame}).p6First = {
-        height:this.getBoundingClientRect().height, hasForm:!!this.querySelector("form"),
-        controls:[...this.querySelectorAll("input,select,textarea,button")].map(n => n.getAttribute("name") || n.tagName)
-      };
-    };
-  });
+    await page.addInitScript(() => {
+        const show = HTMLDialogElement.prototype.showModal;
+        HTMLDialogElement.prototype.showModal = function () {
+            show.call(this);
+            (window as unknown as {
+                p6First: FirstFrame;
+            }).p6First = {
+                height: this.getBoundingClientRect().height, hasForm: !!this.querySelector("form"),
+                controls: [...this.querySelectorAll("input,select,textarea,button")].map(n => n.getAttribute("name") || n.tagName)
+            };
+        };
+    });
 }
-async function placeholder(dialog:Locator, names:string[], text:string) {
-  for (const name of names) {
-    await expect(select(dialog,name)).toBeVisible();
-    await expect(select(dialog,name)).toBeDisabled();
-    await expect(select(dialog,name).locator("option")).toHaveText([text]);
-  }
+async function placeholder(dialog: Locator, names: string[], text: string) {
+    for (const name of names) {
+        await expect(select(dialog, name)).toBeVisible();
+        await expect(select(dialog, name)).toBeDisabled();
+        await expect(select(dialog, name).locator("option")).toHaveText([text]);
+    }
 }
 const status = {
-  failed:"Couldn't load the agent choices. Trying again…",
-  no_host:"Managed agents are starting or not running. Check them in Settings.",
-  many_hosts:"More than one machine can run agents. Teamup can't choose between them yet.",
-  no_template:"No template uses an app on this machine."
+    failed: "Couldn't load the agent choices. Trying again…",
+    no_host: "Managed agents are starting or not running. Check them in Settings.",
+    many_hosts: "More than one machine can run agents. Teamup can't choose between them yet.",
+    no_template: "No template uses an app on this machine."
 };
-for (const mode of ["create","add_existing"] as const) {
-  for (const state of ["ready","failed","no_host","many_hosts","no_template"] as const) {
-    test(`P6 R-46a: ${mode} keeps its form, draft and geometry from loading to ${state}`, async ({page}) => {
-      if (state === "ready") await page.setViewportSize(page.viewportSize()!.width < 640 ? {width:390,height:844} : {width:1280,height:800});
-      else {test.skip(page.viewportSize()!.width < 640,"R-46a error-state geometry is specified at desktop width"); await page.setViewportSize({width:1280,height:800});}
-      const fixture = await p6Fixture(page);
-      if (state === "no_host") fixture.hosts=[];
-      if (state === "many_hosts") fixture.hosts=[p6Host(),p6Host("svc_00000000000000000000000002")];
-      if (state === "no_template") fixture.templates={other:{adapter:"codex-app-server"}};
-      let release!:()=>void;
-      const gate=new Promise<void>(resolve=>{release=resolve;});
-      const reads:string[]=[];
-      await page.route(url=>/\/api\/v1\/(hosts|config)$/.test(url.pathname),async route=>{
-        reads.push(new URL(route.request().url()).pathname.split("/").at(-1)!);
-        await gate;
-        if(state==="failed" && new URL(route.request().url()).pathname.endsWith("/config")) await route.fulfill({status:503,json:{error:{code:"unavailable",message:"R-46a injected config read failure"}}});
-        else await route.fallback();
-      });
-      await captureFirstFrame(page);
-      try {
-        const dialog=await openP6Add(page);
-        const first=await page.evaluate(()=>(window as unknown as {p6First:FirstFrame}).p6First);
-        expect(first.hasForm).toBe(true);
-        expect(first.controls.length).toBeGreaterThan(0);
-        // Both reads must be sent even when neither has answered.
-        await expect.poll(()=>new Set(reads).size).toBe(2);
-        if(mode==="add_existing") await select(dialog,"Add").selectOption(mode);
-        const names=mode==="create"?["Template","Model","Effort"]:["Template","Conversation"];
-        await placeholder(dialog,names,"Loading…");
-        await expect(dialog.getByText("App: Loading…",{exact:true})).toBeVisible();
-        await expect(dialog.getByRole("status")).toHaveText("");
-        if(mode==="create") {await expect(field(dialog,"Folder")).toBeDisabled();await expect(field(dialog,"Folder")).toHaveValue("");}
-        for(const name of ["Name","Description"]) {await expect(field(dialog,name)).toBeEnabled();await field(dialog,name).fill(`Kept ${name}`);}
-        const submit=dialog.getByRole("button",{name:mode==="create"?"Create":"Add",exact:true});
-        await expect(submit).toBeDisabled();
-        // The standing Create first-frame geometry is also checked before any read resolves.
-        const loadingHeight=(await dialog.boundingBox())!.height;
-        if(mode==="create") expect(Math.abs(loadingHeight-first.height)).toBeLessThanOrEqual(2);
-        const form=await dialog.locator("form").elementHandle();
-        release();
-        if(state==="ready") {
-          await expect(select(dialog,"Template")).toHaveValue("first");
-          await expect(dialog.getByRole("status")).toHaveText("");
-          if(mode==="create") await expect(submit).toBeEnabled();
-          else {await expect(select(dialog,"Conversation")).toBeEnabled();await expect(submit).toBeDisabled();}
-        } else {
-          await placeholder(dialog,names,"Unavailable");
-          await expect(dialog.getByText("App: Unavailable",{exact:true})).toBeVisible();
-          await expect(dialog.getByRole("status")).toHaveText(status[state]);
-          await expect(submit).toBeDisabled();
-        }
-        for(const name of ["Name","Description"]) await expect(field(dialog,name)).toHaveValue(`Kept ${name}`);
-        expect(await dialog.locator("form").evaluate((node,original)=>node===original,form)).toBe(true);
-        expect(Math.abs((await dialog.boundingBox())!.height-(mode==="create"?first.height:loadingHeight))).toBeLessThanOrEqual(2);
+for (const mode of ["create", "add_existing"] as const) {
+    for (const state of ["ready", "failed", "no_host", "many_hosts", "no_template"] as const) {
+        test(`P6 R-46a: ${mode} keeps its form, draft and geometry from loading to ${state}`, async ({ page }) => {
+            if (state === "ready")
+                await page.setViewportSize(page.viewportSize()!.width < 640 ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+            else {
+                test.skip(page.viewportSize()!.width < 640, "R-46a error-state geometry is specified at desktop width");
+                await page.setViewportSize({ width: 1280, height: 800 });
+            }
+            const fixture = await p6Fixture(page);
+            if (state === "no_host")
+                fixture.hosts = [];
+            if (state === "many_hosts")
+                fixture.hosts = [p6Host(), p6Host("svc_00000000000000000000000002")];
+            if (state === "no_template")
+                fixture.templates = { other: { adapter: "codex-app-server" } };
+            let release!: () => void;
+            const gate = new Promise<void>(resolve => { release = resolve; });
+            const reads: string[] = [];
+            await page.route(url => /\/api\/v1\/(hosts|config)$/.test(url.pathname), async (route) => {
+                reads.push(new URL(route.request().url()).pathname.split("/").at(-1)!);
+                await gate;
+                if (state === "failed" && new URL(route.request().url()).pathname.endsWith("/config"))
+                    await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "R-46a injected config read failure" } } });
+                else
+                    await route.fallback();
+            });
+            await captureFirstFrame(page);
+            try {
+                const dialog = await openP6Add(page);
+                const first = await page.evaluate(() => (window as unknown as {
+                    p6First: FirstFrame;
+                }).p6First);
+                expect(first.hasForm).toBe(true);
+                expect(first.controls.length).toBeGreaterThan(0);
+                // Both reads must be sent even when neither has answered.
+                await expect.poll(() => new Set(reads).size).toBe(2);
+                if (mode === "add_existing")
+                    await select(dialog, "Add").selectOption(mode);
+                const names = mode === "create" ? ["Template", "Model", "Effort"] : ["Template", "Conversation"];
+                await placeholder(dialog, names, "Loading…");
+                await expect(dialog.getByText("App: Loading…", { exact: true })).toBeVisible();
+                await expect(dialog.getByRole("status")).toHaveText("");
+                if (mode === "create") {
+                    await expect(field(dialog, "Folder")).toBeDisabled();
+                    await expect(field(dialog, "Folder")).toHaveValue("");
+                }
+                for (const name of ["Name", "Description"]) {
+                    await expect(field(dialog, name)).toBeEnabled();
+                    await field(dialog, name).fill(`Kept ${name}`);
+                }
+                const submit = dialog.getByRole("button", { name: mode === "create" ? "Create" : "Add", exact: true });
+                await expect(submit).toBeDisabled();
+                // The standing Create first-frame geometry is also checked before any read resolves.
+                const loadingHeight = (await dialog.boundingBox())!.height;
+                if (mode === "create")
+                    expect(Math.abs(loadingHeight - first.height)).toBeLessThanOrEqual(2);
+                const form = await dialog.locator("form").elementHandle();
+                release();
+                if (state === "ready") {
+                    await expect(select(dialog, "Template")).toHaveValue("first");
+                    await expect(dialog.getByRole("status")).toHaveText("");
+                    if (mode === "create")
+                        await expect(submit).toBeEnabled();
+                    else {
+                        await expect(select(dialog, "Conversation")).toBeEnabled();
+                        await expect(submit).toBeDisabled();
+                    }
+                }
+                else {
+                    await placeholder(dialog, names, "Unavailable");
+                    await expect(dialog.getByText("App: Unavailable", { exact: true })).toBeVisible();
+                    await expect(dialog.getByRole("status")).toHaveText(status[state]);
+                    await expect(submit).toBeDisabled();
+                }
+                for (const name of ["Name", "Description"])
+                    await expect(field(dialog, name)).toHaveValue(`Kept ${name}`);
+                expect(await dialog.locator("form").evaluate((node, original) => node === original, form)).toBe(true);
+                expect(Math.abs((await dialog.boundingBox())!.height - (mode === "create" ? first.height : loadingHeight))).toBeLessThanOrEqual(2);
+                expect(fixture.posts).toHaveLength(0);
+            }
+            finally {
+                release();
+            }
+        });
+    }
+    test(`P6 R-46a: ${mode} retries both reads after failed/no-host states and stops after closing`, async ({ page }) => {
+        const fixture = await p6Fixture(page);
+        fixture.hosts = [];
+        let failed = true;
+        const counts = { hosts: 0, config: 0 };
+        await page.route(url => /\/api\/v1\/(hosts|config)$/.test(url.pathname), async (route) => {
+            const key = new URL(route.request().url()).pathname.endsWith("/hosts") ? "hosts" : "config";
+            counts[key]++;
+            if (failed && key === "config")
+                await route.abort("failed");
+            else
+                await route.fallback();
+        });
+        const dialog = await openP6Add(page);
+        if (mode === "add_existing")
+            await select(dialog, "Add").selectOption(mode);
+        await expect(dialog.getByRole("status")).toHaveText(status.failed);
+        await field(dialog, "Name").fill("Retained retry name");
+        const before = { ...counts };
+        failed = false;
+        await expect(dialog.getByRole("status")).toHaveText(status.no_host, { timeout: 8000 });
+        expect(counts.hosts).toBeGreaterThan(before.hosts);
+        expect(counts.config).toBeGreaterThan(before.config);
+        const noHost = { ...counts };
+        fixture.hosts = [p6Host()];
+        await expect(select(dialog, "Template")).toHaveValue("first", { timeout: 8000 });
+        expect(counts.hosts).toBeGreaterThan(noHost.hosts);
+        expect(counts.config).toBeGreaterThan(noHost.config);
+        await expect(field(dialog, "Name")).toHaveValue("Retained retry name");
+        await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+        const closed = { ...counts };
+        await page.waitForTimeout(5500);
+        expect(counts).toEqual(closed);
         expect(fixture.posts).toHaveLength(0);
-      } finally {release();}
     });
-  }
-  test(`P6 R-46a: ${mode} retries both reads after failed/no-host states and stops after closing`,async({page})=>{
-    const fixture=await p6Fixture(page);fixture.hosts=[];
-    let failed=true;const counts={hosts:0,config:0};
-    await page.route(url=>/\/api\/v1\/(hosts|config)$/.test(url.pathname),async route=>{
-      const key=new URL(route.request().url()).pathname.endsWith("/hosts")?"hosts":"config";counts[key]++;
-      if(failed && key==="config") await route.abort("failed");else await route.fallback();
-    });
-    const dialog=await openP6Add(page);if(mode==="add_existing")await select(dialog,"Add").selectOption(mode);
-    await expect(dialog.getByRole("status")).toHaveText(status.failed);
-    await field(dialog,"Name").fill("Retained retry name");
-    const before={...counts};failed=false;
-    await expect(dialog.getByRole("status")).toHaveText(status.no_host,{timeout:8000});
-    expect(counts.hosts).toBeGreaterThan(before.hosts);expect(counts.config).toBeGreaterThan(before.config);
-    const noHost={...counts};fixture.hosts=[p6Host()];
-    await expect(select(dialog,"Template")).toHaveValue("first",{timeout:8000});
-    expect(counts.hosts).toBeGreaterThan(noHost.hosts);expect(counts.config).toBeGreaterThan(noHost.config);
-    await expect(field(dialog,"Name")).toHaveValue("Retained retry name");
-    await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
-    const closed={...counts};await page.waitForTimeout(5500);expect(counts).toEqual(closed);
-    expect(fixture.posts).toHaveLength(0);
-  });
 }
-for (const state of ["many_hosts","no_template"] as const) test(`P6 R-46a: ${state} does not poll`,async({page})=>{
-  const fixture=await p6Fixture(page);
-  if(state==="many_hosts")fixture.hosts=[p6Host(),p6Host("svc_00000000000000000000000002")];else fixture.templates={other:{adapter:"codex-app-server"}};
-  const reads:string[]=[];
-  page.on("request",request=>{if(/\/api\/v1\/(hosts|config)$/.test(new URL(request.url()).pathname))reads.push(request.url());});
-  const dialog=await openP6Add(page);await expect(dialog.getByRole("status")).toHaveText(status[state]);
-  const before=reads.length;await page.waitForTimeout(5500);expect(reads).toHaveLength(before);expect(fixture.posts).toHaveLength(0);
+for (const state of ["many_hosts", "no_template"] as const)
+    test(`P6 R-46a: ${state} does not poll`, async ({ page }) => {
+        const fixture = await p6Fixture(page);
+        if (state === "many_hosts")
+            fixture.hosts = [p6Host(), p6Host("svc_00000000000000000000000002")];
+        else
+            fixture.templates = { other: { adapter: "codex-app-server" } };
+        const reads: string[] = [];
+        page.on("request", request => { if (/\/api\/v1\/(hosts|config)$/.test(new URL(request.url()).pathname))
+            reads.push(request.url()); });
+        const dialog = await openP6Add(page);
+        await expect(dialog.getByRole("status")).toHaveText(status[state]);
+        const before = reads.length;
+        await page.waitForTimeout(5500);
+        expect(reads).toHaveLength(before);
+        expect(fixture.posts).toHaveLength(0);
+    });
+test("P6 R-46a: Add existing with no candidates keeps a disabled Conversation row", async ({ page }) => {
+    const fixture = await p6Fixture(page);
+    fixture.hosts[0].report.adapters[0].candidates = [];
+    const dialog = await openP6Add(page);
+    await select(dialog, "Add").selectOption("add_existing");
+    await expect(select(dialog, "Template")).toHaveValue("first");
+    await placeholder(dialog, ["Conversation"], "No conversations to add");
+    await field(dialog, "Name").fill("No conversation");
+    await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+    expect(fixture.posts).toHaveLength(0);
 });
-test("P6 R-46a: Add existing with no candidates keeps a disabled Conversation row",async({page})=>{
-  const fixture=await p6Fixture(page);fixture.hosts[0].report.adapters[0].candidates=[];
-  const dialog=await openP6Add(page);await select(dialog,"Add").selectOption("add_existing");
-  await expect(select(dialog,"Template")).toHaveValue("first");
-  await placeholder(dialog,["Conversation"],"No conversations to add");
-  await field(dialog,"Name").fill("No conversation");await expect(dialog.getByRole("button",{name:"Add",exact:true})).toBeDisabled();expect(fixture.posts).toHaveLength(0);
+test("P6 R-46a: a closed dialog's late choices cannot replace a reopened form", async ({ page }) => {
+    const fixture = await p6Fixture(page);
+    let release!: () => void, delivered!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; }), delivery = new Promise<void>(resolve => { delivered = resolve; });
+    let reads = 0;
+    await page.route(url => url.pathname.endsWith("/api/v1/config"), async (route) => {
+        if (++reads === 1) {
+            await held;
+            try {
+                return await route.fulfill({ json: { revision: "discarded", entries: [], templates: { discarded: { adapter: "claude-stream-json", model: "model-a", reasoning_effort: "high" } }, plugins: {} } });
+            }
+            finally {
+                delivered();
+            }
+        }
+        return route.fallback();
+    });
+    try {
+        let dialog = await openP6Add(page);
+        await expect(select(dialog, "Template").locator("option")).toHaveText(["Loading…"]);
+        await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+        await page.getByRole("button", { name: "Add agent", exact: true }).click();
+        dialog = page.getByRole("dialog", { name: "Add agent", exact: true });
+        await expect(select(dialog, "Template")).toHaveValue("first");
+        await field(dialog, "Name").fill("Replacement draft");
+        release();
+        await delivery;
+        await expect(select(dialog, "Template").locator("option")).toHaveText(["first", "second"]);
+        await expect(field(dialog, "Name")).toHaveValue("Replacement draft");
+        expect(fixture.posts).toHaveLength(0);
+    }
+    finally {
+        release();
+    }
 });

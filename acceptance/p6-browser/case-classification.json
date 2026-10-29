@@ -965,7 +965,8 @@
     "reason": "Replace deleted worker.configure-options load with delayed host-capability read in Add. Preserve Loading status and zero textbox/combobox/listbox/searchbox before ready, then offer report models. Existing Change model has no separate model-list fetch or loading state.",
     "after_source": "plugins/webui/browser-tests/applied-model.spec.ts",
     "after_line": 19,
-    "after_title": "\"P6 R-46: capability loading never flashes an editable model control\""
+    "after_title": "\"P6 R-46: capability loading never flashes an editable model control\"",
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
   },
   {
     "source": "plugins/webui/browser-tests/applied-model.spec.ts",
@@ -976,7 +977,8 @@
     "reason": "Keep cached choices usable through failed host refresh and reopen without a model-list command. Withdraw explicit service-list Refresh action and its local error UI under R-35. Menu/dialog GET hosts are permitted and are not the old configure-options command. Includes the duplicate known-list declaration from dialog-results.",
     "after_source": "plugins/webui/browser-tests/applied-model.spec.ts",
     "after_line": 34,
-    "after_title": "\"P6 R-34/R-46: known model choices reopen without a model-list command and survive a failed host refresh\""
+    "after_title": "\"P6 R-34/R-46: known model choices reopen without a model-list command and survive a failed host refresh\"",
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
   },
   {
     "source": "plugins/webui/browser-tests/applied-model.spec.ts",
@@ -987,7 +989,8 @@
     "reason": "Select listed canonical model/effort; no free-text alias fallback or normalization request (R-15/R-27). Pending text replaces Model set success line; R-46 closes on done, so old success Close button is retired. Confirmed pair, absence of alias/row model, reload persistence, both themes, card/roster WCAG tags and screenshots survive. R-27 replaces old requested-next-turn arrow with reported committed pair; arrow absence now asserted.",
     "after_source": "plugins/webui/browser-tests/applied-model.spec.ts",
     "after_line": 56,
-    "after_title": "`P6 R-27/R-46: confirmed model is honest and visible in ${colorScheme}`"
+    "after_title": "`P6 R-27/R-46: confirmed model is honest and visible in ${colorScheme}`",
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
   },
   {
     "source": "plugins/webui/browser-tests/dialog-controls.spec.ts",
@@ -1439,7 +1442,8 @@
     "after_source": "plugins/webui/browser-tests/opencode-picker.spec.ts",
     "after_line": 19,
     "after_title": "\"P6 R-15/R-46: every reported model is offered with distinct provider-qualified IDs\"",
-    "after_assertions": 2
+    "after_assertions": 2,
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
   },
   {
     "source": "plugins/webui/browser-tests/opencode-picker.spec.ts",
@@ -1448,7 +1452,8 @@
     "classification": "withdrawn",
     "rule": "P6 R-15/R-27/R-35/R-46",
     "reason": "R-46 native Model select replaces the custom Search models/filter/no-match/Clear UI. All search-only match counts, normalization and hidden-row assertions are withdrawn with that control. Every reported model remains covered in first case.",
-    "before_assertions": 6
+    "before_assertions": 6,
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
   },
   {
     "source": "plugins/webui/browser-tests/opencode-picker.spec.ts",
@@ -1461,7 +1466,8 @@
     "after_source": "plugins/webui/browser-tests/opencode-picker.spec.ts",
     "after_line": 22,
     "after_title": "\"P6 R-46: chosen provider-qualified model is exactly the admitted value\"",
-    "after_assertions": 3
+    "after_assertions": 3,
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
   },
   {
     "source": "plugins/webui/browser-tests/opencode-picker.spec.ts",
@@ -1477,7 +1483,8 @@
     "after_assertions": 18,
     "additional_after_titles": [
       "\"P6 R-46: a model without levels hides Effort and sends null\""
-    ]
+    ],
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
   },
   {
     "source": "plugins/webui/browser-tests/opencode-picker.spec.ts",
@@ -1490,7 +1497,8 @@
     "after_source": "plugins/webui/browser-tests/opencode-picker.spec.ts",
     "after_line": 32,
     "after_title": "\"P6 R-46: plain labels fit and every native-select model remains reachable\"",
-    "after_assertions": 5
+    "after_assertions": 5,
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
   },
   {
     "source": "plugins/webui/browser-tests/owner-notes4.spec.ts",
@@ -1724,7 +1732,8 @@
     "after_source": "plugins/webui/browser-tests/owner-notes4.spec.ts",
     "after_line": 364,
     "after_title": "\"P6 R-46: Add agent keeps its first-frame form and geometry while capabilities load\"",
-    "after_assertions": 5
+    "after_assertions": 5,
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
   },
   {
     "source": "plugins/webui/browser-tests/owner-notes4.spec.ts",
@@ -1750,6 +1759,877 @@
     "after_source": "plugins/webui/browser-tests/owner-notes4.spec.ts",
     "after_line": 431,
     "after_title": "`round 4 has no axe violations in the ${colorScheme} theme`",
-    "after_assertions": 7
+    "after_assertions": 7,
+    "current_oracle": "R-46/R-46a at dev-notes a828197; loading Template option, visible disabled Effort with exact no-level text; original first failures retained, new-head validation pending."
+  },
+  {
+    "source": "plugins/webui/browser-tests/managed-live.spec.ts",
+    "line": 257,
+    "title": "WebUI starts and stops a busy task on the exact managed Codex conversation, then releases it paused",
+    "classification": "integration",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Design ruling msg_8ewv642v1qw7gkd5v2qm51dx1g: native Codex P6-2. Only collected entry is explicit test.fixme. Entire callback, all 49 assertions and remaining setup/cleanup source are unchanged; original source retained in managed-live-P6-2-original.spec.ts.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6-2 integration: WebUI starts and stops a busy task on the exact managed Codex conversation, then releases it paused"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 31,
+    "title": "the top bar shows no project ID or connection dot, and connection changes stay announced",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "the top bar shows no project ID or connection dot, and connection changes stay announced"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 41,
+    "title": "a lost connection is one notice in the page flow above the messages, never over them",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "a lost connection is one notice in the page flow above the messages, never over them"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 53,
+    "title": "a reply quotes the original's sender and text and links to it",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "a reply quotes the original's sender and text and links to it"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 65,
+    "title": "a reply to a message older than the loaded history loads back to it",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "a reply to a message older than the loaded history loads back to it"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 76,
+    "title": "the jump-to-latest button appears whenever the reader is above the latest message",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "the jump-to-latest button appears whenever the reader is above the latest message"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 86,
+    "title": "recipients are chips plus one picker; priority offers Low, Normal and Urgent; the text box is plain",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "recipients are chips plus one picker; priority offers Low, Normal and Urgent; the text box is plain"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 109,
+    "title": "Everyone adds every other member in one step",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "Everyone adds every other member in one step"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 118,
+    "title": "message actions remain ordered and contained in their row",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "message actions remain ordered and contained in their row"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 132,
+    "title": "Show more sits below the folded text",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "Show more sits below the folded text"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 141,
+    "title": "an agent's actions: Message prefills the composer; Pause explains and confirms in a dialog",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "an agent's actions: Message prefills the composer; Pause explains and confirms in a dialog"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 159,
+    "title": "a refused member action names core's reason and can be dismissed",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-30/R-35: replace delivery-fence HTTP refusal with worker command refusal; preserve exact raw reason, dismissal and re-enabled primary. HTTP status suffix is retired by the P6 raw result/error text rule.",
+    "review_base": "fa552ee2",
+    "destination_title": "a refused member action names core's reason and can be dismissed"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 182,
+    "title": "a managed worker's Pause is greyed out here and explains where it lives",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-30 supersedes adapter-disabled Pause. Explicit confirmation admits pause on exact member, args {}; worker remains Working with mail paused. No native pause inference.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-30: a managed worker's mail Pause is available for every app"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 194,
+    "title": "the people panel shows a glance, and its card shows the session without diagnostics",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "the people panel shows a glance, and its card shows the session without diagnostics"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 208,
+    "title": "the bell turns notifications on, and a message to me in a hidden tab notifies",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "the bell turns notifications on, and a message to me in a hidden tab notifies"
+  },
+  {
+    "source": "plugins/webui/browser-tests/owner-notes.spec.ts",
+    "line": 242,
+    "title": "the reworked views have no axe violations in the ${colorScheme} theme",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "the reworked views have no axe violations in the ${colorScheme} theme"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 134,
+    "title": "real core BYOC Pause and Resume use the fence envelope and preserve its token",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-30/R-35 replaces fence revision/token state with direct WorkerCommand 201/done and a fresh idempotency key per pause/resume. Preserve exact target, canonical mail pause on/off and visible Delivery Paused/Active; add same member ID/control_mode across both actions. BYOC activity badge no longer appends a delivery fence. Connected check survives with formatting-only difference.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-30/R-35: real core BYOC Pause and Resume use worker commands and preserve identity"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 171,
+    "title": "real core manual status remains usable with native browser timers",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "real core manual status remains usable with native browser timers"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 183,
+    "title": "real core manual status works through session:use with activity URLs blocked",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "real core manual status works through session:use with activity URLs blocked"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 201,
+    "title": "real core publishes manual status and browser automatic away independently of presence",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "real core publishes manual status and browser automatic away independently of presence"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 220,
+    "title": "real core admits browser files once, serves exact bytes, and removes only the selected file",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "real core admits browser files once, serves exact bytes, and removes only the selected file"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 304,
+    "title": "AT220-01 integration: configured project name survives second-tab reload without changing identity",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "AT220-01 integration: configured project name survives second-tab reload without changing identity"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 312,
+    "title": "real core preserves exact browser admission and shows live read state",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "real core preserves exact browser admission and shows live read state"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 470,
+    "title": "AT-134: another open tab applies one accepted message without rereading the room",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "AT-134: another open tab applies one accepted message without rereading the room"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 489,
+    "title": "AT-134: an open For you view rereads once from a local message revision without a room refresh",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "AT-134: an open For you view rereads once from a local message revision without a room refresh"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 514,
+    "title": "AT-134: an open Mentions view rereads through the locally applied message without a room refresh",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "AT-134: an open Mentions view rereads through the locally applied message without a room refresh"
+  },
+  {
+    "source": "plugins/webui/browser-tests/real-room.spec.ts",
+    "line": 541,
+    "title": "AT-134 exploratory: one failed message read warns while one room fallback recovers",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "AT-134 exploratory: one failed message read warns while one room fallback recovers"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 30,
+    "title": "there is no Room admin or Runtime / Workers drawer; Settings shows plugins in plain words",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-35 removes worker cards in Diagnostics, preserving plugin text/settings and absence of removed drawers.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-35: Settings keeps plugin words plain and removes worker diagnostics"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 50,
+    "title": "Add agent starts a managed agent from an app and a model",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Create template/model replaces App/worker.spawn; pending exact command replaces obsolete Added success panel.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: Create uses a template and a model"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 63,
+    "title": "Add agent waits for a worker-list refresh still in progress, then loads the apps",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-35 retires worker-list read; preserve delayed Add readiness and no false alert via host read.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46a: Add waits for the in-flight capabilities read without a false error"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 73,
+    "title": "Add agent lists app names only, with no preset field",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-46 replaces disabled App/catalog-reason flags with filtered templates and read-only app name; preserve plain text/width bounds in both modes. Required Template replaces forbidden preset-field predecessor oracle.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: plain app names and long model options fit both modes"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 106,
+    "title": "Adopt keeps the conversation's own model: no model or effort choice",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Same no-model/no-effort adoption property, now Add existing/Template.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: Add existing keeps its own model without model or effort choices"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 119,
+    "title": "Add agent sends the name and description with the start, so closing loses nothing",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Preserve no secondary metadata PATCH and exact atomic details; new CreateArgs includes required model/folder/name. Cancel replaces old Close while pending.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: Create admits details atomically and closing loses nothing"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 138,
+    "title": "blank details are left out, and the default name stays",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-46 makes Name required; default-name/omitted-description oracle is superseded, not silently preserved as fallback.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: blank Name disables Create and an empty Description is sent explicitly"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 149,
+    "title": "details over the room's byte limits are refused before anything starts and stay editable",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "D-R8 replaces the 128-byte name oracle with 1–64 Unicode code points/no controls and exact refusal; all disabled/editable and description 4096-byte bounds survive. Full ASCII/accented/astral/control matrix added in p6-name-boundaries.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 D-R8/R-46: details enforce character and description bounds and stay editable"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 174,
+    "title": "Adopt sends the details with the enrollment too",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Preserve exact conversation and atomic metadata; browser capability fixture is not native Codex evidence.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: Add existing admits details with the conversation"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 187,
+    "title": "Adopt lists this project's conversations, with why some cannot be adopted",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-46 candidate schema carries only conversation/title/folder; old filtered rows/reasons, Untitled ID synthesis and aria-option are removed. Preserve native-ID absence, explicit selection, label and width properties.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: Add lists reported candidate titles and folders with explicit selection"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 217,
+    "title": "Adopt reads past empty filtered pages and continues on scroll",
+    "classification": "withdrawn",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-46/R-35 removes paginated enroll-candidates, cursors and custom scrolling; all candidates arrive in the host report. Native-select reachability is retained in opencode-picker and new candidate test.",
+    "review_base": "fa552ee2",
+    "destination_title": null
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 240,
+    "title": "Adopt says when an app has no conversations here, and a failed page offers Retry",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Split: empty list retained here; failed read/recovery moved unchanged in property to p6-dialog-states retry case. Per-page Retry removed by R-46a automatic reread.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46a: empty conversations and failed capability read recover without closing"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 256,
+    "title": "a late page for the previous app never reaches the new app's list",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Old independent app-page request no longer exists. Preserve cross-template candidate isolation; native report is loaded as one value.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: switching templates cannot retain the previous app candidate"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 283,
+    "title": "a previous app's cursor is never sent for the next app",
+    "classification": "withdrawn",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-46/R-35 removes per-app cursor protocol entirely; no cursor can be sent. Template isolation remains in converted late-page case.",
+    "review_base": "fa552ee2",
+    "destination_title": null
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 299,
+    "title": "Retry after a lost page response resends that exact request and shows its page",
+    "classification": "withdrawn",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Read-only candidate commands and their idempotency-key retry are removed by R-35/R-46. Lost mutation admission exact-key retry remains in p6-add-agent/dialog-results, and read recovery in p6-dialog-states.",
+    "review_base": "fa552ee2",
+    "destination_title": null
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 326,
+    "title": "rows arriving in the conversation list move nothing else in the dialog",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Preserve all three <=1px element-position bounds across loading-to-candidates; replace deleted list/command with host report and native Conversation select.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46a: arriving candidates move neither Name nor Add nor dialog top"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 351,
+    "title": "the conversation list keeps its place and is accessible while loading, empty and failed",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Preserve loading/empty/failed geometry and both axe scans on surviving dialog; native select replaces .adopt-list and status replaces removed per-page alert.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46a: Conversation remains accessible while loading, empty and failed"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 379,
+    "title": "a recovery in flight is shared across an app switch, and its late reply settles only itself",
+    "classification": "withdrawn",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-35/R-46 removes independent per-app recoveries and cursor state; no such overlapping command exists. Preserve mode/template isolation and frozen mutation replay in current suites.",
+    "review_base": "fa552ee2",
+    "destination_title": null
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 419,
+    "title": "a failed page says so on one line at ${size.width}px",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Keep 390/320px single-line feedback property. Raw error title and Retry button are replaced by exact R-46a status; bound compares one line instead of deleted Retry height.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46a: failed choices stay on one line at ${size.width}px"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 438,
+    "title": "a discarded request's late page never reaches a replacement list (review of 08b492fa, R2c)",
+    "classification": "split",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-35 removes candidate read-command discard/retry/cursor state. Generic closed-dialog late-response isolation is transferred to p6-dialog-states late-choices/reopened-form case; both-mode draft/form identity cases retain the current R-46a read properties.",
+    "review_base": "fa552ee2",
+    "destination_title": "p6-dialog-states closed-dialog late choices"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 486,
+    "title": "Adopt offers only apps whose conversations can be listed",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Report adapter filtering replaces service operation enum filtering; no compatibility capability inference.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: Add offers only templates for adapters reported by the host"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 507,
+    "title": "Adopt lists Copilot's conversations and adopts one",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Preserve exact app/native ID admission as wire fixture, not P6-2 native acceptance.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: Add lists Copilot report candidates and admits the exact conversation"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 521,
+    "title": "a refused app list is read once and offers Try again",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Keep read counts 1 then 2 and recovery; R-46a replaces manual Try again with automatic 5s paired reread.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46a: a refused choices read retries after 5 seconds with its form intact"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 543,
+    "title": "a lost Start response keeps its error on screen",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Same retained error visibility; Create replaces worker.spawn.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-11/R-46: a lost Create response keeps its error on screen"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 561,
+    "title": "an open action menu floats above everything, fully on screen",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "an open action menu floats above everything, fully on screen"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 578,
+    "title": "a managed worker's actions stay steady while the runtime refreshes",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "All original menu mutation/no flicker assertions retained verbatim; only read delay moves to GET hosts under R-34/R-35.",
+    "review_base": "fa552ee2",
+    "destination_title": "a managed worker's actions stay steady while the runtime refreshes"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 599,
+    "title": "saving an agent's details shows no warning on the way to closing",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "saving an agent's details shows no warning on the way to closing"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 619,
+    "title": "a released managed worker shown as byoc still offers Resume from its menu",
+    "classification": "withdrawn",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Released managed-as-BYOC binding/acquire classification is removed by R-35. R-30 uses canonical control_mode and mail_paused; explicit Resume case remains below.",
+    "review_base": "fa552ee2",
+    "destination_title": null
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 636,
+    "title": "until the worker list says otherwise, a byoc-flagged agent's delivery controls wait (review of bf7ecbd9)",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-30 explicitly supersedes old wait-for-binding disabled menu. Preserve held-read race/no implicit POST, now room-owned mail admission independent of host.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-30: mail controls stay available while a host read is held"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 659,
+    "title": "a known binding keeps the worker managed while the manager is briefly unavailable (review of bf7ecbd9)",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-35 removes retained binding classification and manager safety polls; preserve offline transition using host hint and R-36 restricted actions, with mail always available.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-30/R-36: host loss keeps mail controls available"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 678,
+    "title": "a byoc agent the complete worker list shows unbound gets its delivery menu",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Assertions unchanged; title/comment no longer relies on removed worker-list verification.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-30: a BYOC agent gets its mail menu without binding inspection"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 686,
+    "title": "a byoc agent gets its delivery menu when no session manager is enabled",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "a byoc agent gets its delivery menu when no session manager is enabled"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 697,
+    "title": "a paused managed worker resumes from its menu with its exact record",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Canonical mail pause/member ID replaces binding revision/controller.acquire; preserve menu enabled and exact target.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-30: a mail-paused managed worker resumes with its exact member ID"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 707,
+    "title": "an OpenCode worker's Pause is greyed out and says which apps support it",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Old adapter-disabled Pause is superseded by R-30 mail-only semantics; preserve no implicit inspection/mutation and explicit confirmation.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-30: OpenCode mail Pause needs no app support or inspection"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 719,
+    "title": "Change model stays open, lists the worker's models and changes its model",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Preserve listed/selected model and exact target/payload. R-46 native model IDs replace catalog friendly names; done closes instead of old success/Close.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-27/R-46: Change model uses reported choices and closes on exact done"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 738,
+    "title": "a Pause confirmation still submits after the menu has closed",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Preserve confirmation surviving menu closure, availability, exact target. Room commands replace acquire/pause binding revisions.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-30: Pause confirmation submits after its menu closes"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 756,
+    "title": "Edit details renames a member through a dialog",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "Edit details renames a member through a dialog"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 768,
+    "title": "Remove from room explains, confirms with Cancel focused, and removes",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "Remove from room explains, confirms with Cancel focused, and removes"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 779,
+    "title": "the owner makes an agent a coordinator from its menu",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "the owner makes an agent a coordinator from its menu"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 788,
+    "title": "Settings, Add agent and a managed menu have no axe violations in the ${colorScheme} theme",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "Settings, Add agent and a managed menu have no axe violations in the ${colorScheme} theme"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 819,
+    "title": "Add agent names a pending server restart instead of an empty app list",
+    "classification": "withdrawn",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-35/R-46 removes service-operation/version compatibility gates and Add-contained manager restart; no compatibility path is authorized. Plugin restart settings are retained in agents-after-restart; host unavailable states are covered by R-46a.",
+    "review_base": "fa552ee2",
+    "destination_title": null
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 838,
+    "title": "a version mismatch without a pending restart is one line too",
+    "classification": "withdrawn",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-35/R-46 removes service-operation/version compatibility gates and Add-contained manager restart; no compatibility path is authorized. Plugin restart settings are retained in agents-after-restart; host unavailable states are covered by R-46a.",
+    "review_base": "fa552ee2",
+    "destination_title": null
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 848,
+    "title": "without the conversation list, Start works and Adopt says why it is off",
+    "classification": "withdrawn",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-35/R-46 removes service-operation/version compatibility gates and Add-contained manager restart; no compatibility path is authorized. Plugin restart settings are retained in agents-after-restart; host unavailable states are covered by R-46a.",
+    "review_base": "fa552ee2",
+    "destination_title": null
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 862,
+    "title": "an app with no models cannot be chosen to start, and says why",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Preserve no-model Create disabled and Add availability; R-46 keeps the template selectable and gates Create by a listed model, no predecessor provider-unavailable message.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: an adapter with no models cannot Create but can Add existing"
+  },
+  {
+    "source": "plugins/webui/browser-tests/restructure.spec.ts",
+    "line": 878,
+    "title": "Start stays off until the form is complete and names what is missing",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Keep invalid/valid/focus/error-colour and <=1px geometry. D-R8 supersedes old 128-byte name/refusal; R-46 preselects template/model and requires Name. Missing model/effort gating survives in p6-add-agent unlisted-template cases; exact Choose-app/conversation disabled-tooltip predecessor copy is superseded by the R-46 specified native controls; no-candidate Add remains disabled.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-46: Create waits for a complete valid form and preserves error styling"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 20,
+    "title": "room dismissal retains the native conversation and offers no deletion",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-31: retain original safe Cancel/focus/history-kept/no-checkbox property for BYOC. Managed removal options are separately covered by p6-worker-facts Keep/archive/delete; old managed never-delete oracle is superseded.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-31: BYOC dismissal retains the native conversation and offers no deletion"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 44,
+    "title": "proxy response loss after admission keeps the exact browser send",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "proxy response loss after admission keeps the exact browser send"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 64,
+    "title": "an archived channel cannot silently retarget an unsent draft",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "an archived channel cannot silently retarget an unsent draft"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 88,
+    "title": "lost channel creation retries its exact request after refresh and navigation without clearing a newer draft",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "lost channel creation retries its exact request after refresh and navigation without clearing a newer draft"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 137,
+    "title": "empty instruction submits one ordinary update and refreshes its announcement without a message wake",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "empty instruction submits one ordinary update and refreshes its announcement without a message wake"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 172,
+    "title": "unrelated snapshot keeps dirty cohort and a rejected create keeps its fields",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Fixture-only delivery_paused -> canonical mail_paused; every original callback assertion remains unchanged.",
+    "review_base": "fa552ee2",
+    "destination_title": "unrelated snapshot keeps dirty cohort and a rejected create keeps its fields"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 216,
+    "title": "desktop supports secure bootstrap, keyboard composition, and modal focus",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "desktop supports secure bootstrap, keyboard composition, and modal focus"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 253,
+    "title": "managed Pause and separate Stop task require current adapter inspection",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-30/R-35: remove diagnostics binding/inspect; assert removed controls absent. Preserve one refusal Alert/raw reason, enabled retry, no admission on refusal, successful close/opener focus, independent Stop current task Cancel/command/done/close/opener focus. Exact binding/revision args become member-addressed kind pause/stop_task args {}. Added report byte identity and Working · mail paused. Stop current task remains stop_task (never substituted by Stop).",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a separate command"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 343,
+    "title": "phone exposes one keyboard-safe drawer without overflow",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "phone exposes one keyboard-safe drawer without overflow"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 377,
+    "title": "canonical busy-plus-Pause and unavailable/offline recipients remain addressable",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Canonical mail_paused replaces old field. Unavailable connector-activity fixture is BYOC with worker:null, because R-36 managed no-report renders Creating; preserves the original unavailable/offline addressability assertions. Managed report/badge states remain in p6-worker-report. All original assertion expressions survive.",
+    "review_base": "fa552ee2",
+    "destination_title": "canonical busy-plus-Pause and unavailable/offline recipients remain addressable"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 441,
+    "title": "read avatars, unread badge, presentation acknowledgment and an explicit notice dismiss",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "read avatars, unread badge, presentation acknowledgment and an explicit notice dismiss"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 477,
+    "title": "BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
+    "classification": "converted",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "R-30/R-35 replaces generalized fence paths/revisions/operation-token replay with exact member-addressed pause/resume args {}, fresh distinct UUID keys and Delivery card Paused/Active. No native Stop is sent. Surviving confirmation and mail-only assertions remain.",
+    "review_base": "fa552ee2",
+    "destination_title": "P6 R-30/R-35: BYOC Pause/Resume uses worker commands and leaves native Stop separate"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 522,
+    "title": "late send receipt stays in its original channel and preserves a newer draft",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "late send receipt stays in its original channel and preserves a newer draft"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 557,
+    "title": "a stopped room shows the disconnected banner and reconnects when it returns",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "a stopped room shows the disconnected banner and reconnects when it returns"
+  },
+  {
+    "source": "plugins/webui/browser-tests/room.spec.ts",
+    "line": 571,
+    "title": "an observed stop says the room stopped",
+    "classification": "retained",
+    "rule": "P6 D-R8/R-13/R-27–R-37/R-46/R-46a/R-47",
+    "reason": "Original callback byte-identical; fixture now uses canonical shared P6 protocol.",
+    "review_base": "fa552ee2",
+    "destination_title": "an observed stop says the room stopped"
   }
 ]

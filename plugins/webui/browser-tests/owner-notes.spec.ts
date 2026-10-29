@@ -159,10 +159,10 @@ test("an agent's actions: Message prefills the composer; Pause explains and conf
 test("a refused member action names core's reason and can be dismissed", async ({page}) => {
   // Owner, 2026-10-14: Pause failed with only "Teamup request failed (400)",
   // and the error could not be dismissed (rule 23).
-  await page.route("**/api/v1/members/*/delivery-fence", (route) => route.fulfill({status: 200, contentType: "application/json",
-    body: JSON.stringify({fence: {member_id: "mem_claude", revision: 3, paused: false, operation_token: null}, replayed: false})}));
-  await page.route("**/api/v1/members/*:fence-deliveries", (route) => route.fulfill({status: 400, contentType: "application/json",
-    body: JSON.stringify({error: {code: "invalid_request", message: "expected_revision is stale"}})}));
+  await page.route(url => /\/api\/v1\/workers\/mem_claude\/commands$/.test(url.pathname), route => {
+    if(route.request().method()!=="POST")return route.continue();
+    return route.fulfill({status:400,json:{error:{code:"invalid_request",message:"expected_revision is stale"}}});
+  });
   await loadDemo(page);
   await openPeople(page);
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
@@ -170,25 +170,29 @@ test("a refused member action names core's reason and can be dismissed", async (
   await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
   // A4: a refusal keeps the confirmation open with core's reason as its one Alert; Cancel is the way out and leaves nothing behind.
   const confirm = page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"});
-  await confirm.getByRole("button", {name: "Pause delivery"}).click();
+  await confirm.getByRole("button", {name: "Pause room delivery"}).click();
   await expect(confirm.getByRole("alert")).toHaveCount(1);
-  await expect(confirm.getByRole("alert")).toContainText("expected_revision is stale (400)");
-  await expect(confirm.getByRole("button", {name: "Pause delivery"})).toBeEnabled();
+  await expect(confirm.getByRole("alert")).toContainText("expected_revision is stale");
+  await expect(confirm.getByRole("button", {name: "Pause room delivery"})).toBeEnabled();
   await confirm.getByRole("button", {name: "Cancel"}).click();
   await expect(confirm).toHaveCount(0);
   await expect(person.getByRole("alert")).toHaveCount(0);
 });
 
-test("a managed worker's Pause is greyed out here and explains where it lives", async ({page}) => {
+test("P6 R-30: a managed worker's mail Pause is available for every app", async ({page,request}) => {
   await loadDemo(page);
   await openPeople(page);
-  const person = page.locator("#roster-panel .person").filter({hasText: "opencode-worker a1b2c3"});
-  await person.getByRole("button", {name: "Actions for opencode-worker a1b2c3"}).click();
-  // A managed worker pauses as a worker; for OpenCode, Pause is unsupported.
-  const pause = page.getByRole("menuitem", {name: "Pause", exact: true});
-  await expect(pause).toHaveAttribute("aria-disabled", "true");
-  await pause.click({force: true});
-  await expect(page.getByRole("dialog", {name: "Pause is not available"})).toBeVisible();
+  const person = page.locator("#roster-panel .person").filter({hasText:"opencode-worker a1b2c3"});
+  await person.getByRole("button",{name:"Actions for opencode-worker a1b2c3"}).click();
+  const pause=page.getByRole("menuitem",{name:"Pause room delivery",exact:true});
+  await expect(pause).not.toHaveAttribute("aria-disabled","true");
+  await pause.click();
+  const dialog=page.getByRole("dialog",{name:"Pause room delivery for opencode-worker a1b2c3?",exact:true});
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button",{name:"Pause room delivery",exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await(await request.get(`${mock}/test/worker-posts`)).json()).posts).toEqual([expect.objectContaining({member_id:"mem_worker1",kind:"pause",args:{}})]);
+  await expect(person.locator(".person-badge")).toHaveText("Working · mail paused");
 });
 
 test("the people panel shows a glance, and its card shows the session without diagnostics", async ({page}) => {

@@ -54,6 +54,7 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
     const roster = (await api("members")).body;
     for (const member of roster.members) {assert.equal(typeof member.mail_paused, "boolean"); assert.ok("worker" in member); assert.ok(!("delivery_paused" in member));}
     const worker = roster.members.find(member => member.id === "mem_worker1");
+    assert.deepEqual((await api("workers/open-commands")).body, {items:[], has_more:false});
     assert.equal(worker.worker.adapter, "opencode-service");
     const pause = {kind:"pause", args:{}, idempotency_key:"fixture-pause"};
     assert.equal((await api(`workers/${worker.id}/commands`, pause, false)).status, 403);
@@ -65,10 +66,12 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
     const created = await api("workers", create); assert.equal(created.status, 201); assert.equal(created.body.command.state, "pending");
     const {member_id, command} = created.body; assert.match(member_id, /^mem_[0-9a-hjkmnp-tv-z]{26}$/); assert.match(command.command_id, /^cmd_[0-9a-hjkmnp-tv-z]{26}$/);
     assert.deepEqual((await api("workers", create)).body, created.body);
+    assert.deepEqual((await api("workers/open-commands")).body, {items:[{command,member_name:"Fixture new worker"}],has_more:false});
     assert.deepEqual((await api(`workers/${member_id}/commands/${command.command_id}`)).body, command);
     assert.equal((await api(`workers/${worker.id}/commands/${command.command_id}`)).status, 404, "exact member ownership");
     await control("finish-command", {command_id:command.command_id, state:"done", result_text:"Created."});
     assert.equal((await api(`workers/${member_id}/commands/${command.command_id}`)).body.state, "done");
+    assert.deepEqual((await api("workers/open-commands")).body.items, []);
     const history = (await api(`workers/${member_id}/commands?limit=1`)).body;
     assert.equal(history.items.length, 1); assert.equal(history.has_more, false);
     const started = await api(`workers/${member_id}/commands`, {kind:"start", args:{}, idempotency_key:"fixture-before-report"});
@@ -82,9 +85,36 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
     const changed = await api(`workers/${worker.id}/commands`, {kind:"change_model", args:{model:"absent", effort:null}, idempotency_key:"fixture-model"});
     assert.equal(changed.body.state, "refused"); assert.equal(changed.body.result_text, "Choose a supported model.");
     assert.equal((await api(`members/${worker.id}`)).body.worker.model, worker.worker.model);
+    await control("worker",{member_id,display_name:"Renamed before remove"});
     const removed = await api(`workers/${member_id}/commands`, {kind:"remove", args:{conversation:"keep"}, idempotency_key:"fixture-remove"});
     assert.equal(removed.body.state, "pending"); assert.equal((await api(`members/${member_id}`)).body.membership, "dismissed");
     assert.equal((await api(`workers/${member_id}/commands/${removed.body.command_id}`)).status, 200);
+    const openFirst=(await api("workers/open-commands?limit=1")).body;
+    assert.equal(openFirst.has_more,true);assert.equal(openFirst.items[0].command.command_id,removed.body.command_id);
+    assert.equal(openFirst.items[0].member_name,"Renamed before remove");
+    assert.equal((await api(`workers/open-commands?limit=1&before=${changed.body.command_id}`)).body.items[0].command.command_id,started.body.command_id);
+    for(const suffix of ["limit=0","limit=101","limit=1.5","limit=nope"]){const refused=await api(`workers/open-commands?${suffix}`);assert.equal(refused.status,400);assert.deepEqual(refused.body.error,{code:"invalid_request",message:"limit is invalid"});}
+    for(const cursor of ["not-a-command","cmd_zzzzzzzzzzzzzzzzzzzzzzzzzz"]){const refused=await api(`workers/open-commands?before=${cursor}`);assert.equal(refused.status,400);assert.deepEqual(refused.body.error,{code:"invalid_request",message:"before is invalid"});}
+    const foreign=await api(`workers/${worker.id}/commands?before=${removed.body.command_id}`);assert.equal(foreign.status,400);assert.equal(foreign.body.error.message,"before is invalid");
+    const savedSnapshot=await(await fetch(`${origin}/test/snapshot`)).json();
+    await control("snapshot",{...savedSnapshot,caller:{...savedSnapshot.caller,role:"agent"}});
+    assert.deepEqual((await api("workers/open-commands?limit=0")).body,{items:[],has_more:false});
+    assert.equal((await api(`workers/${member_id}/commands`)).status,403);
+    await control("snapshot",savedSnapshot);
+    const openNext=(await api(`workers/open-commands?limit=1&before=${removed.body.command_id}`)).body;
+    assert.equal(openNext.has_more,false);assert.equal(openNext.items[0].command.command_id,started.body.command_id);
+    await control("finish-command",{command_id:removed.body.command_id,state:"failed",result_text:"Couldn't remove it."});
+    assert.equal((await api("workers/open-commands")).body.items[0].command.result_text,"Couldn't remove it.");
+    await control("finish-command",{command_id:removed.body.command_id,state:"done"});
+    assert.equal((await api("workers/open-commands")).body.items.some(item=>item.command.command_id===removed.body.command_id),false);
+    await control("finish-command",{command_id:started.body.command_id,state:"done"});
+    for(const state of ["failed","refused"]){
+      await control("worker-script",[{kind:"create",state,result_text:"Fixture creation failed."}]);
+      const rejected=await api("workers",{...create,idempotency_key:`fixture-create-${state}`,args:{...create.args,display_name:`Rejected ${state}`}});
+      assert.equal(rejected.body.command.state,state);
+      assert.equal((await api(`members/${rejected.body.member_id}`)).body.membership,"dismissed");
+    }
+    assert.deepEqual((await api("workers/open-commands")).body.items, []);
     for (const path of ["services", "service-commands", `members/${worker.id}/room-actions`, `members/${worker.id}/delivery-fence`]) assert.equal((await api(path)).status, 404, path);
     await control("hosts", {hosts:[]});
     assert.equal((await api("hosts")).body.hosts.length, 0);

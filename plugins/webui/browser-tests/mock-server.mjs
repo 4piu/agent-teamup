@@ -399,6 +399,7 @@ createServer(async (request, response) => {
     if (!command) return json(response, {error:"unknown command"}, 404);
     if (!["pending", "done", "refused", "failed", "unknown"].includes(state)) return json(response, {error:"invalid command state"}, 400);
     Object.assign(command, {state, result_text:result_text ?? null, finished_at:state === "pending" ? null : new Date().toISOString(), ...(result === undefined ? {} : {result})});
+    if (["create","add_existing"].includes(command.kind) && ["failed","refused"].includes(state)) patchWorkerMember(command.member_id,{membership:"dismissed",presence:"offline",dismissed_at:new Date().toISOString()});
     workerHint("worker.command", "member", command.member_id, command.command_id);
     return json(response, {command});
   }
@@ -717,6 +718,10 @@ createServer(async (request, response) => {
   }
   if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins:workerRoom?.plugins ?? []});
   if (request.method === "GET" && path === "/api/v1/hosts") return json(response, {hosts:workerRoom?.hosts ?? []});
+  if (request.method === "GET" && path === "/api/v1/workers/open-commands") {
+    commandRequestCount++;
+    return workerCommandPage(response,url);
+  }
   const workerPath = path.match(/^\/api\/v1\/workers(?:\/([^/]+)\/commands(?:\/([^/]+))?)?$/);
   if (workerPath) {
     commandRequestCount++;
@@ -727,13 +732,7 @@ createServer(async (request, response) => {
         const command = commands.find(command => command.command_id === commandID);
         return command ? json(response, command) : workerError(response, "not_found", "No such command.", 404);
       }
-      if (!snapshot.members.some(member => member.id === memberID)) return workerError(response, "not_found", "No such member.", 404);
-      const limit = Number(url.searchParams.get("limit") ?? 50);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) return workerError(response, "invalid_request", "Invalid limit.", 400);
-      const newest = commands.toReversed(), before = url.searchParams.get("before");
-      const start = before ? newest.findIndex(command => command.command_id === before) + 1 : 0;
-      const eligible = newest.slice(start), items = eligible.slice(0, limit);
-      return json(response, {items, has_more:eligible.length > items.length});
+      return workerCommandPage(response,url,memberID);
     }
     if (request.method === "POST" && !commandID) return admitWorkerCommand(request, response, memberID);
   }
@@ -841,6 +840,21 @@ createServer(async (request, response) => {
 
 // Browser-only P6 command ledger. Host results and worker reports are
 // independent fixture inputs: a done command never invents a confirmed model.
+// D-R47 read-only fixture projection, including cursors which left the open set.
+function workerCommandPage(response,url,memberID) {
+  const open=memberID===undefined,allowed=["operator","coordinator"].includes(snapshot.caller?.role);
+  if(!allowed)return open?json(response,{items:[],has_more:false}):workerError(response,"forbidden","You can't control this worker.",403);
+  if(!open&&!snapshot.members.some(member=>member.id===memberID))return workerError(response,"not_found","No such member.",404);
+  const rawLimit=url.searchParams.get("limit"),limit=rawLimit===null?50:Number(rawLimit);
+  if(rawLimit!==null&&!/^\d+$/.test(rawLimit)||!Number.isInteger(limit)||limit<1||limit>100)return workerError(response,"invalid_request","limit is invalid",400);
+  const all=workerRoom?.commands??[],rawBefore=url.searchParams.get("before");
+  const cursor=rawBefore===null?undefined:all.find(command=>command.command_id===rawBefore&&(open||command.member_id===memberID));
+  if(rawBefore!==null&&(!/^cmd_[0-9a-hjkmnp-tv-z]{26}$/.test(rawBefore)||!cursor))return workerError(response,"invalid_request","before is invalid",400);
+  const order=(a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||(a.command_id<b.command_id?1:a.command_id>b.command_id?-1:0);
+  const selected=all.filter(command=>(open?command.state==="pending"||command.kind==="remove"&&command.state==="failed":command.member_id===memberID)&&(!cursor||order(command,cursor)>0)).sort(order);
+  const items=selected.slice(0,limit).map(command=>open?{command,member_name:snapshot.members.find(member=>member.id===command.member_id)?.display_name}:command);
+  return json(response,{items,has_more:selected.length>limit});
+}
 function emptyWorkerRoom() { return {plugins:[], hosts:[], templates:{}, commands:[], replays:new Map(), assignedHosts:new Map()}; }
 let workerRoom = null;
 let workerScript = [];
@@ -900,7 +914,7 @@ async function admitWorkerCommand(request, response, memberID) {
   if (command.state !== "pending") command.finished_at = command.created_at;
   if (creating) {
     workerRoom.assignedHosts.set(command.member_id, args.host);
-    const created = {id:command.member_id, kind:"agent", display_name:args.display_name, description:args.description, membership:"active", presence:"offline", control_mode:"managed", profile:"worker", mail_paused:false, worker:null, runtime:null, activity:null, human_status:null, last_online_at:null, revision:1, authority_epoch:1, created_at:command.created_at, updated_at:command.created_at};
+    const created = {id:command.member_id, kind:"agent", display_name:args.display_name, description:args.description, membership:["failed","refused"].includes(command.state)?"dismissed":"active", ...(["failed","refused"].includes(command.state)?{dismissed_at:command.created_at}:{}), presence:"offline", control_mode:"managed", profile:"worker", mail_paused:false, worker:null, runtime:null, activity:null, human_status:null, last_online_at:null, revision:1, authority_epoch:1, created_at:command.created_at, updated_at:command.created_at};
     publishSnapshot({...snapshot, through_sequence:snapshot.through_sequence + 1, members:[...snapshot.members, created], live:{...snapshot.live, members:[...snapshot.live.members, created]}});
   } else if (["pause", "resume"].includes(kind) && command.state === "done") patchWorkerMember(memberID, {mail_paused:kind === "pause"});
   else if (kind === "remove") patchWorkerMember(memberID, {membership:"dismissed", presence:"offline", dismissed_at:command.created_at});
