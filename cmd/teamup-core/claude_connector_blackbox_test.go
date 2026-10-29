@@ -217,10 +217,18 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	if err != nil || status.IsError {
 		t.Fatalf("status = %+v, %v", status, err)
 	}
-	statusJSON := blackboxReceiptJSON(t, blackboxInboxText(status, err))
+	// P4b-own (connector.md §4.3, §5): with no route the status ends with
+	// `Recent problems:` carrying the once-per-start no-route diagnostic; the
+	// receipt before it is unchanged.
+	statusText := blackboxInboxText(status, err)
+	receiptText, problems, hasProblems := strings.Cut(statusText, "\nRecent problems:")
+	statusJSON := blackboxReceiptJSON(t, strings.TrimSpace(receiptText))
 	if !strings.Contains(statusJSON, `"native_subject":"`+sessionID+`"`) ||
 		strings.Contains(statusJSON, `"delivery_method"`) {
 		t.Fatalf("status = %s, %v", statusJSON, err)
+	}
+	if !hasProblems || !strings.Contains(problems, "Claude Code offers no way to receive mail in this session; read it with the inbox tool.") {
+		t.Fatalf("with no route the status shows the no-route diagnostic under Recent problems: %s", statusText)
 	}
 	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
 	var members struct {
