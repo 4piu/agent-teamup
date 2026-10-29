@@ -25,9 +25,11 @@ it("R-15 activity in another tab restores automatic away", async () => {
   const {auto,send} = setup();auto.observe(status("away",true));auto.sharedActivity();
   await Promise.resolve();expect(send).toHaveBeenCalledWith("available",expect.any(AbortSignal));auto.stop();
 });
-it("R-15 publishes every activity, including consecutive pointer events", () => {
+it("R-15 coalesces consecutive pointer events and publishes the final activity", () => {
   const {auto,write} = setup();auto.activity();vi.advanceTimersByTime(20);auto.activity();
-  expect(write.mock.calls.map(([time])=>time)).toEqual([100_000,100_020]);auto.stop();
+  expect(write.mock.calls.map(([time])=>time)).toEqual([100_000]);
+  vi.advanceTimersByTime(979);expect(write).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(1);expect(write.mock.calls.map(([time])=>time)).toEqual([100_000,100_020]);auto.stop();
 });
 it("R-15 logs a refusal once without a retry loop", async () => {
   const log = vi.spyOn(console,"warn").mockImplementation(()=>{});
