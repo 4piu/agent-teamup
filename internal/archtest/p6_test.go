@@ -1,0 +1,281 @@
+package archtest
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode"
+)
+
+// identifierWords follows R-2's underscore/camel/acronym boundaries. Only AST
+// identifiers enter this check; comments and SQL/error text are not names.
+func identifierWords(name string) []string {
+	var words []string
+	for _, part := range strings.Split(name, "_") {
+		runes := []rune(part)
+		start := 0
+		for i := 1; i < len(runes); i++ {
+			if unicode.IsUpper(runes[i]) && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]) || (unicode.IsUpper(runes[i-1]) && i+1 < len(runes) && unicode.IsLower(runes[i+1]))) {
+				words = append(words, strings.ToLower(string(runes[start:i])))
+				start = i
+			}
+		}
+		if start < len(runes) {
+			words = append(words, strings.ToLower(string(runes[start:])))
+		}
+	}
+	return words
+}
+
+func p6ForbiddenName(name string) bool {
+	if name == "ErrSessionFence" || name == "ErrBridgeServiceFence" {
+		return false
+	}
+	words := " " + strings.Join(identifierWords(name), " ") + " "
+	for _, phrase := range []string{"fence", "binding", "control owner", "recovery authority", "effect authority"} {
+		if strings.Contains(words, " "+phrase+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+func p6StructuralViolations(path, source string) ([]string, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), path, func() any {
+		if source == "" {
+			return nil
+		}
+		return source
+	}(), 0)
+	if err != nil {
+		return nil, err
+	}
+	var bad []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && p6ForbiddenName(id.Name) {
+			bad = append(bad, "forbidden identifier "+id.Name)
+		}
+		return true
+	})
+	for _, decl := range file.Decls {
+		fn, _ := decl.(*ast.FuncDecl)
+		// Track Worker projections and aliases within each function. Incoming
+		// WorkerReport.State and WorkerCommand.State are separate authorities.
+		worker := map[string]bool{}
+		state := map[string]bool{}
+		var fromWorker func(ast.Expr) bool
+		fromWorker = func(e ast.Expr) bool {
+			switch x := e.(type) {
+			case *ast.Ident:
+				return worker[x.Name]
+			case *ast.ParenExpr:
+				return fromWorker(x.X)
+			case *ast.StarExpr:
+				return fromWorker(x.X)
+			case *ast.UnaryExpr:
+				return fromWorker(x.X)
+			case *ast.SelectorExpr:
+				return x.Sel.Name == "Worker"
+			case *ast.CallExpr:
+				id, ok := x.Fun.(*ast.Ident)
+				return ok && id.Name == "projectWorker"
+			}
+			return false
+		}
+		hasState := func(n ast.Node) bool {
+			found := false
+			ast.Inspect(n, func(node ast.Node) bool {
+				if unary, ok := node.(*ast.UnaryExpr); ok && unary.Op == token.AND {
+					return false
+				}
+				if id, ok := node.(*ast.Ident); ok && state[id.Name] {
+					found = true
+				}
+				if sel, ok := node.(*ast.SelectorExpr); ok && sel.Sel.Name == "State" && fromWorker(sel.X) {
+					found = true
+				}
+				return true
+			})
+			return found
+		}
+		if fn != nil {
+			// A fixed point covers aliases declared before a later assignment. The
+			// syntactic scope is conservative: shadowed aliases remain protected.
+			for changed := true; changed; {
+				changed = false
+				mark := func(names []ast.Expr, values []ast.Expr) {
+					for i, lhs := range names {
+						id, ok := lhs.(*ast.Ident)
+						if !ok {
+							continue
+						}
+						j := i
+						if len(values) == 1 {
+							j = 0
+						}
+						if j >= len(values) {
+							continue
+						}
+						if fromWorker(values[j]) && !worker[id.Name] {
+							worker[id.Name] = true
+							changed = true
+						}
+						if hasState(values[j]) && !state[id.Name] {
+							state[id.Name] = true
+							changed = true
+						}
+					}
+				}
+				ast.Inspect(fn, func(n ast.Node) bool {
+					switch x := n.(type) {
+					case *ast.ValueSpec:
+						if typ, ok := x.Type.(*ast.Ident); ok && typ.Name == "Worker" {
+							for _, name := range x.Names {
+								if !worker[name.Name] {
+									worker[name.Name] = true
+									changed = true
+								}
+							}
+						}
+						var names []ast.Expr
+						for _, id := range x.Names {
+							names = append(names, id)
+						}
+						mark(names, x.Values)
+					case *ast.Field:
+						typ := x.Type
+						if ptr, ok := typ.(*ast.StarExpr); ok {
+							typ = ptr.X
+						}
+						if id, ok := typ.(*ast.Ident); ok && id.Name == "Worker" {
+							for _, name := range x.Names {
+								if !worker[name.Name] {
+									worker[name.Name] = true
+									changed = true
+								}
+							}
+						}
+					case *ast.AssignStmt:
+						mark(x.Lhs, x.Rhs)
+					}
+					return true
+				})
+			}
+		}
+		ast.Inspect(decl, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				value, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					return true
+				}
+				// SQL is normalized into words, including quoted identifiers. Writes
+				// include REPLACE and conflict-updates; constants are checked as well.
+				sql := strings.Join(strings.FieldsFunc(strings.ToLower(value), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }), " ")
+				words := " " + sql + " "
+				if filepath.Base(path) != "worker_commands.go" {
+					for _, write := range []string{"insert into worker_commands", "insert or replace into worker_commands", "replace into worker_commands", "update worker_commands", "delete from worker_commands"} {
+						if strings.Contains(words, " "+write+" ") {
+							bad = append(bad, "worker_commands write outside worker_commands.go")
+						}
+					}
+				}
+				if filepath.Base(path) != "reply_deadlines.go" && strings.Contains(words, " worker_reports ") && strings.Contains(words, " select ") {
+					readsState := strings.Contains(words, " state ") || strings.Contains(value, "*")
+					if readsState && !(fn != nil && fn.Name.Name == "projectWorker" && sql == "select adapter host_id state sub_state reason detail_json reported_at_us from worker_reports where member_id") {
+						bad = append(bad, "worker_reports.state read outside the display projection")
+					}
+				}
+			}
+			if filepath.Base(path) != "reply_deadlines.go" && fn != nil {
+				var decision ast.Node
+				switch x := n.(type) {
+				case *ast.IfStmt:
+					decision = x.Cond
+				case *ast.ForStmt:
+					decision = x.Cond
+				case *ast.SwitchStmt:
+					decision = x.Tag
+				case *ast.CaseClause:
+					for _, expr := range x.List {
+						if hasState(expr) {
+							bad = append(bad, "worker state controls a case")
+						}
+					}
+				}
+				if decision != nil && hasState(decision) {
+					bad = append(bad, "worker state controls a decision")
+				}
+			}
+			return true
+		})
+	}
+	return bad, nil
+}
+
+func TestP6RoomStructuralRules(t *testing.T) {
+	for _, pkg := range []string{"chat", "httpapi"} {
+		err := filepath.WalkDir(filepath.Join("..", pkg), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			bad, err := p6StructuralViolations(path, "")
+			if err != nil {
+				return err
+			}
+			for _, violation := range bad {
+				t.Errorf("%s: %s", path, violation)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestP6StructuralGuardMutations(t *testing.T) {
+	for _, name := range []string{"fence", "HTTPFence", "control_owner", "recoveryAuthority", "effect_authority", "sessionBinding", "ErrSessionFenceExtra"} {
+		if !p6ForbiddenName(name) {
+			t.Errorf("missed identifier %s", name)
+		}
+	}
+	for _, name := range []string{"ErrSessionFence", "ErrBridgeServiceFence", "defence", "bindings", "controlOwnership", "recoveryAuthorities", "effectAuthoritative"} {
+		if p6ForbiddenName(name) {
+			t.Errorf("false positive %s", name)
+		}
+	}
+	cases := []struct {
+		name, source string
+		bad          bool
+	}{
+		{"comments and strings", "package chat; // fence binding\n var text = `control_owner`", false},
+		{"identifier", "package chat; var controlOwner int", true},
+		{"write", "package chat; const query = `UPDATE worker_commands SET state=?`", true},
+		{"delete", "package chat; const query = `DELETE FROM worker_commands WHERE command_id=?`", true},
+		{"SQL decision", "package chat; const query = `SELECT member_id FROM worker_reports WHERE state='running'`", true},
+		{"projection decision", "package chat; func f(m Member) { if m.Worker.State == `running` {} }", true},
+		{"alias decision", "package chat; func f(m Member) { w := m.Worker; s := w.State; allowed := s == `running`; if allowed {} }", true},
+		{"switch decision", "package chat; func f(w *Worker) { switch w.State { case `running`: } }", true},
+		{"display", "package chat; func f(m Member) string { return m.Worker.State }", false},
+		{"command decision", "package chat; func f(command WorkerCommand) { if command.State == `pending` {} }", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bad, err := p6StructuralViolations("other.go", tc.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (len(bad) > 0) != tc.bad {
+				t.Fatalf("violations = %v; want bad=%v", bad, tc.bad)
+			}
+		})
+	}
+}
