@@ -1,10 +1,7 @@
-import {expect, test, type APIRequestContext, type Page, type Route} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {openMemberCard, personRow} from "./member-card-helpers";
 
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
-const worker = "opencode-worker a1b2c3";
-const managedWorker = "claude-live 6b4ffc41";
 
 /*
 AT-144 cases, in the owner's words:
@@ -140,24 +137,10 @@ test("T-2 a question re-read after an already-answered result shows one warning 
   await expect(notice).toHaveCount(0);
 });
 
-test("T-3 a refused agent check says so and Check again sends exactly one new check", async ({page}) => {
-  let inspections = 0, refuse = true;
-  await page.route("**/api/v1/services/svc_manager/commands", route => {
-    const input = route.request().postDataJSON();
-    if (input?.operation_id !== "worker.inspect") return route.continue();
-    inspections++;
-    return refuse ? route.fulfill({status: 403, json: {error: {code: "fixture_secret", message: "raw inspect refusal"}}}) : route.continue();
-  });
-  await connected(page);
-  if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
-  await expect.poll(() => inspections).toBeGreaterThan(0);
-  await personRow(page, managedWorker).getByRole("button", {name: `Actions for ${managedWorker}`}).click();
-  const failure = page.getByText("Couldn't check this agent.", {exact: true});
-  await expect(failure).toBeVisible();
-  const before = inspections;
-  refuse = false;
-  await page.getByRole("button", {name: "Check again", exact: true}).click();
-  await expect.poll(() => inspections).toBe(before + 1);
+test("P6 R-34/R-35: a refused host read shows one stale notice and Refresh retries explicitly", async ({page}) => {
+  let reads=0,refuse=true;
+  await page.route(url=>url.pathname.endsWith("/api/v1/hosts"),route=>{reads++;return refuse?route.fulfill({status:403,json:{error:{code:"fixture_secret",message:"raw inspect refusal"}}}):route.continue();});
+  await connected(page);const notice=staleNotice(page);await expect(notice).toHaveCount(1);await expect(notice).not.toContainText(raw);const before=reads;refuse=false;await notice.getByRole("button",{name:"Refresh",exact:true}).click();await expect.poll(()=>reads).toBe(before+1);await expect(notice).toHaveCount(0);
 });
 
 test("T-4 a failed Retry exact request reports its plain error beside the retry", async ({page, request}) => {
@@ -196,24 +179,8 @@ test("T-5 denied notifications are off and disabled in Settings with the browser
   await expect(settings.getByText("Your browser blocked notifications for this page.", {exact: true})).toBeVisible();
 });
 
-async function conversation(page: Page) {
-  if (test.info().project.name === "phone") await page.getByRole("button", {name: "Members", exact: true}).click();
-  const card = await openMemberCard(page, personRow(page, worker));
-  await card.getByRole("button", {name: "Conversation", exact: true}).click();
-  return page.getByRole("dialog", {name: `Conversation with ${worker}`});
-}
-
-test("T-6 a failed room-action read has an inline Retry which restores the action list", async ({page, request}) => {
-  await request.post(`${origin()}/test/managed-conversation`, {data: {action: "room-actions-fail"}});
-  await connected(page);
-  const panel = await conversation(page);
-  const failure = panel.getByText("Couldn't load what this turn did.", {exact: true});
-  await expect(failure).toBeVisible();
-  await request.post(`${origin()}/test/managed-conversation`, {data: {action: "room-actions-ok"}});
-  await panel.getByRole("button", {name: "Retry", exact: true}).click();
-  await expect(failure).toHaveCount(0);
-  await expect(panel.getByText(/sent 2, acknowledged 1/)).toBeVisible();
-});
+// P6 R-35 withdraws T-6: the Conversation room-action panel and its Retry
+// are removed. Room-message/reaction/read-mark failure assertions remain.
 
 type Failure = {name: string; status: number; code: string; expected: string | RegExp; message?: string; details?: Record<string, unknown>};
 const visibleFailures: Failure[] = [

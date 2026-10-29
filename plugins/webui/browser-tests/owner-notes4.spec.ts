@@ -361,16 +361,12 @@ test("A24: an old snapshot cannot roll back a successful newer avatar save",asyn
  try{await page.request.post(`${mock}/test/member`,{data:{member_id:"mem_codex",description:"Trigger canonical reread"}});await pending;await picture.check();await dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true}).click();await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);const avatar=page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');await expect(avatar).toHaveAttribute("src",src);const finished=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/api/v1/snapshot"));release();await (await finished).finished();await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(avatar).toHaveAttribute("src",src);}finally{release();}
 });
 
-test("Add agent has its full form on the first frame and does not jump when apps load", async ({page}) => {
+test("P6 R-46: Add agent keeps its first-frame form and geometry while capabilities load", async ({page}) => {
   await loadDemo(page);
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
-  // Hold the actual app catalog read. The service catalog may already be
-  // warm from Members, but these app choices have not been requested yet.
-  await page.route(url => /\/api\/v1\/services\/[^\/]+\/commands$/.test(url.pathname), async (route) => {
-    if (route.request().postDataJSON().operation_id === "worker.spawn-options") await waiting;
-    await route.continue();
-  });
+  // Preserve the standing first-frame/layout oracle; hold P6 host capability reads.
+  await page.route(url => url.pathname.endsWith("/api/v1/hosts"), async route => {await waiting;await route.continue();});
   await page.evaluate(() => {
     const show = HTMLDialogElement.prototype.showModal;
     HTMLDialogElement.prototype.showModal = function () {
@@ -384,13 +380,13 @@ test("Add agent has its full form on the first frame and does not jump when apps
     await members(page);
     await page.getByRole("button", {name: "Add agent", exact: true}).click();
     const dialog = page.getByRole("dialog", {name: "Add agent", exact: true});
-    await expect(dialog.getByRole("combobox", {name: "App", exact: true})).toContainText("Loading the apps…");
+    await expect(dialog.getByRole("status")).toHaveText("Loading…");
     const first = await page.evaluate(() => (window as unknown as {firstAgentFrame: {height: number; hasForm: boolean}}).firstAgentFrame);
     expect(first.hasForm).toBe(true);
     const loadingHeight = (await dialog.boundingBox())!.height;
     expect(Math.abs(loadingHeight - first.height)).toBeLessThanOrEqual(2);
     release();
-    await expect(dialog.getByRole("combobox", {name: "App", exact: true})).toContainText("Claude Code");
+    await expect(dialog.getByRole("combobox", {name: "Template", exact: true})).toHaveValue("claude");
     expect(Math.abs((await dialog.boundingBox())!.height - first.height)).toBeLessThanOrEqual(2);
   } finally { release(); }
 });
@@ -445,7 +441,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.keyboard.press("Escape");
     await members(page);
     await page.getByRole("button", {name: "Add agent", exact: true}).click();
-    await expect(page.getByRole("dialog", {name: "Add agent", exact: true}).getByRole("combobox", {name: "App", exact: true})).toContainText("Claude Code");
+    await expect(page.getByRole("dialog", {name: "Add agent", exact: true}).getByRole("combobox", {name: "Template", exact: true})).toHaveValue("claude");
     expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
     await page.getByRole("dialog", {name: "Add agent", exact: true}).getByRole("button", {name: "Cancel", exact: true}).click();
     const details = await editCodex(page);
