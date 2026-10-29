@@ -623,8 +623,13 @@ func TestP4cOwnUncertainTimeout(t *testing.T) {
 	r.setMode("accept")
 	r.waitDiagnostic(regexp.MustCompile(`^Codex didn't answer within 30 s; the mail will be handed over again\.$`), 45*time.Second)
 	calls := r.waitCalls(2, 90*time.Second)
+	// connector.md §4 (8dcd5be): the next hand-over is spaced from the start of
+	// the uncertain one, so after the 30 s wait (at least the 30 s default
+	// fetch_interval_ms) it follows at once, not a further interval later.
 	if took := time.Since(started); took < 29*time.Second {
 		t.Errorf("the hand-over was abandoned after %s, before the 30 s bound", took)
+	} else if took > 36*time.Second {
+		t.Errorf("after the 30 s uncertain wait the same messages land again at once, took %s", took)
 	}
 	batch := r.checkHandOver(calls[1])
 	if batch == hungBatch || !strings.Contains(calls[1].message, "p4c-uncertain-timeout") {
