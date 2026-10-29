@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -72,6 +73,7 @@ type deliveryActor struct {
 	unloadedReads                       bool
 	summary                             connectorchat.LandingSummary
 	dirty                               bool
+	summaryRequested                    atomic.Bool
 	nextCheck, nextDue, retryAt         time.Time
 	pending                             *connectorchat.DeliveryRecord
 	prompt                              connectorchat.Prompt
@@ -127,6 +129,11 @@ func (room *Room) notifyDelivery(kind string) {
 	a := room.delivery
 	room.mu.RUnlock()
 	if a != nil {
+		if kind == "hint" || kind == "reset" {
+			// Preserve summary invalidation even when a state wake already
+			// occupies the one-slot channel, including during an HTTP call.
+			a.summaryRequested.Store(true)
+		}
 		// These are coalescible wake hints. Never wait here: reattachment or
 		// status publication may be completing the actor's own HTTP request.
 		// Session identity and current state are re-read at every evaluation.
@@ -469,6 +476,9 @@ func (a *deliveryActor) load(ctx context.Context) bool {
 }
 
 func (a *deliveryActor) step(ctx context.Context, now time.Time) {
+	if a.summaryRequested.Swap(false) {
+		a.dirty = true
+	}
 	if a.skipPlan {
 		a.skipPlan = false
 		return
