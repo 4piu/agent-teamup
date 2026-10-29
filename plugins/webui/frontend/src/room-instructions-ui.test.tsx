@@ -1,0 +1,42 @@
+// @vitest-environment jsdom
+import {act} from "react";
+import {createRoot, type Root} from "react-dom/client";
+import {afterEach, beforeEach, expect, it, vi} from "vitest";
+import {RoomInstructionsSettings} from "./room-instructions-ui";
+import {RoomInstructionsStore} from "./room-instructions";
+import {HTTPError, type RoomTransport} from "./transport";
+import type {RoomInstructions, RoomSnapshot} from "./types";
+(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
+let host: HTMLDivElement, root: Root;
+const policy = (revision=1,text="Original"): RoomInstructions => ({room_id:"p",revision,text,author_role:"operator",author_member_id:null,updated_at:"2026-10-29T07:00:00Z"});
+beforeEach(()=>{host=document.createElement("div");document.body.append(host);root=createRoot(host);});
+afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.useRealTimers();});
+async function edit(value: string) {
+  const input=host.querySelector("textarea")!;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});
+}
+async function click(text: string) {const button=[...host.querySelectorAll("button")].find(b=>b.textContent===text);expect(button).toBeTruthy();await act(async()=>button!.click());}
+async function setup() {
+  let current=policy();
+  const fetchJSON=vi.fn(async()=>current);
+  const store=new RoomInstructionsStore({fetchJSON} as unknown as RoomTransport);
+  store.accept(current);
+  await act(async()=>root.render(<RoomInstructionsSettings store={store} snapshot={{caller:{role:"operator"}} as RoomSnapshot}/>));
+  return {store,fetchJSON,set:(value:RoomInstructions)=>{current=value;}};
+}
+it("R-5 shows the revision and a delayed save is read-only with Saving, then Saved for 3s", async()=>{
+  vi.useFakeTimers();const {fetchJSON,set}=await setup();expect(host.textContent).toContain("Revision 1");
+  await edit("Draft");let finish!:(value:RoomInstructions)=>void;
+  fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  await click("Save");expect(host.querySelector("textarea")!.readOnly).toBe(true);expect(host.textContent).toContain("Saving…");
+  set(policy(2,"Draft"));await act(async()=>finish(policy(2,"Draft")));
+  expect(host.textContent).toContain("Saved");await act(async()=>vi.advanceTimersByTime(3000));expect(host.textContent).not.toContain("Saved");
+});
+it("R-4/R-5 conflict preserves text and Reload reads instructions while keeping the draft", async()=>{
+  const {fetchJSON,set,store}=await setup();await edit("My edit");set(policy(2,"Elsewhere"));
+  fetchJSON.mockRejectedValueOnce(new HTTPError(409,{error:{code:"revision_conflict"}}));await click("Save");
+  expect(host.querySelector("textarea")!.value).toBe("My edit");expect(host.textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
+  expect(host.textContent).not.toContain("Keep mine");expect(host.textContent).not.toContain("Use theirs");
+  const count=fetchJSON.mock.calls.length;await click("Reload");expect(fetchJSON.mock.calls.length).toBe(count+1);
+  expect(host.querySelector("textarea")!.value).toBe("My edit");expect(store.current().value?.revision).toBe(2);
+});

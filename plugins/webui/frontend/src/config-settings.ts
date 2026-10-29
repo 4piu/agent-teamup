@@ -1,0 +1,99 @@
+import type {ConfigDocument as ConfigBase, PluginStatus as PluginBase} from "./types";
+import {HTTPError, type RoomTransport} from "./transport";
+import {failureText, OwnWording} from "./failure";
+
+export interface ConfigEntry {
+  key: string; saved: unknown; running: unknown; default: unknown;
+  start_only: boolean; applies_at_next_start: boolean; meaning: string;
+}
+export interface ConfigDocument extends ConfigBase {problems: string[]; entries: ConfigEntry[]}
+interface PluginStatus extends PluginBase {display_name?: string}
+
+export const changedElsewhere = "Changed elsewhere. Your edit is kept. Reload to see the new value.";
+export const formatConfigValue = (value: unknown): string => value === null ? "none" : JSON.stringify(value) ?? "none";
+export interface ConfigEdit {expected_revision: string; values: Record<string, unknown>}
+export interface ConfigFailure {messages: string[]; problems: string[]; action?: "reload" | "retry"}
+export function configSaveFailure(error: unknown, key: string): ConfigFailure {
+  if (error instanceof HTTPError) {
+    const body = error.document as {error?: {code?: string}; problems?: string[]};
+    const code = body?.error?.code;
+    if (error.status === 409 && code === "config_edited") return {messages:["The configuration files were edited. Run teamup config reload first."],problems:[],action:"reload"};
+    if (error.status === 409 && code === "config_stale") return {messages:["The configuration changed. Reload it and try again."],problems:[],action:"reload"};
+    if (error.status === 403 && code === "forbidden") return {messages:["Only the room's owner can change settings."],problems:[]};
+    if (error.status === 422 && code === "config_invalid") {
+      const messages: string[] = [], problems: string[] = [], prefix = `: ${key}: `;
+      for (const line of body.problems ?? []) {
+        const at = line.indexOf(prefix);
+        if (at >= 0) messages.push(line.slice(at + prefix.length)); else problems.push(line);
+      }
+      return {messages,problems};
+    }
+  }
+  return {messages:[failureText(error)],problems:[],action:"retry"};
+}
+interface View {
+  document?: ConfigDocument;
+  error?: string;
+  plugins: PluginStatus[];
+  pluginError?: string;
+  pluginsLoading: boolean;
+  saving?: string;
+  reloading?: boolean;
+  reloadText?: string;
+  reloadProblems?: string[];
+  problems: string[];
+}
+/** One configuration owner. Revisions are opaque; request order, never revision sorting,
+ * retires stale reads. A write fences event-driven reads until its answer arrives. */
+export class ConfigSettingsStore {
+  private view: View = {plugins:[],problems:[],pluginsLoading:true};
+  private listeners = new Set<()=>void>();
+  private read = 0;
+  private invalidated = false;
+  constructor(private readonly transport: RoomTransport) {}
+  current = (): View => this.view;
+  subscribe = (listener: ()=>void) => {this.listeners.add(listener);return ()=>{this.listeners.delete(listener);};};
+  private publish(next: Partial<View>) {this.view = {...this.view,...next};for (const listener of this.listeners) listener();}
+  async load(): Promise<void> {
+    if (this.view.saving || this.view.reloading) {this.invalidated = true;return;}
+    await this.readDocument();
+  }
+  private async readDocument(): Promise<ConfigDocument | undefined> {
+    const request = ++this.read;
+    try {
+      const document = await this.transport.fetchJSON<ConfigDocument>("/api/v1/config");
+      if (request !== this.read) return;
+      this.publish({document,error:undefined});return document;
+    } catch (error) {if (request === this.read) this.publish({error:failureText(error)});}
+  }
+  async loadPlugins(): Promise<void> {
+    try {const result = await this.transport.fetchJSON<{plugins:PluginStatus[]}>("/api/v1/plugins");this.publish({plugins:result.plugins,pluginError:undefined,pluginsLoading:false});}
+    catch (error) {this.publish({pluginError:failureText(error),pluginsLoading:false});}
+  }
+  async save(edit: ConfigEdit): Promise<ConfigDocument> {
+    if (this.view.saving || this.view.reloading) throw new OwnWording("Wait for the current change to finish.");
+    const key = Object.keys(edit.values)[0];
+    this.read++;this.publish({saving:key,problems:[]});
+    let confirmed = false;
+    try {
+      await this.transport.fetchJSON("/api/v1/config/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(edit)});
+      const document = await this.readDocument();
+      if (!document) throw new OwnWording(this.view.error ?? "The configuration could not be read.");
+      confirmed = true;return document;
+    } catch (error) {this.publish({problems:configSaveFailure(error,key).problems});throw error;}
+    finally {
+      const refresh = this.invalidated;this.invalidated = false;this.publish({saving:undefined});
+      if (refresh && !confirmed) void this.load();
+    }
+  }
+  async reload(): Promise<void> {
+    if (this.view.saving || this.view.reloading) return;
+    this.read++;this.publish({reloading:true,reloadText:undefined,reloadProblems:[],problems:[]});
+    try {
+      const result = await this.transport.fetchJSON<{outcome:"applied"|"unchanged"|"refused";problems:string[]}>("/api/v1/config:reload",{method:"POST"});
+      this.publish({reloadText:result.outcome === "applied" ? "Reloaded." : result.outcome === "unchanged" ? "Nothing changed." : "Reload refused:",reloadProblems:result.problems});
+      await this.readDocument();
+    } catch (error) {this.publish({reloadText:failureText(error)});}
+    finally {this.invalidated = false;this.publish({reloading:false});}
+  }
+}

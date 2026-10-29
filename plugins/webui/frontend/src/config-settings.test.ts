@@ -1,0 +1,48 @@
+import {expect, it, vi} from "vitest";
+import {ConfigSettingsStore, configSaveFailure, formatConfigValue} from "./config-settings";
+import {HTTPError, type RoomTransport} from "./transport";
+const config = (revision = "r1", saved = 10) => ({revision,problems:[],templates:{one:{harness_id:"codex"}},plugins:{},entries:[{key:"timeout_ms",saved,running:10,default:10,start_only:false,applies_at_next_start:false,meaning:"Delay in milliseconds."}]});
+function setup() {
+  let doc = config();
+  const fetchJSON = vi.fn(async (_path: string, _init?: RequestInit): Promise<unknown> => doc);
+  const store = new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  return {store,fetchJSON,set:(value: ReturnType<typeof config>)=>{doc=value;}};
+}
+it("R-1/R-7 formats stored JSON without time conversion", () => {
+  expect(formatConfigValue(null)).toBe("none");expect(formatConfigValue("hello")).toBe('"hello"');expect(formatConfigValue(12000)).toBe("12000");
+});
+it("R-2 serializes one exact entry save and publishes only after confirmation and reread", async () => {
+  const {store,fetchJSON,set} = setup();await store.load();
+  let confirm!: (value: unknown)=>void;
+  fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{confirm=resolve;}));
+  const saving = store.save({expected_revision:"r1",values:{timeout_ms:20}});
+  expect(store.current().saving).toBe("timeout_ms");expect(store.current().document?.entries[0].saved).toBe(10);
+  await store.load(); // a config.changed event must not publish before the PUT's 200
+  expect(fetchJSON).toHaveBeenCalledTimes(2);
+  set(config("r2",20));confirm({revision:"r2",lines:[]});await saving;
+  expect(fetchJSON.mock.calls[1]).toEqual(["/api/v1/config/settings",expect.objectContaining({method:"PUT",body:JSON.stringify({expected_revision:"r1",values:{timeout_ms:20}})})]);
+  expect(store.current().document?.entries[0].saved).toBe(20);expect(store.current().saving).toBeUndefined();
+});
+it("R-2 refuses concurrent writes and keeps the prior confirmed document on rejection", async () => {
+  const {store,fetchJSON} = setup();await store.load();let reject!: (error: unknown)=>void;
+  fetchJSON.mockImplementationOnce(()=>new Promise((_resolve,no)=>{reject=no;}));
+  const saving = store.save({expected_revision:"r1",values:{timeout_ms:20}});
+  await expect(store.save({expected_revision:"r1",values:{timeout_ms:30}})).rejects.toThrow();
+  reject(new HTTPError(409,{error:{code:"config_stale"}}));await expect(saving).rejects.toThrow();
+  expect(store.current().document?.entries[0].saved).toBe(10);expect(fetchJSON).toHaveBeenCalledTimes(2);
+});
+it("R-3 reload handles refused 200 and rereads config, without another write", async () => {
+  const {store,fetchJSON} = setup();await store.load();fetchJSON.mockResolvedValueOnce({outcome:"refused",revision:"r1",lines:[],problems:["settings.json: wrong"]});
+  await store.reload();expect(store.current().reloadText).toBe("Reload refused:");expect(store.current().reloadProblems).toEqual(["settings.json: wrong"]);
+  expect(fetchJSON.mock.calls.slice(1).map(([path,init])=>[path,init?.method??"GET"])).toEqual([["/api/v1/config:reload","POST"],["/api/v1/config","GET"]]);
+});
+it.each([["applied","Reloaded."],["unchanged","Nothing changed."]])("R-3 reload %s", async (outcome,text) => {
+  const {store,fetchJSON}=setup();fetchJSON.mockResolvedValueOnce({outcome,revision:"r1",lines:[],problems:[]});await store.reload();expect(store.current().reloadText).toBe(text);
+});
+it("R-3 routes only this key's 422 problems under the field", () => {
+  const result = configSaveFailure(new HTTPError(422,{error:{code:"config_invalid"},problems:["settings.json: timeout_ms: too small","settings.json: other: unknown key"]}),"timeout_ms");
+  expect(result).toEqual({messages:["too small"],problems:["settings.json: other: unknown key"]});
+});
+it.each([[409,"config_edited","The configuration files were edited. Run teamup config reload first.","reload"],[409,"config_stale","The configuration changed. Reload it and try again.","reload"],[403,"forbidden","Only the room's owner can change settings.",undefined],[500,"internal","The room had a problem with this. Try again; if it keeps happening, restart the room.","retry"]])("R-3 %s %s", (status,code,text,action) => {
+  const result=configSaveFailure(new HTTPError(status as number,{error:{code}}),"timeout_ms");expect(result.messages).toEqual([text]);expect(result.action).toBe(action);
+});
