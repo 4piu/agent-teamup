@@ -21,7 +21,7 @@ beforeEach(()=>{
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.useRealTimers();delete (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT;});
 const doc = (name: string | null = null):ConfigDocument=>({revision:"opaque",problems:[],plugins:{},templates:{},entries:[{key:"display_name",saved:name,running:name,default:null,start_only:false,applies_at_next_start:false,meaning:"null shows none"}]});
-const person = (extra:Partial<Member>={}):Member=>({id:"mem_person",display_name:"Ada",description:"",avatar_seed:null,kind:"human",revision:1,membership:"active",presence:"online",activity:null,runtime:null,delivery_paused:false,control_mode:null,authority_epoch:1,created_at:"2026-10-29T00:00:00Z",updated_at:"2026-10-29T00:00:00Z",last_online_at:null,...extra});
+const person = (extra:Partial<Member>={}):Member=>({id:"mem_person",display_name:"Ada",description:"",avatar_seed:null,kind:"human",revision:1,membership:"active",presence:"online",activity:null,runtime:null,mail_paused:false,worker:null,control_mode:null,authority_epoch:1,created_at:"2026-10-29T00:00:00Z",updated_at:"2026-10-29T00:00:00Z",last_online_at:null,...extra});
 const wire = (fetchJSON:unknown=vi.fn(async()=>doc()))=>({fetchJSON} as unknown as RoomTransport);
 async function fill(input:HTMLInputElement|HTMLTextAreaElement,value:string){await act(async()=>{Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});}
 async function submit(){await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));}
@@ -106,7 +106,7 @@ describe("W-1 channel instruction R-4/R-5",()=>{
 describe("W-1 controller confirmation fences R-2/R-4/R-8",()=>{
  it("maps GET 404 for a known channel to an empty revision-0 editor without swallowing a missing channel",async()=>{
   const controller=new RoomController(wire(vi.fn(async()=>{throw new HTTPError(404,{error:{code:"not_found"}});})));
-  Object.assign(controller,{state:{...controller.current(),snapshot:{channels:[{id:"chn_known"}],instructions:[]}}});
+  Object.assign(controller,{state:{...controller.current(),snapshot:{members:[],channels:[{id:"chn_known"}],instructions:[]}}});
   await expect(controller.channelInstruction("chn_known")).resolves.toMatchObject({channel_id:"chn_known",text:"",revision:0});
   await expect(controller.channelInstruction("chn_missing")).rejects.toBeInstanceOf(HTTPError);
  });

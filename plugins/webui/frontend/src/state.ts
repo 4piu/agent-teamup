@@ -1,8 +1,7 @@
-import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
+import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, InboxPage, InboxView, LiveMember, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
-import {ConversationController, LastTurnStore, RuntimePort, resultOf, type Clock} from "./conversation";
-import type {WorkerProcessPage} from "./types";
-import {managerOperation, managerService, RuntimeController} from "./runtime";
+import {RuntimeController} from "./runtime";
+import {WorkerCommands} from "./worker-commands";
 import {SidebarOrderStore} from "./sidebar-order";
 import {RoomInstructionsStore} from "./room-instructions";
 import {ProjectStore} from "./project";
@@ -23,10 +22,6 @@ const disconnectAfterAttempts = 3;
 const acknowledgeBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
 export const userRetryFeedbackMinimumMilliseconds = 1_000;
-const lastTurnCommandOperations=new Set(["worker.message","worker.message-steer","worker.message-resend","worker.message-discard","worker.message-cancel","controller.stop-task","controller.pause","controller.acquire","controller.release"]);
-export function lastTurnCommandBinding(command:Pick<import("./types").ServiceCommand,"operation_id"|"arguments">):string|undefined {const id=command.arguments?.binding_id;return lastTurnCommandOperations.has(command.operation_id)&&typeof id==="string"?id:undefined;}
-
-
 function activeChannels(snapshot: RoomSnapshot): Channel[] {
   return snapshot.channels.filter((channel) => channel.status !== "archived" && !channel.archived_at);
 }
@@ -54,7 +49,15 @@ function validLiveSnapshot(value: LiveSnapshot): boolean {
 function validLiveMember(value: LiveMember): boolean {
   return typeof value === "object" && value !== null && typeof value.id === "string" && value.id.length > 0 &&
     ["active", "dismissed"].includes(value.membership) && ["online", "offline"].includes(value.presence) &&
-    validActivity(value.activity) && validRuntime(value.runtime) && typeof value.delivery_paused === "boolean";
+    validActivity(value.activity) && validRuntime(value.runtime) && typeof value.mail_paused === "boolean" && validWorker(value.worker);
+}
+
+function validWorker(value:LiveMember["worker"]):boolean {
+  const nullable=(field:unknown)=>field===null||typeof field==="string";
+  return value===null || typeof value==="object" && value!==null && ["starting","running","recovering","stopped","needs_you"].includes(value.state) &&
+    ["idle","busy",null].includes(value.sub_state) && nullable(value.reason) && nullable(value.model) && nullable(value.effort) &&
+    typeof value.host_id==="string" && value.host_id.startsWith("svc_") && ["claude-stream-json","codex-app-server","copilot-acp","opencode-service"].includes(value.adapter) &&
+    typeof value.reported_at==="string" && Number.isFinite(Date.parse(value.reported_at)) && Array.isArray(value.quota) && value.quota.every(entry=>typeof entry==="object"&&entry!==null&&typeof entry.account==="string"&&typeof entry.figure==="string"&&typeof entry.as_of==="string"&&Number.isFinite(Date.parse(entry.as_of)));
 }
 
 function validRuntime(value: LiveMember["runtime"]): boolean {
@@ -138,8 +141,6 @@ export class RoomController {
     this.patch({});
   }
   private readonly pendingMessages = new Map<string, {request: MessageCreateRequest; files: File[]; idempotencyKey: string; state: "sending" | "uncertain"; progress?: {loaded: number; total?: number}}>();
-  private readonly pendingMemberActions = new Map<string, {path: string; body: string}>();
-  private readonly preparingMembers = new Set<string>();
   private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}; instruction: string};
   // The current copy of each question batch seen from any source (history,
   // explicit reads, the queue, mutation results); see newerBatch.
@@ -154,29 +155,13 @@ export class RoomController {
   readonly configSettings: ConfigSettingsStore;
   readonly roomInstructions: RoomInstructionsStore;
   readonly agentsAfterRestart: AgentsAfterRestartStore;
-  /** The newest turn of each managed worker, for the member rows (AT-77). */
-  readonly lastTurns: LastTurnStore;
-  private readonly managerPort: RuntimePort;
-
+  readonly workers: WorkerCommands;
+  private readonly workerMemberReads = new Map<string,{generation:number;dirty:boolean;retired:boolean;promise?:Promise<void>}>();
   private readonly transport: RoomTransport;
   private pendingReset?: {live: LiveSnapshot; cursor: number};
 
-  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined)); this.project = new ProjectStore(transport, () => !this.configSettings.current().saving && !this.configSettings.current().reloading); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
+  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.workers = new WorkerCommands(transport, (key, error) => this.readFailed(key, error), key => this.readSucceeded(key)); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined)); this.project = new ProjectStore(transport, () => !this.configSettings.current().saving && !this.configSettings.current().reloading); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
     this.configSettings.subscribe(() => {if (this.configSettings.current().saving || this.configSettings.current().reloading) this.project.retireReads();});
-    let commandRevisions=new Map<string,number>(), bindingIDs=new Set<string>();
-    this.runtime.subscribe(view=>{const nextBindings=new Set(view.bindings.map(binding=>binding.binding_id));for(const id of bindingIDs)if(!nextBindings.has(id))this.lastTurns.retire(id);bindingIDs=nextBindings;
-      const canReadTurns=managerOperation(managerService(view.plugins,view.services),"worker.turns")!==undefined;if(canReadTurns)for(const binding of view.bindings)this.lastTurns.observe(binding);
-      for(const command of view.commands){if(commandRevisions.get(command.command_id)===command.revision)continue;commandRevisions.set(command.command_id,command.revision);const id=lastTurnCommandBinding(command);if(id)this.lastTurns.trigger(id);}
-      const held=new Set(view.commands.map(command=>command.command_id));for(const id of commandRevisions.keys())if(!held.has(id))commandRevisions.delete(id);
-    }); }
-
-  /** A managed worker's conversation (AT-77), read and written through the manager lane. */
-  openConversation(bindingID: string, memberID: string, clock: Clock): ConversationController {
-    return new ConversationController(this.managerPort, bindingID, clock, () => crypto.randomUUID(), memberID, this.transport);
-  }
-
-  async workerProcesses(bindingID:string, options:{fresh?:boolean;limit?:number;cursor?:string}={}):Promise<WorkerProcessPage> {
-    return resultOf(await this.managerPort.call("worker.processes", {binding_id:bindingID,...options})) as unknown as WorkerProcessPage;
   }
 
   subscribe(listener: (state: RoomView) => void): () => void {
@@ -271,7 +256,7 @@ export class RoomController {
     if (this.refetchTimer !== undefined) this.transport.cancelLater(this.refetchTimer);
     if (this.readStateTimer !== undefined) this.transport.cancelLater(this.readStateTimer);
     this.runtime.stop();
-    this.lastTurns.stop();
+    this.workers.stop();
   }
 
   async selectChannel(channelID: string, retryInitialRead = false): Promise<void> {
@@ -442,45 +427,45 @@ export class RoomController {
     this.patch({submission: undefined});
   }
 
-  async setBYOCPause(memberID: string, paused: boolean): Promise<FenceResult> {
-    const member = this.state.live?.members.find((item) => item.id === memberID) ?? this.state.snapshot?.members.find((item) => item.id === memberID);
-    if (this.state.snapshot?.caller.role !== "operator" || member?.control_mode !== "byoc") throw new OwnWording("Only operator BYOC delivery controls use this action.");
-    if (this.pendingMemberActions.has(memberID) || this.preparingMembers.has(memberID)) throw new OwnWording("Resolve the existing member action first.");
-    this.preparingMembers.add(memberID);
-    this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"sending",message:"Reading current delivery fence…"}}});
-    try {
-      const {fence} = await this.transport.fetchJSON<FenceResult>(`/api/v1/members/${encodeURIComponent(memberID)}/delivery-fence`);
-      const pending = {path:`/api/v1/members/${encodeURIComponent(memberID)}:${paused ? "fence" : "release"}-deliveries`,
-        body:JSON.stringify({expected_revision:fence.revision,operation_token:paused ? crypto.randomUUID() : fence.operation_token})};
-      this.pendingMemberActions.set(memberID,pending);
-      return await this.performMemberAction(memberID,pending);
-    } finally {
-      this.preparingMembers.delete(memberID);
-      if (!this.pendingMemberActions.has(memberID)) {
-        const actions = {...this.state.memberActions}; delete actions[memberID]; this.patch({memberActions:actions});
-      }
-    }
+  async setBYOCPause(memberID:string, paused:boolean):Promise<import("./types").WorkerCommand> {
+    return this.workers.submit(memberID,paused?"pause":"resume",{},crypto.randomUUID());
   }
-  async retryMemberAction(memberID: string): Promise<FenceResult> {
-    const pending = this.pendingMemberActions.get(memberID);
-    if (!pending || this.state.memberActions?.[memberID]?.state !== "uncertain") throw new OwnWording("No uncertain member action to retry.");
-    return this.performMemberAction(memberID,pending);
-  }
-  private async performMemberAction(memberID: string, pending: {path:string;body:string}): Promise<FenceResult> {
-    this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"sending",message:"Applying member action…"}}});
-    try {
-      return await this.transport.fetchJSON<FenceResult>(pending.path,{method:"POST",headers:{"Content-Type":"application/json"},body:pending.body});
-    } catch (error) {
-      if (error instanceof TransportResponseLostError) this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"uncertain",message:"Response lost. Retry only this exact action."}}});
-      throw error;
-    } finally {
-      if (this.state.memberActions?.[memberID]?.state !== "uncertain") {
-        this.pendingMemberActions.delete(memberID);
-        const actions = {...this.state.memberActions}; delete actions[memberID]; this.patch({memberActions:actions});
-      }
-      // The action result is definitive before any presentation refresh.
-      void this.resynchronize("refresh");
+
+  private refreshWorkerMember(memberID: string): Promise<void> {
+    const generation = this.generation;
+    const held = this.workerMemberReads.get(memberID);
+    if (held?.promise && held.generation === generation) {
+      held.dirty = true;
+      return held.promise;
     }
+    const reading: {generation: number; dirty: boolean; retired: boolean; promise?: Promise<void>} = {generation, dirty: false, retired: false};
+    this.workerMemberReads.set(memberID, reading);
+    reading.promise = (async () => {
+      do {
+        reading.dirty = false;
+        reading.retired = false;
+        try {
+          const member = await this.transport.fetchJSON<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`);
+          if (this.stopped || generation !== this.generation) return;
+          if (reading.retired) continue;
+          if (!validLiveMember(member) || member.id !== memberID) throw new Error("The room sent an invalid member update.");
+          const snapshot = this.state.snapshot;
+          const members = snapshot?.members.some(item => item.id === memberID)
+            ? snapshot.members.map(item => item.id === memberID ? member : item)
+            : [...(snapshot?.members ?? []), member];
+          this.patch({
+            ...(this.state.live ? {live: replaceLiveMember(this.state.live, member)} : {}),
+            ...(snapshot ? {snapshot: {...snapshot, members}} : {})
+          });
+          this.readSucceeded(`member:${memberID}`);
+        } catch (error) {
+          if (!this.stopped && generation === this.generation) this.readFailed(`member:${memberID}`, error);
+        }
+      } while (reading.dirty && !this.stopped && generation === this.generation);
+    })().finally(() => {
+      if (this.workerMemberReads.get(memberID) === reading) this.workerMemberReads.delete(memberID);
+    });
+    return reading.promise;
   }
 
   /**
@@ -827,7 +812,6 @@ export class RoomController {
       if (!current()) return;
       opened = true;
       this.retry = 0;
-      this.runtime.setEventStreamConnected(true);
       this.patch({connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
       this.finishUserRetry(generation);
     };
@@ -844,7 +828,8 @@ export class RoomController {
         if (!validLiveSnapshot(live)) throw new Error();
         opened = true;
         this.retry = 0;
-        this.runtime.setEventStreamConnected(true);
+        this.workers.refreshWatched();
+        void this.workers.refreshHosts();
         if (live.cursor_reset === true) {
           // The room could not replay from this tab's cursor: the view is replaced as one step when the room has been re-read.
           if (!Number.isSafeInteger(live.cursor)) throw new Error();
@@ -865,6 +850,7 @@ export class RoomController {
       try {
         const member = parseEvent<LiveMember>(event);
         if (!validLiveMember(member)) throw new Error();
+        const pending = this.workerMemberReads.get(member.id); if (pending) pending.retired = true;
         this.patch({live: replaceLiveMember(this.state.live, member)});
       }
       catch { this.failUserRetry(generation, "response"); this.recoverStream(generation, "The room sent an invalid member update."); }
@@ -881,18 +867,21 @@ export class RoomController {
     source.addEventListener("durable.event", (event) => {
       if (!current() || !requireSnapshotFirst("durable.event")) return;
       try {
-        const document = parseEvent<{sequence: number; event_type?: string; resource_type?: string; resource_id?: string; resource_revision?:number}>(event);
+        const document = parseEvent<{sequence: number; event_type?: string; resource_type?: string; resource_id?: string; resource_revision?:number;correlation_id?:string}>(event);
         if (!Number.isSafeInteger(document.sequence) || document.sequence < this.durableCursor) throw new Error();
         // The durable stream is at-least-once. An equal sequence is the last
         // event observed again and has no new invalidation to apply.
         if (document.sequence === this.durableCursor) return;
         this.durableCursor = document.sequence;
-        // A well-formed service-command event belongs to the runtime, which patches or reads that one command. Its room effects
-        // arrive as their own events, so it re-reads nothing here (AT-126). A malformed envelope does not take this path: it falls
-        // through to the authoritative refetch like any event the Web UI cannot interpret.
-        if(typeof document.event_type==="string"&&document.event_type.startsWith("service.command.")&&document.resource_type==="service_command"&&typeof document.resource_id==="string"&&document.resource_id.length>0){
-          this.runtime.serviceCommandEvent(document.event_type,document.resource_id,document.resource_revision);
+        if(document.event_type==="worker.state"||document.event_type==="worker.command") {
+          if(document.resource_type!=="member"||typeof document.resource_id!=="string"||!document.resource_id || document.event_type==="worker.command"&&(typeof document.correlation_id!=="string"||!document.correlation_id))throw new Error();
+          if(document.event_type==="worker.state")void this.refreshWorkerMember(document.resource_id);
+          else this.workers.commandEvent(document.resource_id,document.correlation_id!);
           return;
+        }
+        if(document.event_type==="host.updated") {
+          if(document.resource_type!=="host"||!document.resource_id?.startsWith("svc_"))throw new Error();
+          void this.workers.refreshHosts();return;
         }
         if (typeof document.event_type === "string" && ["message.accepted", "message.attachment_removed", "channel.deleted"].includes(document.event_type)) {
           this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
@@ -960,7 +949,7 @@ export class RoomController {
   private recoverStream(generation: number, error?: string, probeFirst = false): void {
     if (generation !== this.generation || this.stopped) return;
     this.source?.close();
-    this.runtime.setEventStreamConnected(false);
+
     this.source = undefined;
     // A room that sent something invalid is reported at once; a dropped
     // stream is reported only if reconnecting keeps failing.
@@ -1403,6 +1392,7 @@ export class RoomController {
       patch = {...patch, messages, ...(changed && patch.questionRevision === undefined ? {questionRevision: (this.state.questionRevision ?? 0) + 1} : {})};
     }
     this.state = {...this.state, ...patch};
+    if (patch.snapshot) this.workers.reconcileMembers(new Set(patch.snapshot.members.filter(member => member.membership !== "dismissed").map(member => member.id)));
     this.state.submission = this.messageSubmission(this.state.selectedChannelID);
     this.state.messageSubmissions = Object.fromEntries([...this.pendingMessages.keys()].map((channelID) => [channelID,this.messageSubmission(channelID)!]));
     for (const listener of this.listeners) listener(this.state);

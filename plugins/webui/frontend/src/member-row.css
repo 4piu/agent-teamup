@@ -40,3 +40,6 @@
 .status-popover .status-choice[aria-pressed="true"] { background: var(--primary-soft); }
 
 .member-presence { overflow-wrap: anywhere; font-size: var(--text-sm); color: var(--muted-foreground); }
+
+.person-status {display:flex;align-items:center;gap:var(--space-1);flex-wrap:wrap;justify-content:flex-end;}
+.ui-badge[data-historical] {color:var(--muted-foreground);background:var(--muted);}

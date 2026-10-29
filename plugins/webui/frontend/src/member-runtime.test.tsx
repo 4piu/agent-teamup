@@ -1,33 +1,16 @@
 import {renderToStaticMarkup} from "react-dom/server";
-import {describe, expect, it} from "vitest";
-import {appName, MemberCardBody, memberFacts, nextTurnSetting} from "./member-runtime";
+import {describe, expect, it, vi} from "vitest";
+import {appName, MemberCardBody, memberFacts} from "./member-runtime";
 import type {Member, MemberRuntime} from "./types";
 
 const at = "2026-10-16T12:00:00Z";
 const item = {observed_at: at, source: "test", historical: false};
 const emptyRuntime: MemberRuntime = {harness: null, model: null, context: null, limits: [], plan: null, credits: null, session_cost: null, cwd: null, branch: null, subagents: null, compaction: null, title: null};
 const agent = (runtime: MemberRuntime | null, patch: Partial<Member> = {}): Member => ({id: "mem_a", kind: "agent", display_name: "Ada", avatar_seed: null, membership: "active", authority_epoch: 1, presence: "online",
-  activity: {status: "busy", reason: null, observed_at: at, historical: false}, runtime, delivery_paused: false, control_mode: "byoc", revision: 1, created_at: at, updated_at: at, last_online_at: at, ...patch});
+  activity: {status: "busy", reason: null, observed_at: at, historical: false}, runtime, mail_paused:false,worker:null, control_mode: "byoc", revision: 1, created_at: at, updated_at: at, last_online_at: at, ...patch});
 const runtime = (model: string | null, effort: string | null = null, observed_at = at): MemberRuntime | null => model === null ? null : {...emptyRuntime, model: {id: model, effort, observed_at, source: "test", historical: false}};
-const label = (member: Member, applied?: Parameters<typeof memberFacts>[1]) => Object.fromEntries(memberFacts(member, applied, String).map((fact) => [fact.label, fact]));
+const label = (member: Member) => Object.fromEntries(memberFacts(member, String).map((fact) => [fact.label, fact]));
 const text = (value: unknown) => renderToStaticMarkup(<>{value as never}</>).replace(/<[^>]*>/g, "");
-
-describe("the next turn's setting", () => {
-  it("separates a newer applied setting from the observed turn model", () => {
-    const applied = {model: "gpt-next", reasoning_effort: "high", observed_at: "2026-10-16T12:01:00Z"};
-    expect(nextTurnSetting(runtime("gpt-old"), applied)).toBe("gpt-next · high");
-    const markup = renderToStaticMarkup(<MemberCardBody member={agent(runtime("gpt-old"))} effective={applied} />);
-    expect(markup).toContain('gpt-old <span aria-label="next turn">›</span> gpt-next · high');
-    expect(markup).not.toContain("Next turn:");
-    expect(nextTurnSetting(runtime("gpt-next", "high", "2026-10-16T12:02:00Z"), applied)).toBeUndefined();
-    expect(nextTurnSetting(runtime("gpt-old", null, "2026-10-16T12:02:00Z"), applied)).toBeUndefined();
-    expect(nextTurnSetting(runtime("gpt-old"), undefined)).toBeUndefined();
-  });
-  it("shows a durable applied setting when no runtime model has been observed", () => {
-    const applied = {model: "gpt-next", reasoning_effort: null, observed_at: "2026-10-16T12:01:00Z"};
-    expect(renderToStaticMarkup(<MemberCardBody member={agent(null)} effective={applied} />)).toContain('<span aria-label="next turn">›</span> gpt-next');
-  });
-});
 
 describe("the profile card keeps every detail that left the row", () => {
   const full: MemberRuntime = {
@@ -56,7 +39,7 @@ describe("the profile card keeps every detail that left the row", () => {
     expect(facts["Kind"]).toBeUndefined();
   });
   it("gives presence, activity and delivery, with the time observed and never a 'since'", () => {
-    const facts = label(agent(null, {delivery_paused: true}));
+    const facts = label(agent(null, {mail_paused:true,worker:null}));
     expect(facts["Presence"]).toBeUndefined();
     expect(text(facts["Activity"].value)).toBe(`Observed ${at}`);
     expect(text(facts["Delivery"].value)).toBe("Paused");
@@ -105,4 +88,20 @@ describe("the profile card keeps every detail that left the row", () => {
     expect(markup).toContain('aria-valuetext="72% used, resets ');
     expect(markup).not.toMatch(/Close to the limit|warning/i);
   });
+});
+
+
+it("P6 managed facts show only the confirmed model and one quota line per account",()=>{
+ const now="2026-10-29T14:00:00Z",worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:"confirmed",effort:"high",quota:[{account:"Work",figure:"72% used",as_of:now}],reported_at:now};
+ const member=agent(runtime("old-runtime"),{control_mode:"managed",worker});
+ const facts=label(member);expect(text(facts.Model.value)).toBe("confirmed · high");expect(text(facts.Quota.value)).toBe(`Work · 72% used · as of ${now}`);
+ expect(text(label({...member,worker:{...worker,quota:[]}}).Quota.value)).toBe("not reported by Claude Code");
+});
+
+it("quota greys only the account older than fifteen minutes, including the exact boundary",()=>{
+ const now=Date.parse("2026-10-29T14:00:00Z");vi.spyOn(Date,"now").mockReturnValue(now);
+ try {
+  const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:null,effort:null,quota:[{account:"Current",figure:"50%",as_of:new Date(now-900000).toISOString()},{account:"Old",figure:"80%",as_of:new Date(now-900001).toISOString()}],reported_at:new Date(now).toISOString()};
+  const facts=label(agent(null,{control_mode:"managed",worker}));expect(facts.Quota.historical).toBe(false);expect(facts["Quota 2"].historical).toBe(true);
+ } finally {vi.restoreAllMocks();}
 });

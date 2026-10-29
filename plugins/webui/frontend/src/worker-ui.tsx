@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { RoomController } from "./state";
+import type { HostAdapter, WorkerCommand, WorkerKind } from "./types";
+import { HTTPError, TransportResponseLostError } from "./transport";
+import { failureText } from "./failure";
+import { Alert, Button, Select } from "./ui";
+export const adapterName = (adapter: string) => ({ "claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode" }[adapter] ?? adapter);
+export function workerFailure(error: unknown): string {
+    const message = error instanceof HTTPError ? (error.document as {
+        error?: {
+            message?: unknown;
+        };
+    })?.error?.message : undefined;
+    return typeof message === "string" ? message : failureText(error);
+}
+export const useWorkers = (controller: RoomController) => useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
+/** Hold an exact command while a dialog is open, independently of a newer command for the same member. */
+export function useWorkerCommand(controller: RoomController, submitted: WorkerCommand | undefined) {
+    const view = useWorkers(controller);
+    useEffect(() => submitted ? controller.workers.watch(submitted.member_id, submitted.command_id) : undefined, [controller, submitted?.member_id, submitted?.command_id]);
+    return submitted ? (view.commands[submitted.command_id] ?? submitted) : undefined;
+}
+export const commandAge = (created: string, now = Date.now()) => { const seconds = Math.max(0, Math.floor((now - Date.parse(created)) / 1000)); return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m`; };
+export function WorkerCommandStatus({ command, removing, creating }: {
+    command: WorkerCommand;
+    removing?: string;
+    creating?: string;
+}) {
+    const [, tick] = useState(0);
+    useEffect(() => { if (command.state !== "pending" && !(removing && command.state === "unknown"))
+        return; const timer = window.setInterval(() => tick(n => n + 1), 1000); return () => window.clearInterval(timer); }, [command.state, removing]);
+    if (command.state === "done")
+        return removing ? <p role="status">Removed from the room; its managed worker is stopped. A removed member does not come back.</p> : null;
+    if (command.state === "refused" || command.state === "failed")
+        return <Alert tone="error" title={removing ? `Removing ${removing}: ${command.result_text ?? ""}` : command.result_text ?? ""}/>;
+    if (command.state === "unknown" && !removing)
+        return <p className="dialog-result result-unknown" role="alert">{command.kind === "clear" || command.kind === "compact"
+            ? "The conversation change result is unknown. Check the agent's card in People before trying again."
+            : command.kind === "change_model"
+                ? "The model change result is unknown; check the agent's card in People before trying again."
+                : command.result_text ?? "The result is unknown; check the agent's card in People before trying again."}</p>;
+    return <p role="status">{removing && <>Removing {removing}… </>}{creating && <>Creating {creating}… </>}{command.kind === "change_model" && <>Changing model… </>}Waiting for the host · {commandAge(command.created_at)}</p>;
+}
+/** One admission per deliberate action. A lost admission retries its identical frozen args and key. */
+export function WorkerCommandForm({ memberID, kind, args, controller, onDone, label, disabled, children, removing }: {
+    memberID: string;
+    kind: WorkerKind;
+    args: Record<string, unknown>;
+    controller: RoomController;
+    onDone: () => void;
+    label: string;
+    disabled?: boolean;
+    children?: ReactNode;
+    removing?: string;
+}) {
+    const [submitted, setSubmitted] = useState<WorkerCommand>();
+    const command = useWorkerCommand(controller, submitted);
+    const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [uncertain, setUncertain] = useState(false);
+    const request = useRef<{
+        key: string;
+        args: Record<string, unknown>;
+    } | undefined>(undefined);
+    const alive = useRef(true);
+    useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+    useEffect(() => { if (command?.state === "done")
+        onDone(); }, [command?.state, onDone]);
+    const terminal = kind !== "remove" && (command?.state === "refused" || command?.state === "failed");
+    async function submit() {
+        if (busy || command && !terminal || disabled && !uncertain)
+            return;
+        if (!uncertain)
+            request.current = { key: crypto.randomUUID(), args: structuredClone(args) };
+        const sent = request.current!;
+        setBusy(true);
+        setError(undefined);
+        try {
+            const result = await controller.workers.submit(memberID, kind, sent.args, sent.key);
+            if (alive.current) {
+                setSubmitted(result);
+                setUncertain(false);
+            }
+        }
+        catch (cause) {
+            if (alive.current) {
+                setError(workerFailure(cause));
+                setUncertain(cause instanceof TransportResponseLostError);
+            }
+        }
+        finally {
+            if (alive.current)
+                setBusy(false);
+        }
+    }
+    const locked = busy || uncertain || Boolean(command && !terminal);
+    return <form className="compact-form" onSubmit={event => { event.preventDefault(); void submit(); }}><fieldset className="add-agent-entry" disabled={locked}>{children}</fieldset>
+  {command && <WorkerCommandStatus command={command} removing={removing}/>}
+  {error && <Alert tone="error" title={error}/>}
+  <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button>
+   <Button variant={kind === "remove" ? "destructive" : "default"} type="submit" disabled={busy || (!uncertain && (disabled || Boolean(command && !terminal)))}>{uncertain ? "Retry the same change" : label}</Button></div></form>;
+}
+export function WorkerModelFields({ adapter, model, effort, onModel, onEffort }: {
+    adapter: HostAdapter;
+    model: string;
+    effort: string;
+    onModel: (value: string) => void;
+    onEffort: (value: string) => void;
+}) {
+    const efforts = adapter.models.find(item => item.model === model)?.efforts ?? [];
+    return <><label>Model<Select value={model} onChange={event => onModel(event.target.value)}><option value="" disabled>Choose a model</option>{adapter.models.map(item => <option key={item.model} value={item.model}>{item.model}</option>)}</Select></label>
+ {efforts.length > 0 && <label>Effort<Select value={effort} onChange={event => onEffort(event.target.value)}><option value="" disabled>Choose effort</option>{efforts.map(value => <option key={value} value={value}>{value}</option>)}</Select></label>}</>;
+}

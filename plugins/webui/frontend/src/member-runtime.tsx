@@ -1,15 +1,13 @@
+import {adapterName} from "./worker-ui";
 import {MemberPresence} from "./member-presence";
 import {useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode} from "react";
 import {Avatar} from "./avatar";
 import {connectorBuildDiffers, connectorBuildNote} from "./composition";
-import {conversationAccess, type LastTurn} from "./conversation";
-import {ConversationOpener} from "./conversation-ui";
 import {limitHue} from "./member-card-state";
-import {baseName, cardChipText, failedStart, isManaged, lastTurnText, memberBadge} from "./member-row-state";
-import {duration} from "./process-ui";
+import {cardChipText, hostOffline, isManaged, memberBadge} from "./member-row-state";
 import type {RoomController} from "./state";
 import {fullTime, formatTime} from "./time-format";
-import type {Member, RuntimeLimitWindow, WorkerBindingSummary} from "./types";
+import type {Member, RuntimeLimitWindow, WorkerHost} from "./types";
 import {Alert, Badge, Button, IconButton, Time, TruncatedText} from "./ui";
 
 const harnessNames: Record<string, string> = {"claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", copilot: "Copilot"};
@@ -27,40 +25,26 @@ export function appName(member: Pick<Member, "runtime">): string | undefined {
 export function BoundMemberCard({member, controller, titleID, onClose, part = "all"}: {member: Member; controller: RoomController; titleID?: string; onClose?: () => void;
   /** A sheet shows the header as its own heading, then the rest as its body. */
   part?: "all" | "header" | "rest"}) {
-  const [bindings, setBindings] = useState(() => controller.runtime.current().bindings);
-  useEffect(() => controller.runtime.subscribe((runtime) => setBindings(runtime.bindings)), [controller]);
-  const binding = bindings.find((value) => value.member_id === member.id);
-  const lastTurn = useLastTurn(controller, binding, member.id);
-  return <>
-    {part !== "rest" && <MemberCardHeader member={member} binding={binding} titleID={titleID} onClose={onClose} />}
-    {part !== "header" && <>
-      <MemberCardBody member={member} binding={binding} effective={binding?.effective_settings} last={lastTurn} startFailure={failedStart(binding, controller.runtime.current().commands)} />
-      <MemberCardFooter member={member} controller={controller} onDone={onClose} />
-    </>}
-  </>;
-}
-
-/** The worker's newest turn, kept fresh by the same store that feeds the row's fact line. */
-function useLastTurn(controller: RoomController, binding: WorkerBindingSummary | undefined, memberID: string): LastTurn | undefined {
-  const canTurns = useMemo(() => binding ? conversationAccess({...controller.runtime.current(), bindings: [binding]}, memberID)?.canTurns ?? false : false, [binding, controller, memberID]);
-  useEffect(() => { if (canTurns && binding) controller.lastTurns.observe(binding); }, [canTurns, binding, controller]);
-  useSyncExternalStore(controller.lastTurns.subscribe, controller.lastTurns.snapshot, controller.lastTurns.snapshot);
-  return canTurns && binding ? controller.lastTurns.get(binding.binding_id) : undefined;
+  const workers = useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
+  const [, tick] = useState(0);
+  useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
+  return <>{part !== "rest" && <MemberCardHeader member={member} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
+    {part !== "header" && <MemberCardBody member={member} />}</>;
 }
 
 /** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */
-export function MemberCardHeader({member, binding, titleID, onClose}: {member: Member; binding?: WorkerBindingSummary; titleID?: string; onClose?: () => void}) {
-  const badge = memberBadge(member, binding);
+export function MemberCardHeader({member, hosts, titleID, onClose}: {member: Member; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
+  const badge = memberBadge(member);
   const app = appName(member);
-  // A start that failed is neither managed nor self-run: only the app it was for is named.
-  const chipText = cardChipText(member, binding, app);
+  const chipText = cardChipText(member, app);
   return <div className="member-card-head">
     <Avatar memberID={member.id} size={40} />
     <div className="member-card-identity">
       <strong id={titleID} className="member-card-name" data-detect-ignore>{member.display_name}</strong>
       {member.description && <p className="member-card-description">{member.description}</p>}
       <div className="member-card-chips">
-        {member.kind !== "human" && <Badge tone={badge.tone} dot={badge.label === "Working"}>{badge.label}</Badge>}
+        {member.kind !== "human" && <Badge tone={badge.tone} dot={badge.label.startsWith("Working")} data-historical={hosts && hostOffline(member, hosts) || undefined}>{badge.label}</Badge>}
+        {hosts && hostOffline(member, hosts) && <Badge tone="outline">Host offline</Badge>}
         <MemberPresence member={member}/>
         {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}
       </div>
@@ -71,29 +55,12 @@ export function MemberCardHeader({member, binding, titleID, onClose}: {member: M
 
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
-/** What shows under the header: the leftover-process alert, the one note about earlier sessions, and the facts. */
-export function MemberCardBody({member, effective, binding, last, startFailure, formatTime: render}: {member: Member; startFailure?: string; effective?: WorkerBindingSummary["effective_settings"]; binding?: WorkerBindingSummary;
-  last?: LastTurn; formatTime?: (value: string) => ReactNode}) {
-  const facts = memberFacts(member, effective, render ?? ((value) => <Time value={value} />), last);
-  const leftover = leftoverAlert(binding);
+/** What shows under the header: the one note about earlier sessions and the facts. */
+export function MemberCardBody({member, formatTime: render}: {member: Member; formatTime?: (value: string) => ReactNode}) {
+  const facts = memberFacts(member, render ?? ((value) => <Time value={value} />));
   const note = sessionNote(member, facts, render ?? ((value) => <Time value={value} />));
-  return <>
-    {startFailure && <Alert tone="warning" title={startFailure} detail="Remove it to clear it, then add it again." className="member-card-alert" />}
-    {leftover && <Alert tone="warning" title={leftover} className="member-card-alert" />}
-    {note && <p className="member-card-note">{note}</p>}
-    <dl className="member-facts">{facts.map((fact) =>
-      <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}>
-        <dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
-  </>;
-}
-
-/** "1 leftover process still running: python · 2 min": the escaped processes of a worker that is no longer running. */
-export function leftoverAlert(binding: WorkerBindingSummary | undefined): string | undefined {
-  const summary = binding?.process_summary;
-  const count = (summary?.processes ?? 0) + (summary?.unclassified ?? 0);
-  if (!binding || !summary || count === 0 || (binding.binding_state === "managed" && binding.controller_state === "ready")) return undefined;
-  const oldest = summary.oldest_non_helper;
-  return `${count} leftover ${count === 1 ? "process" : "processes"} still running${oldest ? `: ${baseName(oldest.argv0)}` : ""} · ${duration(summary.scan_age_seconds)}`;
+  return <>{note && <p className="member-card-note">{note}</p>}
+    <dl className="member-facts">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl></>;
 }
 
 /** The single note about a card's values: an offline member's values, or some earlier session's, are stated once, not per field. */
@@ -104,29 +71,18 @@ export function sessionNote(member: Member, facts: Fact[], time: (value: string)
   return member.kind !== "human" && facts.some((fact) => fact.historical) ? "Some values below are from an earlier session." : undefined;
 }
 
-/** Conversation, the card's one action, where the manager offers it; every other action is in the member's row menu. */
-export function MemberCardFooter({member, controller, onDone}: {member: Member; controller: RoomController; onDone?: () => void}) {
-  const open = useContext(ConversationOpener);
-  const [available, setAvailable] = useState(() => Boolean(conversationAccess(controller.runtime.current(), member.id)));
-  useEffect(() => controller.runtime.subscribe((runtime) => setAvailable(Boolean(conversationAccess(runtime, member.id)))), [controller, member.id]);
-  const conversation = open && available && member.kind === "agent";
-  if (!conversation) return null;
-  return <div className="member-card-footer">
-    <Button className="conversation-button" onClick={() => { onDone?.(); open(member); }}>Conversation</Button>
-  </div>;
-}
-
-/** The card's rows in reading order; pure, so each field can be pinned. `time` renders a moment (a <Time> in the card). */
-export function memberFacts(member: Member, effective: WorkerBindingSummary["effective_settings"] | undefined, time: (value: string) => ReactNode, last?: LastTurn): Fact[] {
+/** Profile facts use the confirmed worker report for managed models and quota. */
+export function memberFacts(member: Member, time: (value: string) => ReactNode): Fact[] {
   const runtime = member.runtime;
   const facts: Fact[] = [];
   const human = member.kind === "human";
-  const next = nextTurnSetting(runtime, effective);
-  // The observed model and the setting applied for the next turn read inline: "observed › applied" (AT-47).
-  const observed = runtime?.model ? [runtime.model.id, runtime.model.effort].filter(Boolean).join(" · ") : undefined;
-  if (observed || next) {
-    facts.push({label: "Model", historical: runtime?.model?.historical, value: <>
-      {observed}{next && <>{observed && " "}<span aria-label="next turn">›</span> {next}</>}</>});
+  const observed = isManaged(member) ? [member.worker?.model, member.worker?.effort].filter(Boolean).join(" · ") : runtime?.model ? [runtime.model.id, runtime.model.effort].filter(Boolean).join(" · ") : undefined;
+  if (observed) facts.push({label:"Model", historical:!isManaged(member) && runtime?.model?.historical, value:observed});
+  if (isManaged(member) && member.worker) {
+    const quota = member.worker.quota;
+    if (quota.length) quota.forEach((entry,index) => facts.push({label:index ? `Quota ${index+1}` : "Quota",historical:Date.now()-Date.parse(entry.as_of)>15*60_000,value:<>{entry.account} · {entry.figure} · as of {time(entry.as_of)}</>}));
+    else facts.push({label:"Quota",value:`not reported by ${adapterName(member.worker.adapter)}`});
+    if (member.worker.reason) facts.push({label:"Reason",value:member.worker.reason});
   }
   if (runtime?.context) {
     const {used_tokens, window_tokens} = runtime.context;
@@ -162,10 +118,9 @@ export function memberFacts(member: Member, effective: WorkerBindingSummary["eff
         {activity.observed_at ? <>Observed {time(activity.observed_at)}</> : null}
         {activity.reason && <span className="activity-reason">{activity.reason.summary}{activity.reason.retry_at ? <> · until {time(activity.reason.retry_at)}</> : ""}</span>}</>});
     }
-    facts.push({label: "Delivery", value: member.delivery_paused ? "Paused" : "Active"});
+    facts.push({label: "Delivery", value: member.mail_paused ? "Paused" : "Active"});
     if (connectorBuildDiffers(member)) facts.push({label: "Connector", role: "note", value: connectorBuildNote});
-    const turn = lastTurnText(last);
-    if (turn) facts.push({label: "Last turn", value: <>{turn.text.replace(/^Last turn /, "").replace(/^./, (character) => character.toUpperCase())} · {time(turn.at)}</>});
+
   }
   return facts;
 }
@@ -188,16 +143,6 @@ export function LimitBar({label, used, resetsAt, formatTime: render}: {label: st
 /** "72% used, resets 3:00 PM": the bar's visible text. Its accessible value is the same text. */
 export function limitText(used: number, resetsAt: string | null, render: (value: string) => string = (value) => formatTime(value)): string {
   return `${Math.round(used)}% used${resetsAt ? `, resets ${render(resetsAt)}` : ""}`;
-}
-
-export function nextTurnSetting(runtime: Member["runtime"], effective?: WorkerBindingSummary["effective_settings"]): string | undefined {
-  if (!effective) return undefined;
-  const observed = runtime?.model;
-  if (observed && Date.parse(effective.observed_at) <= Date.parse(observed.observed_at)) return undefined;
-  const modelChanged = effective.model !== null && effective.model !== observed?.id;
-  const effortChanged = effective.reasoning_effort !== null && effective.reasoning_effort !== observed?.effort;
-  if (!modelChanged && !effortChanged) return undefined;
-  return [effective.model ?? observed?.id, effective.reasoning_effort ?? observed?.effort].filter(Boolean).join(" · ");
 }
 
 /** "Weekly limit"; several windows of one kind are told apart by bucket and slot. */

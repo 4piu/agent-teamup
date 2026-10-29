@@ -17,7 +17,8 @@ export interface Member {
   human_status?: HumanStatus | null;
   /** An agent's retained runtime items; null for humans or when none is retained. */
   runtime: MemberRuntime | null;
-  delivery_paused: boolean;
+  mail_paused: boolean;
+  worker: Worker | null;
   /**
    * How an online agent's external connector build relates to the server's,
    * read-only. Absent for humans, offline agents and servers that predate it.
@@ -77,14 +78,10 @@ export interface MemberRuntime {
   title: (RuntimeItem & {text: string | null; kind: "custom" | "generated" | null}) | null;
 }
 
-/** A member's one dismissal and the cleanup it owes. Dismissal is final. */
+/** A removed member's final dismissal record and associated worker command. */
 export interface Dismissal {
-  dismissal_id: string;
-  member_id: string;
-  kind: "dismiss" | "leave" | "legacy";
-  created_at: string;
-  options: {delete_native_session: boolean} | null;
-  cleanup: {state: "pending" | "proved" | "partial" | "none" | "not_recorded"};
+  dismissal_id: string; member_id: string; kind: "dismiss" | "leave" | "system";
+  created_at: string; command_id: string | null; delete_native_session: boolean;
 }
 
 export interface DismissBody {
@@ -172,85 +169,30 @@ export interface PluginStatus {
   health_fresh_until?: string;
 }
 
-export interface ServiceOperation {
-  id: string;
-  version: number;
-  description: string;
-  destructive: boolean;
-  allowed_callers: Array<"operator" | "agent">;
-  input_schema: Record<string, unknown>;
-  result_schema: Record<string, unknown>;
+export type WorkerKind = "pause" | "resume" | "start" | "stop" | "clear" | "compact" | "change_model" | "stop_task" | "remove";
+export interface WorkerCommand {
+  command_id: string; member_id: string; kind: WorkerKind | "create" | "add_existing"; args: Record<string, unknown>;
+  sender: {kind: "member" | "operator"; member_id: string | null};
+  state: "pending" | "done" | "refused" | "failed" | "unknown";
+  result_text: string | null; result?: {type: "remove"; conversation: "kept" | "archived" | "deleted" | "unchanged"; reason?: string} | {type: "undo"; undone: string[]; not_undone: Array<{step: string; reason: string; detail: string}>} | null;
+  created_at: string; finished_at: string | null;
 }
-
-export interface ServiceView {
-  service_id: string;
-  plugin_id: string;
-  enablement_revision: number;
-  runtime_state: string;
-  availability: string;
-  operations: ServiceOperation[];
-  published_at?: string;
-  fresh_until?: string;
-  fresh: boolean;
+export interface Worker {
+  state: "starting" | "running" | "recovering" | "stopped" | "needs_you";
+  sub_state: "idle" | "busy" | null; reason: string | null; host_id: string; adapter: HostAdapter["adapter"];
+  model: string | null; effort: string | null;
+  quota: Array<{account: string; figure: string; as_of: string}>; reported_at: string;
 }
-
-export type ServiceCommandState = "accepted" | "dispatched" | "succeeded" | "failed" | "outcome_unknown" | "cancelled" | "cancelling" | "forced";
-
-export interface ServiceCommand {
-  creation_sequence: number;
-  command_id: string;
-  service_id: string;
-  operation_id: string;
-  operation_version: number;
-  destructive: boolean;
-  arguments: Record<string, unknown>;
-  requester_role: string;
-  requester_member_id?: string;
-  state: ServiceCommandState;
-  revision: number;
-  created_at: string;
-  updated_at: string;
-  dispatched_at?: string;
-  terminal_at?: string;
-  terminal_code?: string;
-  terminal_summary?: string;
-  result?: Record<string, unknown>;
+export interface HostAdapter {
+  adapter: "claude-stream-json" | "codex-app-server" | "copilot-acp" | "opencode-service";
+  models: Array<{model: string; efforts: string[]}>;
+  default_model: string | null; default_effort: string | null;
+  remove_options: Array<"keep" | "archive" | "delete">;
+  candidates: Array<{conversation: string; title: string; folder: string}>;
 }
-
-export interface WorkerBindingSummary {
-  binding_id: string;
-  origin_command_id: string;
-  revision: number;
-  binding_state: string;
-  pause_state: "none" | "fencing" | "pausing" | "paused" | "resuming" | "error";
-  profile_id: string;
-  member_id: string | null;
-  effective_settings?: {
-    model: string | null;
-    reasoning_effort: string | null;
-    observed_at: string;
-  };
-  conversation_state: string;
-  controller_state: string;
-  turn_state: string;
-  attachment_state: string;
-  availability_code: string;
-  availability_observed_at: string | null;
-  created_at: string;
-  updated_at: string;
-  last_acquired_at: string | null;
-  last_released_at: string | null;
-  last_online_at: string | null;
-  last_failure_at: string | null;
-  process_summary?: ProcessSummary;
-  /** What the manager says this binding's conversation can do (AT-71 §5.1); absent or false means Steer is not offered. */
-  conversation_capabilities?: {steer: boolean};
-}
-
-export interface ProcessSummary {processes:number;unclassified:number;helpers:number;scanned_at:string;scan_age_seconds:number;stale_after_seconds:number;oldest_non_helper?:{argv0:string;elapsed_seconds:number}}
-export interface ProcessPreview {text:string;truncated:boolean;full_bytes:number}
-export interface WorkerProcess {pid:number;start_time:string;elapsed_seconds:number;argv:ProcessPreview;cwd:ProcessPreview;relation:"descendant"|"escaped";class:"process"|"unclassified"|"helper"}
-export interface WorkerProcessPage {scan_id:string;scanned_at:string;os:string;baseline_version:string|null;rows:WorkerProcess[];unreadable:number;totals:{processes:number;unclassified:number;helpers:number};next_cursor:string|null;has_more:boolean;classification_summary?:string;too_large?:{bytes:number;budget:number}}
+export interface WorkerHost {host_id: string; display_name: string; report: {default_folder: string; adapters: HostAdapter[]} | null; reported_at: string | null}
+export interface CreateWorkerArgs {host: string; template: string; folder: string; model: string; effort: string | null; display_name: string; description: string}
+export interface AddExistingWorkerArgs {host: string; template: string; adapter: HostAdapter["adapter"]; conversation: string; display_name: string; description: string}
 
 export interface Message {
   id: string;
@@ -415,14 +357,6 @@ export interface MessageAdmissionResponse {
   message: Message;
   idempotency_replayed: boolean;
 }
-export interface DeliveryFence {
-  member_id: string;
-  state: "released" | "fenced";
-  revision: number;
-  operation_token?: string;
-}
-export interface FenceResult { fence: DeliveryFence; replayed: boolean }
-
 export type ClosedReason = "recipient_dismissed" | "channel_deleted";
 /** One recipient's read state. The message's list is null before read tracking began ("not tracked"). */
 export interface ReadState {
@@ -506,7 +440,6 @@ export interface RoomView {
   inbox?: InboxView;
   unreadEntry?: UnreadEntry;
   noticeActions?: Record<string, string>;
-  memberActions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
   channelCreation?: {state: "sending" | "uncertain"; name: string; description?: string; message: string};
   olderCursor?: number;
   hasMore: boolean;

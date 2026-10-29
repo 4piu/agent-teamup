@@ -3,7 +3,7 @@ import {RoomController} from "./state";
 
 function deferred() { let resolve: (x:any)=>void = ()=>{}; const promise = new Promise(r=>resolve=r); return {promise,resolve}; }
 const tick = async()=>{for(let i=0;i<20;i++) await Promise.resolve();};
-const member=(id:string)=>({id,kind:'human',display_name:id,membership:'active',authority_epoch:1,presence:'online',runtime: null, activity:null,delivery_paused:false,last_online_at:null,control_mode:null,revision:1,created_at:'2026-01-01T00:00:00Z',updated_at:'2026-01-01T00:00:00Z'});
+const member=(id:string)=>({id,kind:'human',display_name:id,membership:'active',authority_epoch:1,presence:'online',runtime: null, activity:null,mail_paused:false,worker:null,last_online_at:null,control_mode:null,revision:1,created_at:'2026-01-01T00:00:00Z',updated_at:'2026-01-01T00:00:00Z'});
 const msg=(acked:string[]=[])=>({id:'msg_x',accepted_sequence:1,sender_member_id:'mem_peer',channel_id:'chn_global',recipient_member_ids:['mem_human','mem_peer'],content:{format:'text/plain',text:'hi'},priority:'normal',created_at:'2026-01-01T00:00:00Z',read_state:['mem_human','mem_peer'].map(member_id=>({member_id,state:acked.includes(member_id)?'acknowledged':'unread',...(acked.includes(member_id)?{acknowledged_at:'2026-01-01T00:00:01Z'}:{})}))});
 function fixture() {
  const live={members:[],runtime:{state:'ready',idle_grace_active:false}};

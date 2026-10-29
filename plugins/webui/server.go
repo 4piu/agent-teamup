@@ -999,20 +999,20 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			return false, len(segments) == 1
 		case "events":
 			return len(segments) == 1, len(segments) == 1
-		// Decision: a worker conversation reads one member's room actions, GET only.
-		// Serves: the end row's sent and acknowledged counts. Evidence: the proxy refused
-		// the read, so every row showed its counts as unknown. Alternative: a wider
-		// members/* allowance (unneeded authority); cost: one more allowlist entry.
 		case "members":
 			return false, len(segments) == 1 || len(segments) == 2 ||
-				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "delivery-fence" || segments[2] == "dismissal" || segments[2] == "question-batches" || segments[2] == "room-actions")) ||
+				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "dismissal" || segments[2] == "question-batches")) ||
 				(len(segments) == 4 && ((segments[2] == "inbox" && segments[3] == "summary") || (segments[2] == "notices" && segments[3] != "")))
+		case "hosts":
+			return false, len(segments) == 1
+		case "workers":
+			return false, (len(segments) == 3 || len(segments) == 4) && segments[1] != "" && segments[2] == "commands" && (len(segments) == 3 || segments[3] != "")
 		case "channels":
 			return false, len(segments) == 1 || len(segments) == 2 ||
 				(len(segments) == 3 && (segments[2] == "cohort" || segments[2] == "instructions"))
 		case "messages":
 			return false, len(segments) == 1 || len(segments) == 2 || messageReactionsRoute(segments)
-		case "plugins", "services", "service-commands", "attachments":
+		case "plugins", "attachments":
 			return false, len(segments) == 1 || len(segments) == 2
 		}
 	}
@@ -1033,10 +1033,10 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		if route == "/v1/config:reload" {
 			return false, true
 		}
-		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages" || segments[0] == "session:use") {
+		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages" || segments[0] == "session:use" || segments[0] == "workers") {
 			return false, true
 		}
-		if len(segments) == 3 && segments[0] == "services" && segments[2] == "commands" {
+		if len(segments) == 3 && segments[0] == "workers" && segments[2] == "commands" {
 			return false, true
 		}
 		if messageReactionsRoute(segments) || questionBatchActionRoute(segments) {
@@ -1052,14 +1052,11 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			}
 			switch segments[0] {
 			case "members":
-				return false, action == "dismiss" || action == "detach-current-session" ||
-					action == "fence-deliveries" || action == "release-deliveries" || action == "recover-deliveries"
+				return false, action == "dismiss" || action == "detach-current-session"
 			case "channels":
 				return false, action == "archive" || action == "delete"
 			case "plugins":
 				return false, action == "disable" || action == "run" || action == "stop" || action == "restart"
-			case "service-commands":
-				return false, action == "cancel"
 			}
 		}
 	}

@@ -7,14 +7,13 @@ import {PriorityField} from "./priority-field";
 import {DragHandle, OrderNotice, ReorderActions, useReorder, useSidebarOrder} from "./sidebar-order-ui";
 import {effectiveOrder} from "./sidebar-order";
 import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
-import {ConversationOpener, ConversationPanel} from "./conversation-ui";
 import {MemberRow} from "./member-row";
 import type {Member, Message, MessageCreateRequest, Notice, ReadState, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
 import {HumanProfile} from "./human-status-ui";
 import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
-import {ChannelPanel, NewChannelPanel} from "./admin-ui";
+import {ChannelPanel, NewChannelPanel, useMemberRemoval} from "./admin-ui";
 import {AddAgentDialog} from "./add-agent";
 import {MemberMenu} from "./member-menu";
 import {SettingsPanel} from "./runtime-ui";
@@ -81,17 +80,7 @@ export function App({controller, browserAccess}: AppProps) {
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [configFocus, setConfigFocus] = useState(0);
   const [addAgentOpen, setAddAgentOpen] = useState(false);
-  // A managed worker's Conversation panel (AT-77); focus returns to what opened it.
-  const [conversationMemberID, setConversationMemberID] = useState<string>();
-  const conversationOpener = useRef<HTMLElement | null>(null);
-  const openConversation = useCallback((member: Member) => {
-    conversationOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-    setConversationMemberID(member.id);
-  }, []);
-  const closeConversation = useCallback(() => {
-    setConversationMemberID(undefined);
-    window.requestAnimationFrame(() => { if (conversationOpener.current?.isConnected) conversationOpener.current.focus(); });
-  }, []);
+  const removal = useMemberRemoval(controller);
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
   // The channel dialogs: details of the open channel, or a new channel.
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
@@ -469,7 +458,7 @@ export function App({controller, browserAccess}: AppProps) {
   };
 
   const messageMember = (target: Member) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
-  return <AvatarContext.Provider value={avatars}><ConversationOpener.Provider value={openConversation}><div className="app-shell" style={panels.style}>
+  return <AvatarContext.Provider value={avatars}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>
@@ -552,7 +541,7 @@ export function App({controller, browserAccess}: AppProps) {
       {self && <div className="self-profile" aria-label="Your profile">
         {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} connection={room.connection} /> : <><Avatar memberID={self.id} size={32} /><strong title={self.display_name}>{self.display_name}</strong></>}
         {humanStatus.error && <p className="status-error" role="alert"><span>{humanStatus.error}</span><IconButton icon="close" label="Dismiss status error" onClick={humanStatus.dismissError} /></p>}
-        <MemberMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} />
+        <MemberMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} onRemove={removal.open} />
       </div>}
     </nav>
 
@@ -756,7 +745,7 @@ export function App({controller, browserAccess}: AppProps) {
       <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
       <ul>{memberOrder.sorted(rosterMembers.filter((member) => member.id !== self?.id)).map((member) =>
         <MemberRow key={member.id} member={liveByMember.get(member.id) ?? member} controller={controller} room={room} channelName={selected?.name} preload={membersVisible}
-          reorder={memberOrder} busy={sidebar.busy} onMessage={messageMember} />)}</ul>
+          reorder={memberOrder} busy={sidebar.busy} onMessage={messageMember} onRemove={removal.open} />)}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
     {(runtimeOpen || channelDialog) && <Button variant="ghost" type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
@@ -775,16 +764,8 @@ export function App({controller, browserAccess}: AppProps) {
             theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll}
             projectAction={<ProjectNameSettings store={controller.project} onChange={() => setConfigFocus(value => value + 1)} />} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
-  {conversationMemberID && (() => {
-    const member = liveByMember.get(conversationMemberID) ?? memberByID.get(conversationMemberID);
-    if (!member) return null;
-    return <ConversationPanel member={member} controller={controller} selfID={snapshot?.caller.member_id} nameOf={(id) => memberNames.get(id)} onClose={closeConversation}
-      onShowMessage={(messageID, channelID) => { void (async () => {
-        const target = channelID ? {id: messageID, channel_id: channelID} : await controller.message(messageID);
-        if (target && await openSearchResult(target)) closeConversation();
-      })(); }} />;
-  })()}
-  </div></ConversationOpener.Provider></AvatarContext.Provider>;
+  {removal.dialog}
+  </div></AvatarContext.Provider>;
 }
 
 function restoreFocus(target: React.RefObject<HTMLElement | null>): void {

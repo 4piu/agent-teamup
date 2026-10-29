@@ -1,270 +1,138 @@
-import {useEffect, useRef, useState} from "react";
-import {useHeldRuntime} from "./member-menu";
-import {managerOperation, managerOutdated, managerService, managerUnavailable, type ManagerOperationID, type RuntimeView} from "./runtime";
-import {ManagerRestartButton} from "./runtime-ui";
-import {canAttemptWorkerLaunch, readSpawnOptions, supportedWorkerHarnesses, type SpawnHarnessOption} from "./runtime-ui";
-import {AdoptList} from "./adopt-list";
-import {IconButton} from "./icons";
-import type {RoomController} from "./state";
-import {TransportResponseLostError} from "./transport";
-import type {ServiceCommand} from "./types";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { RoomController } from "./state";
+import type { AddExistingWorkerArgs, CreateWorkerArgs, HostAdapter, WorkerCommand, WorkerHost } from "./types";
+import { TransportResponseLostError } from "./transport";
+import { Alert, Button, Dialog, Input, Select } from "./ui";
+import { adapterName, useWorkerCommand, useWorkers, workerFailure, WorkerCommandStatus, WorkerModelFields } from "./worker-ui";
 import "./dialog-results.css";
-import {Button, Dialog, Input, Select} from "./ui";
-import {failureText} from "./failure";
-import {ModelPicker} from "./model-picker-ui";
-
-const appNames: Record<string, string> = {codex: "Codex", claude: "Claude Code", copilot: "Copilot", opencode: "OpenCode"};
-export const appName = (id: string) => appNames[id] ?? id;
-
-/**
- * "Add agent" from the People header (owner, 2026-10-13): start a new
- * managed agent in an app, or adopt a conversation that already exists in
- * one, without the operator console. The app list and its models come from
- * the session manager's launch choices, read when the dialog opens; the
- * launch rules are the same as in Settings › Diagnostics.
- */
-const memberNameBytes = 128, memberDescriptionBytes = 4096;
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
-
-/** The room's member limits (UTF-8 bytes), as one line naming the limit. */
-export const memberNameProblem = (name: string) => name.trim() && byteLength(name) > memberNameBytes ? `The name is over ${memberNameBytes} bytes.` : undefined;
-export const memberDescriptionProblem = (description: string) =>
-  byteLength(description) > memberDescriptionBytes ? `The description is over ${memberDescriptionBytes.toLocaleString("en")} bytes.` : undefined;
-export function memberDetailsProblem(name: string, description: string): string | undefined {
-  return memberNameProblem(name) ?? memberDescriptionProblem(description);
+export const memberNameProblem = (name: string) => name.trim() && byteLength(name) > 128 ? "The name is over 128 bytes." : undefined;
+export const memberDescriptionProblem = (description: string) => byteLength(description) > 4096 ? "The description is over 4,096 bytes." : undefined;
+export const memberDetailsProblem = (name: string, description: string) => memberNameProblem(name) || memberDescriptionProblem(description);
+export interface WorkerTemplate {
+    adapter: HostAdapter["adapter"];
+    model?: string;
+    reasoning_effort?: string;
 }
-
-/**
- * Why an app cannot start a new agent, or undefined. A catalog app with no
- * models and no default has nothing to start with (owner, 2026-10-14: an
- * empty OpenCode model list still let it be chosen). Adopt keeps the
- * conversation's own model, so this check is for Start only.
- */
-export function adoptProblem(entry: SpawnHarnessOption): string | undefined {
-  return canAttemptWorkerLaunch(entry) ? undefined : entry.reason ?? `${appName(entry.harness_id)} cannot adopt here.`;
+/** Config key order is the template order; availability is the selected host's report. */
+export function availableTemplates(templates: unknown, host: WorkerHost): Array<{
+    key: string;
+    value: WorkerTemplate;
+}> {
+    if (!templates || typeof templates !== "object" || Array.isArray(templates))
+        return [];
+    return Object.entries(templates).filter((entry): entry is [
+        string,
+        WorkerTemplate
+    ] => Boolean(entry[1] && typeof entry[1] === "object" && host.report?.adapters.some(adapter => adapter.adapter === (entry[1] as WorkerTemplate).adapter))).map(([key, value]) => ({ key, value }));
 }
-
-export function startProblem(entry: SpawnHarnessOption): string | undefined {
-  if (!canAttemptWorkerLaunch(entry)) return entry.reason ?? `${appName(entry.harness_id)} cannot start here.`;
-  if (entry.model_selection === "catalog" && entry.models.length === 0 && !entry.default_model)
-    return entry.reason ?? `${appName(entry.harness_id)} has no models to choose.`;
-  return undefined;
+export function initialModel(template: WorkerTemplate, adapter: HostAdapter) { const model = adapter.models.find(item => item.model === template.model); return { model: model?.model ?? "", effort: model?.efforts.includes(template.reasoning_effort ?? "") ? template.reasoning_effort! : "" }; }
+export function AddAgentDialog({ controller, onClose }: {
+    controller: RoomController;
+    names?: Map<string, string>;
+    onClose: () => void;
+}) {
+    return <Dialog open className="add-agent" title="Add agent" onClose={onClose} actions="none"><AddAgentForm controller={controller} onClose={onClose}/></Dialog>;
 }
-
-/** Where this dialog's add stands: not sent, being admitted, admission outcome lost, or admitted as a command. */
-export type AddAdmission = {state: "idle"} | {state: "sending"} | {state: "uncertain"} | {state: "admitted"; commandID: string};
-export interface AddEntry {
-  /** Name, Description and the submit are frozen. */
-  locked: boolean;
-  /** The add succeeded: the primary action starts a fresh entry. */
-  addAnother: boolean;
-  /** A failed, unknown or lost add needs attention and stays on screen as an
-   *  alert (owner review of 4309ed13: submit errors stay); success and
-   *  "Adding…" are status. */
-  result?: {role: "alert" | "status"; className?: string; text: string;
-    /** A definite failure can be dismissed (spec09 rule 23); an unknown or
-     *  lost add cannot, since it is the only reason the form is frozen. */
-    dismissible?: boolean};
+export function AddAgentForm({ controller, onClose }: {
+    controller: RoomController;
+    onClose: () => void;
+}) {
+    const workers = useWorkers(controller), config = useSyncExternalStore(controller.configSettings.subscribe, controller.configSettings.current, controller.configSettings.current);
+    const [chosen, setChosen] = useState<WorkerHost>(), [ready, setReady] = useState(false);
+    useEffect(() => { let current = true; void Promise.all([controller.workers.refreshHosts(), controller.configSettings.load()]).then(() => { if (current)
+        setReady(true); }); return () => { current = false; }; }, [controller]);
+    useEffect(() => { if (ready && !chosen && workers.hostsLoaded && workers.hosts.length === 1)
+        setChosen(workers.hosts[0]); }, [ready, chosen, workers.hostsLoaded, workers.hosts]);
+    if (!chosen && (workers.error || config.error))
+        return <p role="alert">{workers.error ?? config.error}</p>;
+    if (!ready || !workers.hostsLoaded || !config.document)
+        return <p role={workers.error || config.error ? "alert" : "status"}>{workers.error ?? config.error ?? "Loading…"}</p>;
+    if (!chosen && workers.hosts.length === 0)
+        return <p role="status">Managed agents are starting or not running. Check them in Settings.</p>;
+    if (!chosen && workers.hosts.length > 1)
+        return <p role="alert">More than one machine can run agents. Teamup can't choose between them yet.</p>;
+    if (!chosen) return <p role="status">Loading…</p>;
+    // The entry keeps the host report read when it opened. Later host hints must not replace an admitted form.
+    const host = chosen, templates = availableTemplates(config.document.templates, host);
+    return <AddOnHost key={host.host_id} host={host} templates={templates} controller={controller} onClose={onClose}/>;
 }
-
-/**
- * What the entry allows and how the add ended (owner, 2026-10-15: names
- * stayed locked after the first add, and the result needs a colour).
- *
- * Decision: a sent operation freezes its entry until it definitely did not
- * run (failed, cancelled before dispatch, or refused at admission); success
- * offers Add another as a fresh entry. Serves: adding several agents while
- * each sent operation stays as sent. Evidence: an in-flight
- * command's name must not change under it (Codex-PM's source check).
- * Alternative: unlocking on any terminal state invites a duplicate after an
- * unknown outcome. Cost: after an unknown outcome the dialog is reopened.
- */
-export function addAgentEntry(admission: AddAdmission, command: ServiceCommand | undefined): AddEntry {
-  if (admission.state === "idle") return {locked: false, addAnother: false};
-  if (admission.state === "uncertain") return {locked: true, addAnother: false,
-    result: {role: "alert", className: "result-unknown", text: "The add may have started; check People and Settings › Diagnostics before trying again."}};
-  switch (admission.state === "admitted" ? command?.state : undefined) {
-    case "succeeded": return {locked: true, addAnother: true, result: {role: "status", className: "result-success", text: "Added. It appears in People when it joins the room."}};
-    case "failed": return {locked: false, addAnother: false, result: {role: "alert", className: "result-failure", dismissible: true,
-      text: `Could not add it: ${command!.terminal_summary ?? command!.terminal_code ?? "the app refused"}.`}};
-    // Cancelled happens only before dispatch, so nothing ran; its summary
-    // tells a requested cancel from a session lost before dispatch.
-    case "cancelled": return {locked: false, addAnother: false, result: {role: "alert", className: "result-failure", dismissible: true,
-      text: `Could not add it: ${command!.terminal_summary ?? "it was cancelled before it started"}.`}};
-    case "outcome_unknown": return {locked: true, addAnother: false,
-      result: {role: "alert", className: "result-unknown", text: "The result is unknown; check People and Settings › Diagnostics before trying again."}};
-    default: return {locked: true, addAnother: false, result: {role: "status", text: "Adding…"}};
-  }
+function AddOnHost({ host, templates, controller, onClose }: {
+    host: WorkerHost;
+    templates: Array<{
+        key: string;
+        value: WorkerTemplate;
+    }>;
+    controller: RoomController;
+    onClose: () => void;
+}) {
+    const [locked, setLocked] = useState(false);
+    const [template, setTemplate] = useState(templates[0]?.key ?? ""), [mode, setMode] = useState<"create" | "add_existing">("create");
+    const selected = templates.find(item => item.key === template), adapter = host.report?.adapters.find(item => item.adapter === selected?.value.adapter);
+    return <div className="compact-form"><label>Template<Select disabled={locked} value={template} onChange={event => setTemplate(event.target.value)}>{templates.map(item => <option key={item.key} value={item.key}>{item.key}</option>)}</Select></label>
+  {selected && <p>App: {adapterName(selected.value.adapter)}</p>}
+  <label>Add<Select disabled={locked} value={mode} onChange={event => setMode(event.target.value as typeof mode)}><option value="create">Start new</option><option value="add_existing">Add existing</option></Select></label>
+  {selected && adapter ? <AddEntry key={`${template}:${mode}`} template={selected} adapter={adapter} host={host} mode={mode} controller={controller} onDone={onClose} onLock={setLocked}/> : <div className="dialog-actions"><Button variant="outline" type="button" onClick={onClose}>Cancel</Button><Button disabled>{mode === "create" ? "Create" : "Add"}</Button></div>}
+ </div>;
 }
-
-/** A lost response may have been admitted, so it stays frozen; any other refusal is definite. */
-export function admissionAfterError(cause: unknown): AddAdmission {
-  return cause instanceof TransportResponseLostError ? {state: "uncertain"} : {state: "idle"};
-}
-
-export function AddAgentDialog({controller, names, onClose}: {controller: RoomController; names: Map<string, string>; onClose: () => void}) {
-  const runtime = useHeldRuntime(controller, true);
-  const [admission, setAdmission] = useState<AddAdmission>({state: "idle"});
-  return <Dialog open className="add-agent" title="Add agent" onClose={onClose} actions="none">
-    <AddAgentForm controller={controller} runtime={runtime} names={names} onClose={onClose} admission={admission} setAdmission={setAdmission} />
-  </Dialog>;
-}
-
-/** The dialog's content. The dialog owns where its one add stands. */
-export function AddAgentForm({controller, runtime, names, onClose, admission, setAdmission}: {controller: RoomController; runtime: RuntimeView | undefined;
-  names: Map<string, string>; onClose: () => void; admission: AddAdmission; setAdmission: (admission: AddAdmission) => void}) {
-  const [mode, setMode] = useState<"start" | "adopt">("start");
-  const [fields, setFields] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string>();
-  // Set synchronously on Submit, so a second submit event in the same tick is ignored.
-  const sending = useRef(false);
-  const nameRef = useRef<HTMLInputElement>(null);
-  const focusName = useRef(false);
-  const requested = useRef(false);
-  const service = runtime ? managerService(runtime.plugins, runtime.services) : undefined;
-  const id: ManagerOperationID = mode === "start" ? "worker.spawn" : "worker.enroll";
-  const operation = service ? managerOperation(service, id) : undefined;
-  const options = readSpawnOptions(runtime?.commands.filter((command) => command.service_id === service?.service_id && command.operation_id === "worker.spawn-options" &&
-    command.state === "succeeded").sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result);
-
-  // The launch choices are read once, when the runtime is idle (no
-  // admission, list refresh or uncertain command in flight, checked again
-  // just before sending). A refused read stays refused until Try again.
-  const [choicesError, setChoicesError] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
-  const idle = Boolean(runtime && !runtime.admissionBusy && !runtime.listRefreshing && !runtime.uncertainCommand);
-  useEffect(() => {
-    if (requested.current || !service || !managerOperation(service, "worker.spawn-options") || !idle) return;
-    const now = controller.runtime.current();
-    if (now.admissionBusy || now.listRefreshing || now.uncertainCommand) return;
-    requested.current = true;
-    void controller.runtime.submitManager("worker.spawn-options", {}).catch((cause) => setChoicesError(failureText(cause)));
-  }, [controller, service, idle, attempt]);
-
-  const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
-  // Adopt offers only apps whose conversations the manager can list (design
-  // D5): the ones both worker.enroll and worker.enroll-candidates advertise.
-  const candidates = service ? managerOperation(service, "worker.enroll-candidates") : undefined;
-  const apps = !operation ? [] : mode === "start" ? supportedWorkerHarnesses(operation, options)
-    : candidates ? supportedWorkerHarnesses(operation, options).filter((entry) => supportedWorkerHarnesses(candidates, options).some((listed) => listed.harness_id === entry.harness_id)) : [];
-  const app = apps.find((entry) => entry.harness_id === fields.harness_id);
-  const model = app?.models.find((entry) => entry.model === (fields.model || app.default_model));
-  const needsModel = mode === "start" && app && app.model_selection !== "unavailable" && !app.default_model && !fields.model;
-  const command: ServiceCommand | undefined = admission.state === "admitted" ? runtime?.commands.find((item) => item.command_id === admission.commandID) : undefined;
-  const entry = addAgentEntry(admission, command);
-  // The dismissed failure, by its command: a later add shows its own result.
-  const [dismissed, setDismissed] = useState<string>();
-  const shownResult = entry.result?.dismissible && admission.state === "admitted" && dismissed === admission.commandID ? undefined : entry.result;
-  // Add another enables Name in the same render that clears it; focus follows.
-  useEffect(() => { if (focusName.current && !entry.locked) { focusName.current = false; nameRef.current?.focus(); } });
-  const addAnother = () => { focusName.current = true; setAdmission({state: "idle"}); setDetails({name: "", description: ""}); setError(undefined); };
-
-  // Name and description (owner, 2026-10-14) belong to the command that
-  // creates the member, so closing the dialog cannot lose them (review of
-  // f272f70). They are checked here against the room's limits before
-  // anything starts; the manager checks them again at admission.
-  const [details, setDetails] = useState({name: "", description: ""});
-  const listing = mode === "adopt" && app && candidates;
-  const nameProblem = memberNameProblem(details.name), descriptionProblem = memberDescriptionProblem(details.description);
-  const detailsProblem = nameProblem ?? descriptionProblem;
-  // Start stays off until the form is complete; its tooltip names the first
-  // thing missing (owner, 2026-10-14), and a field over its limit is red.
-  const appProblem = (entry: SpawnHarnessOption) => mode === "start" ? startProblem(entry) : adoptProblem(entry);
-  const formProblem = !app ? "Choose an app." : appProblem(app) ?? (needsModel ? "Choose a model."
-    : mode === "adopt" && !fields.native_conversation_id ? "Choose a conversation." : detailsProblem);
-
-  // One dialog throughout (loading, unavailable, the form), so it is opened
-  // once and does not flash between states.
-  // Judged on the last answer, not on whether a refresh is under way: the
-  // runtime refreshes every 2 s while held, and treating each refresh as
-  // "unknown" made the dialog alternate (owner, 2026-10-13).
-  const unavailable = runtime?.loaded ? managerUnavailable(runtime.plugins, service) : undefined;
-  // A running manager without the operations this dialog uses says why,
-  // instead of an empty app list (owner, 2026-10-14).
-  const startOutdated = runtime ? managerOutdated(runtime.plugins, service, ["worker.spawn-options", "worker.spawn"]) : undefined;
-  const adoptOutdated = runtime ? managerOutdated(runtime.plugins, service, ["worker.spawn-options", "worker.enroll", "worker.enroll-candidates"]) : undefined;
-  const closed = !service ? (unavailable ? {line: unavailable, detail: undefined} : undefined) : startOutdated;
-  return <>
-    {/* The form shows from the first frame (controls wait for the data);
-        only a definite "not available" answer replaces it, so the dialog
-        never jumps from a loading line to the form. */}
-    {closed ? <>
-      <p title={closed.detail}>{closed.line}</p>
-      <div className="dialog-actions"><Button variant="outline" type="button" autoFocus onClick={onClose}>Close</Button>{"restart" in closed&&closed.restart&&runtime&&<ManagerRestartButton plugin={runtime.plugins.find(value=>value.plugin_id==="teamup.session-manager")!} controller={controller} label="Restart session manager"/>}</div>
-    </> : <>
-    <div className="segmented" role="group" aria-label="How to add" data-locked={entry.locked}>
-      <Button variant="outline" type="button" aria-pressed={mode === "start"} disabled={entry.locked} onClick={() => { setMode("start"); setFields({}); }}>Start new</Button>
-      <span className="disabled-reason" title={adoptOutdated ? `${adoptOutdated.line} ${adoptOutdated.detail}` : undefined}>
-        <Button variant="outline" type="button" aria-pressed={mode === "adopt"} disabled={entry.locked || !service || Boolean(adoptOutdated)} onClick={() => { setMode("adopt"); setFields({}); }}>Adopt existing</Button></span>
-    </div>
-    {adoptOutdated?.restart&&runtime&&<div className="notice warning"><p title={adoptOutdated.detail}>{adoptOutdated.line}</p><ManagerRestartButton plugin={runtime.plugins.find(value=>value.plugin_id==="teamup.session-manager")!} controller={controller} label="Restart session manager"/></div>}
-    <form className="compact-form" onSubmit={async (event) => {
-      event.preventDefault();
-      if (entry.locked || sending.current) return;
-      setError(undefined);
-      if (detailsProblem) { setError(detailsProblem); return; }
-      sending.current = true;
-      setAdmission({state: "sending"});
-      try { setAdmission({state: "admitted", commandID: (await controller.runtime.submitManager(id, {...fields, display_name: details.name, description: details.description})).command_id}); }
-      catch (cause) {
-        const next = admissionAfterError(cause);
-        setAdmission(next);
-        // A lost response is reported by the result line, not as a refusal.
-        if (next.state === "idle") setError(failureText(cause));
-      } finally { sending.current = false; }
-    }}>
-      {/* Every control that defines the operation freezes with it: from
-          Submit, through a pending or unknown outcome, and after success
-          until Add another (review of 09f05835: switching App while an add
-          was pending showed its result beside a different entry). */}
-      <fieldset className="add-agent-entry" disabled={entry.locked}>
-      <label>App<Select required value={fields.harness_id ?? ""} onChange={(event) => setFields({harness_id: event.target.value})}>
-        <option value="">{options ? "Choose an app" : "Loading the apps…"}</option>
-        {/* Names only (owner, 2026-10-14): an app that cannot start is
-            disabled, and why is its tooltip. */}
-        {apps.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={Boolean(appProblem(entry))}
-          title={appProblem(entry)}>{appName(entry.harness_id)}</option>)}
-      </Select></label>
-      {mode === "start" && app?.model_selection === "catalog" && <ModelPicker label="Model" models={app.models} value={fields.model ?? ""}
-        onChange={(model) => setFields((current) => ({...current, model, reasoning_effort: ""}))} defaultLabel={app.default_model ? `Default (${app.default_model})` : undefined} />}
-      {mode === "start" && app?.model_selection === "explicit" && <label>Model<Input value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)}
-        required={!app.default_model} placeholder={app.default_model ?? "Model ID"} /></label>}
-      {mode === "start" && model && model.reasoning_efforts.length > 0 && <label>Effort<Select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}>
-        <option value="">Default{app?.default_reasoning_effort ? ` (${app.default_reasoning_effort})` : ""}</option>
-        {model.reasoning_efforts.map((value) => <option key={value} value={value}>{value}</option>)}</Select></label>}
-      {/* The conversation is chosen right after its app, before naming it. */}
-      {listing && app && <div className="adopt-field"><span className="adopt-label" aria-hidden="true">Conversation</span>
-        {/* Keyed by app: a new app mounts a new list, so a late reply for
-            the previous app's page can only reach the list it belonged to. */}
-        <AdoptList key={app.harness_id} controller={controller} runtime={runtime} harnessID={app.harness_id} appLabel={appName(app.harness_id)}
-          selected={fields.native_conversation_id} onSelect={(id) => set("native_conversation_id", id)} names={names} /></div>}
-      <label>Name (optional)<Input ref={nameRef} value={details.name} aria-invalid={Boolean(nameProblem)} title={nameProblem} onChange={(event) => setDetails((current) => ({...current, name: event.target.value}))} /></label>
-      <label>Description (optional)<Input value={details.description} aria-invalid={Boolean(descriptionProblem)} title={descriptionProblem} onChange={(event) => setDetails((current) => ({...current, description: event.target.value}))} /></label>
-      </fieldset>
-      {shownResult && <div role={shownResult.role} className={shownResult.className ? `dialog-result ${shownResult.className}` : "dialog-result"}>
-        <p>{shownResult.text}</p>
-        {/* Hides only this line: it sends nothing and changes no field. */}
-        {shownResult.dismissible && admission.state === "admitted" &&
-          <IconButton icon="close" label="Dismiss error" onClick={() => setDismissed(admission.commandID)} />}</div>}
-      {choicesError && <div className="validation-error" role="alert"><p>Could not load the apps: {choicesError}</p>
-        <Button variant="outline" type="button" onClick={() => { setChoicesError(undefined); requested.current = false; setAttempt((value) => value + 1); }}>Try again</Button></div>}
-      {error && <p className="validation-error" role="alert">{error}</p>}
-      <div className="dialog-actions">
-        {/* Closing never cancels a sent operation, so once one has left
-            the dismiss reads Close (Codex-PM's review of 5ff1c686). */}
-        <Button variant="outline" type="button" onClick={onClose}>{admission.state === "idle" ? "Cancel" : "Close"}</Button>
-        {/* The primary shows only when it can act (contract D4): Start or
-            Adopt while the entry is editable, Add another after success,
-            and none while an add is pending, lost or unknown (Close only).
-            Add another sends nothing; keyed apart from the submit, so the
-            click never becomes a submit. */}
-        {entry.addAnother ? <Button variant="default" key="add-another" className="primary" type="button" onClick={addAnother}>Add another</Button>
-          // The reason sits on a wrapper: a disabled button shows no tooltip in every browser.
-          : !entry.locked && <span key="submit" className="disabled-reason" title={formProblem}>
-            <Button variant="default" className="primary" type="submit" disabled={Boolean(formProblem)}>
-              {mode === "start" ? "Start" : "Adopt"}</Button></span>}
-      </div>
-    </form>
-    </>}
-  </>;
+function AddEntry({ template, adapter, host, mode, controller, onDone, onLock }: {
+    template: {
+        key: string;
+        value: WorkerTemplate;
+    };
+    adapter: HostAdapter;
+    host: WorkerHost;
+    mode: "create" | "add_existing";
+    controller: RoomController;
+    onDone: () => void;
+    onLock: (locked: boolean) => void;
+}) {
+    const defaults = initialModel(template.value, adapter), [model, setModel] = useState(defaults.model), [effort, setEffort] = useState(defaults.effort), [folder, setFolder] = useState(host.report!.default_folder), [conversation, setConversation] = useState(""), [name, setName] = useState(""), [description, setDescription] = useState("");
+    const [submitted, setSubmitted] = useState<WorkerCommand>(), command = useWorkerCommand(controller, submitted), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState<string>();
+    const request = useRef<{
+        kind: typeof mode;
+        args: CreateWorkerArgs | AddExistingWorkerArgs;
+        key: string;
+    } | undefined>(undefined), alive = useRef(true);
+    useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+    useEffect(() => { if (command?.state === "done")
+        onDone(); }, [command?.state, onDone]);
+    const terminal = command?.state === "failed" || command?.state === "refused", locked = busy || uncertain || Boolean(command && !terminal);
+    useEffect(() => { onLock(locked); return () => onLock(false); }, [locked, onLock]);
+    const chosen = adapter.models.find(item => item.model === model), problem = memberDetailsProblem(name, description);
+    const valid = Boolean(name.trim() && !problem && (mode === "create" ? folder.trim() && chosen && (!chosen.efforts.length || chosen.efforts.includes(effort)) : adapter.candidates.some(item => item.conversation === conversation)));
+    async function submit() {
+        if (busy || command && !terminal)
+            return;
+        if (!uncertain) {
+            const common = { host: host.host_id, template: template.key, display_name: name.trim(), description };
+            request.current = { kind: mode, key: crypto.randomUUID(), args: mode === "create" ? { ...common, folder, model, effort: chosen?.efforts.length ? effort : null } : { ...common, adapter: template.value.adapter, conversation } };
+        }
+        const sent = request.current!;
+        setBusy(true);
+        setError(undefined);
+        try {
+            const result = sent.kind === "create" ? await controller.workers.create("create", sent.args as CreateWorkerArgs, sent.key) : await controller.workers.create("add_existing", sent.args as AddExistingWorkerArgs, sent.key);
+            if (alive.current) {
+                setSubmitted(result.command);
+                setUncertain(false);
+            }
+        }
+        catch (cause) {
+            if (alive.current) {
+                setError(workerFailure(cause));
+                setUncertain(cause instanceof TransportResponseLostError);
+            }
+        }
+        finally {
+            if (alive.current)
+                setBusy(false);
+        }
+    }
+    return <form className="compact-form" onSubmit={event => { event.preventDefault(); if (valid || uncertain)
+        void submit(); }}><fieldset className="add-agent-entry" disabled={locked}>
+  {mode === "create" ? <><WorkerModelFields adapter={adapter} model={model} effort={effort} onModel={value => { setModel(value); setEffort(""); }} onEffort={setEffort}/><label>Folder<Input required value={folder} onChange={event => setFolder(event.target.value)}/></label></> : <label>Conversation<Select value={conversation} onChange={event => setConversation(event.target.value)}><option value="" disabled>Choose a conversation</option>{adapter.candidates.map(item => <option key={item.conversation} value={item.conversation}>{item.title} · {item.folder}</option>)}</Select></label>}
+  <label>Name<Input required value={name} onChange={event => setName(event.target.value)}/></label><label>Description<Input value={description} onChange={event => setDescription(event.target.value)}/></label>
+ </fieldset>{problem && <p role="alert">{problem}</p>}{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={mode === "create" ? name.trim() : undefined}/>}
+ <div className="dialog-actions"><Button type="button" variant="outline" onClick={onDone}>Cancel</Button><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? "Retry the same change" : mode === "create" ? "Create" : "Add"}</Button></div></form>;
 }

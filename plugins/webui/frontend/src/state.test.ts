@@ -1,8 +1,8 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts} from "./composition";
 import {goneText, lostStreamText, serverText, unreachableText} from "./failure";
-import {createBrowserTransport, HTTPError, initialChannel, lastTurnCommandBinding, mergeReadState, readBound, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
-import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
+import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
+import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
 
 describe("attachment limits from the running configuration", () => {
@@ -30,7 +30,7 @@ describe("attachment limits from the running configuration", () => {
   }
 });
 
-it("selects only fetched binding-scoped commands as last-turn triggers",()=>{expect(lastTurnCommandBinding({operation_id:"worker.message",arguments:{binding_id:"bnd_a"}})).toBe("bnd_a");expect(lastTurnCommandBinding({operation_id:"worker.message",arguments:{binding_id:"bnd_b"}})).toBe("bnd_b");expect(lastTurnCommandBinding({operation_id:"worker.inspect",arguments:{binding_id:"bnd_a"}})).toBeUndefined();expect(lastTurnCommandBinding({operation_id:"worker.message-cancel",arguments:{turn_id:"trn_a"}})).toBeUndefined();});
+
 
 class FakeSource implements EventSourceLike {
   onopen: (() => void) | null = null;
@@ -61,11 +61,13 @@ class FakeTransport implements RoomTransport {
   // empty inbox, an all-acknowledged response and a recorded use.
   inboxResponses: unknown[] = [];
   messageReads = new Map<string, unknown[]>();
+  memberReads = new Map<string, unknown[]>();
   acknowledgeResponses: unknown[] = [];
   activityResponses: unknown[] = [];
   async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     this.requests.push(path);
     this.calls.push({path, init});
+    if (path === "/api/v1/hosts") return {hosts:[]} as T;
     if (path === "/api/v1/channels" && init?.method === "POST" && this.channelResponses.length > 0) {
       const value = this.channelResponses.shift();
       if (value instanceof Error) throw value;
@@ -80,6 +82,7 @@ class FakeTransport implements RoomTransport {
     if (/^\/api\/v1\/members\/[^/]+\/inbox:acknowledge$/.test(path)) {
       return next(this.acknowledgeResponses, () => ({items: (JSON.parse(String(init?.body)) as {ids: string[]}).ids.map((id) => ({id, state: "acknowledged", acknowledged_at: "2026-01-01T00:00:09Z"}))}));
     }
+    if (this.memberReads.has(path)) return next(this.memberReads.get(path)!, () => undefined);
     if (path === "/api/v1/session:use") return next(this.activityResponses, () => undefined);
     const messageRead = /^\/api\/v1\/messages\/([^/?]+)$/.exec(path);
     if (messageRead && (init?.method ?? "GET") === "GET") {
@@ -115,7 +118,7 @@ class FakeTransport implements RoomTransport {
 const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state, idle_grace_active: false}});
 const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
   project: {project_id: "prj_test"}, through_sequence: through,
-  members: [{id: "mem_human", kind: "human", display_name: "Boss", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null, delivery_paused:false, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
+  members: [{id: "mem_human", kind: "human", display_name: "Boss", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null, mail_paused:false,worker:null, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
   channels: [
     {id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
     {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}
@@ -226,40 +229,51 @@ describe("RoomController synchronization", () => {
     expect(transport.timers).toHaveLength(1);
   });
 
-  it.each(["accepted", "dispatched", "succeeded", "failed", "outcome_unknown", "cancelled", "cancelling", "forced"])("service.command.%s goes to the runtime and schedules no room refetch (AT-126 C-1)", async (state) => {
-    const transport = new FakeTransport();
-    transport.responses = [snapshot(3), page(2)];
-    const controller = new RoomController(transport);
-    const told = vi.spyOn(controller.runtime, "serviceCommandEvent").mockImplementation(() => undefined);
-    await controller.start();
-    const source = transport.sources[0];
-    source.emit("live.snapshot", live());
-    source.emit("durable.event", {sequence: 7, event_type: `service.command.${state}`, resource_type: "service_command", resource_id: "cmd_1", resource_revision: 2});
-    expect(told).toHaveBeenCalledWith(`service.command.${state}`, "cmd_1", 2);
-    expect(transport.timers).toHaveLength(0);
-    expect(transport.requests.filter((request) => request === "/api/v1/snapshot")).toHaveLength(1);
-    // The cursor moved, and a following room event still schedules its refetch.
-    source.emit("durable.event", {sequence: 8, event_type: "message.accepted"});
-    expect(transport.timers).toHaveLength(1);
+  it("coalesces worker.state member reads and keeps a newer live report over a late read", async () => {
+    const transport=new FakeTransport(),room=snapshot(3);
+    const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"busy" as const,reason:null,host_id:"svc_host",model:"m",effort:null,quota:[],reported_at:"2026-10-29T14:00:00Z"};
+    const member={...room.members[0],id:"mem_worker",kind:"agent" as const,control_mode:"managed" as const,worker};room.members.unshift(member);
+    const first=deferred<Member>(),second=deferred<Member>();transport.memberReads.set("/api/v1/members/mem_worker",[first.promise,second.promise]);transport.responses=[room,page(2)];
+    const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",{...live(),members:room.members});
+    source.emit("durable.event",{sequence:7,event_type:"worker.state",resource_type:"member",resource_id:"mem_worker"});
+    source.emit("durable.event",{sequence:8,event_type:"worker.state",resource_type:"member",resource_id:"mem_worker"});
+    expect(transport.requests.filter(path=>path==="/api/v1/members/mem_worker")).toHaveLength(1);
+    const stopped={...member,worker:{...worker,state:"stopped" as const,sub_state:null,reported_at:"2026-10-29T14:01:00Z"}};
+    source.emit("live.member",stopped);first.resolve(member);await settle();
+    expect(controller.current().live?.members.find(member=>member.id==="mem_worker")?.worker?.state).toBe("stopped");
+    expect(transport.requests.filter(path=>path==="/api/v1/members/mem_worker")).toHaveLength(2);
+    second.resolve(stopped);await settle();expect(transport.requests.filter(path=>path==="/api/v1/snapshot")).toHaveLength(1);expect(controller.current().snapshot?.members.map(member=>member.id)).toEqual(room.members.map(member=>member.id));controller.stop();
+  });
+  it("a new stream's worker hint does not join an obsolete in-flight member read",async()=>{
+    const transport=new FakeTransport(),room=snapshot(3),member=room.members[0];
+    const first=deferred<Member>(),second=deferred<Member>();transport.memberReads.set(`/api/v1/members/${member.id}`,[first.promise,second.promise]);
+    transport.responses=[room,page(2),room,page(2)];const controller=new RoomController(transport);await controller.start();
+    const old=transport.sources[0];old.emit("live.snapshot",live());old.emit("durable.event",{sequence:7,event_type:"worker.state",resource_type:"member",resource_id:member.id});
+    await controller.start();const fresh=transport.sources.at(-1)!;fresh.emit("live.snapshot",live());fresh.emit("durable.event",{sequence:8,event_type:"worker.state",resource_type:"member",resource_id:member.id});
+    expect(transport.requests.filter(path=>path===`/api/v1/members/${member.id}`)).toHaveLength(2);
+    second.resolve({...member,display_name:"Fresh"});await settle();first.resolve(member);await settle();
+    expect(controller.current().live?.members.find(item=>item.id===member.id)?.display_name).toBe("Fresh");controller.stop();
+  });
+  it("host.updated refreshes connected hosts without a room read", async () => {
+    const transport=new FakeTransport();transport.responses=[snapshot(3),page(2)];const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",live());await settle();const before=transport.requests.length;
+    source.emit("durable.event",{sequence:7,event_type:"host.updated",resource_type:"host",resource_id:"svc_host"});await settle();expect(transport.requests.slice(before)).toEqual(["/api/v1/hosts"]);controller.stop();
   });
 
-  it.each([
-    ["a missing resource_type", {resource_id: "cmd_1"}],
-    ["another resource_type", {resource_type: "message", resource_id: "cmd_1"}],
-    ["a missing resource_id", {resource_type: "service_command"}],
-    ["an empty resource_id", {resource_type: "service_command", resource_id: ""}],
-    ["a non-string resource_id", {resource_type: "service_command", resource_id: 7}]
-  ])("a service-command event with %s is malformed: the runtime is not told and the room is re-read (AT-126)", async (_name, envelope) => {
-    const transport = new FakeTransport();
-    transport.responses = [snapshot(3), page(2)];
+  it("routes worker command hints to the member command owner without a room read", async () => {
+    const transport = new FakeTransport(); transport.responses = [snapshot(3), page(2)];
     const controller = new RoomController(transport);
-    const told = vi.spyOn(controller.runtime, "serviceCommandEvent").mockImplementation(() => undefined);
-    await controller.start();
-    const source = transport.sources[0];
-    source.emit("live.snapshot", live());
-    source.emit("durable.event", {sequence: 7, event_type: "service.command.succeeded", ...envelope});
-    expect(told).not.toHaveBeenCalled();
-    expect(transport.timers).toHaveLength(1);
+    const told = vi.spyOn(controller.workers, "commandEvent").mockImplementation(() => undefined);
+    await controller.start(); const source = transport.sources[0]; source.emit("live.snapshot", live());
+    source.emit("durable.event", {sequence:7,event_type:"worker.command",resource_type:"member",resource_id:"mem_a",correlation_id:"wcmd_1"});
+    expect(told).toHaveBeenCalledWith("mem_a","wcmd_1");
+    expect(transport.requests.filter(path=>path==="/api/v1/snapshot")).toHaveLength(1);
+    controller.stop();
+  });
+  it.each([{resource_id:"mem_a",correlation_id:"wcmd_1"},{resource_type:"host",resource_id:"mem_a",correlation_id:"wcmd_1"},{resource_type:"member",resource_id:"mem_a"},{resource_type:"member",resource_id:123,correlation_id:"wcmd_1"},{resource_type:"member",resource_id:"mem_a",correlation_id:123}])("invalid worker hint recovers the stream", async envelope => {
+    const transport = new FakeTransport(); transport.responses = [snapshot(3),page(2)];
+    const controller = new RoomController(transport); await controller.start(); const source=transport.sources[0]; source.emit("live.snapshot",live());
+    source.emit("durable.event",{sequence:7,event_type:"worker.command",...envelope});
+    expect(source.closed).toBe(true); expect(transport.timers).toHaveLength(1); controller.stop();
   });
 
   it("marks a reconnect's history as a resync, never as a live arrival", async () => {
@@ -793,7 +807,7 @@ describe("canonical member updates and view-scoped submission",()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(2),page(1)];
     const controller=new RoomController(transport);await controller.start();
     transport.sources[0].emit("live.snapshot",live());
-    const member={...snapshot(2).members[0],id:"mem_agent",kind:"agent",activity:{status:"busy" as const,reason:null,observed_at:"2026-01-01T00:00:00Z",historical:false},delivery_paused:true,control_mode:"byoc" as const};
+    const member={...snapshot(2).members[0],id:"mem_agent",kind:"agent",activity:{status:"busy" as const,reason:null,observed_at:"2026-01-01T00:00:00Z",historical:false},mail_paused:true,worker:null,control_mode:"byoc" as const};
     transport.sources[0].emit("live.member",member);
     expect(controller.current().live?.members).toEqual([member]);
     const changed={...member,presence:"offline" as const,runtime: null, activity:{status:"unavailable" as const,reason:{code:"quota",summary:"Quota exhausted",retry_at:null},observed_at:"2026-01-01T00:00:01Z",historical:true}};
@@ -864,55 +878,6 @@ describe("canonical member updates and view-scoped submission",()=>{
     const posts=transport.calls.filter(c=>c.init?.method==="POST");
     expect(posts[1].init?.body).toBe(posts[0].init?.body);
     expect(new Headers(posts[1].init?.headers).get("Idempotency-Key")).toBe(new Headers(posts[0].init?.headers).get("Idempotency-Key"));
-  });
-});
-
-describe("managed-worker delivery fence",()=>{
-  it("uses BYOC fence revision/token and never routes managed Pause through raw core fences",async()=>{
-    const transport=new FakeTransport();
-    const room=snapshot(2);room.members.push({...room.members[0],id:"mem_agent",kind:"agent",activity:{status:"busy",reason:null,observed_at:"2026-01-01T00:00:00Z",historical:false},delivery_paused:false,control_mode:"byoc"});
-    transport.responses=[room,page(1),{fence:{member_id:"mem_agent",state:"released",revision:3},replayed:false},{fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:"new-pause"},replayed:false},room,page(1)];
-    const controller=new RoomController(transport);await controller.start();
-    await controller.setBYOCPause("mem_agent",true);
-    const post=transport.calls.find(c=>c.path.endsWith(":fence-deliveries"))!;
-    expect(JSON.parse(String(post.init?.body))).toMatchObject({expected_revision:3});
-    expect(JSON.parse(String(post.init?.body)).operation_token).toMatch(/^[0-9a-f-]{36}$/);
-    await settle();
-    controller.current().snapshot!.members[1].control_mode="managed";
-    await expect(controller.setBYOCPause("mem_agent",false)).rejects.toThrow("operator BYOC");
-    expect(transport.calls.filter(c=>c.init?.method==="POST")).toHaveLength(1);
-  });
-
-  it("resumes BYOC delivery with the revision and original token from the fence envelope",async()=>{
-    const transport=new FakeTransport();
-    const room=snapshot(2);room.members.push({...room.members[0],id:"mem_agent",kind:"agent",control_mode:"byoc",delivery_paused:true});
-    transport.responses=[room,page(1),{fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:"original-pause"},replayed:false},
-      {fence:{member_id:"mem_agent",state:"released",revision:5},replayed:false},room,page(1)];
-    const controller=new RoomController(transport);await controller.start();
-    await controller.setBYOCPause("mem_agent",false);
-    const post=transport.calls.find(c=>c.path.endsWith(":release-deliveries"))!;
-    expect(JSON.parse(String(post.init?.body))).toEqual({expected_revision:4,operation_token:"original-pause"});
-    controller.stop();
-  });
-
-  it("replays the exact BYOC fence request after losing its response without another fence read",async()=>{
-    const transport=new FakeTransport();
-    const room=snapshot(2);room.members.push({...room.members[0],id:"mem_agent",kind:"agent",control_mode:"byoc"});
-    transport.responses=[room,page(1),{fence:{member_id:"mem_agent",state:"released",revision:3},replayed:false},new TransportResponseLostError(),room,page(1)];
-    const controller=new RoomController(transport);await controller.start();
-    await expect(controller.setBYOCPause("mem_agent",true)).rejects.toBeInstanceOf(TransportResponseLostError);
-    await settle();
-    expect(controller.current().memberActions?.mem_agent.state).toBe("uncertain");
-    const first=transport.calls.find(c=>c.path.endsWith(":fence-deliveries"))!;
-    const token=JSON.parse(String(first.init?.body)).operation_token;
-    transport.responses.push({fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:token},replayed:true},room,page(1));
-    await controller.retryMemberAction("mem_agent");
-    const posts=transport.calls.filter(c=>c.path.endsWith(":fence-deliveries"));
-    expect(posts).toHaveLength(2);
-    expect(posts[1].init).toEqual(posts[0].init);
-    expect(JSON.parse(String(posts[0].init?.body)).expected_revision).toBe(3);
-    expect(transport.calls.filter(c=>c.path.endsWith("/delivery-fence"))).toHaveLength(1);
-    controller.stop();
   });
 });
 

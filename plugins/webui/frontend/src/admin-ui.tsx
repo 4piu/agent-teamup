@@ -8,10 +8,11 @@ import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 import type {MenuOrder} from "./member-menu";
 import {PositionInSidebar} from "./sidebar-order-ui";
-import {Alert, Button, Dialog, Input, Textarea, Time, TruncatedText} from "./ui";
+import {Alert, Button, Dialog, Input, Select, Textarea, Time, TruncatedText} from "./ui";
 import {HTTPError} from "./transport";
 import {focusFallback, focusLost} from "./ui/focus-trap";
 import {failureText} from "./failure";
+import {WorkerCommandForm, WorkerCommandStatus, useWorkers} from "./worker-ui";
 import {changedElsewhere} from "./config-settings";
 
 type Perform = (action: () => Promise<void>, describe?: (cause: unknown) => string) => Promise<boolean>;
@@ -337,7 +338,32 @@ function pictureOptions(keep: string | null): Array<string | null> {
  * the dialog opens, so a retry repeats the identical request and the room
  * returns the recorded result.
  */
-export function RemoveMemberForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
+/** The page owns this dialog: removing a member can unmount its roster row before the host finishes. */
+export function useMemberRemoval(controller: RoomController) {
+  const [removal, setRemoval] = useState<{member: Member; opener: HTMLElement | null}>();
+  const close = () => setRemoval(undefined);
+  return {
+    open: (member: Member, opener: HTMLElement | null) => setRemoval({member, opener}),
+    dialog: removal && <Dialog open returnTo={{current: removal.opener}} title={`Remove ${removal.member.display_name} from the room?`} onClose={close} actions="none">
+      <RemoveMemberForm member={removal.member} controller={controller} onDone={close}/>
+    </Dialog>
+  };
+}
+export function RemoveMemberForm(props: {member: Member; controller: RoomController; onDone: () => void}) {
+  return props.member.control_mode === "managed" ? <RemoveWorkerForm {...props}/> : <RemoveBYOCForm {...props}/>;
+}
+function RemoveWorkerForm({member,controller,onDone}: {member:Member;controller:RoomController;onDone:()=>void}) {
+  const workers=useWorkers(controller),worker=member.worker;
+  const adapter=workers.hosts.find(host=>host.host_id===worker?.host_id)?.report?.adapters.find(adapter=>adapter.adapter===worker?.adapter);
+  const [conversation,setConversation]=useState("keep");
+  const dismissed=member.membership==="dismissed"||Boolean(member.dismissed_at);
+  if(dismissed)return <><DismissedStatus member={member} controller={controller}/><div className="dialog-actions"><Button type="button" onClick={onDone}>Close</Button></div></>;
+  return <WorkerCommandForm memberID={member.id} kind="remove" args={{conversation}} controller={controller} onDone={onDone} label="Remove from room" removing={member.display_name}>
+    <p>{member.display_name} leaves the room for good: its sessions end and messages still waiting for it are closed. Its managed worker is stopped and cleaned up. Joining again later makes a new member.</p>
+    <label>Conversation<Select value={conversation} onChange={event=>setConversation(event.target.value)}><option value="keep">Keep</option>{adapter?.remove_options.filter(option=>option!=="keep").map(option=><option key={option} value={option}>{option==="archive"?"Archive":"Delete"}</option>)}</Select></label>
+  </WorkerCommandForm>;
+}
+function RemoveBYOCForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
   const {busy, error, perform} = useAdministration();
   const [request] = useState(() => ({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}));
   const [submitted, setSubmitted] = useState<DismissBody | null>(null);
@@ -366,9 +392,14 @@ function DismissedStatus({member, controller}: {member: Member; controller: Room
     controller.dismissal(member.id).then((value) => { if (current) setRecord(value); }, () => { if (current) setRecord(null); });
     return () => { current = false; };
   }, [controller, member.id, member.revision]);
-  const cleanup = record?.cleanup.state;
-  return <p>Removed from the room{cleanup === "pending" ? "; its managed worker is still being stopped…" : cleanup === "proved" ? "; its managed worker is stopped."
-    : cleanup === "partial" ? "; its managed worker is stopped, but its app could not delete the conversation." : "."} A removed member does not come back.</p>;
+  if(!record&&member.control_mode==="managed")return <p role="status">Removing {member.display_name}…</p>;
+  return record?.command_id ? <RemovedCommand member={member} controller={controller} commandID={record.command_id}/> : <p>Removed from the room. A removed member does not come back.</p>;
+}
+function RemovedCommand({member,controller,commandID}:{member:Member;controller:RoomController;commandID:string}) {
+  const workers=useWorkers(controller);
+  useEffect(()=>controller.workers.watch(member.id,commandID),[controller,member.id,commandID]);
+  const command=workers.commands[commandID];
+  return command?<WorkerCommandStatus command={command} removing={member.display_name}/>:<p role="status">Removing {member.display_name}…</p>;
 }
 
 function sameIDs(left: string[], right: string[]): boolean {
