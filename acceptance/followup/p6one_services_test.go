@@ -4,9 +4,12 @@ package followup
 
 import (
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -226,32 +229,106 @@ func serverRunning(f *fixture) bool {
 	return code == 0 && strings.Contains(out, `"state":"running"`)
 }
 
-// S5, the idle half (room.md §5): in a room demand-started without the
-// fixture's manual hold, under a short idle timeout, a dispatched generic
-// command does not keep the room up: once nothing is in flight it idles out.
-func TestP6S5IdleGate(t *testing.T) {
+// idleRoom is a room demand-started without the fixture's manual hold, under
+// a short idle timeout (room.md §5).
+func idleRoom(t *testing.T) *fixture {
+	t.Helper()
 	f := newFixture(t)
 	f.env = append(f.env, "TEAMUP_TEST_IDLE_TIMEOUT=4s")
-	f.must("server", "ensure") // demand start, no manual hold
-	h := f.installFakeHost("fu.plain", "Plain Service")
-	owner := f.operator()
-	// The "an active request holds the room" half is pending a ruling on
-	// whether an open event stream is an active request (at 7e9293fb it
-	// isn't: the room idled out with one open).
-	// a dispatched generic command does not
-	res := f.do(http.MethodPost, "/v1/services/"+h.serviceID+"/commands", owner, map[string]any{
-		"operation_id": "fixture.resource.read", "operation_version": 1, "arguments": map[string]any{"resource_id": "item_1"}})
-	if res.Status >= 300 {
-		t.Fatalf("submit = %d %s", res.Status, res.Body)
-	}
-	if claim := h.call(http.MethodPost, "/v1/service-commands:claim", nil); claim.Status != http.StatusOK {
-		t.Fatalf("claim = %d %s", claim.Status, claim.Body)
-	}
-	deadline := time.Now().Add(25 * time.Second)
+	f.must("server", "ensure")
+	return f
+}
+
+// waitStopped waits for the room to idle out.
+func waitStopped(t *testing.T, f *fixture, within time.Duration, why string) {
+	t.Helper()
+	deadline := time.Now().Add(within)
 	for serverRunning(f) {
 		if time.Now().After(deadline) {
-			t.Fatalf("a dispatched generic command must not keep the room up: still running 25 s after the last request (idle timeout 4 s)")
+			t.Fatalf("%s: the room is still running %s later (idle timeout 4 s)", why, within)
 		}
-		time.Sleep(time.Second)
+		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// S5, the idle half (room.md §5 as ruled, Claude-PM msg_dzwt90d0gekgwvg251txdc8phg):
+// the room stops once idle_timeout_ms has passed since the last activity
+// (the start or end of an operator, agent or person request) with no request
+// being served and no hold. A dispatched generic command and service
+// sessions' requests don't hold it; a stream alone doesn't; a request in
+// flight does; each request resets the timer.
+func TestP6S5IdleGate(t *testing.T) {
+	t.Run("dispatched command does not hold", func(t *testing.T) {
+		f := idleRoom(t)
+		h := f.installFakeHost("fu.plain", "Plain Service")
+		owner := f.operator()
+		res := f.do(http.MethodPost, "/v1/services/"+h.serviceID+"/commands", owner, map[string]any{
+			"operation_id": "fixture.resource.read", "operation_version": 1, "arguments": map[string]any{"resource_id": "item_1"}})
+		if res.Status >= 300 {
+			t.Fatalf("submit = %d %s", res.Status, res.Body)
+		}
+		if claim := h.call(http.MethodPost, "/v1/service-commands:claim", nil); claim.Status != http.StatusOK {
+			t.Fatalf("claim = %d %s", claim.Status, claim.Body)
+		}
+		waitStopped(t, f, 25*time.Second, "a dispatched generic command must not keep the room up")
+	})
+	t.Run("a stream alone does not hold", func(t *testing.T) {
+		f := idleRoom(t)
+		owner := f.operator()
+		stream := f.openLedger(owner, f.through(owner))
+		defer stream.stop()
+		waitStopped(t, f, 20*time.Second, "an open event stream alone must not keep the room up")
+	})
+	t.Run("requests reset the timer", func(t *testing.T) {
+		f := idleRoom(t)
+		owner := f.operator()
+		for i := 0; i < 6; i++ { // 12 s of requests every 2 s, three idle timeouts
+			if res := f.do(http.MethodGet, "/v1/channels", owner, nil); res.Status != http.StatusOK {
+				t.Fatalf("each request is served while the timer keeps being reset: %d %s", res.Status, res.Body)
+			}
+			time.Sleep(2 * time.Second)
+		}
+		if !serverRunning(f) {
+			t.Fatalf("requests every 2 s keep resetting the 4 s idle timer")
+		}
+		waitStopped(t, f, 20*time.Second, "once requests stop the room idles out")
+	})
+	t.Run("a request in flight holds", func(t *testing.T) {
+		f := idleRoom(t)
+		owner := f.operator()
+		done := make(chan error, 1)
+		go func() { done <- slowRequest(f.socket(), owner, 9*time.Second) }()
+		time.Sleep(7 * time.Second) // past the timeout, the request still being served
+		if !serverRunning(f) {
+			t.Fatalf("a request still being served keeps the room up past its idle timeout")
+		}
+		<-done
+		waitStopped(t, f, 20*time.Second, "after the slow request ends the room idles out")
+	})
+}
+
+// slowRequest sends one operator request whose body arrives over d, so the
+// room serves it for that long.
+func slowRequest(socket, handle string, d time.Duration) error {
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	body := `{"name":"p6-s5-slow-channel-` + randomHex32()[:8] + `"}`
+	head := "POST /v1/channels HTTP/1.1\r\nHost: teamup.local\r\nAuthorization: TeamupSession " + handle +
+		"\r\nConnection: close\r\nContent-Type: application/json\r\nIdempotency-Key: p6-s5-slow-" + randomHex32()[:8] +
+		"\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n"
+	if _, err := conn.Write([]byte(head)); err != nil {
+		return err
+	}
+	step := d / time.Duration(len(body))
+	for i := 0; i < len(body); i++ {
+		if _, err := conn.Write([]byte{body[i]}); err != nil {
+			return err
+		}
+		time.Sleep(step)
+	}
+	_, err = io.Copy(io.Discard, io.LimitReader(conn, 1<<16))
+	return err
 }
