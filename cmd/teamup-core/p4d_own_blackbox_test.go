@@ -220,9 +220,13 @@ func TestP4dOwnUncertain35SecondsSameBatch(t *testing.T) {
 func TestP4dOwnRefusedDiagnosticsNewestTen(t *testing.T) {
 	r := p4dRoom(t, 0)
 	var texts []string
+	var ids []string
+	var lastRefused p4dLand
 	for i := 0; i < 12; i++ {
 		id := r.send(fmt.Sprintf("refusal-%02d", i), "")
+		ids = append(ids, id)
 		p := r.land(5 * time.Second)
+		lastRefused = p
 		reason := fmt.Sprintf("fixture refusal %02d", i)
 		r.result(p, "refused", reason)
 		want := "OpenCode didn't accept the mail: " + reason + "."
@@ -290,7 +294,22 @@ func TestP4dOwnRefusedDiagnosticsNewestTen(t *testing.T) {
 	if strings.Contains(recent, texts[0]) || strings.Contains(recent, texts[1]) {
 		t.Error("Recent problems exceeds last10")
 	}
-	r.quiet(time.Second)
+	// DT-37 refused re-plans due, still-unseen mail; no quiet guarantee.
+	next := r.land(5 * time.Second)
+	if next.BatchID == lastRefused.BatchID {
+		t.Errorf("refused batch identity reused: %s", next.BatchID)
+	}
+	for _, id := range ids[2:] { // Standard newest-ten plan; older two remain counted.
+		if !strings.Contains(next.Prompt, id) {
+			t.Errorf("re-planned batch missing still-unseen message %s: %q", id, next.Prompt)
+		}
+	}
+	if !strings.Contains(next.Prompt, "2 earlier messages are waiting. Read them with the inbox tool.") {
+		t.Errorf("re-planned batch lost older still-unseen messages: %q", next.Prompt)
+	}
+	for _, id := range ids {
+		r.seen(id, false)
+	}
 }
 
 // Capture stderr as well as the native bridge frames; the §5 sink must match
