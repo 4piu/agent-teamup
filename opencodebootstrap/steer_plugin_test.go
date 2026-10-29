@@ -105,6 +105,28 @@ func runWakeFixture(t *testing.T, wakes string, expectedCalls int, env ...string
 	return runWakeSourceFixture(t, wakeFakeConnector, wakeDriver, wakes, expectedCalls, env...)
 }
 
+// The managed host still uses the predecessor wake route until P6-3. These
+// fixtures deliberately attach through its managed RPC rather than own join.
+func managedWakeSources(connector, driver string) (string, string) {
+	connector = strings.Replace(connector, `else if (frame.method === "chat.join") {`, `else if (frame.method === "bridge.identity") {`, 1)
+	connector = strings.Replace(connector, `reply(frame.id, { outcome: "joined_ready", member_id: "mem_open", authority_epoch: 1, enrollment_revision: 1, replayed: false, access: "push", presence_scope: "extension_instance" });`, `reply(frame.id, { member_id: "mem_open", authority_epoch: 1, native_subject: "ses_0123456789abcdefghijklmnop" });`, 1)
+	driver = strings.Replace(driver, `let releaseEvent;`, `let releaseEvent, rpc;`, 1)
+	driver = strings.Replace(driver, `  event: { subscribe:`, `  rpc: { register: async (_, handlers) => { rpc = handlers; return {dispose:async()=>{}}; } },
+  event: { subscribe:`, 1)
+	driver = strings.Replace(driver, `const joined = JSON.parse(await call("join", { idempotency_key: "join-1" }));`, `
+const managed = { subject_namespace: "opencode", subject_value: sessionID, session_handle: "test-handle", owner: { control_mode: "managed", service_id: "manager", enablement_revision: 1, binding_id: "binding", acquisition_id: "acquisition", revision: 1 } };
+const identity = await rpc.attach({session_id:sessionID,managed_context:managed});
+if(identity.native_subject!==sessionID) throw Error("managed attachment failed");
+const joined = {outcome:"managed_attached"};`, 1)
+	return connector, driver
+}
+
+func runManagedWakeFixture(t *testing.T, wakes string, expectedCalls int, env ...string) wakeFixtureResult {
+	t.Helper()
+	connector, driver := managedWakeSources(wakeFakeConnector, wakeDriver)
+	return runWakeSourceFixture(t, connector, driver, wakes, expectedCalls, append(env, "TEAMUP_OPENCODE_MANAGED=1")...)
+}
+
 func runWakeSourceFixture(t *testing.T, connectorSource, driverSource, wakes string, expectedCalls int, env ...string) wakeFixtureResult {
 	t.Helper()
 	node, err := exec.LookPath("node")
@@ -169,11 +191,11 @@ func runWakeSourceFixture(t *testing.T, connectorSource, driverSource, wakes str
 // A wake-up becomes exactly one native prompt carrying only the unread
 // summary: priority steers, normal queues, both resume. The plugin reports
 // nothing back to Teamup and keeps no native message identity.
-func TestGeneratedPluginRoutesWakesBySteerAndQueue(t *testing.T) {
+func TestGeneratedManagedPluginRoutesWakesBySteerAndQueue(t *testing.T) {
 	const normal, priority = "Teamup: 1 unread message from Alice. Read your inbox.", "Teamup: 1 unread priority message from Bob. Read your inbox."
 	wakes, _ := json.Marshal([]map[string]string{{"prompt": normal, "content": "private normal body [msg_normal]", "kind": "normal"}, {"prompt": priority, "content": "private priority body [msg_priority]", "kind": "priority"}})
-	result := runWakeFixture(t, string(wakes), 2, "TEAMUP_TEST_IDLE=yes")
-	if result.Joined != "joined_ready" || len(result.NativeCalls) != 2 || result.Hellos != 1 {
+	result := runManagedWakeFixture(t, string(wakes), 2, "TEAMUP_TEST_IDLE=yes")
+	if result.Joined != "managed_attached" || len(result.NativeCalls) != 2 || result.Hellos != 1 {
 		t.Fatalf("wake fixture = %+v", result)
 	}
 	for index, want := range []struct{ text, delivery string }{{normal, "queue"}, {priority, "steer"}} {
@@ -184,7 +206,7 @@ func TestGeneratedPluginRoutesWakesBySteerAndQueue(t *testing.T) {
 	}
 	for _, method := range result.Methods {
 		switch method {
-		case "chat.join", "chat.status", "chat.inbox", "chat.send", "chat.onboard", "chat.instruction_updates", "bridge.ping", "session.signal", "session.runtime":
+		case "bridge.identity", "chat.status", "chat.inbox", "chat.send", "chat.onboard", "chat.instruction_updates", "bridge.ping", "session.signal", "session.runtime":
 		default:
 			t.Fatalf("plugin sent private method %q; a wake-up reports nothing back", method)
 		}
@@ -196,9 +218,9 @@ func TestGeneratedPluginRoutesWakesBySteerAndQueue(t *testing.T) {
 }
 
 // A failed native submission is not retried and does not stop the bridge.
-func TestGeneratedPluginNeverRetriesAFailedWake(t *testing.T) {
+func TestGeneratedManagedPluginNeverRetriesAFailedWake(t *testing.T) {
 	wakes, _ := json.Marshal([]map[string]string{{"prompt": "Teamup: 1 unread message.", "kind": "normal"}})
-	result := runWakeFixture(t, string(wakes), 1, "TEAMUP_TEST_NATIVE_FAILS=yes")
+	result := runManagedWakeFixture(t, string(wakes), 1, "TEAMUP_TEST_NATIVE_FAILS=yes")
 	if len(result.NativeCalls) != 1 || result.ToolError != "" || result.Status == "" || result.Hellos != 1 {
 		t.Fatalf("failed wake: calls=%d toolError=%q status=%q", len(result.NativeCalls), result.ToolError, result.Status)
 	}
@@ -206,7 +228,7 @@ func TestGeneratedPluginNeverRetriesAFailedWake(t *testing.T) {
 
 // A malformed wake-up stops the bridge without any native submission; the
 // next tool call starts a fresh one.
-func TestGeneratedPluginRejectsAMalformedWake(t *testing.T) {
+func TestGeneratedManagedPluginRejectsAMalformedWake(t *testing.T) {
 	for name, wake := range map[string]string{
 		"unknown kind":  `[{"prompt":"Teamup: 1 unread message.","kind":"interrupt"}]`,
 		"empty prompt":  `[{"prompt":"","kind":"normal"}]`,
@@ -215,11 +237,18 @@ func TestGeneratedPluginRejectsAMalformedWake(t *testing.T) {
 		"not an object": `["Teamup: 1 unread message."]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			result := runWakeFixture(t, wake, 0)
+			result := runManagedWakeFixture(t, wake, 0)
 			if len(result.NativeCalls) != 0 || result.Hellos != 2 || result.ToolError != "" {
 				t.Fatalf("malformed wake: calls=%v hellos=%d toolError=%q", result.NativeCalls, result.Hellos, result.ToolError)
 			}
 		})
+	}
+}
+
+func TestP4dOwnPluginRejectsLegacyWake(t *testing.T) {
+	result := runWakeFixture(t, `[{"prompt":"legacy summary","kind":"normal"}]`, 0)
+	if len(result.NativeCalls) != 0 || result.Hellos != 2 || result.ToolError != "" {
+		t.Fatalf("own session accepted a legacy wake: %+v", result)
 	}
 }
 

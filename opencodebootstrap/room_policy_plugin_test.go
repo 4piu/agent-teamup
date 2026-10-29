@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestGeneratedOpenCodePolicyHintsUseIdleQueueOnlyWithoutRetry(t *testing.T) {
+func TestGeneratedManagedOpenCodePolicyHintsUseIdleQueueOnlyWithoutRetry(t *testing.T) {
 	connector := strings.Replace(wakeFakeConnector, `else if (frame.method === "chat.status") reply(frame.id, "Teamup status <rendered> & \"verbatim\"");`, `else if (frame.method === "chat.status") {
  output({version:1,kind:"event",method:"room.instructions.changed",payload:{prompt:'Room instructions changed; call read_instructions {"room":true}.'}});
  reply(frame.id, "Teamup status <rendered> & \"verbatim\"");
@@ -23,8 +23,9 @@ const want = Number(process.env.TEAMUP_TEST_EXPECTED_CALLS);`, 1)
 	if connector == wakeFakeConnector || driver == wakeDriver {
 		t.Fatal("fixture substitutions failed")
 	}
+	connector, driver = managedWakeSources(connector, driver)
 	for _, env := range [][]string{nil, {"TEAMUP_TEST_NATIVE_FAILS=yes"}} {
-		got := runWakeSourceFixture(t, connector, driver, `[]`, 1, env...)
+		got := runWakeSourceFixture(t, connector, driver, `[]`, 1, append(env, "TEAMUP_OPENCODE_MANAGED=1")...)
 		if len(got.NativeCalls) != 1 {
 			t.Fatalf("policy hints retried: %+v", got.NativeCalls)
 		}

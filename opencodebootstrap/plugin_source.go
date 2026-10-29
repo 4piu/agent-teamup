@@ -6,6 +6,7 @@ const pluginSource = `
 const maxFrameBytes = 16842752;
 const maxPayloadBytes = 16826368;
 const maxErrorBytes = 512;
+const landObservationTimeout = 30000;
 const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const integer = { type: "integer", minimum: 0 };
 const limit = { type: "integer", minimum: 1, maximum: 100 };
@@ -42,6 +43,7 @@ export default {
 	const memberships = new Map();
 	const childGenerations = new Map();
 	const managedContexts = new Map();
+    // These wake/drain structures serve the managed predecessor route only.
     const drainingSessions = new Set();
     const nativeIdleSessions = new Set();
     // The latest wake-up submission per session; each awaits the previous.
@@ -68,6 +70,7 @@ export default {
         this.runtimeBusy = false;
         this.runtimeAgain = false;
         this.contextTail = Promise.resolve();
+        this.landing = undefined;
         this.resolveReady = undefined;
         this.rejectReady = undefined;
         this.ready = new Promise((resolve, reject) => { this.resolveReady = resolve; this.rejectReady = reject; });
@@ -175,7 +178,7 @@ export default {
             continue;
           }
           if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
-              frame.version === 1 && frame.kind === "event" && frame.method === "room.instructions.changed") {
+              managedMode && frame.version === 1 && frame.kind === "event" && frame.method === "room.instructions.changed") {
             if (!hasExactKeys(frame.payload, ["prompt"]) || typeof frame.payload.prompt !== "string" || !frame.payload.prompt) {
               this.stop(new Error("Teamup connector sent an invalid room policy hint")); return;
             }
@@ -183,13 +186,24 @@ export default {
             continue;
           }
           if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
-              frame.version === 1 && frame.kind === "event" && frame.method === "mailbox.wake") {
+              managedMode && frame.version === 1 && frame.kind === "event" && frame.method === "mailbox.wake") {
             const wake = frame.payload;
             if (!(hasExactKeys(wake, ["prompt", "kind"]) || hasExactKeys(wake, ["prompt", "content", "kind"])) || typeof wake.prompt !== "string" || wake.prompt.length === 0 ||
                 (wake.content !== undefined && typeof wake.content !== "string") || (wake.kind !== "normal" && wake.kind !== "priority")) {
               this.stop(new Error("Teamup connector sent an invalid mailbox wake-up")); return;
             }
             submitWake(this.sessionID, wake.prompt, wake.content ?? "", wake.kind);
+            continue;
+          }
+          if (this.readyState && !managedMode && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
+              frame.version === 1 && frame.kind === "event" && frame.method === "mail.land") {
+            const land = frame.payload;
+            if (!hasExactKeys(land, ["batch_id", "prompt", "delivery"]) ||
+                !/^bat_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(land.batch_id) ||
+                typeof land.prompt !== "string" || !land.prompt || (land.delivery !== "queue" && land.delivery !== "steer")) {
+              this.stop(new Error("Teamup connector sent an invalid mail landing")); return;
+            }
+            submitLand(this, land);
             continue;
           }
 		  if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
@@ -269,6 +283,7 @@ export default {
         this.stopping = true;
         this.readyState = false;
         clearTimeout(this.startupTimer);
+        if (this.landing) { clearTimeout(this.landing.timer); this.landing = undefined; }
         if (this.pingTimer) clearInterval(this.pingTimer);
         this.rejectReady(reason);
         for (const pending of this.pending.values()) {
@@ -293,6 +308,7 @@ export default {
       }
 
       onExit(code, signal) {
+        if (this.landing) { clearTimeout(this.landing.timer); this.landing = undefined; }
         clearTimeout(this.terminateTimer);
         clearTimeout(this.killTimer);
         if (this.stopping) return;
@@ -375,6 +391,36 @@ export default {
       }
     }
 
+    // Own-session landings use the native inbox ID as their idempotency key.
+    // A late result cannot settle a newer attempt, even for the same batch.
+    function submitLand(bridge, land) {
+      if (bridge.landing) clearTimeout(bridge.landing.timer);
+      const attempt = { id: "msg_" + land.batch_id.slice(4) };
+      bridge.landing = attempt;
+      const current = () => !closing && !bridge.stopping && bridges.get(bridge.sessionID) === bridge && bridge.landing === attempt;
+      const finish = (payload) => {
+        if (!current()) return;
+        clearTimeout(attempt.timer);
+        bridge.landing = undefined;
+        if (payload) bridge.write({version: 1, kind: "event", method: "mail.land_result", payload: {batch_id: land.batch_id, ...payload}});
+      };
+      attempt.timer = setTimeout(() => finish(), landObservationTimeout);
+      attempt.timer.unref();
+      void Promise.resolve().then(() => ctx.session.prompt({sessionID: bridge.sessionID, id: attempt.id, text: land.prompt, delivery: land.delivery, resume: false})).then((item) => {
+        if (item?.id === attempt.id && item?.sessionID === bridge.sessionID) finish({outcome: "accepted"});
+      }, (error) => {
+        // Cut by UTF-8 bytes, retaining complete characters.
+        let reason = "", bytes = 0;
+        for (const character of String(error?.message ?? error)) {
+          bytes += Buffer.byteLength(character, "utf8");
+          if (bytes > maxErrorBytes) break;
+          reason += character;
+        }
+        finish({outcome: "refused", reason});
+      });
+    }
+
+    // Managed-only wake-up path, retained until the host adapter replaces it.
     // Decision: submit each wake-up as one native user prompt with resume,
     // routing a priority wake as delivery "steer" and a normal wake as "queue".
     // Serves: waking an idle session, and best-effort steering of a busy one
@@ -440,7 +486,7 @@ export default {
         await existing.ready;
         return existing;
       }
-      if (drainingSessions.has(sessionID)) {
+      if (managedMode && drainingSessions.has(sessionID)) {
         if (strict) throw new Error("The managed OpenCode session is draining; no connector may be recreated");
         return undefined;
       }
@@ -484,7 +530,9 @@ export default {
           if (!validSessionID(sessionID)) continue;
           const bridge = bridges.get(sessionID);
           if (!bridge) continue;
-          if (event.type === "session.execution.started") {
+          if (!managedMode && event.type === "session.inbox.enqueued" && typeof event.data.inboxID === "string") {
+            console.warn("Teamup: OpenCode inbox enqueued " + boundedError(event.data.inboxID) + " in " + sessionID);
+          } else if (event.type === "session.execution.started") {
             nativeIdleSessions.delete(sessionID);
             bridge.signal("working");
             wantRuntime(bridge);

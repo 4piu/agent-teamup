@@ -3,6 +3,7 @@ package opencode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -61,14 +62,6 @@ func encodeWake(encoder *bridgeEncoder, wake mailboxWakeEvent) error {
 		return err
 	}
 	return encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "mailbox.wake", Payload: payload})
-}
-
-func encodePolicyHint(encoder *bridgeEncoder, prompt string) error {
-	payload, err := json.Marshal(map[string]string{"prompt": prompt})
-	if err != nil {
-		return err
-	}
-	return encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "room.instructions.changed", Payload: payload})
 }
 
 // opencodeProjectSettings is the policy used before a room is attached: the
@@ -175,6 +168,22 @@ func executeModelToolWithPolicy(ctx context.Context, room persistentRoom, tool s
 	}
 	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: frameTextSize, ResolveSettings: resolve}
 	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
+	if err == nil && tool == "status" {
+		if source, ok := room.(interface{ RecentProblems() []string }); ok {
+			if lines := source.RecentProblems(); len(lines) != 0 {
+				rendered.Text += "\n\nRecent problems:\n" + strings.Join(lines, "\n")
+				rendered.EncodedBytes, err = presentation.EncodedSize(rendered.Text)
+				if err == nil && rendered.EncodedBytes < 0 {
+					err = errors.New("model output encoder returned a negative size")
+				}
+				if err == nil && rendered.EncodedBytes > presentation.MaxBytes && !rendered.Oversized {
+					rendered.Oversized = true
+					rendered.Text = "[oversized result: exceeds max_tool_result_bytes; returned whole]\n" + rendered.Text
+					rendered.EncodedBytes, err = presentation.EncodedSize(rendered.Text)
+				}
+			}
+		}
+	}
 	return rendered, presentation, err
 }
 

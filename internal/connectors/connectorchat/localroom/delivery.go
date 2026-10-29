@@ -29,11 +29,19 @@ type DeliveryResult struct {
 }
 type DeliveryAppState struct{ Busy, CanSteer bool }
 
+type ReplayMode int
+
+const (
+	ReplayNewID ReplayMode = iota
+	ReplaySameID
+)
+
 // DeliveryPort is the native boundary. Implementations report the actual
 // encoder and accepting/restart signals; calls must return on cancellation.
 // State and encoding are observations, not another delivery policy owner.
 type DeliveryPort interface {
 	Name() string
+	ReplayMode() ReplayMode
 	Capacity() int64
 	// EncodedSize includes the complete native envelope and batch identity.
 	EncodedSize(connectorchat.Prompt) int
@@ -864,12 +872,20 @@ func (a *deliveryActor) replay(ctx context.Context) {
 		return
 	}
 	r := a.workingRecord()
-	id, err := identity.Generate("bat")
-	if err != nil {
-		a.fail(err)
+	switch a.port.ReplayMode() {
+	case ReplaySameID:
+		// The native inbox makes a repeated batch ID idempotent.
+	case ReplayNewID:
+		id, err := identity.Generate("bat")
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		r.Batch.ID = id
+	default:
+		a.fail(errors.New("unsupported native replay mode"))
 		return
 	}
-	r.Batch.ID = id
 	r.Batch.Attempt++
 	a.save(ctx, r, "submit")
 }

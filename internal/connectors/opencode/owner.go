@@ -16,8 +16,8 @@ import (
 
 // C3: a BYOC bridge reports ready before any core session, joins explicitly,
 // and reattaches an enrolled conversation once at startup. The bridge serves
-// one plugin-verified session for its whole life; its mailbox wake-ups are
-// addressed to that session, so attachment replacement never reroutes them.
+// one plugin-verified session for its whole life; its landings are addressed
+// to that session, so attachment replacement never reroutes them.
 
 const (
 	byocSetupBudget = 20 * time.Second
@@ -29,6 +29,7 @@ const (
 type ownedRoom interface {
 	connectorchat.OwnMemberReader
 	persistentRoom
+	StartDelivery(localroom.DeliveryPort) error
 	Fenced() <-chan struct{}
 	TerminalCause() error
 }
@@ -39,8 +40,6 @@ type byocRoomFactory func(setup, lifetime context.Context) (ownedRoom, error)
 
 type byocAttachment struct {
 	room       ownedRoom
-	wakesDone  chan struct{}
-	policyDone chan struct{}
 	operations sync.WaitGroup
 	stop       chan struct{}
 	watchDone  chan struct{}
@@ -50,25 +49,25 @@ type byocAttachment struct {
 }
 
 type byocOwner struct {
-	ctx          context.Context
-	cancel       context.CancelFunc
-	subject      string
-	factory      byocRoomFactory
-	enroll       func(context.Context, string) (localroom.JoinResult, error)
-	stopping     func(error) bool
-	backoff      func(int) time.Duration
-	gate         chan struct{} // serializes setup and join, never effects
-	pins         *connectorchat.PinOwner
-	onPin        func(connectorchat.PinnedMember, bool) error
-	onWake       func(mailboxWakeEvent)
-	onPolicyHint func(string)
+	ctx      context.Context
+	cancel   context.CancelFunc
+	subject  string
+	factory  byocRoomFactory
+	enroll   func(context.Context, string) (localroom.JoinResult, error)
+	stopping func(error) bool
+	backoff  func(int) time.Duration
+	gate     chan struct{} // serializes setup and join, never effects
+	pins     *connectorchat.PinOwner
+	onPin    func(connectorchat.PinnedMember, bool) error
+	onLand   func(mailLandEvent) error
+	port     *ownLandPort
 	// projectRoot is the hello's verified root; it selects the settings
 	// that bound every model-facing result.
 	projectRoot string
 
 	mu           sync.Mutex
 	closed       bool
-	nativeIdle   bool
+	nativeBusy   bool
 	active       *byocAttachment
 	retired      []*byocAttachment
 	refusal      error
@@ -82,11 +81,13 @@ type byocOwner struct {
 func newBYOCOwner(parent context.Context, subject string, factory byocRoomFactory, enroll func(context.Context, string) (localroom.JoinResult, error)) *byocOwner {
 	ctx, cancel := context.WithCancel(parent)
 	pins, _ := connectorchat.NewPinOwner(connectorchat.PinnedMemberFromContext(parent))
-	return &byocOwner{ctx: ctx, cancel: cancel, subject: subject, factory: factory, enroll: enroll,
+	o := &byocOwner{ctx: ctx, cancel: cancel, subject: subject, factory: factory, enroll: enroll,
 		pins:     pins,
 		stopping: func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
 		backoff:  func(attempt int) time.Duration { return time.Duration(100<<attempt) * time.Millisecond },
 		gate:     make(chan struct{}, 1), drained: make(chan struct{})}
+	o.port = &ownLandPort{owner: o}
+	return o
 }
 
 func byocProfile() connectorchat.Profile {
@@ -234,6 +235,9 @@ func (o *byocOwner) prepare(setup context.Context) (ownedRoom, error) {
 				if err == nil && o.onPin != nil {
 					err = o.onPin(connectorchat.PinnedMember{MemberID: value.MemberID, AuthorityEpoch: value.AuthorityEpoch}, false)
 				}
+				if err == nil {
+					err = room.StartDelivery(o.port)
+				}
 			}
 			if err != nil {
 				closeCtx, cancel := context.WithTimeout(context.Background(), bridgeRequestTimeout)
@@ -289,7 +293,7 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 		o.mu.Unlock()
 		return nil, joinHint(err)
 	}
-	a := &byocAttachment{room: room, wakesDone: make(chan struct{}), policyDone: make(chan struct{}), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
+	a := &byocAttachment{room: room, stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
 	o.mu.Lock()
 	if o.closed || setup.Err() != nil || o.ctx.Err() != nil || room.Attachment().NativeSubject != o.subject || roomFenced(room) {
 		failure := errors.New("OpenCode setup returned a cancelled, mismatched or fenced attachment")
@@ -297,8 +301,6 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 			failure = joinHint(cause)
 		}
 		close(a.watchDone)
-		close(a.wakesDone)
-		close(a.policyDone)
 		close(a.stop)
 		o.retired = append(o.retired, a)
 		go o.finishRetirement(a)
@@ -306,7 +308,7 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 		return nil, failure
 	}
 	o.active, o.refusal = a, nil
-	o.nativeIdle = false
+	o.nativeBusy = false
 	o.presentation.capture(room)
 	a.operations.Add(1)
 	go func() {
@@ -319,21 +321,12 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 			o.mu.Unlock()
 		}
 	}()
-	go func() {
-		defer close(a.wakesDone)
-		runMailboxWakes(connectorchat.Passive(o.ctx), room, func(wake mailboxWakeEvent) {
-			if o.onWake != nil {
-				o.onWake(wake)
-			}
-		})
-	}()
-	close(a.policyDone)
 	o.mu.Unlock()
 	return a, nil
 }
 
 // retireLocked detaches a only if it is still current. The retirement closes
-// the room, which ends its wake-ups.
+// the room, which ends its delivery actor.
 func (o *byocOwner) retireLocked(a *byocAttachment) {
 	if o.active != a {
 		return
@@ -352,20 +345,16 @@ func (o *byocOwner) retireLocked(a *byocAttachment) {
 }
 
 // finishRetirement fences and closes the room before anything else, then
-// waits for its wake-ups and admitted operations to stop.
+// waits for its delivery actor and admitted operations to stop.
 func (o *byocOwner) finishRetirement(a *byocAttachment) {
 	a.err = a.room.Close(context.Background())
-	<-a.wakesDone
-	if a.policyDone != nil {
-		<-a.policyDone
-	}
 	a.operations.Wait()
 	<-a.watchDone
 	close(a.done)
 }
 
 // nativeReadyLocked: every retired attachment has completed its retirement
-// (wake-ups stopped, admitted operations drained, watcher stopped, room
+// (delivery stopped, admitted operations drained, watcher stopped, room
 // fenced and closed; a cleanup failure stays reported but does not gate).
 func (o *byocOwner) nativeReadyLocked() bool {
 	for _, a := range o.retired {
@@ -495,17 +484,12 @@ func (o *byocOwner) signal(ctx context.Context, payload json.RawMessage) (any, e
 	defer a.operations.Done()
 	o.mu.Lock()
 	if o.active == a {
-		o.nativeIdle = false
+		o.nativeBusy = status.Status == "busy"
 	}
 	o.mu.Unlock()
 	if err := a.room.UpdateStatus(ctx, status); err != nil {
 		return nil, err
 	}
-	o.mu.Lock()
-	if o.active == a {
-		o.nativeIdle = status.Status == "idle"
-	}
-	o.mu.Unlock()
 	return map[string]any{"recorded": true}, nil
 }
 

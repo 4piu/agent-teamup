@@ -406,21 +406,15 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 	bridgeCtx = connectorchat.WithPinOwner(bridgeCtx, pins)
 	owner := newOwner(bridgeCtx, hello)
 	owner.projectRoot = projectRoot
-	owner.onWake = func(wake mailboxWakeEvent) {
-		if err := encodeWake(encoder, wake); err != nil {
+	owner.onLand = func(land mailLandEvent) error {
+		err := encoder.encode(landFrame(land))
+		if err != nil {
 			cancelBridge()
 			if closer, ok := input.(io.Closer); ok {
 				_ = closer.Close()
 			}
 		}
-	}
-	owner.onPolicyHint = func(prompt string) {
-		if err := encodePolicyHint(encoder, prompt); err != nil {
-			cancelBridge()
-			if closer, ok := input.(io.Closer); ok {
-				_ = closer.Close()
-			}
-		}
+		return err
 	}
 	owner.onPin = func(pin connectorchat.PinnedMember, fresh bool) error {
 		payload, err := json.Marshal(map[string]any{"child_generation": hello.ChildGeneration, "pinned_member": pin, "fresh_join": fresh})
@@ -473,6 +467,13 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 		switch frame.Kind {
 		case "goodbye":
 			return nil
+		case "event":
+			if frame.Method != "mail.land_result" {
+				return fmt.Errorf("unexpected OpenCode bridge event %s", frame.Method)
+			}
+			if err := owner.landResult(frame.Payload); err != nil {
+				return err
+			}
 		case "request":
 			handlers.Add(1)
 			go func(request bridgeFrame) {

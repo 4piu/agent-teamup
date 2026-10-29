@@ -241,8 +241,9 @@ func (pump *managedWakePump) run(ctx context.Context) {
 	}
 	<-ctx.Done()
 }
-func (pump *managedWakePump) Name() string    { return pump.displayName }
-func (pump *managedWakePump) Capacity() int64 { return 0 } // no lower native route limit is declared here
+func (pump *managedWakePump) Name() string                     { return pump.displayName }
+func (pump *managedWakePump) ReplayMode() localroom.ReplayMode { return localroom.ReplayNewID }
+func (pump *managedWakePump) Capacity() int64                  { return 0 } // no lower native route limit is declared here
 func (pump *managedWakePump) State() localroom.DeliveryAppState {
 	pump.mu.Lock()
 	defer pump.mu.Unlock()

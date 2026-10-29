@@ -38,6 +38,8 @@ func (b *queueOutputBuffer) Write(p []byte) (int, error) {
 // native queue owns turn-boundary scheduling; observed activity never gates it.
 type ownQueuePort struct{ room *localRoom }
 
+func (ownQueuePort) ReplayMode() localroom.ReplayMode { return localroom.ReplayNewID }
+
 func (ownQueuePort) Name() string                           { return "Codex" }
 func (ownQueuePort) Capacity() int64                        { return ownQueueCapacity }
 func (ownQueuePort) EncodedSize(p connectorchat.Prompt) int { return len(p.Text) }

@@ -27,6 +27,7 @@ type ownerRoom struct {
 	cause    error
 	closes   int
 	closeErr error
+	delivery localroom.DeliveryPort
 }
 
 func newOwnerRoom(member string, instructions []connectorchat.Instruction) *ownerRoom {
@@ -36,6 +37,12 @@ func newOwnerRoom(member string, instructions []connectorchat.Instruction) *owne
 }
 
 func (r *ownerRoom) Fenced() <-chan struct{} { return r.fence }
+func (r *ownerRoom) StartDelivery(port localroom.DeliveryPort) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.delivery = port
+	return nil
+}
 func (r *ownerRoom) TerminalCause() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -369,7 +376,7 @@ func TestOwnerFenceStopsWakesAndOnlyJoinReattaches(t *testing.T) {
 		t.Fatal("retirement never finished")
 	}
 	select {
-	case <-first.wakesDone:
+	case <-first.room.Fenced():
 	default:
 		t.Fatal("a fenced attachment kept its wake-ups running")
 	}
@@ -385,35 +392,18 @@ func TestOwnerFenceStopsWakesAndOnlyJoinReattaches(t *testing.T) {
 	}
 }
 
-// The attachment passes each wake-up of its current session to the plugin as
-// the unread summary and its kind, drops one from a replaced session, and
-// reports nothing back.
-func TestOwnerPushesWakesOfTheCurrentSessionOnly(t *testing.T) {
+// Own sessions use the shared landing actor; legacy room wake hints never
+// become content-free native prompts, whether current or stale.
+func TestOwnerDoesNotConsumeLegacyWakeHints(t *testing.T) {
 	owner, fixture := newOwnerFixture(t, true)
-	events := make(chan mailboxWakeEvent, 4)
-	owner.onWake = func(event mailboxWakeEvent) { events <- event }
 	if _, err := ownerText(t, owner, "chat.status", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	room := fixture.room(0)
 	room.wake("normal", 7, "Stale")
 	room.wake("priority", 1, "Alice")
-	select {
-	case event := <-events:
-		if event.Kind != "priority" || !strings.Contains(event.Prompt, "Alice") || !strings.HasPrefix(event.Prompt, "Teamup: 1 unread") {
-			t.Fatalf("wake = %+v", event)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no wake-up reached the plugin")
-	}
-	room.wake("normal", 1, "Bob")
-	if event := <-events; event.Kind != "normal" || !strings.Contains(event.Prompt, "Bob") {
-		t.Fatalf("second wake = %+v", event)
-	}
-	select {
-	case event := <-events:
-		t.Fatalf("unexpected wake = %+v", event)
-	default:
+	if len(room.wakes) != 2 {
+		t.Fatal("own-session bridge consumed a legacy wake hint")
 	}
 }
 
@@ -631,22 +621,23 @@ func TestBYOCBridgeIsReadyBeforeAttachment(t *testing.T) {
 	}
 }
 
-// A BYOC bridge writes each wake-up of its attachment as a private
-// mailbox.wake event carrying only the summary and its kind.
-func TestBYOCBridgePushesWakeEvents(t *testing.T) {
+// A BYOC bridge sends the FMT-31 batch and handles its matching result while
+// continuing to serve requests on the same bridge.
+func TestBYOCBridgeRoundTripsMailLanding(t *testing.T) {
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
-	rooms := make(chan *ownerRoom, 1)
+	owners := make(chan *byocOwner, 1)
 	done := make(chan error, 1)
 	go func() {
 		done <- runBYOCBridge(context.Background(), inputReader, outputWriter, false, func(parent context.Context, hello bridgeHello) *byocOwner {
-			return newBYOCOwner(parent, hello.SessionID, func(context.Context, context.Context) (ownedRoom, error) {
+			owner := newBYOCOwner(parent, hello.SessionID, func(context.Context, context.Context) (ownedRoom, error) {
 				room := newOwnerRoom("mem_00000000000000000000000004", nil)
-				rooms <- room
 				return room, nil
 			}, func(context.Context, string) (localroom.JoinResult, error) {
 				return localroom.JoinResult{}, errors.New("unexpected enrollment")
 			})
+			owners <- owner
+			return owner
 		})
 		_ = outputWriter.Close()
 	}()
@@ -657,22 +648,28 @@ func TestBYOCBridgePushesWakeEvents(t *testing.T) {
 	if err := decoder.decode(&ready); err != nil || ready.Method != "bridge.ready" {
 		t.Fatalf("ready = %+v, %v", ready, err)
 	}
-	var room *ownerRoom
-	select {
-	case room = <-rooms:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the startup attachment never ran")
-	}
-	room.wake("priority", 1, "Alice")
+	owner := <-owners
+	result := make(chan localroom.DeliveryResult, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		result <- owner.port.Submit(ctx, connectorchat.Prompt{BatchID: "bat_00000000000000000000000004", Text: "FMT-31 mail"}, false)
+	}()
 	var frame bridgeFrame
-	for frame.Method != "mailbox.wake" {
+	for frame.Method != "mail.land" {
 		if err := decoder.decode(&frame); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(frame.Payload, &payload); err != nil || len(payload) != 2 || payload["kind"] != "priority" || !strings.Contains(fmt.Sprint(payload["prompt"]), "Alice") {
-		t.Fatalf("wake frame = %s, %v", frame.Payload, err)
+	if err := json.Unmarshal(frame.Payload, &payload); err != nil || len(payload) != 3 || payload["delivery"] != "queue" || payload["prompt"] != "FMT-31 mail" || payload["batch_id"] != "bat_00000000000000000000000004" {
+		t.Fatalf("land frame = %s, %v", frame.Payload, err)
+	}
+	if _, err := io.WriteString(inputWriter, `{"version":1,"kind":"event","method":"mail.land_result","payload":{"batch_id":"bat_00000000000000000000000004","outcome":"accepted"}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-result; got.Outcome != localroom.DeliveryAccepted {
+		t.Fatalf("native result = %+v", got)
 	}
 	go func() { _, _ = io.WriteString(inputWriter, `{"version":1,"kind":"goodbye"}`+"\n") }()
 	go func() { _, _ = io.Copy(io.Discard, outputReader) }()
