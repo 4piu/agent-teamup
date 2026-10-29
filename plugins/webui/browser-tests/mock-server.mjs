@@ -190,7 +190,8 @@ createServer(async (request, response) => {
     client.last_used_at = new Date().toISOString();
     if (local === "browser-session:alive" && request.method === "POST") {
       const input = await body(request);
-      if (Object.keys(input).length !== 1 || !/^[0-9a-f]{32}$/.test(input.tab ?? "")) return json(response,{error:{code:"invalid_request"}},400);
+      // Follow-up A31 Q3: the lease belongs to this tab and this page load.
+      if (Object.keys(input).length !== 2 || !/^[0-9a-f]{32}$/.test(input.tab ?? "") || !/^[0-9a-f]{32}$/.test(input.load ?? "")) return json(response,{error:{code:"invalid_request"}},400);
       return json(response,{renew_after_ms:30000});
     }
     client.streams.add(response);request.on("close",()=>client.streams.delete(response));
