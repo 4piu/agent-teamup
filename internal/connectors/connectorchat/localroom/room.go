@@ -326,7 +326,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	if room.attachment.MemberID != "" && room.attachment.MemberID != response.Member.ID {
 		room.mu.Unlock()
 		client.CloseIdleConnections()
-		return errors.New("Teamup reattachment returned a different member for the pinned native conversation")
+		return fmt.Errorf("%w: Teamup reattachment returned a different member for the pinned native conversation", connectorchat.ErrPinConflict)
 	}
 	if room.session.generation != current.generation {
 		room.mu.Unlock()

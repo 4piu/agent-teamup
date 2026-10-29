@@ -3,11 +3,14 @@ package localroom
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 // system/connector §1 / P4 R-38: a route's transient refusal is not a
@@ -134,12 +137,28 @@ func TestConnectionAttachFailurePrecedence(t *testing.T) {
 		{"notEnrolled", &apiError{status: 409, code: "not_enrolled"}, stopAttachment},
 		{"removed", &apiError{status: 403, code: "forbidden"}, stopAttachment},
 		{"other4xx", &apiError{status: 429}, stopAttachment},
+		{"pinConflict", connectorchat.ErrPinConflict, stopAttachment},
+		{"wrappedPinConflict", fmt.Errorf("reattach: %w", connectorchat.ErrPinConflict), stopAttachment},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := attachmentFailureAction(tc.err); got != tc.want {
 				t.Fatalf("got=%v want=%v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestConnectionCommitDifferentMemberIsPinConflict(t *testing.T) {
+	room := testRoom(&http.Client{})
+	current := room.currentSession()
+	var response connectorchat.BootstrapResponse
+	response.Member.ID = "mem_other"
+	err := room.commitSession(&http.Client{}, response, connectorchat.ContextSnapshot{}, current)
+	if !errors.Is(err, connectorchat.ErrPinConflict) {
+		t.Fatalf("different-member reattach error = %v, want ErrPinConflict", err)
+	}
+	if got := room.Attachment().MemberID; got != "mem_test" {
+		t.Fatalf("pinned member changed to %q", got)
 	}
 }
 
