@@ -13,15 +13,17 @@ interface Props {
   sendKey: {choice: SendKey; set: (choice: SendKey) => void};
   historyScroll: {enabled: boolean; set: (enabled: boolean) => void};
   projectAction?: React.ReactNode;
+  configuration?: React.ReactNode;
   roomInstructions?: React.ReactNode;
   agentsAfterRestart?: AgentsAfterRestartStore;
   notifications?: {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void; soundBlocked: boolean};
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, projectAction, roomInstructions, agentsAfterRestart, notifications}: Props) {
+export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, projectAction, configuration, roomInstructions, agentsAfterRestart, notifications}: Props) {
   return <div className="webui-settings">
     {projectAction}
+    {configuration}
     {roomInstructions}
     {agentsAfterRestart&&<AgentsAfterRestartControl store={agentsAfterRestart}/>}
     <FormSection title="Appearance" className="appearance">

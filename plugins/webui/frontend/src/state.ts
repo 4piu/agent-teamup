@@ -6,6 +6,7 @@ import {managerOperation, managerService, RuntimeController} from "./runtime";
 import {SidebarOrderStore} from "./sidebar-order";
 import {RoomInstructionsStore} from "./room-instructions";
 import {ProjectStore} from "./project";
+import {ConfigSettingsStore} from "./config-settings";
 import {AgentsAfterRestartStore} from "./agents-after-restart";
 import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, QuestionAnswer, QuestionBatch, QuestionBatchPage, QuestionBatchResult} from "./types";
 import {newerBatch, type AnswersPayload} from "./question-batch";
@@ -150,6 +151,7 @@ export class RoomController {
   readonly runtime: RuntimeController;
   readonly sidebarOrder: SidebarOrderStore;
   readonly project: ProjectStore;
+  readonly configSettings: ConfigSettingsStore;
   readonly roomInstructions: RoomInstructionsStore;
   readonly agentsAfterRestart: AgentsAfterRestartStore;
   /** The newest turn of each managed worker, for the member rows (AT-77). */
@@ -159,7 +161,8 @@ export class RoomController {
   private readonly transport: RoomTransport;
   private pendingReset?: {live: LiveSnapshot; cursor: number};
 
-  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined)); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
+  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined)); this.project = new ProjectStore(transport, () => !this.configSettings.current().saving && !this.configSettings.current().reloading); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
+    this.configSettings.subscribe(() => {if (this.configSettings.current().saving || this.configSettings.current().reloading) this.project.retireReads();});
     let commandRevisions=new Map<string,number>(), bindingIDs=new Set<string>();
     this.runtime.subscribe(view=>{const nextBindings=new Set(view.bindings.map(binding=>binding.binding_id));for(const id of bindingIDs)if(!nextBindings.has(id))this.lastTurns.retire(id);bindingIDs=nextBindings;
       const canReadTurns=managerOperation(managerService(view.plugins,view.services),"worker.turns")!==undefined;if(canReadTurns)for(const binding of view.bindings)this.lastTurns.observe(binding);
@@ -528,6 +531,13 @@ export class RoomController {
   async archiveChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:archive`, "POST", body); }
   async deleteChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:delete`, "POST", body); }
   async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body); }
+  async channelInstruction(channelID: string): Promise<import("./types").Instruction> {
+    const value = await this.transport.fetchJSON<import("./types").Instruction>(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`);
+    const prior = this.state.snapshot?.instructions.find(item => item.channel_id === channelID);
+    if (prior && prior.revision > value.revision) return prior;
+    if (this.state.snapshot) this.patch({snapshot:{...this.state.snapshot,instructions:[...this.state.snapshot.instructions.filter(item => item.channel_id !== channelID),value]}});
+    return value;
+  }
   async updateInstruction(channelID: string, body: {expected_revision: number; text: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`, "PUT", body); }
   async updateMember(memberID: string, body: {expected_revision: number; display_name?: string; description?: string; avatar_seed?: string}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body); }
   async dismissMember(memberID: string, body: DismissBody): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST", body); }
@@ -883,6 +893,7 @@ export class RoomController {
         }
         // Service lifecycle and resource-register events (contract E1) are for plugin consumers: the room view has nothing to re-read.
         if (document.event_type !== undefined && serviceStateEvents.has(document.event_type)) return;
+        if (document.event_type === "config.changed") { void this.configSettings.load(); return; }
         if (document.event_type === "room.instructions.updated") { void this.roomInstructions.load(); return; }
         // A new message names only itself: that message alone is read, and the rest of the room is not read again (AT-134).
         if (document.event_type === "message.accepted" && document.resource_type === "message" &&

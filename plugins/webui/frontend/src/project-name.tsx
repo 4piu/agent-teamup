@@ -13,11 +13,11 @@ export function ProjectName({store, projectID}: {store: ProjectStore | undefined
     return () => { unsubscribe(); window.removeEventListener("focus", reload); };
   }, [store]);
   useEffect(() => { document.title = settings.displayName ? `${settings.displayName} · Teamup` : "Teamup"; }, [settings.displayName]);
-  return <div className="project-name"><h1 title={projectID ? `Project ${projectID}` : undefined}>{settings.displayName ?? "Teamup"}</h1></div>;
+  return <div className="project-name"><h1 title={projectID ? `Project ${projectID}` : undefined}>{settings.displayName}</h1></div>;
 }
 
 /** R-8: editing returns with W-1; this slice presents the existing value. */
-export function ProjectNameSettings({store}: {store: ProjectStore}) {
+export function ProjectNameSettings({store, onChange}: {store: ProjectStore; onChange?: () => void}) {
   const [, redraw] = useState(0);
   const [retrying, setRetrying] = useState(false);
   useEffect(() => store.subscribe(() => redraw(value => value + 1)), [store]);
@@ -31,7 +31,8 @@ export function ProjectNameSettings({store}: {store: ProjectStore}) {
       <p className="validation-error">{store.loadError()}</p>
       <Button type="button" variant="outline" disabled={retrying} aria-busy={retrying || undefined} onClick={() => void retry()}>Retry</Button>
     </div> : <>
-      <p className="project-name-value">{store.current().displayName ?? "Teamup"}</p>
+      <p className="project-name-value">{store.current().displayName ?? "Project name: none"}</p>
+      {onChange && <Button type="button" variant="outline" onClick={onChange}>Change</Button>}
       <p className="field-note">Change it with: teamup config set display_name {"<name>"}</p>
     </>}
   </FormRow></FormSection>;

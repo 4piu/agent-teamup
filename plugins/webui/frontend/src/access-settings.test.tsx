@@ -131,12 +131,11 @@ const snapshot = (role: "operator" | "agent" = "operator") => ({caller: {role, m
 const instructionStore = (value: RoomInstructions) => ({subscribe: () => () => undefined, current: () => ({value}), load: async () => {}} as unknown as RoomInstructionsStore);
 
 describe("room instructions in Settings", () => {
-  it("shows the author and time but no revision number", () => {
+  it("shows the author, time and R-5 revision number", () => {
     const markup = renderToStaticMarkup(<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={snapshot()} />);
     expect(markup).toContain(">Ada<");
     expect(markup).toContain("<time");
-    expect(markup).not.toMatch(/Revision/i);
-    expect(markup).not.toContain(">7<");
+    expect(markup).toContain("Revision 7");
   });
   it("sits in a visible text box for an operator, with no Save or Cancel until it differs", () => {
     const markup = renderToStaticMarkup(<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={snapshot()} />);

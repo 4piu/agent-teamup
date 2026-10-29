@@ -6,12 +6,12 @@ import "./config-settings.css";
 
 const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : typeof entry.saved === "string" ? entry.saved : String(entry.saved);
 
-export function ConfigSettings({store, roomInstructions, focusKey}: {store: ConfigSettingsStore; roomInstructions?: ReactNode; focusKey?: string}) {
+export function ConfigSettings({store, roomInstructions, focusKey, focusRequest = 0}: {store: ConfigSettingsStore; roomInstructions?: ReactNode; focusKey?: string; focusRequest?: number}) {
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   useEffect(()=>{void store.load();void store.loadPlugins();},[store]);
   const document = view.document;
   const root = useRef<HTMLDivElement>(null);
-  useEffect(()=>{if (focusKey && document) root.current?.querySelector<HTMLElement>(`[data-config-key="${CSS.escape(focusKey)}"] input`)?.focus();},[focusKey,!!document]);
+  useEffect(()=>{if (focusKey && document) root.current?.querySelector<HTMLElement>(`[data-config-key="${CSS.escape(focusKey)}"] input`)?.focus();},[focusKey,focusRequest,!!document]);
   return <div className="config-settings" ref={root}>
     <div className="config-toolbar"><Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button></div>
     {view.reloadText && <div role="status"><p>{view.reloadText}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
@@ -50,6 +50,9 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   useEffect(()=>{if (!saved) return;const timer = window.setTimeout(()=>setSaved(false),3000);return ()=>window.clearTimeout(timer);},[saved]);
   const submit = async (retry = false) => {
     if (view.saving || view.reloading) return;
+    if (entry.key === "display_name" && draft !== "" && ([...draft].length > 128 || /[\p{Cc}]/u.test(draft))) {
+      setFailure({messages:["Use 1–128 characters with no control characters, or leave it empty."],problems:[]});return;
+    }
     let value: unknown = draft;
     if (typeof entry.default === "number") {
       value = Number(draft);
@@ -77,6 +80,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
       <Button variant="outline" type="submit" disabled={!dirty || !!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>
     </form>
     <p className="field-note">Default: {formatConfigValue(entry.default)}</p>
+    {entry.key === "display_name" && <p className="field-note">Leave it empty to show no name.</p>}
     {entry.applies_at_next_start && <p className="field-note">Applies at next start · running: {formatConfigValue(entry.running)}</p>}
     {changed && !saving && <p className="field-note" role="status">{changedElsewhere}</p>}
     {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{line}</p>)}

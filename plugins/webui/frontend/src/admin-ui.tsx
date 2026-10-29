@@ -12,6 +12,7 @@ import {Alert, Button, Dialog, Input, Textarea, Time, TruncatedText} from "./ui"
 import {HTTPError} from "./transport";
 import {focusFallback, focusLost} from "./ui/focus-trap";
 import {failureText} from "./failure";
+import {changedElsewhere} from "./config-settings";
 
 type Perform = (action: () => Promise<void>, describe?: (cause: unknown) => string) => Promise<boolean>;
 
@@ -118,8 +119,9 @@ interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean
  * agents are saved against the next revision only when no one else changed
  * the channel in between.
  */
-function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProps) {
+export function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProps) {
   const {busy, error, perform, clearError, fail} = useAdministration();
+  useEffect(() => {void perform(async () => {await controller.channelInstruction(channel.id);});},[controller,channel.id]);
   const snapshot = room.snapshot!;
   const [name, setName] = useState(channel.name); const [description, setDescription] = useState(channel.description ?? "");
   const instruction = snapshot.instructions.find((value) => value.channel_id === channel.id);
@@ -127,6 +129,8 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
   const cohort = snapshot.cohorts.find((value) => value.channel_id === channel.id)?.member_ids ?? [];
   const [cohortIDs, setCohortIDs] = useState(cohort);
   const [saved, setSaved] = useState(false);
+  const [instructionConflict, setInstructionConflict] = useState(false);
+  useEffect(() => {if (!saved) return;const timer = window.setTimeout(() => setSaved(false),3000);return () => window.clearTimeout(timer);},[saved]);
   const [confirm, setConfirm] = useState<"archive" | "delete">();
   const metadataBase = useRef({revision: channel.revision, name: channel.name, description: channel.description ?? ""});
   const instructionBase = useRef({revision: instruction?.revision ?? 0, text: instruction?.text ?? ""});
@@ -155,10 +159,11 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
   const {metadata: metadataChanged, instruction: instructionChanged, cohort: cohortChanged} = channelDraftChanges(channel.global, {name: metadataBase.current.name, description: metadataBase.current.description,
     instruction: instructionBase.current.text, ids: cohortBase.current.ids}, {name, description, instruction: instructionText, ids: cohortIDs});
   const metadataStale = metadataChanged && channel.revision !== metadataBase.current.revision;
-  const instructionStale = instructionChanged && (instruction?.revision ?? 0) !== instructionBase.current.revision;
+  const instructionStale = instructionConflict || (instructionChanged && (instruction?.revision ?? 0) !== instructionBase.current.revision);
   const cohortStale = cohortChanged && channel.revision !== cohortBase.current.revision;
   const changed = metadataChanged || instructionChanged || cohortChanged;
   const save = async () => {
+    if (busy || metadataStale || instructionStale || cohortStale) return;
     setSaved(false);
     let cohortRevision = cohortBase.current.revision;
     if (metadataChanged) {
@@ -174,7 +179,18 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
         cohortBase.current = {...cohortBase.current, revision: after.revision};
       }
     }
-    if (instructionChanged && !await perform(() => controller.updateInstruction(channel.id, adminBodies.instruction(instructionBase.current.revision, instructionText)))) return;
+    if (instructionChanged) {
+      const ok = await perform(() => controller.updateInstruction(channel.id, adminBodies.instruction(instructionBase.current.revision, instructionText)), cause => {
+        if (cause instanceof HTTPError && cause.status === 409) {setInstructionConflict(true);return changedElsewhere;}
+        return failureText(cause);
+      });
+      if (!ok) return;
+      // The confirmed reread owns the instruction and its revision; it never
+      // replaces text typed while an external event refreshes the snapshot.
+      const confirmed = controller.current().snapshot?.instructions.find(value => value.channel_id === channel.id);
+      if (confirmed) {instructionBase.current = {revision:confirmed.revision,text:confirmed.text};setInstructionText(confirmed.text);}
+      setInstructionConflict(false);
+    }
     if (cohortChanged && !await perform(() => controller.updateCohort(channel.id, adminBodies.cohort({...channel, revision: cohortRevision}, cohortIDs)))) return;
     setSaved(true);
     // Save and Cancel leave once nothing differs; focus stays in the form rather than falling to the page (contract A5).
@@ -187,7 +203,7 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
     instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""};
     cohortBase.current = {revision: channel.revision, ids: cohort};
     setName(channel.name); setDescription(channel.description ?? ""); setInstructionText(instruction?.text ?? ""); setCohortIDs(cohort);
-    setSaved(false); clearError(); redrawReview((value) => value + 1);
+    setSaved(false); setInstructionConflict(false); clearError(); redrawReview((value) => value + 1);
   };
   const formRef = useRef<HTMLFormElement>(null);
   // The control that opened a confirmation is gone once its channel is archived or deleted; focus does not fall to the page (A5).
@@ -199,11 +215,14 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
     {metadataStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current name: ${channel.name}; description: ${channel.description || "none"}.`}
       secondaryAction={{label: "Use theirs", onClick: () => { setName(channel.name); setDescription(channel.description ?? ""); metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; redrawReview(value => value + 1); }}}
       action={{label: "Keep mine", onClick: () => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}} />}
-    <label>Instruction<Textarea disabled={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
+    <p className="field-note">Revision {instruction?.revision ?? 0}</p>
+    <label>Instruction<Textarea readOnly={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
     {instruction && <p className="field-note">Last updated by {instruction.author_member_id ? authorName(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></p>}
-    {instructionStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current instruction: ${instruction?.text || "none"}.`}
-      secondaryAction={{label: "Use theirs", onClick: () => { setInstructionText(instruction?.text ?? ""); instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; redrawReview(value => value + 1); }}}
-      action={{label: "Keep mine", onClick: () => reviewLatest(() => { instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; })}} />}
+    {instructionStale && <Alert tone="warning" title={changedElsewhere}
+      action={{label:"Reload",onClick:() => void perform(async () => {
+        const latest = await controller.channelInstruction(channel.id);
+        instructionBase.current = {revision:latest.revision,text:latest.text};setInstructionConflict(false);redrawReview(value => value + 1);
+      })}} />}
     {!channel.global && <fieldset disabled={busy}><legend>Agents in this channel</legend>
       {snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label">
         <Input type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> <TruncatedText text={member.display_name} /></label>)}
@@ -212,7 +231,7 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
         action={{label: "Keep mine", onClick: () => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}} />}
     </fieldset>}
     {error && <p className="validation-error" role="alert">{error}</p>}
-    {saved && !changed && <p role="status" className="field-note">Saved.</p>}
+    {saved && !changed && <p role="status" className="field-note">Saved</p>}
     {/* Save and Cancel appear only once something differs from what is saved. */}
     {changed && <div className="dialog-actions"><Button variant="outline" type="button" disabled={busy} onClick={cancel}>Cancel</Button>
       <Button variant="default" className="primary" type="submit" disabled={busy || metadataStale || instructionStale || cohortStale}>{busy ? "Saving…" : "Save"}</Button></div>}
@@ -235,6 +254,10 @@ function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProp
  * draft and asks to review the current values first.
  */
 export function MemberDetailsForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
+  const [nameError, setNameError] = useState<string>();
+  const [avatarError, setAvatarError] = useState<string>();
+  const nameID = useId(), descriptionID = useId();
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
   const {busy, error, perform} = useAdministration();
   const [name, setName] = useState(member.display_name); const [description, setDescription] = useState(member.description ?? "");
   const base = useRef({revision: member.revision, name: member.display_name, description: member.description ?? ""});
@@ -263,17 +286,25 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   return <form className="compact-form" onSubmit={async (event) => {
     event.preventDefault();
     if (busy || needsReview) return;
+    const invalidName = !name.trim() || bytes(name) > 128;
+    const invalidAvatar = choice !== null && choice !== "" && !/^[A-Za-z0-9_-]{1,64}$/.test(choice);
+    setNameError(invalidName ? "Enter a name of up to 128 bytes." : undefined);
+    setAvatarError(invalidAvatar ? "Use 1–64 letters, numbers, hyphens or underscores." : undefined);
+    if (invalidName || invalidAvatar) return;
     if (changed) {
       ownSave.current = base.current.revision + 1;
       const body = adminBodies.member({...member, revision: base.current.revision}, metadataChanged ? name : undefined, metadataChanged ? description : undefined,
         pictureChanged ? choice ?? "" : undefined);
-      if (!await perform(() => controller.updateMember(member.id, body))) { ownSave.current = undefined; return; }
+      if (!await perform(() => controller.updateMember(member.id, body), cause => cause instanceof HTTPError && cause.status === 400 ? "The room refused these details. Check the name and description." : failureText(cause))) { ownSave.current = undefined; return; }
       base.current = {revision: base.current.revision + 1, name, description};
     }
     onDone();
   }}>
-    <label>Name<Input autoFocus disabled={busy} value={name} maxLength={128} onChange={(event) => setName(event.target.value)} /></label>
-    <label>Description<Input disabled={busy} value={description} maxLength={4096} onChange={(event) => setDescription(event.target.value)} /></label>
+    <label htmlFor={nameID}>Name</label><Input id={nameID} autoFocus readOnly={busy} value={name} aria-describedby={`${nameID}-count${nameError ? ` ${nameID}-error` : ""}`} aria-invalid={!!nameError} onChange={event => {setName(event.target.value);setNameError(undefined);}} />
+    <p id={`${nameID}-count`} className="field-note">{bytes(name)}/128</p>
+    {nameError && <p id={`${nameID}-error`} role="alert" className="validation-error">{nameError}</p>}
+    <label htmlFor={descriptionID}>Description</label><Input id={descriptionID} readOnly={busy} value={description} aria-describedby={`${descriptionID}-count`} onChange={event => setDescription(event.target.value)} />
+    <p id={`${descriptionID}-count`} className="field-note">{bytes(description)}/4096</p>
     {/* R-10: the member document owns the shared picture choice. */}
     <fieldset className="picture-field" disabled={busy}><legend>Picture</legend>
       <div className="picture-options">
@@ -286,6 +317,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
       <Button variant="outline" type="button" onClick={() => setOptions(pictureOptions(choice))}>More pictures</Button>
       <p className="field-note">Shown to everyone using this project's Web UI.</p>
     </fieldset>
+    {avatarError && <p role="alert" className="validation-error">{avatarError}</p>}
     {needsReview && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
       <Button variant="outline" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}
     {error && <p className="validation-error" role="alert">{error}</p>}

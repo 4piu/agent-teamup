@@ -22,6 +22,7 @@ import type {BrowserAccess} from "./browser-session";
 import {TrustedClientSettings} from "./trusted-clients-settings";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {WebUISettings} from "./settings-webui";
+import {ConfigSettings} from "./config-settings-ui";
 import {ProjectName, ProjectNameSettings} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
@@ -78,6 +79,7 @@ export function App({controller, browserAccess}: AppProps) {
   const channelOpening = useRef<{id: string; promise: Promise<void>}>(undefined);
   const [unreadError, setUnreadError] = useState<{entry: UnreadEntry; message: string; retry: boolean; hidden: boolean}>();
   const [runtimeOpen, setRuntimeOpen] = useState(false);
+  const [configFocus, setConfigFocus] = useState(0);
   const [addAgentOpen, setAddAgentOpen] = useState(false);
   // A managed worker's Conversation panel (AT-77); focus returns to what opened it.
   const [conversationMemberID, setConversationMemberID] = useState<string>();
@@ -766,7 +768,11 @@ export function App({controller, browserAccess}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings notifications={notifications} agentsAfterRestart={controller.agentsAfterRestart} roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectNameSettings store={controller.project} />} />}
+          webui={<WebUISettings notifications={notifications} agentsAfterRestart={controller.agentsAfterRestart}
+            configuration={<ConfigSettings store={controller.configSettings} focusKey={configFocus ? "display_name" : undefined} focusRequest={configFocus}
+              roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />} />}
+            theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll}
+            projectAction={<ProjectNameSettings store={controller.project} onChange={() => setConfigFocus(value => value + 1)} />} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
   {conversationMemberID && (() => {
     const member = liveByMember.get(conversationMemberID) ?? memberByID.get(conversationMemberID);

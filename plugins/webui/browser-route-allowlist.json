@@ -3,6 +3,8 @@
   "allowed": [
     ["GET", "/v1/project"],
     ["GET", "/v1/config"],
+    ["PUT", "/v1/config/settings"],
+    ["POST", "/v1/config:reload"],
     ["GET", "/v1/room/instructions"],
     ["PUT", "/v1/room/instructions"],
     ["GET", "/v1/snapshot"],

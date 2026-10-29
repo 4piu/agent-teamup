@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+import {act} from "react";
+import {createRoot, type Root} from "react-dom/client";
+import {renderToStaticMarkup} from "react-dom/server";
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
+import {ProjectStore} from "./project";
+import {ProjectName, ProjectNameSettings} from "./project-name";
+import {ConfigSettings} from "./config-settings-ui";
+import {ConfigSettingsStore, changedElsewhere, type ConfigDocument} from "./config-settings";
+import {ChannelSettings, MemberDetailsForm} from "./admin-ui";
+import {RoomController} from "./state";
+import {HTTPError, type RoomTransport} from "./transport";
+import type {Member, RoomSnapshot, RoomView} from "./types";
+
+let host: HTMLDivElement, root: Root;
+beforeEach(()=>{
+ (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
+ HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ HTMLDialogElement.prototype.close=function(){this.open=false;};
+ host=document.createElement("div");document.body.append(host);root=createRoot(host);
+});
+afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.useRealTimers();delete (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT;});
+const doc = (name: string | null = null):ConfigDocument=>({revision:"opaque",problems:[],plugins:{},templates:{},entries:[{key:"display_name",saved:name,running:name,default:null,start_only:false,applies_at_next_start:false,meaning:"null shows none"}]});
+const person = (extra:Partial<Member>={}):Member=>({id:"mem_person",display_name:"Ada",description:"",avatar_seed:null,kind:"human",revision:1,membership:"active",presence:"online",activity:null,runtime:null,delivery_paused:false,control_mode:null,authority_epoch:1,created_at:"2026-10-29T00:00:00Z",updated_at:"2026-10-29T00:00:00Z",last_online_at:null,...extra});
+const wire = (fetchJSON:unknown=vi.fn(async()=>doc()))=>({fetchJSON} as unknown as RoomTransport);
+async function fill(input:HTMLInputElement|HTMLTextAreaElement,value:string){await act(async()=>{Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});}
+async function submit(){await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));}
+
+describe("W-1 integration R-8/R-9",()=>{
+ it("null project name leaves the header empty and says Project name: none",async()=>{
+  const store=new ProjectStore(wire());await store.load();
+  const html=renderToStaticMarkup(<><ProjectName store={store}/><ProjectNameSettings store={store}/></>);
+  const holder=document.createElement("div");holder.innerHTML=html;
+  expect(holder.querySelector("h1")?.textContent??"").toBe("");expect(holder.textContent).toContain("Project name: none");expect(holder.textContent).not.toContain("Teamup");
+ });
+ it.each(["\u0000bad","x".repeat(129)])("rejects invalid project name before PUT: %j",async value=>{
+  const fetchJSON=vi.fn(async()=>doc());const store=new ConfigSettingsStore(wire(fetchJSON));await act(async()=>root.render(<ConfigSettings store={store}/>));
+  await fill(host.querySelector('input[aria-label="display_name"]')!,value);await submit();
+  expect(fetchJSON.mock.calls.some(args=>(args as unknown as [string,RequestInit?])[1]?.method==="PUT")).toBe(false);
+  expect(host.textContent).toContain("Use 1–128 characters with no control characters, or leave it empty.");
+ });
+ it("empty project name saves null and shows the exact help",async()=>{
+  let current=doc("Old");const fetchJSON=vi.fn(async(_path:string,init?:RequestInit)=>{if(init?.method==="PUT")current=doc();return current;});
+  const store=new ConfigSettingsStore(wire(fetchJSON));await act(async()=>root.render(<ConfigSettings store={store}/>));
+  expect(host.textContent).toContain("Leave it empty to show no name.");await fill(host.querySelector('input[aria-label="display_name"]')!,"");await submit();
+  const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body))).toEqual({expected_revision:"opaque",values:{display_name:null}});
+ });
+ it.each(["   ","é".repeat(65)])("rejects empty/over-byte member names while keeping drafts: %j",async value=>{
+  const updateMember=vi.fn(async()=>{});await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
+  await fill(host.querySelector("input")!,value);await submit();expect(updateMember).not.toHaveBeenCalled();expect(host.textContent).toContain("Enter a name of up to 128 bytes.");expect(host.querySelector("input")!.value).toBe(value);
+ });
+ it("counts UTF-8 bytes in name and description and maps room 400",async()=>{
+  const updateMember=vi.fn(async()=>{throw new HTTPError(400,{error:{message:"invalid member display metadata"}});});
+  await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
+  await fill(host.querySelectorAll("input")[0],"Éva");await fill(host.querySelectorAll("input")[1],"é");
+  expect(host.textContent).toContain("4/128");expect(host.textContent).toContain("2/4096");await submit();expect(host.textContent).toContain("The room refused these details. Check the name and description.");
+ });
+});
+
+describe("W-1 channel instruction R-4/R-5",()=>{
+ const channel={id:"chn_channel",name:"general",description:"",global:false,status:"active",revision:1,created_at:"2026-10-29T00:00:00Z",updated_at:"2026-10-29T00:00:00Z"} as const;
+ const room={snapshot:{channels:[channel],members:[person()],instructions:[],cohorts:[],caller:{role:"operator",member_id:"mem_person"}} as unknown as RoomSnapshot} as RoomView;
+ const mount=async(controller:object)=>act(async()=>root.render(<ChannelSettings room={room} channel={channel} owner={true} controller={{current:()=>room,channelInstruction:async()=>({channel_id:channel.id,revision:0,text:""}),...controller} as unknown as RoomController} />));
+ it("shows first revision 0 and a read-only Saving state until confirmation",async()=>{
+  let finish!:()=>void;const updateInstruction=vi.fn(()=>new Promise<void>(done=>{finish=done;}));await mount({updateInstruction});
+  expect(host.textContent).toContain("Revision 0");await fill(host.querySelector("textarea")!,"Draft instruction");await submit();
+  expect(host.textContent).toContain("Saving…");expect(host.querySelector("textarea")!.readOnly).toBe(true);
+  expect(updateInstruction).toHaveBeenCalledWith(channel.id,{expected_revision:0,text:"Draft instruction"});await act(async()=>finish());
+ });
+ it("a 409 keeps text and offers Reload with the exact conflict sentence",async()=>{
+  const updateInstruction=vi.fn(async()=>{throw new HTTPError(409,{error:{code:"revision_conflict"}});});await mount({updateInstruction});
+  await fill(host.querySelector("textarea")!,"Keep this draft");await submit();
+  expect(host.querySelector("textarea")!.value).toBe("Keep this draft");expect(host.textContent).toContain(changedElsewhere);expect([...host.querySelectorAll("button")].some(b=>b.textContent==="Reload")).toBe(true);
+ });
+});
+
+
+describe("W-1 controller confirmation fences R-2/R-4/R-8",()=>{
+ it("keeps the old header through pending save, blocks focus reads and accepts the confirmed reread",async()=>{
+  let current=doc("Before"),finish!:(value:unknown)=>void;
+  const fetchJSON=vi.fn(async(_path:string,init?:RequestInit):Promise<unknown>=>init?.method==="PUT"?new Promise(done=>{finish=done;}):current);
+  const controller=new RoomController(wire(fetchJSON));await controller.project.load();
+  const saving=controller.configSettings.save({expected_revision:"opaque",values:{display_name:"After"}});
+  current=doc("After");await controller.configSettings.load();await controller.project.load();
+  expect(controller.project.current().displayName).toBe("Before");expect(fetchJSON).toHaveBeenCalledTimes(2);
+  finish({revision:"new",lines:[]});await saving;expect(controller.project.current().displayName).toBe("After");
+ });
+ it("retires independent project reads when a settings save begins",async()=>{
+  let old!:(value:unknown)=>void,confirm!:(value:unknown)=>void;
+  const fetchJSON=vi.fn(async(_path:string,init?:RequestInit):Promise<unknown>=>init?.method==="PUT"?new Promise(done=>{confirm=done;}):doc("Confirmed"));
+  fetchJSON.mockImplementationOnce(()=>new Promise(done=>{old=done;}));const controller=new RoomController(wire(fetchJSON));
+  const earlier=controller.project.load(),saving=controller.configSettings.save({expected_revision:"opaque",values:{display_name:"Confirmed"}});
+  old(doc("Premature"));await earlier;expect(controller.project.current().displayName).toBeNull();confirm({});await saving;expect(controller.project.current().displayName).toBe("Confirmed");
+ });
+});

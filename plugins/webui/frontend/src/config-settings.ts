@@ -50,7 +50,7 @@ export class ConfigSettingsStore {
   private listeners = new Set<()=>void>();
   private read = 0;
   private invalidated = false;
-  constructor(private readonly transport: RoomTransport) {}
+  constructor(private readonly transport: RoomTransport, private readonly confirmed?: (document: ConfigDocument) => void) {}
   current = (): View => this.view;
   subscribe = (listener: ()=>void) => {this.listeners.add(listener);return ()=>{this.listeners.delete(listener);};};
   private publish(next: Partial<View>) {this.view = {...this.view,...next};for (const listener of this.listeners) listener();}
@@ -63,7 +63,7 @@ export class ConfigSettingsStore {
     try {
       const document = await this.transport.fetchJSON<ConfigDocument>("/api/v1/config");
       if (request !== this.read) return;
-      this.publish({document,error:undefined});return document;
+      this.confirmed?.(document);this.publish({document,error:undefined});return document;
     } catch (error) {if (request === this.read) this.publish({error:failureText(error)});}
   }
   async loadPlugins(): Promise<void> {
@@ -74,16 +74,15 @@ export class ConfigSettingsStore {
     if (this.view.saving || this.view.reloading) throw new OwnWording("Wait for the current change to finish.");
     const key = Object.keys(edit.values)[0];
     this.read++;this.publish({saving:key,problems:[]});
-    let confirmed = false;
     try {
       await this.transport.fetchJSON("/api/v1/config/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(edit)});
       const document = await this.readDocument();
       if (!document) throw new OwnWording(this.view.error ?? "The configuration could not be read.");
-      confirmed = true;return document;
+      return document;
     } catch (error) {this.publish({problems:configSaveFailure(error,key).problems});throw error;}
     finally {
       const refresh = this.invalidated;this.invalidated = false;this.publish({saving:undefined});
-      if (refresh && !confirmed) void this.load();
+      if (refresh) void this.load();
     }
   }
   async reload(): Promise<void> {
@@ -94,6 +93,6 @@ export class ConfigSettingsStore {
       this.publish({reloadText:result.outcome === "applied" ? "Reloaded." : result.outcome === "unchanged" ? "Nothing changed." : "Reload refused:",reloadProblems:result.problems});
       await this.readDocument();
     } catch (error) {this.publish({reloadText:failureText(error)});}
-    finally {this.invalidated = false;this.publish({reloading:false});}
+    finally {const refresh = this.invalidated;this.invalidated = false;this.publish({reloading:false});if (refresh) void this.load();}
   }
 }
