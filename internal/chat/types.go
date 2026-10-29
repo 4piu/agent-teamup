@@ -412,7 +412,10 @@ type DurableSnapshot struct {
 // The later SSE layer wraps it as a durable.event transport event.
 type PublicDurableEvent struct {
 	// Internal read metadata; never part of the public event document.
-	memberVisible       bool
+	memberVisible bool
+	// Addressed is a per-viewer read projection, never stored. Nil for
+	// services/non-message events; false remains explicit for member viewers.
+	Addressed           *bool
 	Sequence            int64
 	EventType           string
 	CommittedAt         time.Time

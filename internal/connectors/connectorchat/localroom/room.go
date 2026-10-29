@@ -450,6 +450,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	room.nextRetry = time.Time{}
 	room.retryDelay = 0
 	room.eventRetryDelay = 0
+	room.notifyDelivery("connect")
 	return nil
 }
 
@@ -621,6 +622,7 @@ func (room *Room) UpdateStatus(ctx context.Context, status AgentStatus) error {
 	room.mu.Lock()
 	room.status = status
 	room.mu.Unlock()
+	room.notifyDelivery("state")
 	// A status report is background work, whoever triggers it.
 	return room.putStatus(connectorchat.Passive(ctx))
 }

@@ -1,0 +1,403 @@
+package localroom
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math/rand"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/messagewire"
+	"github.com/4piu/agent-teamup/internal/settings"
+)
+
+// actorBackend is a unit fake, not a room/acceptance fixture. It models only
+// the existing wire operations and validates effects against an independent
+// addressed-message/Seen reference ledger.
+type actorBackend struct {
+	mu                     sync.Mutex
+	body                   []byte
+	revision               int64
+	messages               []connectorchat.Message
+	covered                map[string]int
+	allowedSeen            map[string]bool
+	bad                    string
+	seenStatus, saveStatus int
+}
+
+func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/client-record"):
+		w.Header().Set("Teamup-Revision", strconv.FormatInt(b.revision, 10))
+		if r.Method == "GET" {
+			if b.revision == 0 {
+				w.WriteHeader(204)
+			} else {
+				_, _ = w.Write(b.body)
+			}
+			return
+		}
+		if b.saveStatus != 0 {
+			w.WriteHeader(b.saveStatus)
+			_, _ = fmt.Fprint(w, `{"error":{"code":"temporary","message":"retry"}}`)
+			return
+		}
+		if r.Header.Get("Teamup-Revision") != strconv.FormatInt(b.revision, 10) {
+			w.WriteHeader(409)
+			_, _ = fmt.Fprint(w, `{"error":{"code":"revision_conflict"}}`)
+			return
+		}
+		var record connectorchat.DeliveryRecord
+		if err := json.NewDecoder(r.Body).Decode(&record); err != nil {
+			b.bad = err.Error()
+			w.WriteHeader(400)
+			return
+		}
+		body, err := connectorchat.EncodeDeliveryRecord(record)
+		if err != nil {
+			b.bad = err.Error()
+			w.WriteHeader(400)
+			return
+		}
+		old := connectorchat.EmptyDeliveryRecord()
+		if b.revision > 0 {
+			old, _ = connectorchat.DecodeDeliveryRecord(b.body)
+		}
+		if record.DeliveredThrough < old.DeliveredThrough {
+			b.bad = "delivered_through decreased"
+		}
+		for _, m := range b.messages {
+			if m.AcceptedSequence > old.DeliveredThrough && m.AcceptedSequence <= record.DeliveredThrough {
+				b.covered[m.ID]++
+			}
+		}
+		b.body = body
+		b.revision++
+		w.Header().Set("Teamup-Revision", strconv.FormatInt(b.revision, 10))
+		w.WriteHeader(204)
+	case strings.HasSuffix(r.URL.Path, "/messages:summary"):
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after_sequence"), 10, 64)
+		s := connectorchat.LandingSummary{ThroughSequence: after}
+		for _, m := range b.messages {
+			if m.AcceptedSequence <= after {
+				continue
+			}
+			s.Count++
+			s.ThroughSequence = m.AcceptedSequence
+			p := &s.Normal
+			if m.Priority == "urgent" {
+				p = &s.Urgent
+			}
+			if m.Priority == "low" {
+				p = &s.Low
+			}
+			p.Count++
+			if p.OldestSentAt == nil {
+				at := m.CreatedAt
+				p.OldestSentAt = &at
+			}
+		}
+		_ = json.NewEncoder(w).Encode(s)
+	case strings.HasSuffix(r.URL.Path, "/messages"):
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after_sequence"), 10, 64)
+		before, _ := strconv.ParseInt(r.URL.Query().Get("before_sequence"), 10, 64)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		var messages []connectorchat.Message
+		for i := len(b.messages) - 1; i >= 0 && len(messages) < limit; i-- {
+			m := b.messages[i]
+			if m.AcceptedSequence > after && m.AcceptedSequence < before {
+				messages = append(messages, m)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"messages": messages, "has_more": false})
+	case strings.Contains(r.URL.Path, "/inbox:seen"):
+		if b.seenStatus != 0 {
+			w.WriteHeader(b.seenStatus)
+			_, _ = fmt.Fprint(w, `{"error":{"code":"temporary","message":"retry"}}`)
+			return
+		}
+		var body struct {
+			IDs []string `json:"ids"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if len(body.IDs) == 0 {
+			b.bad = "empty Seen unit request"
+		}
+		for _, id := range body.IDs {
+			if !b.allowedSeen[id] {
+				b.bad = "Seen for an item not shown/read whole: " + id
+			}
+		}
+		_, _ = fmt.Fprint(w, `{}`)
+	case strings.HasPrefix(r.URL.Path, "/v1/messages/"):
+		id := strings.TrimPrefix(r.URL.Path, "/v1/messages/")
+		for _, m := range b.messages {
+			if m.ID == id {
+				_ = json.NewEncoder(w).Encode(m)
+				return
+			}
+		}
+		w.WriteHeader(404)
+	default:
+		b.bad = "unexpected unit request: " + r.URL.String()
+		w.WriteHeader(404)
+	}
+}
+
+type actorPort struct {
+	mu          sync.Mutex
+	backend     *actorBackend
+	room        *Room
+	state       DeliveryAppState
+	outcome     DeliveryOutcome
+	known       bool
+	submissions int
+}
+
+func (p *actorPort) Name() string    { return "unit-app" }
+func (p *actorPort) Capacity() int64 { return 49152 }
+func (p *actorPort) EncodedSize(prompt connectorchat.Prompt) int {
+	b, _ := json.Marshal(map[string]string{"input": prompt.Text, "id": prompt.BatchID})
+	return len(b)
+}
+func (p *actorPort) State() DeliveryAppState { p.mu.Lock(); defer p.mu.Unlock(); return p.state }
+func (p *actorPort) Submit(_ context.Context, prompt connectorchat.Prompt, urgent bool) DeliveryResult {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.backend.mu.Lock()
+	defer p.backend.mu.Unlock()
+	if connectorchat.MailPaused(p.room) {
+		p.backend.bad = "native admission while paused"
+	}
+	if p.state.Busy && (!urgent || !p.state.CanSteer) {
+		p.backend.bad = "native admission during an unsupported busy turn"
+	}
+	r, err := connectorchat.DecodeDeliveryRecord(p.backend.body)
+	if err != nil || r.Batch == nil || r.Batch.ID != prompt.BatchID {
+		p.backend.bad = "native submission before in-flight save"
+	}
+	if r.Batch != nil && p.outcome != DeliveryRefused {
+		for _, shown := range r.Batch.Shown {
+			if !shown.Cut {
+				p.backend.allowedSeen[shown.ID] = true
+			}
+		}
+	}
+	p.submissions++
+	return DeliveryResult{Outcome: p.outcome}
+}
+func (p *actorPort) Lookup(context.Context, connectorchat.LandingBatch) DeliveryResult {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.known {
+		return DeliveryResult{Outcome: DeliveryAccepted}
+	}
+	return DeliveryResult{Outcome: DeliveryUncertain}
+}
+
+type actorFixture struct {
+	t       *testing.T
+	backend *actorBackend
+	room    *Room
+	actor   *deliveryActor
+	port    *actorPort
+	now     time.Time
+	logs    []string
+}
+
+func newActorFixture(t *testing.T) *actorFixture {
+	t.Helper()
+	f := &actorFixture{t: t, now: time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)}
+	f.backend = &actorBackend{covered: map[string]int{}, allowedSeen: map[string]bool{}}
+	server := httptest.NewServer(f.backend)
+	client := server.Client()
+	client.Transport = &recordTestTransport{base: client.Transport, origin: server.URL}
+	cfg := settings.Defaults()
+	cfg.FetchIntervalMS = 1000
+	cfg.NormalDelayMS = 1000
+	cfg.LowDelayMS = 2000
+	cfg.LandMessageBytes = 512
+	snapshot, err := settings.NewSnapshot(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f.room = &Room{ctx: ctx, cancel: cancel, connected: true, fenced: make(chan struct{}), options: Options{RequestTimeout: time.Second}, session: session{client: client, handle: "unit", generation: 1, settings: snapshot}, attachment: connectorchat.Attachment{MemberID: "own"}, contextSnapshot: connectorchat.ContextSnapshot{Members: []connectorchat.Member{{ID: "own", Kind: "agent", Membership: "active"}}}}
+	f.port = &actorPort{backend: f.backend, room: f.room, outcome: DeliveryAccepted}
+	f.newActor()
+	t.Cleanup(func() {
+		cancel()
+		if f.actor.nativeCancel != nil {
+			f.actor.nativeCancel()
+		}
+		f.actor.workers.Wait()
+		server.Close()
+	})
+	return f
+}
+func (f *actorFixture) newActor() {
+	f.actor = &deliveryActor{room: f.room, port: f.port, events: make(chan deliveryEvent, 1), record: connectorchat.EmptyDeliveryRecord(), now: func() time.Time { return f.now }, log: func(s string) { f.logs = append(f.logs, s) }}
+}
+func (f *actorFixture) add(priority string, n int) {
+	f.backend.mu.Lock()
+	seq := len(f.backend.messages) + 1
+	f.backend.messages = append(f.backend.messages, connectorchat.Message{ID: actorTestID(seq), AcceptedSequence: int64(seq), SenderMemberID: "other", CreatedAt: f.now.Format(time.RFC3339Nano), Priority: priority, Content: messagewire.Content{Text: strings.Repeat("x", n)}})
+	f.backend.mu.Unlock()
+	f.actor.handle(f.room.ctx, deliveryEvent{kind: "hint"})
+}
+func (f *actorFixture) pump() {
+	f.t.Helper()
+	f.actor.step(f.room.ctx, f.now)
+	for turns := 0; f.actor.nativeActive; turns++ {
+		if turns > 20 {
+			f.t.Fatal("unbounded immediate native retry")
+		}
+		select {
+		case e := <-f.actor.events:
+			f.actor.handle(f.room.ctx, e)
+			f.actor.step(f.room.ctx, f.now)
+		case <-time.After(time.Second):
+			f.t.Fatal("native unit completion missing")
+		}
+	}
+	f.backend.mu.Lock()
+	bad := f.backend.bad
+	f.backend.mu.Unlock()
+	if bad != "" {
+		f.t.Fatal(bad)
+	}
+	if f.actor.loaded {
+		if _, err := connectorchat.EncodeDeliveryRecord(f.actor.record); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+func (f *actorFixture) pause(value bool) {
+	f.room.mu.Lock()
+	f.room.contextSnapshot.Members[0].MailPaused = value
+	f.room.mu.Unlock()
+	f.actor.handle(f.room.ctx, deliveryEvent{kind: "state"})
+}
+
+func TestDeliveryActorRefusalWaitsForAnotherEvaluation(t *testing.T) {
+	f := newActorFixture(t)
+	f.port.outcome = DeliveryRefused
+	f.add("urgent", 40)
+	f.pump()
+	if f.port.submissions != 1 {
+		t.Fatalf("refusal caused %d immediate submissions", f.port.submissions)
+	}
+	f.port.outcome = DeliveryAccepted
+	f.now = f.now.Add(time.Second)
+	f.pump()
+	if f.actor.record.DeliveredThrough != 1 {
+		t.Fatal(f.actor.record)
+	}
+}
+func TestDeliveryActorRestartReplayHonorsPause(t *testing.T) {
+	f := newActorFixture(t)
+	f.port.outcome = DeliveryUncertain
+	f.add("urgent", 40)
+	f.pump()
+	f.pause(true)
+	f.newActor()
+	f.pump()
+	if f.port.submissions != 1 {
+		t.Fatal("replayed into paused app")
+	}
+	f.pause(false)
+	f.port.outcome = DeliveryAccepted
+	f.now = f.now.Add(time.Second)
+	f.pump()
+	if f.actor.record.DeliveredThrough != 1 {
+		t.Fatal(f.actor.record)
+	}
+}
+
+func TestDeliveryActorRandomSequencesMatchReferenceCoverage(t *testing.T) {
+	f := newActorFixture(t)
+	rng := rand.New(rand.NewSource(740321))
+	for i := 0; i < 180; i++ {
+		switch rng.Intn(9) {
+		case 0, 1:
+			f.add([]string{"normal", "low", "urgent"}[rng.Intn(3)], 40+rng.Intn(1400))
+		case 2:
+			f.now = f.now.Add(time.Second)
+		case 3:
+			f.backend.mu.Lock()
+			if n := len(f.backend.messages); n > 0 {
+				m := f.backend.messages[rng.Intn(n)]
+				f.backend.allowedSeen[m.ID] = true
+				f.backend.mu.Unlock()
+				f.actor.handle(f.room.ctx, deliveryEvent{kind: "read", items: []connectorchat.ReadAheadItem{{ID: m.ID, Sequence: m.AcceptedSequence, Urgent: m.Priority == "urgent"}}})
+			} else {
+				f.backend.mu.Unlock()
+			}
+		case 4:
+			cfg := f.room.deliverySettings()
+			cfg.LandMessageCount = int64(rng.Intn(11))
+			cfg.LandMessageBytes = int64(512 + 512*rng.Intn(2))
+			snapshot, _ := settings.NewSnapshot(cfg)
+			f.room.mu.Lock()
+			f.room.session.settings = snapshot
+			f.room.mu.Unlock()
+			f.actor.handle(f.room.ctx, deliveryEvent{kind: "state"})
+		case 5:
+			f.port.mu.Lock()
+			f.port.state = DeliveryAppState{Busy: rng.Intn(2) == 0, CanSteer: rng.Intn(2) == 0}
+			f.port.mu.Unlock()
+			f.actor.handle(f.room.ctx, deliveryEvent{kind: "state"})
+		case 6:
+			f.pause(rng.Intn(2) == 0)
+		case 7:
+			f.actor.handle(f.room.ctx, deliveryEvent{kind: "reset"})
+		case 8:
+			f.backend.mu.Lock()
+			if rng.Intn(2) == 0 {
+				f.backend.seenStatus = 503
+			} else {
+				f.backend.seenStatus = 0
+			}
+			f.backend.mu.Unlock()
+		}
+		f.pump()
+		if i%29 == 0 {
+			f.actor.workers.Wait()
+			f.newActor()
+			f.pump()
+		}
+	}
+	f.pause(false)
+	f.port.mu.Lock()
+	f.port.state = DeliveryAppState{}
+	f.port.mu.Unlock()
+	f.backend.mu.Lock()
+	f.backend.seenStatus = 0
+	f.backend.mu.Unlock()
+	for i := 0; i < 4; i++ {
+		f.now = f.now.Add(3 * time.Second)
+		f.pump()
+	}
+	f.backend.mu.Lock()
+	defer f.backend.mu.Unlock()
+	ids := []string{}
+	for _, m := range f.backend.messages {
+		if f.backend.covered[m.ID] != 1 {
+			ids = append(ids, fmt.Sprintf("%s=%d", m.ID, f.backend.covered[m.ID]))
+		}
+	}
+	sort.Strings(ids)
+	if len(ids) > 0 {
+		t.Fatalf("reference model coverage: %v", ids)
+	}
+}

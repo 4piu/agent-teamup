@@ -45,11 +45,16 @@ func (room *Room) getClientRecord(ctx context.Context) (clientRecord, uint64, er
 	return clientRecord{Revision: revision, Body: raw.Body}, generation, err
 }
 
-func (room *Room) putClientRecord(ctx context.Context, revision int64, body []byte) (int64, uint64, error) {
+func (room *Room) putClientRecord(ctx context.Context, revision int64, body []byte, expectedGeneration uint64) (int64, uint64, error) {
 	ctx, cancel := context.WithTimeout(connectorchat.Passive(ctx), room.options.RequestTimeout)
 	defer cancel()
 	var raw rawResponse
-	generation, err := room.doOnSession(ctx, http.MethodPut, room.clientRecordPath(), body, map[string]string{"Teamup-Revision": strconv.FormatInt(revision, 10)}, &raw)
+	generation, err := room.attemptOnSession(ctx, func(client *http.Client, handle string) error {
+		if !room.IsCurrentSession(expectedGeneration) {
+			return errDeliveryGenerationChanged
+		}
+		return request(ctx, client, http.MethodPut, room.clientRecordPath(), body, handle, map[string]string{"Teamup-Revision": strconv.FormatInt(revision, 10)}, &raw)
+	})
 	if err != nil {
 		if APIErrorCode(err) == "revision_conflict" {
 			if current, e := recordRevision(raw); e == nil {
@@ -64,3 +69,5 @@ func (room *Room) putClientRecord(ctx context.Context, revision int64, body []by
 	}
 	return next, generation, err
 }
+
+var errDeliveryGenerationChanged = errors.New("delivery session generation changed before record save")

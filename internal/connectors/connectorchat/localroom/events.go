@@ -151,6 +151,34 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 	if event.kind == "live.snapshot" {
 		return room.observeResetSnapshot(source, event)
 	}
+	if event.kind == "live.member" {
+		var member connectorchat.Member
+		if err := json.Unmarshal([]byte(event.data), &member); err != nil {
+			return fmt.Errorf("decode Teamup live member: %w", err)
+		}
+		room.mu.Lock()
+		if room.session.generation != source.generation {
+			room.mu.Unlock()
+			return nil
+		}
+		found := false
+		for i := range room.contextSnapshot.Members {
+			if room.contextSnapshot.Members[i].ID == member.ID {
+				room.contextSnapshot.Members[i] = member
+				found = true
+				break
+			}
+		}
+		if !found {
+			room.contextSnapshot.Members = append(room.contextSnapshot.Members, member)
+		}
+		own := member.ID == room.attachment.MemberID
+		room.mu.Unlock()
+		if own {
+			room.notifyDelivery("state")
+		}
+		return nil
+	}
 	if event.kind == "connection.closed" {
 		var closed struct {
 			Reason string `json:"reason"`
@@ -175,13 +203,22 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 	}
 	if event.kind == "durable.event" {
 		var durable struct {
-			EventType string `json:"event_type"`
+			EventType    string `json:"event_type"`
+			ResourceType string `json:"resource_type"`
+			Addressed    *bool  `json:"addressed"`
 		}
 		if err := json.Unmarshal([]byte(event.data), &durable); err != nil {
 			return fmt.Errorf("decode Teamup durable event: %w", err)
 		}
 		if durable.EventType == "" {
 			return errors.New("Teamup durable event omitted its event type")
+		}
+		if durable.ResourceType == "message" {
+			if durable.Addressed == nil {
+				room.noteDeliverySchemaViolation("Teamup stream schema violation: message event omitted addressed.")
+			} else if durable.EventType == "message.accepted" && *durable.Addressed {
+				room.notifyDelivery("hint")
+			}
 		}
 		if strings.HasPrefix(durable.EventType, "channel.") || durable.EventType == "room.instructions.updated" || durable.EventType == "config.changed" {
 			if err := room.refreshContext(connectorchat.Passive(ctx), source); err != nil {
@@ -200,6 +237,12 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 }
 
 func (room *Room) observeResetSnapshot(source session, event serverEvent) error {
+	changed := false
+	defer func() {
+		if changed {
+			room.notifyDelivery("reset")
+		}
+	}()
 	var snapshot struct {
 		Members     []connectorchat.Member `json:"members"`
 		CursorReset bool                   `json:"cursor_reset"`
@@ -220,6 +263,7 @@ func (room *Room) observeResetSnapshot(source session, event serverEvent) error 
 	room.contextSnapshot.Members = append([]connectorchat.Member(nil), snapshot.Members...)
 	room.eventCursor = snapshot.Cursor
 	room.cursorSet = true
+	changed = true
 	return nil
 }
 
@@ -248,6 +292,12 @@ func (room *Room) RefreshContext(ctx context.Context) error {
 // applyContext records a snapshot read on session generation, unless the room
 // has since closed or moved to another session.
 func (room *Room) applyContext(snapshot connectorchat.ContextSnapshot, generation uint64) error {
+	changed := false
+	defer func() {
+		if changed {
+			room.notifyDelivery("state")
+		}
+	}()
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	if room.closed || room.session.generation != generation {
@@ -269,5 +319,6 @@ func (room *Room) applyContext(snapshot connectorchat.ContextSnapshot, generatio
 	room.attachment.ChannelIDs = channels
 	room.attachment.Instructions = instructions
 	room.contextSnapshot = snapshot
+	changed = true
 	return nil
 }

@@ -83,14 +83,15 @@ CASE WHEN e.affected_entity_type='message' THEN EXISTS(
 WHEN e.event_type='channel.instructions.updated' THEN EXISTS(
  SELECT 1 FROM channels vc WHERE vc.channel_id=e.affected_entity_id AND vc.status='active'
  AND (viewer.kind='human' OR vc.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=vc.channel_id AND cm.member_id=?)))
-ELSE 1 END
+ELSE 1 END,
+EXISTS(SELECT 1 FROM message_recipients ar WHERE ar.message_id=e.affected_entity_id AND ar.recipient_member_id=?)
 FROM (
  SELECT 'event' source,sequence,event_type,schema_version,committed_at_us,actor_role,actor_member_id,actor_service_id,affected_entity_type,affected_entity_id,affected_revision,correlation_id,target_service_id,target_member_id,service_generation,lifecycle_state,NULL resource_type,NULL resource_id,NULL resource_revision,NULL tombstone FROM (SELECT * FROM durable_events WHERE sequence>? AND sequence<=? ORDER BY sequence LIMIT ?)
  UNION ALL
  SELECT 'resource',sequence,'service.resource.updated',1,updated_at_us,'service',NULL,service_id,'resource',resource_id,revision,NULL,service_id,NULL,generation,NULL,resource_type,resource_id,revision,tombstone FROM (SELECT * FROM service_resources WHERE sequence>? AND sequence<=? AND retired=0 ORDER BY sequence LIMIT ?)
 ) e LEFT JOIN bridge_event_attribution b ON b.event_sequence=e.sequence
 LEFT JOIN members viewer ON viewer.member_id=?
-ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, afterSequence, watermark, limit, afterSequence, watermark, limit, viewer.MemberID, limit)
+ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, viewer.MemberID, afterSequence, watermark, limit, afterSequence, watermark, limit, viewer.MemberID, limit)
 	if err != nil {
 		return PublicEventPage{}, fmt.Errorf("read durable events: %w", err)
 	}
@@ -99,17 +100,22 @@ ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, afterSequence, wat
 		rawCount++
 		var raw storedPublicEvent
 		var memberVisible bool
+		var addressed bool
 		if err := rows.Scan(&raw.source, &raw.sequence, &raw.eventType, &raw.schemaVersion,
 			&raw.committedAtUS, &raw.actorRole, &raw.actorMemberID, &raw.directServiceID, &raw.entityType,
 			&raw.entityID, &raw.revision, &raw.correlationID,
 			&raw.serviceID, &raw.representedMemberID, &raw.targetServiceID, &raw.targetMemberID, &raw.serviceGeneration, &raw.lifecycleState,
-			&raw.resourceType, &raw.resourceID, &raw.resourceRevision, &raw.tombstone, &memberVisible); err != nil {
+			&raw.resourceType, &raw.resourceID, &raw.resourceRevision, &raw.tombstone, &memberVisible, &addressed); err != nil {
 			rows.Close()
 			return PublicEventPage{}, fmt.Errorf("scan durable event: %w", err)
 		}
 		page.ThroughSequence = raw.sequence
 		if event, ok := projectPublicEvent(raw); ok {
 			event.memberVisible = memberVisible
+			if viewer.MemberID != "" && !viewer.Service && event.ResourceType == "message" {
+				v := addressed
+				event.Addressed = &v
+			}
 			if viewer.sees(event) {
 				page.Events = append(page.Events, event)
 			}

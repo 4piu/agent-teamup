@@ -55,6 +55,7 @@ type deliveryEvent struct {
 	result     DeliveryResult
 	id         string
 	generation uint64
+	diagnostic string
 }
 
 // Only this goroutine owns or writes the record. Native helpers return
@@ -67,11 +68,15 @@ type deliveryActor struct {
 	revision                            int64
 	generation                          uint64
 	loaded                              bool
+	unloadedReads                       bool
 	summary                             connectorchat.LandingSummary
 	dirty                               bool
 	nextCheck, nextDue, retryAt         time.Time
 	pending                             *connectorchat.DeliveryRecord
 	prompt                              connectorchat.Prompt
+	promptUrgent                        bool
+	needsSubmission                     bool
+	skipPlan                            bool
 	afterSave                           string
 	nativeActive                        bool
 	nativeCancel                        context.CancelFunc
@@ -132,6 +137,22 @@ func (a *deliveryActor) post(ctx context.Context, event deliveryEvent) error {
 		return ctx.Err()
 	case <-a.room.ctx.Done():
 		return a.room.ctx.Err()
+	case <-a.room.fenced:
+		return a.room.closedErr()
+	}
+}
+
+func (room *Room) noteDeliverySchemaViolation(line string) {
+	room.mu.Lock()
+	a := room.delivery
+	if a == nil {
+		room.deliveryDiagnostics = []string{line}
+	}
+	room.mu.Unlock()
+	if a != nil {
+		_ = a.post(room.ctx, deliveryEvent{kind: "schema", diagnostic: line})
+	} else {
+		fmt.Fprintln(os.Stderr, line)
 	}
 }
 
@@ -183,6 +204,8 @@ func (a *deliveryActor) runDelivery(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-a.room.fenced:
 			return
 		case event := <-a.events:
 			a.handle(ctx, event)
@@ -263,10 +286,14 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 		a.dirty = true
 	case "state":
 		// State changes re-evaluate the current summary without fetching it.
+	case "schema":
+		a.problemLine = e.diagnostic
+		a.log(e.diagnostic)
+		a.publishDeliveryDiagnostics()
 	case "read":
 		if !a.loaded {
 			if !a.load(ctx) {
-				return
+				a.unloadedReads = true
 			}
 		}
 		// Reads admitted while a record save is pending must not be lost.
@@ -300,7 +327,12 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 		if len(r.ReadAhead) > limit {
 			r.ReadAhead = r.ReadAhead[:limit]
 		}
-		a.save(ctx, r, after)
+		if a.loaded {
+			a.save(ctx, r, after)
+		} else {
+			a.pending = &r
+			a.afterSave = "seen"
+		}
 		a.dirty = true
 	case "native", "lookup":
 		if e.generation != a.generation || a.record.Batch == nil || e.id != a.record.Batch.ID {
@@ -316,12 +348,13 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 			return
 		}
 		if e.result.Outcome == DeliveryRefused {
-			r := a.record.Clone()
+			r := a.workingRecord()
 			r.Batch = nil
 			if e.result.Err != nil {
 				a.problemLine = e.result.Err.Error()
 			}
 			a.save(ctx, r, "")
+			a.skipPlan = true
 			return
 		}
 		// Uncertainty remains durable; a subsequent check resolves it through
@@ -355,6 +388,29 @@ func (a *deliveryActor) load(ctx context.Context) bool {
 	a.revision = raw.Revision
 	a.generation = generation
 	a.loaded = true
+	if a.unloadedReads && a.pending != nil {
+		local := a.pending
+		merged := r.Clone()
+		mergePendingSeen(&merged, local.SeenPending)
+		merged.SeenDropped += local.SeenDropped
+		known := map[string]bool{}
+		for _, v := range merged.ReadAhead {
+			known[v.ID] = true
+		}
+		for _, v := range local.ReadAhead {
+			if !known[v.ID] && v.Sequence > merged.DeliveredThrough {
+				merged.ReadAhead = append(merged.ReadAhead, v)
+				known[v.ID] = true
+			}
+		}
+		sort.SliceStable(merged.ReadAhead, func(i, j int) bool { return merged.ReadAhead[i].Sequence > merged.ReadAhead[j].Sequence })
+		if l := a.settings().MessageCount; len(merged.ReadAhead) > l {
+			merged.ReadAhead = merged.ReadAhead[:l]
+		}
+		a.pending = &merged
+		a.afterSave = "seen"
+		a.unloadedReads = false
+	}
 	a.dirty = true
 	a.problemLine = ""
 	a.publishDeliveryDiagnostics()
@@ -362,6 +418,13 @@ func (a *deliveryActor) load(ctx context.Context) bool {
 }
 
 func (a *deliveryActor) step(ctx context.Context, now time.Time) {
+	if a.skipPlan {
+		a.skipPlan = false
+		return
+	}
+	if a.room.closedErr() != nil {
+		return
+	}
 	a.nextDue = time.Time{}
 	interval := a.interval()
 	if interval != a.lastInterval {
@@ -408,7 +471,11 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	}
 	if a.record.Batch != nil {
 		if !a.nativeActive && !a.retryAt.After(now) && a.port != nil {
-			a.native(ctx, true, connectorchat.Prompt{})
+			if a.needsSubmission {
+				a.native(ctx, false, a.prompt)
+			} else {
+				a.native(ctx, true, connectorchat.Prompt{})
+			}
 		}
 		return
 	}
@@ -443,7 +510,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			return
 		}
 	}
-	if a.port == nil || connectorchat.MailPaused(a.room) {
+	if a.port == nil || !a.room.sessionConnected() || a.room.OwnMember().Membership != "active" || connectorchat.MailPaused(a.room) {
 		return
 	}
 	state := a.port.State()
@@ -503,6 +570,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	r := a.record.Clone()
 	r.Batch = plan.Batch
 	a.prompt = plan.Prompt
+	a.promptUrgent = a.summary.Urgent.Count > 0
 	a.save(ctx, r, "submit")
 }
 
@@ -534,9 +602,18 @@ func deliveryDue(s connectorchat.LandingSummary, cfg settings.Settings, now time
 }
 
 func (a *deliveryActor) save(ctx context.Context, r connectorchat.DeliveryRecord, after string) {
+	deferred := a.pending != nil && a.retryAt.After(a.now())
 	a.pending = &r
 	a.afterSave = after
-	a.flushSave(ctx)
+	if !deferred {
+		a.flushSave(ctx)
+	}
+}
+func (a *deliveryActor) workingRecord() connectorchat.DeliveryRecord {
+	if a.pending != nil {
+		return a.pending.Clone()
+	}
+	return a.record.Clone()
 }
 func (a *deliveryActor) flushSave(ctx context.Context) {
 	if a.pending == nil {
@@ -548,7 +625,7 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 		a.retryAt = a.now().Add(time.Duration(a.interval()) * time.Millisecond)
 		return
 	}
-	revision, generation, err := a.room.putClientRecord(ctx, a.revision, body)
+	revision, generation, err := a.room.putClientRecord(ctx, a.revision, body, a.generation)
 	if err != nil {
 		if APIErrorCode(err) == "revision_conflict" {
 			a.pending = nil
@@ -589,6 +666,7 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 	}
 	a.publishDeliveryDiagnostics()
 	if action == "submit" {
+		a.needsSubmission = true
 		a.native(ctx, false, a.prompt)
 	}
 	if action == "seen" {
@@ -601,22 +679,39 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 		return
 	}
 	b := *a.record.Batch
-	if !lookup && prompt.Text == "" {
-		messages, err := a.batchMessages(ctx, b)
-		if err != nil {
-			a.fail(err)
+	urgent := a.promptUrgent
+	if !lookup {
+		if connectorchat.MailPaused(a.room) || !a.room.sessionConnected() || !a.room.IsCurrentSession(a.generation) {
 			return
 		}
-		prompt, err = connectorchat.RebuildLanding(b, messages, a.settings())
-		if err != nil {
-			a.fail(err)
+		if prompt.Text == "" {
+			messages, err := a.batchMessages(ctx, b)
+			if err != nil {
+				a.fail(err)
+				return
+			}
+			urgent = b.V > 0
+			for _, m := range messages {
+				urgent = urgent || m.Priority == "urgent"
+			}
+			for _, v := range a.record.ReadAhead {
+				urgent = urgent || (v.Sequence <= b.Through && v.Urgent)
+			}
+			prompt, err = connectorchat.RebuildLanding(b, messages, a.settings())
+			if err != nil {
+				a.fail(err)
+				return
+			}
+		}
+		state := a.port.State()
+		if state.Busy && (!urgent || !state.CanSteer) {
 			return
 		}
+		a.needsSubmission = false
 	}
 	a.prompt = connectorchat.Prompt{}
 	port := a.port
 	generation := a.generation
-	urgent := a.summary.Urgent.Count > 0
 	ctx, cancel := context.WithCancel(ctx)
 	a.nativeCancel = cancel
 	a.nativeActive = true
@@ -630,7 +725,13 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 			kind = "lookup"
 			result = port.Lookup(ctx, b)
 		} else {
-			result = port.Submit(ctx, prompt, urgent)
+			if !a.room.IsCurrentSession(generation) {
+				result = DeliveryResult{Outcome: DeliveryUncertain, Err: errDeliveryGenerationChanged}
+			} else if connectorchat.MailPaused(a.room) {
+				result = DeliveryResult{Outcome: DeliveryRefused, Err: errors.New("mail is paused")}
+			} else {
+				result = port.Submit(ctx, prompt, urgent)
+			}
 		}
 		_ = a.post(ctx, deliveryEvent{kind: kind, id: b.ID, generation: generation, result: result})
 	}()
@@ -669,7 +770,7 @@ func (a *deliveryActor) replay(ctx context.Context) {
 	a.save(ctx, r, "submit")
 }
 func (a *deliveryActor) accept(ctx context.Context) {
-	r := a.record.Clone()
+	r := a.workingRecord()
 	b := r.Batch
 	if b == nil {
 		return
