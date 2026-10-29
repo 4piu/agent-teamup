@@ -690,18 +690,23 @@ func TestP4cOwnCapacity(t *testing.T) {
 // §4.1 capacity boundary (as ruled): a prompt of exactly 131 071 bytes is
 // handed over whole; a message whose prompt would be 131 072 bytes is planned
 // smaller under R-35 (the argument stays within 131 071 bytes and the body is
-// not shown whole). The prompt overhead is measured from a first landing.
+// not shown whole). The prompt overhead is measured from an earlier landing.
 func TestP4cOwnCapacityBoundary(t *testing.T) {
 	r := newP4cOwnRoom(t, "p4c-own-edge", map[string]int64{
 		"normal_delay_ms": 1000, "max_message_bytes": 200000, "land_message_bytes": 200000,
 		"land_batch_bytes": 262144, "max_tool_result_bytes": 4 << 20,
 	})
-	const cal = "p4c-edge-cal"
-	calID := r.send(cal, "")
-	first := r.waitCalls(1, 10*time.Second)[0]
-	r.checkHandOver(first)
-	overhead := len(first.message) - len(cal)
-	r.waitSeen(calID, 10*time.Second)
+	// The first landing also carries the room's instruction line, so the
+	// overhead is measured on a second landing, sent the same way as the
+	// boundary messages.
+	var overhead int
+	for i, cal := range []string{"p4c-edge-cal-1", "p4c-edge-cal-2"} {
+		calID := r.sendAPI(cal)
+		c := r.waitCalls(i+1, 10*time.Second)[i]
+		r.checkHandOver(c)
+		overhead = len(c.message) - len(cal)
+		r.waitSeen(calID, 10*time.Second)
+	}
 	for _, size := range []int{131071, 131072} {
 		body := fmt.Sprintf("edge-%d-", size)
 		body += strings.Repeat("e", size-overhead-len(body))
