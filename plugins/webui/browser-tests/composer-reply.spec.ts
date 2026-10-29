@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {actionControl, messageAction} from "./message-actions";
@@ -8,7 +8,7 @@ const target = "msg_077";
 const quote = (page: Page) => page.locator(".composer-reply .reply-quote");
 async function load(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
 }
 async function reply(page: Page, id = target) {
   const row = page.locator(`[data-message-id="${id}"]`);

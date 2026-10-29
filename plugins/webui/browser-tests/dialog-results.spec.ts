@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Locator, type Page} from "@playwright/test";
 
@@ -15,7 +15,7 @@ type Step = {operation_id: string; state?: string; terminal_code?: string; termi
 
 async function load(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
 }
 const script = (request: APIRequestContext, steps: Step[]) => request.post(`${mock}/test/manager-script`, {data: steps});

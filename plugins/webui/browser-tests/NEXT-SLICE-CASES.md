@@ -1,5 +1,7 @@
 # Next Web UI slice tester cases
 
+Changelog: 2026-10-29 — R-33: open-key legacy readiness now uses the exact `.connection[data-state="connected"]` page state, preserving existing waits and later properties; avoids R-41 Not connected substring matches. Source: Delivery msg_7zckzjjpbed08qcv9r2d5pxza4. No case executed.
+
 Changelog: 2026-10-29 — real-room R-10 conflict interceptor matches the member pathname so S5 tab/load queries reach the competing revision; all oracles retained, no run. Source: Delivery msg_9fkhzf0d2hw983ynbs1gtj4s0r and developer heavy-20261029-0257 evidence.
 
 Changelog: 2026-10-29 — R-41 attachment/retry case keeps its limit/file property: disabled Send and exact line during loss, then reconnect, explicit send and byte/hash metadata readback. Existing config fault matchers use pathnames under S5. Source: msg_ac5qq94m63rxpszvhgx1rz7kvc.

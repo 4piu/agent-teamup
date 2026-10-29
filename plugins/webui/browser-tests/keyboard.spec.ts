@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {touchDevice} from "./message-actions";
 
@@ -12,7 +12,7 @@ const sizes = [{width: 1440, height: 900}, {width: 850, height: 900}, {width: 83
 
 async function loadDemo(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 }
 

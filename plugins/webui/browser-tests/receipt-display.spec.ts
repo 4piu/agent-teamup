@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {receiptList, receiptsTrigger} from "./message-actions";
@@ -10,7 +10,7 @@ const id = "msg_receipt_preference";
 const row = (page: Page) => page.locator(`[data-message-id="${id}"]`);
 async function load(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
 }
 async function settings(page: Page) {
   await page.getByRole("button", {name: "Settings", exact: true}).click();
@@ -49,7 +49,7 @@ test("receipts default on, hide locally across reload, and leave failure warning
   await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: recipient dismissed");
   expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe("false");
   await page.reload();
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: recipient dismissed");
   await setDisplay(page, true);

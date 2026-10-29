@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 
@@ -31,7 +31,7 @@ const stored = (page: Page) => page.evaluate(() => Object.keys(localStorage).fil
 
 async function load(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
 }
 async function openQuestions(page: Page) {
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
@@ -271,7 +271,7 @@ test("a Withdraw whose reply was lost before it committed survives a reload and 
   expect(await posts(request, "withdraw")).toHaveLength(1);
   // A reload: the batch is still open, so only the exact retry is offered, never a new Withdraw.
   await page.reload();
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   await page.getByRole("button", {name: /3 questions for Remote Boss/}).click();
   await expect(page.getByText("Withdraw outcome unknown.")).toBeVisible();
   await expect(page.getByRole("button", {name: "Withdraw questions"})).toHaveCount(0);
@@ -291,7 +291,7 @@ test("a Withdraw whose reply was lost after it committed shows Withdrawn after a
   await loseWithdraw(page);
   expect((await stored(page)).filter((key) => key.startsWith("qa-withdraw:"))).toHaveLength(1);
   await page.reload();
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   await page.getByRole("button", {name: /3 questions for Remote Boss/}).click();
   // The terminal copy ends the uncertainty: no retry is offered and the stored key is gone.
   await expect(page.getByText("Withdrawn by you.")).toBeVisible();

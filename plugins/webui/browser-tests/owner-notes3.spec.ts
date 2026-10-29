@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
@@ -13,7 +13,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadDemo(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 }
 const desktopOnly = (testInfo: import("@playwright/test").TestInfo) => test.skip(testInfo.project.name !== "desktop", "desktop layout");
@@ -102,7 +102,7 @@ test("side panels resize by keyboard and pointer, and keep their width", async (
   const dragged = await width();
   expect(dragged).toBeGreaterThan(before + 60);
   await page.reload();
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   expect(Math.abs(await width() - dragged)).toBeLessThan(2);
   const roster = page.getByRole("separator", {name: "Resize members"});
   await roster.focus();
@@ -178,7 +178,7 @@ test("Message from the menu names the channel it goes to", async ({page}) => {
 test("without the session manager, Add agent says it is not installed, in one steady dialog", async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
   const opened = await page.evaluate(() => {
     (window as unknown as {dialogOpens: number}).dialogOpens = 0;

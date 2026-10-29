@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {writeFile} from "node:fs/promises";
 import {channelEditControl, openChannelDetails} from "./message-actions";
@@ -10,7 +10,7 @@ const demoChannels = ["# global", "# ops", "# p3b-manager", "# reviews", "# webu
 
 async function load(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
 }
 const phone = (page: Page) => page.viewportSize()!.width < 600;
 // A phone drawer slides in; a step or picture that follows waits until it has settled in place.
@@ -215,7 +215,7 @@ test("a saved order is shown after a reload, with new channels last and deleted 
   expect(names.slice(0, 2)).toEqual(["# webui", "# global"]);
   expect(names).toHaveLength(demoChannels.length);
   await page.reload();
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   await showChannels(page);
   await expect(channelNames(page)).toHaveText(names);
 });

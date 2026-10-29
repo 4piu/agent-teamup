@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
@@ -11,7 +11,7 @@ test.beforeEach(async ({request}) => {
 
 async function ready(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
 }
 
 async function openPersonal(page: Page, project: string, name: "Mentions" | "For you" | "Questions") {

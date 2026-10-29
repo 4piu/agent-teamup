@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -22,7 +22,7 @@ async function seed(page: Page) {
       priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T00:02:00Z", read_state: [{member_id: "human_self", state: "unread"}],
       attachments: [], reactions: {sequence: 0, items: [], more_emoji: 0, next_cursor: null}, all_reactions: [], reactor_pages: {}, question_batch: null}]}});
 }
-async function load(page: Page) { await openPaired(page); await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible(); }
+async function load(page: Page) { await openPaired(page); await expectPageConnected(page); }
 async function openSettings(page: Page) {
   if (page.viewportSize()!.width < 600) await expect(page.getByRole("button", {name: "Settings", exact: true})).toBeVisible();
   await page.getByRole("button", {name: "Settings", exact: true}).click();
@@ -66,7 +66,7 @@ test("a chosen preset applies at once, without a reload, and is remembered by th
   expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe('\"violet\"');
   expect(await page.evaluate(() => localStorage.getItem("teamup.webui.accent"))).toBeNull();
   await page.reload();
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   await expect(page.locator("html")).toHaveAttribute("data-accent", "violet");
   const again = await openSettings(page);
   await expect(again.getByRole("radio", {name: "Violet"})).toBeChecked();

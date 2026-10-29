@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import {chooseStatus} from "./preference-controls";
@@ -15,7 +15,7 @@ async function profile(page: Page) {
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
   await page.clock.install(); await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
 });
 test("manual status records one use, persists, and is separate from presence", async ({page, request}, info) => {
   let picker = await profile(page); await chooseStatus(page, picker, "busy");

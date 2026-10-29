@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {messageAction} from "./message-actions";
@@ -10,7 +10,7 @@ const worker = "opencode-worker a1b2c3";
 
 async function load(page: Page, members = true) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   if (members && page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
 }
 

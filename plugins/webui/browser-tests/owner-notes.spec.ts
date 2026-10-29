@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {openMemberCard} from "./member-card-helpers";
 import {expect, test, type Page} from "@playwright/test";
@@ -14,7 +14,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadDemo(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 }
 const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);

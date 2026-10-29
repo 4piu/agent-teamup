@@ -1,5 +1,5 @@
 import {expect, test, type APIRequestContext, type Page, type Route} from "@playwright/test";
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import {openMemberCard, personRow} from "./member-card-helpers";
 
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
@@ -31,7 +31,7 @@ async function reset(request: APIRequestContext, demo = true) {
 
 async function connected(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
 }
 
 async function refreshStale(page: Page) {
@@ -284,7 +284,7 @@ test("T-8 Disconnected hides an unresolved stale notice, and reconnect without a
   await expect(staleNotice(page)).toBeHidden();
   await request.post(`${origin()}/test/core-up`);
   await disconnected.getByRole("button", {name: /Reconnect|Try again|Retry/}).click();
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expectPageConnected(page);
   await expect(staleNotice(page)).toBeVisible();
   failInbox = false;
   await refreshStale(page);

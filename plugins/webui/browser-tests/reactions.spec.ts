@@ -1,4 +1,4 @@
-import {openPaired} from "./auth-helpers";
+import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Locator, type Page} from "@playwright/test";
 import {actionControl, messageAction, touchDevice} from "./message-actions";
@@ -23,7 +23,7 @@ function fixture() {
 }
 
 async function seed(request: APIRequestContext) { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/reactions-seed`, {data: fixture()}); }
-async function load(page: Page) { await openPaired(page); await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible(); }
+async function load(page: Page) { await openPaired(page); await expectPageConnected(page); }
 const row = (page: Page) => page.locator('[data-message-id="msg_reactions"]');
 const emptyRow = (page: Page) => page.locator('[data-message-id="msg_no_reactions"]');
 const chip = (page: Page) => row(page).getByRole("button", {name: /^👍, /});
