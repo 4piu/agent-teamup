@@ -32,11 +32,11 @@ it("R-5 shows the revision and a delayed save is read-only with Saving, then Sav
   set(policy(2,"Draft"));await act(async()=>finish(policy(2,"Draft")));
   expect(host.textContent).toContain("Saved");await act(async()=>vi.advanceTimersByTime(3000));expect(host.textContent).not.toContain("Saved");
 });
-it("R-4/R-5 conflict preserves text and Reload reads instructions while keeping the draft", async()=>{
+it("R-4/R-5 conflict preserves text until its Reload replaces the draft with current text", async()=>{
   const {fetchJSON,set,store}=await setup();await edit("My edit");set(policy(2,"Elsewhere"));
   fetchJSON.mockRejectedValueOnce(new HTTPError(409,{error:{code:"revision_conflict"}}));await click("Save");
   expect(host.querySelector("textarea")!.value).toBe("My edit");expect(host.textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
   expect(host.textContent).not.toContain("Keep mine");expect(host.textContent).not.toContain("Use theirs");
   const count=fetchJSON.mock.calls.length;await click("Reload");expect(fetchJSON.mock.calls.length).toBe(count+1);
-  expect(host.querySelector("textarea")!.value).toBe("My edit");expect(store.current().value?.revision).toBe(2);
+  expect(host.querySelector("textarea")!.value).toBe("Elsewhere");expect(store.current().value?.revision).toBe(2);
 });

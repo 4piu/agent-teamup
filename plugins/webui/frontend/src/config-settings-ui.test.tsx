@@ -72,3 +72,11 @@ it("R-1 waits for plugin titles instead of flashing IDs before the list arrives"
   await act(async()=>finish({plugins:[{plugin_id:"teamup.webui",display_name:"Web UI"}]}));
   expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room","Web UI","Worker templates"]);
 });
+
+it("R-4 field Reload replaces only its draft while page Reload keeps other drafts", async()=>{
+  const {store,set,fetchJSON}=await setup();await edit("timeout_ms","2000");await edit("other","9");const next=doc("r2",3000);next.entries[1].saved=5;set(next);
+  await act(async()=>store.load());
+  const reload=[...field().querySelectorAll("button")].find(button=>button.textContent==="Reload");expect(reload).toBeTruthy();
+  await act(async()=>reload!.click());expect(field().querySelector("input")!.value).toBe("3000");expect(field("other").querySelector("input")!.value).toBe("9");
+  expect(field().textContent).not.toContain("Changed elsewhere");expect(fetchJSON.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});

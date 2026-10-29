@@ -221,7 +221,7 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
     {instructionStale && <Alert tone="warning" title={changedElsewhere}
       action={{label:"Reload",onClick:() => void perform(async () => {
         const latest = await controller.channelInstruction(channel.id);
-        instructionBase.current = {revision:latest.revision,text:latest.text};setInstructionConflict(false);redrawReview(value => value + 1);
+        instructionBase.current = {revision:latest.revision,text:latest.text};setInstructionText(latest.text);setInstructionConflict(false);redrawReview(value => value + 1);
       })}} />}
     {!channel.global && <fieldset disabled={busy}><legend>Agents in this channel</legend>
       {snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label">
@@ -255,7 +255,6 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
  */
 export function MemberDetailsForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
   const [nameError, setNameError] = useState<string>();
-  const [avatarError, setAvatarError] = useState<string>();
   const nameID = useId(), descriptionID = useId();
   const bytes = (value: string) => new TextEncoder().encode(value).length;
   const {busy, error, perform} = useAdministration();
@@ -287,15 +286,17 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
     event.preventDefault();
     if (busy || needsReview) return;
     const invalidName = !name.trim() || bytes(name) > 128;
-    const invalidAvatar = choice !== null && choice !== "" && !/^[A-Za-z0-9_-]{1,64}$/.test(choice);
     setNameError(invalidName ? "Enter a name of up to 128 bytes." : undefined);
-    setAvatarError(invalidAvatar ? "Use 1–64 letters, numbers, hyphens or underscores." : undefined);
-    if (invalidName || invalidAvatar) return;
+    if (invalidName) return;
     if (changed) {
       ownSave.current = base.current.revision + 1;
       const body = adminBodies.member({...member, revision: base.current.revision}, metadataChanged ? name : undefined, metadataChanged ? description : undefined,
         pictureChanged ? choice ?? "" : undefined);
-      if (!await perform(() => controller.updateMember(member.id, body), cause => cause instanceof HTTPError && cause.status === 400 ? "The room refused these details. Check the name and description." : failureText(cause))) { ownSave.current = undefined; return; }
+      if (!await perform(() => controller.updateMember(member.id, body), cause => {
+        if (!(cause instanceof HTTPError) || cause.status !== 400) return failureText(cause);
+        const message = (cause.document as {error?:{message?:string}})?.error?.message;
+        return message === "avatar_seed must be 1 to 64 letters, digits, - or _" ? "Use 1–64 letters, numbers, hyphens or underscores." : "The room refused these details. Check the name and description.";
+      })) { ownSave.current = undefined; return; }
       base.current = {revision: base.current.revision + 1, name, description};
     }
     onDone();
@@ -317,7 +318,6 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
       <Button variant="outline" type="button" onClick={() => setOptions(pictureOptions(choice))}>More pictures</Button>
       <p className="field-note">Shown to everyone using this project's Web UI.</p>
     </fieldset>
-    {avatarError && <p role="alert" className="validation-error">{avatarError}</p>}
     {needsReview && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
       <Button variant="outline" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}
     {error && <p className="validation-error" role="alert">{error}</p>}

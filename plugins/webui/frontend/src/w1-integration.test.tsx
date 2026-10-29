@@ -68,6 +68,13 @@ describe("W-1 integration R-8/R-9",()=>{
   await fill(host.querySelectorAll("input")[0],"Éva");await fill(host.querySelectorAll("input")[1],"é");
   expect(host.textContent).toContain("4/128");expect(host.textContent).toContain("2/4096");await submit();expect(host.textContent).toContain("The room refused these details. Check the name and description.");
  });
+ it("uses the picker and shows the seed sentence only for a room seed refusal",async()=>{
+  const updateMember=vi.fn(async()=>{throw new HTTPError(400,{error:{code:"invalid_request",message:"avatar_seed must be 1 to 64 letters, digits, - or _"}});});
+  await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
+  await act(async()=>host.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1].click());await submit();
+  expect(updateMember).toHaveBeenCalled();expect(host.textContent).toContain("Use 1–64 letters, numbers, hyphens or underscores.");
+ });
+
 });
 
 describe("W-1 channel instruction R-4/R-5",()=>{
@@ -85,6 +92,14 @@ describe("W-1 channel instruction R-4/R-5",()=>{
   await fill(host.querySelector("textarea")!,"Keep this draft");await submit();
   expect(host.querySelector("textarea")!.value).toBe("Keep this draft");expect(host.textContent).toContain(changedElsewhere);expect([...host.querySelectorAll("button")].some(b=>b.textContent==="Reload")).toBe(true);
  });
+ it("channel conflict Reload replaces its draft with the current instruction",async()=>{
+  const updateInstruction=vi.fn(async()=>{throw new HTTPError(409,{error:{code:"revision_conflict"}});});let reads=0;
+  await mount({updateInstruction,channelInstruction:async()=>({channel_id:channel.id,revision:++reads===1?0:2,text:reads===1?"":"Other writer"})});
+  await fill(host.querySelector("textarea")!,"Draft");await submit();
+  await act(async()=>[...host.querySelectorAll("button")].find(button=>button.textContent==="Reload")!.click());
+  expect(host.querySelector("textarea")!.value).toBe("Other writer");
+ });
+
 });
 
 

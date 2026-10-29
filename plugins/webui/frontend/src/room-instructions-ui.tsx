@@ -54,7 +54,7 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
       await store.load();
       const latest = store.current();
       if (latest.error || !latest.value) return;
-      setBase(latest.value);setConflict(false);setUncertain(false);setError(undefined);
+      setBase(latest.value);setText(latest.value.text);setConflict(false);setUncertain(false);setError(undefined);
     } finally {setBusy(false);}
   };
   const cancel = () => { setText(base.text); setConflict(false); setUncertain(false); setError(undefined); };

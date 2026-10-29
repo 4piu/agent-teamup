@@ -77,6 +77,13 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     if (!dirty) setBase({entry,revision:document.revision});
     setDraft(value);setFailure(undefined);setSaved(false);
   };
+  const reloadField = async () => {
+    await store.load();
+    const latest = store.current();
+    if (latest.error || !latest.document) return;
+    const confirmed = latest.document.entries.find(value=>value.key===entry.key);
+    if (confirmed) {setBase({entry:confirmed,revision:latest.document.revision});setDraft(draftValue(confirmed));setFailure(undefined);setSaved(false);}
+  };
   return <div data-config-key={entry.key}><FormRow label={entry.key} htmlFor={id} help={entry.meaning}>
     <p className="config-confirmed"><code>{formatConfigValue(entry.saved)}</code></p>
     <form className="config-entry-form" onSubmit={event=>{event.preventDefault();void submit();}}>
@@ -88,7 +95,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     <p className="field-note">Default: {formatConfigValue(entry.default)}</p>
     {entry.key === "display_name" && <p className="field-note">Leave it empty to show no name.</p>}
     {entry.applies_at_next_start && <p className="field-note">Applies at next start · running: {formatConfigValue(entry.running)}</p>}
-    {changed && !saving && <p className="field-note" role="status">{changedElsewhere}</p>}
+    {changed && !saving && <div className="field-note"><p role="status">{changedElsewhere}</p><Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void reloadField()}>Reload</Button></div>}
     {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{line}</p>)}
       {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>failure.action==="reload"?void store.reload():void submit(true)}>{failure.action==="reload"?"Reload":"Retry"}</Button>}
     </div>}
