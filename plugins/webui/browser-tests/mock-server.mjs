@@ -20,7 +20,7 @@ const members = [
   {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now},
   {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now}
 ];
-const live = {members: structuredClone(members), runtime: {state: "ready", idle_grace_active: false}};
+const live = {members: structuredClone(members), runtime: {state: "ready"}};
 for (const list of [members, live.members]) for (const member of list) member.human_status = {state: "available", automatic: false, updated_at: now};
 const baselineSnapshot = {
   project: {project_id: "prj_browser_test"}, through_sequence: 0, members,
@@ -37,7 +37,7 @@ let coreDown = false;
 function stopCore(runtimeState) {
   coreDown = true;
   for (const response of roomStreams) {
-    if (runtimeState) response.end(`event: live.runtime\ndata: ${JSON.stringify({state: runtimeState, idle_grace_active: true})}\n\n`);
+    if (runtimeState) response.end(`event: live.runtime\ndata: ${JSON.stringify({state: runtimeState})}\n\n`);
     else response.destroy();
   }
   roomStreams.clear();

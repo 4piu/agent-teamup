@@ -494,7 +494,6 @@ func TestPassiveInspectionDoesNotStartOrKeepServerAlive(t *testing.T) {
 	r := newRoom(t)
 	r.set(map[string]any{"idle_timeout_ms": 10000})
 	r.must("server", "down")
-	r.env = append(r.env, "TEAMUP_TEST_IDLE_GRACE=100ms")
 	r.must("config", "set", "on_demand", "true")
 	var startup struct {
 		ManualHold *bool `json:"manual_hold"`

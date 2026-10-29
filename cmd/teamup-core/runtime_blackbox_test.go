@@ -414,7 +414,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 
 	for attempt := range 5 {
 		idleRace := harness.newProject(t, fmt.Sprintf("idle-down-race-%d", attempt))
-		if output, err := harness.run(idleRace, []string{"TEAMUP_TEST_IDLE_GRACE=80ms"}, "server", "ensure"); err != nil {
+		if output, err := harness.run(idleRace, []string{"TEAMUP_TEST_IDLE_TIMEOUT=80ms"}, "server", "ensure"); err != nil {
 			t.Fatalf("start idle-race server: %v\n%s", err, output)
 		}
 		time.Sleep(65 * time.Millisecond)
@@ -430,14 +430,15 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	for attempt := range 5 {
 		timerRace := harness.newProject(t, fmt.Sprintf("timer-race-%d", attempt))
 		// Leave enough scheduling margin for race-instrumented subprocesses. The
-		// second wait still crosses the configured idle deadline, proving that a
-		// hold found by the drain check keeps the server up.
-		if output, err := harness.run(timerRace, []string{"TEAMUP_TEST_IDLE_GRACE=300ms"}, "server", "ensure"); err != nil {
+		// second wait still crosses the configured idle deadline (300 ms from
+		// the hold request, room.md §5: no start-up grace), proving that a hold
+		// found by the drain check keeps the server up.
+		if output, err := harness.run(timerRace, []string{"TEAMUP_TEST_IDLE_TIMEOUT=300ms"}, "server", "ensure"); err != nil {
 			t.Fatalf("start timer-race server: %v\n%s", err, output)
 		}
 		time.Sleep(150 * time.Millisecond)
 		harness.mustRun(t, timerRace, "__test", "hold", "on")
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(350 * time.Millisecond)
 		status := harness.mustRun(t, timerRace, "server", "status")
 		if statusField(status, "State") == "not_running" {
 			t.Fatal("idle drain beat a work hold")
@@ -613,7 +614,6 @@ func newRuntimeHarness(t *testing.T) *runtimeHarness {
 		"XDG_STATE_HOME="+filepath.Join(root, "state"),
 		"XDG_RUNTIME_DIR="+runtimeDirectory,
 		"TEAMUP_ENABLE_TEST_COMMANDS=1",
-		"TEAMUP_TEST_IDLE_GRACE=200ms",
 		"TEAMUP_TEST_IDLE_TIMEOUT=200ms",
 	)
 	for _, value := range env {

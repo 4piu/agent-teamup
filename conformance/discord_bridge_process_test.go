@@ -956,7 +956,6 @@ func TestR7DDiscordBridgeOnDemandDoesNotHoldServer(t *testing.T) {
 		t.Skip("skipping Discord bridge on-demand lifecycle")
 	}
 	harness := newConformanceHarness(t)
-	harness.env = replaceEnvironment(harness.env, "TEAMUP_TEST_IDLE_GRACE=1200ms")
 	harness.env = replaceEnvironment(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=1200ms")
 	project := harness.project(t, "discord-on-demand")
 	pluginDirectory := filepath.Join(harness.root, "discord-on-demand-plugin")

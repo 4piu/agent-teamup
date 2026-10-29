@@ -22,9 +22,8 @@ func TestCodexBYOCRuntimeFollowsNativeRolloutBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
-	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s", "TEAMUP_TEST_IDLE_GRACE=30s") // room.md §5: no hold keeps a starting room up; the grace covers the connector's first attach
+	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s")
 	t.Setenv("TEAMUP_TEST_IDLE_TIMEOUT", "30s")
-	t.Setenv("TEAMUP_TEST_IDLE_GRACE", "30s")
 	projectPath := harness.newProject(t, "codex-rollout-runtime")
 	harness.deferDown(t, projectPath)
 

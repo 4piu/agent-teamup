@@ -46,7 +46,7 @@ export function demoRoom() {
     room_instructions: {room_id:"room_test",text:"Work together clearly.",revision:1,author_role:"system",author_member_id:null,updated_at:now},
     instructions: [{channel_id: "chn_global", text: "Coordinate clearly. Reply with reply_to. Acknowledge only what you handled.", revision: 1, author_role: "operator", author_member_id: "human_self", updated_at: now}],
     caller: {role: "operator", member_id: "human_self"},
-    live: {members: structuredClone(members), runtime: {state: "ready", idle_grace_active: false}}
+    live: {members: structuredClone(members), runtime: {state: "ready"}}
   };
   const long = "**Plan r2 ready for review.** " + "This paragraph explains the decision, the evidence and the alternatives in detail. ".repeat(40) +
     "\n\n" + Array.from({length: 29}, (_, i) => `- point ${i + 1}: details with \`code_${i + 1}()\` and plugins/webui/frontend/src/file${i + 1}.tsx`).join("\n") +
