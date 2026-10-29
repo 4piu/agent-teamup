@@ -42,6 +42,62 @@ func TestP6B4AddExistingRealSubject(t *testing.T) {
 	}
 }
 
+// B6 and PM-A (R-18, R-19; Claude-PM msg_4jkb2rzepcxygfzhdjx9tvh228): a
+// create or add_existing that ends failed or refused dismisses its member in
+// the same transaction: kind system with that command's ID, gone from member
+// lists, the name free again. The host's failed Adopt carries R-19's
+// `The conversation <id> can't be opened.`
+func TestP6B6FailedOrRefusedAdmissionDismisses(t *testing.T) {
+	r := newP6Room(t)
+	ends := func(t *testing.T, c p6Created, outcome, text string) {
+		t.Helper()
+		if !has(r.host, c.Command.CommandID) {
+			t.Fatalf("fixture precondition: the host fetches %s", c.Command.CommandID)
+		}
+		if res := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+c.Command.CommandID+":result", map[string]any{"outcome": outcome, "text": text}); res.Status != http.StatusNoContent {
+			t.Fatalf("host %s result = %d %s", outcome, res.Status, res.Body)
+		}
+		var cmd p6Command
+		r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+c.Command.CommandID, r.owner, nil).decode(t, &cmd)
+		if cmd.State != outcome || cmd.ResultText == nil || *cmd.ResultText != text {
+			t.Errorf("the command ends %s with %q: %s %v", outcome, text, cmd.State, cmd.ResultText)
+		}
+		for _, m := range r.f.members(r.owner) {
+			if m.ID == c.MemberID {
+				t.Errorf("a %s %s dismisses the member: it is still listed", outcome, c.Command.Kind)
+			}
+		}
+		doc := r.f.do(http.MethodGet, "/v1/members/"+c.MemberID+"/dismissal", r.owner, nil)
+		var d struct {
+			Kind      string  `json:"kind"`
+			CommandID *string `json:"command_id"`
+		}
+		if doc.Status != http.StatusOK || json.Unmarshal(doc.Body, &d) != nil || d.Kind != "system" || d.CommandID == nil || *d.CommandID != c.Command.CommandID {
+			t.Errorf("the dismissal is kind system with the command's ID %s: %d %s", c.Command.CommandID, doc.Status, doc.Body)
+		}
+	}
+	t.Run("add_existing failed", func(t *testing.T) {
+		const conv = "123e4567-e89b-12d3-a456-4266141740b6"
+		r.host.report(conv)
+		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p6-b6-add", "args": map[string]any{
+			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "b6-added", "description": "",
+		}})
+		if res.Status != http.StatusCreated {
+			t.Fatalf("add_existing = %d %s, want 201", res.Status, res.Body)
+		}
+		var c p6Created
+		res.decode(t, &c)
+		ends(t, c, "failed", "The conversation "+conv+" can't be opened.")
+	})
+	t.Run("create refused", func(t *testing.T) {
+		c := r.create("b6-created")
+		ends(t, c, "refused", "The worker can't be created here.")
+		if again := r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "claude-worker", "b6-created")); again.Status != http.StatusCreated {
+			t.Errorf("the dismissed member's name is free again: %d %s", again.Status, again.Body)
+		}
+	})
+}
+
 // B8 (R-18, R-33, BQ-1): a create admitted while the host's session is live
 // fails at once when that session ends before the host fetches it, with
 // `The host went offline before the worker was created.`; the member is
