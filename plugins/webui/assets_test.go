@@ -40,9 +40,28 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 			t.Fatalf("room shell omitted launcher endpoint %q", launcherEndpoint)
 		}
 	}
-	for _, endpoint := range [][]byte{[]byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/inbox?"), []byte("/inbox:acknowledge"), []byte("/api/v1/session:use"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("/api/v1/services"), []byte("/api/v1/service-commands"), []byte("Idempotency-Key")} {
+	for _, endpoint := range [][]byte{[]byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/inbox?"), []byte("/inbox:acknowledge"), []byte("/api/v1/session:use"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("Idempotency-Key")} {
 		if !bytes.Contains(script, endpoint) {
 			t.Fatalf("room shell omitted endpoint %q", endpoint)
+		}
+	}
+	// P6 R-5/R-12a/R-46 replace service operations with connected hosts,
+	// worker admission, command history and reads of the exact admitted command.
+	// Member and command IDs are interpolated, so check their stable route parts.
+	for _, endpoint := range [][]byte{[]byte("/api/v1/hosts"), []byte("/api/v1/workers"), []byte("/api/v1/workers/"), []byte("/commands?"), []byte("/commands/")} {
+		if !bytes.Contains(script, endpoint) {
+			t.Fatalf("room shell omitted worker endpoint %q", endpoint)
+		}
+	}
+	// P6 R-1/R-36/R-46 retain independent mail pause and host/command hints.
+	for _, feature := range [][]byte{[]byte("mail_paused"), []byte("host.updated"), []byte("worker.command")} {
+		if !bytes.Contains(script, feature) {
+			t.Fatalf("room shell omitted worker feature %q", feature)
+		}
+	}
+	for _, removed := range [][]byte{[]byte("/api/v1/services"), []byte("/api/v1/service-commands"), []byte("delivery_paused")} {
+		if bytes.Contains(script, removed) {
+			t.Fatalf("room shell still contains removed worker feature %q", removed)
 		}
 	}
 	// The mailbox replaced per-delivery state; none of its routes or controls remain.
@@ -59,7 +78,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	}
 	// The launcher deliberately omits unsafe-eval from its CSP. Keep schema
 	// validation interpreted so adding a dependency cannot silently make every
-	// service-operation form fail in real browsers.
+	// worker-command form fail in real browsers.
 	dynamicCode := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$])(?:new[[:space:]]+Function|Function|eval)[[:space:]]*\(`)
 	if dynamicCode.Find(script) != nil {
 		t.Fatal("room shell bundle contains dynamic code construction forbidden by CSP")
