@@ -99,4 +99,20 @@ for (const option of ["keep", "archive", "delete"] as const)
         expect(posts[0]).toMatchObject({ member_id: member, kind: "remove", args: { conversation: option } });
         expect((await current(request)).membership).toBe("dismissed");
         await expect(page.getByText(`Removing ${name}…`, { exact: true })).toBeVisible();
+        // D-SM2 / C-9 / C-21: completion must not release an active BYOC remnant.
+        const finished = await request.post(`${mock}/test/finish-command`, { data: { command_id: posts[0].command_id, state: "done" } });
+        expect(finished.ok()).toBe(true);
+        await expect(page.getByText(`Removing ${name}…`, { exact: true })).toHaveCount(0);
+        await expect(row).toHaveCount(0);
+        expect(await current(request)).toMatchObject({ id: member, membership: "dismissed", control_mode: "managed" });
+        await page.reload();
+        await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+        if (page.viewportSize()!.width < 640)
+            await page.getByRole("button", { name: "Members", exact: true }).click();
+        // Verify a populated roster so absence cannot pass on an unopened drawer.
+        await expect.poll(() => page.locator("#roster-panel .person").count()).toBeGreaterThan(0);
+        await expect(row).toHaveCount(0);
+        await expect(page.getByRole("button", { name: `Actions for ${name}`, exact: true })).toHaveCount(0);
+        await expect(page.getByText(`Removing ${name}…`, { exact: true })).toHaveCount(0);
+        expect(await current(request)).toMatchObject({ id: member, membership: "dismissed", control_mode: "managed" });
     });
