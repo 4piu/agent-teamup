@@ -10,6 +10,7 @@ import {MemberDetailsForm} from "./admin-ui";
 import {App} from "./app";
 import {RoomController, type RoomTransport} from "./state";
 import {HTTPError} from "./transport";
+import {serverText} from "./failure";
 import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
 import type {ConfigDocument, Member, RoomSnapshot, RoomView} from "./types";
 
@@ -45,7 +46,7 @@ describe("R-8 canonical read-only project name", () => {
     const wire = transport(async () => config(null)); const store = new ProjectStore(wire);
     await store.load(); expect(store.current()).toEqual({displayName: null});
     wire.fetchJSON.mockRejectedValueOnce(new HTTPError(500, {})); await store.load();
-    expect(store.loadError()).toBeTruthy();
+    expect(store.loadError()).toBe(serverText);
     expect(wire.fetchJSON.mock.calls.every(([path]) => path === "/api/v1/config")).toBe(true);
   });
 });
@@ -95,7 +96,7 @@ describe("R-10 member details transaction", () => {
     const update = vi.fn(async (_id: string, _body: unknown) => {}); const done = await mount(member(), update);
     await choose(); await submit();
     expect(update).toHaveBeenCalledTimes(1);
-    expect(update.mock.calls[0]).toEqual(["member", {expected_revision: 3, display_name: "Ada", description: "Original", avatar_seed: expect.any(String)}]);
+    expect(update.mock.calls[0]).toEqual(["member", {expected_revision: 3, avatar_seed: expect.any(String)}]);
     expect(done).toHaveBeenCalledTimes(1);
   });
   it("commits all three edited fields together with one expected revision", async () => {
@@ -114,6 +115,11 @@ describe("R-10 member details transaction", () => {
     expect(defaultChoice.checked).toBe(false);
     await act(async () => defaultChoice.click()); await submit();
     expect(update.mock.calls[0]?.[1]).toMatchObject({avatar_seed: ""});
+  });
+  it("closes an untouched dialog without undoing a newer canonical avatar", async () => {
+    const update = vi.fn(async (_id: string, _body: unknown) => {}); const done = await mount(member(), update);
+    await mount(member({revision: 4, avatar_seed: "another-tab"}), update, done); await submit();
+    expect(update).not.toHaveBeenCalled(); expect(done).toHaveBeenCalledTimes(1);
   });
   it("requires member review for an avatar-only draft after a newer revision", async () => {
     const update = vi.fn(async (_id: string, _body: unknown) => {}); await mount(member(), update); const selected = await choose();

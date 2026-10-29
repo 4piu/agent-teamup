@@ -529,7 +529,7 @@ export class RoomController {
   async deleteChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:delete`, "POST", body); }
   async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body); }
   async updateInstruction(channelID: string, body: {expected_revision: number; text: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`, "PUT", body); }
-  async updateMember(memberID: string, body: {expected_revision: number; display_name: string; description: string; avatar_seed?: string}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body); }
+  async updateMember(memberID: string, body: {expected_revision: number; display_name?: string; description?: string; avatar_seed?: string}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body); }
   async dismissMember(memberID: string, body: DismissBody): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST", body); }
   async dismissal(memberID: string): Promise<Dismissal> { return this.transport.fetchJSON<Dismissal>(`/api/v1/members/${encodeURIComponent(memberID)}/dismissal`); }
   async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); }

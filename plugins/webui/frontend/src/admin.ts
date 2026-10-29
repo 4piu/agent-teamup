@@ -49,8 +49,11 @@ export const adminBodies = {
   instruction(expectedRevision: number, text: string) {
     return {expected_revision: expectedRevision, text};
   },
-  member(member: Member, displayName: string, description: string, avatarSeed?: string) {
-    return {expected_revision: member.revision, display_name: displayName, description, ...(avatarSeed === undefined ? {} : {avatar_seed: avatarSeed})};
+  member(member: Member, displayName?: string, description?: string, avatarSeed?: string) {
+    return {expected_revision: member.revision,
+      ...(displayName === undefined ? {} : {display_name: displayName}),
+      ...(description === undefined ? {} : {description}),
+      ...(avatarSeed === undefined ? {} : {avatar_seed: avatarSeed})};
   },
   profile(member: Member, profile: "worker" | "coordinator") {
     return {expected_revision: member.revision, profile};

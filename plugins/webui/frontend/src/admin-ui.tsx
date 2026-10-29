@@ -258,12 +258,14 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   }, [currentChoice]);
   const metadataChanged = name !== base.current.name || description !== base.current.description;
   const pictureChanged = choice !== pictureBase.current;
+  const changed = metadataChanged || pictureChanged;
+  const needsReview = stale && changed;
   return <form className="compact-form" onSubmit={async (event) => {
     event.preventDefault();
-    if (busy || stale) return;
-    if (metadataChanged || pictureChanged) {
+    if (busy || needsReview) return;
+    if (changed) {
       ownSave.current = base.current.revision + 1;
-      const body = adminBodies.member({...member, revision: base.current.revision}, name, description,
+      const body = adminBodies.member({...member, revision: base.current.revision}, metadataChanged ? name : undefined, metadataChanged ? description : undefined,
         pictureChanged ? choice ?? "" : undefined);
       if (!await perform(() => controller.updateMember(member.id, body))) { ownSave.current = undefined; return; }
       base.current = {revision: base.current.revision + 1, name, description};
@@ -284,10 +286,10 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
       <Button variant="outline" type="button" onClick={() => setOptions(pictureOptions(choice))}>More pictures</Button>
       <p className="field-note">Shown to everyone using this project's Web UI.</p>
     </fieldset>
-    {stale && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
+    {needsReview && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
       <Button variant="outline" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}
     {error && <p className="validation-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button><Button variant="default" className="primary" disabled={busy || stale} type="submit">Save</Button></div>
+    <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button><Button variant="default" className="primary" disabled={busy || needsReview} type="submit">Save</Button></div>
   </form>;
 }
 
