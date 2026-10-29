@@ -81,6 +81,11 @@ esac
 }
 
 func TestTmuxSubmitterRejectsUnboundEnvironment(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "tmux"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", directory)
 	for _, pane := range []string{"", "7", "%wrong"} {
 		t.Run(pane, func(t *testing.T) {
 			values := map[string]string{"TMUX": "socket", "TMUX_PANE": pane}
