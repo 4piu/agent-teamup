@@ -1,0 +1,113 @@
+package claude
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+)
+
+const ownDeliveryCapacity = 327680
+
+type ownSubmission struct {
+	header   string
+	accepted chan struct{}
+}
+
+// The room actor owns the durable batch and retry policy. This port owns
+// only one native hand-over and the corresponding root-session hook.
+type ownDeliveryPort struct {
+	subject        string
+	route          string
+	handOver       func(context.Context, connectorchat.Prompt) error
+	receiptTimeout time.Duration
+	mu             sync.Mutex
+	busy           bool
+	pending        *ownSubmission
+}
+
+func newOwnDeliveryPort(subject, route string, handOver func(context.Context, connectorchat.Prompt) error) *ownDeliveryPort {
+	return &ownDeliveryPort{subject: subject, route: route, handOver: handOver, receiptTimeout: 60 * time.Second, busy: true}
+}
+
+func (*ownDeliveryPort) Name() string                                { return "Claude Code" }
+func (*ownDeliveryPort) ReplayMode() localroom.ReplayMode            { return localroom.ReplayNewID }
+func (*ownDeliveryPort) Capacity() int64                             { return ownDeliveryCapacity }
+func (*ownDeliveryPort) EncodedSize(prompt connectorchat.Prompt) int { return len(prompt.Text) }
+func (p *ownDeliveryPort) State() localroom.DeliveryAppState {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// tmux owns a native queue; only the socket injects at a tool boundary.
+	return localroom.DeliveryAppState{Busy: p.route == "socket" && p.busy, CanSteer: p.route == "socket"}
+}
+
+func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Prompt, _ bool) localroom.DeliveryResult {
+	if err := parent.Err(); err != nil {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: err}
+	}
+	ctx, cancel := context.WithTimeout(parent, p.receiptTimeout)
+	defer cancel()
+	header, _, _ := strings.Cut(prompt.Text, "\n")
+	pending := &ownSubmission{header: header, accepted: make(chan struct{}, 1)}
+	p.mu.Lock()
+	p.pending = pending
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		if p.pending == pending {
+			p.pending = nil
+		}
+		p.mu.Unlock()
+	}()
+	if err := p.handOver(ctx, prompt); err != nil {
+		outcome := localroom.DeliveryUncertain
+		var driver *DriverError
+		if errors.As(err, &driver) && driver.DefiniteNoEffect {
+			outcome = localroom.DeliveryRefused
+		}
+		return localroom.DeliveryResult{Outcome: outcome, Err: err}
+	}
+	select {
+	case <-pending.accepted:
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+	case <-ctx.Done():
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
+	}
+}
+
+func (*ownDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
+	// Claude offers no restart lookup for a submitted prompt. The shared
+	// actor re-renders uncertainty under a fresh batch ID.
+	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
+}
+
+func (p *ownDeliveryPort) observe(input sessionEventInput) {
+	if input.NativeSubject != p.subject || input.AgentID != "" {
+		return
+	}
+	status, err := claudeEventStatus(input.Event, input.Error)
+	if err != nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.busy = status.Status != "idle"
+	if input.Event != "user_prompt_submit" || p.pending == nil {
+		return
+	}
+	for _, line := range strings.Split(input.Prompt, "\n") {
+		if line == p.pending.header {
+			select {
+			case p.pending.accepted <- struct{}{}:
+			default:
+			}
+			return
+		}
+	}
+}
+
+var _ localroom.DeliveryPort = (*ownDeliveryPort)(nil)
