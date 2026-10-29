@@ -29,7 +29,7 @@ export function settingsTabs(pluginAdministration: boolean, accessAvailable: boo
  * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
  * Diagnostics appear for a plugin administrator.
  */
-export function SettingsPanel({controller, close, panelRef, webui, access, attachments}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode}) {
+export function SettingsPanel({controller, close, panelRef, webui, access, attachments, headerActions}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode}) {
   const [room, setRoom] = useState(() => controller.current());
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
@@ -60,7 +60,7 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
       target?.focus(); target?.scrollIntoView({block: "nearest", inline: "nearest"});
     });
   };
-  return <Dialog open dialogRef={panelRef} className="details-panel settings-panel" title="Settings" onClose={close}>
+  return <Dialog open dialogRef={panelRef} className="details-panel settings-panel" title="Settings" onClose={close} headerActions={headerActions}>
     {tabs.length > 1 && <div className="settings-tabs-wrap"><div ref={tabStrip} onScroll={measureTabs} className="settings-tabs" role="tablist" aria-label="Settings sections"
       onKeyDown={(event) => {
         if (event.key === "ArrowRight") { event.preventDefault(); move(1); }

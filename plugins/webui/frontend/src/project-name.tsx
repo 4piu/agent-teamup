@@ -32,7 +32,7 @@ export function ProjectNameSettings({store, onChange}: {store: ProjectStore; onC
       <Button type="button" variant="outline" disabled={retrying} aria-busy={retrying || undefined} onClick={() => void retry()}>Retry</Button>
     </div> : <>
       <p className="project-name-value">{store.current().displayName ?? "Project name: none"}</p>
-      {onChange && <Button type="button" variant="outline" onClick={onChange}>Change</Button>}
+      {onChange && <Button type="button" variant="outline" className="project-name-change" size="sm" onClick={onChange}>Change</Button>}
       <p className="field-note">Change it with: teamup config set display_name {"<name>"}</p>
     </>}
   </FormRow></FormSection>;

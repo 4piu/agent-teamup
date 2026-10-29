@@ -215,8 +215,7 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
     {metadataStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current name: ${channel.name}; description: ${channel.description || "none"}.`}
       secondaryAction={{label: "Use theirs", onClick: () => { setName(channel.name); setDescription(channel.description ?? ""); metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; redrawReview(value => value + 1); }}}
       action={{label: "Keep mine", onClick: () => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}} />}
-    <p className="field-note">Revision {instruction?.revision ?? 0}</p>
-    <label>Instruction<Textarea readOnly={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
+    <label>Instruction<span className="field-note">Revision {instruction?.revision ?? 0}</span><Textarea aria-label="Instruction" readOnly={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
     {instruction && instruction.revision > 0 && <p className="field-note">Last updated by {instruction.author_member_id ? authorName(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></p>}
     {instructionStale && <Alert tone="warning" title={changedElsewhere}
       action={{label:"Reload",onClick:() => void perform(async () => {
@@ -285,7 +284,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   return <form className="compact-form" onSubmit={async (event) => {
     event.preventDefault();
     if (busy || needsReview) return;
-    const invalidName = !name.trim() || bytes(name) > 128;
+    const invalidName = !name.replace(/[\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cc}]/gu, "") || bytes(name) > 128;
     setNameError(invalidName ? "Enter a name of up to 128 bytes." : undefined);
     if (invalidName) return;
     if (changed) {

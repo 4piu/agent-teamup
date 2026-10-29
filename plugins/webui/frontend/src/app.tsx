@@ -22,7 +22,7 @@ import type {BrowserAccess} from "./browser-session";
 import {TrustedClientSettings} from "./trusted-clients-settings";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {WebUISettings} from "./settings-webui";
-import {ConfigSettings} from "./config-settings-ui";
+import {ConfigReload, ConfigSettings} from "./config-settings-ui";
 import {ProjectName, ProjectNameSettings} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
@@ -767,6 +767,7 @@ export function App({controller, browserAccess}: AppProps) {
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
+          headerActions={<ConfigReload store={controller.configSettings} />}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
           webui={<WebUISettings notifications={notifications} agentsAfterRestart={controller.agentsAfterRestart}
             configuration={<ConfigSettings store={controller.configSettings} focusKey={configFocus ? "display_name" : undefined} focusRequest={configFocus}

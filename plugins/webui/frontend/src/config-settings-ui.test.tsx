@@ -73,6 +73,15 @@ it("R-1 waits for plugin titles instead of flashing IDs before the list arrives"
   expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room","Web UI","Worker templates"]);
 });
 
+it("R-1 keeps plugin groups titled by ID beside a plugin-list refusal", async()=>{
+  const fetchJSON=vi.fn(async(path:string)=>{if(path.endsWith("plugins"))throw new HTTPError(500);return doc();});
+  const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async()=>root.render(<ConfigSettings store={store}/>));
+  expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room","teamup.webui","Worker templates"]);
+  expect(host.textContent).toContain("Edit plugins/teamup.webui.json, then Reload.");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+});
+
 it("R-4 field Reload replaces only its draft while page Reload keeps other drafts", async()=>{
   const {store,set,fetchJSON}=await setup();await edit("timeout_ms","2000");await edit("other","9");const next=doc("r2",3000);next.entries[1].saved=5;set(next);
   await act(async()=>store.load());

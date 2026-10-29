@@ -6,6 +6,11 @@ import "./config-settings.css";
 
 const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : typeof entry.saved === "string" ? entry.saved : String(entry.saved);
 
+export function ConfigReload({store}: {store: ConfigSettingsStore}) {
+  const view = useSyncExternalStore(store.subscribe,store.current,store.current);
+  return <div className="config-toolbar"><Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button></div>;
+}
+
 export function ConfigSettings({store, roomInstructions, focusKey, focusRequest = 0}: {store: ConfigSettingsStore; roomInstructions?: ReactNode; focusKey?: string; focusRequest?: number}) {
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   useEffect(()=>{void store.load();void store.loadPlugins();},[store]);
@@ -13,7 +18,6 @@ export function ConfigSettings({store, roomInstructions, focusKey, focusRequest 
   const root = useRef<HTMLDivElement>(null);
   useEffect(()=>{if (focusKey && document) root.current?.querySelector<HTMLElement>(`[data-config-key="${CSS.escape(focusKey)}"] input`)?.focus();},[focusKey,focusRequest,!!document]);
   return <div className="config-settings" ref={root}>
-    <div className="config-toolbar"><Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button></div>
     {view.reloadText && <div role="status"><p>{view.reloadText}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
     {view.error && <Alert tone="error" title={view.error} action={{label:"Retry",onClick:()=>void store.load()}}/>}
     {[...(document?.problems??[]),...view.problems].map((line,index)=><p className="validation-error" role="alert" key={index}>{line}</p>)}
@@ -21,7 +25,7 @@ export function ConfigSettings({store, roomInstructions, focusKey, focusRequest 
     {document && <>
       <FormSection title="Room">{document.entries.map(entry=><ConfigEntryField key={entry.key} entry={entry} document={document} store={store}/>)}{roomInstructions}</FormSection>
       {view.pluginError && <Alert tone="error" title={view.pluginError} action={{label:"Retry",onClick:()=>void store.loadPlugins()}}/>}
-      {!view.pluginsLoading && !view.pluginError && Object.entries(document.plugins??{}).map(([id,settings])=><FormSection key={id} title={view.plugins.find(plugin=>plugin.plugin_id===id)?.display_name??id}>
+      {!view.pluginsLoading && Object.entries(document.plugins??{}).map(([id,settings])=><FormSection key={id} title={view.plugins.find(plugin=>plugin.plugin_id===id)?.display_name??id}>
         <p className="field-note">Edit plugins/{id}.json, then Reload.</p>
         {Object.entries((settings??{}) as Record<string,unknown>).map(([key,value])=><FormRow key={key} label={key}><code className="config-value">{formatConfigValue(value)}</code></FormRow>)}
       </FormSection>)}
@@ -88,9 +92,10 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     <p className="config-confirmed"><code>{formatConfigValue(entry.saved)}</code></p>
     <form className="config-entry-form" onSubmit={event=>{event.preventDefault();void submit();}}>
       {typeof entry.default === "boolean"
-        ? <Switch id={id} aria-label={entry.key} label={entry.key} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
+        ? <Switch id={id} aria-label={entry.key} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
         : <Input className="ui-input" id={id} aria-label={entry.key} type={typeof entry.default === "number" ? "number" : "text"} step={typeof entry.default === "number" ? 1 : undefined} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
       <Button variant="outline" type="submit" disabled={!dirty || !!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>
+      <span className="config-save-status" role="status">{saved ? "Saved" : ""}</span>
     </form>
     <p className="field-note">Default: {formatConfigValue(entry.default)}</p>
     {entry.key === "display_name" && <p className="field-note">Leave it empty to show no name.</p>}
@@ -99,6 +104,5 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{line}</p>)}
       {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>failure.action==="reload"?void store.reload():void submit(true)}>{failure.action==="reload"?"Reload":"Retry"}</Button>}
     </div>}
-    {saved && <p role="status">Saved</p>}
   </FormRow></div>;
 }

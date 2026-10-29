@@ -58,7 +58,7 @@ describe("W-1 integration R-8/R-9",()=>{
   await act(async()=>reload.click());expect(host.querySelector("input")!.value).toBe("Kept draft");await submit();
   expect(writes.at(-1)).toEqual({expected_revision:"new-opaque",values:{display_name:"Kept draft"}});
  });
- it.each(["   ","é".repeat(65)])("rejects empty/over-byte member names while keeping drafts: %j",async value=>{
+ it.each(["   ","\u200b\u200c\u200d","\u2060\ufeff","é".repeat(65)])("rejects empty/over-byte member names while keeping drafts: %j",async value=>{
   const updateMember=vi.fn(async()=>{});await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
   await fill(host.querySelector("input")!,value);await submit();expect(updateMember).not.toHaveBeenCalled();expect(host.textContent).toContain("Enter a name of up to 128 bytes.");expect(host.querySelector("input")!.value).toBe(value);
  });

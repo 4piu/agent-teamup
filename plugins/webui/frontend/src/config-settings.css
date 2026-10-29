@@ -3,10 +3,12 @@
 .ui-dialog.settings-panel:not([open]) { display: none; }
 .settings-panel > header, .settings-panel > .settings-tabs-wrap { flex: none; }
 .settings-panel > .settings-body { flex: 1; min-height: 0; overflow: auto; }
-.config-toolbar { display: flex; justify-content: flex-end; margin-bottom: var(--space-4); }
+.config-toolbar { display: flex; margin-left: auto; }
+.project-name-change { justify-self: start; width: auto; }
 .config-entry-form { display: flex; align-items: center; gap: var(--space-2); }
 .config-entry-form > input { min-width: 0; flex: 1; width: 100%; }
 .config-entry-form > button { flex: none; }
+.config-save-status { flex: none; min-width: 5ch; }
 .config-value, .config-confirmed { max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
 .config-value { display: block; margin: 0; }
 .config-confirmed { margin: 0 0 var(--space-1_5); }
