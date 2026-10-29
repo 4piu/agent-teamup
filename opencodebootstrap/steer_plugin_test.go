@@ -246,9 +246,18 @@ func TestGeneratedManagedPluginRejectsAMalformedWake(t *testing.T) {
 }
 
 func TestP4dOwnPluginRejectsLegacyWake(t *testing.T) {
-	result := runWakeFixture(t, `[{"prompt":"legacy summary","kind":"normal"}]`, 0)
-	if len(result.NativeCalls) != 0 || result.Hellos != 2 || result.ToolError != "" {
-		t.Fatalf("own session accepted a legacy wake: %+v", result)
+	for _, method := range []string{"mailbox.wake", "room.instructions.changed"} {
+		t.Run(method, func(t *testing.T) {
+			connector := strings.Replace(wakeFakeConnector, `method: "mailbox.wake"`, `method: "`+method+`"`, 1)
+			payload := `[{"prompt":"legacy summary","kind":"normal"}]`
+			if method == "room.instructions.changed" {
+				payload = `[{"prompt":"legacy policy"}]`
+			}
+			result := runWakeSourceFixture(t, connector, wakeDriver, payload, 0, "TEAMUP_TEST_IDLE=yes")
+			if len(result.NativeCalls) != 0 || result.Hellos != 2 || result.ToolError != "" {
+				t.Fatalf("own session accepted %s: calls=%v hellos=%d error=%s", method, result.NativeCalls, result.Hellos, result.ToolError)
+			}
+		})
 	}
 }
 
