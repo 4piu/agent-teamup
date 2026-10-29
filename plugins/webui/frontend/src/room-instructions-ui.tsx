@@ -75,8 +75,9 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
     {(stale || uncertain) && !busy && <section className="room-policy-review" aria-label="Review current room instructions">
       <Attribution value={current} snapshot={snapshot} /><PolicyText value={current} />
       {readError && <p role="alert">{readError}</p>}
-      <Alert tone="warning" title={uncertain ? "Save outcome is unknown. Check current instructions before saving again." : changedElsewhere}
-        detail={<Button variant="outline" type="button" disabled={busy} onClick={() => void reload()}>Reload</Button>}/>
+      {uncertain ? <><p role="status">Save outcome is unknown. Check current instructions before saving again.</p>
+        <Button variant="outline" type="button" disabled={busy} onClick={() => void reload()}>Reload</Button></>
+        : <Alert tone="warning" title={changedElsewhere} detail={<Button variant="outline" type="button" disabled={busy} onClick={() => void reload()}>Reload</Button>}/>}
     </section>}
     {error && <div className="validation-error" role="alert"><span>{error}</span><IconButton icon="close" label="Dismiss instruction save error" onClick={() => setError(undefined)} /></div>}
     {saved && <p role="status">Saved</p>}

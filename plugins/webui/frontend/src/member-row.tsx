@@ -28,15 +28,16 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   const touch = useHoverNone();
   const last = binding && access?.canTurns ? controller.lastTurns.get(binding.binding_id) : undefined;
   const {badge, fact} = rowStatus(member, binding, last, controller.runtime.current().commands);
+  const presenceOnly = badge.label === "Online" || badge.label === "Offline";
   return <li className="person orderable" {...reorder.rowProps(member.id)}>
     {!touch && <DragHandle label={member.display_name} busy={busy} {...reorder.handleProps(member.id)} />}
     <MemberAvatar member={member} controller={controller} />
     <div className="person-body">
       <div className="person-head">
         <strong className="person-name" title={member.display_name} data-detect-ignore>{member.display_name}</strong>
-        <Badge tone={badge.tone} dot={member.kind === "human" || badge.label === "Working"} busy={badge.busy}
-          className={`person-badge${member.kind === "human" ? " person-presence-dot" : ""}`} aria-hidden={member.kind === "human" || undefined}>
-          {member.kind === "human" ? null : badge.label}
+        <Badge tone={badge.tone} dot={presenceOnly || badge.label === "Working"} busy={badge.busy}
+          className={`person-badge${presenceOnly ? " person-presence-dot" : ""}`} aria-hidden={presenceOnly || undefined}>
+          {presenceOnly ? null : badge.label}
         </Badge>
         <MemberMenu member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id)} onMessage={onMessage} />
       </div>
