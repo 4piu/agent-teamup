@@ -1,5 +1,5 @@
 import {expect, test, type Page, type Locator} from "@playwright/test";
-import {readFileSync, writeFileSync} from "node:fs";
+import {mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {W6RealRoom} from "./w6-real-fixture";
@@ -25,7 +25,19 @@ test.afterEach(async ({}, info) => {
 async function config() {const r = await room.coreCall<Config>("GET", "/v1/config", undefined, operator); expect(r.status, "setup/readback: real config").toBe(200); return r.body;}
 const settingsFile = () => join(room.project, ".teamup", "config", "settings.json");
 function disk() {return JSON.parse(readFileSync(settingsFile(), "utf8"));}
-function editDisk(values: Record<string, unknown>) {writeFileSync(settingsFile(), JSON.stringify({...disk(), ...values}, null, 2));}
+// A fresh init legitimately has no override file. Keep absence distinct from a
+// parsed document; all post-save persistence reads below remain strict.
+function diskText(): string | null {
+  try {return readFileSync(settingsFile(), "utf8");}
+  catch (error) {if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error;}
+}
+function editDisk(values: Record<string, unknown>) {
+  const before = diskText();
+  const document = before === null ? {format_version: 2} : JSON.parse(before);
+  // Explicit on-disk edit fixture, not a product fallback or first-save seed.
+  mkdirSync(dirname(settingsFile()), {recursive: true});
+  writeFileSync(settingsFile(), JSON.stringify({...document, ...values}, null, 2));
+}
 async function open(page: Page) {await pairW1W2FromTerminal(page, room.launchURL, () => room.browserOutput); await expect(page.locator(".connection"), "setup: real page connected").toHaveAttribute("data-state", "connected"); return settings(page);}
 async function save(row: Locator) {await row.getByRole("button", {name: "Save", exact: true}).click();}
 async function heldSave(page: Page) {
@@ -37,12 +49,14 @@ async function heldSave(page: Page) {
 for (const [key, value] of [["connection_timeout_ms", 91000], ["allow_dismissed_rejoin", true], ["display_name", "W1 confirmed room"]] as const) {
   test(`W1-2 R-2/R-12/R-13: one-entry ${key} save confirms and persists`, async ({page}) => {
     const before = await config(); const old = before.entries.find(e => e.key === key)!; expect(old, "setup: published real entry").toBeTruthy();
+    const beforeDisk = diskText();
     const panel = await open(page), row = entry(panel, key); const control = await draft(row, value); const held = await heldSave(page);
     await save(row);
     try {
       await held.seen; await expect(row.getByText("Saving…", {exact: true})).toBeVisible({timeout: 1000}); await expect(row.getByRole("button", {name: "Saving…", exact: true})).toBeDisabled();
       if (typeof value === "boolean") await expect(control).toBeDisabled(); else await expect(control).not.toBeEditable();
-      expect(disk()[key]).toBe(old.saved);
+      expect(diskText(), "R-2: held first save must preserve exact file bytes or absence").toBe(beforeDisk);
+      expect((await config()).entries.find(e => e.key === key)?.saved).toBe(old.saved);
       expect(wire.filter(r => r.path.endsWith("/config/settings"))).toEqual([{path: expect.stringMatching(/\/api\/v1\/config\/settings$/), method: "PUT", body: {expected_revision: before.revision, values: {[key]: value}}}]);
     } finally {held.release();}
     await expect(row.getByText("Saved", {exact: true})).toBeVisible();
@@ -53,6 +67,7 @@ for (const [key, value] of [["connection_timeout_ms", 91000], ["allow_dismissed_
 }
 test("W1-6 R-2: 2-second delay publishes no intermediate project value", async ({page}) => {
   const original = (await config()).entries.find(e => e.key === "display_name")!.running;
+  const beforeDisk = diskText();
   const panel = await open(page), row = entry(panel, "display_name"); await draft(row, "Delayed confirmed value");
   const held = await heldSave(page); await save(row);
   try {
@@ -60,10 +75,13 @@ test("W1-6 R-2: 2-second delay publishes no intermediate project value", async (
     await page.evaluate(() => {const seen: string[] = []; (window as any).__w1NameFrames = seen; new MutationObserver(() => seen.push(document.querySelector('.topbar h1')?.textContent ?? "")).observe(document.body, {subtree: true, childList: true, characterData: true});});
     // The fixed two-second fault is the input to this timing case.
     await new Promise(r => setTimeout(r, 2000));
-    expect(disk().display_name).toBe(original); await expect(page.locator(".topbar h1")).not.toHaveText("Delayed confirmed value");
+    expect(diskText(), "R-2: delayed save must preserve exact file bytes or absence").toBe(beforeDisk);
+    expect((await config()).entries.find(e => e.key === "display_name")!.running).toBe(original);
+    await expect(page.locator(".topbar h1")).not.toHaveText("Delayed confirmed value");
     expect(await page.evaluate(() => (window as any).__w1NameFrames.some((v: string) => v.includes("Delayed confirmed value")))).toBe(false);
   } finally {held.release();}
   await expect(page.locator(".topbar h1")).toHaveText("Delayed confirmed value");
+  expect(disk().display_name).toBe("Delayed confirmed value");
 });
 for (const kind of ["config_edited", "config_stale", "config_invalid", "unknown_key", "forbidden", "other"] as const) {
   test(`W1-3 R-3: ${kind} retains edit and offers exact action`, async ({page}) => {
