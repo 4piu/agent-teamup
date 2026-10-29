@@ -32,6 +32,27 @@ func cloneRoomCommit(saved roomCommit) roomCommit {
 	return saved
 }
 
+// commitLocal records a switch/native/read-back commit without fabricating an
+// HTTP request. The actor supplies one transaction that marks the step done,
+// applies its worker-row change, and stores this commit state together. A
+// failed transaction is returned; no new durable state may be published.
+func commitLocal(saved roomCommit, persist func(roomCommit) error) (roomCommit, error) {
+	if saved.State != "none" && saved.State != "committed" {
+		return roomCommit{}, fmt.Errorf("cannot commit locally from %q", saved.State)
+	}
+	if saved.Route != "" || saved.Request != nil {
+		return roomCommit{}, errors.New("local commit has a room request")
+	}
+	if saved.State == "committed" {
+		return saved, nil
+	}
+	next := roomCommit{State: "committed"}
+	if err := persist(next); err != nil {
+		return roomCommit{}, err
+	}
+	return next, nil
+}
+
 // prepareRoomCommit must finish before any send. It freezes the request bytes
 // so a later change to a report or caller buffer cannot alter a replay.
 func prepareRoomCommit(route string, request json.RawMessage, persist func(roomCommit) error) (roomCommit, error) {
