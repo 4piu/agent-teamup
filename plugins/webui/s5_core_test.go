@@ -3,12 +3,15 @@ package webui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestCoreTabSingleFlightAndRoomReplacement(t *testing.T) {
@@ -91,11 +94,95 @@ func TestCoreTabSingleFlightAndRoomReplacement(t *testing.T) {
 	if get(b) != 200 {
 		t.Fatal("replacement affected other tab")
 	}
+	if status := get(a); status != 401 || boots != 3 {
+		t.Fatalf("late old-load request: status=%d boots=%d; must keep the room refusal without bootstrap", status, boots)
+	}
+	if status := get(duplicate); status != 200 || boots != 3 {
+		t.Fatalf("late old-load request replaced the newer page: status=%d boots=%d", status, boots)
+	}
 	client.mu.Lock()
 	count := len(client.tabs)
 	client.mu.Unlock()
-	if count != 2 {
-		t.Fatalf("ended connection retained: %d", count)
+	if count != 3 {
+		t.Fatalf("replaced pair must remain ended until lease cleanup: %d", count)
+	}
+	if err := client.closeTab(context.Background(), testClientID, tabLoadKey{testTabID, testLoadID}); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	count = len(client.tabs)
+	client.mu.Unlock()
+	if count != 2 || get(duplicate) != 200 || boots != 3 {
+		t.Fatalf("old-pair cleanup affected the newer load: tabs=%d boots=%d", count, boots)
+	}
+}
+
+func TestCoreBootstrapSingleFlightIsPerPairAndWaitHonorsContext(t *testing.T) {
+	client := newCoreClient("unused", nil)
+	started, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce, startedOnce sync.Once
+	defer releaseOnce.Do(func() { close(release) })
+	var slowBoots atomic.Int32
+	client.httpClient.Transport = budgetTransport(func(req *http.Request) (*http.Response, error) {
+		var doc struct {
+			Tab string `json:"tab"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&doc); err != nil {
+			return nil, err
+		}
+		if doc.Tab == testTabID {
+			slowBoots.Add(1)
+			startedOnce.Do(func() { close(started) })
+			select {
+			case <-release:
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+		}
+		return &http.Response{StatusCode: 201, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"session_handle":%q,"connector_protocol":1}`, doc.Tab)))}, nil
+	})
+	ctx, cancel := context.WithTimeout(testBrowserContext(), 10*time.Second)
+	defer cancel()
+	first := make(chan error, 1)
+	go func() { first <- client.bootstrapOperator(ctx) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("first pair never started")
+	}
+	other := make(chan error, 1)
+	go func() {
+		other <- client.bootstrapOperator(withBrowserConnection(ctx, testClientID, strings.Repeat("b", 32), testLoadID))
+	}()
+	select {
+	case err := <-other:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("a slow pair's bootstrap blocked an independent pair")
+	}
+	waitCtx, stopWait := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer stopWait()
+	waiter := make(chan error, 1)
+	go func() { waiter <- client.bootstrapOperator(waitCtx) }()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("pending-pair waiter: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("pending-pair waiter ignored cancellation")
+	}
+	releaseOnce.Do(func() { close(release) })
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if err := client.bootstrapOperator(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if count := slowBoots.Load(); count != 1 {
+		t.Fatalf("same pair bootstrapped %d times", count)
 	}
 }
 func TestSamePairStreamAdmissionDoesNotCancel(t *testing.T) {
