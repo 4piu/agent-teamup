@@ -69,13 +69,14 @@ func TestIntentHeaderValidation(t *testing.T) {
 
 func TestUseMovesLastUseAndPassiveDoesNot(t *testing.T) {
 	fixture, gate := gatedFixture(t)
+	ready := gate.Snapshot().LastUse
 	operator, _ := bootstrapOperator(t, fixture, true)
-	if !gate.Snapshot().LastUse.IsZero() {
+	if !gate.Snapshot().LastUse.Equal(ready) {
 		t.Fatal("unauthenticated bootstrap counted as activity")
 	}
 	fixture.request(http.MethodGet, "/v1/members", "", operator, nil)
 	afterBootstrap := gate.Snapshot()
-	if afterBootstrap.Phase != activity.PhaseActive || afterBootstrap.LastUse.IsZero() {
+	if afterBootstrap.Phase != activity.PhaseActive || !afterBootstrap.LastUse.After(ready) {
 		t.Fatalf("authenticated request was not a use: %+v", afterBootstrap)
 	}
 	time.Sleep(2 * time.Millisecond)
@@ -156,26 +157,27 @@ func TestUseWaitsForCloseDecision(t *testing.T) {
 // Invalid credentials remain passive and never gain room access.
 func TestInvalidSessionUseIsPassiveAndGrantsNothing(t *testing.T) {
 	fixture, gate := gatedFixture(t)
+	ready := gate.Snapshot().LastUse
 	bogus := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	if response := fixture.request(http.MethodGet, "/v1/members", "", bogus,
 		map[string]string{activity.IntentHeader: activity.IntentPassive}); response.Code != http.StatusUnauthorized {
 		t.Fatalf("passive invalid session: %d %s", response.Code, response.Body)
 	}
-	if !gate.Snapshot().LastUse.IsZero() {
+	if !gate.Snapshot().LastUse.Equal(ready) {
 		t.Fatal("a passive attempt counted as a use")
 	}
 	if response := fixture.request(http.MethodGet, "/v1/members", "", bogus,
 		map[string]string{activity.IntentHeader: "bogus"}); response.Code != http.StatusBadRequest {
 		t.Fatalf("bad header: %d", response.Code)
 	}
-	if !gate.Snapshot().LastUse.IsZero() {
+	if !gate.Snapshot().LastUse.Equal(ready) {
 		t.Fatal("a rejected header counted as a use")
 	}
 	if response := fixture.request(http.MethodGet, "/v1/members", "", bogus,
 		map[string]string{activity.IntentHeader: activity.IntentUse}); response.Code != http.StatusUnauthorized {
 		t.Fatalf("use invalid session: %d %s", response.Code, response.Body)
 	}
-	if !gate.Snapshot().LastUse.IsZero() {
+	if !gate.Snapshot().LastUse.Equal(ready) {
 		t.Fatal("an invalid credential counted as activity")
 	}
 }
