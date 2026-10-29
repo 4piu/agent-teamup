@@ -205,27 +205,15 @@ func TestRoomInstructionsJoinRetryUsesCurrentContext(t *testing.T) {
 	}
 }
 
-func TestRoomInstructionsManagedBootstrapAndRefusedJoin(t *testing.T) {
+func TestRoomInstructionsManagedSubjectAttachAndRefusedJoin(t *testing.T) {
 	room := newRoomFixture(t)
-	manager := installManagedServiceFixture(t, room)
-	request := testAgentRequest("policy-managed")
-	claim, err := claimRegistered(t, room, manager, ManagedControlClaimRequest{Subject: request.Subject, DisplayName: request.DisplayName, BindingID: "policy-binding", AcquisitionID: "policy-acquisition"})
-	if err != nil {
-		t.Fatal(err)
+	attached, _ := admitTestManaged(t, room, testAgentRequest("policy-managed").Subject, "Worker")
+	initial, err := room.repo.RoomInstructions(room.ctx)
+	if err != nil || attached.RoomInstructions != initial {
+		t.Fatalf("managed attach=%+v instructions=%+v error=%v", attached, initial, err)
 	}
-	owner := manager
-	owner.BindingID, owner.AcquisitionID, owner.OwnershipRevision = claim.Owner.BindingID, claim.Owner.AcquisitionID, claim.Owner.Revision
-	owner.EffectAuthority = claim.Owner.EffectAuthority
-	request.ManagedOwner = &owner
-	attached, err := room.repo.IssueAgentSession(room.ctx, request)
-	if err != nil || attached.RoomInstructions.Revision != 1 || attached.RoomInstructions.Text != testDefaultRoomInstructions {
-		t.Fatalf("managed bootstrap=%+v %v", attached.RoomInstructions, err)
-	}
-	refused := mustEnroll(t, room, testJoin("policy-managed", "managed-key"))
-	if refused.Outcome != JoinManagedOwned || refused.RoomInstructions != nil {
-		t.Fatalf("managed join=%+v", refused)
-	}
-	if replay := mustEnroll(t, room, testJoin("policy-managed", "managed-key")); replay.Outcome != JoinManagedOwned || !replay.Replayed || replay.RoomInstructions != nil {
-		t.Fatalf("managed replay=%+v", replay)
+	joined := mustEnroll(t, room, testJoin("policy-managed", "managed-refusal"))
+	if joined.Outcome != JoinManagedOwned || joined.RoomInstructions != nil {
+		t.Fatalf("managed join=%+v", joined)
 	}
 }

@@ -42,7 +42,6 @@ func (r *Repository) recordReplyTx(ctx context.Context, tx *sql.Tx, authorID, ta
 			return fmt.Errorf("retire reply reminder: %w", err)
 		}
 	}
-	r.queueBatchLocked(authorID)
 	return nil
 }
 

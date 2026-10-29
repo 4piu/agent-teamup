@@ -219,3 +219,23 @@ func TestWorkerReportRollbackDoesNotPublishLiveMember(t *testing.T) {
 		t.Fatalf("failed write projected worker = %#v, %v", member.Worker, err)
 	}
 }
+
+// This fixture uses the current room admission and subject attach path; it
+// deliberately has no predecessor service actor, ownership claim or binding.
+func admitTestManaged(t *testing.T, room *roomFixture, subject AgentSubject, name string) (AgentAttachment, Actor) {
+	t.Helper()
+	host, actor := installWorkerHost(t, room)
+	host.Adapters["test-adapter"] = subject.Namespace
+	args, _ := json.Marshal(AddExistingWorkerArgs{Host: host.HostID, Template: "worker", Adapter: "test-adapter", Conversation: subject.Value, DisplayName: name, Description: ""})
+	if _, err := room.repo.CreateWorker(room.ctx, room.actor, CreateWorkerRequest{Kind: "add_existing", Args: args, IdempotencyKey: "fixture-managed-" + subject.Value}, WorkerAdmission{Host: host, HostName: "Fixture", ConnectedHosts: []HostRef{host}, TemplateAdapter: "test-adapter"}); err != nil {
+		t.Fatal(err)
+	}
+	attached, err := room.repo.ReattachAgentSession(room.ctx, AgentSessionRequest{Subject: subject, DisplayName: name, AdapterID: "test-adapter", AdapterVersion: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return attached, actor
+}
+func attachManagedForDismissal(t *testing.T, room *roomFixture, value string) (AgentAttachment, Actor) {
+	return admitTestManaged(t, room, AgentSubject{Namespace: "codex", Value: value}, "Worker")
+}

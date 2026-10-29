@@ -312,9 +312,6 @@ correlation_id, created_at_us, sender_session_id, reply_by_us) VALUES(?, ?, ?, ?
 			return SendMessageResult{}, err
 		}
 	}
-	for _, recipientID := range prepared.recipients {
-		r.queueBatchLocked(recipientID)
-	}
 	if admission.bridge == nil {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_records(
 project_id, actor_kind, actor_member_id, actor_scope, operation, idempotency_key,
@@ -340,7 +337,7 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 			}
 			result.Acknowledgments = append(result.Acknowledgments, item)
 		}
-		r.queueBatchLocked(admission.sender.ID)
+
 	}
 	// A batch's receipt is measured with its largest fixed terminal metadata,
 	// so it still fits once the batch closes; answers are budgeted at submit.

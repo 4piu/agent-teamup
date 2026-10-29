@@ -177,9 +177,6 @@ WHERE member_id = ?`, now, member.ID); err != nil {
 // control mode. It never creates or restores membership. A reconnect pin
 // resolves exactly that member; a new connector looks up the live subject.
 func (r *Repository) ReattachAgentSession(ctx context.Context, request AgentSessionRequest) (AgentAttachment, error) {
-	if request.ManagedOwner != nil {
-		return AgentAttachment{}, fmt.Errorf("%w: managed sessions use IssueAgentSession", ErrInvariant)
-	}
 	return r.issueAgentSession(ctx, request, func(tx *sql.Tx) (Member, error) {
 		if request.PinnedMember != nil {
 			return resolvePinnedMemberTx(ctx, tx, request.Subject, *request.PinnedMember)
@@ -248,11 +245,9 @@ func joinFingerprint(request JoinRequest) ([sha256.Size]byte, error) {
 }
 
 func isManagedTx(ctx context.Context, tx *sql.Tx, memberID string) (bool, error) {
-	owner, err := loadManagedControlTx(ctx, tx, memberID)
-	if err != nil {
-		return false, err
-	}
-	return owner != nil && owner.ControlMode == "managed", nil
+	var managed bool
+	err := tx.QueryRowContext(ctx, "SELECT control_mode='managed' FROM agent_members WHERE member_id=?", memberID).Scan(&managed)
+	return managed, err
 }
 
 func currentJoinOutcomeTx(ctx context.Context, tx *sql.Tx, member Member) (JoinOutcome, error) {

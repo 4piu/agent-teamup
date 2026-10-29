@@ -246,7 +246,7 @@ func TestCommandReportIsNeverRefusedByTheGate(t *testing.T) {
 		fixture.server.serviceCommands = newFixtureServiceCommands(serviceHandle)
 		drainGate(t, gate)
 		report := fixture.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
-			`{"report_key":"report-1","kind":"ordinary","outcome":"succeeded","result":{"echoed":"hello"}}`, serviceHandle, header)
+			`{"outcome":"succeeded","result":{"echoed":"hello"}}`, serviceHandle, header)
 		if report.Code != http.StatusOK {
 			t.Fatalf("header=%v: report during drain: %d %s", header, report.Code, report.Body)
 		}

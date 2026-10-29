@@ -40,14 +40,13 @@ const (
 // HoldCounts is one consistent read of the durable holds.
 type HoldCounts struct {
 	CommandDispatch int64 `json:"command_dispatch"`
-	ControlOutbox   int64 `json:"control_outbox"`
 	ManagerWork     int64 `json:"manager_work"`
 	Fixture         int64 `json:"-"`
 }
 
 // Total reports the number of holds of every kind.
 func (counts HoldCounts) Total() int64 {
-	return counts.CommandDispatch + counts.ControlOutbox + counts.ManagerWork + counts.Fixture
+	return counts.CommandDispatch + counts.ManagerWork + counts.Fixture
 }
 
 // Observation is the diagnostic result of the last completed hold read.

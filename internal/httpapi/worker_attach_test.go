@@ -32,7 +32,7 @@ func TestWorkerAttachUsesSubjectWithoutManagedAuthority(t *testing.T) {
 	// No join or predecessor authority rows are needed to attach the admitted worker.
 	for _, table := range []string{"agent_control_owners", "worker_bindings"} {
 		var count int
-		if err := f.store.DB().QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
+		if err := f.store.DB().QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("%s count=%d error=%v", table, count, err)
 		}
 	}

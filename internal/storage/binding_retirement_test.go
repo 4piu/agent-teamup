@@ -12,8 +12,8 @@ func TestBindingRetirementMigrationMatchesFreshAndPreservesRegistration(t *testi
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded := openMigrationTestStore(t, testProjectA, path)
-	fresh := openTestStore(t, testProjectA, privateDBPath(t))
+	upgraded := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 37))
+	fresh := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37))
 	if want, got := schemaText(t, fresh.DB()), schemaText(t, upgraded.DB()); want != got {
 		t.Fatalf("schema differs:\n%s\n%s", want, got)
 	}
@@ -23,7 +23,7 @@ func TestBindingRetirementMigrationMatchesFreshAndPreservesRegistration(t *testi
 }
 
 func TestBindingRetirementFactsCannotBeErasedOrReplaced(t *testing.T) {
-	store := openTestStore(t, testProjectA, privateDBPath(t))
+	store := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37))
 	db := store.DB()
 	mustExec(t, db, "INSERT INTO worker_bindings(binding_id, service_id, origin) VALUES('known', 'service-a', 'legacy')")
 	expectConstraint(t, db, "UPDATE worker_bindings SET retired_at_us=1 WHERE binding_id='known'")

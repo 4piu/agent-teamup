@@ -814,17 +814,14 @@ func testAgentRequest(subject string) AgentSessionRequest {
 // attachAgent is the fixture's agent attach. Managed requests use the managed
 // path. BYOC requests reattach, first enrolling a subject that has never been
 // managed and was never enrolled (as an explicit join or the M1 backfill
-// would); dismissed, managed or released-managed subjects are left alone so
+// would); dismissed, managed or already enrolled subjects are left alone so
 // tests observe the real reattach contract.
 func (room *roomFixture) attachAgent(request AgentSessionRequest) (AgentAttachment, error) {
-	if request.ManagedOwner != nil {
-		return room.repo.IssueAgentSession(room.ctx, request)
-	}
 	var eligible int
 	if err := room.store.DB().QueryRow(`SELECT count(*) FROM agent_members a JOIN members m USING(member_id)
 WHERE a.connector_namespace = ? AND a.connector_subject_value = ?
   AND (m.status = 'dismissed' OR a.byoc_enrolled_at_us IS NOT NULL
-       OR a.member_id IN (SELECT member_id FROM agent_control_owners))`,
+       OR a.control_mode='managed')`,
 		request.Subject.Namespace, request.Subject.Value).Scan(&eligible); err != nil {
 		return AgentAttachment{}, err
 	}

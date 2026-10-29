@@ -24,7 +24,6 @@ type fixtureServiceCommands struct {
 	report      plugins.ReportServiceCommandRequest
 	cancelledID string
 	reportErr   error
-	application string
 	listOptions plugins.ServiceCommandListOptions
 }
 
@@ -83,40 +82,24 @@ func (fixture *fixtureServiceCommands) ReportServiceCommandResult(
 		return plugins.ServiceCommand{}, session.ErrUnauthenticated
 	}
 	fixture.report = request
+	if fixture.reportErr != nil {
+		return plugins.ServiceCommand{}, fixture.reportErr
+	}
 	command := fixture.command
 	command.State, command.Revision, command.Result = request.Outcome, 3, request.Result
 	return command, nil
 }
 
-func (fixture *fixtureServiceCommands) ReportServiceCommandEvidence(ctx context.Context, credential session.Credential, commandID string, request plugins.ReportServiceCommandRequest) (plugins.ServiceCommandReportResult, error) {
-	command, err := fixture.ReportServiceCommandResult(ctx, credential, commandID, request)
-	if err == nil {
-		err = fixture.reportErr
-	}
-	application := fixture.application
-	if application == "" {
-		application = "applied"
-	}
-	return plugins.ServiceCommandReportResult{Command: command, Report: plugins.ServiceCommandReportReceipt{ReportKey: request.ReportKey, Application: application}}, err
-}
-
-func TestServiceCommandRecordedConflictCarriesReceipt(t *testing.T) {
+func TestServiceCommandReportConflictReturnsPlainError(t *testing.T) {
 	api := newAPIFixture(t, nil)
 	serviceHandle := strings.Repeat("A", 43)
 	commands := newFixtureServiceCommands(serviceHandle)
 	commands.reportErr = plugins.ErrServiceCommandStateConflict
-	commands.application = "conflict_recorded"
 	api.server.serviceCommands = commands
 	response := api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
-		`{"report_key":"report-conflict","kind":"ordinary","outcome":"succeeded","result":{}}`, serviceHandle, nil)
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"report_key":"report-conflict"`) || !strings.Contains(response.Body.String(), `"application":"conflict_recorded"`) {
-		t.Fatalf("recorded conflict status=%d body=%s", response.Code, response.Body.String())
-	}
-	commands.application = ""
-	response = api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
-		`{"report_key":"report-bare","kind":"ordinary","outcome":"succeeded","result":{}}`, serviceHandle, nil)
+		`{"outcome":"succeeded","result":{}}`, serviceHandle, nil)
 	if response.Code != http.StatusConflict || strings.Contains(response.Body.String(), `"report"`) {
-		t.Fatalf("bare conflict status=%d body=%s", response.Code, response.Body.String())
+		t.Fatalf("plain report conflict status=%d body=%s", response.Code, response.Body.String())
 	}
 }
 
@@ -140,14 +123,6 @@ func (fixture *fixtureServiceCommands) ListServiceCommandsOrdered(_ context.Cont
 	fixture.listOptions = options
 	next := int64(1)
 	return plugins.ServiceCommandPage{Commands: []plugins.ServiceCommand{fixture.command}, ThroughSequence: 1, HasMore: true, NextBeforeCreationSequence: &next}, nil
-}
-
-func (fixture *fixtureServiceCommands) AbandonServiceCommand(_ context.Context, _ session.Session, _ string, _ plugins.AbandonServiceCommandRequest) (plugins.AbandonServiceCommandResult, error) {
-	return plugins.AbandonServiceCommandResult{}, plugins.ErrServiceCommandNotFound
-}
-
-func (fixture *fixtureServiceCommands) RecordServiceCommandCancel(_ context.Context, _, _, _ string, _ plugins.RecordServiceCommandCancelRequest) (plugins.RecordServiceCommandCancelResult, error) {
-	return plugins.RecordServiceCommandCancelResult{}, plugins.ErrServiceCommandNotFound
 }
 
 func TestServiceCommandRoutesSeparateRoomAndServiceAuthentication(t *testing.T) {
@@ -182,7 +157,7 @@ func TestServiceCommandRoutesSeparateRoomAndServiceAuthentication(t *testing.T) 
 		t.Fatalf("claim status=%d body=%s", response.Code, response.Body.String())
 	}
 	response = api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
-		`{"report_key":"report-1","kind":"ordinary","outcome":"succeeded","result":{"echoed":"hello"}}`, serviceHandle, nil)
+		`{"outcome":"succeeded","result":{"echoed":"hello"}}`, serviceHandle, nil)
 	if response.Code != http.StatusOK || commands.report.Outcome != plugins.ServiceCommandSucceeded {
 		t.Fatalf("report status=%d report=%#v body=%s", response.Code, commands.report, response.Body.String())
 	}
@@ -190,7 +165,7 @@ func TestServiceCommandRoutesSeparateRoomAndServiceAuthentication(t *testing.T) 
 		t.Fatalf("operator claim status=%d body=%s", response.Code, response.Body.String())
 	}
 	if response := api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
-		`{"report_key":"report-1","kind":"ordinary","outcome":"succeeded","result":{"echoed":"hello"}}`, operator, nil); response.Code != http.StatusUnauthorized {
+		`{"outcome":"succeeded","result":{"echoed":"hello"}}`, operator, nil); response.Code != http.StatusUnauthorized {
 		t.Fatalf("operator report status=%d body=%s", response.Code, response.Body.String())
 	}
 }
@@ -241,7 +216,7 @@ func TestServiceCommandClaimEmptyAndStrictRequests(t *testing.T) {
 		method, path, body string
 	}{
 		{http.MethodPost, "/v1/services/" + fixtureServiceID + "/commands", `{"operation_id":"echo","operation_version":1,"arguments":{},"unknown":true}`},
-		{http.MethodPost, "/v1/service-commands/" + fixtureCommandID + ":report-result", `{"report_key":"report-1","kind":"ordinary","outcome":"succeeded","result":{},"unknown":true}`},
+		{http.MethodPost, "/v1/service-commands/" + fixtureCommandID + ":report-result", `{"outcome":"succeeded","result":{},"unknown":true}`},
 	} {
 		handle := operator
 		if strings.Contains(test.path, "report-result") {
@@ -271,9 +246,9 @@ func TestServiceCommandReportFormsAndDrainRouting(t *testing.T) {
 	api.server, api.handler = server, mux
 
 	for _, body := range []string{
-		`{"report_key":"report-1","kind":"ordinary","outcome":"succeeded","result":{"echoed":"hello"}}`,
-		`{"report_key":"report-2","kind":"ordinary","outcome":"failed","failure_code":"rejected","failure_summary":"service rejected the command"}`,
-		`{"report_key":"report-3","kind":"ordinary","outcome":"outcome_unknown","failure_code":"native_unknown","failure_summary":"native outcome is unknown"}`,
+		`{"outcome":"succeeded","result":{"echoed":"hello"}}`,
+		`{"outcome":"failed","failure_code":"rejected","failure_summary":"service rejected the command"}`,
+		`{"outcome":"outcome_unknown","failure_code":"native_unknown","failure_summary":"native outcome is unknown"}`,
 	} {
 		response := api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result", body, serviceHandle, nil)
 		if response.Code != http.StatusOK {

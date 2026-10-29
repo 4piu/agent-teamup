@@ -12,7 +12,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/4piu/agent-teamup/internal/activity"
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/messagewire"
 	"github.com/4piu/agent-teamup/internal/session"
@@ -644,11 +643,6 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 func (server *Server) getMessage(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
 	value, err := server.repository.GetMessageFor(request.Context(), actor.MemberID, request.PathValue("message_id"))
 	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	foreground := request.Header.Get(activity.IntentHeader) != activity.IntentPassive
-	if err := server.repository.NoteInboxRead(request.Context(), actor.MemberID, snapshot.ID, []string{value.ID}, nil, foreground); err != nil {
 		writeError(writer, mapError(err))
 		return
 	}

@@ -66,18 +66,6 @@ func (r *Repository) IssueOperatorSession(ctx context.Context, attachHuman bool,
 	return issued, nil
 }
 
-// IssueAgentSession attaches a managed-owned agent. BYOC connectors use
-// ReattachAgentSession (lookup only) after an explicit EnrollAgent.
-func (r *Repository) IssueAgentSession(ctx context.Context, request AgentSessionRequest) (AgentAttachment, error) {
-	if request.ManagedOwner == nil {
-		return AgentAttachment{}, fmt.Errorf("%w: BYOC sessions are issued only by reattach", ErrInvariant)
-	}
-	return r.issueAgentSession(ctx, request, func(tx *sql.Tx) (Member, error) {
-		member, _, err := r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description, false)
-		return member, err
-	})
-}
-
 // issueAgentSession runs one write transaction: resolve the member, then issue
 // and fence its single current session.
 func (r *Repository) issueAgentSession(ctx context.Context, request AgentSessionRequest, resolve func(*sql.Tx) (Member, error)) (AgentAttachment, error) {
@@ -101,11 +89,6 @@ func (r *Repository) issueAgentSession(ctx context.Context, request AgentSession
 			return ErrMemberDismissed
 		}
 		replacedSessionID = member.CurrentSessionID
-		if request.ManagedOwner != nil {
-			if err := r.authorizeControlAttachmentTx(ctx, tx, member.ID, request.ManagedOwner); err != nil {
-				return err
-			}
-		}
 		epoch, err := memberEpochForSessionTx(ctx, tx, member.ID)
 		if err != nil {
 			return err
@@ -326,9 +309,6 @@ func (r *Repository) ReapExpiredSessions(ctx context.Context) ([]session.Session
 func (r *Repository) ShutdownSessions(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, state := range r.wakes {
-		r.stopBatchTimerLocked(state)
-	}
 	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		now := r.now().UnixMicro()
 		rows, err := tx.QueryContext(ctx, `SELECT session_id, role, acting_member_id

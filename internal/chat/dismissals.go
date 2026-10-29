@@ -24,9 +24,6 @@ const (
 
 // Cleanup states reported for a dismissal.
 const (
-	CleanupPending     = "pending"
-	CleanupProved      = "proved"
-	CleanupPartial     = "partial"
 	CleanupNone        = "none"
 	CleanupNotRecorded = "not_recorded"
 )
@@ -65,17 +62,6 @@ type DismissalRecord struct {
 	DeliveryDisposition string
 	NoticeDisposition   string
 	Cleanup             string
-	Controls            []ControlRecord
-}
-
-// ControlRecord is one core-to-manager control written by the cutoff.
-type ControlRecord struct {
-	ControlID  string
-	BindingID  string
-	Kind       string
-	CreatedAt  time.Time
-	ConsumedAt *time.Time
-	Result     json.RawMessage
 }
 
 type dismissalResponse struct {
@@ -295,11 +281,8 @@ result_code, dismissal_id, response_json, created_at_us
 	return nil
 }
 
-// cutoffTx is C1's one cutoff transaction, in its order: the dismissal record,
-// the epoch advance, the retired binding, every session revoked, every cohort
-// removed, the unread mailbox entries closed with their senders' notices, the
-// control outbox, and the
-// event. It returns the revoked session IDs for after-commit cleanup.
+// cutoffTx revokes the member and its access in one transaction.
+// It returns the revoked session IDs for after-commit cleanup.
 func (r *Repository) cutoffTx(ctx context.Context, tx *sql.Tx, actor Actor, member Member, kind, scope string,
 	revisionConfirmed *int64, deleteNative bool, commandIDs ...string) (DismissalOutcome, []string, error) {
 	now := r.now().UnixMicro()
@@ -375,13 +358,6 @@ WHERE member_id = ?`, member.ID); err != nil {
 	if err := r.faultAfterCutoffStep("deliveries"); err != nil {
 		return DismissalOutcome{}, nil, err
 	}
-	controls, err := r.writeRemoveControlsTx(ctx, tx, member.ID, dismissalID, deleteNative, now)
-	if err != nil {
-		return DismissalOutcome{}, nil, err
-	}
-	if err := r.faultAfterCutoffStep("outbox"); err != nil {
-		return DismissalOutcome{}, nil, err
-	}
 	dismissed, err := getMemberTx(ctx, tx, member.ID, "")
 	if err != nil {
 		return DismissalOutcome{}, nil, err
@@ -396,20 +372,16 @@ WHERE member_id = ?`, member.ID); err != nil {
 	if err := r.faultAfterCutoffStep("event"); err != nil {
 		return DismissalOutcome{}, nil, err
 	}
-	cleanup := CleanupNone
-	if controls > 0 {
-		cleanup = CleanupPending
-	}
 	var recordedCommand *string
 	if len(commandIDs) > 0 && commandIDs[0] != "" {
 		value := commandIDs[0]
 		recordedCommand = &value
 	}
-	return DismissalOutcome{Result: DismissalDismissed, DismissalID: dismissalID, Member: dismissed, Cleanup: cleanup, CommandID: recordedCommand}, revoked, nil
+	return DismissalOutcome{Result: DismissalDismissed, DismissalID: dismissalID, Member: dismissed, Cleanup: CleanupNone, CommandID: recordedCommand}, revoked, nil
 }
 
 // CutoffSteps names the cutoff's steps in order, for fault injection.
-var cutoffSteps = []string{"record", "member", "retire", "sessions", "cohorts", "deliveries", "outbox", "event"}
+var cutoffSteps = []string{"record", "member", "retire", "sessions", "cohorts", "deliveries", "event"}
 
 func (r *Repository) faultAfterCutoffStep(step string) error {
 	if r.cutoffFault == nil {
@@ -434,49 +406,6 @@ WHERE acting_member_id = ? AND status = 'active' ORDER BY session_id`, memberID)
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
-}
-
-// writeRemoveControlsTx writes one remove control per binding linked to the
-// member, including a binding linked at an enroll's registration whose claim
-// has not happened yet. The manager consumes them in P3.
-func (r *Repository) writeRemoveControlsTx(ctx context.Context, tx *sql.Tx, memberID, dismissalID string, deleteNative bool, now int64) (int, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT binding_id, member_epoch FROM worker_bindings WHERE member_id = ? ORDER BY binding_id", memberID)
-	if err != nil {
-		return 0, fmt.Errorf("list member bindings: %w", err)
-	}
-	type linked struct {
-		bindingID string
-		epoch     int64
-	}
-	var bindings []linked
-	for rows.Next() {
-		var binding linked
-		if err := rows.Scan(&binding.bindingID, &binding.epoch); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("scan member binding: %w", err)
-		}
-		bindings = append(bindings, binding)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return 0, fmt.Errorf("list member bindings: %w", err)
-	}
-	options, err := json.Marshal(map[string]bool{"delete_native_session": deleteNative})
-	if err != nil {
-		return 0, err
-	}
-	for _, binding := range bindings {
-		controlID, err := r.generateID("ctl")
-		if err != nil {
-			return 0, err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO control_outbox(
-control_id, target_kind, binding_id, member_id, member_epoch_captured, kind, options_json, dismissal_id, created_at_us
-) VALUES(?, 'binding', ?, ?, ?, 'remove', ?, ?, ?)`, controlID, binding.bindingID, memberID, binding.epoch,
-			string(options), dismissalID, now); err != nil {
-			return 0, fmt.Errorf("write remove control: %w", err)
-		}
-	}
-	return len(bindings), nil
 }
 
 func (r *Repository) afterCutoffLocked(ctx context.Context, outcome DismissalOutcome, revoked []string) {
@@ -532,58 +461,12 @@ delivery_disposition, notice_disposition, command_id FROM member_dismissals WHER
 	if epochBefore.Valid {
 		record.EpochBefore, record.EpochAfter = &epochBefore.Int64, &epochAfter.Int64
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT control_id, binding_id, kind, created_at_us, consumed_at_us, result_json
-FROM control_outbox WHERE dismissal_id = ? ORDER BY control_id`, record.DismissalID)
-	if err != nil {
-		return DismissalRecord{}, fmt.Errorf("read dismissal controls: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var control ControlRecord
-		var created int64
-		var consumed sql.NullInt64
-		var result sql.NullString
-		if err := rows.Scan(&control.ControlID, &control.BindingID, &control.Kind, &created, &consumed, &result); err != nil {
-			return DismissalRecord{}, fmt.Errorf("scan dismissal control: %w", err)
-		}
-		control.CreatedAt = fromUnixMicro(created)
-		if consumed.Valid {
-			at := fromUnixMicro(consumed.Int64)
-			control.ConsumedAt = &at
-		}
-		if result.Valid {
-			control.Result = json.RawMessage(result.String)
-		}
-		record.Controls = append(record.Controls, control)
-	}
-	if err := rows.Err(); err != nil {
-		return DismissalRecord{}, fmt.Errorf("read dismissal controls: %w", err)
-	}
-	// Consumption transfers the obligation, not proof. Only final summaries
-	// advance this current view; recorded mutation receipts remain frozen.
-	switch {
-	case record.Kind == "legacy":
+	if record.Kind == "legacy" {
 		record.Cleanup = CleanupNotRecorded
-	case len(record.Controls) > 0:
-		record.Cleanup = CleanupProved
-		for _, control := range record.Controls {
-			if control.Result == nil {
-				record.Cleanup = CleanupPending
-				break
-			}
-			var result struct {
-				Outcome string `json:"outcome"`
-			}
-			if err := json.Unmarshal(control.Result, &result); err != nil || (result.Outcome != "cleaned" && result.Outcome != "partial") {
-				return DismissalRecord{}, fmt.Errorf("%w: invalid final control result", ErrInvariant)
-			}
-			if result.Outcome == "partial" {
-				record.Cleanup = CleanupPartial
-			}
-		}
-	default:
+	} else {
 		record.Cleanup = CleanupNone
 	}
+
 	return record, nil
 }
 

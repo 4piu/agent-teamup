@@ -31,7 +31,7 @@ VALUES('ctl_00000000000000000000000001','cmd_00000000000000000000000004',?,1,'ct
 		t.Fatal(err)
 	}
 
-	upgraded := openMigrationTestStore(t, testProjectA, path)
+	upgraded := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 37))
 	db = upgraded.DB()
 	assertSingleText(t, db, history, before)
 	assertSingleInt(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
@@ -58,7 +58,7 @@ request_digest_sha256,state,created_at_us,updated_at_us) VALUES('cmd_00000000000
 	// The final-outcome trigger came back with the rebuilt table.
 	expectConstraint(t, db, `UPDATE plugin_service_commands SET terminal_summary='rewritten' WHERE command_id='cmd_00000000000000000000000003'`)
 
-	fresh := openTestStore(t, testProjectA, privateDBPath(t))
+	fresh := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37))
 	if want, got := schemaText(t, fresh.DB()), schemaText(t, db); want != got {
 		t.Fatalf("schema differs:\n%s\n%s", want, got)
 	}

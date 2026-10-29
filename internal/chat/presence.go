@@ -256,7 +256,7 @@ func (r *Repository) RegisterLive(ctx context.Context, credential session.Creden
 	if err == nil && snapshot.Role == session.RoleAgent && snapshot.ActingMemberID != "" {
 		// Registering the current session's stream is itself a reset
 		// sent after the registration is in place.
-		r.resetWakeLocked(ctx, snapshot.ActingMemberID, WakeReasonReset)
+
 	}
 	return registration, snapshot, err
 }
@@ -293,7 +293,7 @@ func (r *Repository) RegisterLiveCursor(ctx context.Context, credential session.
 		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
 	}
 	if snapshot.Role == session.RoleAgent && snapshot.ActingMemberID != "" {
-		r.resetWakeLocked(ctx, snapshot.ActingMemberID, WakeReasonReset)
+
 	}
 	var live LiveSnapshot
 	if reset {

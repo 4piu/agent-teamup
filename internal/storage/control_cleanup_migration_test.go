@@ -34,7 +34,7 @@ VALUES(?, 'binding', ?, ?, 1, 'remove', '{}', ?, ?)`, control, binding, member, 
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded := openMigrationTestStore(t, testProjectA, path)
+	upgraded := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 37))
 	db = upgraded.DB()
 	ctl := func(suffix string) string { return "ctl_0000000000000000000000000" + suffix }
 	assertSingleText(t, db, `SELECT result_json FROM control_outbox WHERE control_id='`+ctl("a")+`'`,
@@ -52,14 +52,14 @@ WHERE r.revision=1 AND r.service_id='service-a' AND r.kind='dismissal' AND r.res
 	expectConstraint(t, db, `UPDATE control_outbox SET result_json='{}' WHERE control_id='`+ctl("a")+`'`)
 	assertSingleInt(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
 	assertSingleText(t, db, "PRAGMA integrity_check", "ok")
-	fresh := openTestStore(t, testProjectA, privateDBPath(t))
+	fresh := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37))
 	if want, got := schemaText(t, fresh.DB()), schemaText(t, db); want != got {
 		t.Fatalf("schema differs:\n%s\n%s", want, got)
 	}
 }
 
 func TestCancelRecordObligationIsUnique(t *testing.T) {
-	db := openTestStore(t, testProjectA, privateDBPath(t)).DB()
+	db := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37)).DB()
 	insertFinalityService(t, db)
 	first, second := insertFinalityCommand(t, db, 1, "succeeded"), insertFinalityCommand(t, db, 2, "succeeded")
 	target := insertFinalityCommand(t, db, 3, "succeeded")

@@ -289,7 +289,7 @@ func TestOldReadAfterNewCloseIsNoOp(t *testing.T) {
 	if !ok {
 		t.Fatal("second close refused")
 	}
-	if first.Decide(HoldCounts{ControlOutbox: 1}, nil) {
+	if first.Decide(HoldCounts{Fixture: 1}, nil) {
 		t.Fatal("old read drained")
 	}
 	// The old decision must not have reopened the newer closing window.

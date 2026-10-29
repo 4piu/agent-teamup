@@ -87,79 +87,6 @@ func TestReattachReplacesSecondSession(t *testing.T) {
 	}
 }
 
-func TestSubjectAttachDoesNotUsePredecessorControlOwner(t *testing.T) {
-	t.Run("managed then released is not enrolled", func(t *testing.T) {
-		room := newRoomFixture(t)
-		manager := installManagedServiceFixture(t, room)
-		subject := AgentSubject{Namespace: "fixture/local", Value: "managed-only"}
-		claim, err := claimRegistered(t, room, manager, ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "b", AcquisitionID: "a"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		request := AgentSessionRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1"}
-		if _, err := room.repo.ReattachAgentSession(room.ctx, request); !errors.Is(err, ErrNotEnrolled) {
-			t.Fatalf("predecessor claim is not enrollment: %v", err)
-		}
-		if _, err := room.repo.ReleaseManagedControl(room.ctx, manager, ManagedControlReleaseRequest{MemberID: claim.MemberID, Owner: *claim.Owner}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := room.repo.ReattachAgentSession(room.ctx, request); !errors.Is(err, ErrNotEnrolled) {
-			t.Fatalf("released managed-only member reattached: %v", err)
-		}
-	})
-	t.Run("joined then managed then released keeps opt-in", func(t *testing.T) {
-		room := newRoomFixture(t)
-		manager := installManagedServiceFixture(t, room)
-		subject := AgentSubject{Namespace: "fixture/local", Value: "joined-first"}
-		join := JoinRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1", IdempotencyKey: "join-1"}
-		mustEnroll(t, room, join)
-		claim, err := claimRegistered(t, room, manager, ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "b", AcquisitionID: "a"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		request := AgentSessionRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1"}
-		if _, err := room.repo.ReattachAgentSession(room.ctx, request); err != nil {
-			t.Fatalf("subject attach consulted predecessor control owner: %v", err)
-		}
-		if replay := mustEnroll(t, room, join); replay.Outcome != JoinManagedOwned || !replay.Replayed {
-			t.Fatalf("applied intent replay under managed control = %#v", replay)
-		}
-		if _, err := room.repo.ReleaseManagedControl(room.ctx, manager, ManagedControlReleaseRequest{MemberID: claim.MemberID, Owner: *claim.Owner}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := room.repo.ReattachAgentSession(room.ctx, request); err != nil {
-			t.Fatalf("joined member lost opt-in through managed control: %v", err)
-		}
-	})
-	t.Run("join of a managed member is refused and stays refused", func(t *testing.T) {
-		room := newRoomFixture(t)
-		manager := installManagedServiceFixture(t, room)
-		subject := AgentSubject{Namespace: "fixture/local", Value: "managed-join"}
-		claim, err := claimRegistered(t, room, manager, ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "b", AcquisitionID: "a"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		join := JoinRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1", IdempotencyKey: "join-1"}
-		if refused := mustEnroll(t, room, join); refused.Outcome != JoinManagedOwned || refused.Replayed {
-			t.Fatalf("managed join = %#v", refused)
-		}
-		if _, err := room.repo.ReleaseManagedControl(room.ctx, manager, ManagedControlReleaseRequest{MemberID: claim.MemberID, Owner: *claim.Owner}); err != nil {
-			t.Fatal(err)
-		}
-		if replay := mustEnroll(t, room, join); replay.Outcome != JoinManagedOwned || !replay.Replayed {
-			t.Fatalf("refused intent was re-applied after release = %#v", replay)
-		}
-		request := AgentSessionRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1"}
-		if _, err := room.repo.ReattachAgentSession(room.ctx, request); !errors.Is(err, ErrNotEnrolled) {
-			t.Fatalf("refused join enrolled the member: %v", err)
-		}
-		join.IdempotencyKey = "join-2"
-		if fresh := mustEnroll(t, room, join); fresh.Outcome != JoinEnrolled {
-			t.Fatalf("new intent after release = %#v", fresh)
-		}
-	})
-}
-
 func TestJoinIntentReplayAndConcurrency(t *testing.T) {
 	room := newRoomFixture(t)
 	join := testJoin("concurrent", "join-1")
@@ -295,23 +222,6 @@ func TestJoinReportsStateAfterSetupRaces(t *testing.T) {
 			t.Fatalf("reported state = %#v", state)
 		}
 	})
-	t.Run("managed claim between enrollment and setup", func(t *testing.T) {
-		room := newRoomFixture(t)
-		manager := installManagedServiceFixture(t, room)
-		subject := AgentSubject{Namespace: "fixture/local", Value: "race-managed"}
-		join := JoinRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1", IdempotencyKey: "j1"}
-		mustEnroll(t, room, join)
-		if _, err := claimRegistered(t, room, manager, ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "b", AcquisitionID: "a"}); err != nil {
-			t.Fatal(err)
-		}
-		request := AgentSessionRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1"}
-		if _, err := room.repo.ReattachAgentSession(room.ctx, request); err != nil {
-			t.Fatalf("subject attach after predecessor claim = %v", err)
-		}
-		if state := mustEnroll(t, room, join); state.Outcome != JoinManagedOwned {
-			t.Fatalf("reported state = %#v", state)
-		}
-	})
 }
 
 func TestEnrollmentRevisionTransitions(t *testing.T) {
@@ -332,49 +242,8 @@ func TestEnrollmentRevisionTransitions(t *testing.T) {
 	assertCountArgs(t, room.store.DB(), "SELECT authority_epoch FROM members WHERE member_id = ?", 2, joined.Member.ID)
 }
 
-func TestIssueAgentSessionIsManagedOnly(t *testing.T) {
-	room := newRoomFixture(t)
-	if _, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("byoc")); !errors.Is(err, ErrInvariant) {
-		t.Fatalf("BYOC IssueAgentSession = %v", err)
-	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM agent_members", 0)
-}
-
-func TestRefusedJoinReportsCurrentRevisionAndChangesNothing(t *testing.T) {
-	room := newRoomFixture(t)
-	manager := installManagedServiceFixture(t, room)
-	subject := AgentSubject{Namespace: "fixture/local", Value: "joined-then-claimed"}
-	join := JoinRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1", IdempotencyKey: "j1"}
-	joined := mustEnroll(t, room, join)
-	if _, err := claimRegistered(t, room, manager, ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "b", AcquisitionID: "a"}); err != nil {
-		t.Fatal(err)
-	}
-	var enrolledBefore int64
-	if err := room.store.DB().QueryRow("SELECT byoc_enrolled_at_us FROM agent_members WHERE member_id = ?", joined.Member.ID).Scan(&enrolledBefore); err != nil {
-		t.Fatal(err)
-	}
-	join.IdempotencyKey = "j2"
-	refused := mustEnroll(t, room, join)
-	if refused.Outcome != JoinManagedOwned || refused.Replayed || refused.EnrollmentRevision != joined.EnrollmentRevision {
-		t.Fatalf("fresh refusal = %#v, want revision %d", refused, joined.EnrollmentRevision)
-	}
-	replay := mustEnroll(t, room, join)
-	if replay.Outcome != JoinManagedOwned || !replay.Replayed || replay.EnrollmentRevision != joined.EnrollmentRevision {
-		t.Fatalf("refusal replay = %#v, want revision %d", replay, joined.EnrollmentRevision)
-	}
-	var enrolledAfter, revisionAfter int64
-	if err := room.store.DB().QueryRow("SELECT byoc_enrolled_at_us, byoc_enrollment_revision FROM agent_members WHERE member_id = ?", joined.Member.ID).Scan(&enrolledAfter, &revisionAfter); err != nil {
-		t.Fatal(err)
-	}
-	if enrolledAfter != enrolledBefore || revisionAfter != joined.EnrollmentRevision {
-		t.Fatalf("refusal changed opt-in: at %d→%d revision %d→%d", enrolledBefore, enrolledAfter, joined.EnrollmentRevision, revisionAfter)
-	}
-	assertCountArgs(t, room.store.DB(), "SELECT enrollment_revision FROM agent_join_intents WHERE idempotency_key = ?", int(joined.EnrollmentRevision), "j2")
-}
-
 func TestMemberEnrolledEventOncePerAppliedIntent(t *testing.T) {
 	room := newRoomFixture(t)
-	manager := installManagedServiceFixture(t, room)
 	countEnrolled := func() int {
 		return queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.enrolled'")
 	}
@@ -392,12 +261,10 @@ func TestMemberEnrolledEventOncePerAppliedIntent(t *testing.T) {
 		t.Fatal("replay emitted member.enrolled")
 	}
 	subject := AgentSubject{Namespace: "fixture/local", Value: "managed"}
-	if _, err := claimRegistered(t, room, manager, ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "b", AcquisitionID: "a"}); err != nil {
-		t.Fatal(err)
-	}
-	mustEnroll(t, room, JoinRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1", IdempotencyKey: "j1"})
-	if countEnrolled() != 1 {
-		t.Fatal("refusal emitted member.enrolled")
+	admitTestManaged(t, room, subject, "Owned")
+	joinedManaged := mustEnroll(t, room, JoinRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1", IdempotencyKey: "j1"})
+	if joinedManaged.Outcome != JoinManagedOwned || countEnrolled() != 1 {
+		t.Fatalf("managed join = %+v, enrolled events=%d", joinedManaged, countEnrolled())
 	}
 
 	page, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, 0, 100)
@@ -416,33 +283,6 @@ func TestMemberEnrolledEventOncePerAppliedIntent(t *testing.T) {
 	}
 	if found != 1 {
 		t.Fatalf("public member.enrolled events = %d", found)
-	}
-}
-
-func TestManagedClaimNeverRevivesARetiredSubject(t *testing.T) {
-	room := newRoomFixture(t)
-	manager := installManagedServiceFixture(t, room)
-	subject := AgentSubject{Namespace: "fixture/local", Value: "retired-claim"}
-	member, _, err := room.repo.FindOrCreateAgent(room.ctx, subject, "Owned", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dismissMember(room, room.actor, member.ID); err != nil {
-		t.Fatal(err)
-	}
-	claim := ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "binding-retired", AcquisitionID: "acquire-1"}
-	for _, rejoin := range []bool{false, true} {
-		if rejoin {
-			enableDismissedRejoin(t, room)
-		}
-		if _, err := claimRegistered(t, room, manager, claim); !errors.Is(err, ErrMemberDismissed) {
-			t.Fatalf("claim of a retired subject (rejoin %t) = %v", rejoin, err)
-		}
-		assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM agent_members WHERE connector_namespace = ? AND connector_subject_value = ?", 1, subject.Namespace, subject.Value)
-		assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM agent_control_owners WHERE member_id = ?", 0, member.ID)
-	}
-	if current, err := room.repo.GetMember(room.ctx, member.ID); err != nil || current.Membership != MemberDismissed {
-		t.Fatalf("claimed member = %#v, %v", current, err)
 	}
 }
 

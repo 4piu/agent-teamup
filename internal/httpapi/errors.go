@@ -104,8 +104,6 @@ func mapPluginErrorCause(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "idempotency_conflict", Message: "idempotency key conflicts with an earlier service command"}
 	case errors.Is(err, plugins.ErrServiceCommandStateConflict):
 		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "service command state no longer permits the operation"}
-	case errors.Is(err, plugins.ErrServiceCommandRevisionConflict):
-		return apiError{Status: http.StatusConflict, Code: "stale_revision", Message: err.Error()}
 	case errors.Is(err, plugins.ErrServiceCommandResourceLimit):
 		return apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: err.Error()}
 	default:
@@ -149,20 +147,6 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusGone, Code: "attachment_removed", Message: "the operator removed this attachment"}
 	case errors.Is(err, chat.ErrAttachmentFileMissing):
 		return apiError{Status: http.StatusNotFound, Code: "attachment_file_missing", Message: "this attachment's file is missing from the project"}
-	case errors.Is(err, chat.ErrBindingRetired):
-		return apiError{Status: http.StatusConflict, Code: "binding_retired", Message: err.Error()}
-	case errors.Is(err, chat.ErrCleanupHoldRequired):
-		return apiError{Status: http.StatusConflict, Code: "cleanup_hold_required", Message: err.Error()}
-	case errors.Is(err, chat.ErrControlNotConsumed):
-		return apiError{Status: http.StatusConflict, Code: "control_not_consumed", Message: err.Error()}
-	case errors.Is(err, chat.ErrBindingNotRetired):
-		return apiError{Status: http.StatusConflict, Code: "binding_not_retired", Message: err.Error()}
-	case errors.Is(err, chat.ErrControlNotRecorded):
-		return apiError{Status: http.StatusConflict, Code: "control_not_recorded", Message: err.Error()}
-	case errors.Is(err, chat.ErrControlResultConflict):
-		return apiError{Status: http.StatusConflict, Code: "control_result_conflict", Message: err.Error()}
-	case errors.Is(err, chat.ErrNativeDeletionUnsupported):
-		return apiError{Status: http.StatusBadRequest, Code: "native_deletion_unsupported", Message: "native conversation deletion is not supported; remove retains it"}
 	case errors.Is(err, chat.ErrServerStopping):
 		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
 	case errors.Is(err, chat.ErrInvalidEmoji):
@@ -186,10 +170,6 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"}
 	case errors.Is(err, chat.ErrIdempotencyConflict):
 		return apiError{Status: http.StatusConflict, Code: "idempotency_conflict", Message: "idempotency key conflicts with an earlier request"}
-	case errors.Is(err, chat.ErrWakeReportConflict):
-		return apiError{Status: http.StatusConflict, Code: "wake_report_conflict", Message: err.Error()}
-	case errors.Is(err, chat.ErrRecoveryAuthorityConflict):
-		return apiError{Status: http.StatusConflict, Code: "recovery_authority_conflict", Message: err.Error()}
 	case errors.Is(err, chat.ErrStaleRevision):
 		return apiError{Status: http.StatusConflict, Code: "revision_conflict", Message: "resource revision is stale"}
 	case errors.Is(err, chat.ErrMemberAlreadyOnline):
@@ -200,10 +180,6 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "managed_owned", Message: "agent member is under managed control"}
 	case errors.Is(err, chat.ErrConfirmationRequired):
 		return apiError{Status: http.StatusBadRequest, Code: "confirmation_required", Message: "dismissal requires confirm: true"}
-	case errors.Is(err, chat.ErrBindingConflict):
-		return apiError{Status: http.StatusConflict, Code: "binding_conflict", Message: "binding conflicts with its registration"}
-	case errors.Is(err, chat.ErrBindingNotRegistered):
-		return apiError{Status: http.StatusConflict, Code: "binding_not_registered", Message: "binding is not registered"}
 	case errors.Is(err, chat.ErrMemberDismissed):
 		return apiError{Status: http.StatusConflict, Code: "member_dismissed", Message: "member is dismissed"}
 	case errors.Is(err, chat.ErrSessionFence):
@@ -240,16 +216,6 @@ func writeError(writer http.ResponseWriter, value apiError) {
 	writeJSON(writer, value.Status, map[string]any{"error": map[string]any{
 		"code": value.Code, "message": value.Message, "details": value.Details,
 	}})
-}
-
-func writeReportError(writer http.ResponseWriter, value apiError, report any) {
-	if value.Details == nil {
-		value.Details = map[string]any{}
-	}
-	writeJSON(writer, value.Status, map[string]any{
-		"error":  map[string]any{"code": value.Code, "message": value.Message, "details": value.Details},
-		"report": report,
-	})
 }
 
 func writeJSON(writer http.ResponseWriter, status int, value any) {

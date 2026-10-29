@@ -15,6 +15,7 @@ func TestWorkerLegacyRoutesAreDeleted(t *testing.T) {
 	operator, _ := bootstrapOperator(t, f, true)
 	member := "mem_00000000000000000000000000"
 	for _, route := range []struct{ method, path string }{
+		{"POST", "/v1/session/wake-reports"},
 		{"POST", "/v1/managed/control-owners:inspect"},
 		{"POST", "/v1/managed/control-owners:claim"},
 		{"POST", "/v1/managed/control-owners:release"},

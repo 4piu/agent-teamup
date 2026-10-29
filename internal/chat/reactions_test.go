@@ -464,23 +464,20 @@ func TestDismissedReactorStays(t *testing.T) {
 
 // A reaction is a public event, and nothing else: no mailbox entry, no read
 // state change, and no wake.
-func TestReactionIsAnEventWithoutMailboxOrWake(t *testing.T) {
-	room := newWakeRoom(t)
-	sent := room.send(t, "wake-reaction", "urgent")
-	room.wakes(t)
+func TestReactionIsAnEventWithoutMailboxChanges(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "reaction-agent")
+	sent := simplifiedSend(t, room, agent.Member.ID, "reaction-message", "urgent", "")
 	entries := queryCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries")
 	before, err := room.repo.GetMessage(room.ctx, sent.Message.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor := ActorFromSession(room.agent.Issued.Session)
-	first := react(t, room.roomFixture, actor, ReactionAdd, sent.Message.ID, thumbsUp, "wake-add")
-	second := react(t, room.roomFixture, room.actor, ReactionAdd, sent.Message.ID, check, "wake-add-human")
+	actor := ActorFromSession(agent.Issued.Session)
+	first := react(t, room, actor, ReactionAdd, sent.Message.ID, thumbsUp, "wake-add")
+	second := react(t, room, room.actor, ReactionAdd, sent.Message.ID, check, "wake-add-human")
 	if second.ReactionsSequence <= first.ReactionsSequence {
 		t.Fatalf("sequence not monotonic: %d then %d", first.ReactionsSequence, second.ReactionsSequence)
-	}
-	if wakes := room.wakes(t); len(wakes) != 0 {
-		t.Fatalf("a reaction woke someone: %+v", wakes)
 	}
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries"); got != entries {
 		t.Fatalf("mailbox entries %d, want %d", got, entries)

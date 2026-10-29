@@ -46,20 +46,13 @@ type Repository struct {
 	deletingChannels           map[string]struct{}
 	messageReadAfterEnvelope   func()
 	// cutoffFault fails the dismissal cutoff after a named step; tests only.
-	cutoffFault  func(step string) error
-	settings     *settings.Holder
-	instructions InstructionFiles
-	gate         *activity.Gate
-	// wakes is each member's batch timer; pendingBatches are the members
-	// whose batch the current write transaction changed, recomputed after it
-	// commits.
-	wakes                    map[string]*wakeState
-	wakeLeaseTimers          map[string]LiveTimer
-	wakeLeaseAfter           func(time.Duration, func()) LiveTimer
+	cutoffFault              func(step string) error
+	settings                 *settings.Holder
+	instructions             InstructionFiles
+	gate                     *activity.Gate
 	replyDeadlineTimer       LiveTimer
 	replyDeadlineAfter       LiveAfterFunc
 	reportReplyDeadlineError func(error)
-	pendingBatches           []string
 	// pendingUnlinks are attachment files a transaction removed or deleted
 	// with its rows; they are unlinked only after it commits.
 	pendingUnlinks []string
@@ -129,9 +122,6 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		instructions:             instructionFiles(config.Instructions),
 		gate:                     config.Gate,
 		onMemberDismissed:        config.OnMemberDismissed,
-		wakes:                    make(map[string]*wakeState),
-		wakeLeaseTimers:          make(map[string]LiveTimer),
-		wakeLeaseAfter:           func(delay time.Duration, callback func()) LiveTimer { return time.AfterFunc(delay, callback) },
 		replyDeadlineAfter:       live.config.AfterFunc,
 		reportReplyDeadlineError: func(err error) { log.Printf("teamup: reply deadline scheduler: %v", err) },
 	}
@@ -194,7 +184,6 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 	r.inWrite = true
 	r.writeNow = r.clock.Now().UTC()
 	r.wroteEvent = false
-	r.pendingBatches = nil
 	r.pendingUnlinks = nil
 	defer func() {
 		r.inWrite = false
@@ -220,7 +209,6 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 	}
 	r.pendingUnlinks = nil
 	r.inWrite = false
-	r.flushWakesLocked(ctx)
 	return nil
 }
 

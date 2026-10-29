@@ -176,7 +176,7 @@ func TestOnMemberDismissedFiresOncePerKindAfterTheLockIsReleased(t *testing.T) {
 func TestOnMemberDismissedNeverFiresForARolledBackDismissal(t *testing.T) {
 	recorder := &dismissedRecorder{}
 	room := newRoomFixtureWithConfig(t, Config{OnMemberDismissed: recorder.add})
-	agent, _ := attachManagedForDismissal(t, room, "hook-fail")
+	agent := mustAttachAgent(t, room, "hook-fail")
 	stale := dismissRequest(agent.Member, "stale", false)
 	stale.ExpectedRevision++
 	if _, err := room.repo.DismissMember(room.ctx, room.actor, stale); !errors.Is(err, ErrStaleRevision) {

@@ -85,8 +85,8 @@ const (
 	DefaultMaxLiveBufferBytes  = 1 << 20
 )
 
-// LiveTimer and LiveAfterFunc make timer scheduling (the mailbox wake
-// countdown) deterministic in tests while production uses time.AfterFunc.
+// LiveTimer and LiveAfterFunc make live and reply-deadline scheduling
+// deterministic in tests while production uses time.AfterFunc.
 type LiveTimer interface {
 	Stop() bool
 }
@@ -156,16 +156,6 @@ type Member struct {
 	ConnectorBuildState string
 	// HumanStatus is the human's own status; nil for an agent.
 	HumanStatus *HumanStatus
-	WakeHealth  *WakeHealth
-}
-
-type WakeHealth struct {
-	State             string    `json:"state"`
-	IncidentID        string    `json:"incident_id"`
-	Reason            string    `json:"reason"`
-	OpenedAt          time.Time `json:"opened_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
-	OpenedBySessionID string    `json:"opened_by_session_id"`
 }
 
 // HumanStatus is what the person says about themselves. It informs the room
@@ -240,7 +230,6 @@ type PinnedMember struct {
 }
 
 type AgentSessionRequest struct {
-	ManagedOwner   *ManagedServiceActor
 	PinnedMember   *PinnedMember
 	Subject        AgentSubject
 	DisplayName    string
@@ -504,28 +493,10 @@ type LiveEvent struct {
 	Kind       string           `json:"kind"`
 	Member     *LiveMember      `json:"member,omitempty"`
 	Runtime    *LiveRuntime     `json:"runtime,omitempty"`
-	Wake       *MailboxWake     `json:"wake,omitempty"`
 	Connection *ConnectionEvent `json:"connection,omitempty"`
 }
 
 type ConnectionEvent struct {
 	Type   string `json:"type"`
 	Reason string `json:"reason"`
-}
-
-// MailboxWake is the content-free wake-up frame. It is live
-// only: it has no durable sequence and goes to one session's streams.
-type MailboxWake struct {
-	WakeID         string       `json:"wake_id"`
-	Type           string       `json:"type"`
-	MemberID       string       `json:"member_id"`
-	SessionID      string       `json:"session_id"`
-	Kind           string       `json:"kind"`
-	Reason         string       `json:"reason"`
-	UnreadTotal    int64        `json:"unread_total"`
-	UnreadPriority int64        `json:"unread_priority"`
-	UnreadNotices  int64        `json:"unread_notices"`
-	Senders        []SenderHint `json:"senders"`
-	PriorityIDs    []string     `json:"priority_ids"`
-	More           bool         `json:"more"`
 }

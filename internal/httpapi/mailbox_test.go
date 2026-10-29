@@ -153,7 +153,7 @@ func TestInboxObserveFalseIsNeutralAndHasOrdinaryResponseShape(t *testing.T) {
 		t.Fatalf("non-observing read changed coverage: before=%+v after=%+v", before, coverage())
 	}
 	ordinary := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?observe=true", "", f.agentHandle, nil)
-	if ordinary.Code != http.StatusOK || !coverage().Valid {
+	if ordinary.Code != http.StatusOK || coverage() != before {
 		t.Fatalf("ordinary observation changed: %d %s coverage=%+v", ordinary.Code, ordinary.Body.String(), coverage())
 	}
 }
@@ -345,23 +345,4 @@ func TestMailboxPresentationReadsAndAcknowledgmentsArePassive(t *testing.T) {
 	if got := gate.Snapshot().LastUse; !got.Equal(before) {
 		t.Fatal("an acknowledgment counted as a use")
 	}
-}
-
-func TestMailboxWakeSSEFrameMatchesOpenAPI(t *testing.T) {
-	encoded, err := encodeLiveEvents([]chat.LiveEvent{{Kind: "mailbox.wake", Wake: &chat.MailboxWake{
-		WakeID: "wke_00000000000000000000000000",
-		Type:   "mailbox.wake", MemberID: "mem_00000000000000000000000002", SessionID: "ses_00000000000000000000000003",
-		Kind: "priority", Reason: "reset", UnreadTotal: 2, UnreadPriority: 1,
-		Senders:     []chat.SenderHint{{MemberID: "mem_00000000000000000000000004", Label: "Owner"}},
-		PriorityIDs: []string{"msg_00000000000000000000000005"}, More: false,
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(encoded)
-	if !strings.HasPrefix(text, "event: mailbox.wake\n") || strings.Contains(text, "\nid:") {
-		t.Fatalf("frame = %q", text)
-	}
-	data := strings.TrimSuffix(strings.TrimPrefix(strings.SplitN(text, "\n", 3)[1], "data: "), "\n")
-	assertContractSchema(t, "/components/schemas/MailboxWake", []byte(data))
 }

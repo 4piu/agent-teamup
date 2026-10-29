@@ -14,7 +14,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -63,31 +62,29 @@ const (
 )
 
 type ServiceCommand struct {
-	CreationSequence   int64                `json:"creation_sequence"`
-	AcceptedSequence   int64                `json:"accepted_sequence"`
-	ID                 string               `json:"command_id"`
-	ServiceID          string               `json:"service_id"`
-	ServiceSessionID   string               `json:"-"`
-	OperationID        string               `json:"operation_id"`
-	OperationVersion   int                  `json:"operation_version"`
-	Destructive        bool                 `json:"destructive"`
-	Arguments          json.RawMessage      `json:"arguments"`
-	RequesterRole      CallerRole           `json:"requester_role"`
-	RequesterMemberID  string               `json:"requester_member_id,omitempty"`
-	IdempotencyKey     string               `json:"idempotency_key"`
-	CorrelationID      string               `json:"correlation_id,omitempty"`
-	State              ServiceCommandState  `json:"state"`
-	RequestOutcome     *ServiceCommandState `json:"request_outcome"`
-	EffectEpoch        int64                `json:"-"`
-	EffectCutoffReason string               `json:"-"`
-	Revision           int64                `json:"revision"`
-	CreatedAt          time.Time            `json:"created_at"`
-	UpdatedAt          time.Time            `json:"updated_at"`
-	DispatchedAt       *time.Time           `json:"dispatched_at,omitempty"`
-	TerminalAt         *time.Time           `json:"terminal_at,omitempty"`
-	TerminalCode       string               `json:"terminal_code,omitempty"`
-	TerminalSummary    string               `json:"terminal_summary,omitempty"`
-	Result             json.RawMessage      `json:"result,omitempty"`
+	CreationSequence  int64                `json:"creation_sequence"`
+	AcceptedSequence  int64                `json:"accepted_sequence"`
+	ID                string               `json:"command_id"`
+	ServiceID         string               `json:"service_id"`
+	ServiceSessionID  string               `json:"-"`
+	OperationID       string               `json:"operation_id"`
+	OperationVersion  int                  `json:"operation_version"`
+	Destructive       bool                 `json:"destructive"`
+	Arguments         json.RawMessage      `json:"arguments"`
+	RequesterRole     CallerRole           `json:"requester_role"`
+	RequesterMemberID string               `json:"requester_member_id,omitempty"`
+	IdempotencyKey    string               `json:"idempotency_key"`
+	CorrelationID     string               `json:"correlation_id,omitempty"`
+	State             ServiceCommandState  `json:"state"`
+	RequestOutcome    *ServiceCommandState `json:"request_outcome"`
+	Revision          int64                `json:"revision"`
+	CreatedAt         time.Time            `json:"created_at"`
+	UpdatedAt         time.Time            `json:"updated_at"`
+	DispatchedAt      *time.Time           `json:"dispatched_at,omitempty"`
+	TerminalAt        *time.Time           `json:"terminal_at,omitempty"`
+	TerminalCode      string               `json:"terminal_code,omitempty"`
+	TerminalSummary   string               `json:"terminal_summary,omitempty"`
+	Result            json.RawMessage      `json:"result,omitempty"`
 }
 
 type SubmitServiceCommandRequest struct {
@@ -104,25 +101,11 @@ type SubmitServiceCommandResult struct {
 }
 
 type ReportServiceCommandRequest struct {
-	ReportKey       string                `json:"report_key,omitempty"`
-	Kind            string                `json:"kind,omitempty"`
-	EffectAuthority *chat.EffectAuthority `json:"effect_authority,omitempty"`
-	Outcome         ServiceCommandState   `json:"outcome"`
-	Result          json.RawMessage       `json:"result,omitempty"`
-	FailureCode     string                `json:"failure_code,omitempty"`
-	FailureSummary  string                `json:"failure_summary,omitempty"`
-	Evidence        json.RawMessage       `json:"evidence,omitempty"`
-	Obligation      *CancelObligation     `json:"obligation,omitempty"`
-}
-
-type ServiceCommandReportReceipt struct {
-	ReportKey   string `json:"report_key"`
-	Application string `json:"application"`
-	Replayed    bool   `json:"replayed"`
-}
-type ServiceCommandReportResult struct {
-	Command ServiceCommand              `json:"command"`
-	Report  ServiceCommandReportReceipt `json:"report"`
+	Outcome        ServiceCommandState `json:"outcome"`
+	Result         json.RawMessage     `json:"result,omitempty"`
+	FailureCode    string              `json:"failure_code,omitempty"`
+	FailureSummary string              `json:"failure_summary,omitempty"`
+	Evidence       json.RawMessage     `json:"evidence,omitempty"`
 }
 
 type ServiceCommandPage struct {
@@ -829,9 +812,6 @@ func (repository *ProjectRepository) ReportServiceCommandResult(
 	if terminalReportMatches(command, request, preparedResult) {
 		return command, nil
 	}
-	if command.EffectCutoffReason != "" {
-		return ServiceCommand{}, ErrServiceCommandStateConflict
-	}
 	if command.State != ServiceCommandDispatched && command.State != ServiceCommandOutcomeUnknown {
 		return ServiceCommand{}, ErrServiceCommandStateConflict
 	}
@@ -1164,7 +1144,7 @@ service_session_id, operation_id, operation_version, operation_destructive,
 arguments_json, result_schema_json, requester_role, requester_member_id,
 idempotency_key, request_digest_sha256, correlation_id, state, revision,
 created_at_us, updated_at_us, dispatched_at_us, terminal_at_us,
-terminal_code, terminal_summary, result_json, request_outcome, effect_epoch, effect_cutoff_reason
+terminal_code, terminal_summary, result_json, request_outcome
 FROM plugin_service_commands `
 
 type commandScanner interface{ Scan(...any) error }
@@ -1195,7 +1175,7 @@ func scanServiceCommand(scanner commandScanner) (ServiceCommand, json.RawMessage
 	var destructive int
 	var arguments, resultSchema string
 	var requesterMemberID, correlationID, terminalCode, terminalSummary, resultJSON sql.NullString
-	var requestOutcome, cutoffReason sql.NullString
+	var requestOutcome sql.NullString
 	var digest []byte
 	var createdAtUS, updatedAtUS int64
 	var dispatchedAtUS, terminalAtUS sql.NullInt64
@@ -1204,7 +1184,7 @@ func scanServiceCommand(scanner commandScanner) (ServiceCommand, json.RawMessage
 		&arguments, &resultSchema, &command.RequesterRole, &requesterMemberID,
 		&command.IdempotencyKey, &digest, &correlationID, &command.State, &command.Revision,
 		&createdAtUS, &updatedAtUS, &dispatchedAtUS, &terminalAtUS,
-		&terminalCode, &terminalSummary, &resultJSON, &requestOutcome, &command.EffectEpoch, &cutoffReason)
+		&terminalCode, &terminalSummary, &resultJSON, &requestOutcome)
 	if err != nil {
 		return ServiceCommand{}, nil, err
 	}
@@ -1213,7 +1193,6 @@ func scanServiceCommand(scanner commandScanner) (ServiceCommand, json.RawMessage
 		value := ServiceCommandState(requestOutcome.String)
 		command.RequestOutcome = &value
 	}
-	command.EffectCutoffReason = cutoffReason.String
 	command.Arguments = json.RawMessage(arguments)
 	command.CreatedAt = time.UnixMicro(createdAtUS).UTC()
 	command.UpdatedAt = time.UnixMicro(updatedAtUS).UTC()
@@ -1254,14 +1233,6 @@ func (host *Host) CancelServiceCommand(ctx context.Context, actor session.Sessio
 	return host.repository.CancelServiceCommand(ctx, actor, commandID)
 }
 
-func (host *Host) AbandonServiceCommand(ctx context.Context, actor session.Session, commandID string, request AbandonServiceCommandRequest) (AbandonServiceCommandResult, error) {
-	return host.repository.AbandonServiceCommand(ctx, actor, commandID, request)
-}
-
-func (host *Host) RecordServiceCommandCancel(ctx context.Context, serviceID, serviceSessionID, targetID string, request RecordServiceCommandCancelRequest) (RecordServiceCommandCancelResult, error) {
-	return host.repository.RecordServiceCommandCancel(ctx, serviceID, serviceSessionID, targetID, request)
-}
-
 func (host *Host) ReportServiceCommandResult(
 	ctx context.Context,
 	credential session.Credential,
@@ -1269,10 +1240,6 @@ func (host *Host) ReportServiceCommandResult(
 	request ReportServiceCommandRequest,
 ) (ServiceCommand, error) {
 	return host.repository.ReportServiceCommandResult(ctx, credential, commandID, request)
-}
-
-func (host *Host) ReportServiceCommandEvidence(ctx context.Context, credential session.Credential, commandID string, request ReportServiceCommandRequest) (ServiceCommandReportResult, error) {
-	return host.repository.ReportServiceCommandEvidence(ctx, credential, commandID, request)
 }
 
 func (host *Host) GetServiceCommand(ctx context.Context, actor session.Session, commandID string) (ServiceCommand, error) {

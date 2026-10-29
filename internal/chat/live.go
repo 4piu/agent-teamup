@@ -614,13 +614,6 @@ func (hub *liveHub) currentSession(memberID string) (string, bool) {
 
 func cloneLiveEvent(event LiveEvent) LiveEvent {
 	result := LiveEvent{Kind: event.Kind}
-	if event.Wake != nil {
-		wake := *event.Wake
-		// Copies keep empty hints as empty arrays, never null.
-		wake.Senders = append(make([]SenderHint, 0, len(event.Wake.Senders)), event.Wake.Senders...)
-		wake.PriorityIDs = append(make([]string, 0, len(event.Wake.PriorityIDs)), event.Wake.PriorityIDs...)
-		result.Wake = &wake
-	}
 	if event.Member != nil {
 		member := *event.Member
 		member.Member.Activity = cloneMemberActivity(member.Member.Activity)

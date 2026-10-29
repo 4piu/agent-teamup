@@ -28,9 +28,6 @@ func TestReadWorkHoldsCountsEveryKindInOneRead(t *testing.T) {
 arguments_json, result_schema_json, requester_role, requester_scope, idempotency_key, request_digest_sha256, state, created_at_us, updated_at_us, dispatched_at_us)
 VALUES('cmd_0000000000000000000000000a', 'svc', 'ses_s', 'echo', 1, 0, '{}', '{}', 'operator', 'operator', 'k1', zeroblob(32), 'dispatched', 1, 1, 1),
       ('cmd_0000000000000000000000000b', 'svc', 'ses_s', 'echo', 1, 0, '{}', '{}', 'operator', 'operator', 'k2', zeroblob(32), 'accepted', 1, 1, NULL)`,
-		`INSERT INTO control_outbox(control_id, target_kind, binding_id, member_id, member_epoch_captured, kind, options_json, dismissal_id, created_at_us, consumed_at_us)
-VALUES('ctl_00000000000000000000000000', 'binding', 'b1', 'mem_x', 1, 'remove', '{}', 'dis_1', 1, NULL),
-      ('ctl_00000000000000000000000001', 'binding', 'b2', 'mem_x', 1, 'remove', '{}', 'dis_1', 1, 2)`,
 		`INSERT INTO service_work_holds(service_id, hold_id, created_at_us, released_at_us)
 VALUES('svc', 'acq:0000000000000000000000000000000000000000000000000000000000000000', 1, NULL),
       ('svc', 'res:cmd_released', 1, 2)`,
@@ -41,7 +38,7 @@ VALUES('svc', 'acq:0000000000000000000000000000000000000000000000000000000000000
 		}
 	}
 	counts, err = ReadWorkHolds(ctx, store)
-	want := activity.HoldCounts{CommandDispatch: 1, ControlOutbox: 1, ManagerWork: 1}
+	want := activity.HoldCounts{CommandDispatch: 1, ManagerWork: 1}
 	if err != nil || counts != want {
 		t.Fatalf("counts=%+v err=%v, want %+v", counts, err, want)
 	}

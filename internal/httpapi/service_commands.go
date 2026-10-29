@@ -23,7 +23,6 @@ type ServiceCommands interface {
 	ClaimServiceCommand(context.Context, session.Credential) (*plugins.ServiceCommand, error)
 	CancelServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
 	ReportServiceCommandResult(context.Context, session.Credential, string, plugins.ReportServiceCommandRequest) (plugins.ServiceCommand, error)
-	ReportServiceCommandEvidence(context.Context, session.Credential, string, plugins.ReportServiceCommandRequest) (plugins.ServiceCommandReportResult, error)
 	GetServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
 	ListServiceCommandsOrdered(context.Context, session.Session, plugins.ServiceCommandListOptions) (plugins.ServiceCommandPage, error)
 }
@@ -55,7 +54,6 @@ type serviceCommandDocument struct {
 	TerminalCode      string                       `json:"terminal_code,omitempty"`
 	TerminalSummary   string                       `json:"terminal_summary,omitempty"`
 	Result            json.RawMessage              `json:"result,omitempty"`
-	EffectAuthority   *chat.EffectAuthority        `json:"effect_authority,omitempty"`
 }
 
 func serviceCommandToDocument(value plugins.ServiceCommand) serviceCommandDocument {
@@ -73,9 +71,6 @@ func serviceCommandToDocument(value plugins.ServiceCommand) serviceCommandDocume
 	}
 	if value.TerminalAt != nil {
 		document.TerminalAt = formatTime(*value.TerminalAt)
-	}
-	if value.State == plugins.ServiceCommandDispatched && (value.OperationID == "worker.spawn" || value.OperationID == "worker.enroll" || value.OperationID == "controller.acquire" || value.OperationID == "worker.clear") {
-		document.EffectAuthority = &chat.EffectAuthority{CommandID: value.ID, Epoch: value.EffectEpoch}
 	}
 	return document
 }
@@ -348,19 +343,12 @@ func (server *Server) reportServiceCommandResult(writer http.ResponseWriter, req
 		writeError(writer, mapError(err))
 		return
 	}
-	result, err := server.serviceCommands.ReportServiceCommandEvidence(
-		request.Context(), credential, request.PathValue("command_id"), body,
-	)
+	command, err := server.serviceCommands.ReportServiceCommandResult(request.Context(), credential, request.PathValue("command_id"), body)
 	if err != nil {
-		mapped := mapPluginError(err)
-		if result.Report.Application == "conflict_recorded" {
-			writeReportError(writer, mapped, result.Report)
-		} else {
-			writeError(writer, mapped)
-		}
+		writeError(writer, mapPluginError(err))
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(result.Command), "report": result.Report})
+	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(command)})
 }
 
 func waitTestServiceReportGate(ctx context.Context) error {

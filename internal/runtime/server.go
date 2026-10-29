@@ -67,7 +67,6 @@ type healthDocument struct {
 type workHoldsDocument struct {
 	ObservedAt      string `json:"observed_at"`
 	CommandDispatch int64  `json:"command_dispatch"`
-	ControlOutbox   int64  `json:"control_outbox"`
 	ManagerWork     int64  `json:"manager_work"`
 }
 
@@ -611,7 +610,6 @@ func (server *childServer) health(writer http.ResponseWriter, request *http.Requ
 			document.WorkHolds = &workHoldsDocument{
 				ObservedAt:      observation.ObservedAt.UTC().Format(time.RFC3339Nano),
 				CommandDispatch: observation.Counts.CommandDispatch,
-				ControlOutbox:   observation.Counts.ControlOutbox,
 				ManagerWork:     observation.Counts.ManagerWork,
 			}
 		}

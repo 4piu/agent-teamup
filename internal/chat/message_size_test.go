@@ -42,12 +42,13 @@ func TestSendSizeLimitsNameTheSettingAndSpareReplays(t *testing.T) {
 	}
 }
 
-func TestSendReceiptSizeRefusalRollsBackMailAndWake(t *testing.T) {
+func TestSendReceiptSizeRefusalRollsBackMail(t *testing.T) {
 	for _, text := range []string{strings.Repeat("\"", 16384), strings.Repeat("<&>", 4000), strings.Repeat("\x01", 9500)} {
 		t.Run(fmt.Sprintf("byte-%x", text[0]), func(t *testing.T) {
-			room := newWakeRoom(t)
+			room := newRoomFixture(t)
+			agent := mustAttachAgent(t, room, "size-agent")
 			beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-			request := basicMessageRequest(room.roomFixture, "oversized-receipt", []string{room.agent.Member.ID})
+			request := basicMessageRequest(room, "oversized-receipt", []string{agent.Member.ID})
 			request.ContentText = text
 			_, err := room.repo.SendMessage(room.ctx, room.actor, request)
 			var limit *ErrMessageTooLarge
@@ -62,14 +63,8 @@ func TestSendReceiptSizeRefusalRollsBackMailAndWake(t *testing.T) {
 			if count := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events"); count != beforeEvents {
 				t.Fatalf("events = %d, want %d", count, beforeEvents)
 			}
-			if wakes := room.wakes(t); len(wakes) != 0 {
-				t.Fatalf("refused admission woke recipient: %+v", wakes)
-			}
 			request.ContentText = "shortened"
-			mustSend(t, room.roomFixture, request) // refused key was not committed
-			if wakes := room.wakes(t); len(wakes) != 1 {
-				t.Fatalf("successful retry wakes = %+v", wakes)
-			}
+			mustSend(t, room, request) // refused key was not committed
 		})
 	}
 }
