@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -49,6 +50,7 @@ type p4bRoute struct {
 	badSocket   bool   // point CLAUDE_CODE_MESSAGING_SOCKET at nothing usable
 	tmuxPane    string // set TMUX_PANE
 	tmuxBroken  bool   // the fake tmux display-message fails
+	tmuxForeign bool   // the pane's PID isn't an ancestor of the connector
 	settings    map[string]int64
 	sessionTail string
 }
@@ -81,7 +83,18 @@ func newP4bRoom(t *testing.T, name string, route p4bRoute) *p4bRoom {
 		bin := filepath.Join(harness.root, "fake-bin")
 		_ = os.MkdirAll(bin, 0o700)
 		r.tmuxLog = filepath.Join(harness.root, "tmux.log")
-		display := fmt.Sprintf(`printf '%%s\n' "$4"`)
+		// f9d15e5 (O1): '#{pane_id} #{pane_pid}' prints the pane and its PID;
+		// the test process is an ancestor of the connector it starts.
+		panePID := os.Getpid()
+		if route.tmuxForeign {
+			other := exec.Command("sleep", "600")
+			if err := other.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+			panePID = other.Process.Pid
+		}
+		display := fmt.Sprintf(`printf '%%s %%d\n' "$4" %d`, panePID)
 		if route.tmuxBroken {
 			display = `echo "no server running" >&2; exit 1`
 		}
@@ -328,7 +341,7 @@ func TestP4bOwnTmuxRoute(t *testing.T) {
 		data, _ := os.ReadFile(r.tmuxLog)
 		log = string(data)
 	}
-	re := regexp.MustCompile(`(?s)argv:display-message -p -t %7 #\{pane_id\}\n.*argv:load-buffer -b (teamup-\S+) -\nstdin:(.*?)\nargv:paste-buffer -p -d -b (teamup-\S+) -t %7\nargv:send-keys -t %7 Enter\n`)
+	re := regexp.MustCompile(`(?s)argv:display-message -p -t %7 #\{pane_id\} #\{pane_pid\}\n.*argv:load-buffer -b (teamup-\S+) -\nstdin:(.*?)\nargv:paste-buffer -p -d -b (teamup-\S+) -t %7\nargv:send-keys -t %7 Enter\n`)
 	m := re.FindStringSubmatch(log)
 	if m == nil || m[1] != m[3] || !strings.Contains(m[2], "p4b-tmux-body") || p4bHeader.FindStringSubmatch(m[2]) == nil {
 		t.Fatalf("tmux commands in the interface's order with the prompt on load-buffer's stdin:\n%s", log)
@@ -370,7 +383,10 @@ func (r *p4bRoom) tool(name string, args map[string]any) string {
 
 // interfaces/p4b-own.yaml construction failures: an unusable socket gives
 // `Claude Code's message socket isn't usable: <error>.` and no tmux fallback;
-// an unusable pane gives `The tmux pane <pane> isn't usable: <error>.`
+// an unusable pane gives `The tmux pane <pane> isn't usable: <error>.`; a
+// pane that doesn't run this Claude Code (its PID isn't an ancestor of the
+// connector, f9d15e5 O1) gives `it isn't running this Claude Code` and is
+// never pasted into.
 func TestP4bOwnRouteConstructionFailures(t *testing.T) {
 	t.Run("socket", func(t *testing.T) {
 		r := newP4bRoom(t, "p4b-badsock", p4bRoute{badSocket: true, tmuxPane: "%8", sessionTail: "05", settings: map[string]int64{"normal_delay_ms": 1000}})
@@ -384,6 +400,15 @@ func TestP4bOwnRouteConstructionFailures(t *testing.T) {
 	t.Run("tmux", func(t *testing.T) {
 		r := newP4bRoom(t, "p4b-badpane", p4bRoute{tmuxPane: "%9", tmuxBroken: true, sessionTail: "06", settings: map[string]int64{"normal_delay_ms": 1000}})
 		r.waitDiagnostic(regexp.MustCompile(`^The tmux pane %9 isn't usable: .+\.$`), 10*time.Second)
+	})
+	t.Run("foreign pane", func(t *testing.T) {
+		r := newP4bRoom(t, "p4b-foreignpane", p4bRoute{tmuxPane: "%4", tmuxForeign: true, sessionTail: "11", settings: map[string]int64{"normal_delay_ms": 1000}})
+		r.waitDiagnostic(regexp.MustCompile(`^The tmux pane %4 isn't usable: it isn't running this Claude Code\.$`), 10*time.Second)
+		r.send("p4b-foreignpane-body", "")
+		time.Sleep(4 * time.Second)
+		if data, _ := os.ReadFile(r.tmuxLog); strings.Contains(string(data), "load-buffer") || strings.Contains(string(data), "paste-buffer") {
+			t.Errorf("a pane that doesn't run this Claude Code is never pasted into:\n%s", data)
+		}
 	})
 }
 
