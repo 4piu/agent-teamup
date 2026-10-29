@@ -13,6 +13,8 @@
   .person-head { position: relative; grid-template-columns: minmax(0, 1fr) auto; }
   .person-head .member-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); min-width: 2rem; }
   .person-head .member-actions .ui-button { opacity: 0; }
+  /* The dot keeps the same 2rem hover target as the menu that replaces it. */
+  .person-presence-dot.ui-badge { min-width: 2rem; justify-content: flex-end; }
   .person:hover .member-actions .ui-button, .person:focus-within .member-actions .ui-button, .member-actions .ui-button[aria-expanded="true"] { opacity: 1; }
   .person:hover .person-head:has(.member-actions .ui-button) .person-badge, .person:focus-within .person-head:has(.member-actions .ui-button) .person-badge,
   .person-head:has(.member-actions .ui-button[aria-expanded="true"]) .person-badge { visibility: hidden; }
