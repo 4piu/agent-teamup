@@ -33,7 +33,7 @@ func identifierWords(name string) []string {
 }
 
 func p6ForbiddenName(name string) bool {
-	if name == "ErrSessionFence" || name == "ErrBridgeServiceFence" {
+	if name == "ErrSessionFence" || name == "ErrBridgeServiceFence" || name == "ErrServiceChangeFence" || name == "ErrServicePublicationFence" || name == "ErrServiceSessionFence" {
 		return false
 	}
 	words := " " + strings.Join(identifierWords(name), " ") + " "
