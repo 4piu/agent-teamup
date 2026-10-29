@@ -1262,6 +1262,23 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       spy.mockRestore();
     });
 
+    it.each([false, true])("Refresh retries the failed host read once and preserves a repeated failure: %s",async(stillFails)=>{
+      const spy=warn();
+      const {transport,controller}=await started();
+      const fetch=transport.fetchJSON.bind(transport);
+      const hosts=vi.fn().mockRejectedValueOnce(new HTTPError(503));
+      if(stillFails) hosts.mockRejectedValue(new HTTPError(503));
+      else hosts.mockResolvedValue({hosts:[]});
+      transport.fetchJSON=(async(path:string,init?:RequestInit)=>path==="/api/v1/hosts"?hosts():fetch(path,init)) as typeof transport.fetchJSON;
+      await controller.workers.refreshHosts();
+      expect(controller.current().outOfDate).toBe(true);
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))];
+      await controller.refreshOutOfDate();
+      expect(hosts).toHaveBeenCalledTimes(2);
+      expect(controller.current().outOfDate).toBe(stillFails);
+      controller.stop();spy.mockRestore();
+    });
+
     it("Refresh forgets what failed and reads the room once; what fails again is reported again",async()=>{
       const spy=warn();
       const {transport,controller}=await started();

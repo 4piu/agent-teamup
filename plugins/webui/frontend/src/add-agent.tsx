@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RoomController } from "./state";
 import type { AddExistingWorkerArgs, CreateWorkerArgs, HostAdapter, WorkerCommand, WorkerHost } from "./types";
 import { TransportResponseLostError } from "./transport";
 import { Alert, Button, Dialog, Input, Select } from "./ui";
-import { adapterName, useWorkerCommand, useWorkers, workerFailure, WorkerCommandStatus, WorkerModelFields } from "./worker-ui";
+import { adapterName, useWorkerCommand, useWorkers, workerFailure, WorkerCommandStatus } from "./worker-ui";
 import "./dialog-results.css";
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
-export const memberNameProblem = (name: string) => name.trim() && byteLength(name) > 128 ? "The name is over 128 bytes." : undefined;
+export const memberNameProblem = (name: string) => name.trim() && (Array.from(name.trim()).length > 64 || /\p{Cc}/u.test(name.trim())) ? "Names must be 1–64 characters with no control characters." : undefined;
 export const memberDescriptionProblem = (description: string) => byteLength(description) > 4096 ? "The description is over 4,096 bytes." : undefined;
 export const memberDetailsProblem = (name: string, description: string) => memberNameProblem(name) || memberDescriptionProblem(description);
 export interface WorkerTemplate {
@@ -39,74 +39,61 @@ export function AddAgentForm({ controller, onClose }: {
     onClose: () => void;
 }) {
     const workers = useWorkers(controller), config = useSyncExternalStore(controller.configSettings.subscribe, controller.configSettings.current, controller.configSettings.current);
-    const [chosen, setChosen] = useState<WorkerHost>(), [ready, setReady] = useState(false);
-    useEffect(() => { let current = true; void Promise.all([controller.workers.refreshHosts(), controller.configSettings.load()]).then(() => { if (current)
-        setReady(true); }); return () => { current = false; }; }, [controller]);
-    useEffect(() => { if (ready && !chosen && workers.hostsLoaded && workers.hosts.length === 1)
-        setChosen(workers.hosts[0]); }, [ready, chosen, workers.hostsLoaded, workers.hosts]);
-    if (!chosen && (workers.error || config.error))
-        return <p role="alert">{workers.error ?? config.error}</p>;
-    if (!ready || !workers.hostsLoaded || !config.document)
-        return <p role={workers.error || config.error ? "alert" : "status"}>{workers.error ?? config.error ?? "Loading…"}</p>;
-    if (!chosen && workers.hosts.length === 0)
-        return <p role="status">Managed agents are starting or not running. Check them in Settings.</p>;
-    if (!chosen && workers.hosts.length > 1)
-        return <p role="alert">More than one machine can run agents. Teamup can't choose between them yet.</p>;
-    if (!chosen) return <p role="status">Loading…</p>;
-    // The entry keeps the host report read when it opened. Later host hints must not replace an admitted form.
-    const host = chosen, templates = availableTemplates(config.document.templates, host);
-    return <AddOnHost key={host.host_id} host={host} templates={templates} controller={controller} onClose={onClose}/>;
-}
-function AddOnHost({ host, templates, controller, onClose }: {
-    host: WorkerHost;
-    templates: Array<{
-        key: string;
-        value: WorkerTemplate;
-    }>;
-    controller: RoomController;
-    onClose: () => void;
-}) {
-    const [locked, setLocked] = useState(false);
+    const [answered, setAnswered] = useState(false), [readRound, setReadRound] = useState(0), alive = useRef(true);
+    const load = useCallback(async () => {
+        await Promise.all([controller.workers.refreshHosts(), controller.configSettings.load()]);
+        if (alive.current) { setAnswered(true); setReadRound(round => round + 1); }
+    }, [controller]);
+    useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; }; }, [load]);
+    const [admitted, setAdmitted] = useState<{host: WorkerHost; templates: ReturnType<typeof availableTemplates>}>();
+    // Once submitted, host hints cannot replace the operation's report or its entry.
+    const currentHost = workers.hosts.length === 1 ? workers.hosts[0] : undefined;
+    const host = admitted?.host ?? currentHost;
+    const templates = admitted?.templates ?? (host ? availableTemplates(config.document?.templates, host) : []);
+    const state = admitted ? "ready" : !answered ? "loading" : workers.hostsError || config.error ? "failed"
+        : workers.hosts.length === 0 ? "no_host" : workers.hosts.length > 1 ? "many_hosts" : templates.length === 0 ? "no_template" : "ready";
+    const ready = state === "ready";
     const [template, setTemplate] = useState(templates[0]?.key ?? ""), [mode, setMode] = useState<"create" | "add_existing">("create");
-    const selected = templates.find(item => item.key === template), adapter = host.report?.adapters.find(item => item.adapter === selected?.value.adapter);
-    return <div className="compact-form"><label>Template<Select disabled={locked} value={template} onChange={event => setTemplate(event.target.value)}>{templates.map(item => <option key={item.key} value={item.key}>{item.key}</option>)}</Select></label>
-  {selected && <p>App: {adapterName(selected.value.adapter)}</p>}
-  <label>Add<Select disabled={locked} value={mode} onChange={event => setMode(event.target.value as typeof mode)}><option value="create">Start new</option><option value="add_existing">Add existing</option></Select></label>
-  {selected && adapter ? <AddEntry key={`${template}:${mode}`} template={selected} adapter={adapter} host={host} mode={mode} controller={controller} onDone={onClose} onLock={setLocked}/> : <div className="dialog-actions"><Button variant="outline" type="button" onClick={onClose}>Cancel</Button><Button disabled>{mode === "create" ? "Create" : "Add"}</Button></div>}
- </div>;
-}
-function AddEntry({ template, adapter, host, mode, controller, onDone, onLock }: {
-    template: {
-        key: string;
-        value: WorkerTemplate;
-    };
-    adapter: HostAdapter;
-    host: WorkerHost;
-    mode: "create" | "add_existing";
-    controller: RoomController;
-    onDone: () => void;
-    onLock: (locked: boolean) => void;
-}) {
-    const defaults = initialModel(template.value, adapter), [model, setModel] = useState(defaults.model), [effort, setEffort] = useState(defaults.effort), [folder, setFolder] = useState(host.report!.default_folder), [conversation, setConversation] = useState(""), [name, setName] = useState(""), [description, setDescription] = useState("");
+    const selected = ready ? templates.find(item => item.key === template) ?? templates[0] : undefined;
+    const adapter = host?.report?.adapters.find(item => item.adapter === selected?.value.adapter);
+    const [model, setModel] = useState(""), [effort, setEffort] = useState(""), [folder, setFolder] = useState(""), [conversation, setConversation] = useState(""), [name, setName] = useState(""), [description, setDescription] = useState("");
+    const configured = useRef(""), folderHost = useRef("");
+    useEffect(() => {
+        if (!ready || !host || !selected || !adapter) return;
+        const key = `${host.host_id}:${selected.key}`;
+        if (configured.current !== key) {
+            configured.current = key;
+            const defaults = initialModel(selected.value, adapter);
+            setModel(defaults.model); setEffort(defaults.effort); setConversation("");
+        }
+        if (folderHost.current !== host.host_id) { folderHost.current = host.host_id; setFolder(host.report!.default_folder); }
+    }, [ready, host, selected, adapter]);
     const [submitted, setSubmitted] = useState<WorkerCommand>(), command = useWorkerCommand(controller, submitted), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState<string>();
     const request = useRef<{
         kind: typeof mode;
         args: CreateWorkerArgs | AddExistingWorkerArgs;
         key: string;
-    } | undefined>(undefined), alive = useRef(true);
-    useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+    } | undefined>(undefined);
     useEffect(() => { if (command?.state === "done")
-        onDone(); }, [command?.state, onDone]);
+        onClose(); }, [command?.state, onClose]);
     const terminal = command?.state === "failed" || command?.state === "refused", locked = busy || uncertain || Boolean(command && !terminal);
-    useEffect(() => { onLock(locked); return () => onLock(false); }, [locked, onLock]);
-    const chosen = adapter.models.find(item => item.model === model), problem = memberDetailsProblem(name, description);
-    const valid = Boolean(name.trim() && !problem && (mode === "create" ? folder.trim() && chosen && (!chosen.efforts.length || chosen.efforts.includes(effort)) : adapter.candidates.some(item => item.conversation === conversation)));
+    useEffect(() => {
+        if (locked || state !== "failed" && state !== "no_host") return;
+        const timer = setTimeout(() => { void load(); }, 5000);
+        return () => clearTimeout(timer);
+    }, [state, readRound, locked, load]);
+    const chosen = adapter?.models.find(item => item.model === model), efforts = chosen?.efforts ?? [], problem = memberDetailsProblem(name, description);
+    const valid = Boolean(ready && name.trim() && !problem && (mode === "create" ? folder.trim() && chosen && (!efforts.length || efforts.includes(effort)) : adapter?.candidates.some(item => item.conversation === conversation)));
+    const placeholder = state === "loading" ? "Loading…" : "Unavailable";
+    const status = state === "failed" ? "Couldn't load the agent choices. Trying again…" : state === "no_host" ? "Managed agents are starting or not running. Check them in Settings." : state === "many_hosts" ? "More than one machine can run agents. Teamup can't choose between them yet." : state === "no_template" ? "No template uses an app on this machine." : "";
     async function submit() {
         if (busy || command && !terminal)
             return;
         if (!uncertain) {
-            const common = { host: host.host_id, template: template.key, display_name: name.trim(), description };
-            request.current = { kind: mode, key: crypto.randomUUID(), args: mode === "create" ? { ...common, folder, model, effort: chosen?.efforts.length ? effort : null } : { ...common, adapter: template.value.adapter, conversation } };
+            if (!host || !selected || !adapter) return;
+            setAdmitted({host, templates});
+            const common = { host: host.host_id, template: selected.key, display_name: name.trim(), description };
+            request.current = { kind: mode, key: crypto.randomUUID(), args: mode === "create" ? { ...common, folder, model, effort: efforts.length ? effort : null } : { ...common, adapter: selected.value.adapter, conversation } };
         }
         const sent = request.current!;
         setBusy(true);
@@ -131,8 +118,15 @@ function AddEntry({ template, adapter, host, mode, controller, onDone, onLock }:
     }
     return <form className="compact-form" onSubmit={event => { event.preventDefault(); if (valid || uncertain)
         void submit(); }}><fieldset className="add-agent-entry" disabled={locked}>
-  {mode === "create" ? <><WorkerModelFields adapter={adapter} model={model} effort={effort} onModel={value => { setModel(value); setEffort(""); }} onEffort={setEffort}/><label>Folder<Input required value={folder} onChange={event => setFolder(event.target.value)}/></label></> : <label>Conversation<Select value={conversation} onChange={event => setConversation(event.target.value)}><option value="" disabled>Choose a conversation</option>{adapter.candidates.map(item => <option key={item.conversation} value={item.conversation}>{item.title} · {item.folder}</option>)}</Select></label>}
+  <label>Template<Select disabled={locked || !ready} value={selected?.key ?? ""} onChange={event => setTemplate(event.target.value)}>{ready ? templates.map(item => <option key={item.key} value={item.key}>{item.key}</option>) : <option value="">{placeholder}</option>}</Select></label>
+  <p className="agent-app">App: {selected ? adapterName(selected.value.adapter) : placeholder}</p>
+  <label>Add<Select disabled={locked} value={mode} onChange={event => setMode(event.target.value as typeof mode)}><option value="create">Start new</option><option value="add_existing">Add existing</option></Select></label>
+  {mode === "create" ? <>
+   <label>Model<Select disabled={!ready} value={ready ? model : ""} onChange={event => {setModel(event.target.value);setEffort("");}}>{ready ? <><option value="" disabled>Choose a model</option>{adapter?.models.map(item => <option key={item.model} value={item.model}>{item.model}</option>)}</> : <option value="">{placeholder}</option>}</Select></label>
+   <label>Effort<Select disabled={!ready || !efforts.length} value={ready && efforts.length ? effort : ""} onChange={event => setEffort(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : efforts.length ? <><option value="" disabled>Choose effort</option>{efforts.map(value => <option key={value} value={value}>{value}</option>)}</> : <option value="">Not offered by this model</option>}</Select></label>
+   <label>Folder<Input required disabled={!ready} value={ready ? folder : ""} onChange={event => setFolder(event.target.value)}/></label>
+  </> : <label>Conversation<Select disabled={!ready || !adapter?.candidates.length} value={ready ? conversation : ""} onChange={event => setConversation(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : adapter?.candidates.length ? <><option value="" disabled>Choose a conversation</option>{adapter.candidates.map(item => <option key={item.conversation} value={item.conversation}>{item.title} · {item.folder}</option>)}</> : <option value="">No conversations to add</option>}</Select></label>}
   <label>Name<Input required value={name} onChange={event => setName(event.target.value)}/></label><label>Description<Input value={description} onChange={event => setDescription(event.target.value)}/></label>
- </fieldset>{problem && <p role="alert">{problem}</p>}{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={mode === "create" ? name.trim() : undefined}/>}
- <div className="dialog-actions"><Button type="button" variant="outline" onClick={onDone}>Cancel</Button><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? "Retry the same change" : mode === "create" ? "Create" : "Add"}</Button></div></form>;
+ </fieldset><p className="agent-choice-status" role="status" title={status}>{status}</p>{problem && <p role="alert">{problem}</p>}{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={mode === "create" ? name.trim() : undefined}/>}
+ <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? "Retry the same change" : mode === "create" ? "Create" : "Add"}</Button></div></form>;
 }

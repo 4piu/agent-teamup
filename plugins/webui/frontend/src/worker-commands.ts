@@ -4,6 +4,7 @@ import { failureText } from "./failure";
 export interface WorkerView {
     hosts: WorkerHost[];
     hostsLoaded: boolean;
+    hostsError?: string;
     error?: string;
     commands: Record<string, WorkerCommand>;
     latest: Record<string, string>;
@@ -63,7 +64,7 @@ export class WorkerCommands {
                 hosts: WorkerHost[];
             }>("/api/v1/hosts");
             if (this.currentGeneration(generation))
-                this.publish({ hosts: result.hosts, hostsLoaded: true });
+                this.publish({ hosts: result.hosts, hostsLoaded: true, hostsError: undefined });
         });
     }
     refreshLatest(member: string): Promise<void> {
@@ -144,7 +145,7 @@ export class WorkerCommands {
                 }
                 catch (error) {
                     if (this.currentGeneration(generation)) {
-                        this.publish({ error: failureText(error) });
+                        this.publish({ error: failureText(error), ...(key === "hosts" ? { hostsError: failureText(error) } : {}) });
                         this.readFailed(`worker:${key}`, error);
                     }
                 }

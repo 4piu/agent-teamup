@@ -73,7 +73,7 @@ export class ConfigSettingsStore {
       const document = await this.transport.fetchJSON<ConfigDocument>("/api/v1/config");
       if (request !== this.read) return;
       this.confirmed?.(document);this.publish({document,error:undefined});return document;
-    } catch (error) {if (request === this.read) this.publish({error:failureText(error)});}
+    } catch (error) {if (request === this.read) {console.warn("Configuration read failed", error);this.publish({error:failureText(error)});}}
   }
   async loadPlugins(): Promise<void> {
     try {const result = await this.transport.fetchJSON<{plugins:PluginStatus[]}>("/api/v1/plugins");this.publish({plugins:result.plugins,pluginError:undefined,pluginsLoading:false});}

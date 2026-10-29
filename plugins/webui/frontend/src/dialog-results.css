@@ -12,6 +12,8 @@ div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
 /* Add agent's operation-defining controls share one disabled fieldset; it
    lays them out exactly as the form does. */
 .add-agent-entry { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
+.agent-app { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-choice-status { margin: 0; height: 1.5em; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* A frozen entry looks frozen (contract D4): a tinted, dashed field and a
    not-allowed cursor, while its values keep the normal ink, so they stay

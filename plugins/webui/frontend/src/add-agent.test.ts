@@ -12,10 +12,16 @@ const host: WorkerHost = { host_id: "svc_h", display_name: "Local", report: { de
 const templates = { second: { adapter: "claude-stream-json", model: "listed", reasoning_effort: "high" }, first: { adapter: "codex-app-server", model: "other" } };
 const command: WorkerCommand = { command_id: "wcmd_a", member_id: "mem_a", kind: "create", args: {}, sender: { kind: "operator", member_id: null }, state: "pending", result_text: null, created_at: "2026-10-29T14:00:00Z", finished_at: null };
 let cleanup = () => { };
-afterEach(() => cleanup());
-it("uses template key order and only listed model/effort defaults", () => { expect(availableTemplates(templates, host).map(item => item.key)).toEqual(["second"]); expect(initialModel(templates.second as never, adapter)).toEqual({ model: "listed", effort: "high" }); expect(initialModel({ adapter: adapter.adapter, model: "missing", reasoning_effort: "high" }, adapter)).toEqual({ model: "", effort: "" }); expect(memberDetailsProblem("é".repeat(65), "")).toContain("128 bytes"); });
-async function mount(hosts = [host]) {
-    const fetchJSON = vi.fn(async (path: string, init?: RequestInit): Promise<unknown> => path === "/api/v1/hosts" ? { hosts } : path === "/api/v1/config" ? { revision: "r1", entries: [], templates, plugins: {}, problems: [] } : path === "/api/v1/workers" ? { member_id: "mem_a", command } : command);
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+it("uses template key order and only listed model/effort defaults", () => { expect(availableTemplates(templates, host).map(item => item.key)).toEqual(["second"]); expect(initialModel(templates.second as never, adapter)).toEqual({ model: "listed", effort: "high" }); expect(initialModel({ adapter: adapter.adapter, model: "missing", reasoning_effort: "high" }, adapter)).toEqual({ model: "", effort: "" }); });
+it.each(["界".repeat(50), "界".repeat(64), "😀".repeat(64)])("D-R8 accepts valid Unicode worker names: %s", name => {
+    expect(memberDetailsProblem(name, "")).toBeUndefined();
+});
+it.each(["a".repeat(65), "a\u0000b", "a\u0085b"])("D-R8 refuses invalid worker names with its exact text: %s", name => {
+    expect(memberDetailsProblem(name, "")).toBe("Names must be 1–64 characters with no control characters.");
+});
+async function mount(hosts = [host], pending: {hostResult?: Promise<unknown>; configResult?: Promise<unknown>} = {}) {
+    const fetchJSON = vi.fn(async (path: string, init?: RequestInit): Promise<unknown> => path === "/api/v1/hosts" ? pending.hostResult ?? { hosts } : path === "/api/v1/config" ? pending.configResult ?? { revision: "r1", entries: [], templates, plugins: {}, problems: [] } : path === "/api/v1/workers" ? { member_id: "mem_a", command } : command);
     const controller = new RoomController({ fetchJSON, later: () => 1, cancelLater: () => { } } as unknown as RoomTransport), element = document.createElement("div");
     document.body.append(element);
     const root = createRoot(element), done = vi.fn();
@@ -55,7 +61,70 @@ it("a lost Create retries identical args and key while template/mode remain lock
     expect(posts).toHaveLength(2);
     expect(posts[1][1]).toEqual(posts[0][1]);
 });
-it.each([[[], "Managed agents are starting or not running. Check them in Settings."], [[host, { ...host, host_id: "svc_second" }], "More than one machine can run agents. Teamup can't choose between them yet."]] as const)("does not invent a host choice", async (hosts, text) => { const { element } = await mount([...hosts]); expect(element.textContent).toBe(text); expect(element.querySelector("form")).toBeNull(); });
+it.each([[[], "Managed agents are starting or not running. Check them in Settings."], [[host, { ...host, host_id: "svc_second" }], "More than one machine can run agents. Teamup can't choose between them yet."]] as const)("does not invent a host choice", async (hosts, text) => { const { element } = await mount([...hosts]); expect(element.querySelector('[role="status"]')?.textContent).toBe(text); expect(element.querySelector("form")).not.toBeNull(); expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true); expect(element.textContent).toContain("Cancel"); });
+
+it.each(["hostResult", "configResult"] as const)("R-46a mounts the full form before %s answers and keeps its drafts and nodes", async key => {
+    let resolve!: (value: unknown) => void;
+    const pending = {[key]: new Promise<unknown>(done => { resolve = done; })};
+    const {element, fetchJSON} = await mount([host], pending);
+    const form = element.querySelector("form");
+    expect(form).not.toBeNull();
+    for (const text of ["Template", "Model", "Effort"]) {
+        const select = label(element, text).querySelector("select")!;
+        expect(select.disabled).toBe(true); expect(select.options[0].text).toBe("Loading…");
+    }
+    expect(label(element, "Folder").querySelector("input")!.disabled).toBe(true);
+    expect(element.textContent).toContain("App: Loading…");
+    expect(element.querySelector('[role="status"]')!.textContent).toBe("");
+    await input(element,"Name","Retained name"); await input(element,"Description","Retained description");
+    const name = label(element,"Name").querySelector("input");
+    expect(fetchJSON.mock.calls.slice(0,2).map(([path])=>path)).toEqual(["/api/v1/hosts","/api/v1/config"]);
+    await act(async()=>resolve(key === "hostResult" ? {hosts:[host]} : {revision:"r1",entries:[],templates,plugins:{},problems:[]}));
+    expect(element.querySelector("form")).toBe(form);
+    expect(label(element,"Name").querySelector("input")).toBe(name);
+    expect(name!.value).toBe("Retained name");
+    expect(label(element,"Description").querySelector("input")!.value).toBe("Retained description");
+    expect(label(element,"Folder").querySelector("input")!.value).toBe("/project");
+});
+
+it("R-46a retries both reads after failure at five seconds and cancels its timer on close", async()=>{
+    vi.useFakeTimers(); const warn=vi.spyOn(console,"warn").mockImplementation(()=>{});
+    const failure=new Error("raw host failure"), pending:{hostResult:Promise<unknown>}={hostResult:Promise.reject(failure)};
+    const {element,fetchJSON}=await mount([host],pending);
+    expect(element.querySelector('[role="status"]')!.textContent).toBe("Couldn't load the agent choices. Trying again…");
+    expect(warn.mock.calls.flat()).toContain(failure);
+    await input(element,"Name","Preserved");
+    pending.hostResult=Promise.resolve({hosts:[host]});
+    await act(async()=>vi.advanceTimersByTimeAsync(4999)); expect(fetchJSON).toHaveBeenCalledTimes(2);
+    await act(async()=>vi.advanceTimersByTimeAsync(1));
+    expect(fetchJSON.mock.calls.filter(([path])=>path==="/api/v1/hosts")).toHaveLength(2);
+    expect(fetchJSON.mock.calls.filter(([path])=>path==="/api/v1/config")).toHaveLength(2);
+    expect(label(element,"Name").querySelector("input")!.value).toBe("Preserved");
+    expect(element.querySelector('[role="status"]')!.textContent).toBe("");
+    cleanup(); cleanup=()=>{}; expect(vi.getTimerCount()).toBe(0);
+});
+
+it("R-46a retries no-host but never many-host or no-template states",async()=>{
+    vi.useFakeTimers();
+    let mounted=await mount([]); expect(vi.getTimerCount()).toBe(1);
+    cleanup();cleanup=()=>{}; expect(vi.getTimerCount()).toBe(0);
+    mounted=await mount([host,{...host,host_id:"svc_two"}]); expect(vi.getTimerCount()).toBe(0);
+    cleanup();cleanup=()=>{};
+    mounted=await mount([{...host,report:{...host.report!,adapters:[]}}]);
+    expect(mounted.element.querySelector('[role="status"]')!.textContent).toBe("No template uses an app on this machine.");
+    expect(vi.getTimerCount()).toBe(0);
+});
+
+it("R-46a keeps the Effort row for models without efforts and explains empty Conversation choices",async()=>{
+    const {element}=await mount([{...host,report:{...host.report!,adapters:[{...adapter,models:[{model:"listed",efforts:[]}],candidates:[]}]}}]);
+    const effort=label(element,"Effort").querySelector("select")!;
+    expect(effort.disabled).toBe(true);expect(effort.options[0].text).toBe("Not offered by this model");
+    await input(element,"Name","Ada");expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
+    await act(async()=>{const mode=label(element,"Add").querySelector("select")!;mode.value="add_existing";mode.dispatchEvent(new Event("change",{bubbles:true}));});
+    const conversation=label(element,"Conversation").querySelector("select")!;
+    expect(conversation.disabled).toBe(true);expect(conversation.options[0].text).toBe("No conversations to add");
+    expect(label(element,"Name").querySelector("input")!.value).toBe("Ada");
+});
 it("Add existing requires a reported conversation and sends the template's manifest adapter", async () => {
     const { element, fetchJSON } = await mount();
     await act(async () => { const mode = label(element, "Add").querySelector("select")!; mode.value = "add_existing"; mode.dispatchEvent(new Event("change", { bubbles: true })); });

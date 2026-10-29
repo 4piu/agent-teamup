@@ -1307,9 +1307,10 @@ export class RoomController {
 
   /** Refresh on the out-of-date notice: forgets what failed and reads the room again once; whatever fails again is reported again. */
   async refreshOutOfDate(): Promise<void> {
+    const retryHosts = this.staleReads.has("worker:hosts");
     this.staleReads.clear();
     this.patch({outOfDate: false});
-    await Promise.all([this.resynchronize("refresh"), this.refreshQuestionCount(), this.sidebarOrder.load()]);
+    await Promise.all([this.resynchronize("refresh"), this.refreshQuestionCount(), this.sidebarOrder.load(), ...(retryHosts ? [this.workers.refreshHosts()] : [])]);
   }
 
   /**
