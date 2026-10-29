@@ -3,6 +3,7 @@
 package followup
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -102,5 +103,119 @@ func TestP6S2ResourcesResetAndRuntimeEvents(t *testing.T) {
 		if strings.Contains(line, "service_generation") {
 			t.Errorf("no event carries service_generation: %s", line)
 		}
+	}
+}
+
+type p6SvcCommand struct {
+	CommandID       string  `json:"command_id"`
+	State           string  `json:"state"`
+	TerminalCode    *string `json:"terminal_code"`
+	TerminalSummary *string `json:"terminal_summary"`
+}
+
+func decodeSvcCommand(t *testing.T, body string) p6SvcCommand {
+	t.Helper()
+	var doc struct {
+		Command p6SvcCommand `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("service command document: %v %s", err, body)
+	}
+	return doc.Command
+}
+
+// S4 (room.md §4, room-api.yaml service-commands): generic service commands
+// go accepted → dispatched (claimed by the live session) → succeeded; a
+// claiming session that ends leaves the command outcome_unknown with
+// session_ended and its text, which a later session can't change (409
+// not_this_session); an accepted command outlives its requester's session
+// and is claimable; no effect, cancel or abandon field remains.
+func TestP6S4GenericServiceCommands(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	h := f.installFakeHost("fu.plain", "Plain Service")
+	submit := func(handle, resource string) p6SvcCommand {
+		t.Helper()
+		res := f.do(http.MethodPost, "/v1/services/"+h.serviceID+"/commands", handle, map[string]any{
+			"operation_id": "fixture.resource.read", "operation_version": 1, "arguments": map[string]any{"resource_id": resource}})
+		if res.Status != http.StatusCreated && res.Status != http.StatusOK {
+			t.Fatalf("submit = %d %s", res.Status, res.Body)
+		}
+		return decodeSvcCommand(t, string(res.Body))
+	}
+	read := func(id string) (p6SvcCommand, string) {
+		t.Helper()
+		res := f.do(http.MethodGet, "/v1/service-commands/"+id, f.operator(), nil)
+		return decodeSvcCommand(t, string(res.Body)), string(res.Body)
+	}
+	report := func(id string) hostReply {
+		return h.call(http.MethodPost, "/v1/service-commands/"+id+":report-result", map[string]any{
+			"report_key": "p6-s4-" + id, "kind": "ordinary", "outcome": "succeeded", "result": map[string]any{"service_generation": 1, "resource_id": "item_1", "resource_revision": 1}})
+	}
+	// accepted → dispatched → succeeded
+	first := submit(f.operator(), "item_1")
+	if first.State != "accepted" {
+		t.Errorf("a submitted command is accepted: %+v", first)
+	}
+	claim := h.call(http.MethodPost, "/v1/service-commands:claim", map[string]any{})
+	if claim.Status != http.StatusOK || decodeSvcCommand(t, claim.Body).State != "dispatched" {
+		t.Fatalf("the live session claims it, dispatched: %d %s", claim.Status, claim.Body)
+	}
+	if rep := report(first.CommandID); rep.Status != http.StatusOK {
+		t.Errorf("the claiming session reports: %d %s", rep.Status, rep.Body)
+	}
+	if got, body := read(first.CommandID); got.State != "succeeded" {
+		t.Errorf("the report makes it succeeded: %s", body)
+	} else {
+		for _, gone := range []string{"effect_authority", "effect_epoch", "cancel", "abandon", "forced"} {
+			if strings.Contains(body, gone) {
+				t.Errorf("no %s field or state remains: %s", gone, body)
+			}
+		}
+	}
+	// the claiming session ends before a result
+	second := submit(f.operator(), "item_2")
+	if claim := h.call(http.MethodPost, "/v1/service-commands:claim", map[string]any{}); claim.Status != http.StatusOK {
+		t.Fatalf("claim the second command: %d %s", claim.Status, claim.Body)
+	}
+	old := readState(t, h.dir, "session_handle")
+	restartService(f, "fu.plain", h.dir, old)
+	f.waitFor(actionTimeout, func() bool { got, _ := read(second.CommandID); return got.State != "dispatched" }, "the dispatched command to finish when its session ended")
+	got, body := read(second.CommandID)
+	if got.State != "outcome_unknown" || got.TerminalCode == nil || *got.TerminalCode != "session_ended" ||
+		got.TerminalSummary == nil || *got.TerminalSummary != "The service stopped before it finished this command." {
+		t.Errorf("want outcome_unknown, session_ended, `The service stopped before it finished this command.`: %s", body)
+	}
+	late := report(second.CommandID)
+	if late.Status != http.StatusConflict || late.code() != "not_this_session: This command was claimed by an earlier session of the service." {
+		t.Errorf("a report from a later session: want 409 not_this_session, got %d %s", late.Status, late.Body)
+	}
+	if after, _ := read(second.CommandID); after.State != "outcome_unknown" {
+		t.Errorf("a new session never resolves an outcome_unknown command: %+v", after)
+	}
+	// the requester's session ends while the command is accepted
+	requester := f.operator()
+	third := submit(requester, "item_3")
+	if end := f.do(http.MethodDelete, "/v1/session", requester, nil); end.Status >= 300 {
+		t.Fatalf("fixture precondition: end the requester's session: %d %s", end.Status, end.Body)
+	}
+	claimed := h.call(http.MethodPost, "/v1/service-commands:claim", map[string]any{})
+	if claimed.Status != http.StatusOK || decodeSvcCommand(t, claimed.Body).CommandID != third.CommandID {
+		t.Errorf("an accepted command survives its requester's session and is claimable: %d %s", claimed.Status, claimed.Body)
+	}
+}
+
+// S5 (room.md §5), the status half: the room's status carries no
+// work_holds. (The idle half, a dispatched command not holding the room up,
+// needs a room without the fixture's hold; not coded here.)
+func TestP6S5NoWorkHolds(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	out, _, code := f.run("server", "status", "--json")
+	if code != 0 {
+		t.Fatalf("fixture precondition: server status: exit %d %s", code, out)
+	}
+	if strings.Contains(out, "work_holds") {
+		t.Errorf("the status has no work_holds (room.md §5): %s", out)
 	}
 }
