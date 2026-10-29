@@ -1,0 +1,35 @@
+# Interface for slice P4c-own (Codex in a session the person runs). Normative; behaviour in system/connector.md §4.1 and §5.
+# Not an HTTP interface: the boundaries are one child process and one log file.
+version: "2026-10-29"
+handover:
+  exec:
+    argv: ["codex", "queue", "--thread", "<thread id>", "--message", "<prompt>"]
+    prompt: "the FMT-31 landing text, UTF-8, one argument, at most 131071 bytes"
+    environment: "inherited from the connector"
+    timeout_ms: 30000
+  outcomes:   # evaluated in this order
+    - when: "codex can't be executed (exec error, e.g. E2BIG or ENOENT)"
+      result: refused
+      diagnostic: "Codex couldn't be started: <error>."
+    - when: "no exit within timeout_ms (the process is killed)"
+      result: uncertain
+      diagnostic: "Codex didn't answer within 30 s; the mail will be handed over again."
+    - when: "exit 0 and stdout contains a line starting `Queued message ` followed by an ID"
+      result: accepted
+      diagnostic: null
+    - when: "exit 0 without that line"
+      result: refused
+      diagnostic: "Codex didn't confirm the mail was queued."
+    - when: "non-zero exit, stderr has a non-empty line"
+      result: refused
+      diagnostic: "Codex didn't accept the mail: <first non-empty stderr line>."
+    - when: "non-zero exit, stderr empty"
+      result: refused
+      diagnostic: "Codex didn't accept the mail (exit <status>)."
+  capacity_bytes: 131071
+diagnostics:
+  log_file: "<project>/.teamup/logs/connectors/<member_id>.log (before the first attach: unattached-<pid>.log)"
+  file_mode: "0600"
+  line: "<RFC 3339 UTC time with milliseconds> <diagnostic text>\n"
+  stderr: "the same line"
+  status_tool: "`Recent problems:` then the last 10 lines, newest first, one per line; persistent warnings first"

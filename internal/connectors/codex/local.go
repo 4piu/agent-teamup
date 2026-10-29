@@ -30,9 +30,6 @@ type localRoom struct {
 	pushMu        sync.Mutex
 	pushStarted   bool
 
-	// The one waiting follow-up this BYOC session holds in the native queue.
-	hint queuedHint
-
 	// The admitted wake worker exclusively owns native activity observation.
 	lastStatusRefresh time.Time
 	nativeActivity    nativeActivity
@@ -135,7 +132,14 @@ func (room *localRoom) startPush() error {
 	if room.pushStarted {
 		return nil
 	}
-	if err := room.Room.StartWorker(room.wakes); err != nil {
+	if room.managedDriver == nil {
+		if err := room.Room.StartDelivery(ownQueuePort{room: room}); err != nil {
+			return err
+		}
+		if err := room.Room.StartWorker(room.observeOwnSession); err != nil {
+			return err
+		}
+	} else if err := room.Room.StartWorker(room.wakes); err != nil {
 		return err
 	}
 	room.pushStarted = true

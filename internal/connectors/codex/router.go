@@ -899,13 +899,13 @@ func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest
 }
 
 func (router *byocRouter) status(ctx context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
-	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
+	return router.receiptWithProblems(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
 		if err := room.ensureConnected(ctx); err != nil {
 			return nil, err
 		}
 		attachment := room.Attachment()
 		return map[string]any{"attached": true, "connected": room.isConnected(), "member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch, "native_subject": attachment.NativeSubject}, nil
-	})
+	}, true)
 }
 
 func (router *byocRouter) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.SnapshotRequest) (*mcp.CallToolResult, any, error) {

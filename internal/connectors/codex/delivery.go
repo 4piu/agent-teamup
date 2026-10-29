@@ -1,23 +1,14 @@
 package codex
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"os/exec"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/waketrace"
-)
-
-const (
-	queueCommandTimeout = 15 * time.Second
-	maximumQueueOutput  = 8 << 10
 )
 
 const SteerSuccessBoundary = "Codex accepted the content-free wake-up for the manager-owned active turn; no mailbox read is claimed."
@@ -162,23 +153,6 @@ func (room *localRoom) submitMailboxWakeFrom(ctx context.Context, pending *pendi
 		return true
 	}
 	activity := room.nativeActivity.Status
-	if room.managedDriver == nil {
-		// A queued submission runs only after the active turn, so a hint
-		// queued now would announce mail the agent may have read by then.
-		if activity == "busy" {
-			room.traceWakeDeferred(pending)
-			return false
-		}
-		text, current := room.currentMailboxLine(ctx, wake)
-		if current {
-			pending.atIdle = true
-			room.traceWake(pending, "queue_attempt", "")
-			outcome := room.queueHint(ctx, text)
-			room.traceWake(pending, "queue_result", outcome.state)
-			room.reportNativeWake(ctx, wake, outcome)
-		}
-		return true
-	}
 	if activity == "busy" && wake.Kind == "priority" && !pending.steerTried {
 		pending.steerTried = true
 		text, current := room.currentMailboxLine(ctx, wake)
@@ -418,79 +392,3 @@ func runNativeManaged(ctx context.Context, driver ManagedDriver, methodID, wakeI
 	}
 	return nativeQueueOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "The Codex managed driver returned an invalid receipt after native execution may have begun."}
 }
-
-func runNativeQueue(parent context.Context, binary, subject, message string) nativeQueueOutcome {
-	ctx, cancel := context.WithTimeout(parent, queueCommandTimeout)
-	defer cancel()
-	command := exec.CommandContext(ctx, binary, "queue", "--thread", subject, "--message", message)
-	stdout, stderr := &cappedBuffer{limit: maximumQueueOutput}, &cappedBuffer{limit: maximumQueueOutput}
-	command.Stdout, command.Stderr = stdout, stderr
-	if err := command.Start(); err != nil {
-		if errors.Is(err, syscall.E2BIG) {
-			return nativeQueueOutcome{state: "failed", code: "wake_too_large", summary: "The wake-up exceeds this operating system's command argument limit. Nothing was submitted."}
-		}
-		return nativeQueueOutcome{
-			state: "failed", code: "native_not_started",
-			summary: "The Codex queue process could not start; no native queue effect occurred.",
-		}
-	}
-	if err := command.Wait(); err != nil {
-		return nativeQueueOutcome{
-			state: "outcome_unknown", code: "native_result_unknown",
-			summary: "The Codex queue process did not return recognized success after starting; enqueue may have occurred.",
-		}
-	}
-	if stdout.overflow || stderr.overflow {
-		return nativeQueueOutcome{
-			state: "outcome_unknown", code: "native_result_unknown",
-			summary: "The Codex queue process produced an oversized response after starting; enqueue may have occurred.",
-		}
-	}
-	submissionID, ok := parseQueueSuccess(stdout.String(), subject)
-	if !ok {
-		return nativeQueueOutcome{
-			state: "outcome_unknown", code: "native_result_unknown",
-			summary: "The Codex queue process exited successfully without a recognized receipt; enqueue may have occurred.",
-		}
-	}
-	return nativeQueueOutcome{
-		state: "succeeded", code: "native_queue_accepted",
-		summary: "Codex accepted one queued wake-up for the bound thread; reading is not implied.", submissionID: submissionID,
-	}
-}
-
-func parseQueueSuccess(output, subject string) (string, bool) {
-	prefix, suffix := "Queued message ", " for thread "+subject+".\n"
-	if !strings.HasPrefix(output, prefix) || !strings.HasSuffix(output, suffix) {
-		return "", false
-	}
-	identifier := strings.TrimSuffix(strings.TrimPrefix(output, prefix), suffix)
-	if identifier == "" || len(identifier) > 256 || strings.ContainsAny(identifier, " \t\r\n") {
-		return "", false
-	}
-	return identifier, true
-}
-
-type cappedBuffer struct {
-	buffer   bytes.Buffer
-	limit    int
-	overflow bool
-}
-
-func (buffer *cappedBuffer) Write(data []byte) (int, error) {
-	written := len(data)
-	remaining := buffer.limit - buffer.buffer.Len()
-	if remaining > 0 {
-		if len(data) > remaining {
-			_, _ = buffer.buffer.Write(data[:remaining])
-		} else {
-			_, _ = buffer.buffer.Write(data)
-		}
-	}
-	if len(data) > remaining {
-		buffer.overflow = true
-	}
-	return written, nil
-}
-
-func (buffer *cappedBuffer) String() string { return buffer.buffer.String() }

@@ -218,9 +218,17 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 	}
 	attachment := room.Attachment()
 	connector.markOnboarded()
-	return connector.receiptResult(room, statusOutput{
+	base, err := renderStatusReceipt(statusOutput{
 		Attached: true, Connected: connected, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject,
-	}, presentation)
+	}, room, presentation)
+	if err != nil {
+		return nil, nil, err
+	}
+	mailbox, ok := room.(mailboxRoom)
+	if !ok {
+		return nil, nil, errors.New("attached Codex room does not provide mailbox tools")
+	}
+	return connector.present(mailbox, base, presentation)
 }
 
 func (connector *Connector) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.SnapshotRequest) (*mcp.CallToolResult, any, error) {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
@@ -94,11 +95,13 @@ func TestCodexSharedConnectorConformance(t *testing.T) {
 printf 'Queued message shared-receipt for thread %s.\n' "$3"`)
 			case connectortest.DeliveryAfterEffectStartLoss:
 				binary = writeConformanceQueueScript(t, root, "unknown", `printf x >> "$0.effect"
-exit 7`)
+exec sleep 5`)
 			default:
 				t.Fatalf("unknown scenario %q", scenario)
 			}
-			outcome := runNativeQueue(context.Background(), binary, testThreadID, "shared conformance")
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			outcome := runNativeQueue(ctx, binary, testThreadID, "shared conformance")
 			effectStarts := 0
 			if data, err := os.ReadFile(binary + ".effect"); err == nil {
 				effectStarts = len(data)

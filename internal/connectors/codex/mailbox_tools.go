@@ -165,9 +165,6 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 	result, structured, err := connector.present(mailbox, base, p)
 	if err == nil {
 		connectorchat.ReportMailboxSeen(ctx, mailbox, base)
-		if method == "inbox" || method == "message" || method == "acknowledge" {
-			settleQueuedHint(ctx, mailbox)
-		}
 	}
 	return result, structured, err
 }

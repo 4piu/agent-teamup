@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -35,7 +34,7 @@ func TestNativeQueueOutcomeBoundaries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			binary := writeQueueScript(name, script)
 			result := runNativeQueue(context.Background(), binary, subject, "hello")
-			if result.state != "outcome_unknown" || result.submissionID != "" {
+			if result.state != "failed" || result.submissionID != "" {
 				t.Fatalf("outcome = %+v", result)
 			}
 		})
@@ -54,17 +53,15 @@ func TestNativeQueueOutcomeBoundaries(t *testing.T) {
 	}
 }
 
-func TestQueueReceiptParserIsExact(t *testing.T) {
-	valid := "Queued message sub_123 for thread " + testThreadID + ".\n"
-	if identifier, ok := parseQueueSuccess(valid, testThreadID); !ok || identifier != "sub_123" {
-		t.Fatalf("valid receipt = %q %t", identifier, ok)
-	}
+func TestQueueReceiptParserRequiresAnIDOnItsOwnLine(t *testing.T) {
 	for _, output := range []string{
-		strings.TrimSuffix(valid, "\n"),
-		"warning\n" + valid,
-		"Queued message two words for thread " + testThreadID + ".\n",
-		"Queued message sub_123 for thread 223e4567-e89b-12d3-a456-426614174000.\n",
+		"Queued message sub_123", "notice\nQueued message sub_123\n", "Queued message sub_123 for thread other.\n",
 	} {
+		if id, ok := parseQueueSuccess(output, testThreadID); !ok || id != "sub_123" {
+			t.Fatalf("receipt %q = %q %v", output, id, ok)
+		}
+	}
+	for _, output := range []string{"Queued message \n", "warning Queued message sub_123\n", "Queued message\n"} {
 		if _, ok := parseQueueSuccess(output, testThreadID); ok {
 			t.Fatalf("invalid receipt accepted: %q", output)
 		}

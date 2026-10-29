@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -102,7 +101,7 @@ func (room *Room) ensureDeliveryActor() (*deliveryActor, error) {
 		return a, nil
 	}
 	a := &deliveryActor{room: room, events: make(chan deliveryEvent, 1), record: connectorchat.EmptyDeliveryRecord(), now: time.Now,
-		log: func(s string) { fmt.Fprintln(os.Stderr, s) }}
+		log: room.logDiagnostic}
 	room.delivery = a
 	room.mu.Unlock()
 	if err := room.StartWorker(a.runDelivery); err != nil {
@@ -166,7 +165,7 @@ func (room *Room) noteDeliverySchemaViolation(line string) {
 	if a != nil {
 		_ = a.post(room.ctx, deliveryEvent{kind: "schema", diagnostic: line})
 	} else {
-		fmt.Fprintln(os.Stderr, line)
+		room.logDiagnostic(line)
 	}
 }
 
@@ -283,6 +282,9 @@ func (a *deliveryActor) settings() connectorchat.LandingSettings {
 	return cfg
 }
 func (a *deliveryActor) fail(err error) {
+	if a.problemLine != err.Error() {
+		a.log(err.Error())
+	}
 	a.problemLine = err.Error()
 	a.publishDeliveryDiagnostics()
 	if APIErrorCode(err) == "replaced" || APIErrorCode(err) == "not_a_member" || APIErrorCode(err) == "member_dismissed" {
@@ -376,6 +378,7 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 		// Uncertainty remains durable; a subsequent check resolves it through
 		// the port's restart check before any repeated handover.
 		if e.result.Err != nil {
+			a.log(e.result.Err.Error())
 			a.problemLine = e.result.Err.Error()
 			a.publishDeliveryDiagnostics()
 		}
@@ -614,6 +617,9 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	cfg.BatchID = id
 	cfg.Attempt = 1
 	plan := connectorchat.PlanLanding(a.summary, newest, a.record, cfg, a.port.EncodedSize)
+	if plan.CapacityDiagnostic != "" && plan.CapacityDiagnostic != a.capacityLine {
+		a.log(plan.CapacityDiagnostic)
+	}
 	a.capacityLine = plan.CapacityDiagnostic
 	a.publishDeliveryDiagnostics()
 	if plan.Err != nil {
@@ -847,6 +853,7 @@ func (a *deliveryActor) refuse(ctx context.Context, err error) {
 	a.save(ctx, r, "")
 	a.skipPlan = true
 	if err != nil {
+		a.log(err.Error())
 		a.problemLine = err.Error()
 		a.publishDeliveryDiagnostics()
 	}

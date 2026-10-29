@@ -3,8 +3,6 @@ package codex
 import (
 	"context"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -189,116 +187,6 @@ func TestCodexMailboxWakeRefusesRetiredGenerationAndCancellation(t *testing.T) {
 	}
 	if !room.submitMailboxWake(context.Background(), codexTestWake(room.SessionGeneration(), "normal")) || calls != 0 {
 		t.Fatal("closed room entered native")
-	}
-}
-
-func TestCodexBYOCQueuesOnlyTheMailboxSummary(t *testing.T) {
-	root := t.TempDir()
-	log := filepath.Join(root, "native-arguments")
-	binary := filepath.Join(root, "codex")
-	// Preserve each native argument, including whitespace, without using an
-	// external runtime or a model. The queue receipt is only a local result.
-	// This binary has no app-server, so a tracked item cannot be listed and the
-	// second wake adds again.
-	script := "#!/bin/sh\n[ \"$1\" = queue ] || exit 1\nprintf '%s\\n' \"$@\" >> '" + log + "'\nprintf 'Queued message test-submission for thread %s.\\n' \"$3\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	wire := newCodexWire()
-	setCodexUnread(wire, codexOneUnread)
-	room := testSharedCodexRoom(t, wire, nil)
-	room.codexBinary = binary
-	for _, kind := range []string{"normal", "priority"} {
-		pending := codexTestWake(room.SessionGeneration(), kind)
-		if !room.submitMailboxWake(context.Background(), pending) {
-			t.Fatal("BYOC unexpectedly waits for idle")
-		}
-	}
-	arguments, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Both lines render the current summary, not the admission-time hint.
-	line := "queue\n--thread\n" + testThreadID + "\n--message\nTeamup: 1 unread; from Sender. Read inbox.\n"
-	if string(arguments) != line+line {
-		t.Fatalf("native arguments = %q, want %q", arguments, line+line)
-	}
-	for _, request := range wire.Requests() {
-		if strings.Contains(request.Path, "deliver") || (strings.Contains(request.Path, "inbox") && !strings.HasSuffix(request.Path, "/inbox/summary")) {
-			t.Fatalf("queue hint touched content: %+v", request)
-		}
-	}
-}
-
-// A BYOC queue submission runs only after the active turn, so hints wait for
-// the turn to end and are dropped when that turn read the mail.
-func TestCodexBYOCWakeWaitsForTurnAndDropsReadMail(t *testing.T) {
-	root := t.TempDir()
-	log := filepath.Join(root, "native-arguments")
-	binary := filepath.Join(root, "codex")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$5\" >> '" + log + "'\nprintf 'Queued message test-submission for thread %s.\\n' \"$3\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	wire := newCodexWire()
-	setCodexUnread(wire, codexOneUnread)
-	room := testSharedCodexRoom(t, wire, nil)
-	room.codexBinary = binary
-	pending := codexTestWake(room.SessionGeneration(), "normal")
-	room.nativeActivity.Status = "busy"
-	if room.submitMailboxWake(context.Background(), pending) {
-		t.Fatal("busy BYOC thread queued a hint behind its turn")
-	}
-	room.nativeActivity.Status = "idle"
-	setCodexUnread(wire, `{"unread_total":0,"unread_priority":0,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}`)
-	if !room.submitMailboxWake(context.Background(), pending) {
-		t.Fatal("idle BYOC thread kept a hint for read mail")
-	}
-	if _, err := os.Stat(log); !os.IsNotExist(err) {
-		t.Fatalf("a hint for read mail entered native: %v", err)
-	}
-	// An unknown activity (no rollout observed) does not withhold hints.
-	room.nativeActivity.Status = "unknown"
-	setCodexUnread(wire, codexOneUnread)
-	if !room.submitMailboxWake(context.Background(), codexTestWake(room.SessionGeneration(), "normal")) {
-		t.Fatal("unknown activity withheld a hint")
-	}
-	if text, err := os.ReadFile(log); err != nil || string(text) != "Teamup: 1 unread; from Sender. Read inbox.\n" {
-		t.Fatalf("queued = %q %v", text, err)
-	}
-}
-
-func TestCodexSSEWakeWaitsForPushAdmission(t *testing.T) {
-	root := t.TempDir()
-	log := filepath.Join(root, "wake")
-	binary := filepath.Join(root, "codex")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s' \"$5\" > '"+log+"'\nprintf 'Queued message wake for thread %s.\\n' \"$3\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	wire := newCodexWire()
-	reply := codexStreamWakeReply()
-	// The following context event provides a server-visible barrier after
-	// the client has processed the wake. It must still be buffered, not sent.
-	reply.Body += "event: durable.event\ndata: {\"event_type\":\"channel.updated\"}\n\n"
-	wire.Set("room", "GET", "/v1/events", reply)
-	setCodexUnread(wire, `{"unread_total":1,"unread_priority":0,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}`)
-	room := testSharedCodexRoom(t, wire, nil)
-	room.codexBinary = binary
-	waitCodex(t, func() bool { return wire.Count("room", "GET", "/v1/snapshot") > 1 }, "wake stream barrier")
-	if _, err := os.Stat(log); !os.IsNotExist(err) {
-		t.Fatalf("wake entered native before promotion: %v", err)
-	}
-	if err := room.startPush(); err != nil {
-		t.Fatal(err)
-	}
-	waitCodex(t, func() bool {
-		text, err := os.ReadFile(log)
-		return err == nil && string(text) == "Teamup: 1 unread. Read inbox."
-	}, "buffered SSE wake did not enter queue after promotion")
-	for _, request := range wire.Requests() {
-		if strings.Contains(request.Path, "deliver") || (strings.Contains(request.Path, "inbox") && !strings.HasSuffix(request.Path, "/inbox/summary")) {
-			t.Fatalf("wake pump fetched or acknowledged content: %+v", request)
-		}
 	}
 }
 

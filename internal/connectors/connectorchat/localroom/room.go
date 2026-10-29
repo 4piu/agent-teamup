@@ -90,6 +90,8 @@ type Room struct {
 	priorityWake        *connectorchat.MailboxWake
 	mailboxReady        chan struct{}
 	delivery            *deliveryActor
+	diagnosticMu        sync.Mutex
+	recentProblems      []string
 	deliveryDiagnostics []string
 }
 
