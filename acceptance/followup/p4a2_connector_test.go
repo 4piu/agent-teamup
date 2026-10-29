@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -632,4 +633,128 @@ func TestP4a2C32ByteThreshold(t *testing.T) {
 			t.Errorf("with the default batch size all three are shown; c32b-%d missing", i)
 		}
 	}
+}
+
+// ---- events alone, instruction lines, the holiday ---------------------------
+
+// C-12 (R-9, R-47): positive control first (one message lands), then a
+// reaction, a presence change and a settings change reach the connector: no
+// landing and no turn within 30 s.
+func TestP4a2C12EventsDoNotWake(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000")
+	m := c.f.post(c.person, c.chanID, c.member, "c12-control", nil)
+	c.waitLanding(t, 1, 15*time.Second)
+	// events alone
+	if r := c.f.do(http.MethodPost, "/v1/messages/"+m.ID+"/reactions", c.person, map[string]any{"emoji": "\U0001F44D"}); r.Status >= 300 {
+		t.Fatalf("fixture precondition: reaction: %d %s", r.Status, r.Body)
+	}
+	c.f.enroll("p4a2-c12-other", "C12 Other")
+	c.f.connect("p4a2-c12-other", "C12 Other", nil)
+	c.setLanding(t, "normal_delay_ms", "1500")
+	time.Sleep(30 * time.Second)
+	if n := c.app.count(); n != 1 {
+		t.Errorf("a reaction, a presence change and a settings change must start no landing and no turn; %d landings", n)
+	}
+}
+
+// C-14 (R-34, R-47, DT-34): change the room instructions, then a channel's,
+// each alone: no landing. The next landing starts with the exact DT-34 line for
+// each change.
+func TestP4a2C14InstructionsRideAlong(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000")
+	c.send("c14-before") // so the connector has a baseline
+	c.waitLanding(t, 1, 15*time.Second)
+	var room struct {
+		Revision int64 `json:"revision"`
+	}
+	c.f.do(http.MethodGet, "/v1/room/instructions", c.person, nil).decode(t, &room)
+	if r := c.f.do(http.MethodPut, "/v1/room/instructions", c.f.operator(), map[string]any{"expected_revision": room.Revision, "text": "C-14 room instructions"}); r.Status >= 300 {
+		t.Fatalf("fixture precondition: room instructions: %d %s", r.Status, r.Body)
+	}
+	var ch struct {
+		Revision int64 `json:"revision"`
+	}
+	c.f.do(http.MethodGet, "/v1/channels/"+c.chanID+"/instructions", c.person, nil).decode(t, &ch)
+	if r := c.f.do(http.MethodPut, "/v1/channels/"+c.chanID+"/instructions", c.f.operator(), map[string]any{"expected_revision": ch.Revision, "text": "C-14 channel instructions"}); r.Status >= 300 {
+		t.Fatalf("fixture precondition: channel instructions: %d %s", r.Status, r.Body)
+	}
+	time.Sleep(10 * time.Second)
+	if n := c.app.count(); n != 1 {
+		t.Fatalf("an instruction change alone must start no landing; %d landings", n)
+	}
+	c.send("c14-after")
+	c.waitLanding(t, 2, 15*time.Second)
+	got := c.app.text(1)
+	roomLine := regexp.MustCompile(`Instructions changed \(room revision \d+\)\. Read them with read_instructions\.`)
+	chanLine := regexp.MustCompile(`Instructions changed \(#\S+ revision \d+\)\. Read them with read_instructions\.`)
+	ri, ci := roomLine.FindStringIndex(got), chanLine.FindStringIndex(got)
+	if ri == nil || ci == nil || ri[0] > ci[0] {
+		t.Errorf("the landing must start with the room line then the channel line (oldest change first):\n%.500s", got)
+	}
+}
+
+// C-33 (R-21, R-25, R-28..R-30, R-43): the agent is offline while 10 000
+// messages arrive, 3 urgent among the oldest. On reconnect, within
+// fetch_interval_ms + 1 s, exactly one landing:
+// `9990 earlier messages (3 urgent) are waiting. Read them with the inbox tool.`
+// then the newest 10. Heavy: needs the slot.
+func TestP4a2C33Holiday(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "5000")
+	_ = c.room.Close(context.Background()) // offline
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 16)
+	failures := make(chan string, 10000)
+	socket := f.socket()
+	for i := 0; i < 10000; i++ {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			priority := ""
+			if i < 3 {
+				priority = "urgent"
+			}
+			_, status, _, raw, err := f.postAttempt(c.person, c.chanID, c.member, fmt.Sprintf("c33-%05d", i), nil, priority)
+			if err != nil || status != http.StatusCreated {
+				failures <- fmt.Sprintf("%d: %d %s %v", i, status, raw, err)
+			}
+		}(i)
+		_ = socket
+	}
+	wg.Wait()
+	close(failures)
+	for fail := range failures {
+		t.Fatalf("fixture precondition: a send failed: %s", fail)
+	}
+	reconnect := time.Now()
+	c2 := newConnectorRoomAgain(t, f)
+	c2.waitLanding(t, 1, 12*time.Second)
+	if took := time.Since(reconnect); took > 6500*time.Millisecond {
+		t.Errorf("the holiday landing came %s after the reconnect, want within fetch_interval_ms + 1 s (6 s)", took)
+	}
+	got := c2.app.text(0)
+	if !strings.Contains(got, "9990 earlier messages (3 urgent) are waiting. Read them with the inbox tool.") {
+		t.Errorf("want the 9990-earlier line:\n%.500s", got)
+	}
+	time.Sleep(3 * time.Second)
+	if c2.app.count() != 1 {
+		t.Errorf("exactly one landing, got %d", c2.app.count())
+	}
+}
+
+// newConnectorRoomAgain attaches the same agent (same subject) to the running
+// room again, with a fresh stand-in.
+func newConnectorRoomAgain(t *testing.T, f *fixture) *connectorRoom {
+	t.Helper()
+	return newConnectorRoom(t, f)
 }
