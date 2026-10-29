@@ -48,6 +48,11 @@ type Settings struct {
 	// LowDelayMS is the same wait for a low entry; -1 means a low entry never
 	// wakes by itself and only rides along with another wake.
 	LowDelayMS int64 `json:"low_delay_ms"`
+	// Delivery keys are applied live by each member's connector.
+	FetchIntervalMS  int64 `json:"fetch_interval_ms"`
+	LandMessageCount int64 `json:"land_message_count"`
+	LandMessageBytes int64 `json:"land_message_bytes"`
+	LandBatchBytes   int64 `json:"land_batch_bytes"`
 	// AmendMS postpones every earlier entry in the batch each time a later
 	// entry joins it, at most MaxAmendments times per entry.
 	AmendMS               int64 `json:"amend_ms"`
@@ -80,6 +85,7 @@ func Defaults() Settings {
 		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, WakeInboxBytes: 8192, ExcerptBytes: 2048,
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		NormalDelayMS: 60000, LowDelayMS: 1800000, AmendMS: 20000, MaxAmendments: 3,
+		FetchIntervalMS: 30000, LandMessageCount: 10, LandMessageBytes: 4096, LandBatchBytes: 49152,
 		ServiceChangeRatePerS: 100, ServiceChangeBurst: 500, EventBatchWindowMS: 100,
 		ReplyGraceMS: 60000,
 	}
@@ -109,6 +115,9 @@ func (s Settings) Validate() error {
 		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
 		{"connection_timeout_ms", s.ConnectionTimeoutMS, 10000, 600000},
 		{"max_message_bytes", s.MaxMessageBytes, 1024, MaxMessageBytesCeiling},
+		{"fetch_interval_ms", s.FetchIntervalMS, 1000, 600000},
+		{"land_message_bytes", s.LandMessageBytes, 512, s.MaxMessageBytes},
+		{"land_batch_bytes", s.LandBatchBytes, s.LandMessageBytes, 262144},
 		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, MaxToolResultBytesCeiling},
 		{"excerpt_bytes", s.ExcerptBytes, 64, 16384},
 		{"max_attachment_bytes", s.MaxAttachmentBytes, 1, MaxAttachmentBytesCeiling},
@@ -124,6 +133,7 @@ func (s Settings) Validate() error {
 		value, min, max int64
 	}{
 		{"normal_delay_ms", s.NormalDelayMS, 0, 3600000},
+		{"land_message_count", s.LandMessageCount, 0, 100},
 		{"amend_ms", s.AmendMS, 0, 600000},
 		{"max_amendments", s.MaxAmendments, 0, 100},
 		{"event_batch_window_ms", s.EventBatchWindowMS, 0, 2000},

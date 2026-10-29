@@ -52,6 +52,10 @@ var settingMeanings = map[string]string{
 	"excerpt_bytes":             "Length of a message excerpt in history and in notices.",
 	"normal_delay_ms":           "How long a normal message waits before it wakes its recipient.",
 	"low_delay_ms":              "The same wait for a low message; -1 means never by itself.",
+	"fetch_interval_ms":         "How often a connector checks its member's waiting mail.",
+	"land_message_count":        "Most newest messages shown per landing; 0 shows only a count.",
+	"land_message_bytes":        "Most UTF-8 body bytes shown per landed message.",
+	"land_batch_bytes":          "Largest complete encoded native landing request.",
 	"amend_ms":                  "Extra wait each later message adds to the batch.",
 	"max_amendments":            "Most times one message's wait can be extended.",
 	"service_change_rate_per_s": "Plugin resource changes accepted per second.",
@@ -75,7 +79,7 @@ func buildKeys() []Key {
 // OverrideKeys are the only settings a member may override in
 // config/members/<member-id>.json. It is the single list; the allowed set and
 // the ranges (the same as the room-wide ones) are enforced when a file loads.
-var OverrideKeys = []string{"normal_delay_ms", "low_delay_ms"}
+var OverrideKeys = []string{"normal_delay_ms", "low_delay_ms", "fetch_interval_ms", "land_message_count", "land_message_bytes", "land_batch_bytes"}
 
 // RemovedKeys are refused with a message that says why, instead of a bare
 // unknown key. The first three predate this release; the nine after them were

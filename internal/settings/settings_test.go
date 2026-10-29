@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{60000, 900000, 600000, 2000, 90000, 16384, 65536, 8192, 25 << 20, 10, 2048, 60000, 1800000, 20000, 3, 100, 500, 100, 60000}
+	want := Settings{60000, 900000, 600000, 2000, 90000, 16384, 65536, 8192, 25 << 20, 10, 2048, 60000, 1800000, 30000, 10, 4096, 49152, 20000, 3, 100, 500, 100, 60000}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -60,6 +60,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 				s.WakeRetryMinMS = 1000
 				s.WakeRetryMaxMS = 86400000
 				s.MaxMessageBytes = 1024
+				s.LandMessageBytes = 512
 				s.MaxToolResultBytes = 16 << 20
 				s.MaxMessageAttachments = 1
 				reflect.ValueOf(&s).Elem().FieldByName(tc.field).SetInt(value)

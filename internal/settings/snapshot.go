@@ -28,6 +28,10 @@ type RoomValues struct {
 	ExcerptBytes          int64 `json:"excerpt_bytes"`
 	NormalDelayMS         int64 `json:"normal_delay_ms"`
 	LowDelayMS            int64 `json:"low_delay_ms"`
+	FetchIntervalMS       int64 `json:"fetch_interval_ms"`
+	LandMessageCount      int64 `json:"land_message_count"`
+	LandMessageBytes      int64 `json:"land_message_bytes"`
+	LandBatchBytes        int64 `json:"land_batch_bytes"`
 	AmendMS               int64 `json:"amend_ms"`
 	MaxAmendments         int64 `json:"max_amendments"`
 	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
@@ -68,9 +72,10 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 		"wake_retry_min_ms", "wake_retry_max_ms", "idle_timeout_ms", "connection_timeout_ms", "max_message_bytes",
 		"max_tool_result_bytes", "wake_inbox_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
 		"low_delay_ms", "amend_ms", "max_amendments", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms", "reply_grace_ms",
+		"fetch_interval_ms", "land_message_count", "land_message_bytes", "land_batch_bytes",
 	}
 	if len(fields) != len(names) {
-		return errors.New("settings values must contain exactly 18 fields")
+		return errors.New("settings values must contain exactly 22 fields")
 	}
 	for _, name := range names {
 		raw, ok := fields[name]
@@ -100,7 +105,7 @@ func RoomValuesFrom(s Settings) RoomValues {
 	return RoomValues{
 		s.WakeRetryMinMS, s.WakeRetryMaxMS, s.IdleTimeoutMS, s.ConnectionTimeoutMS,
 		s.MaxMessageBytes, s.MaxToolResultBytes, s.WakeInboxBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
-		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.AmendMS, s.MaxAmendments,
+		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.FetchIntervalMS, s.LandMessageCount, s.LandMessageBytes, s.LandBatchBytes, s.AmendMS, s.MaxAmendments,
 		s.ServiceChangeRatePerS, s.ServiceChangeBurst, s.EventBatchWindowMS,
 		s.ReplyGraceMS,
 	}
@@ -114,6 +119,7 @@ func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 		MaxToolResultBytes: v.MaxToolResultBytes, WakeInboxBytes: v.WakeInboxBytes, MaxAttachmentBytes: v.MaxAttachmentBytes,
 		MaxMessageAttachments: v.MaxMessageAttachments, ExcerptBytes: v.ExcerptBytes,
 		NormalDelayMS: v.NormalDelayMS, LowDelayMS: v.LowDelayMS, AmendMS: v.AmendMS,
+		FetchIntervalMS: v.FetchIntervalMS, LandMessageCount: v.LandMessageCount, LandMessageBytes: v.LandMessageBytes, LandBatchBytes: v.LandBatchBytes,
 		MaxAmendments: v.MaxAmendments, ServiceChangeRatePerS: v.ServiceChangeRatePerS,
 		ServiceChangeBurst: v.ServiceChangeBurst, EventBatchWindowMS: v.EventBatchWindowMS,
 		ReplyGraceMS: v.ReplyGraceMS,

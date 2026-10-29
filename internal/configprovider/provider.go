@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // Validator checks the content of a templates or plugin section. It returns
@@ -149,6 +151,10 @@ func load(root string, opts Options) (State, map[string]string, []Problem) {
 }
 
 func loadFiles(names []string, read func(string) ([]byte, bool, error), opts Options) (State, map[string]string, []Problem) {
+	// Cross-field member bounds depend on the resolved room, even when the
+	// caller enumerated members before settings.json. Each file is read once.
+	names = append([]string(nil), names...)
+	sort.SliceStable(names, func(i, j int) bool { return names[i] == settingsFile && names[j] != settingsFile })
 	validators, bundleProblems, hostProblems, skipped := schemaValidators(opts)
 	var problems []Problem
 	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}, HostProblems: hostProblems, Problems: bundleProblems, unloadedFiles: skipped}
@@ -195,7 +201,12 @@ func loadFiles(names []string, read func(string) ([]byte, bool, error), opts Opt
 				delete(state.Plugins, id)
 			}
 		case strings.HasPrefix(name, "members/"):
-			id, overrides, ps := parseMemberFile(name, data)
+			base, err := settings.NewSnapshot(state.Room.Settings)
+			if err != nil {
+				problems = append(problems, Problem{File: name, Reason: err.Error()})
+				continue
+			}
+			id, overrides, ps := parseMemberFile(name, data, base)
 			problems = append(problems, ps...)
 			if len(ps) == 0 {
 				state.Members[id] = overrides

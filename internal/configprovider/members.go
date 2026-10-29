@@ -43,7 +43,7 @@ var memberIDShape = regexp.MustCompile(`^mem_[0-9a-hjkmnp-tv-z]{26}$`)
 
 // parseMemberFile reads one config/members/<member-id>.json: an object of
 // override keys, each checked against the same range as the room-wide key.
-func parseMemberFile(name string, data []byte) (string, map[string]int64, []Problem) {
+func parseMemberFile(name string, data []byte, room settings.Snapshot) (string, map[string]int64, []Problem) {
 	id := strings.TrimSuffix(path.Base(name), ".json")
 	if !memberIDShape.MatchString(id) {
 		return "", nil, []Problem{{File: name, Reason: "the file name must be a member ID (mem_ followed by 26 characters)"}}
@@ -51,10 +51,6 @@ func parseMemberFile(name string, data []byte) (string, map[string]int64, []Prob
 	fields, order, err := objectFields(data)
 	if err != nil {
 		return "", nil, []Problem{{File: name, Reason: err.Error()}}
-	}
-	defaults, derr := settings.NewSnapshot(settings.Defaults())
-	if derr != nil {
-		return "", nil, []Problem{{File: name, Reason: derr.Error()}}
 	}
 	overrides := map[string]int64{}
 	var problems []Problem
@@ -80,11 +76,13 @@ func parseMemberFile(name string, data []byte) (string, map[string]int64, []Prob
 			problems = append(problems, Problem{File: name, Key: key, Reason: "must be a whole number"})
 			continue
 		}
-		if _, err := settings.EffectiveFor(defaults, map[string]int64{key: value}); err != nil {
-			problems = append(problems, Problem{File: name, Key: key, Reason: strings.TrimPrefix(err.Error(), key+" ")})
-			continue
-		}
 		overrides[key] = value
+	}
+	if len(problems) == 0 {
+		if _, err := settings.EffectiveFor(room, overrides); err != nil {
+			key, reason, _ := strings.Cut(err.Error(), " ")
+			problems = append(problems, Problem{File: name, Key: key, Reason: reason})
+		}
 	}
 	if len(problems) > 0 {
 		return "", nil, problems
