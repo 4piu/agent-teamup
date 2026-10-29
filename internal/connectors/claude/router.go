@@ -792,6 +792,9 @@ func (router *Router) sessionEvent(ctx context.Context, request *mcp.CallToolReq
 	if err != nil || subject != input.NativeSubject {
 		return nil, sessionEventOutput{}, errors.New("native_subject must be a canonical Claude session UUID")
 	}
+	if input.Event == "user_prompt_submit" && input.Prompt == nil {
+		return nil, sessionEventOutput{}, errors.New("prompt is required for user_prompt_submit")
+	}
 	if _, err := claudeEventStatus(input.Event, input.Error); err != nil {
 		return nil, sessionEventOutput{}, err
 	}

@@ -333,7 +333,7 @@ func TestBYOCRootSessionEventsPublishStructuredStatus(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	for _, event := range []map[string]any{
-		{"native_subject": testSessionID, "event": "user_prompt_submit"},
+		{"native_subject": testSessionID, "event": "user_prompt_submit", "prompt": "fixture prompt"},
 		{"native_subject": testSessionID, "event": "permission_request"},
 		{"native_subject": testSessionID, "event": "post_tool_use"},
 		{"native_subject": testSessionID, "event": "stop"},
@@ -588,54 +588,6 @@ func TestBYOCPreToolUseRepublishesBusyAfterStop(t *testing.T) {
 	room.mu.Unlock()
 	if len(statuses) != 2 || statuses[0].Status != "idle" || statuses[1].Status != "busy" {
 		t.Fatalf("statuses = %#v", statuses)
-	}
-}
-
-// Compatibility input is held outside the terminal while Claude works. After a
-// blocked Stop reported idle, PreToolUse must close that gate again. A
-// cancelled context probes the gate without timing: closed, Wake returns a
-// no-effect wait error; open, it submits.
-func TestBYOCCompatibilityPreToolUseClosesIdleGate(t *testing.T) {
-	submitter := &fakeTerminalSubmitter{}
-	driver, err := NewCompatibilityDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// No wake-ups arrive: only this test's probes can reach the submitter.
-	room := newDeliveryRoomFor(testSessionID, "mem_claude")
-	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) { return room, nil }, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := connectTestMCP(t, connector)
-	event := func(name string) {
-		t.Helper()
-		if result := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": name}); result.IsError {
-			t.Fatalf("%s = %+v", name, result.Content[0])
-		}
-	}
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	submitted := func() int {
-		submitter.mu.Lock()
-		defer submitter.mu.Unlock()
-		return len(submitter.submitted)
-	}
-
-	event("stop")
-	event("pre_tool_use")
-	err = driver.Wake(cancelled, "Held while working.")
-	var effect *DriverError
-	if !errors.As(err, &effect) || effect.Operation != "wait-idle" || !effect.DefiniteNoEffect || submitted() != 0 {
-		t.Fatalf("closed gate: err=%v submitted=%d", err, submitted())
-	}
-
-	// Control: the next Stop reopens the gate and the same probe submits.
-	event("stop")
-	_ = driver.Wake(cancelled, "Submitted at the boundary.")
-	if submitted() != 1 {
-		t.Fatalf("open gate did not submit; submitted=%d", submitted())
 	}
 }
 

@@ -103,7 +103,7 @@ type Connector struct {
 	closed         bool
 	stale          bool
 	driver         WakeTarget
-	idleDriver     *CompatibilityDriver
+	ownPort        *ownDeliveryPort
 	deliveryMethod string
 	deliver        context.CancelFunc
 	deliverWG      sync.WaitGroup
@@ -178,34 +178,6 @@ func NewBYOCConnector(ctx context.Context, expectedSubject string, factory RoomF
 	return connector, nil
 }
 
-func NewBYOCConnectorWithCompatibility(ctx context.Context, expectedSubject string, factory RoomFactory, driver *CompatibilityDriver) (*Connector, error) {
-	if driver == nil || driver.sessionID != expectedSubject || !driver.waitIdle {
-		return nil, errors.New("Claude compatibility driver must match the fenced native session")
-	}
-	connector, err := newManagedConnector(ctx, expectedSubject, factory, driver)
-	if err != nil {
-		return nil, err
-	}
-	connector.enableBYOC()
-	connector.idleDriver = driver
-	connector.deliveryMethod = CompatibilityMethodID
-	return connector, nil
-}
-
-func NewBYOCConnectorWithSessionMessage(ctx context.Context, expectedSubject string, factory RoomFactory, driver *CompatibilityDriver) (*Connector, error) {
-	if driver == nil || driver.sessionID != expectedSubject || driver.waitIdle {
-		return nil, errors.New("Claude session-message driver must match the fenced native session")
-	}
-	connector, err := newManagedConnector(ctx, expectedSubject, factory, driver)
-	if err != nil {
-		return nil, err
-	}
-	connector.enableBYOC()
-	connector.idleDriver = driver
-	connector.deliveryMethod = SessionMessageMethodID
-	return connector, nil
-}
-
 func (connector *Connector) enableBYOC() {
 	connector.byoc = true
 	connector.setupCtx, connector.setupCancel = context.WithCancel(connector.ctx)
@@ -235,14 +207,6 @@ func (connector *Connector) NewServer() *mcp.Server {
 	statusDescription := "Report this managed Claude session's Teamup attachment and connectivity."
 	if connector.byoc {
 		instructions = "Teamup is a local chatroom. This connector is bound to the Claude-owned session ID in its process environment. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have urgent, normal or low intent."
-		switch connector.deliveryMethod {
-		case SessionMessageMethodID:
-			instructions += " Teamup wakes this session with a one-line unread summary as a native session message; read your inbox with the Teamup tools."
-		case CompatibilityMethodID:
-			instructions += " This explicitly selected compatibility profile types a one-line unread summary into the terminal only while Claude is idle; read your inbox with the Teamup tools."
-		default:
-			instructions += " This pull-only profile is not woken; each prompt shows the unread summary when mail is waiting."
-		}
 		attachDescription = "Attach the Claude-owned session represented by this MCP process to its exact Teamup member. native_subject may be omitted because Claude supplies it out of band."
 		statusDescription = "Attach on first use if necessary, then report this Claude session's Teamup identity and connectivity."
 	}
@@ -479,11 +443,11 @@ func (connector *Connector) sessionCheck(ctx context.Context, _ *mcp.CallToolReq
 }
 
 type sessionEventInput struct {
-	NativeSubject string `json:"native_subject" jsonschema:"canonical session UUID supplied by Claude hook input"`
-	Event         string `json:"event" jsonschema:"Teamup-owned Claude lifecycle event name"`
-	AgentID       string `json:"agent_id,omitempty" jsonschema:"Claude subagent ID when this event originated inside a subagent"`
-	Error         string `json:"error,omitempty" jsonschema:"structured Claude StopFailure error type"`
-	Prompt        string `json:"prompt,omitempty" jsonschema:"ignored; accepted from hooks installed by earlier versions"`
+	NativeSubject string  `json:"native_subject" jsonschema:"canonical session UUID supplied by Claude hook input"`
+	Event         string  `json:"event" jsonschema:"Teamup-owned Claude lifecycle event name"`
+	AgentID       string  `json:"agent_id,omitempty" jsonschema:"Claude subagent ID when this event originated inside a subagent"`
+	Error         string  `json:"error,omitempty" jsonschema:"structured Claude StopFailure error type"`
+	Prompt        *string `json:"prompt,omitempty" jsonschema:"full submitted prompt; required for user_prompt_submit"`
 }
 
 type sessionEventOutput struct {
@@ -498,12 +462,15 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 	if input.AgentID != "" {
 		return nil, sessionEventOutput{Observed: false, Root: false}, nil
 	}
+	if input.Event == "user_prompt_submit" && input.Prompt == nil {
+		return nil, sessionEventOutput{}, errors.New("prompt is required for user_prompt_submit")
+	}
 	status, err := claudeEventStatus(input.Event, input.Error)
 	if err != nil {
 		return nil, sessionEventOutput{}, err
 	}
-	if connector.idleDriver != nil {
-		connector.idleDriver.SetIdle(status.Status == "idle")
+	if connector.ownPort != nil {
+		connector.ownPort.observe(input)
 	}
 	room, err := connector.bind()
 	if _, refused := enrollmentRefusal(err); refused {
@@ -515,11 +482,11 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 	if err != nil {
 		return nil, sessionEventOutput{}, err
 	}
-	// Compatibility delivery must become live when the lifecycle hook creates
+	// Own-session delivery must become live when the lifecycle hook creates
 	// the room, even if Claude has not called an ordinary Teamup tool yet. A
 	// hook reply is not shown to the model, so it must not consume the queued
 	// initial instructions meant for the first ordinary tool result.
-	if connector.idleDriver != nil {
+	if connector.ownPort != nil {
 		if err := connector.startDeliveries(room); err != nil {
 			return nil, sessionEventOutput{}, connector.abandonUnpumped(room, err)
 		}
@@ -527,37 +494,10 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 	if err := connector.publishNewerStatus(ctx, room, status); err != nil {
 		return nil, sessionEventOutput{}, err
 	}
-	if input.Event == "user_prompt_submit" {
-		if result := promptMailboxContext(ctx, room); result != nil {
-			return result, sessionEventOutput{Observed: true, Root: true}, nil
-		}
+	if changed, ok := room.(interface{ DeliveryChanged() }); ok {
+		changed.DeliveryChanged()
 	}
 	return nil, sessionEventOutput{Observed: true, Root: true}, nil
-}
-
-// promptMailboxContext adds the unread summary line to a submitted prompt.
-// Claude reads an mcp_tool hook's text result like command-hook stdout, so a
-// lone hookSpecificOutput object becomes additionalContext. The summary is a
-// passive read: it fetches no content and acknowledges nothing. Any failure
-// or an empty mailbox adds nothing, so the hook never fails Claude's prompt.
-func promptMailboxContext(ctx context.Context, room any) *mcp.CallToolResult {
-	reader, ok := room.(interface {
-		MailboxSummary(context.Context) (connectorchat.MailboxSummary, error)
-	})
-	if !ok {
-		return nil
-	}
-	summary, err := reader.MailboxSummary(ctx)
-	if err != nil || summary.UnreadTotal == 0 {
-		return nil
-	}
-	encoded, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName": "UserPromptSubmit", "additionalContext": connectorchat.FormatMailboxSummary(summary),
-	}})
-	if err != nil {
-		return nil
-	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}
 }
 
 func claudeEventStatus(event, failure string) (localroom.AgentStatus, error) {
@@ -639,6 +579,9 @@ func (connector *Connector) verifyNativeSubject(ctx context.Context, subject str
 }
 
 func (connector *Connector) startDeliveries(room Room) error {
+	if connector.byoc {
+		return connector.startOwnDelivery(room)
+	}
 	if connector.driver == nil {
 		return nil
 	}
@@ -1398,8 +1341,17 @@ func (connector *Connector) teardown(ctx context.Context, stale bool) error {
 	}
 	connector.mu.Unlock()
 	var closeErr error
+	// The own room cancels its actor before draining. The retirement worker
+	// retains that drain even if this caller's deadline expires.
+	if connector.byoc && deliver != nil {
+		deliver()
+	}
 	if room != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		cleanupParent := context.Background()
+		if connector.byoc {
+			cleanupParent = ctx
+		}
+		cleanupCtx, cancel := context.WithTimeout(cleanupParent, closeTimeout)
 		closeErr = room.Close(cleanupCtx)
 		cancel()
 	}
@@ -1503,43 +1455,24 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	return router.Run(ctx, input, output)
 }
 
-// byocPushFromEnvironment selects this process's native route: the explicitly
-// installed tmux compatibility submission, else Claude's session messaging
-// socket, else none (pull-only).
+// byocPushFromEnvironment selects and constructs the native route once for
+// this process. Each conversation gets its own hook-correlated port.
 func byocPushFromEnvironment(expectedRoomID string) PushConnectorFunc {
-	if os.Getenv(compatibilityEnvironment) == "1" {
-		if _, err := NewTmuxSubmitterFromEnvironment(os.Getenv); err == nil {
-			return func(ctx context.Context, subject string) (*Connector, error) {
-				submitter, err := NewTmuxSubmitterFromEnvironment(os.Getenv)
-				if err != nil {
-					return nil, err
-				}
-				driver, err := NewCompatibilityDriver(subject, submitter)
-				if err != nil {
-					return nil, err
-				}
-				return NewBYOCConnectorWithCompatibility(ctx, subject, func(factoryCtx context.Context, subject string) (Room, error) {
-					return NewBYOCCompatibilityLocalRoom(factoryCtx, subject, expectedRoomID)
-				}, driver)
+	route := selectOwnRoute(os.LookupEnv)
+	var diagnostic sync.Once
+	return func(ctx context.Context, subject string) (*Connector, error) {
+		connector, err := NewBYOCConnector(ctx, subject, func(factoryCtx context.Context, subject string) (Room, error) {
+			room, err := NewBYOCLocalRoom(factoryCtx, subject, expectedRoomID)
+			if err == nil && route.diagnostic != "" {
+				diagnostic.Do(func() { room.(*localroom.Room).LogDiagnostic(route.diagnostic) })
 			}
+			return room, err
+		})
+		if err == nil && route.handOver != nil {
+			connector.ownPort = newOwnDeliveryPort(subject, route.kind, route.handOver)
 		}
+		return connector, err
 	}
-	if _, err := NewSocketSubmitterFromEnvironment(os.Getenv); err == nil {
-		return func(ctx context.Context, subject string) (*Connector, error) {
-			submitter, err := NewSocketSubmitterFromEnvironment(os.Getenv)
-			if err != nil {
-				return nil, err
-			}
-			driver, err := NewSessionMessageDriver(subject, submitter)
-			if err != nil {
-				return nil, err
-			}
-			return NewBYOCConnectorWithSessionMessage(ctx, subject, func(factoryCtx context.Context, subject string) (Room, error) {
-				return NewBYOCSessionMessageLocalRoom(factoryCtx, subject, expectedRoomID)
-			}, driver)
-		}
-	}
-	return nil
 }
 
 // verifyClaudeRoomIntent returns the project root of the installed room.

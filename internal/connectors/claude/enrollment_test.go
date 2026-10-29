@@ -26,7 +26,7 @@ func TestUnjoinedConversationGetsHintAndQuietHooks(t *testing.T) {
 		t.Fatalf("send from an unjoined conversation = %v", err)
 	}
 	for _, event := range []string{"user_prompt_submit", "pre_tool_use", "stop"} {
-		_, output, err := connector.sessionEvent(context.Background(), nil, sessionEventInput{NativeSubject: testSessionID, Event: event})
+		_, output, err := connector.sessionEvent(context.Background(), nil, sessionEventInput{NativeSubject: testSessionID, Event: event, Prompt: ptr("fixture prompt")})
 		if err != nil || output.Observed {
 			t.Fatalf("hook %s for an unjoined conversation = %#v, %v; want a quiet no-op", event, output, err)
 		}
@@ -93,13 +93,13 @@ func (room *fencingRoom) TerminalCause() error    { return room.cause }
 
 func TestTerminalFenceStopsPumpAndBlocksANewOneUntilItDrains(t *testing.T) {
 	submitter := &stuckSubmitter{entered: make(chan context.Context, 2), release: make(chan struct{})}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	driver, err := newFixtureOwnPort(testSessionID, submitter)
 	if err != nil {
 		t.Fatal(err)
 	}
 	first := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}, fenced: make(chan struct{})}
 	factory := &countingFactory{room: first}
-	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID, factory.build, driver)
+	connector, err := newFixtureOwnConnector(context.Background(), testSessionID, factory.build, driver)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,13 +337,13 @@ func (room *ackCountingRoom) ackCount() int {
 
 func TestFailedAttachKeepsInitialInstructions(t *testing.T) {
 	submitter := &stuckSubmitter{entered: make(chan context.Context, 2), release: make(chan struct{})}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	driver, err := newFixtureOwnPort(testSessionID, submitter)
 	if err != nil {
 		t.Fatal(err)
 	}
 	first := newFencingPullRoom()
 	factory := &countingFactory{room: first}
-	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID, factory.build, driver)
+	connector, err := newFixtureOwnConnector(context.Background(), testSessionID, factory.build, driver)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,19 +502,19 @@ func TestManagedReplacementCannotUseThePreviousOnboarding(t *testing.T) {
 }
 
 func TestSessionEventPumpStartFailureAbandonsTheAttachment(t *testing.T) {
-	driver, err := NewCompatibilityDriver(testSessionID, &fakeTerminalSubmitter{})
+	driver, err := newFixtureOwnPort(testSessionID, &fakeTerminalSubmitter{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	room := byocRoom() // cannot receive wake-ups, so the pump cannot start
-	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
+	connector, err := newFixtureOwnConnector(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) { return room, nil }, driver)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connector.Close(context.Background()) })
 	_, _, err = connector.sessionEvent(context.Background(), nil, sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
-	if err == nil || !strings.Contains(err.Error(), "mailbox wake-ups") {
+	if err == nil || !strings.Contains(err.Error(), "cannot receive mail") {
 		t.Fatalf("hook with a failing pump start = %v", err)
 	}
 	if current, _, _ := connectorState(connector); current != nil {

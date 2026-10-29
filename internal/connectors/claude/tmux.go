@@ -22,6 +22,10 @@ const (
 	tmuxInspectionTimeout = 3 * time.Second
 )
 
+type TerminalSubmitter interface {
+	Submit(context.Context, string) error
+}
+
 type TmuxSubmitter struct {
 	executable string
 	pane       string

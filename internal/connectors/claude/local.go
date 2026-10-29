@@ -33,12 +33,6 @@ func NewManagedLocalRoom(parent context.Context, subject string, managed connect
 func NewBYOCLocalRoom(parent context.Context, subject, expectedRoomID string) (Room, error) {
 	return newBYOCLocalRoom(parent, subject, expectedRoomID, connectorchat.NativeSupport{})
 }
-func NewBYOCCompatibilityLocalRoom(parent context.Context, subject, expectedRoomID string) (Room, error) {
-	return newBYOCLocalRoom(parent, subject, expectedRoomID, connectorchat.NativeSupport{Start: true})
-}
-func NewBYOCSessionMessageLocalRoom(parent context.Context, subject, expectedRoomID string) (Room, error) {
-	return newBYOCLocalRoom(parent, subject, expectedRoomID, connectorchat.NativeSupport{Queue: true})
-}
 func byocProfile() connectorchat.Profile {
 	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "Claude", Description: "Claude BYOC conversation"}
 }

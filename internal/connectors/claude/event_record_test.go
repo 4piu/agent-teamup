@@ -221,16 +221,16 @@ func TestUnusableEventRecordIsKept(t *testing.T) {
 }
 
 // A restored idle record is display evidence only: it publishes idle but
-// never opens the compatibility gate, which waits for a live idle hook.
-func TestRestoredIdleRecordDoesNotOpenTheCompatibilityGate(t *testing.T) {
+// never opens the socket gate, which waits for a live idle hook.
+func TestRestoredIdleRecordDoesNotOpenTheSocketGate(t *testing.T) {
 	root := t.TempDir()
 	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
-	driver, err := NewCompatibilityDriver(testSessionID, submitter)
+	driver, err := newFixtureOwnPort(testSessionID, submitter)
 	if err != nil {
 		t.Fatal(err)
 	}
 	room := newDeliveryRoomFor(testSessionID, "mem_claude")
-	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
+	connector, err := newFixtureOwnConnector(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) { return room, nil }, driver)
 	if err != nil {
 		t.Fatal(err)
@@ -258,10 +258,8 @@ func TestRestoredIdleRecordDoesNotOpenTheCompatibilityGate(t *testing.T) {
 	if len(statuses) != 1 || statuses[0].Status != "idle" {
 		t.Fatalf("published = %+v", statuses)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if err := driver.waitUntilIdle(ctx); err == nil {
-		t.Fatal("a restored idle record opened the compatibility gate")
+	if !driver.State().Busy {
+		t.Fatal("a restored idle record opened the socket gate")
 	}
 	_ = connector.Close(context.Background())
 }

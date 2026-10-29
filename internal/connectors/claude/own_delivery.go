@@ -99,10 +99,10 @@ func (p *ownDeliveryPort) observe(input sessionEventInput) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.busy = status.Status != "idle"
-	if input.Event != "user_prompt_submit" || p.pending == nil {
+	if input.Event != "user_prompt_submit" || input.Prompt == nil || p.pending == nil {
 		return
 	}
-	for _, line := range strings.Split(input.Prompt, "\n") {
+	for _, line := range strings.Split(*input.Prompt, "\n") {
 		if line == p.pending.header {
 			select {
 			case p.pending.accepted <- struct{}{}:
@@ -114,3 +114,47 @@ func (p *ownDeliveryPort) observe(input sessionEventInput) {
 }
 
 var _ localroom.DeliveryPort = (*ownDeliveryPort)(nil)
+
+// The room owns its actor. This worker only drains it on retirement so a
+// later attachment cannot overlap a native call still returning from Close.
+func (connector *Connector) startOwnDelivery(room Room) error {
+	if connector.ownPort == nil {
+		return nil
+	}
+	connector.mu.Lock()
+	defer connector.mu.Unlock()
+	if connector.closed || connector.stale || connector.room != room {
+		return errors.New("Teamup room was detached before native delivery started")
+	}
+	if connector.deliver != nil {
+		return nil
+	}
+	if connector.pumpDone != nil {
+		select {
+		case <-connector.pumpDone:
+		default:
+			return errors.New("the previous Teamup delivery is still stopping; try again shortly")
+		}
+	}
+	starter, ok := room.(interface {
+		StartDelivery(localroom.DeliveryPort) error
+	})
+	if !ok {
+		return errors.New("Claude room cannot receive mail")
+	}
+	if err := starter.StartDelivery(connector.ownPort); err != nil {
+		return err
+	}
+	deliveryCtx, cancel := context.WithCancel(connector.ctx)
+	connector.deliver = cancel
+	done := make(chan struct{})
+	connector.pumpDone = done
+	connector.deliverWG.Add(1)
+	go func() {
+		defer connector.deliverWG.Done()
+		defer close(done)
+		<-deliveryCtx.Done()
+		_ = room.Close(context.Background())
+	}()
+	return nil
+}

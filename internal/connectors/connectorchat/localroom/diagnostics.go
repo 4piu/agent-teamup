@@ -11,6 +11,9 @@ import (
 	"github.com/4piu/agent-teamup/internal/project"
 )
 
+// LogDiagnostic writes one diagnostic to the connector log and stderr.
+func (room *Room) LogDiagnostic(text string) { room.logDiagnostic(text) }
+
 // logDiagnostic is the shared file/stderr sink. The mutex also preserves line
 // ordering and bounds the status history independently of delivery state.
 func (room *Room) logDiagnostic(text string) {

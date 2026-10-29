@@ -122,8 +122,8 @@ func waitFor(t *testing.T, done func() bool) {
 
 // A BYOC connector has hooks and no managed driver, so it starts no read.
 func TestBYOCHasNoManagedStatusRead(t *testing.T) {
-	if _, ok := any(&CompatibilityDriver{}).(statusSource); ok {
-		t.Fatal("the BYOC wake driver must not read managed status")
+	if _, ok := any(&ownDeliveryPort{}).(statusSource); ok {
+		t.Fatal("the own-session port must not read managed status")
 	}
 	if _, ok := any(&DriverClient{}).(statusSource); !ok {
 		t.Fatal("the managed driver client must read status")

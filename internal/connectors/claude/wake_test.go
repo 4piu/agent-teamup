@@ -14,8 +14,10 @@ import (
 // deliveryRoom is a room that can receive mailbox wake-ups.
 type deliveryRoom struct {
 	fakeRoom
-	wakes      chan connectorchat.MailboxWake
-	generation uint64
+	wakes          chan connectorchat.MailboxWake
+	generation     uint64
+	deliveryCancel context.CancelFunc
+	deliveryDone   chan struct{}
 }
 
 func (room *deliveryRoom) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWake, error) {
@@ -163,141 +165,6 @@ func TestManagedDriverRequiresWakeCapableRoom(t *testing.T) {
 	client := connectTestMCP(t, connector)
 	if result := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID}); !result.IsError {
 		t.Fatalf("attach unexpectedly succeeded: %+v", result)
-	}
-}
-
-// The terminal compatibility route types only into an idle Claude; a
-// lifecycle hook can be the first Teamup interaction that starts waking.
-func TestBYOCCompatibilityWakeWaitsForIdle(t *testing.T) {
-	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
-	driver, err := NewCompatibilityDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	room := newDeliveryRoomFor(testSessionID, "mem_claude")
-	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) { return room, nil }, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := connectTestMCP(t, connector)
-	if busy := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": "user_prompt_submit"}); busy.IsError {
-		t.Fatalf("busy hook = %+v", busy)
-	}
-	room.wakes <- testWake(1, 1)
-	expectNoWake(t, submitter.prompts)
-	if idle := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": "stop"}); idle.IsError {
-		t.Fatalf("idle hook = %+v", idle)
-	}
-	if text := expectWake(t, submitter.prompts); text != connectorchat.FormatMailboxSummary(testWake(1, 1).MailboxSummary) {
-		t.Fatalf("terminal text = %q", text)
-	}
-}
-
-func TestBYOCSessionMessageWakesDuringActiveTurn(t *testing.T) {
-	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	room := newDeliveryRoomFor(testSessionID, "mem_claude")
-	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) { return room, nil }, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := connectTestMCP(t, connector)
-	if working := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": "user_prompt_submit"}); working.IsError {
-		t.Fatalf("working hook = %+v", working)
-	}
-	room.wakes <- testWake(1, 3)
-	expectWake(t, submitter.prompts)
-}
-
-func TestSessionMessageSelectsContentOnlyWhenIdle(t *testing.T) {
-	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 2)}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prompt := connectorchat.WakePrompt{Summary: "short", Content: "complete content"}
-	if err := driver.WakePrompt(context.Background(), prompt); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-submitter.prompts; !strings.HasPrefix(got, "short (wake ") {
-		t.Fatalf("busy wake = %q", got)
-	}
-	driver.SetIdle(true)
-	if err := driver.WakePrompt(context.Background(), prompt); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-submitter.prompts; !strings.HasPrefix(got, "complete content (wake ") {
-		t.Fatalf("idle wake = %q", got)
-	}
-}
-
-// Claude Code drops a peer message identical to the same sender's previous
-// one within 30 s, so two wake-ups for the same mailbox state must differ on
-// the socket route. The terminal route types into Claude and stays plain.
-func TestSessionMessageWakeLinesNeverRepeat(t *testing.T) {
-	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 3)}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := connectorchat.FormatMailboxSummary(testWake(1, 1).MailboxSummary)
-	seen := map[string]bool{}
-	for range 3 {
-		if err := driver.Wake(context.Background(), line); err != nil {
-			t.Fatal(err)
-		}
-		sent := <-submitter.prompts
-		if !strings.HasPrefix(sent, line+" (wake ") || seen[sent] {
-			t.Fatalf("socket wake-up %q repeats or lost the mailbox line", sent)
-		}
-		seen[sent] = true
-	}
-	other, err := NewSessionMessageDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := other.Wake(context.Background(), line); err != nil {
-		t.Fatal(err)
-	}
-	if sent := <-submitter.prompts; seen[sent] {
-		t.Fatalf("a new driver in the same process repeated %q", sent)
-	}
-	terminal, err := NewCompatibilityDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	terminal.SetIdle(true)
-	if err := terminal.Wake(context.Background(), line); err != nil {
-		t.Fatal(err)
-	}
-	if sent := <-submitter.prompts; sent != line {
-		t.Fatalf("terminal wake-up = %q, want the plain line", sent)
-	}
-}
-
-// A write whose outcome is unknown is not retried; the next wake-up is a new
-// submission with its own number, so it cannot repeat the uncertain one.
-func TestSessionMessageWakeAfterUncertainWriteIsDistinct(t *testing.T) {
-	submitter := &fakeTerminalSubmitter{err: &DriverError{Operation: "flush-message", OutcomeUnknown: true}}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := connectorchat.FormatMailboxSummary(testWake(1, 1).MailboxSummary)
-	if err := driver.Wake(context.Background(), line); err == nil {
-		t.Fatal("an uncertain write reported success")
-	}
-	submitter.err = nil
-	if err := driver.Wake(context.Background(), line); err != nil {
-		t.Fatal(err)
-	}
-	if len(submitter.submitted) != 2 || submitter.submitted[0] == submitter.submitted[1] {
-		t.Fatalf("submissions = %q", submitter.submitted)
 	}
 }
 

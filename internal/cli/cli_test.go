@@ -546,30 +546,6 @@ func TestContextualHelp(t *testing.T) {
 	}
 }
 
-func TestClaudeInstallQuestion(t *testing.T) {
-	for input, want := range map[string]*bool{
-		"\n":        nil,
-		"keep\n":    nil,
-		"enable\n":  boolPointer(true),
-		"disable\n": boolPointer(false),
-	} {
-		var output bytes.Buffer
-		got, err := promptClaudeCompatibility(strings.NewReader(input), &output)
-		if err != nil {
-			t.Fatalf("input %q: %v", input, err)
-		}
-		if (got == nil) != (want == nil) || got != nil && *got != *want {
-			t.Fatalf("input %q returned %v, want %v", input, got, want)
-		}
-		if !strings.Contains(output.String(), "Choice [keep]") {
-			t.Fatalf("input %q prompt=%q", input, output.String())
-		}
-	}
-	if _, err := promptClaudeCompatibility(strings.NewReader("maybe\n"), io.Discard); err == nil {
-		t.Fatal("invalid Claude install choice was accepted")
-	}
-}
-
 func boolPointer(value bool) *bool { return &value }
 
 func TestConnectorUsageHidesRuntimeEntrypoints(t *testing.T) {

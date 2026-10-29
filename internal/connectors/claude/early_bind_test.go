@@ -94,34 +94,6 @@ func TestManagedConnectorDoesNotBindOnInitialized(t *testing.T) {
 	}
 }
 
-func TestBYOCSessionMessageEarlyBindDeliversBeforeFirstUse(t *testing.T) {
-	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	room := &deliveryRoom{fakeRoom: *byocRoom(), wakes: make(chan connectorchat.MailboxWake, 4), generation: 1}
-	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) { return room, nil }, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = connector.Close(context.Background()) })
-	room.wakes <- testWake(1, 1)
-	connector.startEarlyBind()
-	select {
-	case prompt := <-submitter.prompts:
-		if !strings.HasPrefix(prompt, connectorchat.FormatMailboxSummary(testWake(1, 1).MailboxSummary)+" (wake ") {
-			t.Fatalf("pump submitted an unexpected prompt: %q", prompt)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a wake-up did not reach Claude before first explicit use")
-	}
-	if _, onboarded, pumping := connectorState(connector); onboarded || !pumping {
-		t.Fatalf("after early bind: onboarded=%v pumping=%v", onboarded, pumping)
-	}
-}
-
 func TestBYOCPullOnlyEarlyBindStartsNoPump(t *testing.T) {
 	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return byocRoom(), nil })
 	if err != nil {
@@ -132,34 +104,6 @@ func TestBYOCPullOnlyEarlyBindStartsNoPump(t *testing.T) {
 	connector.earlyWG.Wait()
 	if room, _, pumping := connectorState(connector); room == nil || pumping {
 		t.Fatalf("pull-only early bind: room=%v pumping=%v", room != nil, pumping)
-	}
-}
-
-func TestBYOCCompatibilityEarlyBindKeepsIdleGateClosed(t *testing.T) {
-	submitter := &fakeTerminalSubmitter{}
-	driver, err := NewCompatibilityDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	room := &deliveryRoom{fakeRoom: *byocRoom(), wakes: make(chan connectorchat.MailboxWake, 4), generation: 1}
-	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) { return room, nil }, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = connector.Close(context.Background()) })
-	connector.startEarlyBind()
-	connector.earlyWG.Wait()
-	if _, _, pumping := connectorState(connector); !pumping {
-		t.Fatal("compatibility early bind did not start its pump")
-	}
-	// Without Stop evidence the gate stays closed: a probe submits nothing.
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	err = driver.Wake(cancelled, "held")
-	var effect *DriverError
-	if !errors.As(err, &effect) || effect.Operation != "wait-idle" {
-		t.Fatalf("compatibility input was not held for idle evidence: %v", err)
 	}
 }
 
@@ -261,7 +205,7 @@ func TestEarlyBoundRoomClosesWithConnector(t *testing.T) {
 
 func TestConcurrentEarlyBindAndFirstUseShareOneRoomAndPump(t *testing.T) {
 	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	driver, err := newFixtureOwnPort(testSessionID, submitter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +213,7 @@ func TestConcurrentEarlyBindAndFirstUseShareOneRoomAndPump(t *testing.T) {
 	room := &deliveryRoom{fakeRoom: *byocRoom(), wakes: make(chan connectorchat.MailboxWake, 4), generation: 1}
 	var calls sync.Mutex
 	factoryCalls := 0
-	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
+	connector, err := newFixtureOwnConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
 		calls.Lock()
 		factoryCalls++
 		calls.Unlock()
@@ -306,12 +250,12 @@ func TestConcurrentEarlyBindAndFirstUseShareOneRoomAndPump(t *testing.T) {
 // onboarded by a first-use path still holding its pointer.
 func TestDetachedRoomCannotStartPumpOrOnboard(t *testing.T) {
 	submitter := &fakeTerminalSubmitter{}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	driver, err := newFixtureOwnPort(testSessionID, submitter)
 	if err != nil {
 		t.Fatal(err)
 	}
 	room := &deliveryRoom{fakeRoom: *byocRoom(), wakes: make(chan connectorchat.MailboxWake, 4), generation: 1}
-	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID,
+	connector, err := newFixtureOwnConnector(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) { return room, nil }, driver)
 	if err != nil {
 		t.Fatal(err)
@@ -333,16 +277,16 @@ func TestDetachedRoomCannotStartPumpOrOnboard(t *testing.T) {
 }
 
 // Pump failure after an early bind detaches only an unchanged room with no
-// pump; a room whose pump another path already started stays open.
+// delivery; a room whose delivery another path already started stays open.
 func TestEarlyPumpFailureDetachOnlyWhenUnowned(t *testing.T) {
 	submitter := &fakeTerminalSubmitter{}
 	for _, pumpedFirst := range []bool{false, true} {
-		driver, err := NewSessionMessageDriver(testSessionID, submitter)
+		driver, err := newFixtureOwnPort(testSessionID, submitter)
 		if err != nil {
 			t.Fatal(err)
 		}
 		room := byocRoom() // not a DeliveryStore: pump construction fails
-		connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID,
+		connector, err := newFixtureOwnConnector(context.Background(), testSessionID,
 			func(context.Context, string) (Room, error) { return room, nil }, driver)
 		if err != nil {
 			t.Fatal(err)
@@ -495,12 +439,12 @@ func (submitter *stuckSubmitter) Submit(ctx context.Context, _ string) error {
 func stuckPumpConnector(t *testing.T) (*Connector, *deliveryRoom, *stuckSubmitter) {
 	t.Helper()
 	submitter := &stuckSubmitter{entered: make(chan context.Context, 1), release: make(chan struct{})}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	driver, err := newFixtureOwnPort(testSessionID, submitter)
 	if err != nil {
 		t.Fatal(err)
 	}
 	room := &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}
-	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID,
+	connector, err := newFixtureOwnConnector(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) { return room, nil }, driver)
 	if err != nil {
 		t.Fatal(err)

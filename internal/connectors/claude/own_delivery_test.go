@@ -29,12 +29,12 @@ func TestOwnPortAcceptsOnlyCorrelatedRootPromptHook(t *testing.T) {
 	go func() { result <- p.Submit(context.Background(), prompt, false) }()
 	<-entered
 	for _, input := range []sessionEventInput{
-		{NativeSubject: otherSessionID, Event: "user_prompt_submit", Prompt: prompt.Text},
-		{NativeSubject: testSessionID, Event: "pre_tool_use", Prompt: prompt.Text},
-		{NativeSubject: testSessionID, Event: "user_prompt_submit", AgentID: "sub", Prompt: prompt.Text},
-		{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: "unrelated"},
-		{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: strings.ReplaceAll(prompt.Text, prompt.BatchID, prompt.BatchID+"x")},
-		{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: "quoted " + prompt.Text},
+		{NativeSubject: otherSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)},
+		{NativeSubject: testSessionID, Event: "pre_tool_use", Prompt: ptr(prompt.Text)},
+		{NativeSubject: testSessionID, Event: "user_prompt_submit", AgentID: "sub", Prompt: ptr(prompt.Text)},
+		{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr("unrelated")},
+		{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(strings.ReplaceAll(prompt.Text, prompt.BatchID, prompt.BatchID+"x"))},
+		{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr("quoted " + prompt.Text)},
 	} {
 		p.observe(input)
 	}
@@ -43,7 +43,7 @@ func TestOwnPortAcceptsOnlyCorrelatedRootPromptHook(t *testing.T) {
 		t.Fatalf("uncorrelated hook accepted: %+v", got)
 	default:
 	}
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: prompt.Text})
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)})
 	select {
 	case got := <-result:
 		if got.Outcome != localroom.DeliveryAccepted {
@@ -52,14 +52,14 @@ func TestOwnPortAcceptsOnlyCorrelatedRootPromptHook(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("matching hook not accepted")
 	}
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: prompt.Text})
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)})
 }
 
 func TestOwnPortHookCanArriveDuringHandOver(t *testing.T) {
 	prompt := ownTestPrompt()
 	var p *ownDeliveryPort
 	p = newOwnDeliveryPort(testSessionID, "tmux", func(_ context.Context, got connectorchat.Prompt) error {
-		p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: got.Text})
+		p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(got.Text)})
 		return nil
 	})
 	if got := p.Submit(context.Background(), prompt, false); got.Outcome != localroom.DeliveryAccepted {

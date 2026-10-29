@@ -427,11 +427,11 @@ func TestRouterPushFollowsTheCurrentConversationWithoutOverlap(t *testing.T) {
 		mu.Lock()
 		pushed[subject]++
 		mu.Unlock()
-		driver, err := NewSessionMessageDriver(subject, submitter)
+		driver, err := newFixtureOwnPort(subject, submitter)
 		if err != nil {
 			return nil, err
 		}
-		return NewBYOCConnectorWithSessionMessage(ctx, subject, func(context.Context, string) (Room, error) {
+		return newFixtureOwnConnector(ctx, subject, func(context.Context, string) (Room, error) {
 			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, wakes: seededWakes(), generation: 1}, nil
 		}, driver)
 	})
@@ -560,11 +560,11 @@ func TestRouterCloseWaitsForARetiredDrainingPump(t *testing.T) {
 	submitter := &stuckSubmitter{entered: make(chan context.Context, 4), release: make(chan struct{})}
 	t.Cleanup(submitter.unblock)
 	router.EnablePush(func(ctx context.Context, subject string) (*Connector, error) {
-		driver, err := NewSessionMessageDriver(subject, submitter)
+		driver, err := newFixtureOwnPort(subject, submitter)
 		if err != nil {
 			return nil, err
 		}
-		return NewBYOCConnectorWithSessionMessage(ctx, subject, func(context.Context, string) (Room, error) {
+		return newFixtureOwnConnector(ctx, subject, func(context.Context, string) (Room, error) {
 			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, wakes: seededWakes(), generation: 1}, nil
 		}, driver)
 	})
@@ -677,11 +677,11 @@ func pushRouter(t *testing.T, router *Router, submitter TerminalSubmitter, roomF
 		mu.Lock()
 		pushed[subject]++
 		mu.Unlock()
-		driver, err := NewSessionMessageDriver(subject, submitter)
+		driver, err := newFixtureOwnPort(subject, submitter)
 		if err != nil {
 			return nil, err
 		}
-		return NewBYOCConnectorWithSessionMessage(ctx, subject, roomFor, driver)
+		return newFixtureOwnConnector(ctx, subject, roomFor, driver)
 	})
 	return func(subject string) int {
 		mu.Lock()
@@ -793,6 +793,7 @@ func TestRouterSwitchBackWaitsForTheEarlierRetirement(t *testing.T) {
 
 // closeBlockingRoom holds its cleanup until released and then reports err.
 type closeBlockingRoom struct {
+	enterOnce sync.Once
 	*deliveryRoom
 	entered chan struct{}
 	release chan struct{}
@@ -801,7 +802,7 @@ type closeBlockingRoom struct {
 
 func (room *closeBlockingRoom) Close(ctx context.Context) error {
 	_ = room.deliveryRoom.Close(ctx)
-	close(room.entered)
+	room.enterOnce.Do(func() { close(room.entered) })
 	<-room.release
 	return room.err
 }
