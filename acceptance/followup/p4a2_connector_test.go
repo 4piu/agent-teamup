@@ -1188,3 +1188,105 @@ func TestP4a2Q14Header(t *testing.T) {
 		t.Errorf("each handover attempt needs a new batch ID; both used %s", landed[3])
 	}
 }
+
+// C-9 (R-38, R-51): the room restarts with mail waiting: it lands once, after
+// the reconnect.
+func TestP4a2C9RoomRestart(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "5000")
+	c.send("c9-waiting")
+	f.restart()
+	c.f.waitFor(40*time.Second, func() bool { return countIn(c.app.accepted(), "c9-waiting") > 0 }, "the waiting message to land after the reconnect")
+	time.Sleep(8 * time.Second)
+	if n := countIn(c.app.accepted(), "c9-waiting"); n != 1 {
+		t.Errorf("mail waiting across a room restart must land exactly once, landed %d times", n)
+	}
+}
+
+// Q-11 (R-44; slice half): a 409 on the record save re-reads, adopts and plans
+// again, and the message lands once; a 401 `replaced` stops the old actor. The
+// 409 is a real one: the proxy saves the current record with the connector's
+// own credential just before the connector's save reaches the room. (5xx and
+// 413 are unit cases with a fake room.)
+func TestP4a2Q11ConflictAndReplaced(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	proxy := f.newFaultProxy(t)
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000")
+	path := "/v1/members/" + c.member + "/client-record"
+	var raced bool
+	proxy.mu.Lock()
+	proxy.fail = func(r *http.Request) int {
+		proxy.mu.Lock()
+		first := !raced && r.Method == http.MethodPut && r.URL.Path == path
+		raced = raced || first
+		proxy.mu.Unlock()
+		if first {
+			proxy.bumpRecord(t, r.Header.Get("Authorization"), path)
+		}
+		return 0
+	}
+	proxy.mu.Unlock()
+	c.send("q11-conflict")
+	c.f.waitFor(20*time.Second, func() bool { return countIn(c.app.accepted(), "q11-conflict") > 0 }, "the landing after the 409")
+	time.Sleep(5 * time.Second)
+	if n := countIn(c.app.accepted(), "q11-conflict"); n != 1 {
+		t.Errorf("after a 409 the message must land exactly once, landed %d times", n)
+	}
+	if n := proxy.count("PUT " + path); n < 2 {
+		t.Errorf("a 409 must lead to a re-read and a new save; %d saves", n)
+	}
+	// 401 replaced: the newest connector for the same subject wins.
+	c2 := newConnectorRoomAgain(t, f)
+	select {
+	case <-c.room.Fenced():
+	case <-time.After(15 * time.Second):
+		t.Fatal("the replaced connector did not stop")
+	}
+	if code := localroom.APIErrorCode(c.room.TerminalCause()); code != "replaced" {
+		t.Errorf("the replaced connector must end with replaced, got %q (%v)", code, c.room.TerminalCause())
+	}
+	c2.setLanding(t, "normal_delay_ms", "1000")
+	c2.send("q11-after-replace")
+	c2.waitLanding(t, 1, 15*time.Second)
+	if n := countIn(c.app.accepted(), "q11-after-replace"); n != 0 {
+		t.Errorf("the replaced connector must not land")
+	}
+}
+
+// bumpRecord saves the current record unchanged with the given credential, so
+// the room's revision moves on (a real concurrent writer).
+func (p *faultProxy) bumpRecord(t *testing.T, auth, path string) {
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", p.real)
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	get, _ := http.NewRequest(http.MethodGet, "http://teamup.local"+path, nil)
+	get.Header.Set("Authorization", auth)
+	resp, err := client.Do(get)
+	if err != nil {
+		t.Errorf("fixture precondition: read the record: %v", err)
+		return
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	revision := resp.Header.Get("Teamup-Revision")
+	if resp.StatusCode == http.StatusNoContent || len(body) == 0 {
+		body, revision = []byte(`{"delivered_through":0,"instructions_through":0,"batch":null,"seen_pending":[],"read_ahead":[]}`), "0"
+	}
+	put, _ := http.NewRequest(http.MethodPut, "http://teamup.local"+path, strings.NewReader(string(body)))
+	put.Header.Set("Authorization", auth)
+	put.Header.Set("Teamup-Revision", revision)
+	put.Header.Set("Content-Type", "application/json")
+	resp, err = client.Do(put)
+	if err != nil || resp.StatusCode >= 300 {
+		t.Errorf("fixture precondition: concurrent save: %v %v", err, resp)
+	}
+	if resp != nil {
+		resp.Body.Close()
+	}
+}
