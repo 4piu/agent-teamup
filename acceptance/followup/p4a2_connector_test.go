@@ -233,6 +233,8 @@ type faultProxy struct {
 	server   *http.Server
 	mu       sync.Mutex
 	counts   map[string]int
+	// done counts requests whose response has been fully relayed.
+	done map[string]int
 	// fail answers the request itself when it returns a non-zero status.
 	fail func(r *http.Request) int
 	// dropFrame removes an event-stream frame when it returns true.
@@ -264,7 +266,7 @@ func (f *fixture) newFaultProxy(t *testing.T) *faultProxy {
 	if err != nil {
 		t.Fatalf("fixture precondition: listen on the proxy endpoint: %v", err)
 	}
-	p := &faultProxy{real: status.SocketPath, listener: listener, counts: map[string]int{}, streams: map[int]context.CancelFunc{}}
+	p := &faultProxy{real: status.SocketPath, listener: listener, counts: map[string]int{}, done: map[string]int{}, streams: map[int]context.CancelFunc{}}
 	redirect := func(ctx context.Context, root string) (runtimecore.Status, error) {
 		s, err := runtimecore.Probe(ctx, root)
 		if err != nil {
@@ -301,6 +303,11 @@ func (p *faultProxy) cut() {
 }
 
 func (p *faultProxy) count(key string) int { p.mu.Lock(); defer p.mu.Unlock(); return p.counts[key] }
+func (p *faultProxy) finished(key string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.done[key]
+}
 
 func (p *faultProxy) handle(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
@@ -315,6 +322,7 @@ func (p *faultProxy) handle(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		p.mu.Lock()
 		delete(p.streams, id)
+		p.done[r.Method+" "+r.URL.Path]++
 		p.mu.Unlock()
 		cancel()
 	}()
@@ -462,6 +470,7 @@ func TestP4a2C38SeenRouteDown(t *testing.T) {
 	proxy := f.newFaultProxy(t)
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "land_message_count", "100", "normal_delay_ms", "1000", "fetch_interval_ms", "2000")
+	summary := "GET /v1/members/" + c.member + "/messages:summary"
 	proxy.mu.Lock()
 	down := true
 	proxy.fail = func(r *http.Request) int {
@@ -481,6 +490,11 @@ func TestP4a2C38SeenRouteDown(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			c.send(fmt.Sprintf("c38-r%d-%03d", round, i))
 		}
+		// Freshness barrier: a summary request that starts after the last send
+		// was admitted covers all 100 (R-27); wait until one has been answered
+		// before the turn ends.
+		started := proxy.count(summary)
+		c.f.waitFor(15*time.Second, func() bool { return proxy.finished(summary) > started }, "a summary answered after the 100th send")
 		c.app.setBusy(false, false)
 		c.room.DeliveryChanged()
 		c.waitLanding(t, round, 60*time.Second)
