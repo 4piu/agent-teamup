@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-29: exact candidate 895b04b6 real-core first execution stopped before browser assertions: legacy fixture agent bootstrap omitted connector_protocol. Added protocol 1 to its shared join/bootstrap identity, matching current bootstrap protocol tests; all case bodies and assertions unchanged. First logs/traces retained in logs/P6/browser-895b04b6; corrected execution pending.
+
 - 2026-10-29: D-SM2 / C-9 / C-21 removal cases now finish the exact remove command, require its pending line to disappear, preserve dismissed/managed identity, and require roster/action absence after completion and reload for Keep/archive/delete on both viewports. Source/static checks only; new-head execution remains pending (msg_yvtkxjjwstdp0ned37nx18da50).
 
 - 2026-10-29: completed dispositions for the final five legacy suites (87 originals; 244 total rows); native Codex callback/assertions preserved as explicit P6-2 integration fixme. Added D-R8 Unicode, R-47 persistent/page/reload and worker model/quota/context/removal cases, D-R47 fixture checks, and real-core desktop/phone configuration. Static checks only; reviewed combined candidate and execution remain pending.
