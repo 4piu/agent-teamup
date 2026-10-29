@@ -306,7 +306,6 @@ func (p *faultProxy) handle(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.counts[r.Method+" "+r.URL.Path]++
 	fail := p.fail
-	drop := p.dropFrame
 	rewrite := p.rewrite
 	ctx, cancel := context.WithCancel(r.Context())
 	id := p.nextID
@@ -351,14 +350,19 @@ func (p *faultProxy) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
-	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") && drop != nil {
+	// Event streams are relayed frame by frame and the filter is read for each
+	// frame, so a filter installed after the connector connected still applies.
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		reader := bufio.NewReader(resp.Body)
 		var frame strings.Builder
 		for {
 			line, err := reader.ReadString('\n')
 			frame.WriteString(line)
 			if line == "\n" || line == "\r\n" || err != nil {
-				if s := frame.String(); !drop(s) {
+				p.mu.Lock()
+				drop := p.dropFrame
+				p.mu.Unlock()
+				if s := frame.String(); drop == nil || !drop(s) {
 					_, _ = io.WriteString(w, s)
 					if flusher != nil {
 						flusher.Flush()
@@ -394,12 +398,27 @@ func TestP4a2C6LostHint(t *testing.T) {
 	proxy := f.newFaultProxy(t)
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "2000")
+	dropped := 0
 	proxy.mu.Lock()
-	proxy.dropFrame = func(frame string) bool { return strings.Contains(frame, "message.accepted") }
+	proxy.dropFrame = func(frame string) bool {
+		if !strings.Contains(frame, "message.accepted") {
+			return false
+		}
+		proxy.mu.Lock()
+		dropped++
+		proxy.mu.Unlock()
+		return true
+	}
 	proxy.mu.Unlock()
 	start := time.Now()
 	c.send("c6-lost-hint")
 	c.waitLanding(t, 1, 15*time.Second)
+	proxy.mu.Lock()
+	n := dropped
+	proxy.mu.Unlock()
+	if n == 0 {
+		t.Fatal("fixture precondition: the proxy dropped no message.accepted hint")
+	}
 	if took := time.Since(start); took > 1*time.Second+2*time.Second+3*time.Second {
 		t.Errorf("a lost hint must land no later than the window plus one fetch interval (3 s), took %s", took)
 	}
@@ -1090,7 +1109,7 @@ func TestP4a2C37InstructionsInSeveralPlaces(t *testing.T) {
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000")
 	second := f.p4Channel(f.operator(), "p4a2-c37")
-	f.p4Cohort(f.operator(), second, c.member, f.humanID(c.person), f.humanID(f.operator()))
+	f.p4Cohort(f.operator(), second, c.member) // a cohort lists agents only
 	c.send("c37-before")
 	c.waitLanding(t, 1, 15*time.Second)
 	change := func(tag string) {
@@ -1234,7 +1253,9 @@ func TestP4a2Q11ConflictAndReplaced(t *testing.T) {
 	f.up()
 	proxy := f.newFaultProxy(t)
 	c := newConnectorRoom(t, f)
-	c.setLanding(t, "normal_delay_ms", "1000")
+	// R-44 sets no time for the re-plan after a 409, so the next check
+	// (fetch_interval_ms) must come well inside the wait.
+	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "2000")
 	path := "/v1/members/" + c.member + "/client-record"
 	var raced bool
 	proxy.mu.Lock()
