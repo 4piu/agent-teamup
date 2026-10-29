@@ -220,6 +220,73 @@ func TestP6HostStopStartResumes(t *testing.T) {
 	}
 }
 
+// C-3, the mail half (R-29; Claude-PM msg_4jkb2rzepcxygfzhdjx9tvh228 PM-F):
+// mail sent to a stopped managed Claude worker doesn't start it and isn't
+// Seen; after Start it lands: the member's read_state gets seen_at after the
+// Start, not before.
+func TestP6HostMailLandsAfterStart(t *testing.T) {
+	h := newP6RealHost(t)
+	h.f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "1000", "fetch_interval_ms", "2000"))
+	if out, code := h.f.reload(); code != 0 {
+		t.Fatalf("fixture precondition: reload settings.json: %d\n%s", code, out)
+	}
+	c := h.create("hm-worker", "sonnet", "medium")
+	h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second)
+	h.waitState(c.MemberID, "running", 30*time.Second)
+	cmd := func(kind string) p6Command {
+		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": kind, "args": map[string]any{}, "idempotency_key": "p6hm-" + kind})
+		var admitted p6Command
+		res.decode(t, &admitted)
+		return h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second)
+	}
+	if got := cmd("stop"); got.State != "done" {
+		t.Fatalf("fixture precondition: stop ends done: %+v", got)
+	}
+	h.waitState(c.MemberID, "stopped", 30*time.Second)
+	person := h.f.sender()
+	mail := h.f.post(person, h.f.channelID(person), c.MemberID, "p6hm-mail", nil)
+	seenAt := func() (time.Time, bool) {
+		var doc struct {
+			ReadState []struct {
+				MemberID string  `json:"member_id"`
+				SeenAt   *string `json:"seen_at"`
+			} `json:"read_state"`
+		}
+		h.f.do(http.MethodGet, "/v1/messages/"+mail.ID, h.owner, nil).decode(t, &doc)
+		for _, rs := range doc.ReadState {
+			if rs.MemberID == c.MemberID && rs.SeenAt != nil {
+				at, err := time.Parse(time.RFC3339Nano, *rs.SeenAt)
+				if err != nil {
+					t.Fatalf("seen_at is RFC 3339: %q", *rs.SeenAt)
+				}
+				return at, true
+			}
+		}
+		return time.Time{}, false
+	}
+	time.Sleep(6 * time.Second) // several normal delays and fetch intervals
+	if w := h.worker(c.MemberID); w == nil || w.State != "stopped" {
+		t.Errorf("mail doesn't start a stopped worker: %+v", w)
+	}
+	if at, ok := seenAt(); ok {
+		t.Fatalf("mail to a stopped worker isn't Seen before Start (seen_at %s)", at)
+	}
+	startedAt := time.Now()
+	if got := cmd("start"); got.State != "done" {
+		t.Fatalf("start ends done: %+v", got)
+	}
+	h.waitState(c.MemberID, "running", 30*time.Second)
+	var at time.Time
+	h.f.waitFor(60*time.Second, func() bool {
+		var ok bool
+		at, ok = seenAt()
+		return ok
+	}, "after Start the mail lands: the worker's read_state gets seen_at")
+	if at.Before(startedAt) {
+		t.Errorf("seen_at %s is after the Start (%s), not before", at, startedAt)
+	}
+}
+
 // C-11, D1 (R-27, R-15, host.md §9): the capability report lists list_models'
 // choices; a change to another offered model is done and read back; a model
 // not offered is refused with its text.
