@@ -202,7 +202,7 @@ func TestP6C22WorkerMovedToAnotherHost(t *testing.T) {
 	}
 }
 
-// C-9, C-21, F18 (R-31, R-10): the host's remove result carries RemoveResult;
+// C-9, C-21, F18 (R-31, R-10, D-SM2): the host's remove result carries RemoveResult;
 // a failed remove may later become done under the same command ID; a failed
 // stop may not.
 func TestP6C9RemoveResultAndRetry(t *testing.T) {
@@ -225,6 +225,30 @@ func TestP6C9RemoveResultAndRetry(t *testing.T) {
 	r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+remove.CommandID, r.owner, nil).decode(t, &cmd)
 	if cmd.State != "done" {
 		t.Errorf("the remove ends done: %+v", cmd)
+	}
+	// D-SM2 (delivery PM msg_yvtkxjjwstdp0ned37nx18da50; R-31): every removal
+	// ends with a dismissed member, never an active byoc remnant: dismissal
+	// kind remove with the remove's command ID, absent from member lists.
+	var dismissal struct {
+		Kind      string  `json:"kind"`
+		CommandID *string `json:"command_id"`
+	}
+	if doc := r.f.do(http.MethodGet, "/v1/members/"+c.MemberID+"/dismissal", r.owner, nil); doc.Status != http.StatusOK || json.Unmarshal(doc.Body, &dismissal) != nil ||
+		dismissal.Kind != "remove" || dismissal.CommandID == nil || *dismissal.CommandID != remove.CommandID {
+		t.Errorf("after the remove, the member's dismissal is kind remove with command %s: %d %s", remove.CommandID, doc.Status, doc.Body)
+	}
+	var member struct {
+		Membership  string  `json:"membership"`
+		ControlMode *string `json:"control_mode"`
+	}
+	if doc := r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil); doc.Status != http.StatusOK || json.Unmarshal(doc.Body, &member) != nil ||
+		member.Membership != "dismissed" || (member.ControlMode != nil && *member.ControlMode == "byoc") {
+		t.Errorf("the removed member is dismissed and never byoc: %d %s", doc.Status, doc.Body)
+	}
+	for _, m := range r.f.members(r.owner) {
+		if m.ID == c.MemberID {
+			t.Errorf("a removed member never appears in member lists")
+		}
 	}
 	d := r.create("c9-other")
 	r.reportRunning(r.host, d.MemberID)
