@@ -19,9 +19,15 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
   const [access, setAccess] = useState<BrowserAccess>();
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
+  const [lockedUntil, setLockedUntil] = useState<number>();
   const busy = useRef(false), composing = useRef(false);
   const active = useRef<BrowserAccess | undefined>(undefined);
   const codeInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (lockedUntil === undefined) return;
+    const timer = window.setTimeout(() => setLockedUntil(undefined), Math.max(0, lockedUntil - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [lockedUntil]);
   useEffect(() => {
     const visibility = () => active.current?.visibility(document.visibilityState === "visible");
     const pagehide = (event: PageTransitionEvent) => {if (event.persisted) active.current?.visibility(false);else active.current?.dispose();};
@@ -49,20 +55,22 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
     try {await operation();}
     catch (reason) {
       const reset = reason instanceof HTTPError ? (reason.document as {error?: {reset_at?: string}})?.error?.reset_at : undefined;
-      setError(reason instanceof HTTPError && (reason.document as {error?: {code?: string}})?.error?.code === "pairing_locked" && reset
+      const locked = reason instanceof HTTPError && (reason.document as {error?: {code?: string}})?.error?.code === "pairing_locked" && reset;
+      if (locked) setLockedUntil(Date.parse(reset));
+      setError(locked
         ? `Too many wrong pairing codes. Pairing reopens at ${new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(new Date(reset))}.`
         : authMessage(reason, "Could not connect. Try again."));
+      codeInput.current?.focus();codeInput.current?.select();
     } finally {busy.current = false;setPending(false);}
   };
   const submit = () => {
-    if (composing.current || busy.current) return;
+    if (composing.current || busy.current || (lockedUntil !== undefined && lockedUntil > Date.now())) return;
     let normalized: string;
     try {normalized = normalizedPairingCode(code);setCodeError("");}
     catch (reason) {setCodeError((reason as Error).message);codeInput.current?.focus();return;}
     void run(async () => {
-      let path: string;
-      try {path = await pairBrowser(entry, defaultName, normalized, fetcher);}
-      finally {setCode("");}
+      const path = await pairBrowser(entry, defaultName, normalized, fetcher);
+      setCode("");
       // Retain the successful receipt before any proof/network/storage failure.
       // Serves: repair without redeeming twice. Alternative: repeat pairing
       // creates another row. Evidence: pairing consumes its code. Cost: one path.
@@ -98,7 +106,7 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
         onKeyDown={event => {if (event.key === "Enter" && (event.nativeEvent.isComposing || composing.current)) event.preventDefault();}} />
       <p id="pairing-code-help" className="pairing-help">Enter the eight-character code shown by Teamup, for example XXXX-XXXX.</p>
       {codeError && <p id="pairing-code-error" role="alert" className="pairing-error">{codeError}</p>}
-      <Button variant="outline" type="submit" disabled={pending}>{pending ? "Pairing…" : "Pair browser"}</Button>
+      <Button variant="outline" type="submit" disabled={pending || (lockedUntil !== undefined && lockedUntil > Date.now())}>{pending ? "Pairing…" : "Pair browser"}</Button>
     </>}
     {receipt && <Button variant="outline" type="button" disabled={pending} onClick={() => void run(async () => {setAccess(await connect(receipt));})}>{pending ? "Connecting…" : "Try again"}</Button>}
     {error === uncertainPairing && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>Return to project</Button>}
