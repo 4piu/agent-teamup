@@ -126,19 +126,3 @@ func (room *Room) Notice(ctx context.Context, id string) (map[string]any, error)
 func (room *Room) mailboxPath() string {
 	return "/v1/members/" + url.PathEscape(room.Attachment().MemberID)
 }
-
-// DeliveryFenceState reads this member's own durable delivery fence ("released" or "fenced"). The connector asks before
-// a wake start, because a fenced member (Pause) must receive none. It is a self-only passive read.
-func (room *Room) DeliveryFenceState(ctx context.Context) (string, error) {
-	var result struct {
-		Fence struct {
-			State string `json:"state"`
-		} `json:"fence"`
-	}
-	ctx, cancel := context.WithTimeout(connectorchat.Passive(ctx), room.options.RequestTimeout)
-	defer cancel()
-	if err := room.do(ctx, http.MethodGet, room.mailboxPath()+"/delivery-fence", nil, nil, &result); err != nil {
-		return "", err
-	}
-	return result.Fence.State, nil
-}

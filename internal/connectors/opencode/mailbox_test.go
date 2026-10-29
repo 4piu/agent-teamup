@@ -24,12 +24,7 @@ func (room *retiringWakeRoom) NextMailboxWake(context.Context) (connectorchat.Ma
 }
 
 func (room *retiringWakeRoom) IsCurrentSession(uint64) bool { return room.current }
-func (room *retiringWakeRoom) DeliveryFenceState(context.Context) (string, error) {
-	if room.retireAtFence {
-		room.current = false
-	}
-	return room.fence, nil
-}
+
 func (room *retiringWakeRoom) PrepareWakePrompt(context.Context, connectorchat.MailboxWake) connectorchat.WakePrompt {
 	if room.retireAtPrepare {
 		room.current = false

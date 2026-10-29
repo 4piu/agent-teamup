@@ -210,11 +210,6 @@ func (*finalFenceRetiringWakeSource) MailboxSummary(context.Context) (connectorc
 	return connectorchat.MailboxSummary{UnreadTotal: 1}, nil
 }
 
-func (source *finalFenceRetiringWakeSource) DeliveryFenceState(context.Context) (string, error) {
-	source.current = false
-	return "released", nil
-}
-
 func TestWakeRetiredDuringFinalFenceReadNeverSubmits(t *testing.T) {
 	driver := &fakeNativeDriver{}
 	source := &finalFenceRetiringWakeSource{retiringWakeSource: &retiringWakeSource{current: true}}

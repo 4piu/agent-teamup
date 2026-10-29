@@ -123,9 +123,6 @@ func (r *persistentFakeRoom) IsCurrentSession(generation uint64) bool {
 	defer r.mu.Unlock()
 	return generation == r.generation
 }
-func (*persistentFakeRoom) DeliveryFenceState(context.Context) (string, error) {
-	return "released", nil
-}
 
 func (r *persistentFakeRoom) wake(kind string, generation uint64, sender string) {
 	r.wakes <- connectorchat.MailboxWake{Kind: kind, Generation: generation, MailboxSummary: connectorchat.MailboxSummary{

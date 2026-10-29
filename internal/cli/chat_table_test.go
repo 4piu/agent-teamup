@@ -31,7 +31,7 @@ func TestMembersTableSeparatesMembershipPresenceAndObservationAge(t *testing.T) 
 	var value map[string]any
 	if err := json.Unmarshal([]byte(`{"members":[
 		{"display_name":"Owner","id":"mem_human_full","kind":"human","membership":"active","presence":"offline","activity":null,"last_online_at":null,"runtime":null},
-		{"display_name":"Worker","id":"mem_agent_full","kind":"agent","control_mode":"managed","membership":"active","delivery_paused":true,"presence":"offline","last_online_at":"2026-10-11T20:00:00-04:00","activity":{"status":"waiting","observed_at":"2026-10-11T23:57:00Z","historical":true}},
+		{"display_name":"Worker","id":"mem_agent_full","kind":"agent","control_mode":"managed","membership":"active","mail_paused":true,"presence":"offline","last_online_at":"2026-10-11T20:00:00-04:00","activity":{"status":"waiting","observed_at":"2026-10-11T23:57:00Z","historical":true}},
 		{"display_name":"New","id":"mem_new","kind":"agent","control_mode":"byoc","membership":"active","presence":"online","activity":{"status":"unknown","observed_at":null,"historical":false}},
 		{"display_name":"Former","id":"mem_gone","kind":"agent","membership":"dismissed","presence":"offline","activity":null}
 	]}`), &value); err != nil {

@@ -48,13 +48,11 @@ func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, 
 	member.Runtime = r.live.memberRuntimeLocked(*member)
 	member.ConnectorBuildState = r.live.connectorBuildStateLocked(*member)
 	r.live.mu.Unlock()
-	member.DeliveryPaused = false
 	if member.Kind == MemberHuman {
 		return nil
 	}
 	member.ControlMode = "byoc"
-	if err := database.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM managed_delivery_fences WHERE member_id=? AND state='fenced'),
- control_mode FROM agent_members WHERE member_id=?`, member.ID, member.ID).Scan(&member.DeliveryPaused, &member.ControlMode); err != nil {
+	if err := database.QueryRowContext(ctx, `SELECT mail_paused, control_mode FROM agent_members WHERE member_id=?`, member.ID).Scan(&member.MailPaused, &member.ControlMode); err != nil {
 		return fmt.Errorf("project member delivery state: %w", err)
 	}
 	var err error

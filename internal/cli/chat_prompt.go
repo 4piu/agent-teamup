@@ -142,7 +142,7 @@ func promptChatChoice(reader *bufio.Reader, output io.Writer, choices []map[stri
 			}
 			_, _ = fmt.Fprintf(output, "; %s=%s", label, humanActivityStatus(activity))
 		}
-		if paused, ok := choice["delivery_paused"].(bool); ok {
+		if paused, ok := choice["mail_paused"].(bool); ok {
 			_, _ = fmt.Fprintf(output, "; paused=%t", paused)
 		}
 		if reason, ok := activity["reason"].(map[string]any); ok {

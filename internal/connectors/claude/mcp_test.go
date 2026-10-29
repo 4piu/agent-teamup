@@ -107,7 +107,7 @@ func (room *fakeRoom) Snapshot(context.Context) (map[string]any, error) {
 	if len(room.statuses) > 0 {
 		status = room.statuses[len(room.statuses)-1].Status
 	}
-	return map[string]any{"through_sequence": 1, "members": []any{map[string]any{"id": fakeSnapshotMemberID, "status": status, "delivery_paused": false}}}, nil
+	return map[string]any{"through_sequence": 1, "members": []any{map[string]any{"id": fakeSnapshotMemberID, "status": status, "mail_paused": false}}}, nil
 }
 
 func (room *fakeRoom) History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error) {

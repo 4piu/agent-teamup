@@ -86,7 +86,7 @@ func TestGuidedChatSelectsCanonicalMembersAndOnlyMissingFields(t *testing.T) {
 		case "/v1/channels":
 			return chatTestResponse(`{"channels":[{"id":"chn_global","name":"global","status":"active"},{"id":"chn_old","name":"old","status":"archived"}]}`), nil
 		case "/v1/members":
-			return chatTestResponse(`{"members":[{"id":"mem_old","kind":"agent","membership":"dismissed","presence":"offline","activity":null,"display_name":"gone"},{"id":"mem_busy","kind":"agent","membership":"active","presence":"online","activity":{"status":"busy","reason":{"summary":"Waiting for quota"},"observed_at":null,"historical":false},"delivery_paused":true,"display_name":"Worker"},{"id":"mem_h","kind":"human","membership":"active","presence":"offline","activity":null,"delivery_paused":false,"display_name":"Owner"}]}`), nil
+			return chatTestResponse(`{"members":[{"id":"mem_old","kind":"agent","membership":"dismissed","presence":"offline","activity":null,"display_name":"gone"},{"id":"mem_busy","kind":"agent","membership":"active","presence":"online","activity":{"status":"busy","reason":{"summary":"Waiting for quota"},"observed_at":null,"historical":false},"mail_paused":true,"display_name":"Worker"},{"id":"mem_h","kind":"human","membership":"active","presence":"offline","activity":null,"mail_paused":false,"display_name":"Owner"}]}`), nil
 		default:
 			t.Fatalf("unexpected request %s", request.URL.Path)
 			return nil, nil
@@ -133,7 +133,7 @@ func TestGuidedChatPriorityErrorListsEveryChoice(t *testing.T) {
 
 func TestCanonicalRosterHumanOutput(t *testing.T) {
 	var output bytes.Buffer
-	member := map[string]any{"id": "mem_x", "kind": "agent", "membership": "active", "display_name": "Worker", "presence": "online", "delivery_paused": true, "control_mode": "managed", "activity": map[string]any{"status": "busy", "historical": false, "reason": map[string]any{"code": "quota", "summary": "Usage limit"}}}
+	member := map[string]any{"id": "mem_x", "kind": "agent", "membership": "active", "display_name": "Worker", "presence": "online", "mail_paused": true, "control_mode": "managed", "activity": map[string]any{"status": "busy", "historical": false, "reason": map[string]any{"code": "quota", "summary": "Usage limit"}}}
 	if err := writeChatOutput(&output, "members", map[string]any{"members": []any{member}}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestCanonicalRosterHumanOutput(t *testing.T) {
 		}
 	}
 	output.Reset()
-	humanMember := map[string]any{"id": "mem_h", "kind": "human", "membership": "active", "display_name": "Owner", "presence": "offline", "activity": nil, "delivery_paused": false, "control_mode": nil}
+	humanMember := map[string]any{"id": "mem_h", "kind": "human", "membership": "active", "display_name": "Owner", "presence": "offline", "activity": nil, "mail_paused": false, "control_mode": nil}
 	if err := writeChatOutput(&output, "members", map[string]any{"members": []any{humanMember}}, false); err != nil {
 		t.Fatal(err)
 	}

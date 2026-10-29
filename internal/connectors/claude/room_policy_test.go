@@ -46,7 +46,7 @@ func (r *claudePolicyWakeFixture) Snapshot(ctx context.Context) (map[string]any,
 	if !connectorchat.IsPassive(ctx) {
 		return nil, context.Canceled
 	}
-	return map[string]any{"members": []any{map[string]any{"id": r.Attachment().MemberID, "authority_epoch": r.Attachment().AuthorityEpoch, "kind": "agent", "membership": "active", "presence": "online", "delivery_paused": r.paused, "activity": map[string]any{"status": r.activity, "historical": false, "observed_at": "2026-10-16T07:00:00Z"}}}}, nil
+	return map[string]any{"members": []any{map[string]any{"id": r.Attachment().MemberID, "authority_epoch": r.Attachment().AuthorityEpoch, "kind": "agent", "membership": "active", "presence": "online", "mail_paused": r.paused, "activity": map[string]any{"status": r.activity, "historical": false, "observed_at": "2026-10-16T07:00:00Z"}}}}, nil
 }
 
 func TestClaudeRoomPolicyChangeDoesNotSubmitNativeHint(t *testing.T) {

@@ -105,7 +105,7 @@ func TestLeaseAwarePresenceAndMultipleHumanSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	human, err := room.repo.GetMember(room.ctx, room.boot.Human.ID)
-	if err != nil || !human.Online || human.Presence != "online" || human.Activity != nil || human.DeliveryPaused || human.ControlMode != "" {
+	if err != nil || !human.Online || human.Presence != "online" || human.Activity != nil || human.MailPaused || human.ControlMode != "" {
 		t.Fatalf("human with second attached session = %#v, %v", human, err)
 	}
 	if _, err := room.repo.CloseSession(room.ctx, second.Handle); err != nil {
@@ -192,7 +192,7 @@ func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 	check := func(presence, status string, historical, paused bool) {
 		t.Helper()
 		member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
-		if err != nil || member.Presence != presence || member.Activity == nil || member.Activity.Status != status || member.Activity.Historical != historical || member.DeliveryPaused != paused || member.Membership != MemberActive || member.ControlMode != "byoc" {
+		if err != nil || member.Presence != presence || member.Activity == nil || member.Activity.Status != status || member.Activity.Historical != historical || member.MailPaused != paused || member.Membership != MemberActive || member.ControlMode != "byoc" {
 			t.Fatalf("ordinary member status = %#v, %v", member, err)
 		}
 		live, err := room.repo.ReadLiveSnapshot(room.ctx)
@@ -203,7 +203,7 @@ func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 		for _, candidate := range live.Members {
 			if candidate.MemberID == agent.Member.ID {
 				found = true
-				if candidate.Member.Presence != presence || candidate.Member.Activity == nil || candidate.Member.Activity.Status != status || candidate.Member.Activity.Historical != historical || candidate.Member.DeliveryPaused != paused {
+				if candidate.Member.Presence != presence || candidate.Member.Activity == nil || candidate.Member.Activity.Status != status || candidate.Member.Activity.Historical != historical || candidate.Member.MailPaused != paused {
 					t.Fatalf("live status disagrees: %#v", candidate)
 				}
 			}
@@ -219,7 +219,7 @@ func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 		for _, candidate := range durable.Members {
 			if candidate.ID == agent.Member.ID {
 				found = true
-				if candidate.Presence != presence || candidate.Activity == nil || candidate.Activity.Status != status || candidate.Activity.Historical != historical || candidate.DeliveryPaused != paused {
+				if candidate.Presence != presence || candidate.Activity == nil || candidate.Activity.Status != status || candidate.Activity.Historical != historical || candidate.MailPaused != paused {
 					t.Fatalf("snapshot status disagrees: %#v", candidate)
 				}
 			}
@@ -234,8 +234,7 @@ func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 		check("online", status, false, false)
 	}
 	simplifiedStatus(t, room, agent, "busy", NativeSupport{Start: true})
-	fence, err := room.repo.ManagedFence(room.ctx, ManagedServiceActor{Actor: room.actor}, agent.Member.ID, ManagedFenceRequest{ExpectedRevision: 0, OperationToken: "canonical-pause"})
-	if err != nil {
+	if err := room.repo.SetMailPaused(room.ctx, agent.Member.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	check("online", "busy", false, true)
@@ -243,7 +242,7 @@ func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("offline", "busy", true, true)
-	if _, err := room.repo.ManagedRelease(room.ctx, ManagedServiceActor{Actor: room.actor}, agent.Member.ID, ManagedFenceRequest{ExpectedRevision: fence.Fence.Revision, OperationToken: "canonical-pause"}); err != nil {
+	if err := room.repo.SetMailPaused(room.ctx, agent.Member.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	check("offline", "busy", true, false)

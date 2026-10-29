@@ -129,16 +129,15 @@ type Member struct {
 	DisplayName string
 	Description string
 	// AvatarSeed is empty when absent; the member ID is then the seed.
-	AvatarSeed     string
-	Membership     MemberStatus
-	Presence       string
-	Activity       *MemberActivity
-	Runtime        json.RawMessage
-	Worker         *Worker
-	DeliveryPaused bool
-	MailPaused     bool
-	ControlMode    string
-	Revision       int64
+	AvatarSeed  string
+	Membership  MemberStatus
+	Presence    string
+	Activity    *MemberActivity
+	Runtime     json.RawMessage
+	Worker      *Worker
+	MailPaused  bool
+	ControlMode string
+	Revision    int64
 	// AuthorityEpoch identifies the member's incarnation of authority. It
 	// advances only at dismissal, which is final.
 	AuthorityEpoch        int64

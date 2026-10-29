@@ -100,7 +100,7 @@ func (r *Repository) reconcileReplyDeadlinesTx(ctx context.Context, tx *sql.Tx) 
 			if err := r.createNoticeTx(ctx, tx, v.recipientID, "reply_requested:"+v.messageID+":"+v.recipientID, body, nowUS); err != nil {
 				return err
 			}
-			remindable := recipient.Presence == "online" && !recipient.DeliveryPaused && (recipient.Activity == nil || recipient.Activity.Status != "unavailable")
+			remindable := recipient.Presence == "online" && !recipient.MailPaused && (recipient.Activity == nil || recipient.Activity.Status != "unavailable")
 			if remindable && r.settings.Get().ReplyGraceMS > 0 {
 				if _, err := tx.ExecContext(ctx, `UPDATE mailbox_entries SET reply_state='reminded' WHERE message_id=? AND recipient_member_id=? AND reply_state IS NULL`, v.messageID, v.recipientID); err != nil {
 					return err
@@ -148,7 +148,7 @@ func (r *Repository) createReplyOverdueTx(ctx context.Context, tx *sql.Tx, v dea
 			observed = &s
 		}
 	}
-	body := ReplyOverdueNotice{Kind: "reply_overdue", MessageID: v.messageID, ChannelID: v.channelID, ChannelName: v.channelName, RecipientMemberID: v.recipientID, RecipientLabel: label, ReplyBy: replyBy, Excerpt: excerpt, TextBytes: len(v.text), Reminded: reminded, ReadState: read, Presence: recipient.Presence, Paused: recipient.DeliveryPaused, ActivityStatus: status, ActivityReason: reason, ActivityObservedAt: observed}
+	body := ReplyOverdueNotice{Kind: "reply_overdue", MessageID: v.messageID, ChannelID: v.channelID, ChannelName: v.channelName, RecipientMemberID: v.recipientID, RecipientLabel: label, ReplyBy: replyBy, Excerpt: excerpt, TextBytes: len(v.text), Reminded: reminded, ReadState: read, Presence: recipient.Presence, Paused: recipient.MailPaused, ActivityStatus: status, ActivityReason: reason, ActivityObservedAt: observed}
 	if err := r.createNoticeTx(ctx, tx, v.senderID, "reply_overdue:"+v.messageID+":"+v.recipientID, body, nowUS); err != nil {
 		return err
 	}

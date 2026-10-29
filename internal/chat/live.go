@@ -164,7 +164,7 @@ func (hub *liveHub) replaceMemberWithPublication(memberID string, online bool, s
 		hub.removeStatusLocked(memberID)
 		removedStatus = true
 	}
-	if publish || !existed || prior.online != online || prior.sessionID != sessionID || prior.active != active || prior.member.DeliveryPaused != member.DeliveryPaused || prior.member.MailPaused != member.MailPaused || prior.member.Revision != member.Revision || prior.member.ControlMode != member.ControlMode || removedStatus {
+	if publish || !existed || prior.online != online || prior.sessionID != sessionID || prior.active != active || prior.member.MailPaused != member.MailPaused || prior.member.Revision != member.Revision || prior.member.ControlMode != member.ControlMode || removedStatus {
 		member := hub.memberProjectionLocked(memberID)
 		hub.emitLocked(LiveEvent{Kind: "live.member", Member: &member})
 	}

@@ -31,7 +31,7 @@ func snapshotTestDocument() map[string]any {
 		"through_sequence": 10,
 		"members": []any{
 			map[string]any{"id": m2, "display_name": "Other", "presence": "online", "activity": map[string]any{"status": "busy", "historical": false}, "channels": []string{"must not duplicate cohorts"}},
-			map[string]any{"id": m1, "display_name": "Me", "presence": "offline", "activity": map[string]any{"status": "idle", "historical": true}, "delivery_paused": true},
+			map[string]any{"id": m1, "display_name": "Me", "presence": "offline", "activity": map[string]any{"status": "idle", "historical": true}, "mail_paused": true, "worker": map[string]any{"state": "running", "sub_state": "idle", "host_id": "svc_test", "reported_at": "2026-10-29T14:00:00Z"}},
 		},
 		"channels": []any{
 			map[string]any{"id": c2, "name": "second", "description": "description two", "status": "archived"},
@@ -71,9 +71,12 @@ func TestRenderSnapshotMembersThenChannelsAndInstructionReferences(t *testing.T)
 	}
 	activity, _ := document.Members[1]["activity"].(map[string]any)
 	previous, _ := document.Members[0]["activity"].(map[string]any)
-	if document.Members[0]["delivery_paused"] != true || document.Members[0]["presence"] != "offline" || previous["historical"] != true ||
+	if document.Members[0]["mail_paused"] != true || document.Members[0]["presence"] != "offline" || previous["historical"] != true ||
 		document.Members[1]["presence"] != "online" || activity["status"] != "busy" || document.Members[1]["channels"] != nil {
 		t.Fatalf("lost presence, activity or duplicated cohorts: %+v", document.Members)
+	}
+	if !reflect.DeepEqual(document.Members[0]["worker"], snapshot["members"].([]any)[1].(map[string]any)["worker"]) {
+		t.Fatalf("worker projection lost: %+v", document.Members[0])
 	}
 	ref := document.Channels[0]["instruction"].(map[string]any)
 	if ref["revision"] != float64(4) || ref["full_bytes"] != float64(len("INSTRUCTION_BODY_NOT_IN_SNAPSHOT")) || strings.Contains(result.Text, "INSTRUCTION_BODY_NOT_IN_SNAPSHOT") {

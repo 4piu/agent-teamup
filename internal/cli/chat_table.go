@@ -105,7 +105,7 @@ func writeHumanMembersAt(writer io.Writer, value any, now time.Time) error {
 			kind += "/" + tableCell(member["control_mode"])
 		}
 		state := tableCell(member["membership"])
-		if paused, _ := member["delivery_paused"].(bool); paused {
+		if paused, _ := member["mail_paused"].(bool); paused {
 			state += "+paused"
 		}
 		activityText := "-"

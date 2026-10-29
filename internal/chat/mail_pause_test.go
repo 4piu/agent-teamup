@@ -54,6 +54,9 @@ func TestMailPauseCanonicalAndLiveProjection(t *testing.T) {
 			if v, ok := d["mail_paused"]; !ok || v != paused {
 				t.Fatalf("wire=%s", raw)
 			}
+			if _, legacy := d["delivery_paused"]; legacy {
+				t.Fatalf("R-1 predecessor pause field remains: %s", raw)
+			}
 		}
 	}
 	human, err := room.repo.GetMember(room.ctx, room.boot.Human.ID)
@@ -65,6 +68,9 @@ func TestMailPauseCanonicalAndLiveProjection(t *testing.T) {
 	_ = json.Unmarshal(raw, &d)
 	if _, ok := d["mail_paused"]; ok {
 		t.Fatal("human has agent flag")
+	}
+	if _, legacy := d["delivery_paused"]; legacy {
+		t.Fatal("human has predecessor pause field")
 	}
 	if err := room.repo.SetMailPaused(room.ctx, human.ID, true); err == nil {
 		t.Fatal("human setter accepted")
