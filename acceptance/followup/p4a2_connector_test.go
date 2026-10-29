@@ -25,7 +25,9 @@ import (
 )
 
 // P4a-2 connector slice cases (P4a2-case-list.md; rule IDs from dev-notes
-// 71cb5760). They drive the product entry (*localroom.Room).StartDelivery with
+// 71cb5760). Run budget: the slice cases together take 10 to 15 minutes
+// (C-33 alone about 3.5 min, C-38 about 1.5 min), more than go test's
+// default 10 minute -timeout; run them with -timeout 45m, C-33 on its own. They drive the product entry (*localroom.Room).StartDelivery with
 // a tester-owned stand-in app against a real room. Build tag p4a2seam keeps
 // them out of builds that predate the delivery seam (checkpoint 8d71b2f6).
 
@@ -357,7 +359,12 @@ func (p *faultProxy) handle(w http.ResponseWriter, r *http.Request) {
 		w.Header()[k] = v
 	}
 	w.WriteHeader(resp.StatusCode)
+	// Send the status and headers at once: an event stream may stay quiet,
+	// and the connector waits for its response headers before it goes on.
 	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
 	// Event streams are relayed frame by frame and the filter is read for each
 	// frame, so a filter installed after the connector connected still applies.
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
