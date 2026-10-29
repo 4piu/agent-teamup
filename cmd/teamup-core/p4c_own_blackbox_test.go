@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -105,6 +106,7 @@ func newP4cOwnRoom(t *testing.T, name string, settings map[string]int64) *p4cOwn
 		t.Fatal(err)
 	}
 	t.Cleanup(r.killHanging)
+	t.Cleanup(r.dumpOnFailure)
 	selected, err := project.Discover(context.Background(), r.project)
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +138,24 @@ func (r *p4cOwnRoom) kill() {
 	}
 	_ = r.command.Process.Kill()
 	_ = r.client.Close()
+}
+
+// dumpOnFailure logs the evidence a failed case needs: each connector
+// process's stderr, the §5 log file and the codex calls.
+func (r *p4cOwnRoom) dumpOnFailure() {
+	if !r.t.Failed() {
+		return
+	}
+	for i, b := range r.stderr {
+		r.t.Logf("connector process %d stderr:\n%s", i+1, b.snapshot())
+	}
+	if r.member != "" {
+		data, err := os.ReadFile(filepath.Join(r.project, ".teamup", "logs", "connectors", r.member+".log"))
+		r.t.Logf("connector log (%v):\n%s", err, data)
+	}
+	for _, c := range r.queueCalls() {
+		r.t.Logf("codex call %d: argc %s args %q message %d bytes", c.n, c.argc, c.args, len(c.message))
+	}
 }
 
 func (r *p4cOwnRoom) killHanging() {
@@ -417,13 +437,21 @@ func (r *p4cOwnRoom) status() string { return r.tool("status", map[string]any{})
 func (r *p4cOwnRoom) sendAPI(text string) string {
 	r.t.Helper()
 	api := newExternalAPIClient(externalStatus(r.t, r.harness, r.project).SocketPath)
-	operator, _ := externalOperator(r.t, api, true)
+	// An operator session as the CLI opens one (internal/cli/chat_client.go).
+	code, data := api.request(r.t, "POST", "/v1/sessions/operator", fmt.Sprintf(`{"attach_human":true,"connector_protocol":%d}`, connectorprotocol.Current()), "", nil)
+	var session struct {
+		Handle string `json:"session_handle"`
+	}
+	if code != 201 || json.Unmarshal(data, &session) != nil || session.Handle == "" {
+		r.t.Fatalf("fixture precondition: operator session: %d %.300s", code, data)
+	}
+	operator := session.Handle
 	body, err := json.Marshal(map[string]any{"channel_id": r.channel, "recipient_member_ids": []string{r.member}, "priority": "normal",
 		"content": map[string]any{"format": "text/plain", "text": text}})
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	code, data := api.request(r.t, "POST", "/v1/messages", string(body), operator, map[string]string{"Idempotency-Key": fmt.Sprintf("p4c-own-%d", time.Now().UnixNano())})
+	code, data = api.request(r.t, "POST", "/v1/messages", string(body), operator, map[string]string{"Idempotency-Key": fmt.Sprintf("p4c-own-%d", time.Now().UnixNano())})
 	var sent struct {
 		Message struct {
 			ID string `json:"id"`
