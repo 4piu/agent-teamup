@@ -648,3 +648,35 @@ func sorted(s []string) []string {
 	}
 	return out
 }
+
+// C16b (R-31, interface file DismissalResult): dismissing an agent the person
+// runs themselves relays nothing (command_id null); asking to delete its
+// native session gives option_not_applied.
+func TestP6C16bDismissOwnApp(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	owner := f.operator()
+	for i, del := range []bool{false, true} {
+		subject := fmt.Sprintf("p6-c16b-own-%d", i)
+		id := f.enroll(subject, subject)
+		f.connect(subject, subject, nil)
+		var member struct {
+			Revision int `json:"revision"`
+		}
+		f.do(http.MethodGet, "/v1/members/"+id, owner, nil).decode(t, &member)
+		res := f.do(http.MethodPost, "/v1/members/"+id+":dismiss", owner, map[string]any{
+			"expected_revision": member.Revision, "idempotency_key": "p6-c16b-" + subject, "options": map[string]any{"delete_native_session": del}})
+		var result struct {
+			Result    string  `json:"result"`
+			CommandID *string `json:"command_id"`
+		}
+		res.decode(t, &result)
+		want := "dismissed"
+		if del {
+			want = "option_not_applied"
+		}
+		if res.Status != http.StatusOK || result.Result != want || result.CommandID != nil {
+			t.Errorf("dismiss own app (delete_native_session %v): want result %s with command_id null, got %d %s", del, want, res.Status, res.Body)
+		}
+	}
+}
