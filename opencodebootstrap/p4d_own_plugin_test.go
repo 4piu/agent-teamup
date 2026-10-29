@@ -36,7 +36,7 @@ else if(f.kind==="request"){
 `
 const p4dDriver = `import fs from "node:fs";import {pathToFileURL} from "node:url";
 const scenario=process.env.P4D_SCENARIO,sessionID="ses_p4down0123456789abcdefghijkl";
-const batch_id="bat_0123456789abcdefghijklmnop",id="msg_0123456789abcdefghijklmnop";
+const batch_id="bat_00000000000000000000000004",id="msg_00000000000000000000000004";
 const delivery=scenario==="steer"?"steer":"queue";
 const prompt="Teamup mail: 1 message · batch "+batch_id+"\n[msg_fixture] exact full body Ω";
 const calls=[],items=new Map(),tools=new Map(),events=[];let wake=()=>{},release=()=>{};
