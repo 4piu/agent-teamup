@@ -203,6 +203,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		SettingsSnapshot:      server.config.snapshot,
 		SettingsSnapshotFor:   server.config.snapshotFor,
 		ServiceDirectory:      server.pluginHost,
+		HostDirectory:         server.pluginHost,
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
 		ChannelDeleteBarrier:  server.pluginHost.PrepareChannelDelete,

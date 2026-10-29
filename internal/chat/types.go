@@ -134,6 +134,7 @@ type Member struct {
 	Presence       string
 	Activity       *MemberActivity
 	Runtime        json.RawMessage
+	Worker         *Worker
 	DeliveryPaused bool
 	MailPaused     bool
 	ControlMode    string

@@ -57,5 +57,7 @@ func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, 
  coalesce((SELECT control_mode FROM agent_control_owners WHERE member_id=?),'byoc')`, member.ID, member.ID).Scan(&member.DeliveryPaused, &member.ControlMode); err != nil {
 		return fmt.Errorf("project member delivery state: %w", err)
 	}
-	return nil
+	var err error
+	member.Worker, err = projectWorker(ctx, database, member.ID)
+	return err
 }

@@ -147,6 +147,10 @@ func (hub *liveHub) connectorBuildStateLocked(member Member) string {
 }
 
 func (hub *liveHub) replaceMember(memberID string, online bool, sessionID string, active bool, metadata ...Member) {
+	hub.replaceMemberWithPublication(memberID, online, sessionID, active, false, metadata...)
+}
+
+func (hub *liveHub) replaceMemberWithPublication(memberID string, online bool, sessionID string, active, publish bool, metadata ...Member) {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	prior, existed := hub.members[memberID]
@@ -160,7 +164,7 @@ func (hub *liveHub) replaceMember(memberID string, online bool, sessionID string
 		hub.removeStatusLocked(memberID)
 		removedStatus = true
 	}
-	if !existed || prior.online != online || prior.sessionID != sessionID || prior.active != active || prior.member.DeliveryPaused != member.DeliveryPaused || prior.member.MailPaused != member.MailPaused || prior.member.Revision != member.Revision || prior.member.ControlMode != member.ControlMode || removedStatus {
+	if publish || !existed || prior.online != online || prior.sessionID != sessionID || prior.active != active || prior.member.DeliveryPaused != member.DeliveryPaused || prior.member.MailPaused != member.MailPaused || prior.member.Revision != member.Revision || prior.member.ControlMode != member.ControlMode || removedStatus {
 		member := hub.memberProjectionLocked(memberID)
 		hub.emitLocked(LiveEvent{Kind: "live.member", Member: &member})
 	}

@@ -35,6 +35,7 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		Presence       string          `json:"presence"`
 		Activity       *MemberActivity `json:"activity"`
 		Runtime        json.RawMessage `json:"runtime"`
+		Worker         *Worker         `json:"worker"`
 		DeliveryPaused bool            `json:"delivery_paused"`
 		MailPaused     *bool           `json:"mail_paused,omitempty"`
 		LastOnlineAt   any             `json:"last_online_at"`
@@ -49,7 +50,7 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		// Read-only; present only for an online agent's current session.
 		ConnectorBuildState string      `json:"connector_build_state,omitempty"`
 		WakeHealth          *WakeHealth `json:"wake_health,omitempty"`
-	}{member.ID, member.Kind, member.DisplayName, member.Description, avatar, member.Membership, member.Presence, member.Activity, member.Runtime, member.DeliveryPaused, mailPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed, humanStatusUTC(member.HumanStatus), member.ConnectorBuildState, wakeHealthUTC(member.WakeHealth)})
+	}{member.ID, member.Kind, member.DisplayName, member.Description, avatar, member.Membership, member.Presence, member.Activity, member.Runtime, member.Worker, member.DeliveryPaused, mailPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed, humanStatusUTC(member.HumanStatus), member.ConnectorBuildState, wakeHealthUTC(member.WakeHealth)})
 }
 func (member LiveMember) MarshalJSON() ([]byte, error) { return json.Marshal(member.Member) }
 

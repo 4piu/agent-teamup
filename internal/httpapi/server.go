@@ -20,6 +20,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -95,6 +96,7 @@ type Config struct {
 	// values with that member's overrides. Nil means no member has overrides.
 	SettingsSnapshotFor   func(memberID string) settings.Snapshot
 	ServiceDirectory      ServiceDirectory
+	HostDirectory         plugins.HostDirectory
 	ServiceAuthentication ServiceAuthentication
 	ServiceCommands       ServiceCommands
 	ChannelDeleteBarrier  chat.ChannelDeleteBarrier
@@ -121,6 +123,7 @@ type Server struct {
 	settingsSnapshot      func() settings.Snapshot
 	settingsSnapshotFor   func(memberID string) settings.Snapshot
 	serviceDirectory      ServiceDirectory
+	hostDirectory         plugins.HostDirectory
 	serviceAuthentication ServiceAuthentication
 	serviceCommands       ServiceCommands
 	channelDeleteBarrier  chat.ChannelDeleteBarrier
@@ -147,6 +150,9 @@ type Server struct {
 func New(config Config) (*Server, error) {
 	if config.Repository == nil {
 		return nil, errors.New("HTTP API requires a chat repository")
+	}
+	if _, err := workerSchemas(); err != nil {
+		return nil, fmt.Errorf("compile worker interface: %w", err)
 	}
 	if config.SettingsSnapshot == nil {
 		repository := config.Repository
@@ -193,6 +199,7 @@ func New(config Config) (*Server, error) {
 		settingsSnapshot:      config.SettingsSnapshot,
 		settingsSnapshotFor:   config.SettingsSnapshotFor,
 		serviceDirectory:      config.ServiceDirectory,
+		hostDirectory:         config.HostDirectory,
 		serviceAuthentication: config.ServiceAuthentication,
 		serviceCommands:       config.ServiceCommands,
 		channelDeleteBarrier:  config.ChannelDeleteBarrier,
@@ -262,6 +269,9 @@ func (server *Server) endStream() {
 func (server *Server) Register(outer *http.ServeMux) {
 	mux := http.NewServeMux()
 	outer.Handle("/v1/", server.intent(mux))
+	mux.HandleFunc("GET /v1/hosts", server.authenticatedNoQuery(server.listHosts))
+	mux.HandleFunc("PUT /v1/hosts/self", server.putHostReport)
+	mux.HandleFunc("PUT /v1/hosts/self/workers/{member_id}", server.putWorkerReport)
 	mux.HandleFunc("POST /v1/activity", server.postActivity)
 	mux.HandleFunc("PUT /v1/services/{service_id}/work-holds/{hold_id}", server.putWorkHold)
 	mux.HandleFunc("DELETE /v1/services/{service_id}/work-holds/{hold_id}", server.deleteWorkHold)

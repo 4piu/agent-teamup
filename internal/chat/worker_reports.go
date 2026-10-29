@@ -1,0 +1,292 @@
+package chat
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/session"
+)
+
+// HostRef contains only the running manifest values resolved by the HTTP layer.
+type HostRef struct {
+	HostID   string
+	Adapters map[string]string
+}
+
+type WorkerError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (err *WorkerError) Error() string { return err.Message }
+
+func workerError(status int, code, message string) error {
+	return &WorkerError{Status: status, Code: code, Message: message}
+}
+
+type WorkerSubject struct {
+	Namespace string `json:"namespace"`
+	Value     string `json:"value"`
+}
+
+type WorkerRebind struct {
+	CommandID string        `json:"command_id"`
+	Subject   WorkerSubject `json:"subject"`
+}
+
+type WorkerContext struct {
+	UsedTokens   int64  `json:"used_tokens"`
+	WindowTokens *int64 `json:"window_tokens"`
+}
+
+type WorkerQuota struct {
+	Account string    `json:"account"`
+	Figure  string    `json:"figure"`
+	AsOf    time.Time `json:"as_of"`
+}
+
+type WorkerReport struct {
+	State           string         `json:"state"`
+	SubState        *string        `json:"sub_state"`
+	Reason          *string        `json:"reason"`
+	Model           *string        `json:"model"`
+	Effort          *string        `json:"effort"`
+	Context         *WorkerContext `json:"context"`
+	Quota           []WorkerQuota  `json:"quota"`
+	RecoveringSince *time.Time     `json:"recovering_since"`
+	Rebind          *WorkerRebind  `json:"rebind,omitempty"`
+}
+
+// Worker is the display-only projection of the latest accepted report.
+type Worker struct {
+	State      string        `json:"state"`
+	SubState   *string       `json:"sub_state"`
+	Reason     *string       `json:"reason"`
+	HostID     string        `json:"host_id"`
+	Model      *string       `json:"model"`
+	Effort     *string       `json:"effort"`
+	Quota      []WorkerQuota `json:"quota"`
+	ReportedAt time.Time     `json:"reported_at"`
+}
+
+type workerReportDetail struct {
+	Model           *string        `json:"model"`
+	Effort          *string        `json:"effort"`
+	Context         *WorkerContext `json:"context"`
+	Quota           []WorkerQuota  `json:"quota"`
+	RecoveringSince *time.Time     `json:"recovering_since"`
+}
+
+type WorkerModelChoice struct {
+	Model   string   `json:"model"`
+	Efforts []string `json:"efforts"`
+}
+
+type WorkerCandidate struct {
+	Conversation string `json:"conversation"`
+	Title        string `json:"title"`
+	Folder       string `json:"folder"`
+}
+
+type AdapterCapabilities struct {
+	Adapter       string              `json:"adapter"`
+	Models        []WorkerModelChoice `json:"models"`
+	DefaultModel  *string             `json:"default_model"`
+	DefaultEffort *string             `json:"default_effort"`
+	RemoveOptions []string            `json:"remove_options"`
+	Candidates    []WorkerCandidate   `json:"candidates"`
+}
+
+type CapabilityReport struct {
+	Adapters []AdapterCapabilities `json:"adapters"`
+}
+
+type HostReportRecord struct {
+	Report     *CapabilityReport
+	ReportedAt *time.Time
+}
+
+// authorizeHostTx rechecks the authenticated session at the write serialization
+// point. Host identity and manifest declarations come only from HostDirectory.
+func (r *Repository) authorizeHostTx(ctx context.Context, tx *sql.Tx, actor Actor, host HostRef) error {
+	if actor.Role != session.RoleService || actor.ServiceID != host.HostID || len(host.Adapters) == 0 || identity.Validate(host.HostID, "svc") != nil {
+		return workerError(403, "not_a_host", "Only a worker host can send this.")
+	}
+	var allowed bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+SELECT 1 FROM plugin_service_sessions s
+JOIN plugin_service_current_sessions c ON c.service_id=s.service_id AND c.session_id=s.session_id
+JOIN plugin_enablements e ON e.service_id=s.service_id
+WHERE s.session_id=? AND s.service_id=? AND s.server_instance_id=? AND s.status='active'
+  AND s.expires_at_us>? AND e.enabled=1 AND e.revision=s.enablement_revision)`,
+		actor.SessionID, host.HostID, r.sessions.ServerInstanceID(), r.now().UnixMicro()).Scan(&allowed)
+	if err != nil {
+		return fmt.Errorf("authorize host session: %w", err)
+	}
+	if !allowed {
+		return workerError(403, "not_a_host", "Only a worker host can send this.")
+	}
+	return nil
+}
+
+func (r *Repository) PutHostReport(ctx context.Context, actor Actor, host HostRef, report CapabilityReport) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := r.authorizeHostTx(ctx, tx, actor, host); err != nil {
+			return err
+		}
+		adapters, err := json.Marshal(report.Adapters)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO host_reports(host_id,adapters_json,reported_at_us)
+VALUES(?,?,?) ON CONFLICT(host_id) DO UPDATE SET adapters_json=excluded.adapters_json,reported_at_us=excluded.reported_at_us`,
+			host.HostID, string(adapters), r.now().UnixMicro()); err != nil {
+			return fmt.Errorf("store host report: %w", err)
+		}
+		return r.appendEvent(ctx, tx, actor, "host.updated", "host", host.HostID, nil, nil)
+	})
+}
+
+// HostReports reads reports only for the host directory snapshot supplied by
+// HTTP; stored reports are never evidence that a host is connected.
+func (r *Repository) HostReports(ctx context.Context, hosts []HostRef) (map[string]HostReportRecord, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result := make(map[string]HostReportRecord, len(hosts))
+	for _, host := range hosts {
+		var data []byte
+		var reported int64
+		err := r.store.DB().QueryRowContext(ctx, `SELECT adapters_json,reported_at_us FROM host_reports WHERE host_id=?`, host.HostID).Scan(&data, &reported)
+		if errors.Is(err, sql.ErrNoRows) {
+			result[host.HostID] = HostReportRecord{}
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read host report: %w", err)
+		}
+		report := &CapabilityReport{}
+		if err := json.Unmarshal(data, &report.Adapters); err != nil {
+			return nil, fmt.Errorf("decode host report: %w", err)
+		}
+		at := time.UnixMicro(reported).UTC()
+		result[host.HostID] = HostReportRecord{Report: report, ReportedAt: &at}
+	}
+	return result, nil
+}
+
+func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host HostRef, memberID string, report WorkerReport) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := r.authorizeHostTx(ctx, tx, actor, host); err != nil {
+			return err
+		}
+		if report.Rebind != nil {
+			declared := false
+			for _, namespace := range host.Adapters {
+				declared = declared || namespace == report.Rebind.Subject.Namespace
+			}
+			if !declared {
+				return workerError(400, "invalid_request", "rebind.subject.namespace is invalid")
+			}
+			if err := rebindWorkerSubjectTx(ctx, tx, memberID, *report.Rebind); err != nil {
+				return err
+			}
+		} else if _, err := reportMemberTx(ctx, tx, memberID); err != nil {
+			return err
+		}
+		detail, err := json.Marshal(workerReportDetail{report.Model, report.Effort, report.Context, report.Quota, report.RecoveringSince})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO worker_reports(member_id,host_id,state,sub_state,reason,detail_json,reported_at_us)
+VALUES(?,?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET host_id=excluded.host_id,state=excluded.state,
+sub_state=excluded.sub_state,reason=excluded.reason,detail_json=excluded.detail_json,reported_at_us=excluded.reported_at_us`,
+			memberID, host.HostID, report.State, report.SubState, report.Reason, string(detail), r.now().UnixMicro()); err != nil {
+			return fmt.Errorf("store worker report: %w", err)
+		}
+		return r.appendEvent(ctx, tx, actor, "worker.state", "member", memberID, nil, nil)
+	})
+	if err == nil {
+		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true, true)
+	}
+	return err
+}
+
+func reportMemberTx(ctx context.Context, tx *sql.Tx, memberID string) (Member, error) {
+	member, err := getMemberTx(ctx, tx, memberID, "")
+	if errors.Is(err, ErrNotFound) || err == nil && member.Kind != MemberAgent {
+		return Member{}, workerError(404, "not_found", "No such worker.")
+	}
+	if err != nil {
+		return Member{}, err
+	}
+	if member.Membership != MemberActive {
+		return Member{}, workerError(409, "member_removed", "The worker was removed.")
+	}
+	return member, nil
+}
+
+// D-R17 runs in the same transaction as the report and its durable hint.
+func rebindWorkerSubjectTx(ctx context.Context, tx *sql.Tx, memberID string, rebind WorkerRebind) error {
+	var commandMember, kind string
+	var fromNamespace, fromValue sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT member_id,kind,rebind_from_namespace,rebind_from_value FROM worker_commands WHERE command_id=?`, rebind.CommandID).
+		Scan(&commandMember, &kind, &fromNamespace, &fromValue)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (commandMember != memberID || kind != "create" && kind != "clear") {
+		return workerError(409, "rebind_invalid", "That command can't change this worker's conversation.")
+	}
+	if err != nil {
+		return fmt.Errorf("read rebind command: %w", err)
+	}
+	member, err := reportMemberTx(ctx, tx, memberID)
+	if err != nil {
+		return err
+	}
+	if member.ConnectorNamespace == rebind.Subject.Namespace && member.ConnectorSubjectValue == rebind.Subject.Value {
+		return nil
+	}
+	if !fromNamespace.Valid || !fromValue.Valid || member.ConnectorNamespace != fromNamespace.String || member.ConnectorSubjectValue != fromValue.String {
+		return workerError(409, "subject_conflict", "This worker is already on another conversation.")
+	}
+	var occupied bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_members WHERE connector_namespace=? AND connector_subject_value=? AND retired_at_us IS NULL AND member_id<>?)`, rebind.Subject.Namespace, rebind.Subject.Value, memberID).Scan(&occupied); err != nil {
+		return err
+	}
+	if occupied {
+		return workerError(409, "subject_conflict", "This worker is already on another conversation.")
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET connector_namespace=?,connector_subject_value=? WHERE member_id=?`, rebind.Subject.Namespace, rebind.Subject.Value, memberID); err != nil {
+		return fmt.Errorf("rebind worker subject: %w", err)
+	}
+	return nil
+}
+
+func projectWorker(ctx context.Context, database queryer, memberID string) (*Worker, error) {
+	var worker Worker
+	var data []byte
+	var reported int64
+	err := database.QueryRowContext(ctx, `SELECT host_id,state,sub_state,reason,detail_json,reported_at_us FROM worker_reports WHERE member_id=?`, memberID).
+		Scan(&worker.HostID, &worker.State, &worker.SubState, &worker.Reason, &data, &reported)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("project worker report: %w", err)
+	}
+	var detail workerReportDetail
+	if err := json.Unmarshal(data, &detail); err != nil {
+		return nil, fmt.Errorf("decode worker report: %w", err)
+	}
+	worker.Model, worker.Effort, worker.Quota = detail.Model, detail.Effort, detail.Quota
+	worker.ReportedAt = time.UnixMicro(reported).UTC()
+	return &worker, nil
+}

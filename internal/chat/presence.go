@@ -77,7 +77,7 @@ func validAgentSession(member Member) string {
 	return ""
 }
 
-func (r *Repository) syncLiveMemberLocked(ctx context.Context, memberID string) error {
+func (r *Repository) syncLiveMemberLocked(ctx context.Context, memberID string, publish ...bool) error {
 	member, err := getMemberDB(ctx, r.store.DB(), memberID)
 	if err != nil {
 		return err
@@ -90,7 +90,7 @@ func (r *Repository) syncLiveMemberLocked(ctx context.Context, memberID string) 
 	if err := r.projectMemberLocked(ctx, r.store.DB(), &member); err != nil {
 		return err
 	}
-	r.live.replaceMember(member.ID, member.Online, validAgentSession(member), member.Membership == MemberActive, member)
+	r.live.replaceMemberWithPublication(member.ID, member.Online, validAgentSession(member), member.Membership == MemberActive, len(publish) > 0 && publish[0], member)
 	return nil
 }
 
@@ -98,8 +98,8 @@ func (r *Repository) syncLiveMemberLocked(ctx context.Context, memberID string) 
 // a projection read failure cannot turn it into a reported failure or orphan a
 // newly issued handle. Failure is represented conservatively as offline until
 // the next successful refresh.
-func (r *Repository) syncLiveMemberAfterCommitLocked(ctx context.Context, memberID string, activeFallback bool) {
-	if err := r.syncLiveMemberLocked(ctx, memberID); err != nil {
+func (r *Repository) syncLiveMemberAfterCommitLocked(ctx context.Context, memberID string, activeFallback bool, publish ...bool) {
+	if err := r.syncLiveMemberLocked(ctx, memberID, publish...); err != nil {
 		r.live.replaceMember(memberID, false, "", activeFallback)
 	}
 }
