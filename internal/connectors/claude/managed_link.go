@@ -1,0 +1,326 @@
+package claude
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/google/uuid"
+)
+
+const managedSubjectNamespace = "claude-code-session-v1"
+const managedLinkMaximumFrame = 524288
+const managedLinkTimeout = 30 * time.Second
+
+var managedNoncePattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ManagedLaunch is the host's environment, never room bootstrap authority.
+type ManagedLaunch struct{ Socket, Member, Nonce, Subject string }
+
+// ManagedLaunchFromEnvironment validates the complete launch before doing I/O.
+func ManagedLaunchFromEnvironment(getenv func(string) string) (ManagedLaunch, error) {
+	variables := []string{"TEAMUP_MANAGED_LINK", "TEAMUP_MANAGED_MEMBER", "TEAMUP_MANAGED_NONCE", "TEAMUP_MANAGED_SUBJECT"}
+	values := make([]string, len(variables))
+	for i, variable := range variables {
+		values[i] = getenv(variable)
+		if values[i] == "" {
+			return ManagedLaunch{}, fmt.Errorf("Managed start is missing %s.", variable)
+		}
+	}
+	launch := ManagedLaunch{Socket: values[0], Member: values[1], Nonce: values[2]}
+	namespace, subject, ok := strings.Cut(values[3], ":")
+	canonical, err := canonicalSubject(subject)
+	if !ok || namespace != managedSubjectNamespace || err != nil || canonical != subject ||
+		identity.Validate(launch.Member, "mem") != nil || !managedNoncePattern.MatchString(launch.Nonce) ||
+		!filepath.IsAbs(launch.Socket) || filepath.Clean(launch.Socket) != launch.Socket {
+		return ManagedLaunch{}, errors.New("Managed start has invalid launch variables.")
+	}
+	launch.Subject = subject
+	return launch, nil
+}
+
+type managedLinkFrame struct {
+	Type         string `json:"type"`
+	Protocol     int    `json:"protocol,omitempty"`
+	MemberID     string `json:"member_id,omitempty"`
+	LaunchNonce  string `json:"launch_nonce,omitempty"`
+	Room         string `json:"room,omitempty"`
+	RequestID    string `json:"request_id,omitempty"`
+	BatchID      string `json:"batch_id,omitempty"`
+	Priority     string `json:"priority,omitempty"`
+	Prompt       string `json:"prompt,omitempty"`
+	ReceiptState string `json:"receipt_state,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+type pendingLanding struct {
+	id     string
+	result chan managedLinkFrame
+}
+
+// managedLink has one reader and serializes writes. A single in-flight landing
+// belongs to the shared delivery actor; this transport keeps no delivery ledger.
+type managedLink struct {
+	conn             *net.UnixConn
+	writeMu          sync.Mutex
+	mu               sync.Mutex
+	pending          *pendingLanding
+	done             chan struct{}
+	readerDone       chan struct{}
+	closeOnce        sync.Once
+	stopCancellation func() bool
+}
+
+func openManagedLink(ctx context.Context, launch ManagedLaunch) (*managedLink, error) {
+	if err := validateDriverSocket(launch.Socket); err != nil {
+		return nil, err
+	}
+	connection, err := (&net.Dialer{}).DialContext(ctx, "unix", launch.Socket)
+	if err != nil {
+		return nil, err
+	}
+	conn := connection.(*net.UnixConn)
+	link := &managedLink{conn: conn, done: make(chan struct{}), readerDone: make(chan struct{})}
+	link.stopCancellation = context.AfterFunc(ctx, link.close)
+	failed := true
+	defer func() {
+		if failed {
+			link.close()
+			link.stopCancellation()
+		}
+	}()
+	if err = validateDriverPeerUID(conn); err != nil {
+		return nil, err
+	}
+	helloCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if _, err = link.write(helloCtx, managedLinkFrame{Type: "hello", Protocol: 1, MemberID: launch.Member, LaunchNonce: launch.Nonce}); err != nil {
+		return nil, err
+	}
+	deadline, _ := helloCtx.Deadline()
+	if err = conn.SetReadDeadline(deadline); err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReaderSize(conn, managedLinkMaximumFrame+2)
+	frame, err := readManagedLinkFrame(reader)
+	if err != nil {
+		return nil, err
+	}
+	if frame.Type == "refused" && (frame.Reason == "stale_launch" || frame.Reason == "unknown_member" || frame.Reason == "protocol") && frame == (managedLinkFrame{Type: "refused", Reason: frame.Reason}) {
+		return nil, fmt.Errorf("Managed link refused: %s.", frame.Reason)
+	}
+	if frame != (managedLinkFrame{Type: "welcome", Protocol: 1}) {
+		return nil, errors.New("Managed link sent an invalid welcome.")
+	}
+	if err = conn.SetReadDeadline(time.Time{}); err != nil {
+		return nil, err
+	}
+	failed = false
+	go link.read(reader)
+	return link, nil
+}
+
+func readManagedLinkFrame(reader *bufio.Reader) (managedLinkFrame, error) {
+	line, err := reader.ReadSlice('\n')
+	if err != nil || len(line)-1 > managedLinkMaximumFrame || !utf8.Valid(line) {
+		return managedLinkFrame{}, errors.New("Invalid managed link frame.")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.DisallowUnknownFields()
+	var frame managedLinkFrame
+	if err = decoder.Decode(&frame); err != nil {
+		return frame, errors.New("Invalid managed link frame.")
+	}
+	var extra any
+	if decoder.Decode(&extra) != io.EOF {
+		return frame, errors.New("Invalid managed link frame.")
+	}
+	return frame, nil
+}
+
+func (link *managedLink) read(reader *bufio.Reader) {
+	defer close(link.readerDone)
+	defer link.close()
+	for {
+		frame, err := readManagedLinkFrame(reader)
+		if err != nil || frame.Type != "land_result" {
+			return
+		}
+		valid := frame.ReceiptState == "queued" && frame.Reason == "" || frame.ReceiptState == "refused" && frame.Reason != ""
+		if !valid || frame != (managedLinkFrame{Type: "land_result", RequestID: frame.RequestID, ReceiptState: frame.ReceiptState, Reason: frame.Reason}) {
+			return
+		}
+		link.mu.Lock()
+		pending := link.pending
+		if pending == nil || pending.id != frame.RequestID {
+			link.mu.Unlock()
+			return
+		}
+		link.pending = nil
+		pending.result <- frame
+		link.mu.Unlock()
+	}
+}
+
+func (link *managedLink) close() {
+	link.closeOnce.Do(func() { close(link.done); _ = link.conn.Close() })
+}
+func (link *managedLink) Close() {
+	link.close()
+	link.stopCancellation()
+	<-link.readerDone
+}
+
+func (link *managedLink) write(ctx context.Context, frame managedLinkFrame) (bool, error) {
+	encoded, err := json.Marshal(frame)
+	if err != nil || len(encoded) > managedLinkMaximumFrame {
+		return false, errors.New("Managed link frame is too large.")
+	}
+	encoded = append(encoded, '\n')
+	link.writeMu.Lock()
+	defer link.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	select {
+	case <-link.done:
+		return false, net.ErrClosed
+	default:
+	}
+	deadline := time.Now().Add(managedLinkTimeout)
+	if value, ok := ctx.Deadline(); ok && value.Before(deadline) {
+		deadline = value
+	}
+	if err = link.conn.SetWriteDeadline(deadline); err != nil {
+		return false, err
+	}
+	cancelled := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = link.conn.SetWriteDeadline(time.Now())
+		close(cancelled)
+	})
+	defer func() {
+		if !stop() {
+			<-cancelled
+		}
+	}()
+	written := 0
+	for written < len(encoded) {
+		n, e := link.conn.Write(encoded[written:])
+		written += n
+		if e != nil || n == 0 {
+			if e == nil {
+				e = io.ErrShortWrite
+			}
+			link.close()
+			return written > 0, e
+		}
+	}
+	return true, nil
+}
+
+func (link *managedLink) joined(ctx context.Context) error {
+	_, err := link.write(ctx, managedLinkFrame{Type: "joined"})
+	return err
+}
+func (link *managedLink) connection(ctx context.Context, connected bool) error {
+	state := "lost"
+	if connected {
+		state = "connected"
+	}
+	_, err := link.write(ctx, managedLinkFrame{Type: "status", Room: state})
+	return err
+}
+
+func managedLandFrame(prompt connectorchat.Prompt, urgent bool, request string) managedLinkFrame {
+	priority := "normal"
+	if urgent {
+		priority = "urgent"
+	}
+	return managedLinkFrame{Type: "land", RequestID: request, BatchID: prompt.BatchID, Priority: priority, Prompt: prompt.Text}
+}
+
+func (link *managedLink) land(ctx context.Context, prompt connectorchat.Prompt, urgent bool) localroom.DeliveryResult {
+	ctx, cancel := context.WithTimeout(ctx, managedLinkTimeout)
+	defer cancel()
+	pending := &pendingLanding{id: uuid.NewString(), result: make(chan managedLinkFrame, 1)}
+	link.mu.Lock()
+	if link.pending != nil {
+		link.mu.Unlock()
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: errors.New("Managed landing is already in flight.")}
+	}
+	link.pending = pending
+	link.mu.Unlock()
+	defer func() {
+		link.mu.Lock()
+		if link.pending == pending {
+			link.pending = nil
+		}
+		link.mu.Unlock()
+	}()
+	written, err := link.write(ctx, managedLandFrame(prompt, urgent, pending.id))
+	if err != nil {
+		outcome := localroom.DeliveryRefused
+		if written {
+			outcome = localroom.DeliveryUncertain
+		}
+		return localroom.DeliveryResult{Outcome: outcome, Err: err}
+	}
+	resolve := func(frame managedLinkFrame) localroom.DeliveryResult {
+		if frame.ReceiptState == "queued" {
+			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+		}
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: fmt.Errorf("Claude didn't accept the mail: %s", frame.Reason)}
+	}
+	select {
+	case frame := <-pending.result:
+		return resolve(frame)
+	case <-ctx.Done():
+		link.close()
+	case <-link.done:
+	}
+	// A complete receipt already read is evidence even when the host closes
+	// immediately after sending it, or cancellation races its publication.
+	select {
+	case frame := <-pending.result:
+		return resolve(frame)
+	default:
+	}
+	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: errors.New("Managed link closed before the landing receipt.")}
+}
+
+type managedDeliveryPort struct {
+	link *managedLink
+	room interface{ OwnMember() connectorchat.Member }
+}
+
+func (*managedDeliveryPort) Name() string    { return "claude-stream-json" }
+func (*managedDeliveryPort) Capacity() int64 { return managedLinkMaximumFrame }
+func (*managedDeliveryPort) EncodedSize(prompt connectorchat.Prompt) int {
+	encoded, _ := json.Marshal(managedLandFrame(prompt, false, "00000000-0000-4000-8000-000000000000"))
+	return len(encoded)
+}
+func (port *managedDeliveryPort) State() localroom.DeliveryAppState {
+	worker := port.room.OwnMember().Worker
+	return localroom.DeliveryAppState{Busy: worker == nil || worker.State != "running" || worker.SubState == nil || *worker.SubState != "idle", CanSteer: false}
+}
+func (port *managedDeliveryPort) Submit(ctx context.Context, prompt connectorchat.Prompt, urgent bool) localroom.DeliveryResult {
+	return port.link.land(ctx, prompt, urgent)
+}
+func (*managedDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
+	return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused}
+}

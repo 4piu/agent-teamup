@@ -280,6 +280,17 @@ func (room *Room) attachUntilReady(ctx context.Context) error {
 // and stream observations. Readers only post immutable generation-tagged input.
 // Its single slot holds a reconnect signal, never delivery work or a queue.
 func (room *Room) connectionLoop(ctx context.Context) {
+	announced := false
+	observe := func(connected bool) {
+		if announced == connected {
+			return
+		}
+		announced = connected
+		if room.options.OnConnection != nil {
+			room.options.OnConnection(ctx, connected)
+		}
+	}
+	defer observe(false)
 	room.mu.Lock()
 	if room.connectionSignal == nil {
 		room.connectionSignal = make(chan connectionSignal, 1)
@@ -344,6 +355,7 @@ func (room *Room) connectionLoop(ctx context.Context) {
 			room.connectionReady = nil
 		}
 		room.mu.Unlock()
+		observe(true)
 		room.connectionRetryDelay = 0
 		room.notifyDelivery("connect")
 		frames := make(chan connectionFrame)
@@ -392,6 +404,7 @@ func (room *Room) connectionLoop(ctx context.Context) {
 		}
 		// Retirement precedes the next bootstrap. Cancel both the reader's send
 		// and HTTP read; no old frame can execute while attach blocks.
+		observe(false)
 		cancelReader()
 		stream.Close()
 		finish()

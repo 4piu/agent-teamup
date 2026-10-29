@@ -1,6 +1,7 @@
 package localroom
 
 import (
+	"context"
 	"errors"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -23,9 +24,14 @@ const (
 type Options struct {
 	// ProjectRoot binds discovery and dormant configuration reads to the
 	// adapter's project. Empty preserves discovery from the current directory.
-	ProjectRoot       string
-	Profile           connectorchat.Profile
-	Subject           string
+	ProjectRoot string
+	Profile     connectorchat.Profile
+	Subject     string
+	// ManagedMemberID verifies the host's launch identity without sending
+	// private link credentials or predecessor ownership to the room.
+	ManagedMemberID   string
+	OnAttached        func(context.Context)
+	OnConnection      func(context.Context, bool)
 	ManagedContext    *connectorchat.ManagedContext
 	PinnedMember      *connectorchat.PinnedMember
 	ExpectedRoomID    string
@@ -68,6 +74,9 @@ func (status AgentStatus) validate() error {
 	return nil
 }
 func (options *Options) normalize() error {
+	if options.ManagedMemberID != "" && (identity.Validate(options.ManagedMemberID, "mem") != nil || options.ManagedContext != nil) {
+		return errors.New("invalid managed launch member")
+	}
 	if options.PinnedMember != nil {
 		pin := *options.PinnedMember
 		options.PinnedMember = &pin

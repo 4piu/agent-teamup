@@ -2,7 +2,6 @@ package claude
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -216,29 +215,6 @@ func TestWakeRetiredDuringFinalFenceReadNeverSubmits(t *testing.T) {
 	runWakes(context.Background(), source, driver, nil)
 	if len(driver.texts) != 0 {
 		t.Fatalf("retired session submitted after final fence read: %q", driver.texts)
-	}
-}
-
-// A driver that answers but does not queue the wake-up (a failed native
-// controller answers native_not_executed) is an error, not a silent success.
-func TestDriverWakeReportsARefusedWakeUp(t *testing.T) {
-	path, requests, closeServer := startDriverServer(t, func(request map[string]any) DriverResponse {
-		return DriverResponse{
-			Version: driverProtocolVersion, InputID: request["input_id"].(string),
-			CommandUUID: request["command_uuid"].(string), NativeSessionID: request["native_session_id"].(string),
-			Outcome: "failed", Code: "native_not_executed", Summary: "Claude rejected the delivery before native execution",
-		}
-	})
-	defer closeServer()
-	client, err := NewDriverClient(path, testBindingID, testSessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = client.Wake(context.Background(), "Teamup: 1 unread. Read inbox.")
-	<-requests
-	var refused *wakeRefusedError
-	if !errors.As(err, &refused) || wakeFailure(err) != "failed:native_not_executed" {
-		t.Fatalf("refused wake-up error = %v", err)
 	}
 }
 

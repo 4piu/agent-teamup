@@ -226,12 +226,17 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 		return ExitOK
 	}
-	if len(args) != 7 || args[0] != "mcp" || args[1] != "--session-id" || args[3] != "--binding-id" || args[5] != "--driver-socket" {
+	if len(args) != 2 || args[0] != "mcp" || args[1] != "--managed" {
 		return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]")
+	}
+	launch, err := claude.ManagedLaunchFromEnvironment(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return ExitUsage
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := claude.RunManagedMCP(ctx, stdin, stdout, args[2], args[4], args[6]); err != nil && !errors.Is(err, context.Canceled) {
+	if err := claude.RunManagedMCP(ctx, stdin, stdout, launch); err != nil && !errors.Is(err, context.Canceled) {
 		return commandError(stderr, "run managed Claude connector", err)
 	}
 	return ExitOK

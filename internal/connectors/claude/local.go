@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"time"
 )
 
 // Wake boundaries: each route hands Claude a one-line, content-free unread
@@ -17,12 +18,20 @@ const (
 )
 
 func managedBootstrapProfile() connectorchat.Profile {
-	return connectorchat.Profile{AdapterID: ManagedAdapterID, AdapterVersion: ManagedAdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "Claude", Description: "Claude managed conversation"}
+	return connectorchat.Profile{AdapterID: ManagedAdapterID, AdapterVersion: ManagedAdapterVersion, SubjectNamespace: managedSubjectNamespace, DisplayPrefix: "Claude", Description: "Claude managed conversation"}
 }
-func NewManagedLocalRoom(parent context.Context, subject string, managed connectorchat.ManagedContext) (Room, error) {
-	// The connection actor owns initial on-demand startup and cancellation.
-	room, err := localroom.New(connectorchat.Passive(parent), localroom.Options{Profile: managedBootstrapProfile(), Subject: subject, ManagedContext: &managed,
-		NativeSupport: connectorchat.NativeSupport{Queue: true}})
+func NewManagedLocalRoom(parent context.Context, subject, member string, link *managedLink) (Room, error) {
+	options := localroom.Options{Profile: managedBootstrapProfile(), Subject: subject, ManagedMemberID: member,
+		NativeSupport: connectorchat.NativeSupport{Queue: true}}
+	if link != nil {
+		options.OnAttached = func(ctx context.Context) { _ = link.joined(ctx) }
+		options.OnConnection = func(ctx context.Context, connected bool) {
+			send, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			_ = link.connection(send, connected)
+		}
+	}
+	room, err := localroom.New(connectorchat.Passive(parent), options)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,322 @@
+package claude
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+)
+
+const testManagedMember = "mem_00000000000000000000000000"
+
+func managedLinkServer(t *testing.T, serve func(*net.UnixConn)) ManagedLaunch {
+	t.Helper()
+	dir, err := os.MkdirTemp(os.TempDir(), "ml-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "link.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var conn *net.UnixConn
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c, err := listener.AcceptUnix()
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		conn = c
+		mu.Unlock()
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		serve(c)
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		mu.Lock()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		mu.Unlock()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("managed link fixture did not stop")
+		}
+	})
+	return ManagedLaunch{Socket: path, Member: testManagedMember, Nonce: strings.Repeat("a", 64), Subject: testSessionID}
+}
+
+func acceptManagedHello(t *testing.T, c net.Conn, welcome string) (*json.Decoder, *json.Encoder) {
+	t.Helper()
+	decoder, encoder := json.NewDecoder(c), json.NewEncoder(c)
+	var hello map[string]any
+	if err := decoder.Decode(&hello); err != nil {
+		t.Errorf("hello: %v", err)
+		return nil, nil
+	}
+	want := map[string]any{"type": "hello", "protocol": float64(1), "member_id": testManagedMember, "launch_nonce": strings.Repeat("a", 64)}
+	if !reflect.DeepEqual(hello, want) {
+		t.Errorf("hello=%v", hello)
+	}
+	if _, err := io.WriteString(c, welcome+"\n"); err != nil {
+		t.Errorf("welcome: %v", err)
+		return nil, nil
+	}
+	return decoder, encoder
+}
+
+func TestManagedLinkProtocolAndLandingReceipt(t *testing.T) {
+	prompt := connectorchat.Prompt{BatchID: "bat_00000000000000000000000000", Text: strings.Repeat("mail \"内容\"\n", 30000)}
+	frames := make(chan map[string]any, 5)
+	launch := managedLinkServer(t, func(c *net.UnixConn) {
+		decoder, encoder := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
+		if decoder == nil {
+			return
+		}
+		for {
+			var frame map[string]any
+			if decoder.Decode(&frame) != nil {
+				return
+			}
+			frames <- frame
+			if frame["type"] == "land" {
+				_ = encoder.Encode(map[string]any{"type": "land_result", "request_id": frame["request_id"], "receipt_state": "queued"})
+				return // closing immediately must not discard the complete receipt
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	link, err := openManagedLink(ctx, launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	if err = link.joined(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = link.connection(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = link.connection(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	port := &managedDeliveryPort{link: link}
+	if port.EncodedSize(prompt) > int(port.Capacity()) || len(prompt.Text) < 320<<10 {
+		t.Fatal("fixture does not exercise the documented capacity")
+	}
+	if result := port.Submit(ctx, prompt, true); result.Outcome != localroom.DeliveryAccepted {
+		t.Fatalf("receipt=%+v", result)
+	}
+	for _, want := range []map[string]any{{"type": "joined"}, {"type": "status", "room": "connected"}, {"type": "status", "room": "lost"}} {
+		if got := <-frames; !reflect.DeepEqual(got, want) {
+			t.Fatalf("frame=%v want=%v", got, want)
+		}
+	}
+	land := <-frames
+	if len(land) != 5 || land["type"] != "land" || land["priority"] != "urgent" || land["batch_id"] != prompt.BatchID || land["prompt"] != prompt.Text {
+		t.Fatal("landing changed prompt, batch or protocol envelope")
+	}
+	if id, ok := land["request_id"].(string); !ok || len(id) != 36 {
+		t.Fatalf("request ID=%v", land["request_id"])
+	}
+	if port.Lookup(ctx, connectorchat.LandingBatch{}).Outcome != localroom.DeliveryRefused {
+		t.Fatal("invented restart evidence")
+	}
+}
+
+func TestManagedLinkRefusalsAndUncertainty(t *testing.T) {
+	for _, test := range []struct {
+		name, reply string
+		want        localroom.DeliveryOutcome
+	}{
+		{"refused", `{"type":"land_result","request_id":"MATCH","receipt_state":"refused","reason":"input closed"}`, localroom.DeliveryRefused},
+		{"wrong correlation", `{"type":"land_result","request_id":"00000000-0000-4000-8000-000000000000","receipt_state":"queued"}`, localroom.DeliveryUncertain},
+		{"unknown type", `{"type":"status","room":"connected"}`, localroom.DeliveryUncertain},
+		{"queued with reason", `{"type":"land_result","request_id":"MATCH","receipt_state":"queued","reason":"invalid"}`, localroom.DeliveryUncertain},
+		{"lost receipt", "", localroom.DeliveryUncertain},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			attempts := make(chan struct{}, 1)
+			launch := managedLinkServer(t, func(c *net.UnixConn) {
+				d, _ := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
+				if d == nil {
+					return
+				}
+				var land map[string]any
+				if d.Decode(&land) != nil {
+					return
+				}
+				attempts <- struct{}{}
+				_, _ = io.WriteString(c, strings.ReplaceAll(test.reply, "MATCH", land["request_id"].(string))+"\n")
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			link, err := openManagedLink(ctx, launch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := link.land(ctx, connectorchat.Prompt{BatchID: "bat_one", Text: "mail"}, false)
+			link.Close()
+			<-attempts
+			if result.Outcome != test.want || result.Err == nil {
+				t.Fatalf("result=%+v", result)
+			}
+		})
+	}
+}
+
+func TestManagedLinkRefusedHelloNeverAttaches(t *testing.T) {
+	launch := managedLinkServer(t, func(c *net.UnixConn) { _, _ = acceptManagedHello(t, c, `{"type":"refused","reason":"stale_launch"}`) })
+	if link, err := openManagedLink(context.Background(), launch); link != nil || err == nil || strings.Contains(err.Error(), launch.Nonce) {
+		t.Fatalf("link=%v err=%v", link, err)
+	}
+}
+
+func TestManagedLinkUnknownFrameClosesWhileIdle(t *testing.T) {
+	launch := managedLinkServer(t, func(c *net.UnixConn) {
+		d, _ := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
+		if d == nil {
+			return
+		}
+		_, _ = io.WriteString(c, "{\"type\":\"unknown\"}\n")
+		var frame any
+		_ = d.Decode(&frame)
+	})
+	link, err := openManagedLink(context.Background(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	select {
+	case <-link.done:
+	case <-time.After(time.Second):
+		t.Fatal("unknown frame left link open")
+	}
+}
+
+func TestManagedLinkLandingCancellationClosesWithoutRetry(t *testing.T) {
+	seen := make(chan struct{})
+	closed := make(chan struct{})
+	launch := managedLinkServer(t, func(c *net.UnixConn) {
+		d, _ := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
+		if d == nil {
+			return
+		}
+		var frame any
+		if d.Decode(&frame) != nil {
+			return
+		}
+		close(seen)
+		if err := d.Decode(&frame); !errors.Is(err, io.EOF) {
+			t.Errorf("cancelled link remained open: %v", err)
+		}
+		close(closed)
+	})
+	link, err := openManagedLink(context.Background(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan localroom.DeliveryResult, 1)
+	go func() { done <- link.land(ctx, connectorchat.Prompt{BatchID: "bat_one", Text: "mail"}, false) }()
+	<-seen
+	cancel()
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("client did not close the cancelled landing")
+	}
+	select {
+	case result := <-done:
+		if result.Outcome != localroom.DeliveryUncertain {
+			t.Fatalf("result=%+v", result)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not stop landing")
+	}
+}
+
+func TestManagedLinkFrameBoundsAndUTF8(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"welcome","protocol":1,"extra":true}` + "\n",
+		`{"type":"welcome","protocol":1} {}` + "\n",
+		"{\"type\":\"\xff\"}\n",
+		strings.Repeat(" ", managedLinkMaximumFrame) + "{}\n",
+	} {
+		if _, err := readManagedLinkFrame(bufio.NewReaderSize(strings.NewReader(raw), managedLinkMaximumFrame+2)); err == nil {
+			t.Fatal("invalid frame accepted")
+		}
+	}
+}
+
+type managedMemberRoom struct{ member connectorchat.Member }
+
+func (r *managedMemberRoom) OwnMember() connectorchat.Member { return r.member }
+func TestManagedDeliveryGateUsesHostWorkerState(t *testing.T) {
+	idle, busy := "idle", "busy"
+	room := &managedMemberRoom{}
+	port := &managedDeliveryPort{room: room}
+	for _, test := range []struct {
+		worker *connectorchat.MemberWorker
+		busy   bool
+	}{
+		{nil, true}, {&connectorchat.MemberWorker{State: "starting"}, true},
+		{&connectorchat.MemberWorker{State: "running", SubState: &busy}, true},
+		{&connectorchat.MemberWorker{State: "running", SubState: &idle}, false},
+	} {
+		room.member.Worker = test.worker
+		if state := port.State(); state.Busy != test.busy || state.CanSteer {
+			t.Fatalf("state=%+v", state)
+		}
+	}
+}
+
+type managedPortRoom struct {
+	fakeRoom
+	starts int
+}
+
+func (room *managedPortRoom) OwnMember() connectorchat.Member            { return connectorchat.Member{} }
+func (room *managedPortRoom) StartDelivery(localroom.DeliveryPort) error { room.starts++; return nil }
+
+func TestManagedDeliveryPortInstallsOncePerRoom(t *testing.T) {
+	room := &managedPortRoom{}
+	connector, err := NewManagedConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	connector.room = room
+	connector.managedLink = &managedLink{}
+	for i := 0; i < 2; i++ {
+		if err = connector.startDeliveries(room); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if room.starts != 1 {
+		t.Fatalf("installed %d native ports", room.starts)
+	}
+}

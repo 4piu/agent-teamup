@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,45 @@ type clockAlarm struct {
 	ch      chan time.Time
 	stopped bool
 }
+
+type launchEnvironmentApp struct {
+	adapter.Adapter
+	launch adapter.Launch
+}
+
+func (app *launchEnvironmentApp) Start(_ context.Context, launch adapter.Launch) (<-chan adapter.Event, error) {
+	app.launch = launch
+	return make(chan adapter.Event), nil
+}
+
+func TestStartPassesTheCurrentSubjectAlongsideFreshLaunchCredentials(t *testing.T) {
+	app := &launchEnvironmentApp{}
+	w := sampleWorker()
+	namespace, subject := "claude-code-session-v1", "11111111-1111-4111-8111-111111111111"
+	w.SubjectNamespace, w.SubjectValue = &namespace, &subject
+	actor := &Actor{app: app, options: ActorOptions{
+		Now: time.Now, JoinTimeout: func() time.Duration { return time.Second },
+		Timer: func(time.Duration) (<-chan time.Time, func()) { return make(chan time.Time), func() {} },
+		Environment: func(member, nonce string) []string {
+			return []string{"TEAMUP_MANAGED_LINK=/project/.teamup/runtime/host-link.sock", "TEAMUP_MANAGED_MEMBER=" + member, "TEAMUP_MANAGED_NONCE=" + nonce}
+		},
+	}}
+	nonce, err := actor.startApp(context.Background(), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer actor.cancelTimers()
+	want := []string{"TEAMUP_MANAGED_LINK=/project/.teamup/runtime/host-link.sock", "TEAMUP_MANAGED_MEMBER=" + w.MemberID, "TEAMUP_MANAGED_NONCE=" + nonce, "TEAMUP_MANAGED_SUBJECT=" + namespace + ":" + subject}
+	if len(nonce) != 64 || !reflect.DeepEqual(app.launch.Env, want) || app.launch.Subject.Namespace != namespace || app.launch.Subject.Value != subject {
+		t.Fatalf("launch=%+v", app.launch)
+	}
+	old := nonce
+	nonce, err = actor.startApp(context.Background(), w)
+	if err != nil || nonce == old {
+		t.Fatal("Start reused launch credentials")
+	}
+}
+
 type actorClock struct {
 	mu     sync.Mutex
 	now    time.Time

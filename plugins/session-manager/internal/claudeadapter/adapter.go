@@ -220,6 +220,21 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if instructions != "" {
 		args = append(args, "--append-system-prompt", instructions)
 	}
+	// Managed workers always use the project's installed core, even when the
+	// conversation folder has no connector installation of its own.
+	mcpConfig, err := json.Marshal(struct {
+		Servers map[string]struct {
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}{Servers: map[string]struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	}{"teamup": {Command: filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), Args: []string{"connector", "claude", "mcp", "--managed"}}}})
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, "--mcp-config", string(mcpConfig), "--strict-mcp-config", "--allowedTools", "mcp__teamup__*")
 	mode := "--session-id"
 	if exists {
 		mode = "--resume"

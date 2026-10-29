@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/waketrace"
 )
 
@@ -203,27 +202,6 @@ func currentMailboxPrompt(ctx context.Context, source any, wake connectorchat.Ma
 		return connectorchat.WakePrompt{}, false
 	}
 	return connectorchat.WakePrompt{Summary: connectorchat.FormatMailboxSummary(summary)}, true
-}
-
-// Wake queues the line in the managed Claude conversation. The driver protocol
-// identifies every request by an input ID; each wake-up gets a fresh one.
-func (client *DriverClient) Wake(ctx context.Context, text string) error {
-	inputID, err := identity.Generate("inp")
-	if err != nil {
-		return err
-	}
-	response, err := client.Execute(ctx, inputID, text)
-	if err != nil {
-		return err
-	}
-	if response.Outcome != "succeeded" {
-		return &wakeRefusedError{outcome: response.Outcome, code: response.Code}
-	}
-	return nil
-}
-
-func (client *DriverClient) WakePrompt(ctx context.Context, prompt connectorchat.WakePrompt) error {
-	return client.Wake(ctx, prompt.Summary)
 }
 
 // wakeRefusedError is a driver answer that did not queue the wake-up.

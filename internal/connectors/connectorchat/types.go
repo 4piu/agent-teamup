@@ -23,11 +23,19 @@ type Member struct {
 	MailPaused     bool            `json:"mail_paused"`
 	LastOnlineAt   *time.Time      `json:"last_online_at"`
 	ControlMode    *string         `json:"control_mode"`
+	Worker         *MemberWorker   `json:"worker"`
 	// HumanStatus is a human's own status (available, busy or away); null
 	// for an agent. It informs; nothing about delivery depends on it.
 	HumanStatus *struct {
 		State string `json:"state"`
 	} `json:"human_status"`
+}
+
+// MemberWorker carries the host-owned state used by native landing gates.
+// The room's complete worker projection remains available in rendered tools.
+type MemberWorker struct {
+	State    string  `json:"state"`
+	SubState *string `json:"sub_state"`
 }
 
 // MemberActivity is an agent's last observed state. Historical marks the last

@@ -8,7 +8,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
@@ -31,10 +30,9 @@ func TestManagedStartupRetriesEnsureUntilCanceled(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		done := make(chan error, 1)
-		managed := connectorchat.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "claude", SubjectValue: testSessionID,
-			Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1, EffectAuthority: connectorchat.EffectAuthority{CommandID: "cmd_fixture", Epoch: 1}}}
+
 		go func() {
-			room, err := NewManagedLocalRoom(ctx, testSessionID, managed)
+			room, err := NewManagedLocalRoom(ctx, testSessionID, "mem_00000000000000000000000000", nil)
 			if room != nil {
 				err = errors.New("failed constructor returned a room")
 			}

@@ -84,9 +84,8 @@ type Room interface {
 
 type RoomFactory func(context.Context, string) (Room, error)
 
-// Connector is intentionally binding-scoped. The manager chooses and fences
-// expectedSubject before Claude starts; the model's attach argument is checked
-// against that value and is never identity evidence by itself.
+// Connector serves one native conversation. A managed launch supplies its
+// subject out of band; any model assertion is checked against that identity.
 type Connector struct {
 	ctx             context.Context
 	expectedSubject string
@@ -97,17 +96,21 @@ type Connector struct {
 	// presentMu serializes instruction presentation across results.
 	presentMu sync.Mutex
 
-	mu             sync.Mutex
-	room           Room
-	onboarded      bool // managed only: the manager-fenced attach completed
-	closed         bool
-	stale          bool
-	driver         WakeTarget
-	ownPort        *ownDeliveryPort
-	deliveryMethod string
-	deliver        context.CancelFunc
-	deliverWG      sync.WaitGroup
-	byoc           bool
+	mu                  sync.Mutex
+	room                Room
+	onboarded           bool // managed only: the manager-fenced attach completed
+	closed              bool
+	stale               bool
+	managedReady        chan struct{}
+	managedStartError   error // published before managedReady closes
+	managedDeliveryRoom Room
+	managedLink         *managedLink
+	driver              WakeTarget
+	ownPort             *ownDeliveryPort
+	deliveryMethod      string
+	deliver             context.CancelFunc
+	deliverWG           sync.WaitGroup
+	byoc                bool
 	// pumpDone closes when the current pump's goroutine exits. A pump retired
 	// by a terminal fence must finish before another may start.
 	pumpDone chan struct{}
@@ -119,7 +122,7 @@ type Connector struct {
 	roomStop chan struct{}
 	watchWG  sync.WaitGroup
 
-	// BYOC only: setup is cancelled by Close before it waits for mu, so an
+	// Setup is cancelled by Close before it waits for mu, so an
 	// in-flight bind cannot hold shutdown behind its network setup. A bound
 	// room still lives exactly as long as the connector.
 	setupCtx    context.Context
@@ -135,14 +138,6 @@ type Connector struct {
 	statusAt   time.Time
 	// recordError is the last reported unusable-record error, if any.
 	recordError string
-	// statusError is the last managed status read failure written to
-	// diagnostics, so each distinct failure is reported once.
-	statusError string
-	// runtimeError is the last reported managed runtime problem, so each is
-	// reported once.
-	runtimeError string
-	// statusEvery overrides managedStatusInterval in tests.
-	statusEvery time.Duration
 	// runtimeRecordError is the same for the runtime record.
 	runtimeRecordError string
 	// followStop ends the event-record follower; teardown closes it before
@@ -202,7 +197,7 @@ func newManagedConnector(ctx context.Context, expectedSubject string, factory Ro
 }
 
 func (connector *Connector) NewServer() *mcp.Server {
-	instructions := "Teamup is a project chatroom. This managed Claude session must call attach with the session UUID supplied by its manager before using room tools. Recipients and channel are explicit; messages have urgent, normal or low intent."
+	instructions := "Teamup is a project chatroom. This managed Claude session attaches automatically to the worker launched by its host. Recipients and channel are explicit; messages have urgent, normal or low intent."
 	attachDescription := "Attach this manager-fenced Claude session to its exact Teamup member."
 	statusDescription := "Report this managed Claude session's Teamup attachment and connectivity."
 	if connector.byoc {
@@ -220,6 +215,28 @@ func (connector *Connector) NewServer() *mcp.Server {
 	// BYOC redesign (P3) decides how enrolled conversations reattach;
 	// startEarlyBind/earlyBind stay unwired until then.
 	server := mcp.NewServer(&claudeImplementation, options)
+	if connector.managedReady != nil {
+		server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+				if method == "tools/call" {
+					wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+					defer cancel()
+					select {
+					case <-connector.managedReady:
+						if connector.managedStartError != nil {
+							return nil, connector.managedStartError
+						}
+					case <-wait.Done():
+						if ctx.Err() != nil {
+							return nil, ctx.Err()
+						}
+						return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "The room isn't reachable right now. Try again."}}}, nil
+					}
+				}
+				return next(ctx, method, request)
+			}
+		})
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: attachDescription}, connector.attach)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: statusDescription}, connector.status)
 	if connector.byoc {
@@ -582,6 +599,28 @@ func (connector *Connector) startDeliveries(room Room) error {
 	if connector.byoc {
 		return connector.startOwnDelivery(room)
 	}
+	if connector.managedLink != nil {
+		connector.mu.Lock()
+		defer connector.mu.Unlock()
+		if connector.closed || connector.stale || connector.room != room {
+			return errors.New("Teamup room was detached before native delivery started")
+		}
+		if connector.managedDeliveryRoom == room {
+			return nil
+		}
+		native, ok := room.(interface {
+			StartDelivery(localroom.DeliveryPort) error
+			OwnMember() connectorchat.Member
+		})
+		if !ok {
+			return errors.New("Claude room cannot run managed delivery")
+		}
+		if err := native.StartDelivery(&managedDeliveryPort{link: connector.managedLink, room: native}); err != nil {
+			return err
+		}
+		connector.managedDeliveryRoom = room
+		return nil
+	}
 	if connector.driver == nil {
 		return nil
 	}
@@ -613,132 +652,12 @@ func (connector *Connector) startDeliveries(room Room) error {
 	connector.deliver = cancel
 	connector.pumpDone = pumpDone
 	connector.deliverWG.Add(1)
-	status, reportsStatus := target.(statusSource)
 	go func() {
 		defer connector.deliverWG.Done()
 		defer close(pumpDone)
-		// The status read lives exactly as long as this pump: it ends on
-		// detach or fence, and when the wake pump itself returns.
-		statusCtx, stopStatus := context.WithCancel(deliveryCtx)
-		var statusDone sync.WaitGroup
-		if reportsStatus {
-			statusDone.Add(1)
-			go func() {
-				defer statusDone.Done()
-				connector.followManagedStatus(statusCtx, room, status)
-			}()
-		}
 		runWakes(deliveryCtx, source, target, connector.diagnostics)
-		stopStatus()
-		statusDone.Wait()
 	}()
 	return nil
-}
-
-// statusSource reads the managed controller's activity and its stream's
-// runtime (DriverClient.Status).
-type statusSource interface {
-	Status(context.Context) (managedStatus, error)
-}
-
-// managedStatusInterval paces the managed Claude activity read.
-//
-// Decision: ask the manager's controller for its activity every 5 s while
-// the room is attached. Serves: room status for managed Claude workers,
-// which run without hooks and showed only "unknown" (owner, 2026-10-14).
-// Evidence: the controller already tracks every delivery's lifecycle, and
-// its driver socket answers one request per connection, so a push on change
-// would need a new long-lived channel. Alternatives: a push channel (new
-// protocol surface); hooks (disabled for managed workers by design). Cost:
-// one local socket request per 5 s per managed Claude worker, and busy/idle
-// shown up to 5 s late.
-const managedStatusInterval = 5 * time.Second
-
-// followManagedStatus publishes the controller's activity until ctx ends.
-// The controller's own "unknown" (before init, after its stream ended) is a
-// dated observation and is published. A failed read is lost evidence: per
-// spec 05 the last observation stays displayed with its age, so nothing is
-// published and the failure is reported once. An answer that arrives after
-// detach or fence is dropped, so it never reaches a replacement room.
-func (connector *Connector) followManagedStatus(ctx context.Context, room Room, source statusSource) {
-	every := managedStatusInterval
-	if connector.statusEvery > 0 {
-		every = connector.statusEvery
-	}
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-		readCtx, cancel := context.WithTimeout(ctx, every)
-		status, err := source.Status(readCtx)
-		cancel()
-		if ctx.Err() != nil {
-			return
-		}
-		connector.reportStatusError(err)
-		if err != nil {
-			timer.Reset(every)
-			continue
-		}
-		connector.mu.Lock()
-		current := connector.room == room && !connector.stale && !connector.closed
-		connector.mu.Unlock()
-		if !current {
-			return
-		}
-		publishCtx, cancelPublish := context.WithTimeout(connectorchat.Passive(ctx), every)
-		_ = connector.publishNewerStatus(publishCtx, room, status.Activity)
-		// The room merges only items newer than its cache, so a repeated
-		// read re-dates nothing; a dropped item never blocks the others.
-		problem := status.Dropped
-		if updater, ok := room.(interface {
-			UpdateRuntime(context.Context, connectorchat.RuntimePatch) error
-		}); ok && !status.Runtime.Empty() {
-			problem = errors.Join(problem, updater.UpdateRuntime(publishCtx, status.Runtime))
-		}
-		connector.reportRuntimeProblem(problem)
-		cancelPublish()
-		timer.Reset(every)
-	}
-}
-
-// reportStatusError writes a failed managed status read to diagnostics once,
-// until a read succeeds again.
-func (connector *Connector) reportStatusError(err error) {
-	message := ""
-	if err != nil {
-		message = err.Error()
-	}
-	connector.statusMu.Lock()
-	changed := message != connector.statusError
-	connector.statusError = message
-	connector.statusMu.Unlock()
-	if changed && message != "" && connector.diagnostics != nil {
-		fmt.Fprintf(connector.diagnostics, "teamup: managed Claude status unavailable: %s\n", message)
-	}
-}
-
-// reportRuntimeProblem writes a dropped or refused managed runtime to
-// diagnostics once per distinct problem; the activity is unaffected. A read
-// with no problem clears it, so the same problem recurring is written again.
-func (connector *Connector) reportRuntimeProblem(err error) {
-	if err == nil {
-		connector.statusMu.Lock()
-		connector.runtimeError = ""
-		connector.statusMu.Unlock()
-		return
-	}
-	connector.statusMu.Lock()
-	changed := err.Error() != connector.runtimeError
-	connector.runtimeError = err.Error()
-	connector.statusMu.Unlock()
-	if changed && connector.diagnostics != nil {
-		fmt.Fprintf(connector.diagnostics, "teamup: managed Claude runtime not published: %s\n", err)
-	}
 }
 
 // retireFenced retires a room that fenced itself after a terminal attachment
@@ -1389,25 +1308,49 @@ func (connector *Connector) Run(ctx context.Context, input io.Reader, output io.
 	return connector.NewServer().Run(ctx, transport)
 }
 
-// RunManagedMCP serves the request-local connector process configured by the
-// session-manager plugin. It is not a BYOC bootstrap surface.
-func RunManagedMCP(ctx context.Context, input io.Reader, output io.Writer, sessionID, bindingID, driverSocket string) error {
-	driver, err := NewDriverClient(driverSocket, bindingID, sessionID)
+// RunManagedMCP attaches at process start, independently of model tool calls.
+func RunManagedMCP(parent context.Context, input io.Reader, output io.Writer, launch ManagedLaunch) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	link, err := openManagedLink(ctx, launch)
 	if err != nil {
 		return err
 	}
-	connector, err := NewManagedConnectorWithDriver(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
-		managed, err := driver.ManagedBootstrapContext(factoryCtx)
-		if err != nil {
-			return nil, err
-		}
-		return NewManagedLocalRoom(factoryCtx, subject, managed)
-	}, driver)
+	defer link.Close()
+	connector, err := NewManagedConnector(ctx, launch.Subject, func(factoryCtx context.Context, subject string) (Room, error) {
+		return NewManagedLocalRoom(factoryCtx, subject, launch.Member, link)
+	})
 	if err != nil {
 		return err
 	}
+	connector.setupCtx, connector.setupCancel = context.WithCancel(ctx)
+	connector.managedLink = link
+	connector.managedReady = make(chan struct{})
 	connector.diagnostics = os.Stderr
-	return connector.Run(ctx, input, output)
+	// Read MCP input while setup runs, so EOF cancels an in-flight initial
+	// attach. Model tool calls wait for the same startup result, never attach
+	// or choose a worker themselves.
+	go func() {
+		room, err := connector.bind()
+		if err == nil {
+			err = connector.startDeliveries(room)
+		}
+		if err == nil {
+			_, err = connector.commitReadyAttachment(ctx, room)
+		}
+		connector.managedStartError = err
+		close(connector.managedReady)
+		if err != nil {
+			cancel()
+		}
+	}()
+	err = connector.Run(ctx, input, output)
+	cancel()
+	<-connector.managedReady
+	if startErr := connector.managedStartError; startErr != nil && !errors.Is(startErr, context.Canceled) {
+		return startErr
+	}
+	return err
 }
 
 // RunBYOCMCP serves the project-scoped connector launched by Claude Code. The

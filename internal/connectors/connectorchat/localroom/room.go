@@ -116,7 +116,7 @@ func NewWithSetup(lifetime, setup context.Context, options Options) (*Room, erro
 	if lifetime == nil || setup == nil {
 		return nil, errors.New("local room lifetime and setup contexts are required")
 	}
-	if options.PinnedMember == nil && options.ManagedContext == nil {
+	if options.PinnedMember == nil && options.ManagedContext == nil && options.ManagedMemberID == "" {
 		options.PinnedMember = connectorchat.PinnedMemberFromContext(lifetime)
 	}
 	if err := options.normalize(); err != nil {
@@ -352,7 +352,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 		return policyErr
 	}
 	pin := connectorchat.PinnedMember{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch}
-	if room.options.ManagedContext == nil {
+	if room.options.ManagedContext == nil && room.options.ManagedMemberID == "" {
 		if room.options.PinnedMember != nil && room.options.PinnedMember.MemberID != pin.MemberID {
 			room.mu.Unlock()
 			client.CloseIdleConnections()
@@ -403,7 +403,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation, settings: response.Settings}
 	room.eventsConnected = false
 	room.eventsGeneration = 0
-	room.pendingBuildNotice = room.options.ManagedContext == nil && response.Member.ConnectorBuildState == "different"
+	room.pendingBuildNotice = room.options.ManagedContext == nil && room.options.ManagedMemberID == "" && response.Member.ConnectorBuildState == "different"
 	room.connected = false
 	if room.pendingRoomInstructions != nil {
 		room.signalRoomInstructionsLocked()
@@ -435,7 +435,7 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 	pin := room.options.PinnedMember
 	room.mu.RUnlock()
 	body, err := connectorchat.BootstrapBodyWithAuthority(room.options.Profile, room.options.Subject, room.options.ManagedContext, pin)
-	if err == nil && room.options.ManagedContext == nil {
+	if err == nil && room.options.ManagedContext == nil && room.options.ManagedMemberID == "" {
 		// An external connector reports its build at every attach, so the
 		// server can tell a session whose build differs from its own.
 		body, err = connectorchat.WithConnectorBuild(body, buildinfo.CurrentIdentity())
@@ -493,6 +493,13 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 	if pin != nil && pin.MemberID != response.Member.ID {
 		client.CloseIdleConnections()
 		return nil, connectorchat.BootstrapResponse{}, errors.Join(connectorchat.ErrPinConflict)
+	}
+	if room.options.ManagedMemberID != "" && response.Member.ID != room.options.ManagedMemberID {
+		client.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, connectorchat.ErrPinConflict
+	}
+	if room.options.OnAttached != nil {
+		room.options.OnAttached(parent)
 	}
 	return client, response, nil
 }
