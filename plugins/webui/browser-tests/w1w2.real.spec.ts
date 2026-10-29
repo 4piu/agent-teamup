@@ -136,7 +136,8 @@ for (const scope of ["room", "channel"] as const) test(`W1-5 R-5: ${scope} instr
   let panel = await open(page);
   if (scope === "channel") {
     await page.keyboard.press("Escape"); const toggle = page.getByRole("button", {name: "Channels", exact: true}); if (page.viewportSize()!.width < 600) await toggle.click();
-    await page.getByRole("button", {name: `Actions for # ${channel.name}`, exact: true}).click(); await page.getByRole("menuitem", {name: "Edit channel", exact: true}).click();
+    await page.locator(".channel-button").filter({hasText: `# ${channel.name}`}).click();
+    await page.getByRole("button", {name: "Edit channel", exact: true}).click();
     panel = page.getByRole("dialog").filter({has: page.getByRole("textbox", {name: "Instruction", exact: true})});
   }
   const field = panel.getByRole("textbox", {name: scope === "room" ? "Room instructions" : "Instruction", exact: true});
