@@ -62,6 +62,9 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 		}
 		return true
 	})
+	if strings.HasSuffix(path, "_test.go") {
+		return bad, nil
+	}
 	for _, decl := range file.Decls {
 		fn, _ := decl.(*ast.FuncDecl)
 		// Track Worker projections and aliases within each function. Incoming
@@ -223,7 +226,7 @@ func TestP6RoomStructuralRules(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if entry.IsDir() || !strings.HasSuffix(path, ".go") {
 				return nil
 			}
 			bad, err := p6StructuralViolations(path, "")

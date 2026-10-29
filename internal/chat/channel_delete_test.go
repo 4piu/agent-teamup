@@ -281,7 +281,7 @@ func TestDeleteChannelClosesUnreadEntriesNotifiesSendersAndPurges(t *testing.T) 
 	}
 }
 
-func TestDeleteChannelEventFaultRollsBackAndReleasesFence(t *testing.T) {
+func TestDeleteChannelEventFaultRollsBackAndReleasesBarrier(t *testing.T) {
 	room := newRoomFixture(t)
 	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "fault-create", "engineering", "")
 	if err != nil {

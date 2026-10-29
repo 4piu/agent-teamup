@@ -290,7 +290,7 @@ func TestRoomEventStreamCapacityErrorIsNotMaskedByServiceFallback(t *testing.T) 
 	}
 }
 
-func TestRoomReadFenceErrorIsNotMaskedByServiceFallback(t *testing.T) {
+func TestRoomReadSessionCurrencyErrorIsNotMaskedByServiceFallback(t *testing.T) {
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	_, _ = installHTTPBridgeFixture(t, fixture)
 	agentHandle, agentID := bootstrapTestAgent(t, fixture, "room-read-fence")

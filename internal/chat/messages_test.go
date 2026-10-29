@@ -373,7 +373,7 @@ BEGIN SELECT RAISE(ABORT, 'injected idempotency failure'); END;`); err != nil {
 	assertMessageEventCounts(t, room, beforeMessages, beforeEvents)
 }
 
-func TestSenderFenceRecipientAndChannelValidation(t *testing.T) {
+func TestSenderSessionCurrencyRecipientAndChannelValidation(t *testing.T) {
 	room := newRoomFixture(t)
 	sender := mustAttachAgent(t, room, "stale-sender")
 	request := basicMessageRequest(room, "stale-fence", []string{room.boot.Human.ID})
@@ -575,7 +575,7 @@ func TestIdempotencyReplayAcrossStoreAndProcessRestart(t *testing.T) {
 	}
 }
 
-func TestBridgeMessageAdmissionAttributionReplayAndFence(t *testing.T) {
+func TestBridgeMessageAdmissionAttributionReplayAndSessionCurrency(t *testing.T) {
 	room := newRoomFixture(t)
 	bridge := installBridgeServiceFixture(t, room)
 	source := BridgeSource{ExternalSystem: "discord", ExternalActorRef: "owner-123"}

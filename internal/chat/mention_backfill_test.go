@@ -332,7 +332,7 @@ func TestMentionBackfillOneTargetIsACandidate(t *testing.T) {
 
 // A multi-line inline code span ends mid-line: a triple backtick right
 // after it is inline code, not a fence that hides the rest of the message.
-func TestMentionBackfillInlineCodeAcrossLinesStartsNoFence(t *testing.T) {
+func TestMentionBackfillInlineCodeAcrossLinesStartsNoCodeBlock(t *testing.T) {
 	room := newBackfillRoom(t)
 	room.say(t, "code", "`a\nb` ```c``` then @Hooman")
 	_, items := room.previewAll(t, currentNames(), 50)

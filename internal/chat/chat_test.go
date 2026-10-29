@@ -230,7 +230,7 @@ func TestNativeConversationIdentitySurvivesAdapterChange(t *testing.T) {
 	}
 }
 
-func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
+func TestLogicalSessionCurrencyHeartbeatDetachCloseAndExpiry(t *testing.T) {
 	room := newRoomFixture(t)
 	request := testAgentRequest("session-flow")
 	attached, err := room.attachAgent(request)
@@ -309,7 +309,7 @@ func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type LIKE 'session.%'", 0)
 }
 
-func TestExpiredHeartbeatPersistsTerminalFenceWithoutReaper(t *testing.T) {
+func TestExpiredHeartbeatPersistsTerminalRevocationWithoutReaper(t *testing.T) {
 	room := newRoomFixture(t)
 	attached, err := room.attachAgent(testAgentRequest("heartbeat-expiry"))
 	if err != nil {
