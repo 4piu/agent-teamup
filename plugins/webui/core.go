@@ -110,8 +110,7 @@ func (client *coreClient) wakeOnce(ctx context.Context) error {
 		return ctx.Err()
 	}
 	defer func() { <-client.wakeSlot }()
-	// Not client.mu: bootstrap holds it across the request whose dial is
-	// waking the server.
+	// Wake serialization is independent of the per-pair admission flights.
 	if client.closing.Load() {
 		return errors.New("Teamup operator client is closed")
 	}
@@ -162,6 +161,9 @@ type tabConn struct {
 	handle   roomHandle
 	ended    bool
 	cancel   context.CancelFunc
+	// All fields use client.mu. Only this pair waits for its bootstrap;
+	// the mutex is never held over that network request.
+	bootstrapDone chan struct{}
 }
 
 func (client *coreClient) tabConnection(ctx context.Context) (*tabConn, browserConnection, error) {
@@ -205,24 +207,71 @@ func (client *coreClient) operatorHandle(ctx context.Context, intent string) (ro
 	return client.connectionHandle(ctx, intent, conn, identity)
 }
 func (client *coreClient) connectionHandle(ctx context.Context, intent string, conn *tabConn, identity browserConnection) (roomHandle, error) {
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	if conn.ended {
-		if conn.handle == "" {
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		client.mu.Lock()
+		if client.closed || client.tabs[identity.Key] != conn {
+			client.mu.Unlock()
+			return "", errors.New("Teamup operator client connection is closed")
+		}
+		if client.roomTooOld != nil {
+			refusal := client.roomTooOld
+			client.mu.Unlock()
+			return "", refusal
+		}
+		if conn.handle != "" {
+			handle := conn.handle
+			client.mu.Unlock()
+			return handle, nil
+		}
+		if conn.ended {
+			client.mu.Unlock()
 			return "", errors.New("browser room connection is closed")
 		}
-		return conn.handle, nil
+		if pending := conn.bootstrapDone; pending != nil {
+			client.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-pending:
+				continue
+			}
+		}
+		conn.bootstrapDone = make(chan struct{})
+		client.mu.Unlock()
+		break
 	}
-	tooOld, closed := client.roomTooOld, client.closed
-	if tooOld != nil {
-		return "", tooOld
+	handle, err := client.bootstrapConnection(ctx, intent, identity)
+	client.mu.Lock()
+	if err == nil && (client.closed || conn.ended || client.tabs[identity.Key] != conn) {
+		err = errors.New("browser room connection ended during bootstrap")
 	}
-	if closed {
-		return "", errors.New("Teamup operator client is closed")
+	if client.roomTooOld != nil {
+		err = client.roomTooOld
 	}
-	if conn.handle != "" {
-		return conn.handle, nil
+	if err == nil {
+		conn.handle = handle
+		if client.heartbeatInterval > 0 && conn.cancel == nil {
+			heartbeatCtx, cancel := context.WithCancel(withBrowserConnection(context.Background(), identity.Client, identity.Key.Tab, identity.Key.Load))
+			conn.cancel = cancel
+			go client.heartbeatLoop(heartbeatCtx, client.heartbeatInterval)
+		}
 	}
+	close(conn.bootstrapDone)
+	conn.bootstrapDone = nil
+	client.mu.Unlock()
+	if err != nil {
+		if handle != "" {
+			_ = client.closeHandle(ctx, handle)
+		}
+		return "", err
+	}
+	return handle, nil
+}
+
+func (client *coreClient) bootstrapConnection(ctx context.Context, intent string, identity browserConnection) (roomHandle, error) {
 	data, _ := json.Marshal(struct {
 		AttachHuman bool   `json:"attach_human"`
 		Protocol    int    `json:"connector_protocol"`
@@ -257,20 +306,16 @@ func (client *coreClient) connectionHandle(ctx context.Context, intent string, c
 	if err := checkRoomProtocol(roomProtocolOrOne(doc.Protocol)); err != nil {
 		var refusal *errRoomTooOld
 		errors.As(err, &refusal)
-		_ = client.closeHandle(ctx, doc.Handle)
+		client.mu.Lock()
 		if client.roomTooOld == nil {
 			client.roomTooOld = refusal
 			_, _ = fmt.Fprintln(launcherLog, "teamup-webui: "+refusal.Error()+" ("+refusal.diagnostic()+")")
 		}
+		client.mu.Unlock()
+		_ = client.closeHandle(ctx, doc.Handle)
 		return "", refusal
 	}
-	conn.handle = doc.Handle
-	if client.heartbeatInterval > 0 && conn.cancel == nil {
-		heartbeatCtx, cancel := context.WithCancel(withBrowserConnection(context.Background(), identity.Client, identity.Key.Tab, identity.Key.Load))
-		conn.cancel = cancel
-		go client.heartbeatLoop(heartbeatCtx, client.heartbeatInterval)
-	}
-	return conn.handle, nil
+	return doc.Handle, nil
 }
 func coreErrorCode(data []byte) string {
 	var d struct {
@@ -323,18 +368,14 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 				if conn.cancel != nil {
 					conn.cancel()
 				}
-			} else {
+			} else if !conn.ended {
 				conn.handle = ""
 			}
 		}
 		client.mu.Unlock()
-		if replaced {
-			client.mu.Lock()
-			if client.tabs[identity.Key] == conn {
-				delete(client.tabs, identity.Key)
-			}
-			client.mu.Unlock()
-		}
+		// Keep an ended pair and its original handle until normal lease/client
+		// cleanup. Late requests still receive the room's refusal; they cannot
+		// look unseen and bootstrap a session that replaces the newer page.
 	}
 	return response, nil
 }

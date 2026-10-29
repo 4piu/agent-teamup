@@ -18,6 +18,7 @@ func TestCoreTabSingleFlightAndRoomReplacement(t *testing.T) {
 	client := newCoreClient("unused", nil)
 	var mu sync.Mutex
 	boots := 0
+	expiredHandle := ""
 	current := map[string]string{}
 	owners := map[string]string{}
 	client.httpClient.Transport = budgetTransport(func(req *http.Request) (*http.Response, error) {
@@ -43,7 +44,10 @@ func TestCoreTabSingleFlightAndRoomReplacement(t *testing.T) {
 			body = fmt.Sprintf(`{"session_handle":%q,"connector_protocol":1}`, handle)
 		} else {
 			handle := strings.TrimPrefix(req.Header.Get("Authorization"), "TeamupSession ")
-			if current[owners[handle]] != handle {
+			if handle == expiredHandle {
+				status = 401
+				body = `{"error":{"code":"unauthenticated"}}`
+			} else if current[owners[handle]] != handle {
 				status = 401
 				body = `{"error":{"code":"replaced","message":"room's original refusal"}}`
 			}
@@ -99,6 +103,14 @@ func TestCoreTabSingleFlightAndRoomReplacement(t *testing.T) {
 	}
 	if status := get(duplicate); status != 200 || boots != 3 {
 		t.Fatalf("late old-load request replaced the newer page: status=%d boots=%d", status, boots)
+	}
+	// Once the room ages out its replaced tombstone, its ordinary 401 must
+	// still be forwarded without dropping the launcher's ended-pair marker.
+	expiredHandle = "fake-1"
+	for range 2 {
+		if status := get(a); status != 401 || boots != 3 {
+			t.Fatalf("aged-out old handle: status=%d boots=%d", status, boots)
+		}
 	}
 	client.mu.Lock()
 	count := len(client.tabs)
@@ -183,6 +195,49 @@ func TestCoreBootstrapSingleFlightIsPerPairAndWaitHonorsContext(t *testing.T) {
 	}
 	if count := slowBoots.Load(); count != 1 {
 		t.Fatalf("same pair bootstrapped %d times", count)
+	}
+}
+
+func TestCoreBootstrapDoesNotPublishAfterPairCleanup(t *testing.T) {
+	client := newCoreClient("unused", nil)
+	started, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(release) })
+	var closes atomic.Int32
+	client.httpClient.Transport = budgetTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodDelete {
+			closes.Add(1)
+			return &http.Response{StatusCode: 204, Header: http.Header{}, Body: http.NoBody}, nil
+		}
+		close(started)
+		select {
+		case <-release:
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+		return &http.Response{StatusCode: 201, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"session_handle":"late-admission","connector_protocol":1}`))}, nil
+	})
+	ctx, cancel := context.WithTimeout(testBrowserContext(), 5*time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() { finished <- client.bootstrapOperator(ctx) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("bootstrap did not start")
+	}
+	if err := client.closeTab(ctx, testClientID, tabLoadKey{testTabID, testLoadID}); err != nil {
+		t.Fatal(err)
+	}
+	releaseOnce.Do(func() { close(release) })
+	if err := <-finished; err == nil {
+		t.Fatal("an ended pair published its late admission")
+	}
+	client.mu.Lock()
+	remaining := len(client.tabs)
+	client.mu.Unlock()
+	if remaining != 0 || closes.Load() != 1 {
+		t.Fatalf("late admission cleanup: pairs=%d DELETEs=%d", remaining, closes.Load())
 	}
 }
 func TestSamePairStreamAdmissionDoesNotCancel(t *testing.T) {
