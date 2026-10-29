@@ -9,7 +9,7 @@ const member = (id:string,kind:"human"|"agent",display:string,membership:Member[
 const snapshot = (members:Member[],caller:RoomSnapshot["caller"]={role:"operator",member_id:"human_self"}):RoomSnapshot => ({
   project:{project_id:"prj_test"},through_sequence:1,members,
   channels:[{id:"chn_global",name:"global",global:true,status:"active",revision:1,created_at:now,updated_at:now}],
-  cohorts:[],room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions:[],caller,live:{members:[],runtime:{state:"ready",idle_grace_active:false}}
+  cohorts:[],room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions:[],caller,live:{members:[],runtime:{state:"ready"}}
 });
 const serviceSchema = (id:string,_version=1,schema:Record<string,unknown>={type:"object",additionalProperties:false}) => ({label:id,schema,maximum_bytes:128});
 describe("service operation schema validation", () => {

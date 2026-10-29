@@ -17,7 +17,7 @@ import (
 func gatedFixture(t *testing.T) (*apiFixture, *activity.Gate) {
 	t.Helper()
 	fixture := newAPIFixture(t, nil)
-	gate := activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
+	gate := activity.New(activity.Config{IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
 	gate.SetReady()
 	fixture.server.gate = gate
 	return fixture, gate
@@ -193,7 +193,7 @@ func drainGate(t *testing.T, gate *activity.Gate) {
 func TestFinalizingRoutesCountWhileOpenAndFinishDuringDrain(t *testing.T) {
 	for _, header := range []map[string]string{nil, {activity.IntentHeader: activity.IntentUse}} {
 		f := newMailboxAPIFixture(t)
-		gate := activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
+		gate := activity.New(activity.Config{IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
 		gate.SetReady()
 		f.api.server.gate = gate
 		sent := admitMailboxMessage(t, f, "finalize")

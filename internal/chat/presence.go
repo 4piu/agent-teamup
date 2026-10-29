@@ -362,6 +362,6 @@ func (r *Repository) UnregisterLive(registration LiveRegistration) {
 	r.live.unregister(registration)
 }
 
-func (r *Repository) SetLiveRuntime(state string, idleGraceActive bool) error {
-	return r.live.setRuntime(LiveRuntime{State: state, IdleGraceActive: idleGraceActive})
+func (r *Repository) SetLiveRuntime(state string) error {
+	return r.live.setRuntime(LiveRuntime{State: state})
 }

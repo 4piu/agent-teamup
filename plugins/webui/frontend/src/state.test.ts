@@ -115,7 +115,7 @@ class FakeTransport implements RoomTransport {
   runTimer(index: number): void { if (!this.timers[index].cancelled) this.timers[index].callback(); }
 }
 
-const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state, idle_grace_active: false}});
+const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state}});
 const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
   project: {project_id: "prj_test"}, through_sequence: through,
   members: [{id: "mem_human", kind: "human", display_name: "Boss", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null, mail_paused:false,worker:null, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],

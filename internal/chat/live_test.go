@@ -442,10 +442,10 @@ func TestLiveRegisterCaptureOrderingLimitsOverflowAndOldToken(t *testing.T) {
 	if events, err := room.repo.DrainLive(registration); err != nil || len(events) != 0 {
 		t.Fatalf("captured prefix was not discarded: %#v, %v", events, err)
 	}
-	if err := room.repo.SetLiveRuntime("stopping", false); err != nil {
+	if err := room.repo.SetLiveRuntime("stopping"); err != nil {
 		t.Fatal(err)
 	}
-	if err := room.repo.SetLiveRuntime("ready", true); err != nil {
+	if err := room.repo.SetLiveRuntime("ready"); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -469,7 +469,7 @@ func TestLiveRegisterCaptureOrderingLimitsOverflowAndOldToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	room.repo.UnregisterLive(registration)
-	if err := room.repo.SetLiveRuntime("stopping", true); err != nil {
+	if err := room.repo.SetLiveRuntime("stopping"); err != nil {
 		t.Fatal(err)
 	}
 	if events, err := room.repo.DrainLive(replacement); err != nil || len(events) != 1 {
@@ -485,8 +485,8 @@ func TestLiveRegisterCaptureOrderingLimitsOverflowAndOldToken(t *testing.T) {
 	if _, err := overflowRoom.repo.CaptureLive(overflowRoom.ctx, overflow); err != nil {
 		t.Fatal(err)
 	}
-	_ = overflowRoom.repo.SetLiveRuntime("stopping", false)
-	_ = overflowRoom.repo.SetLiveRuntime("ready", false)
+	_ = overflowRoom.repo.SetLiveRuntime("stopping")
+	_ = overflowRoom.repo.SetLiveRuntime("ready")
 	select {
 	case <-overflow.Done():
 	case <-time.After(time.Second):

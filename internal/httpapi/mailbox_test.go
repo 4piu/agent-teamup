@@ -317,7 +317,7 @@ func TestMailboxHTTPRemovedDeliveryRoutesAndFields(t *testing.T) {
 // never extends the idle deadline (M1 wire §10).
 func TestMailboxPresentationReadsAndAcknowledgmentsArePassive(t *testing.T) {
 	f := newMailboxAPIFixture(t)
-	gate := activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Hour, Recheck: time.Millisecond})
+	gate := activity.New(activity.Config{IdleTimeout: time.Hour, Recheck: time.Millisecond})
 	gate.SetReady()
 	f.api.server.gate = gate
 	sent := admitMailboxMessage(t, f, "presented")

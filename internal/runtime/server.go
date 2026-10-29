@@ -29,7 +29,6 @@ import (
 )
 
 const (
-	DefaultIdleGrace = 30 * time.Second
 	// maxIdleCheckInterval bounds how late an idle check can run.
 	maxIdleCheckInterval       = time.Second
 	DefaultChildShutdownBudget = 4 * time.Second
@@ -45,7 +44,6 @@ const (
 	childLockEnvironment      = "TEAMUP_INTERNAL_LOCK_PATH"
 	childDescEnvironment      = "TEAMUP_INTERNAL_DESCRIPTOR_PATH"
 	childManualEnvironment    = "TEAMUP_INTERNAL_MANUAL_HOLD"
-	childIdleEnvironment      = "TEAMUP_INTERNAL_IDLE_GRACE"
 	childHandshakeEnvironment = "TEAMUP_INTERNAL_HANDSHAKE_FD"
 )
 
@@ -67,7 +65,6 @@ type childServer struct {
 	socketPath     string
 	lockPath       string
 	descriptorPath string
-	idleGrace      time.Duration
 	idleTimeout    time.Duration
 
 	mu                   sync.Mutex
@@ -103,10 +100,6 @@ func RunServerChild() error {
 	if os.Getenv(childMarkerEnvironment) != "1" {
 		return errors.New("internal server child marker is missing")
 	}
-	idleGrace, err := time.ParseDuration(os.Getenv(childIdleEnvironment))
-	if err != nil || idleGrace <= 0 {
-		return errors.New("invalid internal idle grace")
-	}
 	server := &childServer{
 		projectRoot:    os.Getenv(childRootEnvironment),
 		projectID:      os.Getenv(childProjectEnvironment),
@@ -114,7 +107,6 @@ func RunServerChild() error {
 		socketPath:     os.Getenv(childSocketEnvironment),
 		lockPath:       os.Getenv(childLockEnvironment),
 		descriptorPath: os.Getenv(childDescEnvironment),
-		idleGrace:      idleGrace,
 		manualAtStart:  os.Getenv(childManualEnvironment) == "1",
 		state:          "starting",
 		stop:           make(chan stopRequest, 1),
@@ -123,6 +115,7 @@ func RunServerChild() error {
 	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
 		server.shutdownBudget = testDurationEnvironment("TEAMUP_TEST_SHUTDOWN_BUDGET", server.shutdownBudget)
 	}
+	var err error
 	server.serviceSessionConfig, err = testServiceSessionConfig()
 	if err != nil {
 		return err
@@ -430,9 +423,8 @@ func (server *childServer) initializeDomain() error {
 		server.idleTimeout = testDurationEnvironment("TEAMUP_TEST_IDLE_TIMEOUT", server.idleTimeout)
 	}
 	server.gate = activity.New(activity.Config{
-		StartupGrace: server.idleGrace,
-		IdleTimeout:  server.idleTimeout,
-		Recheck:      min(15*time.Second, server.idleGrace),
+		IdleTimeout: server.idleTimeout,
+		Recheck:     min(15*time.Second, server.idleTimeout),
 	})
 	if server.manualAtStart {
 		server.gate.SetManual(true)
@@ -646,10 +638,10 @@ func (server *childServer) testHold(writer http.ResponseWriter, request *http.Re
 	writeJSON(writer, map[string]bool{"hold": active})
 }
 
-// idleCheckInterval is a quarter of the shorter deadline, between 10 ms and
+// idleCheckInterval is a quarter of the idle timeout, between 10 ms and
 // one second. Each tick is cheap unless the gate closes.
 func (server *childServer) idleCheckInterval() time.Duration {
-	return max(min(server.idleGrace, server.idleTimeout, 4*maxIdleCheckInterval)/4, 10*time.Millisecond)
+	return max(min(server.idleTimeout, 4*maxIdleCheckInterval)/4, 10*time.Millisecond)
 }
 
 // checkIdle runs one idle decision and reports whether it
@@ -685,9 +677,8 @@ func (server *childServer) setState(state string) {
 	changed := server.state != state
 	server.state = state
 	server.mu.Unlock()
-	idleGraceActive := server.idleGraceActive()
 	if changed && server.repository != nil && (state == "ready" || state == "stopping") {
-		_ = server.repository.SetLiveRuntime(state, idleGraceActive)
+		_ = server.repository.SetLiveRuntime(state)
 	}
 	if state == "stopping" && server.api != nil {
 		server.api.StopStreams()
@@ -698,9 +689,8 @@ func (server *childServer) publishRuntime() {
 	server.mu.Lock()
 	state := server.state
 	server.mu.Unlock()
-	idleGraceActive := server.idleGraceActive()
 	if server.repository != nil && (state == "ready" || state == "stopping") {
-		_ = server.repository.SetLiveRuntime(state, idleGraceActive)
+		_ = server.repository.SetLiveRuntime(state)
 	}
 }
 
@@ -710,12 +700,6 @@ func formatOptionalTime(value time.Time) *string {
 	}
 	formatted := value.UTC().Format(time.RFC3339Nano)
 	return &formatted
-}
-
-// idleGraceActive reports whether the server can idle out: it has no manual
-// hold.
-func (server *childServer) idleGraceActive() bool {
-	return server.gate != nil && !server.gate.Snapshot().Manual
 }
 
 type verifiedListener struct{ *net.UnixListener }

@@ -291,11 +291,11 @@ func TestSSEInitialReplayWakePrivacyAndShutdown(t *testing.T) {
 			assertCanonicalMemberSurfaces(t, fixture, handle, agentID, []byte(strings.TrimPrefix(line, "data: ")))
 		}
 	}
-	if err := fixture.repo.SetLiveRuntime("ready", true); err != nil {
+	if err := fixture.repo.SetLiveRuntime("ready"); err != nil {
 		t.Fatal(err)
 	}
 	runtimeEvent := readSSEEvent(t, reader)
-	if !strings.Contains(runtimeEvent, "event: live.runtime") || !strings.Contains(runtimeEvent, `"idle_grace_active":true`) ||
+	if !strings.Contains(runtimeEvent, "event: live.runtime") || strings.Contains(runtimeEvent, `"idle_grace_active"`) ||
 		strings.Contains(runtimeEvent, `"runtime":`) || strings.Contains(runtimeEvent, "generation") {
 		t.Fatalf("invalid live.runtime wire event: %q", runtimeEvent)
 	}

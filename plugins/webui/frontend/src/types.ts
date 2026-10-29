@@ -122,7 +122,7 @@ export type LiveMember = Member;
 
 export interface LiveSnapshot {
   members: LiveMember[];
-  runtime: {state: string; idle_grace_active: boolean};
+  runtime: {state: string};
 }
 
 export interface RoomSnapshot {

@@ -47,7 +47,7 @@ type ensureUseFake struct {
 func (fake *ensureUseFake) run(t *testing.T) (Status, error) {
 	t.Helper()
 	instant := func() <-chan time.Time { c := make(chan time.Time, 1); c <- time.Time{}; return c }
-	pre := "startup_grace"
+	pre := "active"
 	post := "active"
 	return ensureUse(context.Background(),
 		func() (Status, error) { fake.ensures++; return Status{SocketPath: "socket", Phase: &pre}, nil },
@@ -81,7 +81,7 @@ func TestEnsureUseReturnsStatusAfterTheUse(t *testing.T) {
 	}
 	unreadable := &ensureUseFake{postResults: []error{nil}, refreshErr: errors.New("status read failed")}
 	status, err = unreadable.run(t)
-	if !errors.Is(err, ErrUseStatusUnavailable) || unreadable.posts != 1 || *status.Phase != "startup_grace" {
+	if !errors.Is(err, ErrUseStatusUnavailable) || unreadable.posts != 1 || *status.Phase != "active" {
 		t.Fatalf("diagnostic failure after a recorded use: status=%v err=%v fake=%+v", status.Phase, err, unreadable)
 	}
 }

@@ -10,7 +10,7 @@ import (
 
 func drainedGate(t *testing.T) *activity.Gate {
 	t.Helper()
-	gate := activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
+	gate := activity.New(activity.Config{IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
 	gate.SetReady()
 	time.Sleep(2 * time.Millisecond)
 	closing, ok := gate.TryClose()

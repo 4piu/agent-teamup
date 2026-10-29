@@ -24,8 +24,7 @@ var ErrDraining = errors.New("not admitted: server is draining")
 type Phase string
 
 const (
-	PhaseStartupGrace Phase = "startup_grace"
-	PhaseActive       Phase = "active"
+	PhaseActive Phase = "active"
 )
 
 type mode int
@@ -52,10 +51,9 @@ type Observation struct {
 	Counts     HoldCounts
 }
 
-// Config sets the two deadlines and the recheck delay after a held check.
+// Config sets the idle timeout and the recheck delay after a held check.
 type Config struct {
-	StartupGrace time.Duration
-	IdleTimeout  time.Duration
+	IdleTimeout time.Duration
 	// Recheck bounds how often a held server reads the database again.
 	Recheck time.Duration
 	Now     func() time.Time
@@ -69,7 +67,6 @@ type Gate struct {
 	ready       bool
 	manual      bool
 	phase       Phase
-	readyAt     time.Time
 	lastUse     time.Time
 	notBefore   time.Time
 	inflight    int
@@ -80,7 +77,7 @@ type Gate struct {
 	observation *Observation
 }
 
-// New returns an open gate in startup grace that is not yet ready.
+// New returns an open active gate that is not yet ready.
 func New(config Config) *Gate {
 	if config.Now == nil {
 		config.Now = time.Now
@@ -88,16 +85,16 @@ func New(config Config) *Gate {
 	if config.Recheck <= 0 {
 		config.Recheck = 15 * time.Second
 	}
-	return &Gate{config: config, phase: PhaseStartupGrace, wake: make(chan struct{})}
+	return &Gate{config: config, phase: PhaseActive, wake: make(chan struct{})}
 }
 
-// SetReady starts the startup grace. Idle checks are refused before it.
+// SetReady records readiness as activity. Idle checks are refused before it.
 func (gate *Gate) SetReady() {
 	gate.mu.Lock()
 	defer gate.mu.Unlock()
 	if !gate.ready {
 		gate.ready = true
-		gate.readyAt = gate.config.Now()
+		gate.lastUse = gate.config.Now()
 	}
 }
 
@@ -229,12 +226,7 @@ func (gate *Gate) admit(ctx context.Context, use bool) error {
 }
 
 func (gate *Gate) deadlineLocked() time.Time {
-	var deadline time.Time
-	if gate.phase == PhaseStartupGrace {
-		deadline = gate.readyAt.Add(gate.config.StartupGrace)
-	} else {
-		deadline = gate.lastUse.Add(gate.config.IdleTimeout)
-	}
+	deadline := gate.lastUse.Add(gate.config.IdleTimeout)
 	if gate.notBefore.After(deadline) {
 		return gate.notBefore
 	}

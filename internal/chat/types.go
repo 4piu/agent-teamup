@@ -487,8 +487,7 @@ type LiveMember struct {
 }
 
 type LiveRuntime struct {
-	State           string `json:"state"`
-	IdleGraceActive bool   `json:"idle_grace_active"`
+	State string `json:"state"`
 }
 
 type LiveSnapshot struct {

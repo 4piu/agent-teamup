@@ -28,7 +28,7 @@ func (c *clock) advance(d time.Duration) {
 func newGate(t *testing.T) (*Gate, *clock) {
 	t.Helper()
 	c := &clock{now: time.Unix(1_800_000_000, 0)}
-	gate := New(Config{StartupGrace: 30 * time.Second, IdleTimeout: 10 * time.Minute, Recheck: 15 * time.Second, Now: c.Now})
+	gate := New(Config{IdleTimeout: 10 * time.Minute, Recheck: 15 * time.Second, Now: c.Now})
 	gate.SetReady()
 	return gate, c
 }
@@ -42,19 +42,19 @@ func use(t *testing.T, gate *Gate) {
 	settle.Done()
 }
 
-func TestStartupGraceThenIdleTimeout(t *testing.T) {
+func TestActivityRefreshesTheSingleIdleTimeout(t *testing.T) {
 	gate, c := newGate(t)
 	c.advance(29 * time.Second)
 	if _, ok := gate.TryClose(); ok {
-		t.Fatal("closed inside startup grace")
+		t.Fatal("closed before idle timeout")
 	}
 	use(t, gate)
 	if gate.Snapshot().Phase != PhaseActive {
-		t.Fatal("first use did not leave startup grace")
+		t.Fatal("activity phase is not active")
 	}
 	c.advance(5 * time.Minute)
 	if _, ok := gate.TryClose(); ok {
-		t.Fatal("startup grace applied after the first use")
+		t.Fatal("closed before idle timeout after use")
 	}
 	c.advance(5 * time.Minute)
 	closing, ok := gate.TryClose()
@@ -66,21 +66,21 @@ func TestStartupGraceThenIdleTimeout(t *testing.T) {
 	}
 }
 
-func TestUnusedServerStopsAfterStartupGrace(t *testing.T) {
+func TestUnusedServerStopsAfterIdleTimeout(t *testing.T) {
 	gate, c := newGate(t)
-	c.advance(30 * time.Second)
+	c.advance(10 * time.Minute)
 	closing, ok := gate.TryClose()
 	if !ok || !closing.Decide(HoldCounts{}, nil) {
-		t.Fatal("an unused server did not drain after startup grace")
+		t.Fatal("an unused server did not drain after idle timeout")
 	}
-	if gate.Snapshot().Phase != PhaseStartupGrace {
+	if gate.Snapshot().Phase != PhaseActive {
 		t.Fatal("phase changed without a use")
 	}
 }
 
 func TestNotReadyNeverCloses(t *testing.T) {
 	c := &clock{now: time.Unix(1_800_000_000, 0)}
-	gate := New(Config{StartupGrace: time.Second, IdleTimeout: time.Second, Now: c.Now})
+	gate := New(Config{IdleTimeout: time.Second, Now: c.Now})
 	c.advance(time.Hour)
 	if _, ok := gate.TryClose(); ok {
 		t.Fatal("closed before ready")
@@ -127,7 +127,7 @@ func TestSettleRefreshesLastUse(t *testing.T) {
 
 func TestHoldFoundReopensAndRechecksLater(t *testing.T) {
 	gate, c := newGate(t)
-	c.advance(time.Minute)
+	c.advance(10 * time.Minute)
 	closing, _ := gate.TryClose()
 	if closing.Decide(HoldCounts{Fixture: 1}, nil) {
 		t.Fatal("drained with a hold")
@@ -144,7 +144,7 @@ func TestHoldFoundReopensAndRechecksLater(t *testing.T) {
 
 func TestRecheckDelayAfterHold(t *testing.T) {
 	gate, c := newGate(t)
-	c.advance(time.Minute)
+	c.advance(10 * time.Minute)
 	closing, _ := gate.TryClose()
 	closing.Decide(HoldCounts{Fixture: 1}, nil)
 	if _, ok := gate.TryClose(); ok {
@@ -158,7 +158,7 @@ func TestRecheckDelayAfterHold(t *testing.T) {
 
 func TestReadFailureNeverDrains(t *testing.T) {
 	gate, c := newGate(t)
-	c.advance(time.Minute)
+	c.advance(10 * time.Minute)
 	closing, _ := gate.TryClose()
 	if closing.Decide(HoldCounts{}, errors.New("read timeout")) {
 		t.Fatal("a failed read drained")
@@ -175,7 +175,7 @@ func TestReadFailureNeverDrains(t *testing.T) {
 func TestClosingWaitersAndDecision(t *testing.T) {
 	for _, drain := range []bool{false, true} {
 		gate, c := newGate(t)
-		c.advance(time.Minute)
+		c.advance(10 * time.Minute)
 		closing, _ := gate.TryClose()
 		result := make(chan error, 2)
 		go func() {
@@ -213,7 +213,7 @@ func TestClosingWaitersAndDecision(t *testing.T) {
 
 func TestCancelledWaiterChangesNothing(t *testing.T) {
 	gate, c := newGate(t)
-	c.advance(time.Minute)
+	c.advance(10 * time.Minute)
 	closing, _ := gate.TryClose()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -232,7 +232,7 @@ func TestCancelledWaiterChangesNothing(t *testing.T) {
 
 func TestUpDuringCloseWins(t *testing.T) {
 	gate, c := newGate(t)
-	c.advance(time.Minute)
+	c.advance(10 * time.Minute)
 	closing, _ := gate.TryClose()
 	waiter := make(chan error, 1)
 	go func() {
@@ -256,7 +256,7 @@ func TestUpDuringCloseWins(t *testing.T) {
 
 func TestDownDuringCloseWins(t *testing.T) {
 	gate, c := newGate(t)
-	c.advance(time.Minute)
+	c.advance(10 * time.Minute)
 	closing, _ := gate.TryClose()
 	gate.BeginDrain()
 	if closing.Decide(HoldCounts{Fixture: 3}, nil) {
@@ -281,7 +281,7 @@ func TestManualHoldIgnoredByBeginDrain(t *testing.T) {
 
 func TestOldReadAfterNewCloseIsNoOp(t *testing.T) {
 	gate, c := newGate(t)
-	c.advance(time.Minute)
+	c.advance(10 * time.Minute)
 	first, _ := gate.TryClose()
 	gate.SetManual(true) // invalidates the first close
 	gate.SetManual(false)
@@ -373,11 +373,11 @@ func TestCancelledContextIsNeverAdmitted(t *testing.T) {
 		t.Fatalf("pre-cancelled reservation = %v", err)
 	}
 	snapshot := gate.Snapshot()
-	if snapshot.Phase != PhaseStartupGrace || !snapshot.LastUse.IsZero() {
+	if snapshot.Phase != PhaseActive || !snapshot.LastUse.Equal(time.Unix(1_800_000_000, 0)) {
 		t.Fatalf("a cancelled admission changed state: %+v", snapshot)
 	}
 	// Cancel while closing, then reopen: the woken caller must not be admitted.
-	c.advance(time.Minute)
+	c.advance(10 * time.Minute)
 	closing, _ := gate.TryClose()
 	waitCtx, waitCancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -396,5 +396,26 @@ func TestCancelledContextIsNeverAdmitted(t *testing.T) {
 	gate.mu.Unlock()
 	if inflight != 0 || reserved != 0 {
 		t.Fatalf("counts after cancellation: inflight=%d reserved=%d", inflight, reserved)
+	}
+}
+
+func TestReadyStartsTheSingleIdleDeadline(t *testing.T) {
+	c := &clock{now: time.Unix(1_800_000_000, 0)}
+	gate := New(Config{IdleTimeout: 4 * time.Second, Now: c.Now})
+	c.advance(10 * time.Minute)
+	gate.SetReady()
+	ready := c.Now()
+	if snap := gate.Snapshot(); snap.Phase != PhaseActive || !snap.LastUse.Equal(ready) {
+		t.Fatalf("ready activity = %+v", snap)
+	}
+	c.advance(3 * time.Second)
+	if _, ok := gate.TryClose(); ok {
+		t.Fatal("closed before idle timeout from ready")
+	}
+	gate.SetReady() // repeated readiness cannot reset activity.
+	c.advance(time.Second)
+	closing, ok := gate.TryClose()
+	if !ok || !closing.Decide(HoldCounts{}, nil) {
+		t.Fatal("did not drain at idle timeout from ready")
 	}
 }

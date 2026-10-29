@@ -156,7 +156,7 @@ func TestHTTPManagedDismissUsesRemoveAndReplacementDismissalWire(t *testing.T) {
 	assertContractSchema(t, "/components/schemas/Dismissal", record.Body.Bytes())
 	var document map[string]any
 	decodeResponse(t, record, &document)
-	if len(document) != 6 || document["command_id"] != result["command_id"] || document["kind"] != "system" || document["delete_native_session"] != false {
+	if len(document) != 6 || document["command_id"] != result["command_id"] || document["kind"] != "remove" || document["delete_native_session"] != false {
 		t.Fatalf("record: %s", record.Body)
 	}
 	retry := fixture.request(http.MethodPost, path, body, operator, nil)

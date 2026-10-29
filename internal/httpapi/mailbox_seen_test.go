@@ -60,7 +60,7 @@ func TestSeenIsPassiveDrainFinalizerEvenWithUseHeader(t *testing.T) {
 	sent := admitMailboxMessage(t, f, "seen-during-drain")
 	ready := true
 	installReadyHandler(t, f.api, &ready)
-	gate := activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Hour, Recheck: time.Millisecond})
+	gate := activity.New(activity.Config{IdleTimeout: time.Hour, Recheck: time.Millisecond})
 	gate.SetReady()
 	f.api.server.gate = gate
 	before := gate.Snapshot().LastUse

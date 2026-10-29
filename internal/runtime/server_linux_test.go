@@ -92,11 +92,11 @@ func newDrainTestServerWithSessions(t *testing.T, sessionConfig session.Config) 
 		t.Fatal(err)
 	}
 	server := &childServer{
-		repository: repository, store: store, state: "ready", idleGrace: time.Millisecond,
+		repository: repository, store: store, state: "ready",
 		idleTimeout: time.Millisecond, stop: make(chan stopRequest, 1),
 		shutdownBudget: 200 * time.Millisecond,
 	}
-	server.gate = activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
+	server.gate = activity.New(activity.Config{IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
 	server.gate.SetReady()
 	api, err := httpapi.New(httpapi.Config{Repository: repository, Ready: server.isReady, Gate: server.gate})
 	if err != nil {
@@ -299,7 +299,7 @@ func healthJSON(t *testing.T, server *childServer) map[string]json.RawMessage {
 // The idle fields are always present, as explicit nulls when unavailable.
 func TestHealthIdleFieldsAreExplicitNulls(t *testing.T) {
 	server, _, _, _ := newDrainTestServer(t)
-	server.gate = activity.New(activity.Config{StartupGrace: time.Hour, IdleTimeout: time.Hour})
+	server.gate = activity.New(activity.Config{IdleTimeout: time.Hour})
 	server.gate.SetReady()
 	expect := func(fields map[string]json.RawMessage, name, want string) {
 		t.Helper()
@@ -318,8 +318,8 @@ func TestHealthIdleFieldsAreExplicitNulls(t *testing.T) {
 		}
 	}
 	startup := healthJSON(t, server)
-	expect(startup, "phase", `"startup_grace"`)
-	expect(startup, "last_use_at", "null")
+	expect(startup, "phase", `"active"`)
+	expect(startup, "last_use_at", "set")
 	expect(startup, "idle_deadline_at", "set")
 
 	settle, err := server.gate.AdmitUse(context.Background())

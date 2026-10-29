@@ -31,7 +31,7 @@ describe("room shell", () => {
     const state: RoomView = {connection: "connected", selectedChannelID: "chn_ops", messages: [], hasMore: false, loadingOlder: false,
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members,
         channels: [{id: "chn_ops", name: "ops", global: false, status: "active", revision: 1, created_at: now, updated_at: now}],
-        cohorts: [{channel_id: "chn_ops", member_ids: ["d"]}], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "owner"}, live: {members, runtime: {state: "ready", idle_grace_active: false}}}};
+        cohorts: [{channel_id: "chn_ops", member_ids: ["d"]}], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "owner"}, live: {members, runtime: {state: "ready"}}}};
     const sidebarOrder = {current: () => ({revision: 4, channels: [], members: ["e", "d", "b", "c", "a"]}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => undefined};
     const controller = {current: () => state, subscribe: () => () => undefined, sidebarOrder, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<TestApp controller={controller} />), picker = markup.slice(markup.indexOf('aria-label="Add recipient"'));
@@ -55,7 +55,7 @@ describe("room shell", () => {
       channelCreation: {state: "uncertain", name: "Original channel", description: "Original description", message: "Retry the original request."},
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members: [],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
-        room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
+        room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready"}}}};
     // Channel settings live in Channel details; creation in New channel.
     const details = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} showAttachmentMessage={async () => false} />);
     const creation = renderToStaticMarkup(<NewChannelPanel room={state} controller={{} as RoomController} close={() => undefined} />);
@@ -79,13 +79,13 @@ describe("room shell", () => {
     const hostile = `<img src=x onerror=alert(1)><script>alert("x")</script>`;
     const state: RoomView = {
       connection: "connected", selectedChannelID: "chn_global", hasMore: false, loadingOlder: false,
-      live: {members: [], runtime: {state: "ready", idle_grace_active: false}},
+      live: {members: [], runtime: {state: "ready"}},
       snapshot: {
         project: {project_id: "prj_test"}, through_sequence: 1,
         members: [{id: "mem_x", kind: "agent", display_name: hostile, avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:{status:"unknown", reason:null, observed_at:null, historical:false}, mail_paused:false,worker:null, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}],
         cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [{channel_id: "chn_global", text: hostile, revision: 1, author_role: "operator", updated_at: "2026-01-01T00:00:00Z"}],
-        caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}
+        caller: {role: "operator"}, live: {members: [], runtime: {state: "ready"}}
       },
       messages: [{id: "msg_x", accepted_sequence: 1, sender_member_id: "mem_x", channel_id: "chn_global", recipient_member_ids: ["mem_x"], content: {format: "text/markdown", text: hostile}, priority: "normal", created_at: "2026-01-01T00:00:00Z",
         read_state: [{member_id: "mem_x", state: "acknowledged", acknowledged_at: "2026-01-01T00:00:01Z"}]}],
@@ -112,7 +112,7 @@ describe("room shell", () => {
     const view: RoomView = {connection: "connected", selectedChannelID: "chn_global", hasMore: false, loadingOlder: false,
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 3, members,
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
-        cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "mem_owner"}, live: {members, runtime: {state: "ready", idle_grace_active: false}}},
+        cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "mem_owner"}, live: {members, runtime: {state: "ready"}}},
       inbox: {unreadTotal: 3, unreadPriority: 0, unreadNotices: 0, byChannel: {chn_global: 3}, notices: []},
       messages: [
         message("msg_group", 1, [{member_id: "mem_ada", state: "acknowledged", acknowledged_at: now}, {member_id: "mem_bob", state: "unread"},
@@ -151,7 +151,7 @@ describe("room shell", () => {
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members,
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
         cohorts: [], room_instructions: {room_id: "room_test", text: "", revision: 0, author_role: null, author_member_id: null, updated_at: null}, instructions: [],
-        caller: {role: "operator", member_id: "mem_owner"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
+        caller: {role: "operator", member_id: "mem_owner"}, live: {members: [], runtime: {state: "ready"}}}};
         const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     // The row no longer carries the note; the profile card does, for a differing build only.
     expect(renderToStaticMarkup(<TestApp controller={controller} />)).not.toContain("connector-skew");
@@ -191,9 +191,9 @@ describe("room shell", () => {
     expect(disconnectedNotice({...base, connection: "reconnecting"})).toBeUndefined();
     const lost = disconnectedNotice({...base, connection: "disconnected"});
     expect(lost).toBe("Disconnected.");
-    const ready = {members: [], runtime: {state: "ready", idle_grace_active: true}};
+    const ready = {members: [], runtime: {state: "ready"}};
     expect(disconnectedNotice({...base, connection: "disconnected", live: ready})).toBe("Disconnected.");
-    const stopping = {members: [], runtime: {state: "stopping", idle_grace_active: true}};
+    const stopping = {members: [], runtime: {state: "stopping"}};
     expect(disconnectedNotice({...base, connection: "disconnected", live: stopping})).toMatch(/^The room stopped\./);
     expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "unreachable"})).toBe("Can't reach the room.");
     expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "response"})).toBe("The room returned an error.");

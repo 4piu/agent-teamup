@@ -47,7 +47,7 @@ type Status struct {
 	OnDemandUnknown  bool   `json:"-"`
 	LifecycleWarning string `json:"-"`
 	ManualHold       bool   `json:"manual_hold"`
-	// Phase is startup_grace, active or held while the server is running,
+	// Phase is active or held while the server is running,
 	// and null otherwise. Unavailable timestamps and a missing hold
 	// observation are explicit nulls.
 	Phase          *string `json:"phase"`
@@ -130,7 +130,6 @@ type startOptions struct {
 	manual          bool
 	foreground      bool
 	requireOnDemand bool
-	idleGrace       time.Duration
 }
 
 type healthUnavailableError struct{ err error }
@@ -184,7 +183,7 @@ func Ensure(ctx context.Context, start string) (Status, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, stopTimeout+localruntime.DefaultReadinessTimeout)
 	defer cancel()
 	for {
-		status, _, err := startOrReuse(waitCtx, resolved, startOptions{requireOnDemand: true, idleGrace: selectedIdleGrace()})
+		status, _, err := startOrReuse(waitCtx, resolved, startOptions{requireOnDemand: true})
 		if !errors.Is(err, errServerStopping) {
 			return status, err
 		}
@@ -203,7 +202,7 @@ func Up(ctx context.Context, start string, foreground bool) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	status, child, err := startOrReuse(ctx, resolved, startOptions{manual: true, foreground: foreground, idleGrace: selectedIdleGrace()})
+	status, child, err := startOrReuse(ctx, resolved, startOptions{manual: true, foreground: foreground})
 	if err != nil || child == nil || !foreground {
 		return status, err
 	}
@@ -467,9 +466,6 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	if err != nil {
 		return Status{}, nil, err
 	}
-	if options.idleGrace <= 0 {
-		options.idleGrace = DefaultIdleGrace
-	}
 	handshakeRead, handshakeWrite, err := os.Pipe()
 	if err != nil {
 		return Status{}, nil, err
@@ -492,7 +488,6 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		childLockEnvironment+"="+resolved.paths.LifecycleLock,
 		childDescEnvironment+"="+resolved.paths.DescriptorPath,
 		childManualEnvironment+"="+boolEnvironment(options.manual),
-		childIdleEnvironment+"="+options.idleGrace.String(),
 		childHandshakeEnvironment+"=3",
 	)
 	command.Stdin = nil
@@ -920,17 +915,6 @@ func reconcileStaleSocket(ctx context.Context, path string) error {
 
 func connectionRefused(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
-}
-
-func selectedIdleGrace() time.Duration {
-	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
-		if configured := os.Getenv("TEAMUP_TEST_IDLE_GRACE"); configured != "" {
-			if duration, err := time.ParseDuration(configured); err == nil && duration > 0 {
-				return duration
-			}
-		}
-	}
-	return DefaultIdleGrace
 }
 
 // SetFixtureHold sets or clears the test-only work hold.
