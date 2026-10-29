@@ -89,6 +89,7 @@ type deliveryActor struct {
 	skipPlan                            bool
 	afterSave                           string
 	nativeActive                        bool
+	submitStartedAt                     time.Time
 	nativeCancel                        context.CancelFunc
 	workers                             sync.WaitGroup
 	now                                 func() time.Time
@@ -383,14 +384,14 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 			a.refuse(ctx, e.result.Err)
 			return
 		}
-		// Uncertainty remains durable. Re-evaluate immediately through the
-		// port's restart check; the native route already waited for its result.
+		// Space repeated handovers from their start. A native timeout has
+		// already consumed the interval; an immediate error must still wait.
 		if e.result.Err != nil {
 			a.log(e.result.Err.Error())
 			a.problemLine = e.result.Err.Error()
 			a.publishDeliveryDiagnostics()
 		}
-		a.retryAt = time.Time{}
+		a.retryAt = a.submitStartedAt.Add(time.Duration(a.interval()) * time.Millisecond)
 	}
 }
 
@@ -401,6 +402,7 @@ func (a *deliveryActor) resetSession() {
 		a.nativeCancel()
 	}
 	a.nativeActive = false
+	a.submitStartedAt = time.Time{}
 	if a.pending != nil {
 		reads := connectorchat.EmptyDeliveryRecord()
 		known := map[string]bool{}
@@ -811,6 +813,9 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 	ctx, cancel := context.WithCancel(ctx)
 	a.nativeCancel = cancel
 	a.nativeActive = true
+	if !lookup {
+		a.submitStartedAt = a.now()
+	}
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
