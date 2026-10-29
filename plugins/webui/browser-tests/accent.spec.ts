@@ -151,8 +151,8 @@ for (const [label, id] of presets) for (const colorScheme of ["light", "dark"] a
     await panel.getByRole("radio", {name: label, exact: true}).check();
     await expect(page.locator("html")).toHaveAttribute("data-accent", id);
     await expect(panel.getByRole("radio", {name: label, exact: true})).toBeChecked();
-    // The Appearance setting itself, then a primary button (a changed project name offers Save).
-    await panel.getByRole("textbox", {name: "Project name", exact: true}).fill("Accent check");
+    // R-8 / AT220-01: Project name is read-only; an unsaved Room instructions draft exposes the same primary Save.
+    await panel.getByRole("textbox", {name: "Room instructions", exact: true}).fill("Accent check");
     await expect(panel.getByRole("button", {name: "Save", exact: true})).toBeVisible();
     await page.screenshot({path: info.outputPath(`appearance-${id}-${colorScheme}-${info.project.name}.png`)});
     expect((await new AxeBuilder({page}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations.filter((violation) => violation.id === "color-contrast")).toEqual([]);
