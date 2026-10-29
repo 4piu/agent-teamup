@@ -44,6 +44,7 @@ func p4dRoom(t *testing.T, delay int64) *p4dOwnRoom {
 	path := h.newProject(t, "p4d-own")
 	h.deferDown(t, path)
 	setConfigInt(t, path, "normal_delay_ms", delay)
+	setConfigInt(t, path, "fetch_interval_ms", 2000)
 	selected, err := project.Discover(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
