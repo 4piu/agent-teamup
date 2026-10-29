@@ -102,8 +102,19 @@ func Resolve(selected *Settings) (Settings, error) {
 }
 
 func (s Settings) Validate() error {
+	if problems := s.ValidationErrors(); len(problems) > 0 {
+		return problems[0]
+	}
+	return nil
+}
+
+// ValidationErrors reports every range problem, then checks cross-field rules
+// only when the individual values are valid. Validate retains its first-error
+// interface; configuration files can name every refused key in one pass.
+func (s Settings) ValidationErrors() []error {
+	var problems []error
 	if s.WakeInboxBytes < 0 {
-		return fmt.Errorf("wake_inbox_bytes must be at least 0")
+		problems = append(problems, fmt.Errorf("wake_inbox_bytes must be at least 0"))
 	}
 	for _, field := range []struct {
 		name            string
@@ -125,7 +136,7 @@ func (s Settings) Validate() error {
 		{"service_change_burst", s.ServiceChangeBurst, 1, 100000},
 	} {
 		if field.value < field.min || field.value > field.max {
-			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)
+			problems = append(problems, fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max))
 		}
 	}
 	for _, field := range []struct {
@@ -140,20 +151,23 @@ func (s Settings) Validate() error {
 		{"reply_grace_ms", s.ReplyGraceMS, 0, 604800000},
 	} {
 		if field.value < field.min || field.value > field.max {
-			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)
+			problems = append(problems, fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max))
 		}
 	}
 	if s.LowDelayMS != -1 && (s.LowDelayMS < 0 || s.LowDelayMS > 86400000) {
-		return fmt.Errorf("low_delay_ms must be -1 (never) or between 0 and 86400000")
+		problems = append(problems, fmt.Errorf("low_delay_ms must be -1 (never) or between 0 and 86400000"))
 	}
 	if s.MaxMessageAttachments < 1 {
-		return fmt.Errorf("max_message_attachments must be at least 1")
+		problems = append(problems, fmt.Errorf("max_message_attachments must be at least 1"))
+	}
+	if len(problems) > 0 {
+		return problems
 	}
 	if minimum, ok := messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes, s.MaxMessageAttachments); !ok || s.MaxToolResultBytes < minimum {
-		return fmt.Errorf("max_tool_result_bytes must be at least %d to hold one message receipt with max_message_bytes of text and max_message_attachments files; raise it or lower one of the other two", minimum)
+		problems = append(problems, fmt.Errorf("max_tool_result_bytes must be at least %d to hold one message receipt with max_message_bytes of text and max_message_attachments files; raise it or lower one of the other two", minimum))
 	}
 	if s.WakeRetryMinMS > s.WakeRetryMaxMS {
-		return fmt.Errorf("wake_retry_min_ms must not exceed wake_retry_max_ms")
+		problems = append(problems, fmt.Errorf("wake_retry_min_ms must not exceed wake_retry_max_ms"))
 	}
-	return nil
+	return problems
 }

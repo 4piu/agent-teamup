@@ -78,11 +78,13 @@ func parseMemberFile(name string, data []byte, room settings.Snapshot) (string, 
 		}
 		overrides[key] = value
 	}
-	if len(problems) == 0 {
-		if _, err := settings.EffectiveFor(room, overrides); err != nil {
-			key, reason, _ := strings.Cut(err.Error(), " ")
-			problems = append(problems, Problem{File: name, Key: key, Reason: reason})
-		}
+	resolved := Room{Settings: room.Values.Settings(settings.Defaults().DormantProbeIntervalMS)}
+	for key, value := range overrides {
+		*settingPointer(&resolved, key) = value
+	}
+	for _, err := range resolved.ValidationErrors() {
+		key, reason, _ := strings.Cut(err.Error(), " ")
+		problems = append(problems, Problem{File: name, Key: key, Reason: reason})
 	}
 	if len(problems) > 0 {
 		return "", nil, problems
