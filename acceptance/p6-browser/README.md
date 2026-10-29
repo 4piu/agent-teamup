@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-29: migrated applied-model, dialog-controls and dialog-results against 283ac444; 17 original declarations classified (one cache duplicate consolidated), 16 surviving declarations, all surviving operation guards and geometry/a11y checks retained or transferred. Nine legacy suites remain.
+
 - 2026-10-29: preserved e64049d2 browser-fixture removals of runtime.idle_grace_active (room.md §5, msg_np992st50693m1m1qfxbb65eeg); three properties removed, no assertion or other fixture behavior changed. Prior mock results remain pinned to their recorded sources; no new runtime verdict.
 
 - 2026-10-29: migrated seven peripheral/worker legacy suites (71 original declarations plus Conversation catalog parameter), preserving surviving assertions; transferred People/Add geometry and accessibility; classified unchanged A24 null-name failure against exact base and P7 R-8. Twelve legacy suites remain.
@@ -13,7 +15,7 @@
 
 This is a partial tester checkpoint, not completion of the browser migration or acceptance. Branch `test-P6-1-browser` starts at `cd6e0887a58552ee5e47a3ffe2616d7b8e07e14b`. Product code, assets, allowlist and developer tests are unchanged.
 
-Assigned contract: dev-notes `224302f897ff86fab8021b2b0b8468c5781343b4` and dismissal/CLI clarification `3b8cc45da790f2fac56a06f929bcf0a21abb3be2`; `implementation/2026-10-27-p6-worker-management-contract-claude.md`, R-35–R-37, R-46, and `implementation/interfaces/p6-1.yaml`. The currently read interface is byte-identical to 224302f; SHA-256 `8162eee45263a4d6994be9c00d9642ceb669e732adcd80018675f34282be64b7`. Case list `teamup-work/logs/P6/cases/P6-case-list.md`, current-read SHA-256 `bbeb1b1caa0a837485c885b97c9c84cc962993cb869a214f7bee8b227a22f5f8` (the first checkpoint used `fee357d8…`). UI inventory/source: `6b38ec8fe89dfc7359385e95cb8c9a0624589f40`, `logs/p6-1-webui/packet.md`.
+Assigned contract: dev-notes `224302f897ff86fab8021b2b0b8468c5781343b4` and dismissal/CLI clarification `3b8cc45da790f2fac56a06f929bcf0a21abb3be2`; `implementation/2026-10-27-p6-worker-management-contract-claude.md`, R-35–R-37, R-46, and `implementation/interfaces/p6-1.yaml`. The first seven-suite checkpoint read interface SHA-256 `8162eee45263a4d6994be9c00d9642ceb669e732adcd80018675f34282be64b7`. Current-read interface SHA-256 is `4535f5f60b9fece43d7a722e69921d84cf8f8c577759b7d380dafff13a17e402` at dev-notes `55ab3e38`; its only interface delta from 224302f is Dismissal.kind adding `remove` and its description. These three model/dialog suites do not assert Dismissal.kind; earlier runtime results retain their original pins. Case list `teamup-work/logs/P6/cases/P6-case-list.md`, current-read SHA-256 `bbeb1b1caa0a837485c885b97c9c84cc962993cb869a214f7bee8b227a22f5f8` (the first checkpoint used `fee357d8…`). UI inventory/source: `6b38ec8fe89dfc7359385e95cb8c9a0624589f40`, `logs/p6-1-webui/packet.md`.
 
 ## Completed classification and assertion changes
 
@@ -44,15 +46,26 @@ P6-affected peripheral mock checks pass 18/18, and transferred worker mock check
 
 The initial mixed run passed seven desktop owner-notes5 cases, then stopped on unchanged A24's null-name fallback assertion. A once-only comparison at exact base cd6e0887 fails at the same assertion. P7 R-8 requires no header name and the W1W2 legacy disposition already marks this key superseded. The assertion stays byte-identical here; it is a pre-existing superseded oracle, not a P6 regression. Both traces remain. The following title assertion and unexecuted cases have no verdict from that run.
 
+## Completed model/dialog migration step (three suites)
+
+This step classifies every one of 17 original declarations against `283ac444`: 15 converted, one split with the generic retry geometry transferred, and one retained and extended boundary case. One duplicate cache declaration moves to applied-model, leaving 16 surviving declarations. The full classification array now has **110 rows**. The external `dialog-assertion-audit.json` includes old/new callbacks and helper assertions; `dialog-assertion-review.md` records each case disposition and every removed/added expression; `dialog-assertion-diff.patch` is the full delta. All **78 other spec files** remain byte-identical to 283ac444.
+
+| Suite | Original → final declarations | Disposition / surviving coverage |
+|---|---:|---|
+| applied-model.spec.ts | 3 → 3 | Convert capability loading, cached listed choices, failed host refresh, confirmed model/effort, reload persistence and light/dark card/roster WCAG scans. R-15/R-27/R-35/R-46 retire service-list Refresh, arbitrary alias entry and the requested-next-turn arrow; success closes. |
+| dialog-controls.spec.ts | 2 → 2 | Actual Create failure replaces spawn-options fault. Keep Cancel secondary geometry/style/contrast/focus, bounds and screenshots. Transfer retired service-list Try again's style/contrast/focus assertions into the synthetic CSS boundary case. Keep every selector, stylesheet order, disabled, native click, opacity and viewport assertion. |
+| dialog-results.spec.ts | 12 → 11 | Convert Create/change_model, frozen fields, pointer/keyboard/programmatic guards, independent POST/history counts, exact failure and unknown tone, deliberate same-key lost-admission retry, narrow layouts, both themes and five-tag WCAG scans. R-46 replaces success/Add another with close/reopen. One duplicate cache case is covered in applied-model. |
+
+P6 Cancel replaces legacy Close; a disabled primary remains in pending forms. Failure keeps entry values and exact result_text; the legacy Dismiss error and local model-list Try again/Dismiss transitions are retired. R-11 permits an explicit retry after a lost admission; it repeats args/key and creates no second command. The old programmatic submit sends-nothing guard remains for pending and known-unknown, while uncertain reply submission is an explicit retry. Current capability controls replace provider search and free-text fallback; no surviving assertion is relaxed to pass a failed product observable.
+
+Mock evidence composes **41/41 runnable unique cases**, with **3 original skips**, against disposable rebuilt UI source `6b38ec8f`, not committed shipping assets. `dialog-first.log` preserves a wrong-route conversion failure (host GETs counted as deleted model-list commands); `dialog-fixture-corrections.md` explains the correction before the corrected run. A launcher cwd mistake then reran unchanged source; that duplicate failure is retained in dialog-second.log and adds no product verdict. The corrected batch passes 39, skips 3; loading desktop is reused from the first run and loading phone passes separately. Final strengthened guard/exact-text/status checks are rerun only for affected cases; other passing keys are reused. No integrated real-server acceptance or broad browser verdict is inferred.
+
 ## Remaining conversion queue
 
-These twelve rows remain planned conversion/withdrawal classifications, **not completed changes**. Shared demo/mock conversion and the seven-suite step above are complete; every remaining case still needs assertion review before the broad browser gate.
+These nine rows remain planned conversion/withdrawal classifications, **not completed changes**. Shared demo/mock conversion and ten legacy suite migrations are complete; every remaining case still needs assertion review before the broad browser gate.
 
 | Suite | Required conversion / withdrawal | Authority |
 |---|---|---|
-| applied-model.spec.ts | Convert model choices to host report / worker.adapter; retain load gating, confirmed-model and refresh/error/display/a11y assertions. | R-27, R-35–R-37, R-46 |
-| dialog-controls.spec.ts | Convert actual dialog failure injection to P6 reads; preserve secondary geometry, focus, contrast, disabled and boundary assertions. | R-35, R-46; standing screen rules |
-| dialog-results.spec.ts | Convert create/change_model commands and result states; R-46 replaces success-with-Add-another with close-on-done. Preserve frozen request, duplicate prevention, error, retry and layout/a11y checks. | R-11, R-35, R-37, R-46 |
 | managed-live.spec.ts | Convert native lifecycle test to new host/command protocol; preserve exact-conversation and mail/lifecycle assertions; real run awaits combined head. | R-21, R-29–R-32, R-35 |
 | member-preload.spec.ts | Convert binding inspections/list invalidations to hosts, member.worker and command hints; retain preload visibility, stale-response, menu/dialog and concurrency invariants on surviving state. | R-14, R-34–R-36 |
 | no-silent-failures.spec.ts | Withdraw only conversation/room-actions retry UI; convert worker inspection to surviving reads and preserve every other failed-read, notification, message and recovery oracle. | R-35; standing no-silent-failure rule |
@@ -80,7 +93,7 @@ The shared `demo-room.mjs` and `mock-server.mjs` now use P6 hosts/capabilities/t
 
 Unscripted create/add and host commands remain pending; room pause/resume are done immediately. Tests finish commands explicitly. Reports are independent: finishing change_model does not manufacture a confirmed model. Remove dismisses the member at admission while its command stays readable. A newly created member's target host is retained before its first report (R-9). The fixture is a browser scenario tool, not a complete core/host implementation or schema-conformance oracle; native capability entries are data, never evidence of native support.
 
-Three additional cases in `p6-shared-fixture.spec.ts`, each desktop/phone, exercise shared HTTP without route interception: Create pending → exact-ID done/close; Pause confirmation → mail-only change while app remains Working; worker report hint and host disappearance. Those shared-fixture changes left legacy specs untouched at 60b1b4b9; the later seven-suite changes and remaining twelve suites are recorded above.
+Three additional cases in `p6-shared-fixture.spec.ts`, each desktop/phone, exercise shared HTTP without route interception: Create pending → exact-ID done/close; Pause confirmation → mail-only change while app remains Working; worker report hint and host disappearance. Those shared-fixture changes left legacy specs untouched at 60b1b4b9; the later seven-suite changes and remaining nine suites are recorded above.
 
 The authenticated HTTP probe is `acceptance/p6-browser/shared-fixture.test.mjs`: run from the repository root with `P6_FIXTURE_ROOT=<disposable candidate plugins/webui> node --test acceptance/p6-browser/shared-fixture.test.mjs`. It picks an owned ephemeral port and kills its child in finally. Use a disposable copy of UI source 6b38ec8f plus this checkpoint's browser fixtures and the UI candidate allowlist, not this tester branch's predecessor allowlist. Browser validation uses `TEAMUP_MOCK_PORT=4270` and the four p6-*.spec.ts files. Never use 4179.
 
@@ -96,6 +109,6 @@ Integrated runtime, real-server browser acceptance, committed combined shipping 
 
 ## Resume
 
-Start from this branch checkpoint and this record, without relying on conversation history. Shared fixtures and seven peripheral/worker suite conversions are complete. Next convert the twelve pending suites with a case-level classification and assertion diff; add remaining browser cases (notably model/report/quota/context/removal and surviving dialog geometry/a11y). Preserve first failures and reuse eligible evidence. Only after the combined shipping-assets head is provided run real-server acceptance.
+Start from this branch checkpoint and this record, without relying on conversation history. Shared fixtures and ten legacy suite conversions are complete. Next convert the nine pending suites, starting with managed-live (real-run validation waits for the combined head), then member-preload with a case-level classification and assertion diff; add remaining browser cases (notably model/report/quota/context/removal and surviving dialog geometry/a11y). Preserve first failures and reuse eligible evidence. Only after the combined shipping-assets head is provided run real-server acceptance.
 
-Cleanup: no owned mock process remains; ports 4271/4272 verified free by bind; both disposable candidate/base copies, rebuilt assets and dependency symlinks removed. Evidence and tester branch/worktree retained. Removed clean test-P4d-own worktree and retained its branch at cbbe516d. Tester branch/worktree and evidence stay for continuation/review until landing and installation smoke respectively.
+Cleanup: no owned mock process remains; dialog port 4273 verified free by bind and disposable dialog candidate copy, rebuilt assets and dependency symlink removed. Earlier ports 4271/4272 and candidate/base cleanup remain verified in their evidence. Evidence and tester branch/worktree retained. Removed clean test-P4d-own worktree and retained its branch at cbbe516d. Tester branch/worktree and evidence stay for continuation/review until landing and installation smoke respectively.

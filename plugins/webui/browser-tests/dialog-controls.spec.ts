@@ -18,20 +18,19 @@ async function bounded(row: Locator, viewport: {width:number;height:number}) {
   for (const button of await row.locator("button").all()) {const child=(await button.boundingBox())!;expect(child.x).toBeGreaterThanOrEqual(box.x);expect(child.x+child.width).toBeLessThanOrEqual(box.x+box.width);}
 }
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
+test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
 for (const theme of ["light","dark"] as const) {
-  test(`actual dialog Cancel and Try again use secondary geometry in ${theme}`, async ({page}, info) => {
+  test(`P6 R-46: actual dialog Cancel uses secondary geometry in ${theme}`, async ({page}, info) => {
     const viewport={width:info.project.name==="phone"?320:1280,height:800};await page.setViewportSize(viewport);await page.emulateMedia({colorScheme:theme});
     await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
-    await page.route("**/api/v1/services/svc_manager/commands", route=> {
-      const input=route.request().postDataJSON() as {operation_id?:string}|null;
-      if (input?.operation_id!=="worker.spawn-options") return route.continue();
-      return route.fulfill({status:403,json:{error:{code:"forbidden",message:"The configured service is temporarily unavailable; try the existing action again."}}});
-    });
+    await page.request.post(`${mock}/test/worker-script`, {data:[{kind:"create",state:"failed",result_text:"The configured app is temporarily unavailable; try the existing action again."}]});
     if (info.project.name==="phone") await page.getByRole("button",{name:"Members",exact:true}).click();
     await page.getByRole("button",{name:"Add agent",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Add agent",exact:true});
-    const retry=dialog.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeVisible();
+    await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("geometry");
+    await dialog.getByRole("button",{name:"Create",exact:true}).click();
+    await expect(dialog.getByRole("alert")).toContainText("The configured app is temporarily unavailable; try the existing action again.");
     const cancel=dialog.getByRole("button",{name:"Cancel",exact:true});
-    for (const control of [cancel,retry]) {
+    for (const control of [cancel]) {
       await control.evaluate(node=>{const wrapper=document.createElement("span");wrapper.dataset.reference="true";wrapper.style.position="absolute";wrapper.style.visibility="hidden";const reference=document.createElement("button");reference.className="secondary";reference.textContent="Reference";wrapper.append(reference);node.parentElement!.append(wrapper);});
       const wrapper=dialog.locator('[data-reference="true"]'),reference=wrapper.locator("button"),expected=await style(reference);
       const current=await style(control);expect(current.background).toBe(expected.background);expect(current.color).toBe(expected.color);expect(current.padding).toBe(expected.padding);expect(current.radius).toBe(expected.radius);expect(current.border).toBe(expected.border);
@@ -39,9 +38,9 @@ for (const theme of ["light","dark"] as const) {
       expect(contrast(rgb(current.color),rgb(current.background))).toBeGreaterThanOrEqual(4.5);
       await control.hover();expect((await style(control)).background).toBe(expected.background);await wrapper.evaluate(node=>node.remove());
     }
-    await retry.focus();await retry.press("Tab");await page.keyboard.press("Shift+Tab");await expect(retry).toBeFocused();expect(await retry.evaluate(node=>getComputedStyle(node).outlineStyle)).not.toBe("none");
-    const focus=await retry.evaluate(node=>{const value=getComputedStyle(node);return {outline:value.outlineColor,background:value.backgroundColor};});expect(contrast(rgb(focus.outline),rgb(focus.background))).toBeGreaterThanOrEqual(3);
-    await bounded(dialog.locator(".dialog-actions"),viewport);await bounded(dialog.locator(".validation-error").filter({has:page.getByRole("button",{name:"Try again",exact:true})}),viewport);
+    await cancel.focus();await cancel.press("Tab");await page.keyboard.press("Shift+Tab");await expect(cancel).toBeFocused();expect(await cancel.evaluate(node=>getComputedStyle(node).outlineStyle)).not.toBe("none");
+    const focus=await cancel.evaluate(node=>{const value=getComputedStyle(node);return {outline:value.outlineColor,background:value.backgroundColor};});expect(contrast(rgb(focus.outline),rgb(focus.background))).toBeGreaterThanOrEqual(3);
+    await bounded(dialog.locator(".dialog-actions"),viewport);await bounded(dialog.getByRole("alert"),viewport);
     await dialog.screenshot({path:info.outputPath(`actual-dialog-${theme}.png`)});await page.screenshot({path:info.outputPath(`actual-dialog-${theme}-full.png`)});
     await cancel.click();await expect(dialog).toHaveCount(0);
   });
@@ -90,7 +89,18 @@ for (const theme of ["light","dark"] as const) {
     await disabled.evaluate(node=>(node as HTMLButtonElement).click());expect(await page.evaluate(()=>(window as any).disabledClicks)).toBe(0);
     await disabled.evaluate(node=>(node as HTMLButtonElement).disabled=false);await disabled.focus();await disabled.hover();await expect(disabled).toBeFocused();expect(await disabled.evaluate(node=>getComputedStyle(node).outlineStyle)).not.toBe("none");
     await disabled.evaluate(node=>(node as HTMLButtonElement).disabled=true);await secondary.focus();await expect(secondary).toBeFocused();
-    const dialog=page.locator("#boundary-dialog");for (const row of await dialog.locator(".dialog-actions,.validation-error,.dialog-result-actions").all()) await bounded(row,viewport);
+    const dialog=page.locator("#boundary-dialog");
+    for (const control of [page.locator("#retry")]) {
+      await control.evaluate(node=>{const wrapper=document.createElement("span");wrapper.dataset.reference="true";wrapper.style.position="absolute";wrapper.style.visibility="hidden";const reference=document.createElement("button");reference.className="secondary";reference.textContent="Reference";wrapper.append(reference);node.parentElement!.append(wrapper);});
+      const wrapper=dialog.locator('[data-reference="true"]'),reference=wrapper.locator("button"),expected=await style(reference);
+      const current=await style(control);expect(current.background).toBe(expected.background);expect(current.color).toBe(expected.color);expect(current.padding).toBe(expected.padding);expect(current.radius).toBe(expected.radius);expect(current.border).toBe(expected.border);
+      expect((await control.boundingBox())!.height).toBe((await reference.boundingBox())!.height);
+      expect(contrast(rgb(current.color),rgb(current.background))).toBeGreaterThanOrEqual(4.5);
+      await control.hover();expect((await style(control)).background).toBe(expected.background);await wrapper.evaluate(node=>node.remove());
+    }
+    await page.locator("#retry").focus();await page.locator("#retry").press("Tab");await page.keyboard.press("Shift+Tab");await expect(page.locator("#retry")).toBeFocused();expect(await page.locator("#retry").evaluate(node=>getComputedStyle(node).outlineStyle)).not.toBe("none");
+    const focus=await page.locator("#retry").evaluate(node=>{const value=getComputedStyle(node);return {outline:value.outlineColor,background:value.backgroundColor};});expect(contrast(rgb(focus.outline),rgb(focus.background))).toBeGreaterThanOrEqual(3);
+    for (const row of await dialog.locator(".dialog-actions,.validation-error,.dialog-result-actions").all()) await bounded(row,viewport);
     await dialog.screenshot({path:info.outputPath(`boundaries-${theme}.png`)});await page.screenshot({path:info.outputPath(`boundaries-${theme}-full.png`)});
   });
 }

@@ -955,5 +955,195 @@
     "classification": "withdrawn",
     "rule": "P6 R-35",
     "reason": "Removed Conversation opener and ready assertion only. Surviving catalog surface definitions and generic screenshot/detector assertions remain."
+  },
+  {
+    "source": "plugins/webui/browser-tests/applied-model.spec.ts",
+    "line": 27,
+    "title": "\"model-list loading never flashes an editable model control\"",
+    "classification": "converted",
+    "rule": "P6 R-15/R-35/R-46",
+    "reason": "Replace deleted worker.configure-options load with delayed host-capability read in Add. Preserve Loading status and zero textbox/combobox/listbox/searchbox before ready, then offer report models. Existing Change model has no separate model-list fetch or loading state.",
+    "after_source": "plugins/webui/browser-tests/applied-model.spec.ts",
+    "after_line": 19,
+    "after_title": "\"P6 R-46: capability loading never flashes an editable model control\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/applied-model.spec.ts",
+    "line": 40,
+    "title": "\"known model choices reopen without a request and survive one failed refresh\"",
+    "classification": "converted",
+    "rule": "P6 R-15/R-27/R-34/R-35/R-46",
+    "reason": "Keep cached choices usable through failed host refresh and reopen without a model-list command. Withdraw explicit service-list Refresh action and its local error UI under R-35. Menu/dialog GET hosts are permitted and are not the old configure-options command. Includes the duplicate known-list declaration from dialog-results.",
+    "after_source": "plugins/webui/browser-tests/applied-model.spec.ts",
+    "after_line": 34,
+    "after_title": "\"P6 R-34/R-46: known model choices reopen without a model-list command and survive a failed host refresh\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/applied-model.spec.ts",
+    "line": 55,
+    "title": "`confirmed next-turn model is honest and visible in ${colorScheme}`",
+    "classification": "converted",
+    "rule": "P6 R-14/R-27/R-35/R-36/R-37/R-46",
+    "reason": "Select listed canonical model/effort; no free-text alias fallback or normalization request (R-15/R-27). Pending text replaces Model set success line; R-46 closes on done, so old success Close button is retired. Confirmed pair, absence of alias/row model, reload persistence, both themes, card/roster WCAG tags and screenshots survive. R-27 replaces old requested-next-turn arrow with reported committed pair; arrow absence now asserted.",
+    "after_source": "plugins/webui/browser-tests/applied-model.spec.ts",
+    "after_line": 56,
+    "after_title": "`P6 R-27/R-46: confirmed model is honest and visible in ${colorScheme}`"
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-controls.spec.ts",
+    "line": 22,
+    "title": "`actual dialog Cancel and Try again use secondary geometry in ${theme}`",
+    "classification": "split",
+    "rule": "P6 R-35/R-46; standing dialog style/a11y rules",
+    "reason": "Drive actual Create failed result instead of deleted spawn-options fault. Preserve actual Cancel secondary CSS/height/contrast/hover/focus and viewport bounds. Old service-list Try again is retired; its secondary geometry/contrast/focus checks transfer intact to synthetic #retry in the surviving boundary declaration (after index 1). Bound actual result alert instead of removed validation-error retry row. Both themes and screenshots remain.",
+    "after_source": "plugins/webui/browser-tests/dialog-controls.spec.ts",
+    "after_line": 23,
+    "after_title": "`P6 R-46: actual dialog Cancel uses secondary geometry in ${theme}`",
+    "additional_after_titles": [
+      "`selector boundaries and native disabled controls stay intact in ${theme}`"
+    ]
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-controls.spec.ts",
+    "line": 48,
+    "title": "`selector boundaries and native disabled controls stay intact in ${theme}`",
+    "classification": "retained and extended",
+    "rule": "P6 R-35/R-46; standing dialog style/a11y rules",
+    "reason": "Keep all existing CSS rule identity/order, selector exclusions, native disabled behavior, opacity/composite contrast, keyboard focus, row bounds and screenshots; add transferred secondary Try again geometry/focus/contrast assertions from actual retired service-list control. Synthetic CSS boundary fixture is intentional and does not claim a P6 model-list UI.",
+    "after_source": "plugins/webui/browser-tests/dialog-controls.spec.ts",
+    "after_line": 47,
+    "after_title": "`selector boundaries and native disabled controls stay intact in ${theme}`"
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 122,
+    "title": "\"a delayed admission freezes every control from Submit and sends one command\"",
+    "classification": "converted",
+    "rule": "P6 R-11/R-35/R-37/R-46",
+    "reason": "P6 create held admission; all current defining fields frozen from submit, including Template/Add/Model/Effort/Folder/Name/Description; pointer/keyboard/focus/programmatic-submit attempts preserve values and POST ledger. One command and exact args retained. R-46 pending then done/close replaces old immediate success line and manual Close.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 65,
+    "after_title": "\"P6 R-11/R-46: delayed admission freezes every control and sends one command\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 138,
+    "title": "\"a success stays frozen until Add another, which sends nothing and starts a fresh entry\"",
+    "classification": "converted",
+    "rule": "P6 R-35/R-46",
+    "reason": "R-46 auto-close replaces persistent success, frozen-success state, Add another, success class and its Name autofocus. Preserve empty fresh entry, initial template, enabled controls, no implicit command, Cancel and exactly two deliberate names by reopening Add. No surviving focus oracle silently removed: old autofocus was only Add another reset, a deleted transition.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 75,
+    "after_title": "\"P6 R-46: success closes and reopening starts a fresh entry without sending\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 162,
+    "title": "\"a failure is red, unlocks the entry, and the next Start sends exactly one new command\"",
+    "classification": "converted",
+    "rule": "P6 R-11/R-35/R-46",
+    "reason": "Keep error role/red tone, exact result text, editable entry, retained fields, no implicit command and exactly one new command per deliberate Create. Exact result_text replaces legacy Could not add it wrapper; done closes instead of success panel. Add description retention here from old dismiss case.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 87,
+    "after_title": "\"P6 R-46: failure shows its exact reason, unlocks kept fields and deliberate retry sends one new command\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 178,
+    "title": "\"dismissing a failure sends nothing and keeps the entry; the next Start sends one command\"",
+    "classification": "converted",
+    "rule": "P6 R-11/R-35/R-46",
+    "reason": "Withdraw Dismiss error control and error-clear transition absent from P6 form; preserved name/description before deliberate retry moves to preceding failure case. Cancel/reopen proves no implicit POST and deliberate next command with same chosen name. R-46 new form is blank on reopen; template default retained.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 101,
+    "after_title": "\"P6 R-46: cancelling a failure sends nothing; reopening requires a deliberate new entry\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 202,
+    "title": "\"a pending add stays frozen until it ends, with no duplicate\"",
+    "classification": "converted",
+    "rule": "P6 R-11/R-35/R-37/R-46",
+    "reason": "Keep pending status, every defining control disabled, pointer/keyboard/focus/programmatic guard, no duplicate, exact-ID finish. P6 pending/done replace dispatched/succeeded. done closes automatically, retiring old manual Close after success.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 111,
+    "after_title": "\"P6 R-46: pending add stays frozen until done with no duplicate\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 217,
+    "title": "\"an unknown outcome stays frozen in amber, with no Add another and no duplicate\"",
+    "classification": "converted",
+    "rule": "P6 R-10/R-11/R-35/R-46",
+    "reason": "Keep unknown alert, amber result-unknown tone, immutable operation, no dismiss/Add another/duplicate and keyboard Cancel with zero new POST. People-only exact guidance replaces deleted Diagnostics worker guidance; P6 Cancel replaces Close and primary remains disabled instead of omitted.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 117,
+    "after_title": "\"P6 R-10/R-46: unknown outcome stays frozen with no Add another or duplicate\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 232,
+    "title": "\"a lost admission response stays frozen and sends nothing more\"",
+    "classification": "converted",
+    "rule": "P6 R-11/R-35/R-46",
+    "reason": "Keep truncated-reply evidence, browser request failure, nonempty key/command, frozen values and no automatic duplicate. R-11 now permits explicit same-key retry: assert identical args/key/command for second POST, then keyboard Cancel admits nothing. Programmatic requestSubmit after uncertain reply is an intentional retry, so old sends-nothing assertion for that explicit action is withdrawn only in this state; pending/known-unknown guard remains.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 127,
+    "after_title": "\"P6 R-11: lost admission stays frozen and explicit retry repeats the same request and key\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 268,
+    "title": "\"a known model list is reused until an explicit failed refresh\"",
+    "classification": "converted",
+    "rule": "P6 R-15/R-27/R-34/R-35/R-46",
+    "reason": "Consolidate duplicate cache test into applied-model case index 1: same known choices before/after reopen/failed host hint and zero worker command POST. Deleted service configure-options/Refresh control/local error text are withdrawn; host capabilities supply models and legitimate GET hosts are allowed.",
+    "after_source": "plugins/webui/browser-tests/applied-model.spec.ts",
+    "after_line": 34,
+    "after_title": "\"P6 R-34/R-46: known model choices reopen without a model-list command and survive a failed host refresh\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 285,
+    "title": "\"Try again sends a new model-list request; dismissing sends nothing\"",
+    "classification": "converted",
+    "rule": "P6 R-11/R-27/R-35/R-46",
+    "reason": "Deleted model-list Try again/Dismiss/free-text fallback retired. Preserve deliberate retry adds one command, exact error transitions, cancel sends nothing and no delayed repeat on actual change_model commands with report-listed selection.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 151,
+    "after_title": "\"P6 R-27/R-46: failed model command retries deliberately and cancelling sends nothing\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 303,
+    "title": "\"a dismissed local model-list error returns for the next identical failed attempt\"",
+    "classification": "converted",
+    "rule": "P6 R-27/R-35/R-46; standing layout/a11y rules",
+    "reason": "Deleted Refresh/Dismiss model-list state is retired; preserve exact identical error on second explicit attempt, enabled model selection, attempts 1 then 2, both themes, 390/320 alignment tolerance <4, axe and screenshots on failed change_model with surviving Cancel/primary actions.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 164,
+    "after_title": "\"P6 R-46: repeated model failures retain exact text and narrow error geometry\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 345,
+    "title": "\"the model-list Try again and dismiss stay on one row at 390 and 320px\"",
+    "classification": "converted",
+    "rule": "P6 R-27/R-35/R-46; standing layout rules",
+    "reason": "Transfer both 390/320 action bounding/alignment <4, reason nonclipping and action order to actual failed change_model Cancel/primary. Old Retry-left/Dismiss-right labels removed with model-list error; P6 Cancel-left/primary-right preserved.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 186,
+    "after_title": "\"P6 R-46: model command actions stay on one row at 390 and 320px without clipping reason\""
+  },
+  {
+    "source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "line": 369,
+    "title": "`result states in ${colorScheme}${width ? ` at ${width}px` : \"\"} pass axe and are captured`",
+    "classification": "converted",
+    "rule": "P6 R-10/R-35/R-37/R-46; standing a11y rules",
+    "reason": "Keep failed/unknown/model-failed results, every five-tag WCAG scan, both themes, project width plus phone320, dialog/fullviewport screenshots and unchanged skips. R-46 closes success, so persistent success screenshot is withdrawn; add pending capture before exact-ID done/close. change_model command failure replaces removed model-list failure.",
+    "after_source": "plugins/webui/browser-tests/dialog-results.spec.ts",
+    "after_line": 201,
+    "after_title": "`P6 R-46: result states in ${colorScheme}${width ? ` at ${width}px` : \"\"} pass axe and are captured`"
   }
 ]
