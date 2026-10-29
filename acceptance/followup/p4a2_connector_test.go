@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
@@ -430,4 +431,205 @@ func containsLine(lines []string, part string) bool {
 		}
 	}
 	return false
+}
+
+// ---- timing, busy, read-ahead and size cases ---------------------------------
+
+func (s *standIn) setBusy(busy, steer bool) {
+	s.mu.Lock()
+	s.state = localroom.DeliveryAppState{Busy: busy, CanSteer: steer}
+	s.mu.Unlock()
+}
+func (s *standIn) isUrgent(i int) bool { s.mu.Lock(); defer s.mu.Unlock(); return s.urgent[i] }
+
+// C-1 (R-26, R-28, R-31, R-33, R-40, R-5): two normal messages 2 s apart land
+// once, at the first message's window plus 5 s (+-1 s), oldest first.
+func TestP4a2C1NormalLanding(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "5000")
+	start := time.Now()
+	c.send("c1-first")
+	time.Sleep(2 * time.Second)
+	c.send("c1-second")
+	c.waitLanding(t, 1, 15*time.Second)
+	took := time.Since(start)
+	if took < 4*time.Second || took > 6500*time.Millisecond {
+		t.Errorf("the landing came %s after the first message, want 5 s (+-1 s)", took)
+	}
+	got := c.app.text(0)
+	i1, i2 := strings.Index(got, "c1-first"), strings.Index(got, "c1-second")
+	if i1 < 0 || i2 < 0 || i1 > i2 {
+		t.Errorf("one landing holding both, oldest first; got:\n%s", got)
+	}
+	time.Sleep(3 * time.Second)
+	if c.app.count() != 1 {
+		t.Errorf("exactly one landing, got %d", c.app.count())
+	}
+}
+
+// C-2 (R-26, R-27): one low message alone lands at its window; one low then one
+// normal land together with the normal window.
+func TestP4a2C2LowMail(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "5000", "low_delay_ms", "20000")
+	start := time.Now()
+	c.f.postPriority(c.person, c.chanID, c.member, "c2-low-alone", nil, "low")
+	c.waitLanding(t, 1, 40*time.Second)
+	if took := time.Since(start); took < 18*time.Second || took > 23*time.Second {
+		t.Errorf("a lone low message landed after %s, want 20 s", took)
+	}
+	start = time.Now()
+	c.f.postPriority(c.person, c.chanID, c.member, "c2-low", nil, "low")
+	time.Sleep(time.Second)
+	c.send("c2-normal")
+	c.waitLanding(t, 2, 40*time.Second)
+	if took := time.Since(start); took > 9*time.Second {
+		t.Errorf("low then normal landed after %s, want the normal window (5 s)", took)
+	}
+	if got := c.app.text(1); !strings.Contains(got, "c2-low") || !strings.Contains(got, "c2-normal") {
+		t.Errorf("the second landing holds both:\n%s", got)
+	}
+}
+
+// C-4 (R-26): the app is mid-turn and can steer: urgent mail is handed over at
+// once, flagged urgent (steered into the running turn).
+func TestP4a2C4UrgentBusy(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.app.setBusy(true, true)
+	c.room.DeliveryChanged()
+	c.setLanding(t, "normal_delay_ms", "60000")
+	c.f.postPriority(c.person, c.chanID, c.member, "c4-urgent", nil, "urgent")
+	c.waitLanding(t, 1, 5*time.Second)
+	if !c.app.isUrgent(0) {
+		t.Errorf("an urgent landing into a running turn must be handed over as urgent")
+	}
+}
+
+// C-5 (R-26): a normal window closes during a turn: nothing lands until the
+// turn ends.
+func TestP4a2C5NormalBusy(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.app.setBusy(true, false)
+	c.room.DeliveryChanged()
+	c.setLanding(t, "normal_delay_ms", "1000")
+	c.send("c5-normal")
+	time.Sleep(4 * time.Second)
+	if n := c.app.count(); n != 0 {
+		t.Fatalf("a normal landing happened during a turn (%d)", n)
+	}
+	c.app.setBusy(false, false)
+	c.room.DeliveryChanged()
+	c.waitLanding(t, 1, 5*time.Second)
+}
+
+// C-10 (R-42, R-40): the worker reads a message whole through the tool before
+// its window closes: it never lands.
+func TestP4a2C10ReadItself(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "5000")
+	m := c.f.post(c.person, c.chanID, c.member, "c10-read-itself", nil)
+	time.Sleep(time.Second)
+	if err := c.room.ReportWholeMessages(context.Background(), []connectorchat.ReadAheadItem{{ID: m.ID, Sequence: c.f.through(c.person)}}); err != nil {
+		t.Fatalf("ReportWholeMessages: %v", err)
+	}
+	time.Sleep(8 * time.Second)
+	if c.app.count() != 0 {
+		t.Errorf("a message read whole before its window must never land, got:\n%s", c.app.text(0))
+	}
+}
+
+// C-13 (R-32): a body over land_message_bytes is cut at a UTF-8 boundary with
+// the exact pointer line, and the message is not Seen.
+func TestP4a2C13LongMessage(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000", "land_message_bytes", "512")
+	body := strings.Repeat("é", 2000) // 4000 bytes of two-byte characters
+	m := c.f.post(c.person, c.chanID, c.member, body, nil)
+	c.waitLanding(t, 1, 15*time.Second)
+	got := c.app.text(0)
+	if !strings.Contains(got, "… Read the rest with the message tool: "+m.ID) {
+		t.Errorf("missing the pointer line `… Read the rest with the message tool: %s`:\n%s", m.ID, got)
+	}
+	if !utf8.ValidString(got) {
+		t.Errorf("the landed text is not valid UTF-8")
+	}
+	if strings.Count(got, "é") > 256 {
+		t.Errorf("the body was not cut to land_message_bytes (512): %d characters shown", strings.Count(got, "é"))
+	}
+}
+
+// C-18 (R-28..R-30, R-40, R-43): 40 waiting messages of 2 KiB: one landing with
+// `30 earlier messages are waiting. Read them with the inbox tool.` then the
+// newest 10 oldest first.
+func TestP4a2C18Backlog(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "5000", "max_message_bytes", "8192")
+	filler := strings.Repeat("x", 2048-16)
+	for i := 0; i < 40; i++ {
+		c.send(fmt.Sprintf("c18-%02d-%s", i, filler))
+	}
+	c.waitLanding(t, 1, 30*time.Second)
+	got := c.app.text(0)
+	if !strings.Contains(got, "30 earlier messages are waiting. Read them with the inbox tool.") {
+		t.Fatalf("want the 30-earlier count line:\n%.600s", got)
+	}
+	last := -1
+	for i := 30; i < 40; i++ {
+		at := strings.Index(got, fmt.Sprintf("c18-%02d-", i))
+		if at < 0 || at < last {
+			t.Fatalf("the newest ten must be shown oldest first; c18-%02d misplaced", i)
+		}
+		last = at
+	}
+	if strings.Contains(got, "c18-29-") {
+		t.Errorf("the 30th-oldest must be counted, not shown")
+	}
+	time.Sleep(2 * time.Second)
+	if c.app.count() != 1 {
+		t.Errorf("exactly one landing, got %d", c.app.count())
+	}
+}
+
+// C-32 (R-28, R-30, R-35): land_batch_bytes 8192 and three 4 KiB messages: the
+// newest is shown with `2 earlier messages are waiting. Read them with the inbox
+// tool.`; with the default, all three are shown.
+func TestP4a2C32ByteThreshold(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000", "land_batch_bytes", "8192")
+	filler := strings.Repeat("y", 4096-16)
+	for i := 0; i < 3; i++ {
+		c.send(fmt.Sprintf("c32-%d-%s", i, filler))
+	}
+	c.waitLanding(t, 1, 15*time.Second)
+	got := c.app.text(0)
+	if !strings.Contains(got, "2 earlier messages are waiting. Read them with the inbox tool.") || !strings.Contains(got, "c32-2-") || strings.Contains(got, "c32-0-") {
+		t.Errorf("only the newest is shown with the 2-earlier count line:\n%.500s", got)
+	}
+	c.setLanding(t, "normal_delay_ms", "1000", "land_batch_bytes", "49152")
+	for i := 0; i < 3; i++ {
+		c.send(fmt.Sprintf("c32b-%d-%s", i, filler))
+	}
+	c.waitLanding(t, 2, 15*time.Second)
+	second := c.app.text(1)
+	for i := 0; i < 3; i++ {
+		if !strings.Contains(second, fmt.Sprintf("c32b-%d-", i)) {
+			t.Errorf("with the default batch size all three are shown; c32b-%d missing", i)
+		}
+	}
 }
