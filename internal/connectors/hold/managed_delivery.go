@@ -228,9 +228,15 @@ func (pump *managedWakePump) observeStatus(ctx context.Context, frame managedFra
 	pump.store.DeliveryChanged()
 	return nil
 }
-func (pump *managedWakePump) run(ctx context.Context) {
+func (pump *managedWakePump) start() bool {
 	if err := pump.store.StartDelivery(pump); err != nil {
 		fmt.Fprintln(os.Stderr, "Teamup delivery:", err)
+		return false
+	}
+	return true
+}
+func (pump *managedWakePump) run(ctx context.Context) {
+	if !pump.start() {
 		return
 	}
 	<-ctx.Done()

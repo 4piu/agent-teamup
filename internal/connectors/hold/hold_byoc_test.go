@@ -349,6 +349,32 @@ func TestHoldUnjoinedIsQuietUntilExplicitJoin(t *testing.T) {
 	}
 }
 
+// Enabling delivery followed immediately by exit must finish registering the
+// worker before retirement drains the room. Repeating the boundary exercises
+// the WaitGroup Add/Wait ordering under the race detector.
+func TestHoldCloseDrainsNewlyEnabledDelivery(t *testing.T) {
+	for i := 0; i < 16; i++ {
+		owner, fixture := newHoldFixture(t, true, true)
+		if _, err := holdTool(t, owner, "status", `{}`); err != nil {
+			t.Fatal(err)
+		}
+		owner.enableDelivery()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := owner.Close(ctx)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		room := fixture.room(0)
+		room.mu.Lock()
+		started, closes := room.deliveryStarted, room.closes
+		room.mu.Unlock()
+		if !started || closes != 1 {
+			t.Fatalf("iteration %d: delivery started=%v closes=%d", i, started, closes)
+		}
+	}
+}
+
 // Without proven native acceptance (Pi), join is honest about pull-only access
 // and the hold never sends a native delivery.
 func TestHoldPullOnlyNeverDelivers(t *testing.T) {

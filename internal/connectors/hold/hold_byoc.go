@@ -334,9 +334,15 @@ func (o *holdOwner) startPumpLocked(a *holdAttachment) {
 	}
 	pump := newManagedWakePump(a.room, o.stream, o.methods, o.displayName, activity)
 	a.pump = pump
+	// Register delivery under owner.mu, before retirement can close and drain
+	// the room. Only the pump's lifetime wait runs asynchronously.
+	if !pump.start() {
+		close(a.pumpDone)
+		return
+	}
 	go func() {
 		defer close(a.pumpDone)
-		pump.run(a.ctx)
+		<-a.ctx.Done()
 	}()
 }
 

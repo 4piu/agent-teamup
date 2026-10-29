@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,14 +29,14 @@ func TestCodexConstructorsRetryEnsureUntilCanceled(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 
-				var probes, ensures int
+				var probes, ensures atomic.Int32
 				restore := localroom.ReplaceDiscoveryForTest(
 					func(context.Context, string) (runtimecore.Status, error) {
-						probes++
+						probes.Add(1)
 						return runtimecore.Status{}, runtimecore.ErrNotRunning
 					},
 					func(context.Context, string) (runtimecore.Status, error) {
-						ensures++
+						ensures.Add(1)
 						return runtimecore.Status{}, errors.New("discovery unavailable in test")
 					})
 				defer restore()
@@ -69,8 +70,8 @@ func TestCodexConstructorsRetryEnsureUntilCanceled(t *testing.T) {
 				}()
 
 				synctest.Wait()
-				if probes != 0 || ensures != 1 {
-					t.Fatalf("first attach: probes=%d ensures=%d", probes, ensures)
+				if probes.Load() != 0 || ensures.Load() != 1 {
+					t.Fatalf("first attach: probes=%d ensures=%d", probes.Load(), ensures.Load())
 				}
 				select {
 				case err := <-done:
@@ -79,8 +80,8 @@ func TestCodexConstructorsRetryEnsureUntilCanceled(t *testing.T) {
 				}
 				time.Sleep(time.Second)
 				synctest.Wait()
-				if probes != 0 || ensures != 2 {
-					t.Fatalf("retry after 1s: probes=%d ensures=%d", probes, ensures)
+				if probes.Load() != 0 || ensures.Load() != 2 {
+					t.Fatalf("retry after 1s: probes=%d ensures=%d", probes.Load(), ensures.Load())
 				}
 				cancel()
 				synctest.Wait()
