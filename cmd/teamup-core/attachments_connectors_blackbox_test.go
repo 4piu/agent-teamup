@@ -41,7 +41,14 @@ func TestFourHarnessAttachmentsBlackBox(t *testing.T) {
 					MemberID string `json:"member_id"`
 				} `json:"attachment"`
 			}
-			if err := json.Unmarshal([]byte(blackboxReceiptJSON(t, status)), &identity); err != nil {
+			// P4b-own (connector.md §4.3, §5): the Claude own session has no
+			// route here, so its status ends with `Recent problems:` carrying
+			// the no-route diagnostic; the receipt before it is unchanged.
+			receiptText, problems, hasProblems := strings.Cut(status, "\nRecent problems:")
+			if name == "claude" && (!hasProblems || !strings.Contains(problems, "Claude Code offers no way to receive mail in this session; read it with the inbox tool.")) {
+				t.Fatalf("with no route the status shows the no-route diagnostic under Recent problems: %s", status)
+			}
+			if err := json.Unmarshal([]byte(blackboxReceiptJSON(t, strings.TrimSpace(receiptText))), &identity); err != nil {
 				t.Fatal(err)
 			}
 			if identity.MemberID == "" {
