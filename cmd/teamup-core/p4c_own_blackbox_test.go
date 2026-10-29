@@ -22,8 +22,9 @@ import (
 )
 
 // P4c-own: Codex in a session the person runs (`connector codex mcp`), against
-// system/connector.md §4 and §4.1 (dev-notes fae7908) and P4 C-15 for this
-// route. A fake `codex` executable stands in for Codex; nothing calls a model.
+// system/connector.md §4 and §4.1 (dev-notes fae7908, §4.1 capacity and exec
+// failure as edited in place by Claude-PM, msg_4x09jyfn8we8016h2xgxaqtnq4),
+// §5 diagnostics (msg_5va34cg97h8a5and094c0dvarg) and P4 C-15 for this route. A fake `codex` executable stands in for Codex; nothing calls a model.
 // Build tag p4cown keeps these out of root runs until the route is built.
 //
 // Run (one run, no retry):
@@ -76,6 +77,9 @@ esac
 func newP4cOwnRoom(t *testing.T, name string, settings map[string]int64) *p4cOwnRoom {
 	t.Helper()
 	harness := newRuntimeHarness(t)
+	// The harness stops an idle room after 200 ms; these cases wait on
+	// windows and timeouts, so the room stays up for the whole case.
+	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=10m")
 	r := &p4cOwnRoom{t: t, harness: harness, settings: settings}
 	r.project = harness.newProject(t, name)
 	harness.deferDown(t, r.project)
@@ -306,6 +310,60 @@ func (r *p4cOwnRoom) waitSeen(id string, within time.Duration) {
 	}
 }
 
+// diagnostics returns the texts of the connector's §5 log lines
+// (<project>/.teamup/logs/connectors/<member_id>.log, `<RFC 3339 UTC time>
+// <text>`, mode 0600), failing on a line of the wrong shape.
+var p4cOwnDiagLine = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T[0-9:.]+Z) (.+)$`)
+
+func (r *p4cOwnRoom) diagnostics() []string {
+	r.t.Helper()
+	path := filepath.Join(r.project, ".teamup", "logs", "connectors", r.member+".log")
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	if info.Mode().Perm() != 0o600 {
+		r.t.Errorf("%s has mode %v, want 0600", path, info.Mode().Perm())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		m := p4cOwnDiagLine.FindStringSubmatch(line)
+		if m == nil {
+			r.t.Errorf("diagnostics line is not `<RFC 3339 UTC time> <text>`: %q", line)
+			continue
+		}
+		if _, err := time.Parse(time.RFC3339Nano, m[1]); err != nil {
+			r.t.Errorf("diagnostics time %q is not RFC 3339: %v", m[1], err)
+		}
+		out = append(out, m[2])
+	}
+	return out
+}
+
+// waitDiagnostic waits for a §5 log line matching re.
+func (r *p4cOwnRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
+	r.t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		for _, line := range r.diagnostics() {
+			if re.MatchString(line) {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("no diagnostics line matching %q within %s; lines: %q", re, within, r.diagnostics())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func countCalls(calls []p4cOwnCall, part string) int {
 	n := 0
 	for _, c := range calls {
@@ -440,9 +498,13 @@ func TestP4cOwnRefused(t *testing.T) {
 			if m := len(r.queueCalls()); m != n {
 				t.Errorf("nothing repeats after the accepted landing: %d more calls", m-n)
 			}
-			t.Run("diagnostics", func(t *testing.T) {
-				t.Skip("pending ruling: where diagnostics are observable (msg_84w1mb2y6j9v456tgcjvmj0kbr); want `Codex didn't accept the mail: codex refused the fixture message.` for refuse")
-			})
+			// §4.1: the first stderr line in diagnostics; noline writes none,
+			// so only the fixed prefix is checked there.
+			want := regexp.MustCompile(`^Codex didn't accept the mail: `)
+			if mode == "refuse" {
+				want = regexp.MustCompile(`^Codex didn't accept the mail: codex refused the fixture message\.$`)
+			}
+			r.waitDiagnostic(want, 5*time.Second)
 		})
 	}
 }
@@ -469,9 +531,10 @@ func TestP4cOwnUncertainTimeout(t *testing.T) {
 	r.waitSeen(id, 10*time.Second)
 }
 
-// §4.1 "Uncertain", the process can't be started: uncertain, and the mail
-// lands again once codex can be started.
-func TestP4cOwnUncertainCannotStart(t *testing.T) {
+// §4.1 as ruled: an exec failure is refused, never uncertain: `Codex couldn't
+// be started: <error>.` in diagnostics, the batch cleared and re-planned, so
+// the mail lands once codex can be started.
+func TestP4cOwnRefusedCannotStart(t *testing.T) {
 	r := newP4cOwnRoom(t, "p4c-own-nostart", map[string]int64{"normal_delay_ms": 1000, "fetch_interval_ms": 2000})
 	if err := os.Chmod(r.binary, 0o600); err != nil {
 		t.Fatal(err)
@@ -484,6 +547,7 @@ func TestP4cOwnUncertainCannotStart(t *testing.T) {
 	if r.seen(id) {
 		t.Fatal("a hand-over that never started must leave the message unseen")
 	}
+	r.waitDiagnostic(regexp.MustCompile(`^Codex couldn't be started: .+\.$`), 5*time.Second)
 	if err := os.Chmod(r.binary, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -495,10 +559,10 @@ func TestP4cOwnUncertainCannotStart(t *testing.T) {
 	r.waitSeen(id, 10*time.Second)
 }
 
-// §4.1 "Size" and R-35: capacity is 131 072 bytes of prompt. With
+// §4.1 "Size" and R-35: capacity is 131 071 bytes of prompt (as ruled). With
 // land_batch_bytes 262 144 and four 60 000-byte messages, the hand-over's
-// --message argument stays within 131 072 bytes, holds the newest message and
-// counts the rest.
+// --message argument stays within 131 071 bytes, holds the newest message and
+// counts the rest, and diagnostics name the capacity.
 func TestP4cOwnCapacity(t *testing.T) {
 	r := newP4cOwnRoom(t, "p4c-own-cap", map[string]int64{
 		"normal_delay_ms": 3000, "max_message_bytes": 65536, "land_message_bytes": 65536,
@@ -511,8 +575,8 @@ func TestP4cOwnCapacity(t *testing.T) {
 	calls := r.waitCalls(1, 20*time.Second)
 	r.checkHandOver(calls[0])
 	msg := calls[0].message
-	if len(msg) > 131072 {
-		t.Errorf("the --message argument is %d bytes, over the route's 131072-byte capacity", len(msg))
+	if len(msg) > 131071 {
+		t.Errorf("the --message argument is %d bytes, over the route's 131071-byte capacity", len(msg))
 	}
 	if !strings.Contains(msg, "p4c-cap-3-") {
 		t.Errorf("the newest message is shown")
@@ -520,9 +584,46 @@ func TestP4cOwnCapacity(t *testing.T) {
 	if !regexp.MustCompile(`\d+ earlier messages? (is|are) waiting\. Read (it|them) with the inbox tool\.`).MatchString(msg) {
 		t.Errorf("messages that do not fit are counted: %.400q", msg)
 	}
-	t.Run("diagnostics", func(t *testing.T) {
-		t.Skip("pending ruling: where diagnostics are observable (msg_84w1mb2y6j9v456tgcjvmj0kbr); want `<app> accepts at most 131072 bytes per batch; batches are split to fit.`")
+	r.waitDiagnostic(regexp.MustCompile(`^\S.* accepts at most 131071 bytes per batch; batches are split to fit\.$`), 5*time.Second)
+}
+
+// §4.1 capacity boundary (as ruled): a prompt of exactly 131 071 bytes is
+// handed over whole; a message whose prompt would be 131 072 bytes is planned
+// smaller under R-35 (the argument stays within 131 071 bytes and the body is
+// not shown whole). The prompt overhead is measured from a first landing.
+func TestP4cOwnCapacityBoundary(t *testing.T) {
+	r := newP4cOwnRoom(t, "p4c-own-edge", map[string]int64{
+		"normal_delay_ms": 1000, "max_message_bytes": 200000, "land_message_bytes": 200000,
+		"land_batch_bytes": 262144, "max_tool_result_bytes": 4 << 20,
 	})
+	const cal = "p4c-edge-cal"
+	calID := r.send(cal, "")
+	first := r.waitCalls(1, 10*time.Second)[0]
+	r.checkHandOver(first)
+	overhead := len(first.message) - len(cal)
+	r.waitSeen(calID, 10*time.Second)
+	for _, size := range []int{131071, 131072} {
+		body := fmt.Sprintf("edge-%d-", size)
+		body += strings.Repeat("e", size-overhead-len(body))
+		before := len(r.queueCalls())
+		r.send(body, "")
+		calls := r.waitCalls(before+1, 20*time.Second)
+		msg := calls[before].message
+		r.checkHandOver(calls[before])
+		if size == 131071 {
+			if !strings.Contains(msg, body) {
+				t.Fatalf("a %d-byte prompt fits the capacity and is handed over whole; the body is not shown whole (argument %d bytes)", size, len(msg))
+			}
+			if len(msg) != size {
+				t.Fatalf("fixture precondition: the prompt overhead changed between landings (%d bytes, want %d)", len(msg), size)
+			}
+			continue
+		}
+		if len(msg) > 131071 || strings.Contains(msg, body) {
+			t.Errorf("a message whose prompt would be %d bytes is planned smaller (R-35): argument %d bytes, body shown whole %v", size, len(msg), strings.Contains(msg, body))
+		}
+		r.waitDiagnostic(regexp.MustCompile(`accepts at most 131071 bytes per batch; batches are split to fit\.$`), 5*time.Second)
+	}
 }
 
 // C-7 on this route: the connector is killed with mail waiting and restarted:
