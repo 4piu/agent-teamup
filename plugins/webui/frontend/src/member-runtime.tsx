@@ -1,4 +1,4 @@
-import {adapterName} from "./worker-ui";
+import {adapterName, newestPendingCommand, PendingWorkerStatus} from "./worker-ui";
 import {MemberPresence} from "./member-presence";
 import {useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode} from "react";
 import {Avatar} from "./avatar";
@@ -28,8 +28,9 @@ export function BoundMemberCard({member, controller, titleID, onClose, part = "a
   const workers = useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
   const [, tick] = useState(0);
   useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
+  const pending = newestPendingCommand(workers.openCommands, member.id);
   return <>{part !== "rest" && <MemberCardHeader member={member} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
-    {part !== "header" && <MemberCardBody member={member} />}</>;
+    {part !== "header" && <>{pending && <PendingWorkerStatus item={pending}/>}<MemberCardBody member={member} /></>}</>;
 }
 
 /** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */

@@ -177,6 +177,7 @@ export interface WorkerCommand {
   result_text: string | null; result?: {type: "remove"; conversation: "kept" | "archived" | "deleted" | "unchanged"; reason?: string} | {type: "undo"; undone: string[]; not_undone: Array<{step: string; reason: string; detail: string}>} | null;
   created_at: string; finished_at: string | null;
 }
+export interface OpenCommand {command: WorkerCommand; member_name: string}
 export interface Worker {
   state: "starting" | "running" | "recovering" | "stopped" | "needs_you";
   sub_state: "idle" | "busy" | null; reason: string | null; host_id: string; adapter: HostAdapter["adapter"];

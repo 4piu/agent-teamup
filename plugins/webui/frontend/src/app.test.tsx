@@ -5,6 +5,7 @@ import {connectorBuildNote} from "./composition";
 import {App, backgroundNotices, connectionFailureDetail, disconnectedNotice, recipientPillIDs} from "./app";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
+import type {WorkerView} from "./worker-commands";
 import type {Message, RoomView} from "./types";
 import {lostStreamText} from "./failure";
 import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
@@ -13,7 +14,7 @@ const testStore = () => new BrowserPreferenceStore({projectID:"prj_test",publicP
 const TestApp = ({controller}: {controller: RoomController}) => <BrowserStorageProvider store={testStore()}><App controller={controller}/></BrowserStorageProvider>;
 
 // Member rows read the room worker/host owner in addition to the room itself.
-const workerView={hosts:[],hostsLoaded:true,commands:{},latest:{}};
+const workerView: WorkerView={hosts:[],hostsLoaded:true,commands:{},latest:{},openCommands:[]};
 const rowStubs = {workers:{current:()=>workerView,subscribe:()=>()=>undefined}};
 
 describe("room shell", () => {

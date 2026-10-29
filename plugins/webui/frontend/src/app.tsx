@@ -8,6 +8,7 @@ import {DragHandle, OrderNotice, ReorderActions, useReorder, useSidebarOrder} fr
 import {effectiveOrder} from "./sidebar-order";
 import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRow} from "./member-row";
+import {WorkerRemovalArea} from "./worker-ui";
 import type {Member, Message, MessageCreateRequest, Notice, ReadState, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
 import {HumanProfile} from "./human-status-ui";
@@ -747,6 +748,7 @@ export function App({controller, browserAccess}: AppProps) {
         <MemberRow key={member.id} member={liveByMember.get(member.id) ?? member} controller={controller} room={room} channelName={selected?.name} preload={membersVisible}
           reorder={memberOrder} busy={sidebar.busy} onMessage={messageMember} onRemove={removal.open} />)}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
+      <WorkerRemovalArea controller={controller} members={members}/>
     </aside>
     {(runtimeOpen || channelDialog) && <Button variant="ghost" type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
       if (channelDialog) closeChannelDialog();

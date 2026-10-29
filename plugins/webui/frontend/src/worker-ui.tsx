@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { RoomController } from "./state";
-import type { HostAdapter, WorkerCommand, WorkerKind } from "./types";
+import type { HostAdapter, Member, OpenCommand, WorkerCommand, WorkerKind } from "./types";
 import { HTTPError, TransportResponseLostError } from "./transport";
 import { failureText } from "./failure";
 import { Alert, Button, Select } from "./ui";
@@ -20,7 +20,22 @@ export function useWorkerCommand(controller: RoomController, submitted: WorkerCo
     useEffect(() => submitted ? controller.workers.watch(submitted.member_id, submitted.command_id) : undefined, [controller, submitted?.member_id, submitted?.command_id]);
     return submitted ? (view.commands[submitted.command_id] ?? submitted) : undefined;
 }
-export const commandAge = (created: string, now = Date.now()) => { const seconds = Math.max(0, Math.floor((now - Date.parse(created)) / 1000)); return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m`; };
+export const commandAge = (created: string, now = Date.now()) => { const seconds = Math.max(0, Math.floor((now - Date.parse(created)) / 1000)); return seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`; };
+export const newestPendingCommand = (items: OpenCommand[], member: string) => items.find(item => item.command.member_id === member && item.command.state === "pending");
+/** A page projection of the room's open set, independent of a dialog admission. */
+export function PendingWorkerStatus({item, ticking = true}: {item: OpenCommand; ticking?: boolean}) {
+    const [, tick] = useState(0);
+    useEffect(() => { if (!ticking) return; const timer = window.setInterval(() => tick(value => value + 1), 1000); return () => window.clearInterval(timer); }, [ticking]);
+    const {command, member_name} = item;
+    const kindLine = command.kind === "create" || command.kind === "add_existing" ? `Creating ${member_name}…` : command.kind === "change_model" ? "Changing model…" : undefined;
+    return <div className="worker-command-status" role="status">{kindLine && <p>{kindLine}</p>}<p>Waiting for the host · {commandAge(command.created_at)}</p></div>;
+}
+export function WorkerRemovalArea({controller, members}: {controller: RoomController; members: Member[]}) {
+    const workers = useWorkers(controller), active = new Set(members.filter(member => member.membership !== "dismissed" && !member.dismissed_at).map(member => member.id));
+    const removals = workers.openCommands.filter(item => item.command.kind === "remove" && !active.has(item.command.member_id));
+    if (!removals.length) return null;
+    return <div className="worker-removals">{removals.map(({command, member_name}) => <p key={command.command_id} role="status">{command.state === "failed" ? `Removing ${member_name}: ${command.result_text}` : `Removing ${member_name}…`}</p>)}</div>;
+}
 export function WorkerCommandStatus({ command, removing, creating }: {
     command: WorkerCommand;
     removing?: string;

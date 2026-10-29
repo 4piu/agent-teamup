@@ -1,4 +1,4 @@
-import type { AddExistingWorkerArgs, CreateWorkerArgs, WorkerCommand, WorkerHost, WorkerKind } from "./types";
+import type { AddExistingWorkerArgs, CreateWorkerArgs, OpenCommand, WorkerCommand, WorkerHost, WorkerKind } from "./types";
 import type { RoomTransport } from "./transport";
 import { failureText } from "./failure";
 export interface WorkerView {
@@ -8,6 +8,7 @@ export interface WorkerView {
     error?: string;
     commands: Record<string, WorkerCommand>;
     latest: Record<string, string>;
+    openCommands: OpenCommand[];
 }
 type Reading = {
     dirty: boolean;
@@ -15,7 +16,7 @@ type Reading = {
 };
 /** The P6 room-command owner. Reads follow hints and explicit actions; there is no worker polling loop. */
 export class WorkerCommands {
-    private view: WorkerView = { hosts: [], hostsLoaded: false, commands: {}, latest: {} };
+    private view: WorkerView = { hosts: [], hostsLoaded: false, commands: {}, latest: {}, openCommands: [] };
     private listeners = new Set<() => void>();
     private generation = 0;
     private stopped = false;
@@ -58,6 +59,21 @@ export class WorkerCommands {
             this.accept(command, true, version);
         return command;
     }
+    refreshOpen(): Promise<void> {
+        return this.read("open", async generation => {
+            const items: OpenCommand[] = [], cursors = new Set<string>();
+            let before: string | undefined;
+            while (this.currentGeneration(generation)) {
+                const page = await this.transport.fetchJSON<{items: OpenCommand[]; has_more: boolean}>(`/api/v1/workers/open-commands${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+                if (!this.currentGeneration(generation)) return;
+                items.push(...page.items);
+                if (!page.has_more) { this.publish({openCommands: items}); return; }
+                before = page.items.at(-1)?.command.command_id;
+                if (!before || cursors.has(before)) throw new Error("The room returned an invalid open-command cursor.");
+                cursors.add(before);
+            }
+        });
+    }
     refreshHosts(): Promise<void> {
         return this.read("hosts", async (generation) => {
             const result = await this.transport.fetchJSON<{
@@ -87,6 +103,7 @@ export class WorkerCommands {
         });
     }
     commandEvent(member: string, id: string) {
+        void this.refreshOpen();
         void this.refreshLatest(member);
         if (this.held.has(id))
             void this.refreshExact(member, id);

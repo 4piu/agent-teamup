@@ -236,6 +236,10 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .runtime-card { border: 1px solid var(--border); border-radius: var(--radius-lg); margin-block: var(--space-3); padding: var(--space-3); }
 .runtime-card > summary { cursor: pointer; font-weight: 750; }
 .compact-form { display: grid; gap: var(--space-3); margin-block: var(--space-3); }
+.worker-command-status { margin-block: var(--space-1); font-size: var(--text-sm); color: var(--muted-foreground); }
+.worker-command-status p { margin: 0; }
+.worker-removals { padding: var(--space-3); font-size: var(--text-sm); }
+.worker-removals p { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 .compact-form label { display: grid; gap: var(--space-1); font-weight: 650; }
 .model-picker { display: grid; gap: var(--space-1_5); font-weight: 400; }
 .model-picker-label { font-weight: 650; }

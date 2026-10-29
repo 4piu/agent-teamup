@@ -3,6 +3,7 @@ import {useEffect, useMemo, useState, useSyncExternalStore} from "react";
 import {MemberAvatar} from "./member-card";
 import {MemberMenu} from "./member-menu";
 import {hostOffline, rowStatus} from "./member-row-state";
+import {newestPendingCommand, PendingWorkerStatus} from "./worker-ui";
 import type {RoomController} from "./state";
 import {DragHandle, type Reorder} from "./sidebar-order-ui";
 import type {Member, RoomView} from "./types";
@@ -21,6 +22,7 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   const {badge, fact} = rowStatus(member);
   const offline = workers.hostsLoaded && hostOffline(member, workers.hosts);
   const presenceOnly = badge.label === "Online" || badge.label === "Offline";
+  const pending = newestPendingCommand(workers.openCommands, member.id);
   return <li className="person orderable" {...reorder.rowProps(member.id)}>
     {!touch && <DragHandle label={member.display_name} busy={busy} {...reorder.handleProps(member.id)} />}
     <MemberAvatar member={member} controller={controller} />
@@ -35,6 +37,7 @@ export function MemberRow({member, controller, room, channelName, preload, reord
         <MemberMenu member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id)} onMessage={onMessage} onRemove={onRemove} />
       </div>
       <small><MemberPresence member={member}/></small>
+      {pending && <PendingWorkerStatus item={pending} ticking={preload}/>}
       {fact && !offline && <p className="person-fact" data-kind={fact.kind} data-warn={fact.warn || undefined} data-stale={fact.stale || undefined}>
         <span className="person-fact-text" title={fact.text}>{fact.text}</span>
         {fact.at && <><span className="person-fact-dot" aria-hidden="true">·</span><Time className="person-fact-time" value={fact.at} /></>}

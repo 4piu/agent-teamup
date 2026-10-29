@@ -68,6 +68,7 @@ class FakeTransport implements RoomTransport {
     this.requests.push(path);
     this.calls.push({path, init});
     if (path === "/api/v1/hosts") return {hosts:[]} as T;
+    if (path.startsWith("/api/v1/workers/open-commands")) return {items:[],has_more:false} as T;
     if (path === "/api/v1/channels" && init?.method === "POST" && this.channelResponses.length > 0) {
       const value = this.channelResponses.shift();
       if (value instanceof Error) throw value;
@@ -155,6 +156,7 @@ describe("RoomController synchronization", () => {
       "/api/v1/snapshot",
       "/api/v1/messages?channel_id=chn_global&at_or_before_sequence=9&limit=40",
       "/api/v1/events?after_sequence=9",
+      "/api/v1/workers/open-commands",
       "/api/v1/members/mem_human/inbox?after_sequence=0&limit=100"
     ]);
     expect(controller.current().connection).toBe("connecting");
@@ -257,6 +259,28 @@ describe("RoomController synchronization", () => {
   it("host.updated refreshes connected hosts without a room read", async () => {
     const transport=new FakeTransport();transport.responses=[snapshot(3),page(2)];const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",live());await settle();const before=transport.requests.length;
     source.emit("durable.event",{sequence:7,event_type:"host.updated",resource_type:"host",resource_id:"svc_host"});await settle();expect(transport.requests.slice(before)).toEqual(["/api/v1/hosts"]);controller.stop();
+  });
+
+  it("R-47 reloads open commands on page load and reconnect without a room mutation",async()=>{
+    const transport=new FakeTransport();transport.responses=[snapshot(3),page(2),snapshot(3),page(2)];
+    const controller=new RoomController(transport);
+    const refresh=vi.spyOn(controller.workers,"refreshOpen").mockResolvedValue();
+    await controller.start();expect(refresh).toHaveBeenCalledTimes(1);
+    await controller.start();expect(refresh).toHaveBeenCalledTimes(2);
+    expect(transport.calls.every(call=>!call.init?.method||call.init.method==="GET")).toBe(true);
+    controller.stop();
+  });
+
+  it("R-47 waits for a resumed stream to open before reading commands",async()=>{
+    const transport=new FakeTransport();transport.responses=[snapshot(3),page(2)];
+    const controller=new RoomController(transport), refresh=vi.spyOn(controller.workers,"refreshOpen").mockResolvedValue();
+    await controller.start();const source=transport.sources[0];source.onopen?.();source.emit("live.snapshot",live());
+    expect(refresh).toHaveBeenCalledTimes(1);
+    source.onerror?.();transport.runTimer(transport.timers.length-1);await settle();
+    expect(transport.sources).toHaveLength(2);expect(refresh).toHaveBeenCalledTimes(1);
+    transport.sources[1].onopen?.();expect(refresh).toHaveBeenCalledTimes(2);
+    transport.sources[1].onopen?.();expect(refresh).toHaveBeenCalledTimes(2);
+    controller.stop();
   });
 
   it("routes worker command hints to the member command owner without a room read", async () => {

@@ -802,6 +802,8 @@ export class RoomController {
   private openEvents(generation: number, cursor: number, resumed = false): void {
     const source = this.transport.events(`/api/v1/events?after_sequence=${encodeURIComponent(cursor)}`);
     this.source = source;
+    let openReadStarted = !resumed;
+    if (openReadStarted) void this.workers.refreshOpen();
     let opened = false;
     const current = () => generation === this.generation && !this.stopped && this.source === source;
     // A stream that is open is connected (A8): a valid cursor in a quiet room gets headers and then nothing until a live
@@ -810,6 +812,8 @@ export class RoomController {
 
     source.onopen = () => {
       if (!current()) return;
+      // A refused resumed stream must still use only the existing guarded probe.
+      if (!openReadStarted) { openReadStarted = true; void this.workers.refreshOpen(); }
       opened = true;
       this.retry = 0;
       this.patch({connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
@@ -1308,9 +1312,10 @@ export class RoomController {
   /** Refresh on the out-of-date notice: forgets what failed and reads the room again once; whatever fails again is reported again. */
   async refreshOutOfDate(): Promise<void> {
     const retryHosts = this.staleReads.has("worker:hosts");
+    const retryOpen = this.staleReads.has("worker:open");
     this.staleReads.clear();
     this.patch({outOfDate: false});
-    await Promise.all([this.resynchronize("refresh"), this.refreshQuestionCount(), this.sidebarOrder.load(), ...(retryHosts ? [this.workers.refreshHosts()] : [])]);
+    await Promise.all([this.resynchronize("refresh"), this.refreshQuestionCount(), this.sidebarOrder.load(), ...(retryHosts ? [this.workers.refreshHosts()] : []), ...(retryOpen ? [this.workers.refreshOpen()] : [])]);
   }
 
   /**
