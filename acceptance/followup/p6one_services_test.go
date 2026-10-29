@@ -236,9 +236,7 @@ func serverRunning(f *fixture) bool {
 func idleRoom(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
-	// The startup grace matches the timeout, so a room with only passive
-	// requests reaches its 4 s deadline instead of the 30 s default grace.
-	f.env = append(f.env, "TEAMUP_TEST_IDLE_TIMEOUT=4s", "TEAMUP_TEST_IDLE_GRACE=4s")
+	f.env = append(f.env, "TEAMUP_TEST_IDLE_TIMEOUT=4s")
 	f.must("server", "ensure")
 	return f
 }
@@ -298,9 +296,21 @@ func TestP6S5IdleGate(t *testing.T) {
 		}
 		waitStopped(t, f, 20*time.Second, "once requests stop the room idles out")
 	})
+	// The room's start counts as activity and there is no separate start-up
+	// grace (room.md §5, Claude-PM msg_b29cc8zc1mca3x7y3z8qf6yk3g): with only
+	// passive requests the room is up for one idle timeout from its start,
+	// then idles out.
 	t.Run("passive requests alone let it idle", func(t *testing.T) {
 		f := idleRoom(t)
+		started := time.Now()
 		owner := f.operator()
+		if code, _ := passiveRequest(f.socket(), owner); code == 0 {
+			t.Fatalf("the room is gone right after its start; it stays up for one idle timeout (4 s) from its start")
+		}
+		time.Sleep(time.Until(started.Add(3 * time.Second)))
+		if !serverRunning(f) {
+			t.Fatalf("the room idled out within 3 s of its start; its start counts as activity, so it stays up for one idle timeout (4 s)")
+		}
 		deadline := time.Now().Add(20 * time.Second)
 		for serverRunning(f) {
 			if time.Now().After(deadline) {
