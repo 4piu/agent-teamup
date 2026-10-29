@@ -3,7 +3,6 @@ import {unreadFor} from "./composition";
 import {ConversationController, LastTurnStore, RuntimePort, resultOf, type Clock} from "./conversation";
 import type {WorkerProcessPage} from "./types";
 import {managerOperation, managerService, RuntimeController} from "./runtime";
-import {AvatarStore} from "./avatar";
 import {SidebarOrderStore} from "./sidebar-order";
 import {RoomInstructionsStore} from "./room-instructions";
 import {ProjectStore} from "./project";
@@ -149,7 +148,6 @@ export class RoomController {
   private questionCountStale = false;
 
   readonly runtime: RuntimeController;
-  readonly avatars: AvatarStore;
   readonly sidebarOrder: SidebarOrderStore;
   readonly project: ProjectStore;
   readonly roomInstructions: RoomInstructionsStore;
@@ -161,7 +159,7 @@ export class RoomController {
   private readonly transport: RoomTransport;
   private pendingReset?: {live: LiveSnapshot; cursor: number};
 
-  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.avatars = new AvatarStore(transport); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined)); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
+  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.managerPort = new RuntimePort(this.runtime); this.lastTurns = new LastTurnStore(this.managerPort, transport); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined)); this.project = new ProjectStore(transport); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
     let commandRevisions=new Map<string,number>(), bindingIDs=new Set<string>();
     this.runtime.subscribe(view=>{const nextBindings=new Set(view.bindings.map(binding=>binding.binding_id));for(const id of bindingIDs)if(!nextBindings.has(id))this.lastTurns.retire(id);bindingIDs=nextBindings;
       const canReadTurns=managerOperation(managerService(view.plugins,view.services),"worker.turns")!==undefined;if(canReadTurns)for(const binding of view.bindings)this.lastTurns.observe(binding);
@@ -531,7 +529,7 @@ export class RoomController {
   async deleteChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:delete`, "POST", body); }
   async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body); }
   async updateInstruction(channelID: string, body: {expected_revision: number; text: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`, "PUT", body); }
-  async updateMember(memberID: string, body: {expected_revision: number; display_name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body); }
+  async updateMember(memberID: string, body: {expected_revision: number; display_name: string; description: string; avatar_seed?: string}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body); }
   async dismissMember(memberID: string, body: DismissBody): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST", body); }
   async dismissal(memberID: string): Promise<Dismissal> { return this.transport.fetchJSON<Dismissal>(`/api/v1/members/${encodeURIComponent(memberID)}/dismissal`); }
   async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); }

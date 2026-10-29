@@ -22,7 +22,7 @@ import type {BrowserAccess} from "./browser-session";
 import {TrustedClientSettings} from "./trusted-clients-settings";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {WebUISettings} from "./settings-webui";
-import {ProjectName, ProjectRenameAction} from "./project-name";
+import {ProjectName, ProjectNameSettings} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
 import {MentionsView} from "./mentions-view";
@@ -62,18 +62,6 @@ export function recipientPillIDs(recipients: string[], activeRecipientIDs: Reado
 export function App({controller, browserAccess}: AppProps) {
   const browserStorage = useBrowserStorage();
   const [room, setRoom] = useState<RoomView>(() => controller.current());
-  // Pictures chosen in Edit details; reread when the tab regains focus, so a
-  // choice made in another browser shows up.
-  const [avatars, setAvatars] = useState<AvatarChoices>(() => controller.avatars?.current() ?? {revision: 0, members: {}});
-  useEffect(() => {
-    const store = controller.avatars;
-    if (!store) return;
-    const unsubscribe = store.subscribe(() => setAvatars(store.current()));
-    const reload = () => void store.load();
-    reload();
-    window.addEventListener("focus", reload);
-    return () => { unsubscribe(); window.removeEventListener("focus", reload); };
-  }, [controller]);
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   // Which destination the conversation pane shows: a channel, For you, or Questions.
@@ -192,6 +180,8 @@ export function App({controller, browserAccess}: AppProps) {
   const snapshot = room.snapshot;
   const liveByMember = useMemo(() => new Map((room.live?.members ?? []).map((value) => [value.id, value])), [room.live]);
   const memberByID = useMemo(() => new Map((snapshot?.members ?? []).map((value) => [value.id, liveByMember.get(value.id) ?? value])), [snapshot, liveByMember]);
+  // R-10: derive pictures from the current canonical member projection.
+  const avatars = useMemo<AvatarChoices>(() => Object.fromEntries([...memberByID].map(([id, member]) => [id, member.avatar_seed])), [memberByID]);
   const memberNames = useMemo(() => new Map([...memberByID].map(([id, member]) => [id, member.display_name])), [memberByID]);
   const sidebar = useSidebarOrder(controller.sidebarOrder, Boolean(snapshot?.caller.member_id));
   // Today's order is the fallback; the owner's saved order puts its channels first, new ones last (AT-29).
@@ -413,15 +403,17 @@ export function App({controller, browserAccess}: AppProps) {
   // stay quiet (owner report). Alternative: warn on addressing changes alone
   // (the reported false alarm). Cost: retain the target gate for real drafts.
   const draftTargetChanged = Boolean(hasDraftContent && draftChannelID && draftChannelID !== selected?.id);
-  const composeLocked = room.submission !== undefined;
+  const terminalComposer = Boolean(room.blocked);
+  const composeLocked = room.submission !== undefined || terminalComposer;
+  const composerConnected = room.connection === "connected" && !terminalComposer;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const fileErrors = attachmentErrors(files, attachmentPolicy.limits);
-  const canSubmit = Boolean(selected?.id && !draftTargetChanged && unavailableRecipients.length === 0 && hasDraftContent && fileErrors.length === 0 &&
+  const canSubmit = Boolean(composerConnected && selected?.id && !draftTargetChanged && unavailableRecipients.length === 0 && hasDraftContent && fileErrors.length === 0 &&
     (files.length === 0 || attachmentPolicy.limits !== undefined) &&
     room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
 
   const markDraft = () => { draftVersion.current++; setDraftChannelID((current) => current ?? selected?.id); };
-  const chooseMention = (item:{id:string;name:string}) => {if(!mentionToken)return;const next=insertMention(content,mentionToken,item);markDraft();setContent(next.text);setDraftMentions(current=>[...current,next.mention]);composerSelection.current=next.caret;setMentionOpen(false);setMentionToken(undefined);};
+  const chooseMention = (item:{id:string;name:string}) => {if(composeLocked || !mentionToken)return;const next=insertMention(content,mentionToken,item);markDraft();setContent(next.text);setDraftMentions(current=>[...current,next.mention]);composerSelection.current=next.caret;setMentionOpen(false);setMentionToken(undefined);};
   const markAddressing = () => { draftVersion.current++; if (hasDraftContent) setDraftChannelID((current) => current ?? selected?.id); };
   const changeFiles = (next: File[]) => {
     if (composeLocked) return;
@@ -430,7 +422,7 @@ export function App({controller, browserAccess}: AppProps) {
   };
 
   const prepareReply = (message: Message, all: boolean) => {
-    if (!snapshot) return;
+    if (!snapshot || composeLocked) return;
     markDraft();
     const reply = replyRecipients(message, snapshot, all);
     // "*" is Everyone in the channel: its audience, shown as the one aggregate pill.
@@ -475,7 +467,7 @@ export function App({controller, browserAccess}: AppProps) {
   };
 
   const messageMember = (target: Member) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
-  return <AvatarContext.Provider value={avatars.members}><ConversationOpener.Provider value={openConversation}><div className="app-shell" style={panels.style}>
+  return <AvatarContext.Provider value={avatars}><ConversationOpener.Provider value={openConversation}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>
@@ -671,7 +663,7 @@ export function App({controller, browserAccess}: AppProps) {
         {/* The draft's reply target as the same quote a posted reply shows:
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
-        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={() => void showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
+        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => void showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
           <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { setReplyTo(undefined); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
@@ -682,9 +674,9 @@ export function App({controller, browserAccess}: AppProps) {
           {visibleRecipients.length > 0 && <ul className="recipient-chips">{visibleRecipients.map((id) => {
             const label = id === "*" ? `Everyone in # ${selected.name}` : memberName(memberByID, id);
             return <li key={id}><TruncatedText text={label} />
-              <IconButton icon="close" label={`Remove ${label}`} onClick={() => { markAddressing(); setRecipientsAggregate(false); setRecipients(id === "*" ? recipients.filter((value) => !channelAudience.includes(value)) : recipients.filter((value) => value !== id)); }} /></li>;
+              <IconButton icon="close" label={`Remove ${label}`} disabled={composeLocked} onClick={() => { markAddressing(); setRecipientsAggregate(false); setRecipients(id === "*" ? recipients.filter((value) => !channelAudience.includes(value)) : recipients.filter((value) => value !== id)); }} /></li>;
           })}</ul>}
-          {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label="Add recipient"
+          {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label="Add recipient" disabled={composeLocked}
             aria-haspopup="dialog" aria-expanded={recipientPickerOpen} aria-controls={recipientPickerID}
             aria-invalid={recipientError > 0 && recipients.length === 0 || undefined}
             onClick={() => setRecipientPickerOpen(value => !value)} />}
@@ -703,12 +695,13 @@ export function App({controller, browserAccess}: AppProps) {
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <Button variant="outline" type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
         </div>}
-        {mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}
-        <Textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={composeLocked} value={content}
+        {!composeLocked&&mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}
+        <Textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission !== undefined && !terminalComposer} readOnly={terminalComposer} value={content}
           aria-expanded={mentionOpen||undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
-          onSelect={event=>{const token=mentionTrigger(content,event.currentTarget.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
-          onBlur={()=>setMentionOpen(false)} onChange={(event) => { const next=event.target.value;markDraft(); setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); if (!next.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
+          onSelect={event=>{if (composeLocked) return; const token=mentionTrigger(content,event.currentTarget.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
+          onBlur={()=>setMentionOpen(false)} onChange={(event) => { if (composeLocked) return; const next=event.target.value;markDraft(); setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); if (!next.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
           onPaste={(event) => {
+            if (composeLocked) { event.preventDefault(); return; }
             const pasted = Array.from(event.clipboardData.files);
             if (pasted.length === 0) return;
             event.preventDefault();
@@ -717,6 +710,7 @@ export function App({controller, browserAccess}: AppProps) {
               ? new File([file], `screenshot-${stamp}${index ? `-${index + 1}` : ""}.png`, {type: file.type}) : file)]);
           }}
           onKeyDown={(event) => {
+            if (composeLocked) { if (event.key === "Enter") event.preventDefault(); return; }
             if(mentionOpen&&mentionToken){if(event.key==="Escape"){event.preventDefault();setMentionOpen(false);return;}if((event.key==="ArrowDown"||event.key==="ArrowUp")&&mentionCandidates.length){event.preventDefault();setMentionIndex(index=>(index+(event.key==="ArrowDown"?1:-1)+mentionCandidates.length)%mentionCandidates.length);return;}if((event.key==="Enter"||event.key==="Tab")&&mentionCandidates.length){event.preventDefault();chooseMention(mentionCandidates[mentionIndex]??mentionCandidates[0]);return;}}
             const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
               isComposing: event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229}, sendKey.choice);
@@ -737,11 +731,12 @@ export function App({controller, browserAccess}: AppProps) {
         {/* While a send is in flight the Send button shows a spinner; the
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
-          {room.submission.state === "uncertain" && <div className="message-actions">
-            <Button variant="outline" type="button" onClick={async () => { const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(failureText(error)); } }}>Retry exact request</Button>
+          {room.submission.state === "uncertain" && !terminalComposer && <div className="message-actions">
+            <Button variant="outline" type="button" disabled={!composerConnected} onClick={async () => { if (!composerConnected) return; const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(failureText(error)); } }}>Retry exact request</Button>
             <Button variant="outline" type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</Button>
           </div>}
         </div>}
+        {!composerConnected && !terminalComposer && <p className="field-note" role="status">Not connected. Your message will be ready to send when the connection is back.</p>}
         <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
         <div className="composer-actions"><AttachmentPicker files={files} setFiles={changeFiles} disabled={composeLocked} limits={attachmentPolicy.limits} />
           <p id="composer-keys" className="visually-hidden">{sendKey.choice === "enter" ? "Enter sends · Shift+Enter adds a line" : "Enter adds a line · Ctrl+Enter (⌘+Enter) sends"}</p>
@@ -771,7 +766,7 @@ export function App({controller, browserAccess}: AppProps) {
 	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          webui={<WebUISettings notifications={notifications} agentsAfterRestart={controller.agentsAfterRestart} roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectRenameAction store={controller.project} />} />}
+          webui={<WebUISettings notifications={notifications} agentsAfterRestart={controller.agentsAfterRestart} roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />} theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} projectAction={<ProjectNameSettings store={controller.project} />} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
   {conversationMemberID && (() => {
     const member = liveByMember.get(conversationMemberID) ?? memberByID.get(conversationMemberID);

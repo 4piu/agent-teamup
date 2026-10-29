@@ -115,7 +115,7 @@ class FakeTransport implements RoomTransport {
 const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state, idle_grace_active: false}});
 const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
   project: {project_id: "prj_test"}, through_sequence: through,
-  members: [{id: "mem_human", kind: "human", display_name: "Boss", membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null, delivery_paused:false, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
+  members: [{id: "mem_human", kind: "human", display_name: "Boss", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null, delivery_paused:false, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
   channels: [
     {id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
     {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}

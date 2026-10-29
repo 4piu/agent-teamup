@@ -3,7 +3,7 @@ import {closedReasonLabel, connectorBuildDiffers, createMessageRequest, memberCo
 import type {Member, Message, RoomSnapshot} from "./types";
 const now = "2026-01-01T00:00:00Z";
 const member = (id:string,kind:"human"|"agent",display:string,membership:Member["membership"]="active"):Member => ({
-  id,kind,display_name:display,membership, authority_epoch:1,presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:null,
+  id,kind,display_name:display,avatar_seed:null,membership, authority_epoch:1,presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:null,
   control_mode:kind==="agent"?"byoc":null,revision:1,created_at:now,updated_at:now
 });
 const snapshot = (members:Member[],caller:RoomSnapshot["caller"]={role:"operator",member_id:"human_self"}):RoomSnapshot => ({

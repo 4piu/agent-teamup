@@ -5,7 +5,7 @@ import {codeCopied, codeCopyFailed, copyPairingCode, expiryOptions, expiryPreset
 import * as trustedModule from "./trusted-clients-settings";
 import {SettingsPanel, settingsTabs} from "./runtime-ui";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
-import {ProjectRenameAction} from "./project-name";
+import {ProjectNameSettings} from "./project-name";
 import {RecipientPicker} from "./recipient-picker";
 import type {RoomController} from "./state";
 import type {RoomInstructionsStore} from "./room-instructions";
@@ -128,7 +128,7 @@ describe("the Settings tabs", () => {
 
 const instructions = (patch: Partial<RoomInstructions> = {}): RoomInstructions => ({room_id: "room_1", text: "Work together clearly.", revision: 7, author_role: "operator", author_member_id: "mem_a", updated_at: "2026-10-16T12:00:00Z", ...patch});
 const snapshot = (role: "operator" | "agent" = "operator") => ({caller: {role, member_id: "mem_a"}, members: [{id: "mem_a", display_name: "Ada"}]} as unknown as RoomSnapshot);
-const instructionStore = (value: RoomInstructions) => ({subscribe: () => () => undefined, current: () => ({value}), load: async () => {}, save: async () => {}} as unknown as RoomInstructionsStore);
+const instructionStore = (value: RoomInstructions) => ({subscribe: () => () => undefined, current: () => ({value}), load: async () => {}} as unknown as RoomInstructionsStore);
 
 describe("room instructions in Settings", () => {
   it("shows the author and time but no revision number", () => {
@@ -154,11 +154,12 @@ describe("room instructions in Settings", () => {
 });
 
 describe("the project name in Settings", () => {
-  const store = (alias: string | null) => ({current: () => ({revision: 3, alias}), subscribe: () => () => undefined, loadError: () => undefined, save: async () => {}} as unknown as ProjectStore);
-  it("is a text box holding the saved name, with no Save or Cancel until it differs", () => {
-    const markup = renderToStaticMarkup(<ProjectRenameAction store={store("Apollo")} />);
-    expect(markup).toMatch(/<input aria-label="Project name"[^>]*value="Apollo"/);
-    expect(markup).toContain('placeholder="Teamup"');
+  const store = (alias: string | null) => ({current: () => ({displayName: alias}), subscribe: () => () => undefined, loadError: () => undefined} as unknown as ProjectStore);
+  it("R-8 presents the running name and exact change command without an editor", () => {
+    const markup = renderToStaticMarkup(<ProjectNameSettings store={store("Apollo")} />);
+    expect(markup).toContain("Apollo");
+    expect(markup).toContain("Change it with: teamup config set display_name &lt;name&gt;");
+    expect(markup).not.toContain("<input");
     expect(markup).not.toContain(">Save<");
     expect(markup).not.toContain("Rename project");
   });

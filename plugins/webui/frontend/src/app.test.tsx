@@ -27,7 +27,7 @@ describe("room shell", () => {
 
   it("passes the saved sidebar member order through both recipient membership groups", () => {
     const now = "2026-01-01T00:00:00Z";
-    const person = (id: string, name: string, kind: "agent" | "human") => ({id, kind, display_name: name, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
+    const person = (id: string, name: string, kind: "agent" | "human") => ({id, kind, display_name: name, avatar_seed: null, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
       runtime: null, activity: null, delivery_paused: false, last_online_at: now, control_mode: kind === "agent" ? "byoc" as const : null, revision: 1, created_at: now, updated_at: now});
     const members = [person("owner", "Owner", "human"), person("a", "A human", "human"), person("b", "B agent", "agent"), person("c", "C human", "human"), person("d", "D agent", "agent"), person("e", "E agent", "agent")];
     const state: RoomView = {connection: "connected", selectedChannelID: "chn_ops", messages: [], hasMore: false, loadingOlder: false,
@@ -84,7 +84,7 @@ describe("room shell", () => {
       live: {members: [], runtime: {state: "ready", idle_grace_active: false}},
       snapshot: {
         project: {project_id: "prj_test"}, through_sequence: 1,
-        members: [{id: "mem_x", kind: "agent", display_name: hostile, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:{status:"unknown", reason:null, observed_at:null, historical:false}, delivery_paused:false, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
+        members: [{id: "mem_x", kind: "agent", display_name: hostile, avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:{status:"unknown", reason:null, observed_at:null, historical:false}, delivery_paused:false, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}],
         cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [{channel_id: "chn_global", text: hostile, revision: 1, author_role: "operator", updated_at: "2026-01-01T00:00:00Z"}],
         caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}
@@ -105,7 +105,7 @@ describe("room shell", () => {
 
   it("shows readers and closed entries, nothing for unread or untracked, and no old delivery UI", () => {
     const now = "2026-01-01T00:00:00Z";
-    const person = (id: string, name: string, kind = "agent") => ({id, kind, display_name: name, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
+    const person = (id: string, name: string, kind = "agent") => ({id, kind, display_name: name, avatar_seed: null, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
       runtime: null, activity: kind === "agent" ? {status: "busy" as const, reason: null, observed_at: now, historical: false} : null,
       delivery_paused: true, last_online_at: now, control_mode: kind === "agent" ? "byoc" as const : null, revision: 1, created_at: now, updated_at: now});
     const members = [person("mem_owner", "Owner", "human"), person("mem_ada", "Ada"), person("mem_bob", "Bob"), person("mem_cyd", "Cyd"), person("mem_dee", "Dee")];
@@ -145,7 +145,7 @@ describe("room shell", () => {
 
   it("flags a member card only for a differing connector build", () => {
     const now = "2026-01-01T00:00:00Z";
-    const agent = (id: string, name: string, state?: string) => ({id, kind: "agent", display_name: name, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
+    const agent = (id: string, name: string, state?: string) => ({id, kind: "agent", display_name: name, avatar_seed: null, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
       runtime: null, activity: null, delivery_paused: false, last_online_at: now, control_mode: "byoc" as const, revision: 1, created_at: now, updated_at: now,
       ...(state === undefined ? {} : {connector_build_state: state})});
     const members = [{...agent("mem_owner", "Owner"), kind: "human", control_mode: null}, agent("mem_a", "Aaa", "different"), agent("mem_b", "Bbb", "same"), agent("mem_c", "Ccc", "unknown"), agent("mem_d", "Ddd")];

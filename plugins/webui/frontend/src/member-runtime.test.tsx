@@ -6,7 +6,7 @@ import type {Member, MemberRuntime} from "./types";
 const at = "2026-10-16T12:00:00Z";
 const item = {observed_at: at, source: "test", historical: false};
 const emptyRuntime: MemberRuntime = {harness: null, model: null, context: null, limits: [], plan: null, credits: null, session_cost: null, cwd: null, branch: null, subagents: null, compaction: null, title: null};
-const agent = (runtime: MemberRuntime | null, patch: Partial<Member> = {}): Member => ({id: "mem_a", kind: "agent", display_name: "Ada", membership: "active", authority_epoch: 1, presence: "online",
+const agent = (runtime: MemberRuntime | null, patch: Partial<Member> = {}): Member => ({id: "mem_a", kind: "agent", display_name: "Ada", avatar_seed: null, membership: "active", authority_epoch: 1, presence: "online",
   activity: {status: "busy", reason: null, observed_at: at, historical: false}, runtime, delivery_paused: false, control_mode: "byoc", revision: 1, created_at: at, updated_at: at, last_online_at: at, ...patch});
 const runtime = (model: string | null, effort: string | null = null, observed_at = at): MemberRuntime | null => model === null ? null : {...emptyRuntime, model: {id: model, effort, observed_at, source: "test", historical: false}};
 const label = (member: Member, applied?: Parameters<typeof memberFacts>[1]) => Object.fromEntries(memberFacts(member, applied, String).map((fact) => [fact.label, fact]));

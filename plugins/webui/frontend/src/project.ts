@@ -1,50 +1,33 @@
-import {localAnswer, type RoomTransport} from "./transport";
-import {failureText, OwnWording} from "./failure";
+import type {RoomTransport} from "./transport";
+import type {ConfigDocument} from "./types";
+import {failureText} from "./failure";
 
-/** This project's Web UI settings shared by every browser: its alias. */
-export interface ProjectSettings { revision: number; alias: string | null }
+/** R-8: the running room configuration owns the project display name. */
+export interface ProjectSettings {displayName: string | null}
 
-/**
- * The project alias (owner, 2026-10-13), read from and saved to the Web UI
- * process, which keeps it in its project config. A save names the alias it
- * replaces; a change made elsewhere in between is refused and the store
- * takes the current one. Reads apply forward only by revision.
- */
 export class ProjectStore {
-  private settings: ProjectSettings = {revision: 0, alias: null};
+  private settings: ProjectSettings = {displayName: null};
   private readonly listeners = new Set<() => void>();
+  private readGeneration = 0;
+  private failure?: string;
   constructor(private readonly transport: RoomTransport) {}
   current(): ProjectSettings { return this.settings; }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  private set(settings: ProjectSettings): void {
-    if (settings.revision < this.settings.revision) return;
-    this.settings = settings;
-    for (const listener of this.listeners) listener();
-  }
-  private failure?: string;
-  /** Why the last read failed (for example a malformed project.json), or undefined. */
   loadError(): string | undefined { return this.failure; }
-  /** Reads the settings; when it cannot, the page shows "Teamup" and the dialog says why. */
+  /** Only the newest initiated read may publish a value or read error. */
   async load(): Promise<void> {
-    try { const settings = await this.transport.fetchJSON<ProjectSettings>("/project"); this.failure = undefined; this.set(settings); this.notify(); }
-    catch (error) {
-      this.failure = failureText(error);
-      this.notify();
-    }
-  }
-  private notify(): void { for (const listener of this.listeners) listener(); }
-  async save(expected: string | null, alias: string | null): Promise<void> {
+    const generation = ++this.readGeneration;
     try {
-      this.set(await this.transport.fetchJSON<ProjectSettings>("/project", {method: "PUT", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({expected_alias: expected, alias})}));
+      const config = await this.transport.fetchJSON<ConfigDocument>("/api/v1/config");
+      const value = Array.isArray(config?.entries) ? config.entries.find(entry => entry.key === "display_name")?.running : undefined;
+      if (value !== null && typeof value !== "string") throw new SyntaxError("The room did not provide a valid running display_name.");
+      if (generation !== this.readGeneration) return;
+      this.settings = {displayName: value};
+      this.failure = undefined;
     } catch (error) {
-      const answer = localAnswer(error);
-      if (answer) {
-        const document = answer.document as {error?: {message?: string}; current?: ProjectSettings} | undefined;
-        if (document?.current) this.set(document.current);
-        throw new OwnWording(failureText(error));
-      }
-      throw error;
+      if (generation !== this.readGeneration) return;
+      this.failure = failureText(error);
     }
+    for (const listener of this.listeners) listener();
   }
 }

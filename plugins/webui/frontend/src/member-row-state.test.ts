@@ -5,7 +5,7 @@ import type {LastTurn} from "./conversation";
 import type {Member, WorkerBindingSummary} from "./types";
 
 const at = "2026-10-12T12:00:00Z";
-const agent = (patch: Partial<Member> = {}): Member => ({id: "mem_a", kind: "agent", display_name: "Ada", membership: "active", authority_epoch: 1, presence: "online",
+const agent = (patch: Partial<Member> = {}): Member => ({id: "mem_a", kind: "agent", display_name: "Ada", avatar_seed: null, membership: "active", authority_epoch: 1, presence: "online",
   activity: {status: "idle", reason: null, observed_at: at, historical: false}, runtime: null, delivery_paused: false, control_mode: "byoc", revision: 1, created_at: at, updated_at: at, last_online_at: at, ...patch});
 const human = (patch: Partial<Member> = {}): Member => agent({kind: "human", activity: null, control_mode: null, ...patch});
 const binding = (patch: Partial<WorkerBindingSummary> = {}): WorkerBindingSummary => ({binding_id: "bnd_1", origin_command_id: "cmd_1", revision: 1, binding_state: "managed", pause_state: "none", profile_id: "p",

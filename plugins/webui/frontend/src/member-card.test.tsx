@@ -7,7 +7,7 @@ import type {RoomController} from "./state";
 import type {Member} from "./types";
 
 const now = "2026-10-16T12:00:00Z";
-const member = (patch: Partial<Member> = {}): Member => ({id: "mem_a", kind: "agent", display_name: "Ada", membership: "active", authority_epoch: 1, presence: "online",
+const member = (patch: Partial<Member> = {}): Member => ({id: "mem_a", kind: "agent", display_name: "Ada", avatar_seed: null, membership: "active", authority_epoch: 1, presence: "online",
   activity: {status: "idle", reason: null, observed_at: now, historical: false}, runtime: null, delivery_paused: false, control_mode: "byoc", revision: 1, created_at: now, updated_at: now, last_online_at: now, ...patch});
 
 class FakeTimers implements CardTimers {

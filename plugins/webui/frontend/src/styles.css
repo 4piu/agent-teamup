@@ -542,9 +542,10 @@ button.danger:disabled { opacity: .6; }
 .webui-settings label { display: flex; align-items: center; gap: var(--space-2); }
 .webui-settings .settings-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
 
-/* The project's name in the top bar, with a pencil on hover or focus. */
+/* R-8: the running project name in the header and read-only settings. */
 .project-name { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .project-name h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-name-value { margin: 0; overflow-wrap: anywhere; }
 
 /* The draft's reply target, quoted like a posted reply. */
 .composer-reply { display: flex; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1_5); }

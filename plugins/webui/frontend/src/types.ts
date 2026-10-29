@@ -6,6 +6,8 @@ export interface Member {
   id: string;
   kind: "human" | "agent" | string;
   display_name: string;
+  /** R-10: null selects the member-ID artwork. */
+  avatar_seed: string | null;
   description?: string;
   membership: "active" | "dismissed";
   /** Whether the member is connected; the server decides it. */

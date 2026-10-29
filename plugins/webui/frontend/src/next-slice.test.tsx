@@ -4,14 +4,14 @@ import {createRoot, type Root} from "react-dom/client";
 import {renderToStaticMarkup} from "react-dom/server";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {ProjectStore} from "./project";
-import {ProjectRenameAction} from "./project-name";
+import {ProjectNameSettings} from "./project-name";
 import {adminBodies} from "./admin";
 import {MemberDetailsForm} from "./admin-ui";
 import {App} from "./app";
-import {RoomController, type RoomTransport, type RoomView} from "./state";
+import {RoomController, type RoomTransport} from "./state";
 import {HTTPError} from "./transport";
 import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
-import type {ConfigDocument, Member, RoomSnapshot} from "./types";
+import type {ConfigDocument, Member, RoomSnapshot, RoomView} from "./types";
 
 const config = (name: string | null, revision = "opaque-a"): ConfigDocument => ({revision, templates: {}, plugins: {}, entries: [{key: "display_name", running: name, saved: "Not running"} as ConfigDocument["entries"][number]]});
 function transport(answer: () => Promise<unknown> = async () => config("Apollo")) {
@@ -27,7 +27,7 @@ describe("R-8 canonical read-only project name", () => {
     expect(wire.fetchJSON).toHaveBeenCalledExactlyOnceWith("/api/v1/config");
     expect(store.current()).toEqual({displayName: "Apollo"});
     expect("save" in store).toBe(false);
-    const html = renderToStaticMarkup(<ProjectRenameAction store={store} />);
+    const html = renderToStaticMarkup(<ProjectNameSettings store={store} />);
     expect(html).toContain("Apollo");
     expect(html).toContain("Change it with: teamup config set display_name &lt;name&gt;");
     expect(html).not.toContain("<input");
@@ -83,19 +83,40 @@ describe("R-10 member details transaction", () => {
     return done;
   };
   const choose = async () => { const radio = host.querySelectorAll<HTMLInputElement>('input[type="radio"]')[2]; await act(async () => radio.click()); return radio; };
+  const fill = async (index: number, value: string) => {
+    const input = host.querySelectorAll<HTMLInputElement>('input:not([type="radio"])')[index];
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", {bubbles: true})); });
+  };
   const submit = async () => { await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true}))); };
   it("includes the avatar in the same revision body as metadata", () => {
     expect(adminBodies.member(member(), "Renamed", "Description", "new-seed")).toEqual({expected_revision: 3, display_name: "Renamed", description: "Description", avatar_seed: "new-seed"});
   });
   it("uses one member PATCH for a chosen picture and closes only on success", async () => {
-    const update = vi.fn(async () => {}); const done = await mount(member(), update);
+    const update = vi.fn(async (_id: string, _body: unknown) => {}); const done = await mount(member(), update);
     await choose(); await submit();
     expect(update).toHaveBeenCalledTimes(1);
     expect(update.mock.calls[0]).toEqual(["member", {expected_revision: 3, display_name: "Ada", description: "Original", avatar_seed: expect.any(String)}]);
     expect(done).toHaveBeenCalledTimes(1);
   });
+  it("commits all three edited fields together with one expected revision", async () => {
+    const update = vi.fn(async (_id: string, _body: unknown) => {}); await mount(member(), update);
+    await fill(0, "New name"); await fill(1, "New description"); await choose(); await submit();
+    expect(update.mock.calls).toEqual([["member", {expected_revision: 3, display_name: "New name", description: "New description", avatar_seed: expect.any(String)}]]);
+  });
+  it("clears the canonical avatar using an empty string", async () => {
+    const update = vi.fn(async (_id: string, _body: unknown) => {}); await mount(member(), update);
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="radio"]')!.click()); await submit();
+    expect(update.mock.calls[0]?.[1]).toMatchObject({expected_revision: 3, avatar_seed: ""});
+  });
+  it("distinguishes a chosen member-ID seed from the null default", async () => {
+    const update = vi.fn(async (_id: string, _body: unknown) => {}); await mount(member({avatar_seed: "member"}), update);
+    const defaultChoice = host.querySelector<HTMLInputElement>('input[type="radio"]')!;
+    expect(defaultChoice.checked).toBe(false);
+    await act(async () => defaultChoice.click()); await submit();
+    expect(update.mock.calls[0]?.[1]).toMatchObject({avatar_seed: ""});
+  });
   it("requires member review for an avatar-only draft after a newer revision", async () => {
-    const update = vi.fn(async () => {}); await mount(member(), update); const selected = await choose();
+    const update = vi.fn(async (_id: string, _body: unknown) => {}); await mount(member(), update); const selected = await choose();
     await mount(member({revision: 4, description: "Other description", avatar_seed: "other-seed"}), update);
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
     expect(selected.checked).toBe(true);
@@ -106,10 +127,58 @@ describe("R-10 member details transaction", () => {
     expect(host.textContent).not.toContain("Someone changed this picture");
   });
   it("keeps the selected picture and open form on a genuine revision conflict", async () => {
-    const update = vi.fn(async () => { throw new HTTPError(409, {error: {code: "revision_conflict"}}); }); const done = await mount(member(), update);
+    const update = vi.fn(async (_id: string, _body: unknown) => { throw new HTTPError(409, {error: {code: "revision_conflict"}}); }); const done = await mount(member(), update);
+    await fill(0, "Kept name"); await fill(1, "Kept description");
     const selected = await choose(); await submit(); await mount(member({revision: 4, display_name: "Other name"}), update, done);
     expect(done).not.toHaveBeenCalled(); expect(selected.checked).toBe(true);
+    expect([...host.querySelectorAll<HTMLInputElement>('input:not([type="radio"])')].map(input => input.value)).toEqual(["Kept name", "Kept description"]);
     expect(host.textContent).toContain("Someone changed this member while you were editing. Current name: Other name; current description: Original. Your draft is kept.");
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  });
+});
+
+describe("R-41 room composer event guards and retained draft", () => {
+  let root: Root | undefined;
+  let host: HTMLDivElement;
+  beforeEach(() => {
+    (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal("matchMedia", vi.fn(() => ({matches: false, addEventListener() {}, removeEventListener() {}})));
+    vi.stubGlobal("ResizeObserver", class {observe() {} unobserve() {} disconnect() {}});
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 0)); vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    host = document.createElement("div"); document.body.append(host);
+  });
+  afterEach(async () => { if (root) await act(async () => root!.unmount()); root = undefined; host.remove(); vi.unstubAllGlobals(); delete (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT; });
+  it("blocks all send paths during loss and programmatic edits after terminal refusal", async () => {
+    const wire = transport();
+    wire.fetchJSON.mockImplementation(async path => path === "/sidebar-order" ? {revision: 0, channels: [], members: []} : {...config("Apollo"), entries: [...config("Apollo").entries, {key: "max_attachment_bytes", running: 4096}, {key: "max_message_bytes", running: 8192}, {key: "max_message_attachments", running: 3}]});
+    const controller = new RoomController(wire);
+    const snapshot = {project: {project_id: "project"}, through_sequence: 0, members: [member()], channels: [{id: "channel", name: "global", description: "", global: true, status: "active", revision: 1}], instructions: [], cohorts: [], room_instructions: {room_id: "room", text: "", revision: 1}, caller: {role: "operator", member_id: "member"}} as unknown as RoomSnapshot;
+    let view: RoomView = {connection: "connected", snapshot, selectedChannelID: "channel", messages: [], hasMore: false, loadingOlder: false};
+    const listeners = new Set<(value: RoomView) => void>();
+    vi.spyOn(controller, "current").mockImplementation(() => view);
+    vi.spyOn(controller, "subscribe").mockImplementation(listener => { listeners.add(listener); listener(view); return () => { listeners.delete(listener); }; });
+    const send = vi.spyOn(controller, "submitMessage");
+    const publish = async (patch: Partial<RoomView>) => { await act(async () => { view = {...view, ...patch}; for (const listener of listeners) listener(view); }); };
+    root = createRoot(host);
+    const preferences = new BrowserPreferenceStore({projectID: "r41-unit", publicPrefix: "/test/"});
+    await act(async () => root!.render(<BrowserStorageProvider store={preferences}><App controller={controller} /></BrowserStorageProvider>));
+    const text = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    const fill = async (value: string) => { await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(text, value); text.dispatchEvent(new Event("input", {bubbles: true})); }); };
+    await fill("Kept draft");
+    const form = text.closest("form")!; const submit = form.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!;
+    expect(submit.disabled).toBe(false);
+    await publish({connection: "reconnecting", streamLost: true});
+    expect(submit.disabled).toBe(true); expect(text.readOnly).toBe(false);
+    await fill("Edited during loss");
+    await act(async () => { text.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", ctrlKey: true, bubbles: true, cancelable: true})); form.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})); });
+    expect(send).not.toHaveBeenCalled(); expect(text.value).toBe("Edited during loss");
+    await publish({connection: "connected", streamLost: false});
+    expect(submit.disabled).toBe(false); expect(text.value).toBe("Edited during loss"); expect(send).not.toHaveBeenCalled();
+    await publish({connection: "disconnected", blocked: "replaced"});
+    expect(text.readOnly).toBe(true); expect(text.disabled).toBe(false);
+    await act(async () => text.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", shiftKey: true, bubbles: true, cancelable: true})));
+    expect(text.value).toBe("Edited during loss");
+    expect([...form.querySelectorAll("button")].filter(button => !button.disabled)).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
   });
 });
