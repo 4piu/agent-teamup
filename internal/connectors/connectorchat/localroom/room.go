@@ -88,9 +88,11 @@ type Room struct {
 	dormantWake chan struct{}
 	// Pending wake hints are bounded independently for normal and priority.
 	// They belong to session, and are retired with it under mu.
-	normalWake   *connectorchat.MailboxWake
-	priorityWake *connectorchat.MailboxWake
-	mailboxReady chan struct{}
+	normalWake          *connectorchat.MailboxWake
+	priorityWake        *connectorchat.MailboxWake
+	mailboxReady        chan struct{}
+	delivery            *deliveryActor
+	deliveryDiagnostics []string
 }
 
 var errClosed = errors.New("Teamup room is closed")

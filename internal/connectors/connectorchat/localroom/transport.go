@@ -36,6 +36,14 @@ type statusResponse struct {
 	Body   map[string]any
 }
 
+// rawResponse preserves opaque response bytes and revision headers, including
+// no-content successes and conflicts. It is not a JSON decoding target.
+type rawResponse struct {
+	Status  int
+	Headers http.Header
+	Body    []byte
+}
+
 type apiError struct {
 	status  int
 	code    string
@@ -96,6 +104,11 @@ func requestReader(ctx context.Context, client *http.Client, method, path string
 	if len(data) > maximumResponseBody {
 		return errResponseTooLarge
 	}
+	if raw, ok := target.(*rawResponse); ok {
+		raw.Status = response.StatusCode
+		raw.Headers = response.Header.Clone()
+		raw.Body = append([]byte(nil), data...)
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var envelope struct {
 			Error struct {
@@ -107,6 +120,9 @@ func requestReader(ctx context.Context, client *http.Client, method, path string
 		return &apiError{status: response.StatusCode, code: envelope.Error.Code, message: envelope.Error.Message}
 	}
 	if target == nil || response.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	if _, ok := target.(*rawResponse); ok {
 		return nil
 	}
 	if answer, ok := target.(*statusResponse); ok {

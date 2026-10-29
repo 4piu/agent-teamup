@@ -21,6 +21,7 @@ type Member struct {
 	Activity       *MemberActivity `json:"activity"`
 	Runtime        *MemberRuntime  `json:"runtime"`
 	DeliveryPaused bool            `json:"delivery_paused"`
+	MailPaused     bool            `json:"mail_paused"`
 	LastOnlineAt   *time.Time      `json:"last_online_at"`
 	ControlMode    *string         `json:"control_mode"`
 	// HumanStatus is a human's own status (available, busy or away); null

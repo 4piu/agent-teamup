@@ -1,0 +1,750 @@
+package localroom
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/settings"
+)
+
+type DeliveryOutcome string
+
+const (
+	DeliveryAccepted  DeliveryOutcome = "accepted"
+	DeliveryRefused   DeliveryOutcome = "refused"
+	DeliveryUncertain DeliveryOutcome = "uncertain"
+)
+
+type DeliveryResult struct {
+	Outcome DeliveryOutcome
+	Err     error
+}
+type DeliveryAppState struct{ Busy, CanSteer bool }
+
+// DeliveryPort is the native boundary. Implementations report the actual
+// encoder and accepting/restart signals; calls must return on cancellation.
+// State and encoding are observations, not another delivery policy owner.
+type DeliveryPort interface {
+	Name() string
+	Capacity() int64
+	EncodedSize(connectorchat.Prompt) int
+	State() DeliveryAppState
+	Submit(context.Context, connectorchat.Prompt, bool) DeliveryResult
+	Lookup(context.Context, connectorchat.LandingBatch) DeliveryResult
+}
+
+type deliveryEvent struct {
+	kind       string
+	port       DeliveryPort
+	items      []connectorchat.ReadAheadItem
+	result     DeliveryResult
+	id         string
+	generation uint64
+}
+
+// Only this goroutine owns or writes the record. Native helpers return
+// immutable results through events and never touch this state.
+type deliveryActor struct {
+	room                                *Room
+	events                              chan deliveryEvent
+	port                                DeliveryPort
+	record                              connectorchat.DeliveryRecord
+	revision                            int64
+	generation                          uint64
+	loaded                              bool
+	summary                             connectorchat.LandingSummary
+	dirty                               bool
+	nextCheck, nextDue, retryAt         time.Time
+	pending                             *connectorchat.DeliveryRecord
+	prompt                              connectorchat.Prompt
+	afterSave                           string
+	nativeActive                        bool
+	nativeCancel                        context.CancelFunc
+	workers                             sync.WaitGroup
+	now                                 func() time.Time
+	log                                 func(string)
+	capacityLine, saveLine, problemLine string
+	lastInterval                        int64
+}
+
+func (room *Room) ensureDeliveryActor() (*deliveryActor, error) {
+	room.mu.Lock()
+	if room.closed {
+		room.mu.Unlock()
+		return nil, room.closedErr()
+	}
+	if room.delivery != nil {
+		a := room.delivery
+		room.mu.Unlock()
+		return a, nil
+	}
+	a := &deliveryActor{room: room, events: make(chan deliveryEvent), record: connectorchat.EmptyDeliveryRecord(), now: time.Now,
+		log: func(s string) { fmt.Fprintln(os.Stderr, s) }}
+	room.delivery = a
+	room.mu.Unlock()
+	if err := room.StartWorker(a.runDelivery); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// StartDelivery installs the connector's one native port after attachment.
+// Whole-tool reads can start the same actor before a native port is enabled.
+func (room *Room) StartDelivery(port DeliveryPort) error {
+	if port == nil {
+		return errors.New("delivery port is required")
+	}
+	a, err := room.ensureDeliveryActor()
+	if err != nil {
+		return err
+	}
+	return a.post(room.ctx, deliveryEvent{kind: "port", port: port})
+}
+func (room *Room) DeliveryChanged() { room.notifyDelivery("state") }
+func (room *Room) notifyDelivery(kind string) {
+	room.mu.RLock()
+	a, ctx := room.delivery, room.ctx
+	room.mu.RUnlock()
+	if a != nil {
+		_ = a.post(ctx, deliveryEvent{kind: kind})
+	}
+}
+func (a *deliveryActor) post(ctx context.Context, event deliveryEvent) error {
+	select {
+	case a.events <- event:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-a.room.ctx.Done():
+		return a.room.ctx.Err()
+	}
+}
+
+func (room *Room) ReportWholeMessages(ctx context.Context, items []connectorchat.ReadAheadItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	a, err := room.ensureDeliveryActor()
+	if err != nil {
+		return err
+	}
+	return a.post(ctx, deliveryEvent{kind: "read", items: append([]connectorchat.ReadAheadItem(nil), items...)})
+}
+func (room *Room) DeliveryDiagnostics() []string {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return append([]string(nil), room.deliveryDiagnostics...)
+}
+func (a *deliveryActor) publishDeliveryDiagnostics() {
+	lines := []string{}
+	if a.capacityLine != "" {
+		lines = append(lines, a.capacityLine)
+	}
+	if a.saveLine != "" {
+		lines = append(lines, a.saveLine)
+	}
+	if a.problemLine != "" {
+		lines = append(lines, a.problemLine)
+	}
+	if a.record.SeenDropped > 0 {
+		lines = append(lines, fmt.Sprintf("Seen could not be recorded for %d messages: the room did not accept Seen reports.", a.record.SeenDropped))
+	}
+	a.room.mu.Lock()
+	a.room.deliveryDiagnostics = lines
+	a.room.mu.Unlock()
+}
+
+func (a *deliveryActor) runDelivery(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		cancel()
+		if a.nativeCancel != nil {
+			a.nativeCancel()
+		}
+		a.workers.Wait()
+	}()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event := <-a.events:
+			a.handle(ctx, event)
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		now := a.now()
+		a.step(ctx, now)
+		next := a.nextCheck
+		if next.IsZero() || !next.After(now) {
+			next = now.Add(time.Duration(a.interval()) * time.Millisecond)
+		}
+		for _, candidate := range []time.Time{a.nextDue, a.retryAt} {
+			if candidate.After(now) && candidate.Before(next) {
+				next = candidate
+			}
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(next.Sub(now))
+	}
+}
+func (a *deliveryActor) interval() int64 {
+	v := a.room.deliverySettings().FetchIntervalMS
+	if v == 0 {
+		return settings.Defaults().FetchIntervalMS
+	}
+	return v
+}
+func (a *deliveryActor) settings() connectorchat.LandingSettings {
+	s := a.room.deliverySettings()
+	a.room.mu.RLock()
+	cfg := connectorchat.LandingSettings{MessageCount: int(s.LandMessageCount), MessageBytes: s.LandMessageBytes, BatchBytes: s.LandBatchBytes,
+		SelfMemberID: a.room.attachment.MemberID, Members: append([]connectorchat.Member(nil), a.room.contextSnapshot.Members...), ChannelNames: map[string]string{}}
+	for _, c := range a.room.contextSnapshot.Channels {
+		cfg.ChannelNames[c.ID] = c.Name
+	}
+	a.room.mu.RUnlock()
+	if a.port != nil {
+		cfg.App = a.port.Name()
+		cfg.RouteCapacity = a.port.Capacity()
+	}
+	return cfg
+}
+func (a *deliveryActor) fail(err error) {
+	a.problemLine = err.Error()
+	a.publishDeliveryDiagnostics()
+	if APIErrorCode(err) == "replaced" || APIErrorCode(err) == "not_a_member" || APIErrorCode(err) == "member_dismissed" {
+		a.room.markFenced(err)
+	}
+}
+
+func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
+	switch e.kind {
+	case "port":
+		if a.port != nil {
+			a.fail(errors.New("delivery port already installed"))
+			return
+		}
+		a.port = e.port
+		a.dirty = true
+	case "connect":
+		if a.nativeCancel != nil {
+			a.nativeCancel()
+		}
+		a.nativeActive = false
+		a.loaded = false
+		a.pending = nil
+		a.dirty = true
+		a.nextCheck = time.Time{}
+	case "hint", "reset":
+		a.dirty = true
+	case "state":
+		// State changes re-evaluate the current summary without fetching it.
+	case "read":
+		if !a.loaded {
+			if !a.load(ctx) {
+				return
+			}
+		}
+		// Reads admitted while a record save is pending must not be lost.
+		// The actor serializes them into that same candidate rather than a queue.
+		r := a.record.Clone()
+		after := "seen"
+		if a.pending != nil {
+			r = a.pending.Clone()
+			after = a.afterSave
+		}
+		ids := []string{}
+		for _, item := range e.items {
+			if identity.Validate(item.ID, "msg") != nil || item.Sequence < 1 {
+				continue
+			}
+			ids = append(ids, item.ID)
+			if item.Sequence <= r.DeliveredThrough {
+				continue
+			}
+			found := false
+			for _, v := range r.ReadAhead {
+				found = found || v.ID == item.ID
+			}
+			if !found {
+				r.ReadAhead = append(r.ReadAhead, item)
+			}
+		}
+		mergePendingSeen(&r, ids)
+		limit := a.settings().MessageCount
+		sort.SliceStable(r.ReadAhead, func(i, j int) bool { return r.ReadAhead[i].Sequence > r.ReadAhead[j].Sequence })
+		if len(r.ReadAhead) > limit {
+			r.ReadAhead = r.ReadAhead[:limit]
+		}
+		a.save(ctx, r, after)
+		a.dirty = true
+	case "native", "lookup":
+		if e.generation != a.generation || a.record.Batch == nil || e.id != a.record.Batch.ID {
+			return
+		}
+		a.nativeActive = false
+		if e.result.Outcome == DeliveryAccepted {
+			a.accept(ctx)
+			return
+		}
+		if e.kind == "lookup" {
+			a.replay(ctx)
+			return
+		}
+		if e.result.Outcome == DeliveryRefused {
+			r := a.record.Clone()
+			r.Batch = nil
+			if e.result.Err != nil {
+				a.problemLine = e.result.Err.Error()
+			}
+			a.save(ctx, r, "")
+			return
+		}
+		// Uncertainty remains durable; a subsequent check resolves it through
+		// the port's restart check before any repeated handover.
+		if e.result.Err != nil {
+			a.problemLine = e.result.Err.Error()
+			a.publishDeliveryDiagnostics()
+		}
+		a.retryAt = a.now().Add(time.Duration(a.interval()) * time.Millisecond)
+	}
+}
+
+func (a *deliveryActor) load(ctx context.Context) bool {
+	raw, generation, err := a.room.getClientRecord(ctx)
+	if err != nil {
+		a.fail(err)
+		return false
+	}
+	if !a.room.IsCurrentSession(generation) {
+		return false
+	}
+	r := connectorchat.EmptyDeliveryRecord()
+	if raw.Revision != 0 {
+		r, err = connectorchat.DecodeDeliveryRecord(raw.Body)
+		if err != nil {
+			a.fail(err)
+			return false
+		}
+	}
+	a.record = r
+	a.revision = raw.Revision
+	a.generation = generation
+	a.loaded = true
+	a.dirty = true
+	a.problemLine = ""
+	a.publishDeliveryDiagnostics()
+	return true
+}
+
+func (a *deliveryActor) step(ctx context.Context, now time.Time) {
+	a.nextDue = time.Time{}
+	interval := a.interval()
+	if interval != a.lastInterval {
+		a.lastInterval = interval
+		a.nextCheck = now.Add(time.Duration(interval) * time.Millisecond)
+	}
+	if !a.loaded {
+		if !a.load(ctx) {
+			a.nextCheck = now.Add(time.Duration(interval) * time.Millisecond)
+			return
+		}
+		a.nextCheck = now.Add(time.Duration(interval) * time.Millisecond)
+	}
+	check := !now.Before(a.nextCheck)
+	if check {
+		a.nextCheck = now.Add(time.Duration(interval) * time.Millisecond)
+		a.dirty = true
+	}
+	if a.pending != nil {
+		if check || !a.retryAt.After(now) {
+			a.flushSave(ctx)
+		}
+		if a.pending != nil {
+			return
+		}
+	}
+	if check {
+		a.reportSeen(ctx)
+		if a.pending != nil {
+			return
+		}
+	}
+	if a.dirty {
+		summary, generation, err := a.room.deliverySummary(ctx, a.record.DeliveredThrough, a.record.InstructionsThrough)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		if generation != a.generation || !a.room.IsCurrentSession(generation) {
+			return
+		}
+		a.summary = summary
+		a.dirty = false
+	}
+	if a.record.Batch != nil {
+		if !a.nativeActive && !a.retryAt.After(now) && a.port != nil {
+			a.native(ctx, true, connectorchat.Prompt{})
+		}
+		return
+	}
+	if a.summary.Count == 0 {
+		return
+	}
+	cfg := a.settings()
+	// An all-read advance is independent of a native route and of the due
+	// window. Verify it against the exact window before advancing.
+	var newest []connectorchat.Message
+	if a.summary.Count <= int64(len(a.record.ReadAhead)) && a.summary.Count <= int64(cfg.MessageCount) {
+		var err error
+		newest, _, err = a.room.newestDeliveryMessages(ctx, a.record.DeliveredThrough, a.summary.ThroughSequence, cfg.MessageCount)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		read := map[string]bool{}
+		for _, v := range a.record.ReadAhead {
+			read[v.ID] = true
+		}
+		all := int64(len(newest)) == a.summary.Count
+		for _, m := range newest {
+			all = all && read[m.ID]
+		}
+		if all {
+			r := a.record.Clone()
+			r.DeliveredThrough = a.summary.ThroughSequence
+			r.ReadAhead = []connectorchat.ReadAheadItem{}
+			a.save(ctx, r, "")
+			a.dirty = true
+			return
+		}
+	}
+	if a.port == nil || connectorchat.MailPaused(a.room) {
+		return
+	}
+	state := a.port.State()
+	urgent := a.summary.Urgent.Count > 0
+	if state.Busy && (!urgent || !state.CanSteer) {
+		return
+	}
+	due, err := deliveryDue(a.summary, a.room.deliverySettings(), now)
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	if due.IsZero() {
+		return
+	}
+	if now.Before(due) {
+		a.nextDue = due
+		return
+	}
+	if cfg.MessageCount > 0 && newest == nil {
+		var err error
+		var generation uint64
+		newest, generation, err = a.room.newestDeliveryMessages(ctx, a.record.DeliveredThrough, a.summary.ThroughSequence, cfg.MessageCount)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		if generation != a.generation || !a.room.IsCurrentSession(generation) {
+			return
+		}
+	}
+	id, err := identity.Generate("bat")
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	cfg.BatchID = id
+	cfg.Attempt = 1
+	plan := connectorchat.PlanLanding(a.summary, newest, a.record, cfg, a.port.EncodedSize)
+	a.capacityLine = plan.CapacityDiagnostic
+	a.publishDeliveryDiagnostics()
+	if plan.Err != nil {
+		a.fail(plan.Err)
+		return
+	}
+	if plan.AdvanceOnly {
+		r := a.record.Clone()
+		r.DeliveredThrough = a.summary.ThroughSequence
+		r.ReadAhead = []connectorchat.ReadAheadItem{}
+		a.save(ctx, r, "")
+		a.dirty = true
+		return
+	}
+	if plan.Batch == nil {
+		return
+	}
+	r := a.record.Clone()
+	r.Batch = plan.Batch
+	a.prompt = plan.Prompt
+	a.save(ctx, r, "submit")
+}
+
+func deliveryDue(s connectorchat.LandingSummary, cfg settings.Settings, now time.Time) (time.Time, error) {
+	if s.Urgent.Count > 0 {
+		return now, nil
+	}
+	var due time.Time
+	for _, v := range []struct {
+		p     connectorchat.PrioritySummary
+		delay int64
+	}{{s.Normal, cfg.NormalDelayMS}, {s.Low, cfg.LowDelayMS}} {
+		if v.p.Count == 0 || v.delay < 0 {
+			continue
+		}
+		if v.p.OldestSentAt == nil {
+			return due, errors.New("delivery summary omitted oldest_sent_at")
+		}
+		at, err := time.Parse(time.RFC3339Nano, *v.p.OldestSentAt)
+		if err != nil {
+			return due, err
+		}
+		at = at.Add(time.Duration(v.delay) * time.Millisecond)
+		if due.IsZero() || at.Before(due) {
+			due = at
+		}
+	}
+	return due, nil
+}
+
+func (a *deliveryActor) save(ctx context.Context, r connectorchat.DeliveryRecord, after string) {
+	a.pending = &r
+	a.afterSave = after
+	a.flushSave(ctx)
+}
+func (a *deliveryActor) flushSave(ctx context.Context) {
+	if a.pending == nil {
+		return
+	}
+	body, err := connectorchat.EncodeDeliveryRecord(*a.pending)
+	if err != nil {
+		a.fail(err)
+		a.retryAt = a.now().Add(time.Duration(a.interval()) * time.Millisecond)
+		return
+	}
+	revision, generation, err := a.room.putClientRecord(ctx, a.revision, body)
+	if err != nil {
+		if APIErrorCode(err) == "revision_conflict" {
+			a.pending = nil
+			a.afterSave = ""
+			a.loaded = false
+			a.load(ctx)
+			return
+		}
+		if APIErrorCode(err) == "record_too_large" {
+			line := fmt.Sprintf("Delivery record could not be saved: %d bytes is over the room's 65536-byte limit.", len(body))
+			if a.saveLine == "" {
+				a.log(line)
+			}
+			a.saveLine = line
+			a.publishDeliveryDiagnostics()
+		} else {
+			a.fail(err)
+		}
+		a.retryAt = a.now().Add(time.Duration(a.interval()) * time.Millisecond)
+		return
+	}
+	if generation != a.generation || !a.room.IsCurrentSession(generation) {
+		a.pending = nil
+		a.loaded = false
+		return
+	}
+	oldDropped := a.record.SeenDropped
+	a.record = a.pending.Clone()
+	a.revision = revision
+	a.pending = nil
+	action := a.afterSave
+	a.afterSave = ""
+	a.retryAt = time.Time{}
+	a.saveLine = ""
+	a.problemLine = ""
+	if oldDropped == 0 && a.record.SeenDropped > 0 {
+		a.log(fmt.Sprintf("Seen could not be recorded for %d messages: the room did not accept Seen reports.", a.record.SeenDropped))
+	}
+	a.publishDeliveryDiagnostics()
+	if action == "submit" {
+		a.native(ctx, false, a.prompt)
+	}
+	if action == "seen" {
+		a.reportSeen(ctx)
+	}
+}
+
+func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connectorchat.Prompt) {
+	if a.port == nil || a.record.Batch == nil || a.nativeActive {
+		return
+	}
+	b := *a.record.Batch
+	if !lookup && prompt.Text == "" {
+		messages, err := a.batchMessages(ctx, b)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		prompt, err = connectorchat.RebuildLanding(b, messages, a.settings())
+		if err != nil {
+			a.fail(err)
+			return
+		}
+	}
+	a.prompt = connectorchat.Prompt{}
+	port := a.port
+	generation := a.generation
+	urgent := a.summary.Urgent.Count > 0
+	ctx, cancel := context.WithCancel(ctx)
+	a.nativeCancel = cancel
+	a.nativeActive = true
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		defer cancel()
+		kind := "native"
+		var result DeliveryResult
+		if lookup {
+			kind = "lookup"
+			result = port.Lookup(ctx, b)
+		} else {
+			result = port.Submit(ctx, prompt, urgent)
+		}
+		_ = a.post(ctx, deliveryEvent{kind: kind, id: b.ID, generation: generation, result: result})
+	}()
+}
+func (a *deliveryActor) batchMessages(ctx context.Context, b connectorchat.LandingBatch) ([]connectorchat.Message, error) {
+	messages := make([]connectorchat.Message, 0, len(b.Shown))
+	for _, shown := range b.Shown {
+		document, err := a.room.Message(connectorchat.Passive(ctx), shown.ID)
+		if err != nil {
+			return nil, err
+		}
+		body, err := json.Marshal(document)
+		if err != nil {
+			return nil, err
+		}
+		var m connectorchat.Message
+		if err = json.Unmarshal(body, &m); err != nil {
+			return nil, err
+		}
+		messages = append(messages, m)
+	}
+	return messages, nil
+}
+func (a *deliveryActor) replay(ctx context.Context) {
+	if a.record.Batch == nil {
+		return
+	}
+	r := a.record.Clone()
+	id, err := identity.Generate("bat")
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	r.Batch.ID = id
+	r.Batch.Attempt++
+	a.save(ctx, r, "submit")
+}
+func (a *deliveryActor) accept(ctx context.Context) {
+	r := a.record.Clone()
+	b := r.Batch
+	if b == nil {
+		return
+	}
+	r.DeliveredThrough = b.Through
+	r.InstructionsThrough = b.InstructionsThrough
+	r.Batch = nil
+	ids := []string{}
+	for _, v := range b.Shown {
+		if !v.Cut {
+			ids = append(ids, v.ID)
+		}
+	}
+	mergePendingSeen(&r, ids)
+	read := []connectorchat.ReadAheadItem{}
+	for _, v := range r.ReadAhead {
+		if v.Sequence > b.Through {
+			read = append(read, v)
+		}
+	}
+	r.ReadAhead = read
+	a.save(ctx, r, "seen")
+	a.dirty = true
+}
+func mergePendingSeen(r *connectorchat.DeliveryRecord, ids []string) {
+	known := map[string]bool{}
+	for _, id := range r.SeenPending {
+		known[id] = true
+	}
+	for _, id := range ids {
+		if !known[id] {
+			r.SeenPending = append(r.SeenPending, id)
+			known[id] = true
+		}
+	}
+	if n := len(r.SeenPending) - connectorchat.MaxPendingSeen; n > 0 {
+		r.SeenPending = append([]string{}, r.SeenPending[n:]...)
+		r.SeenDropped += int64(n)
+	}
+}
+func (a *deliveryActor) reportSeen(ctx context.Context) {
+	if a.pending != nil || len(a.record.SeenPending) == 0 {
+		return
+	}
+	ids := append([]string(nil), a.record.SeenPending...)
+	_, err := a.room.MarkSeen(connectorchat.Passive(ctx), ids)
+	if err != nil {
+		var refusal interface{ APIErrorStatus() int }
+		if !errors.As(err, &refusal) || refusal.APIErrorStatus() < 400 || refusal.APIErrorStatus() >= 500 {
+			return
+		}
+		if APIErrorCode(err) == "replaced" || APIErrorCode(err) == "not_a_member" {
+			a.fail(err)
+			return
+		}
+		// Definitive per-ID failures must not discard unrelated IDs.
+		r := a.record.Clone()
+		retained := []string{}
+		changed := false
+		for _, id := range ids {
+			_, e := a.room.MarkSeen(connectorchat.Passive(ctx), []string{id})
+			var definite interface{ APIErrorStatus() int }
+			if e == nil {
+				changed = true
+				r.SeenDropped = 0
+				continue
+			}
+			if errors.As(e, &definite) && definite.APIErrorStatus() >= 400 && definite.APIErrorStatus() < 500 {
+				a.log(fmt.Sprintf("Seen not recorded for %s: %s.", id, e.Error()))
+				changed = true
+			} else {
+				retained = append(retained, id)
+			}
+		}
+		if changed {
+			r.SeenPending = retained
+			a.save(ctx, r, "")
+		}
+		return
+	}
+	r := a.record.Clone()
+	r.SeenPending = []string{}
+	r.SeenDropped = 0
+	a.save(ctx, r, "")
+}

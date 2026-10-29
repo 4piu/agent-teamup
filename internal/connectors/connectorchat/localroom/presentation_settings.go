@@ -49,3 +49,10 @@ func (room *Room) CommitReadySettings(ctx context.Context) (settings.Settings, e
 	}
 	return room.session.settings.Values.Settings(settings.Defaults().DormantProbeIntervalMS), nil
 }
+
+// deliverySettings copies the validated current session's policy; the actor
+// is its only delivery reader and never reads configuration files.
+func (room *Room) deliverySettings() settings.Settings {
+	current := room.currentSession()
+	return current.settings.Values.Settings(settings.Defaults().DormantProbeIntervalMS)
+}
