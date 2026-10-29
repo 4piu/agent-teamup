@@ -108,7 +108,8 @@ func (control *controller) handleTeamupEvent(ctx context.Context, event teamup.E
 			return fatal(errors.New("live runtime update carried a durable ID"))
 		}
 		var runtime struct {
-			State string `json:"state"`
+			State           string `json:"state"`
+			IdleGraceActive bool   `json:"idle_grace_active"`
 		}
 		if json.Unmarshal(event.Data, &runtime) != nil || (runtime.State != "ready" && runtime.State != "stopping") {
 			return fatal(errors.New("invalid live runtime update"))
