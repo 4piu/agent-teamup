@@ -402,6 +402,12 @@ func (connector *Connector) receiptResultWithSettings(ctx context.Context, reque
 	if err != nil {
 		return nil, nil, err
 	}
+	if _, status := value.(statusOutput); connector.byoc && status {
+		rendered, err = appendOwnStatusProblems(rendered, room, presentation)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if room != nil {
 		if initial, ok := value.(attachOutput); ok && initial.RoomInstructions != nil {
 			if pending := room.PendingRoomInstructions(); pending != nil && pending.Instructions.Equal(*initial.RoomInstructions) {
