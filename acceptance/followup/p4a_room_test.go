@@ -281,9 +281,13 @@ func (f *fixture) p4DismissalRows(member string) {
 		f.t.Fatalf("P4A_SETUP_FAILURE: save SQL proof: %v", err)
 	}
 	f.t.Logf("A30 C-24f SQL proof: %s", data)
-	// FU_EVIDENCE_DIR keeps the copy and its proof after a passing run,
-	// when the fixture itself is removed.
-	if dir := os.Getenv("FU_EVIDENCE_DIR"); dir != "" {
+	// The copy and its proof are kept by default, outside the fixture that a
+	// passing run removes: in FU_EVIDENCE_DIR, else <scratch>/evidence.
+	dir := os.Getenv("FU_EVIDENCE_DIR")
+	if dir == "" {
+		dir = filepath.Join(scratchParent(), "evidence")
+	}
+	{
 		keep := filepath.Join(dir, strings.ReplaceAll(f.t.Name(), "/", "_"))
 		if err := os.MkdirAll(keep, 0o700); err != nil {
 			f.t.Fatalf("P4A_SETUP_FAILURE: evidence dir: %v", err)
@@ -297,6 +301,7 @@ func (f *fixture) p4DismissalRows(member string) {
 				f.t.Fatalf("P4A_SETUP_FAILURE: keep %s: %v", name, err)
 			}
 		}
+		f.t.Logf("A30 C-24f SQL evidence kept in %s", keep)
 	}
 	if records != 0 || members != 1 {
 		f.t.Fatalf("P4A_PRODUCT_FAILURE: dismissal copy has client_records=%d members=%d; want 0 and 1", records, members)

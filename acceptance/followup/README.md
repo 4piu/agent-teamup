@@ -35,3 +35,22 @@ real core responses; it observes bootstrap/DELETE while the actor makes real
 paired/activated launcher requests. The final oracle checks 409/code/exact
 sentence, exact closed-handle 401 and 60 s without a second bootstrap. The
 first wrong response stops immediately, preserving baseline failure.
+
+## P4a-2 connector slice run
+
+`p4a2_connector_test.go` (tags `acceptance p4a2seam`) and `p4a2_wire_test.go`
+(tag `acceptance`). The slice cases together take 10 to 15 minutes, more than
+`go test`'s default 10 minute timeout, so the package always gets an explicit
+budget, and C-33 (about 3.5 min, 10 000 sends) runs on its own:
+
+    FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> FU_SCRATCH=<scratch> \
+      go test -tags 'acceptance p4a2seam' -count=1 -timeout 45m \
+        -run '^TestP4a2' -skip '^TestP4a2C33Holiday$' -v ./acceptance/followup
+    FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> FU_SCRATCH=<scratch> \
+      go test -tags 'acceptance p4a2seam' -count=1 -timeout 10m \
+        -run '^TestP4a2C33Holiday$' -v ./acceptance/followup
+
+Evidence: C-22 (and P4a C-24f) keep their VACUUM INTO copy and SQL proof in
+`$FU_EVIDENCE_DIR/<test>/`, by default `<scratch>/evidence/<test>/`, also
+after a pass. Remove that folder with the run's other evidence when the run's
+record is closed.
