@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,9 +14,25 @@ import (
 
 const (
 	queueCommandTimeout = 30 * time.Second
+	queueOutputCapacity = 64 << 10
 	// Linux MAX_ARG_STRLEN includes the terminating NUL byte.
 	ownQueueCapacity = 131071
 )
+
+// Keep the first bounded output from each pipe while draining every byte, so
+// a noisy child neither grows connector memory nor blocks on a full pipe.
+type queueOutputBuffer struct {
+	data [queueOutputCapacity]byte
+	used int
+}
+
+func (b *queueOutputBuffer) String() string { return string(b.data[:b.used]) }
+
+func (b *queueOutputBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	b.used += copy(b.data[b.used:], p)
+	return n, nil
+}
 
 // ownQueuePort hands the shared actor's saved FMT-31 batch to Codex. The
 // native queue owns turn-boundary scheduling; observed activity never gates it.
@@ -63,7 +78,7 @@ func runNativeQueue(parent context.Context, binary, subject, message string) nat
 	ctx, cancel := context.WithTimeout(parent, queueCommandTimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, binary, "queue", "--thread", subject, "--message", message)
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr queueOutputBuffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Start(); err != nil {
 		return nativeQueueOutcome{state: "failed", code: "native_not_started", summary: fmt.Sprintf("Codex couldn't be started: %s.", err)}

@@ -26,6 +26,7 @@ func TestP4cOwnQueueContractOutcomes(t *testing.T) {
 		{"refused exit", `printf 'queue unavailable\nsecond line\n' >&2; exit 7`, "failed", "Codex didn't accept the mail: queue unavailable."},
 		{"refused receipt", `printf 'not queued\n'; printf 'no receipt\nprivate detail\n' >&2`, "failed", "Codex didn't confirm the mail was queued."},
 		{"empty id", `printf 'Queued message \n'; printf 'missing id\n' >&2`, "failed", "Codex didn't confirm the mail was queued."},
+		{"refused without stderr", `exit 23`, "failed", "Codex didn't accept the mail (exit 23)."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := runNativeQueue(context.Background(), ownQueueScript(t, tc.body), testThreadID, "mail")
@@ -34,6 +35,35 @@ func TestP4cOwnQueueContractOutcomes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestP4cOwnQueueTimeoutDiagnostic(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	got := runNativeQueue(ctx, ownQueueScript(t, "exec sleep 30"), testThreadID, "mail")
+	if got.state != "outcome_unknown" || got.summary != "Codex didn't answer within 30 s; the mail will be handed over again." {
+		t.Fatalf("timeout = %+v", got)
+	}
+}
+
+func TestP4cOwnQueueOutputBuffersAreBounded(t *testing.T) {
+	t.Run("stdout", func(t *testing.T) {
+		body := `head -c 65536 /dev/zero | tr '\000' x
+printf '\nQueued message beyond-limit\n'`
+		got := runNativeQueue(context.Background(), ownQueueScript(t, body), testThreadID, "mail")
+		if got.state != "failed" || got.summary != "Codex didn't confirm the mail was queued." {
+			t.Fatalf("receipt beyond stdout bound = %+v", got)
+		}
+	})
+	t.Run("stderr", func(t *testing.T) {
+		body := `head -c 131072 /dev/zero | tr '\000' x >&2
+exit 5`
+		got := runNativeQueue(context.Background(), ownQueueScript(t, body), testThreadID, "mail")
+		want := "Codex didn't accept the mail: " + strings.Repeat("x", 64<<10) + "."
+		if got.state != "failed" || got.summary != want {
+			t.Fatalf("stderr outcome = %s, diagnostic bytes = %d, want %d", got.state, len(got.summary), len(want))
+		}
+	})
 }
 
 func TestP4cOwnQueueExecFailureIsRefusedWithDiagnostic(t *testing.T) {
