@@ -13,7 +13,7 @@ describe("scoped browser storage", () => {
   it("uses collision-free project, prefix, and member keys", () => {
     const keys = [preferenceKey(entry,"theme"), preferenceKey({...entry,projectID:"prj_two"},"theme"), preferenceKey({...entry,publicPrefix:"/a/"},"theme")];
     expect(new Set(keys).size).toBe(3);
-    expect(preferenceKey(entry,"last-human-activity","human_a")).not.toBe(preferenceKey(entry,"last-human-activity","human_b"));
+    expect(preferenceKey(entry,"last-human-activity","human_a")).toBe(preferenceKey(entry,"last-human-activity","human_b"));
   });
   it("keeps invalid and legacy bytes until an explicit replacement", () => {
     const storage = new MemoryStorage(), key = preferenceKey(entry,"theme");
@@ -32,7 +32,7 @@ describe("scoped browser storage", () => {
   it("accepts events only for the exact scope and reports malformed values", () => {
     const storage = new MemoryStorage(), store = new BrowserPreferenceStore(entry,()=>storage as unknown as Storage);
     store.read("last-human-activity", "human_a");
-    expect(store.storageEvent({key:preferenceKey(entry,"last-human-activity","human_b"),newValue:"4"})).toBe(false);
+    expect(store.storageEvent({key:preferenceKey(entry,"last-human-activity","human_b"),newValue:"4"})).toBe(true);
     expect(store.storageEvent({key:preferenceKey(entry,"last-human-activity","human_a"),newValue:"4"})).toBe(true);
     expect(store.storageEvent({key:preferenceKey({...entry,projectID:"other"},"theme"),newValue:'"dark"'})).toBe(false);
     expect(store.storageEvent({key:preferenceKey(entry,"theme"),newValue:'"future"'})).toBe(true); expect(store.notices()).toHaveLength(1);

@@ -1,3 +1,4 @@
+import {MemberPresence} from "./member-presence";
 import {useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode} from "react";
 import {Avatar} from "./avatar";
 import {connectorBuildDiffers, connectorBuildNote} from "./composition";
@@ -59,7 +60,8 @@ export function MemberCardHeader({member, binding, titleID, onClose}: {member: M
       <strong id={titleID} className="member-card-name" data-detect-ignore>{member.display_name}</strong>
       {member.description && <p className="member-card-description">{member.description}</p>}
       <div className="member-card-chips">
-        <Badge tone={badge.tone} dot={badge.label === "Working"}>{badge.label}</Badge>
+        {member.kind !== "human" && <Badge tone={badge.tone} dot={badge.label === "Working"}>{badge.label}</Badge>}
+        <MemberPresence member={member}/>
         {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}
       </div>
     </div>

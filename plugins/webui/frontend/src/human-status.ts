@@ -17,7 +17,6 @@ export class AutoAway {
   private minutes = 0;
   private status?: HumanStatus;
   private lastActivity: number;
-  private lastWritten = 0;
   private restore = false;
   private stopped = false;
   constructor(private readonly clock: AwayClock, private readonly send: (state: HumanStatusState, signal: AbortSignal) => Promise<HumanStatus>) {
@@ -31,16 +30,18 @@ export class AutoAway {
     if (this.status?.state === status?.state && this.status?.automatic === status?.automatic && this.status?.updated_at === status?.updated_at) return;
     this.status = status ?? undefined; this.arm();
   }
-  sharedActivity() { this.arm(); }
+  sharedActivity() { this.restoreOnActivity(); this.arm(); }
   activity() {
     if (this.stopped) return;
     this.lastActivity = this.clock.now();
-    // Input can fire at pointer-frame frequency. Share at most once/second;
-    // at the shortest five-minute idle interval this costs at most 1s skew.
-    if (this.lastActivity - this.lastWritten >= 1000) { this.lastWritten = this.lastActivity; this.clock.writeActivity(this.lastActivity); }
+    this.clock.writeActivity(this.lastActivity);
+    this.restoreOnActivity();
+    this.arm();
+  }
+  private restoreOnActivity() {
+    if (this.stopped || !this.minutes) return;
     if (this.pending?.state === "away") this.restore = true;
     else if (!this.pending && this.status?.state === "away" && this.status.automatic) this.request("available");
-    this.arm();
   }
   stop() { this.stopped = true; this.epoch++; this.pending?.abort.abort(); if (this.timer !== undefined) this.clock.cancel(this.timer); }
   private arm() {
@@ -66,11 +67,11 @@ export class AutoAway {
       this.pending = undefined;
       if (this.restore && status.state === "away" && status.automatic) { this.restore = false; this.request("available"); }
       else { this.restore = false; this.arm(); }
-    }).catch(() => {
+    }).catch((error) => {
       if (epoch !== this.epoch || this.stopped) return;
       this.pending = undefined; this.restore = false;
-      // Best-effort background changes fail silently: an on-demand room may
-      // be stopped. No retry loop; activity/status changes re-evaluate.
+      console.warn("Automatic status change was refused.", error);
+      // No retry loop; activity/status changes re-evaluate.
     });
   }
 }

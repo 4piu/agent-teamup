@@ -1,3 +1,4 @@
+import {MemberPresence} from "./member-presence";
 import {useEffect, useMemo, useState, useSyncExternalStore} from "react";
 import {conversationAccess} from "./conversation";
 import {MemberAvatar} from "./member-card";
@@ -33,9 +34,10 @@ export function MemberRow({member, controller, room, channelName, preload, reord
     <div className="person-body">
       <div className="person-head">
         <strong className="person-name" title={member.display_name} data-detect-ignore>{member.display_name}</strong>
-        <Badge tone={badge.tone} dot={badge.label === "Working"} busy={badge.busy} className="person-badge">{badge.label}</Badge>
+        {member.kind !== "human" && <Badge tone={badge.tone} dot={badge.label === "Working"} busy={badge.busy} className="person-badge">{badge.label}</Badge>}
         <MemberMenu member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id)} onMessage={onMessage} />
       </div>
+      <small><MemberPresence member={member}/></small>
       {fact && <p className="person-fact" data-kind={fact.kind} data-warn={fact.warn || undefined} data-stale={fact.stale || undefined}>
         <span className="person-fact-text" title={fact.text}>{fact.text}</span>
         {fact.at && <><span className="person-fact-dot" aria-hidden="true">·</span><Time className="person-fact-time" value={fact.at} /></>}

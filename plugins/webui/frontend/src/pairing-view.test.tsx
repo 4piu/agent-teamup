@@ -8,7 +8,7 @@ it("verification exposes one native raw code field and no device-name field befo
     expect(markup.match(/<input /g)).toHaveLength(1);
     expect(markup).toContain('placeholder="XXXX-XXXX"');expect(markup).toContain('autoComplete="one-time-code"');
     expect(markup).toContain('inputMode="text"');expect(markup).not.toContain('maxLength=');
-    expect(markup).not.toContain('aria-label="Browser name"');expect(markup).toContain('>Verify</button>');
+    expect(markup).not.toContain('aria-label="Browser name"');expect(markup).toContain('>Pair browser</button>');
     expect(markup).not.toContain('Windows - Chrome');
   } finally {vi.unstubAllGlobals();}
 });
@@ -17,6 +17,6 @@ it("a proof-only retry exposes no code redemption action", () => {
   try {
     const markup = renderToStaticMarkup(<PairingView entry={{projectID:"p",publicPrefix:"/public/"}} retryLocator={`/public/c/${"n".repeat(43)}/`} initialError="Could not return to the project. Try again." onComplete={() => {}} />);
     expect(markup).toContain('aria-label="Return to project"');expect(markup).toContain('>Try again</button>');
-    expect(markup).not.toContain('aria-label="Enter code"');expect(markup).not.toContain('>Verify</button>');
+    expect(markup).not.toContain('aria-label="Enter code"');expect(markup).not.toContain('>Pair browser</button>');
   } finally {vi.unstubAllGlobals();}
 });

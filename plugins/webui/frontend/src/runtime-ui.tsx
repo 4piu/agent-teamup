@@ -376,7 +376,7 @@ function WorkerCard({member, binding, service, commands, controller, disabled}: 
 function RoomStatus({member}: {member: Member}) {
   const activity = member.activity;
   return <dl className="room-status">
-    <div><dt>Presence</dt><dd>{humanize(member.presence)}{member.presence !== "online" && member.last_online_at ? ` · last online ${formatTime(member.last_online_at)}` : ""}</dd></div>
+    <div><dt>Presence</dt><dd>{humanize(member.presence)}{member.presence !== "online" && member.last_online_at ? ` · last seen ${formatTime(member.last_online_at)}` : ""}</dd></div>
     <div><dt>Activity</dt><dd data-historical={activity?.historical} title={activity?.historical ? "Last observed state of an earlier session." : undefined}>{activity ? activityLabel(activity) : "Not reported yet"}</dd></div>
   </dl>;
 }

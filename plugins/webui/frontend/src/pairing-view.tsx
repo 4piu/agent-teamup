@@ -5,7 +5,7 @@ import {createBrowserTransport, HTTPError, TransportResponseLostError} from "./t
 import {TrustedClientsStore, normalizedBrowserName} from "./trusted-clients";
 import {defaultBrowserName, normalizedPairingCode} from "./pairing-input";
 import {Button, Input} from "./ui";
-import {formatTime} from "./time-format";
+
 
 type Props = {entry: ProjectEntry; initialError?: string; retryLocator?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
 const storageNotice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
@@ -49,7 +49,9 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
     try {await operation();}
     catch (reason) {
       const reset = reason instanceof HTTPError ? (reason.document as {error?: {reset_at?: string}})?.error?.reset_at : undefined;
-      setError(reset ? `Pairing is locked until ${formatTime(reset)}.` : authMessage(reason, "Could not connect. Try again."));
+      setError(reason instanceof HTTPError && (reason.document as {error?: {code?: string}})?.error?.code === "pairing_locked" && reset
+        ? `Too many wrong pairing codes. Pairing reopens at ${new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(new Date(reset))}.`
+        : authMessage(reason, "Could not connect. Try again."));
     } finally {busy.current = false;setPending(false);}
   };
   const submit = () => {
@@ -96,7 +98,7 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
         onKeyDown={event => {if (event.key === "Enter" && (event.nativeEvent.isComposing || composing.current)) event.preventDefault();}} />
       <p id="pairing-code-help" className="pairing-help">Enter the eight-character code shown by Teamup, for example XXXX-XXXX.</p>
       {codeError && <p id="pairing-code-error" role="alert" className="pairing-error">{codeError}</p>}
-      <Button variant="outline" type="submit" disabled={pending}>{pending ? "Verifying…" : "Verify"}</Button>
+      <Button variant="outline" type="submit" disabled={pending}>{pending ? "Pairing…" : "Pair browser"}</Button>
     </>}
     {receipt && <Button variant="outline" type="button" disabled={pending} onClick={() => void run(async () => {setAccess(await connect(receipt));})}>{pending ? "Connecting…" : "Try again"}</Button>}
     {error === uncertainPairing && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>Return to project</Button>}

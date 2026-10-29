@@ -19,7 +19,7 @@ it("marks idle away and restores only on real activity", async () => {
   const {machine, send} = setup();
   await vi.advanceTimersByTimeAsync(299_999); expect(send).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1); expect(send).toHaveBeenCalledWith("away", expect.any(AbortSignal));
-  machine.observe(status("away", true)); machine.configure(0);
+  machine.observe(status("away", true));
   expect(send).toHaveBeenCalledTimes(1);
   machine.activity(); await Promise.resolve(); expect(send).toHaveBeenLastCalledWith("available", expect.any(AbortSignal));
   machine.stop();
@@ -46,7 +46,7 @@ it("changing the interval aborts and ignores an old result; rendering does not r
   finish(status("away", true)); await Promise.resolve();
   await vi.advanceTimersByTimeAsync(600_000); expect(send).toHaveBeenCalledTimes(1);
   machine.observe(status("away", true)); expect(send).toHaveBeenCalledTimes(1);
-  machine.activity(); await Promise.resolve(); expect(send).toHaveBeenCalledTimes(2); machine.stop();
+  machine.activity(); await Promise.resolve(); expect(send).toHaveBeenCalledTimes(1); machine.stop();
 });
 it("activity during an in-flight away restores after it settles, not before", async () => {
   const {machine, send} = setup(); let finish!: (value: HumanStatus) => void;

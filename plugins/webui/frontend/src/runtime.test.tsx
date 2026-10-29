@@ -188,7 +188,7 @@ describe("managed Pause controls", () => {
 
   it("shows room presence and historical activity beside, not instead of, the manager facts", () => {
     const markup = renderBinding({...binding("bnd_1", "mem_a"), turn_state: "idle"});
-    expect(markup).toContain("<dt>Presence</dt><dd>Offline · last online");
+    expect(markup).toContain("<dt>Presence</dt><dd>Offline · last seen");
     expect(markup).toContain('<dt>Activity</dt><dd data-historical="true" title="Last observed state of an earlier session.">Idle</dd>');
     expect(markup).toContain("Turn: idle");
   });

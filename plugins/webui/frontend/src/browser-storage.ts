@@ -46,7 +46,8 @@ function valid<K extends PreferenceName>(name: K, value: unknown): value is Pref
 }
 
 export function preferenceKey(entry: ProjectEntry, name: PreferenceName, memberID?: string): string {
-  if (name === "last-human-activity" && !memberID) throw new Error("Human activity requires a member ID.");
+  if (name === "auto-away-minutes") return "teamup.autoAwayMinutes";
+  if (name === "last-human-activity") return "teamup.lastActivityAt";
   return `teamup.webui.v1:${JSON.stringify(memberID ? [entry.projectID, entry.publicPrefix, name, memberID] : [entry.projectID, entry.publicPrefix, name])}`;
 }
 /** Strict authority-boundary key. Locator values never enter the preference fallback. */
@@ -59,7 +60,6 @@ export class BrowserPreferenceStore {
   private loaded = new Set<string>();
   private problems = new Map<string, Problem>();
   private listeners = new Set<() => void>();
-  private activityMembers = new Set<string>();
   private revision = 0;
   private persistent = true;
   constructor(readonly entry: ProjectEntry, private readonly storage: () => Storage = () => window.localStorage) {}
@@ -67,7 +67,6 @@ export class BrowserPreferenceStore {
   snapshot = () => this.revision;
   notices(): string[] { return [...this.problems.values()].map(p => !p.name?"A browser preference storage event was malformed and was ignored.":p.kind === "invalid" ? `${labels[p.name]} has an invalid saved value and is using its default.` : `${labels[p.name]} is not saved in this browser; the change lasts for this tab.`); }
   read<K extends PreferenceName>(name: K, memberID?: string): PreferenceValues[K] {
-    if (name === "last-human-activity" && memberID) this.activityMembers.add(memberID);
     const key = preferenceKey(this.entry, name, memberID);
     let raw: string | null = this.memory.get(key) ?? null;
     if (this.persistent&&!this.loaded.has(key)) try { raw = this.storage().getItem(key);this.loaded.add(key);if(raw===null)this.memory.delete(key);else this.memory.set(key,raw); } catch { this.persistent = false; this.problem({id:key,name,kind:"unsaved"}); }
@@ -77,13 +76,21 @@ export class BrowserPreferenceStore {
     return defaults[name] as PreferenceValues[K];
   }
   write<K extends PreferenceName>(name: K, value: PreferenceValues[K], memberID?: string): void {
-    if (name === "last-human-activity" && memberID) this.activityMembers.add(memberID);
     const key = preferenceKey(this.entry, name, memberID), raw = JSON.stringify(value);
     this.memory.set(key, raw);this.loaded.add(key);
     if (this.persistent) try { this.storage().setItem(key, raw); this.problems.delete(key); this.emit(); return; } catch { this.persistent = false; }
     this.problem({id: key, name, kind: "unsaved"}); this.emit();
   }
   storageEvent(event: Pick<StorageEvent, "key" | "newValue">): boolean {
+    const sharedName = event.key === "teamup.autoAwayMinutes" ? "auto-away-minutes" : event.key === "teamup.lastActivityAt" ? "last-human-activity" : undefined;
+    if (sharedName && event.key) {
+      if (event.newValue !== null) try {
+        if (!valid(sharedName, JSON.parse(event.newValue))) {this.problem({id:event.key,name:sharedName,kind:"invalid"});return true;}
+      } catch {this.problem({id:event.key,name:sharedName,kind:"invalid"});return true;}
+      this.loaded.add(event.key);
+      if (event.newValue === null) this.memory.delete(event.key); else this.memory.set(event.key,event.newValue);
+      this.problems.delete(event.key);this.emit();return true;
+    }
     if (!event.key || !event.key.startsWith("teamup.webui.v1:")) return false;
     let parts: unknown;
     try { parts = JSON.parse(event.key.slice("teamup.webui.v1:".length)); } catch { this.problem({id:"malformed-event",kind:"invalid"});return false; }
@@ -91,11 +98,8 @@ export class BrowserPreferenceStore {
     if(parts[0]!==this.entry.projectID||parts[1]!==this.entry.publicPrefix)return false;
     if(typeof parts[2]!=="string"||!Object.prototype.hasOwnProperty.call(defaults,parts[2])){this.problem({id:"malformed-event",kind:"invalid"});return false;}
     const name = parts[2] as PreferenceName;
-    if(name==="last-human-activity"){
-      const member=parts[3];if(typeof member!=="string"){this.problem({id:"malformed-event",kind:"invalid"});return false;}
-      if(!this.activityMembers.has(member))return false;
-      if(parts.length!==4){this.problem({id:preferenceKey(this.entry,name,member),name,kind:"invalid"});return false;}
-    }else if(parts.length!==3){this.problem({id:preferenceKey(this.entry,name),name,kind:"invalid"});return false;}
+    if(name === "last-human-activity" || name === "auto-away-minutes") return false;
+    if(parts.length!==3){this.problem({id:preferenceKey(this.entry,name),name,kind:"invalid"});return false;}
     if (event.newValue !== null) try { if (!valid(name, JSON.parse(event.newValue))) { this.problem({id:event.key,name,kind:"invalid"}); return true; } } catch { this.problem({id:event.key,name,kind:"invalid"}); return true; }
     this.loaded.add(event.key);if(event.newValue===null)this.memory.delete(event.key);else this.memory.set(event.key,event.newValue);this.problems.delete(event.key); this.emit(); return true;
   }
