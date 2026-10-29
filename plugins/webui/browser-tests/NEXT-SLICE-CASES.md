@@ -1,5 +1,7 @@
 # Next Web UI slice tester cases
 
+Changelog: 2026-10-29 — R-41 attachment/retry case keeps its limit/file property: disabled Send and exact line during loss, then reconnect, explicit send and byte/hash metadata readback. Existing config fault matchers use pathnames under S5. Source: msg_ac5qq94m63rxpszvhgx1rz7kvc.
+
 Changelog: 2026-10-29 — R-8 project read errors assert the exact shared500 sentence plus Retry and exclude raw server text, under Claude-PM’s in-place ruling relayed by msg_ac5qq94m63rxpszvhgx1rz7kvc.
 
 Changelog: 2026-10-29 — the approved 12-key rerun at233a1234 validates the pathname fixture correction: eight PASS, four expected R-10 RED, no fixture failures. Source: Delivery grant msg_7a8jaz9mp6w45sz6g94vag8hn8 and mock-legacy/run-04.
