@@ -63,14 +63,16 @@ type p4cOwnRoom struct {
 // line first), silent (exit 3, no stderr), noline or hang.
 const fakeCodex = `#!/bin/sh
 dir=%q
+# The mode is read before the call is published, so a test that changes the
+# mode once it sees this call never changes how this call answers.
+mode=$(cat "$dir/mode" 2>/dev/null || echo accept)
 n=$(ls "$dir" | grep -c '\.args$')
 n=$((n+1))
 printf '%%s\n' "$1" "$2" "$3" "$4" > "$dir/call-$n.args.tmp"
 echo $# > "$dir/call-$n.argc"
 if [ "$1" = queue ]; then printf '%%s' "$5" > "$dir/call-$n.msg"; fi
-mv "$dir/call-$n.args.tmp" "$dir/call-$n.args"
 echo $$ > "$dir/call-$n.pid"
-mode=$(cat "$dir/mode" 2>/dev/null || echo accept)
+mv "$dir/call-$n.args.tmp" "$dir/call-$n.args"
 if [ "$1" != queue ]; then echo "fake codex: no $1" >&2; exit 64; fi
 case "$mode" in
 accept) printf 'Queued message q%%s for thread %%s.\n' "$n" "$3" ;;
