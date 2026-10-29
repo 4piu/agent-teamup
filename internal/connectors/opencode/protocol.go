@@ -286,11 +286,13 @@ func persistentRoomWithProfile(parent context.Context, subject, expectedRoomID s
 	if err != nil {
 		return nil, err
 	}
+	if managed != nil {
+		parent = connectorchat.Passive(parent)
+	}
 	return localroom.New(parent, localroom.Options{
 		ManagedContext: managed,
 		// A managed worker's startup attachment is not a use: its manager
 		// runs inside the running server.
-		PassiveStartup: managed != nil,
 		Profile:        profile,
 		ExpectedRoomID: expectedRoomID,
 		Subject:        subject, NativeSupport: connectorchat.NativeSupport{Queue: true, Steer: true},

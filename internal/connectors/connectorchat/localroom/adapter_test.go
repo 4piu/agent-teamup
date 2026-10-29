@@ -27,7 +27,7 @@ func TestSetupCancellationDoesNotCancelRoomLifetime(t *testing.T) {
 		t.Fatalf("setup cancellation retired the room: %v", err)
 	}
 	probes, ensures, _, _ := core.counts()
-	if probes != 1 || ensures != 0 {
+	if probes != 0 || ensures != 1 {
 		t.Fatalf("setup intent: probes=%d ensures=%d", probes, ensures)
 	}
 }

@@ -137,8 +137,8 @@ func TestBootstrapRejectsEveryInvalidSettingsShapeWithTheFrozenError(t *testing.
 				if err := room.Close(context.Background()); err != nil {
 					t.Fatal(err)
 				}
-				if server.count("DELETE /v1/session") != 0 {
-					t.Fatalf("valid control Close deleted a session: %v", server.seen())
+				if server.count("DELETE /v1/session TeamupSession ses_bad") != 1 {
+					t.Fatalf("valid control Close must delete the held session once: %v", server.seen())
 				}
 				return
 			}

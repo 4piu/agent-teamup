@@ -105,7 +105,7 @@ func newCodexRoom(lifetime, setup context.Context, codexBinary string, driver Ma
 			return nil, err
 		}
 		options.ManagedContext = &value
-		options.PassiveStartup = true
+		setup = connectorchat.Passive(setup)
 	}
 	shared, err := localroom.NewWithSetup(lifetime, setup, options)
 	if err != nil {

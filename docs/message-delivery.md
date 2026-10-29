@@ -124,8 +124,24 @@ until Seen next succeeds. Connector records contain bounded metadata, with a
 | Definitively refused Seen | `Seen not recorded for <id>: <reason>.` |
 | Pending Seen IDs dropped | `Seen could not be recorded for <n> messages: the room did not accept Seen reports.` |
 | Record rejected as oversized | `Delivery record could not be saved: <bytes> bytes is over the room's 65536-byte limit.` |
+| Tool call cannot connect within 30 seconds | `The room isn't reachable right now. Try again.` |
 
 Waiting-count text uses singular or plural and `new` when no item is shown.
 The Seen-loss log is written once per episode; its persistent warning shows the
 cumulative number dropped. A successful Seen clears that episode. A successful
 record save clears the oversized-record diagnostic.
+
+## Connection recovery
+
+The connector starts the room on demand on its first attachment and retries
+until connected or refused. Reconnects attach to the existing membership;
+they never join it again. A tool call while the connector is reconnecting
+requests an immediate attempt, starts the room on demand, and waits up to
+30 seconds for a connected session. That wait is an internal bound. A refusal
+keeps its own text; an expired wait uses the text in the table above.
+
+Old connection responses and events cannot become delivery receipts or change
+the replacement connection. Reconnecting keeps issued sessions until the room
+replaces or expires them. On connector exit, it closes only the session it
+currently holds, with a best-effort request bounded to two seconds, so its
+member goes offline promptly. It never deletes sessions during a reconnect.

@@ -33,11 +33,6 @@ type Options struct {
 	InitialStatus     AgentStatus
 	RequestTimeout    time.Duration
 	HeartbeatInterval time.Duration
-	// PassiveStartup makes the first attachment passive: it only finds a
-	// running server and never starts one. Owners set it for a startup
-	// lookup, and managed workers always, because their manager runs inside
-	// a running server. Later tool calls keep their own intent.
-	PassiveStartup bool
 	// DormantProbeInterval overrides the project's dormant_probe_interval_ms,
 	// for tests. Zero reads the project setting each time the room goes
 	// dormant.

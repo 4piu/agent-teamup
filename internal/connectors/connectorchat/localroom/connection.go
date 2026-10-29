@@ -28,7 +28,116 @@ type connectionFrame struct {
 	err        error
 }
 
-var errSessionRetired = errors.New("Teamup request belongs to a retired session")
+var errRoomUnreachable = errors.New("The room isn't reachable right now. Try again.")
+
+// Distinct internal receipt fence, with the frozen safe text at the tool edge.
+var errSessionRetired = fmt.Errorf("%w", errRoomUnreachable)
+
+func (room *Room) broadcastConnectionLocked() {
+	if room.connectionChanged != nil {
+		close(room.connectionChanged)
+	}
+	room.connectionChanged = make(chan struct{})
+}
+
+// awaitConnected admits no work on retained/retired authority. The one wake
+// requests an immediate actor attempt; callers never bootstrap themselves.
+func (room *Room) awaitConnected(ctx context.Context) error {
+	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	requested := false
+	for {
+		room.mu.Lock()
+		if room.closed {
+			room.mu.Unlock()
+			return room.closedErr()
+		}
+		if room.connectionState == connectionConnected && room.connected && room.session.handle != "" {
+			room.mu.Unlock()
+			return nil
+		}
+		if room.connectionChanged == nil {
+			room.connectionChanged = make(chan struct{})
+		}
+		if room.attemptNow == nil {
+			room.attemptNow = make(chan struct{}, 1)
+		}
+		changed := room.connectionChanged
+		if !requested {
+			room.foregroundPending = true
+			select {
+			case room.attemptNow <- struct{}{}:
+			default:
+			}
+			requested = true
+		}
+		room.mu.Unlock()
+		select {
+		case <-changed:
+		case <-wait.Done():
+			if err := room.closedErr(); err != nil {
+				return err
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errRoomUnreachable
+		}
+	}
+}
+
+func (room *Room) takeForegroundRequest() bool {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	requested := room.foregroundPending
+	room.foregroundPending = false
+	if requested {
+		select {
+		case <-room.attemptNow:
+		default:
+		}
+	}
+	return requested
+}
+
+func (room *Room) holdIssuedSession(current session) bool {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.closed || current.generation != room.session.generation {
+		return false
+	}
+	room.session = current
+	return true
+}
+
+// While retrying an already-issued step, a foreground use performs discovery
+// through Ensure and keeps the handle. The same actor then retries that step.
+func (room *Room) ensureForeground(ctx context.Context, current *session) error {
+	if !room.takeForegroundRequest() {
+		return nil
+	}
+	connect := room.connectSession
+	if connect == nil {
+		connect = connectRoom
+	}
+	client, err := connect(connectorchat.Use(ctx), room.options)
+	if err != nil {
+		return err
+	}
+	old := current.client
+	current.client = client
+	if !room.holdIssuedSession(*current) {
+		client.CloseIdleConnections()
+		if err := room.closedErr(); err != nil {
+			return err
+		}
+		return errSessionRetired
+	}
+	if old != nil && old != client {
+		old.CloseIdleConnections()
+	}
+	return nil
+}
 
 type attachmentAction uint8
 
@@ -83,7 +192,7 @@ func (room *Room) retireGeneration() bool {
 	room.eventsWatch++
 	room.connected, room.eventsConnected = false, false
 	room.eventsGeneration = 0
-	if room.session.generation == 0 {
+	if room.session.generation == 0 || room.connectionReady != nil {
 		room.connectionState = connectionConnecting
 	} else {
 		room.connectionState = connectionReconnecting
@@ -92,6 +201,7 @@ func (room *Room) retireGeneration() bool {
 	// lives in attachment; an old handle cannot be used by a new-generation call.
 	room.session = session{generation: room.session.generation + 1}
 	room.normalWake, room.priorityWake = nil, nil
+	room.broadcastConnectionLocked()
 	return true
 }
 
@@ -116,15 +226,20 @@ func (room *Room) waitConnectionRetry(ctx context.Context) error {
 		return ctx.Err()
 	case <-timer.C:
 		return nil
+	case <-room.attemptNow:
+		return nil
 	}
 }
 
-func (room *Room) retryAttachmentStep(ctx context.Context, step func() error) error {
+func (room *Room) retryAttachmentStep(ctx context.Context, current *session, step func(context.Context, session) error) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := step()
+		err := room.ensureForeground(ctx, current)
+		if err == nil {
+			err = step(ctx, *current)
+		}
 		if err == nil {
 			return nil
 		}
@@ -169,6 +284,9 @@ func (room *Room) connectionLoop(ctx context.Context) {
 	if room.connectionSignal == nil {
 		room.connectionSignal = make(chan connectionSignal, 1)
 	}
+	if room.attemptNow == nil {
+		room.attemptNow = make(chan struct{}, 1)
+	}
 	room.mu.Unlock()
 	for ctx.Err() == nil && !room.isClosed() {
 		if room.currentSession().client == nil || !room.sessionConnected() && room.currentSession().handle == "" {
@@ -178,7 +296,12 @@ func (room *Room) connectionLoop(ctx context.Context) {
 			}
 		}
 		current := room.currentSession()
-		stream, finish, err := room.openEvents(ctx, current)
+		var stream io.ReadCloser
+		var finish func()
+		err := room.ensureForeground(ctx, &current)
+		if err == nil {
+			stream, finish, err = room.openEvents(ctx, current)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -210,6 +333,12 @@ func (room *Room) connectionLoop(ctx context.Context) {
 		room.connectionState = connectionConnected
 		room.connected, room.eventsConnected = true, true
 		room.eventsGeneration = current.generation
+		room.broadcastConnectionLocked()
+		room.foregroundPending = false
+		select {
+		case <-room.attemptNow:
+		default:
+		}
 		if room.connectionReady != nil {
 			close(room.connectionReady)
 			room.connectionReady = nil

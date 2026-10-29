@@ -335,7 +335,7 @@ func TestDormantRefusalFencesAndStops(t *testing.T) {
 	}
 }
 
-// Close during a dormant probe wins: the late session is deleted, not used.
+// Close during a dormant probe wins: the late session is discarded without DELETE.
 func TestCloseDuringDormantProbe(t *testing.T) {
 	core := newFakeCore(t)
 	room := newDormantRoom(t, core)
@@ -448,18 +448,21 @@ func TestConnectProbesForPassiveAndEnsuresForUse(t *testing.T) {
 	}
 }
 
-// An ordinary tool call cannot own a competing attach while the connection
-// actor is recovering. A passive recovery never starts the server.
-func TestUseWhileReconnectingDoesNotOwnAnAttach(t *testing.T) {
+// Foreground use wakes the sole actor, which starts the room on demand.
+func TestUseWhileReconnectingRequestsActorEnsure(t *testing.T) {
 	core := newFakeCore(t)
 	room := newDormantRoom(t, core)
 	_, ensuresAtStart, _, _ := core.counts()
+	generation := room.SessionGeneration()
 	core.setRunning(false)
 	waitDormant(t, "recovery attempt", func() bool { probes, _, _, _ := core.counts(); return probes >= 1 })
-	if _, err := room.Snapshot(context.Background()); err == nil {
-		t.Fatal("disconnected use succeeded")
+	if _, err := room.Snapshot(context.Background()); err != nil {
+		t.Fatalf("foreground recovery=%v", err)
 	}
-	if _, ensures, _, _ := core.counts(); ensures != ensuresAtStart {
-		t.Fatal("ordinary request attached outside the actor")
+	if _, ensures, _, _ := core.counts(); ensures != ensuresAtStart+1 {
+		t.Fatalf("Ensure count=%d expected%d", ensures, ensuresAtStart+1)
+	}
+	if !room.Connected() || room.SessionGeneration() <= generation {
+		t.Fatal("tool ran before successor connected")
 	}
 }

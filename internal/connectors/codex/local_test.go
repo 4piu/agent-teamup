@@ -116,16 +116,16 @@ func TestCodexDeliveryWorkerStopsOnTerminalReattach(t *testing.T) {
 	room.lastStatusRefresh = time.Now()
 	wire.Set("room", "GET", "/v1/snapshot", roomtest.Unauthorized())
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Refusal("member_dismissed"))
-	cleanup := wire.Gate()
-	wire.Set("room", "DELETE", "/v1/session", roomtest.Reply{Status: http.StatusNoContent, Gate: cleanup})
+	wire.Set("room", "DELETE", "/v1/session", roomtest.Reply{Status: http.StatusNoContent})
 	done := make(chan struct{})
 	if err := room.Room.StartWorker(func(ctx context.Context) { defer close(done); room.wakes(ctx) }); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = room.Snapshot(connectorchat.Passive(context.Background()))
-	roomtest.Await(t, cleanup.Entered, "terminal cleanup started")
 	roomtest.Await(t, done, "terminal delivery worker")
-	cleanup.Release()
+	if wire.Count("room", "DELETE", "/v1/session") != 0 {
+		t.Fatal("terminal reattach deleted its retired session")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := room.Close(ctx); err != nil {
@@ -134,8 +134,8 @@ func TestCodexDeliveryWorkerStopsOnTerminalReattach(t *testing.T) {
 	if !errors.Is(room.TerminalCause(), localroom.ErrMemberDismissed) || room.isConnected() {
 		t.Fatal("delivery worker did not fence its attachment")
 	}
-	if wire.Count("room", "POST", "/v1/sessions/agent") != 2 || wire.Count("room", "DELETE", "/v1/session") != 1 {
-		t.Fatal("delivery worker retried or missed cleanup")
+	if wire.Count("room", "POST", "/v1/sessions/agent") != 2 || wire.Count("room", "DELETE", "/v1/session") != 0 {
+		t.Fatal("delivery worker retried or Close deleted a retired session")
 	}
 }
 

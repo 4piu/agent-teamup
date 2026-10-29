@@ -45,9 +45,7 @@ func TestClosedRoomNeverReattaches(t *testing.T) {
 	if err := room.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if seen := recorder.seen(); len(seen) != 0 {
-		t.Fatalf("close requests = %v", seen)
-	}
+	assertExitDelete(t, recorder, "ses_test")
 	_, err := room.Send(context.Background(), connectorchat.SendRequest{IdempotencyKey: "k", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "x"})
 	if !errors.Is(err, errClosed) {
 		t.Fatalf("send after close = %v, want errClosed", err)
@@ -58,22 +56,17 @@ func TestClosedRoomNeverReattaches(t *testing.T) {
 	if reconnectable(errClosed) {
 		t.Fatal("errClosed is reconnectable")
 	}
-	if seen := recorder.seen(); len(seen) != 0 {
-		t.Fatalf("requests after close = %v", seen)
-	}
+	assertExitDelete(t, recorder, "ses_test")
 }
 
-// A bootstrap that finishes after Close is discarded without deleting either
-// the held session or the late issued session, even with an expired caller.
+// Close deletes the held session; a late bootstrap is discarded without DELETE.
 func TestLateBootstrapAfterCloseIsDiscardedWithoutDelete(t *testing.T) {
 	original := &recordingClient{}
 	room := testRoom(original.client())
 	if err := room.Close(expiredContext()); err != nil && !strings.Contains(err.Error(), "loops did not stop") {
 		t.Fatalf("close with an expired caller = %v", err)
 	}
-	if seen := original.seen(); len(seen) != 0 {
-		t.Fatalf("expired caller sent a request: %v", seen)
-	}
+	assertExitDelete(t, original, "ses_test")
 	late := &recordingClient{}
 	current := room.currentSession()
 	err := room.commitSession(late.client(), connectorchat.BootstrapResponse{SessionHandle: "ses_late"}, connectorchat.ContextSnapshot{}, current)
@@ -88,8 +81,8 @@ func TestLateBootstrapAfterCloseIsDiscardedWithoutDelete(t *testing.T) {
 	}
 }
 
-// Close fences a committed session without deleting it.
-func TestPreFenceCommitIsFencedWithoutDelete(t *testing.T) {
+// Close deletes only the currently committed session.
+func TestPreFenceCommitIsFencedAndDeleted(t *testing.T) {
 	room := testRoom((&recordingClient{}).client())
 	replacement := &recordingClient{}
 	response := connectorchat.BootstrapResponse{RoomInstructions: roomPolicyFixture(1, "base policy"), SessionHandle: "ses_new"}
@@ -104,13 +97,11 @@ func TestPreFenceCommitIsFencedWithoutDelete(t *testing.T) {
 	if !room.isClosed() || room.Connected() {
 		t.Fatal("Close did not fence the committed session")
 	}
-	if seen := replacement.seen(); len(seen) != 0 {
-		t.Fatalf("close sent a request for the committed session: %v", seen)
-	}
+	assertExitDelete(t, replacement, "ses_new")
 }
 
-// Close cancels room work and reports a bounded drain failure without HTTP.
-func TestCloseCancelsAndReportsStuckDrainWithoutDelete(t *testing.T) {
+// Close cancels room work, cleans the held session, and bounds the drain.
+func TestCloseCancelsAndReportsStuckDrain(t *testing.T) {
 	recorder := &recordingClient{}
 	room := testRoom(recorder.client())
 	lifetime, cancel := context.WithCancel(context.Background())
@@ -130,10 +121,8 @@ func TestCloseCancelsAndReportsStuckDrainWithoutDelete(t *testing.T) {
 	if lifetime.Err() == nil {
 		t.Fatal("Close did not cancel room work")
 	}
-	if seen := recorder.seen(); len(seen) != 0 {
-		t.Fatalf("close requests = %v", seen)
-	}
-	// The caller bounds the drain; no network cleanup runs.
+	assertExitDelete(t, recorder, "ses_test")
+	// The caller bounds the drain.
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("close took %v", elapsed)
 	}
@@ -142,8 +131,8 @@ func TestCloseCancelsAndReportsStuckDrainWithoutDelete(t *testing.T) {
 	}
 }
 
-// Repeated Close calls remain successful and never contact the server.
-func TestCloseIsStableWithoutDelete(t *testing.T) {
+// Repeated Close calls delete the held session only once.
+func TestCloseIsStableWithOnceOnlyDelete(t *testing.T) {
 	recorder := &recordingClient{}
 	room := testRoom(recorder.client())
 	for i := 0; i < 3; i++ {
@@ -154,7 +143,14 @@ func TestCloseIsStableWithoutDelete(t *testing.T) {
 			t.Fatal("Close did not preserve the closed state")
 		}
 	}
-	if seen := recorder.seen(); len(seen) != 0 {
-		t.Fatalf("repeated Close requests = %v", seen)
+	assertExitDelete(t, recorder, "ses_test")
+}
+
+func assertExitDelete(t *testing.T, recorder *recordingClient, handle string) {
+	t.Helper()
+	seen := recorder.seen()
+	want := "DELETE /v1/session TeamupSession " + handle
+	if len(seen) != 1 || seen[0] != want {
+		t.Fatalf("exit requests = %v, want [%s]", seen, want)
 	}
 }

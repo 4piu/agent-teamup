@@ -20,9 +20,13 @@ func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{AdapterID: ManagedAdapterID, AdapterVersion: ManagedAdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "Claude", Description: "Claude managed conversation"}
 }
 func NewManagedLocalRoom(parent context.Context, subject string, managed connectorchat.ManagedContext) (Room, error) {
-	// A managed worker's startup attachment is not a use.
-	return localroom.New(parent, localroom.Options{Profile: managedBootstrapProfile(), Subject: subject, ManagedContext: &managed,
-		NativeSupport: connectorchat.NativeSupport{Queue: true}, PassiveStartup: true})
+	// The connection actor owns initial on-demand startup and cancellation.
+	room, err := localroom.New(connectorchat.Passive(parent), localroom.Options{Profile: managedBootstrapProfile(), Subject: subject, ManagedContext: &managed,
+		NativeSupport: connectorchat.NativeSupport{Queue: true}})
+	if err != nil {
+		return nil, err
+	}
+	return room, nil
 }
 
 // NewBYOCLocalRoom retains addressed messages without claiming native input.
@@ -40,7 +44,11 @@ func byocProfile() connectorchat.Profile {
 }
 
 func newBYOCLocalRoom(parent context.Context, subject, expectedRoomID string, support connectorchat.NativeSupport) (Room, error) {
-	return localroom.New(parent, localroom.Options{Profile: byocProfile(), Subject: subject, ExpectedRoomID: expectedRoomID, NativeSupport: support})
+	room, err := localroom.New(parent, localroom.Options{Profile: byocProfile(), Subject: subject, ExpectedRoomID: expectedRoomID, NativeSupport: support})
+	if err != nil {
+		return nil, err
+	}
+	return room, nil
 }
 
 // EnrollBYOC performs one explicit join of a Claude conversation.

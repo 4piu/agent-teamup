@@ -108,7 +108,6 @@ func newBYOCRoom(setup, lifetime context.Context, subject, expectedRoomID string
 	options := byocOptions(subject, expectedRoomID)
 	// The setup's intent (a passive startup lookup or a use) governs the
 	// first attachment only; the room's lifetime stays the owner's.
-	options.PassiveStartup = connectorchat.IsPassive(setup)
 	room, err := localroom.New(roomCtx, options)
 	setupEnded := !stop()
 	if err != nil {

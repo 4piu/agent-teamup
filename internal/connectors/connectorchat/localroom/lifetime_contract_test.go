@@ -83,6 +83,10 @@ func newActorLifetimeFixture(t *testing.T) *actorLifetimeFixture {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		f.mu.Lock()
+		beforeClose := len(f.requests)
+		alreadyClosed := f.room.isClosed()
+		f.mu.Unlock()
 		if err := f.room.Close(ctx); err != nil {
 			t.Errorf("fixture Close = %v", err)
 		}
@@ -91,9 +95,9 @@ func newActorLifetimeFixture(t *testing.T) *actorLifetimeFixture {
 		for _, writer := range f.writers {
 			_ = writer.Close()
 		}
-		for _, request := range f.requests {
-			if strings.HasPrefix(request, "DELETE ") {
-				t.Errorf("connector deleted a session: %s", request)
+		for _, request := range f.requests[:beforeClose] {
+			if !alreadyClosed && strings.HasPrefix(request, "DELETE ") {
+				t.Errorf("connector deleted a session before exit: %s", request)
 			}
 		}
 	})

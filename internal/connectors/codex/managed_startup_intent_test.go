@@ -2,10 +2,11 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"strings"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -21,49 +22,77 @@ func (passiveStartupDriver) ManagedBootstrapContext(context.Context) (connectorc
 	return (fakeManagedDriver{}).ManagedBootstrapContext(context.Background())
 }
 
-// The real managed constructor attaches passively: it probes and never
-// ensures, so a manager-owned worker cannot start the server. The BYOC
-// constructor through the same path still ensures. Its test project deliberately
-// has no selected core executable: reaching that validation proves Ensure was
-// selected without ever being able to spawn a process from the test binary.
-func TestManagedCodexConstructorStartsPassively(t *testing.T) {
-	root := t.TempDir()
-	if _, err := runtimecore.Init(context.Background(), root); err != nil {
-		t.Fatal(err)
-	}
-	paths, err := runtimecore.ProjectPaths(context.Background(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runtimecore.WriteStoppedConfig(paths.ConfigDir, "settings", map[string]json.RawMessage{"on_demand": json.RawMessage("false")}); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(root)
-	const subject = testThreadID
-	room, err := newLocalRoomWithManagedDriverAndProfile(context.Background(), subject, "true", passiveStartupDriver{}, codexBYOCProfile())
-	if err == nil {
-		_ = room.Close(context.Background())
-		t.Fatal("managed startup attached to a stopped server")
-	}
-	if !errors.Is(err, runtimecore.ErrNotRunning) {
-		t.Fatalf("managed startup did not Probe: %v", err)
-	}
-	if room != nil {
-		t.Fatal("failed managed constructor returned a typed-nil room interface")
-	}
-	prepared, err := newPreparedRoom(connectorchat.Passive(context.Background()), context.Background(), subject, "true", "")
-	if !errors.Is(err, runtimecore.ErrNotRunning) || prepared != nil {
-		t.Fatalf("failed prepared constructor: room=%#v err=%v", prepared, err)
-	}
-	room, err = newLocalRoom(context.Background(), subject, "true", "")
-	if err == nil {
-		_ = room.Close(context.Background())
-		t.Fatal("BYOC startup attached through a refused ensure")
-	}
-	if !strings.Contains(err.Error(), "inspect project executable directory") {
-		t.Fatalf("BYOC startup did not Ensure: %v", err)
-	}
-	if room != nil {
-		t.Fatal("failed BYOC constructor returned a typed-nil room interface")
+// Both managed and BYOC constructors retry on-demand discovery, even with passive setup.
+func TestCodexConstructorsRetryEnsureUntilCanceled(t *testing.T) {
+	for _, mode := range []string{"managed", "prepared-passive", "byoc"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+
+				var probes, ensures int
+				restore := localroom.ReplaceDiscoveryForTest(
+					func(context.Context, string) (runtimecore.Status, error) {
+						probes++
+						return runtimecore.Status{}, runtimecore.ErrNotRunning
+					},
+					func(context.Context, string) (runtimecore.Status, error) {
+						ensures++
+						return runtimecore.Status{}, errors.New("discovery unavailable in test")
+					})
+				defer restore()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				done := make(chan error, 1)
+
+				go func() {
+					var err error
+					switch mode {
+					case "managed":
+						room, e := newLocalRoomWithManagedDriverAndProfile(ctx, testThreadID, "true", passiveStartupDriver{}, codexBYOCProfile())
+						err = e
+						if room != nil {
+							err = errors.New("failed managed constructor returned a room")
+						}
+					case "prepared-passive":
+						room, e := newPreparedRoom(connectorchat.Passive(ctx), ctx, testThreadID, "true", "")
+						err = e
+						if room != nil {
+							err = errors.New("failed prepared constructor returned a room")
+						}
+					case "byoc":
+						room, e := newLocalRoom(ctx, testThreadID, "true", "")
+						err = e
+						if room != nil {
+							err = errors.New("failed BYOC constructor returned a room")
+						}
+					}
+					done <- err
+				}()
+
+				synctest.Wait()
+				if probes != 0 || ensures != 1 {
+					t.Fatalf("first attach: probes=%d ensures=%d", probes, ensures)
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("returned after first discovery failure: %v", err)
+				default:
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if probes != 0 || ensures != 2 {
+					t.Fatalf("retry after 1s: probes=%d ensures=%d", probes, ensures)
+				}
+				cancel()
+				synctest.Wait()
+				select {
+				case err := <-done:
+					if !errors.Is(err, context.Canceled) {
+						t.Fatalf("cancel: %v", err)
+					}
+				default:
+					t.Fatal("constructor did not stop on cancellation")
+				}
+			})
+		})
 	}
 }

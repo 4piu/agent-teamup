@@ -48,19 +48,41 @@ func TestConnectionRetiresBeforeBootstrapAnswer(t *testing.T) {
 	}
 }
 
-func TestConnectionCloseNeverDeletesHeldSession(t *testing.T) {
-	deletes := 0
-	room := testRoom(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.Method == "DELETE" {
-			deletes++
-		}
-		return responseWith(204, ""), nil
-	})})
-	if err := room.Close(context.Background()); err != nil {
-		t.Fatal(err)
+func TestConnectionCloseDeletesCurrentHeldSessionOnce(t *testing.T) {
+	recorder := &recordingClient{}
+	room := testRoom(recorder.client())
+	if seen := recorder.seen(); len(seen) != 0 {
+		t.Fatalf("before exit requests = %v", seen)
 	}
-	if deletes != 0 {
-		t.Fatalf("DELETEs=%d", deletes)
+	for i := 0; i < 3; i++ {
+		if err := room.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertExitDelete(t, recorder, "ses_test")
+}
+
+// Exit cleanup has its own bounded context even when the caller has expired.
+func TestConnectionCloseBoundsHeldSessionCleanup(t *testing.T) {
+	calls := 0
+	room := testRoom(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		calls++
+		if request.Method != http.MethodDelete || request.URL.Path != "/v1/session" || request.Header.Get("Authorization") != "TeamupSession ses_test" {
+			t.Errorf("exit request = %s %s %s", request.Method, request.URL.Path, request.Header.Get("Authorization"))
+		}
+		deadline, ok := request.Context().Deadline()
+		if !ok || time.Until(deadline) > 2*time.Second {
+			t.Errorf("exit cleanup deadline = %v, present=%v", deadline, ok)
+		}
+		if request.Context().Err() != nil {
+			t.Error("exit cleanup inherited the expired caller")
+		}
+		return responseWith(http.StatusNoContent, ""), nil
+	})})
+	_ = room.Close(expiredContext())
+	_ = room.Close(context.Background())
+	if calls != 1 {
+		t.Fatalf("exit cleanup calls = %d, want 1", calls)
 	}
 }
 
@@ -198,6 +220,13 @@ func TestConnectionActorStreamFailurePrecedence(t *testing.T) {
 			} else {
 				waitDormant(t, "stream retry", room.Connected)
 			}
+			if deletes.Load() != 0 {
+				t.Fatalf("DELETE before exit: %d", deletes.Load())
+			}
+			wantDeletes := int32(0)
+			if room.currentSession().handle != "" {
+				wantDeletes = 1
+			}
 			if err := room.Close(context.Background()); err != nil {
 				t.Fatal(err)
 			}
@@ -205,7 +234,7 @@ func TestConnectionActorStreamFailurePrecedence(t *testing.T) {
 			if tc.fresh {
 				wantAttach = 1
 			}
-			if attaches.Load() != wantAttach || deletes.Load() != 0 {
+			if attaches.Load() != wantAttach || deletes.Load() != wantDeletes {
 				t.Fatalf("attaches=%d want=%d deletes=%d", attaches.Load(), wantAttach, deletes.Load())
 			}
 			if !tc.fresh && !tc.stop && room.currentSession().handle != "ses_test" {
@@ -271,10 +300,17 @@ func TestConnectionActorCoalescesAndDiscardsRetiredFrames(t *testing.T) {
 	if err := room.observeEvent(ctx, room.currentSession(), serverEvent{kind: "connection.closed", data: `{"reason":"replaced"}`}); !errors.Is(err, ErrReplaced) {
 		t.Fatalf("current replaced=%v", err)
 	}
+	if deletes.Load() != 0 {
+		t.Fatalf("DELETE during reconnect: %d", deletes.Load())
+	}
+	wantDeletes := int32(0)
+	if room.currentSession().handle != "" {
+		wantDeletes = 1
+	}
 	if err := room.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if attaches.Load() != 1 || deletes.Load() != 0 {
+	if attaches.Load() != 1 || deletes.Load() != wantDeletes {
 		t.Fatalf("attaches=%d deletes=%d", attaches.Load(), deletes.Load())
 	}
 }

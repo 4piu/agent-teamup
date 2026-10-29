@@ -26,16 +26,19 @@ import (
 const invalidDormantSettingsWarning = "The saved settings file can't be read; waiting for the server at the default interval."
 
 type Room struct {
-	mu               sync.RWMutex
-	attachment       connectorchat.Attachment
-	contextSnapshot  connectorchat.ContextSnapshot
-	session          session
-	options          Options
-	cancel           context.CancelFunc
-	group            sync.WaitGroup
-	connectionState  connectionState
-	connectionSignal chan connectionSignal
-	connectionReady  chan struct{}
+	mu                sync.RWMutex
+	attachment        connectorchat.Attachment
+	contextSnapshot   connectorchat.ContextSnapshot
+	session           session
+	options           Options
+	cancel            context.CancelFunc
+	group             sync.WaitGroup
+	connectionState   connectionState
+	connectionSignal  chan connectionSignal
+	connectionReady   chan struct{}
+	connectionChanged chan struct{}
+	attemptNow        chan struct{}
+	foregroundPending bool
 	// statusMu keeps one status PUT in flight per Room. Each PUT builds its
 	// body under the lock, so it carries the newest stored status and a
 	// session's publications reach the server in order.
@@ -75,6 +78,9 @@ type Room struct {
 	ctx           context.Context
 	drainOnce     sync.Once
 	drainDone     chan struct{}
+	exitOnce      sync.Once
+	exitDone      chan struct{}
+	exitError     error
 	// Optional per-instance connection dependency for contract fixtures;
 	// existing tests using connectRoom remain supported.
 	connectSession func(context.Context, Options) (*http.Client, error)
@@ -120,6 +126,7 @@ func NewWithSetup(lifetime, setup context.Context, options Options) (*Room, erro
 	if err := room.initializeWithSetup(setup, roomCtx); err != nil {
 		// A terminal outcome (not enrolled, dismissed, managed) is returned
 		// typed; no Room exists, so recovery is a new explicit join and New.
+		_ = room.Close(context.Background())
 		return nil, err
 	}
 	return room, nil
@@ -130,10 +137,11 @@ func (room *Room) initialize(roomCtx context.Context) error {
 }
 
 func (room *Room) initializeWithSetup(setup, roomCtx context.Context) error {
-	if room.options.PassiveStartup {
-		setup = connectorchat.Passive(setup)
-	}
+	// Discovery starts the room on initial attachment; HTTP requests retain
+	// the caller's use/passive intent.
 	room.connectionSignal = make(chan connectionSignal, 1)
+	room.attemptNow = make(chan struct{}, 1)
+	room.connectionChanged = make(chan struct{})
 	room.connectionReady = make(chan struct{})
 	connectionReady := room.connectionReady
 	ready := make(chan error, 1)
@@ -265,30 +273,42 @@ func (room *Room) establish(ctx context.Context, observedGeneration uint64) erro
 		stop := context.AfterFunc(room.ctx, cancel)
 		defer stop()
 	}
+	if room.takeForegroundRequest() {
+		ctx = connectorchat.Use(ctx)
+	}
 	client, response, err := room.bootstrapOnce(ctx)
 	if err != nil {
 		return room.attachmentFailure(err)
 	}
-	// Once issued, retain this handle while retrying status/snapshot steps.
-	status := func() error {
-		call, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
-		defer cancel()
-		return request(call, client, http.MethodPut, "/v1/session/agent-status", room.statusBody(), response.SessionHandle, nil, nil)
-	}
-	if err = room.retryAttachmentStep(ctx, status); err != nil {
+	// Publish a validated issued handle while still connecting. It is not
+	// request/native authority yet, but exit must be able to close this session.
+	issued := session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation, settings: response.Settings}
+	if !room.holdIssuedSession(issued) {
 		client.CloseIdleConnections()
+		if err := room.closedErr(); err != nil {
+			return err
+		}
+		return errSessionRetired
+	}
+	status := func(stepCtx context.Context, serving session) error {
+		call, cancel := context.WithTimeout(stepCtx, room.options.RequestTimeout)
+		defer cancel()
+		return request(call, serving.client, http.MethodPut, "/v1/session/agent-status", room.statusBody(), serving.handle, nil, nil)
+	}
+	if err = room.retryAttachmentStep(ctx, &issued, status); err != nil {
+		issued.client.CloseIdleConnections()
 		return err
 	}
 	var snapshot connectorchat.ContextSnapshot
-	if err = room.retryAttachmentStep(ctx, func() error {
-		call, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+	if err = room.retryAttachmentStep(ctx, &issued, func(stepCtx context.Context, serving session) error {
+		call, cancel := context.WithTimeout(stepCtx, room.options.RequestTimeout)
 		defer cancel()
-		return request(call, client, http.MethodGet, "/v1/snapshot", nil, response.SessionHandle, nil, &snapshot)
+		return request(call, serving.client, http.MethodGet, "/v1/snapshot", nil, serving.handle, nil, &snapshot)
 	}); err != nil {
-		client.CloseIdleConnections()
+		issued.client.CloseIdleConnections()
 		return err
 	}
-	if err := room.commitSession(client, response, snapshot, current); err != nil {
+	if err := room.commitSession(issued.client, response, snapshot, current); err != nil {
 		return room.attachmentFailure(fmt.Errorf("%w: %w", errResponseInvalid, err))
 	}
 	return nil
@@ -398,7 +418,14 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 	if connect == nil {
 		connect = connectRoom
 	}
-	client, err := connect(parent, room.options)
+	room.mu.RLock()
+	initial := room.connectionReady != nil
+	room.mu.RUnlock()
+	discovery := parent
+	if initial {
+		discovery = connectorchat.Use(parent)
+	}
+	client, err := connect(discovery, room.options)
 	if err != nil {
 		return nil, connectorchat.BootstrapResponse{}, err
 	}
@@ -754,6 +781,11 @@ func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *htt
 	if err := room.closedErr(); err != nil {
 		return 0, err
 	}
+	if !connectorchat.IsPassive(ctx) {
+		if err := room.awaitConnected(ctx); err != nil {
+			return room.SessionGeneration(), err
+		}
+	}
 	current := room.currentSession()
 	if current.client == nil || current.handle == "" {
 		return current.generation, errSessionRetired
@@ -762,6 +794,9 @@ func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *htt
 	// A late response is never a receipt or authority for local state, including
 	// error-triggered reconnects, settings, Seen and native delivery.
 	if !room.IsCurrentSession(current.generation) {
+		if ctx.Err() != nil {
+			return current.generation, ctx.Err()
+		}
 		return current.generation, errSessionRetired
 	}
 	connectorchat.RecordOperationSettings(ctx, current.settings)
@@ -771,25 +806,46 @@ func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *htt
 	return current.generation, err
 }
 
-// Close permanently fences and cancels local work. The room owns session
-// replacement/expiry; the caller's deadline bounds only the worker drain.
+// Close exits: one best-effort DELETE of the currently held generation, with
+// its own two-second budget, then the caller-bounded worker drain.
 func (room *Room) Close(ctx context.Context) error {
 	room.markFenced(nil)
+	room.exitOnce.Do(func() {
+		current := room.currentSession()
+		room.exitDone = make(chan struct{})
+		go func() {
+			defer close(room.exitDone)
+			if current.client == nil || current.handle == "" {
+				return
+			}
+			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			err := request(cleanup, current.client, http.MethodDelete, "/v1/session", nil, current.handle, nil, nil)
+			cancel()
+			if err != nil && (terminalCause(err) != nil || isUnauthorized(err)) {
+				err = nil
+			}
+			if err != nil {
+				room.exitError = fmt.Errorf("delete Teamup session: %w", err)
+			}
+			current.client.CloseIdleConnections()
+		}()
+	})
 	_ = room.finishFence()
+	<-room.exitDone
 	room.drainOnce.Do(func() {
 		room.drainDone = make(chan struct{})
 		go func() { room.group.Wait(); close(room.drainDone) }()
 	})
 	select {
 	case <-room.drainDone:
-		return nil
+		return room.exitError
 	default:
 	}
 	select {
 	case <-room.drainDone:
-		return nil
+		return room.exitError
 	case <-ctx.Done():
-		return fmt.Errorf("Teamup room loops did not stop: %w", ctx.Err())
+		return errors.Join(room.exitError, fmt.Errorf("Teamup room loops did not stop: %w", ctx.Err()))
 	}
 }
 
@@ -810,6 +866,7 @@ func (room *Room) markFenced(cause error) {
 	}
 	room.closed = true
 	room.connectionState = connectionStopped
+	room.broadcastConnectionLocked()
 	room.terminal = cause
 	room.connected = false
 	room.normalWake, room.priorityWake = nil, nil

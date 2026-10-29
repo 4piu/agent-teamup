@@ -611,8 +611,8 @@ func TestCopilotBridgeLifetimeWatcherRetiresOnlyItsCurrentRoom(t *testing.T) {
 	o.retireLocked(previous)
 	unchanged := o.active == current && o.refusal == nil
 	o.mu.Unlock()
-	if !unchanged || roomFenced(fresh) || deletes.Load() != 1 {
-		t.Fatal("late old watcher took replacement ownership or repeated cleanup")
+	if !unchanged || roomFenced(fresh) || deletes.Load() != 0 {
+		t.Fatal("late old watcher took replacement ownership or deleted a retired session")
 	}
 }
 

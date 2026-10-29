@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -30,52 +31,102 @@ func countDiscovery(t *testing.T) *discoveryCounts {
 	return counts
 }
 
-// The production OpenCode room constructor carries a passive setup into its
-// first attachment, and a use setup into Ensure.
-func TestNewBYOCRoomFollowsSetupIntent(t *testing.T) {
-	counts := countDiscovery(t)
-	if _, err := newBYOCRoom(connectorchat.Passive(context.Background()), context.Background(), testSessionID, ""); !errors.Is(err, runtimecore.ErrNotRunning) {
-		t.Fatalf("passive setup = %v", err)
-	}
-	if counts.probes.Load() != 1 || counts.ensures.Load() != 0 {
-		t.Fatalf("passive setup: probes=%d ensures=%d", counts.probes.Load(), counts.ensures.Load())
-	}
-	if _, err := newBYOCRoom(context.Background(), context.Background(), testSessionID, ""); err == nil {
-		t.Fatal("use setup succeeded without a server")
-	}
-	if counts.ensures.Load() != 1 {
-		t.Fatalf("use setup: ensures=%d", counts.ensures.Load())
+// Initial attachment uses Ensure even when the owner's setup is passive.
+func TestNewBYOCRoomRetriesEnsureUntilCanceled(t *testing.T) {
+	for _, passive := range []bool{true, false} {
+		name := "use"
+		if passive {
+			name = "passive"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+
+				var probes, ensures int
+				restore := localroom.ReplaceDiscoveryForTest(
+					func(context.Context, string) (runtimecore.Status, error) {
+						probes++
+						return runtimecore.Status{}, runtimecore.ErrNotRunning
+					},
+					func(context.Context, string) (runtimecore.Status, error) {
+						ensures++
+						return runtimecore.Status{}, errors.New("discovery unavailable in test")
+					})
+				defer restore()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				done := make(chan error, 1)
+
+				setup := ctx
+				if passive {
+					setup = connectorchat.Passive(ctx)
+				}
+				go func() {
+					room, err := newBYOCRoom(setup, ctx, testSessionID, "")
+					if room != nil {
+						err = errors.New("failed constructor returned a room")
+					}
+					done <- err
+				}()
+
+				synctest.Wait()
+				if probes != 0 || ensures != 1 {
+					t.Fatalf("first attach: probes=%d ensures=%d", probes, ensures)
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("returned after first discovery failure: %v", err)
+				default:
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if probes != 0 || ensures != 2 {
+					t.Fatalf("retry after 1s: probes=%d ensures=%d", probes, ensures)
+				}
+				cancel()
+				synctest.Wait()
+				select {
+				case err := <-done:
+					if !errors.Is(err, context.Canceled) {
+						t.Fatalf("cancel: %v", err)
+					}
+				default:
+					t.Fatal("constructor did not stop on cancellation")
+				}
+			})
+		})
 	}
 }
 
-// Startup through the real factory while the room is down only probes, keeps
-// waiting, and Close ends the wait.
-func TestOwnerStartupThroughRealFactoryNeverEnsures(t *testing.T) {
-	shortStartProbe(t)
-	counts := countDiscovery(t)
-	owner := newBYOCOwner(context.Background(), testSessionID, func(setup, lifetime context.Context) (ownedRoom, error) {
-		room, err := newBYOCRoom(setup, lifetime, testSessionID, "")
-		if err != nil {
-			return nil, err
+// Startup through the real factory retries Ensure while the room is down, and
+// Close cancels that initial connection attempt.
+func TestOwnerStartupThroughRealFactoryRetriesEnsure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		counts := countDiscovery(t)
+		owner := newBYOCOwner(context.Background(), testSessionID, func(setup, lifetime context.Context) (ownedRoom, error) {
+			room, err := newBYOCRoom(setup, lifetime, testSessionID, "")
+			if err != nil {
+				return nil, err
+			}
+			return room, nil
+		}, func(context.Context, string) (localroom.JoinResult, error) {
+			return localroom.JoinResult{}, errors.New("unexpected enrollment")
+		})
+		defer owner.Close(context.Background())
+		owner.start()
+		synctest.Wait()
+		if counts.probes.Load() != 0 || counts.ensures.Load() != 1 {
+			t.Fatalf("initial startup: probes=%d ensures=%d", counts.probes.Load(), counts.ensures.Load())
 		}
-		return room, nil
-	}, func(context.Context, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{}, errors.New("unexpected enrollment")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if counts.probes.Load() != 0 || counts.ensures.Load() != 2 {
+			t.Fatalf("startup retry: probes=%d ensures=%d", counts.probes.Load(), counts.ensures.Load())
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := owner.Close(ctx); err != nil {
+			t.Fatalf("Close did not end startup: %v", err)
+		}
+		synctest.Wait()
 	})
-	owner.start()
-	deadline := time.Now().Add(5 * time.Second)
-	for counts.probes.Load() < 3 {
-		if time.Now().After(deadline) {
-			t.Fatal("startup did not keep probing while the room was down")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if counts.ensures.Load() != 0 {
-		t.Fatalf("startup called Ensure %d times", counts.ensures.Load())
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := owner.Close(ctx); errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("Close did not end the startup wait")
-	}
 }

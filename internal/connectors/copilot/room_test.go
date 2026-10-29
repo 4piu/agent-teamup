@@ -146,31 +146,42 @@ func waitStatus(t *testing.T, room *copilotRoom, want string) {
 }
 
 // The last observation, busy or unavailable with its reason, stays current:
-// a reattach after a failed publish republishes it rather than unknown.
-func TestCopilotLastObservationIsKeptAcrossAFailedPublishAndReattach(t *testing.T) {
+// an ordinary status transport failure retains it without requesting attach.
+func TestCopilotLastObservationIsKeptAcrossAFailedPublishWithoutReattach(t *testing.T) {
 	transport := statusTransport{}
 	room := statusTestRoom(t)
 	if err := room.observeNativeSignal(context.Background(), "working", "", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	waitStatus(t, room, "busy")
+	fixture := fixtureOf(t, room)
+	bootstraps := fixture.bootstrapCount()
+	generation := room.SessionGeneration()
 	setRoomTransport(t, room, ownerRoundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/v1/session/agent-status" {
 			return nil, errors.New("server unreachable")
 		}
 		return transport.RoundTrip(r)
 	}))
-	if err := room.observeNativeSignal(context.Background(), "error", "quota", time.Now().UTC()); err == nil {
+	observed := time.Now().UTC()
+	if err := room.observeNativeSignal(context.Background(), "error", "quota", observed); err == nil {
 		t.Fatal("publish reached an unreachable server")
 	}
-	fixture := fixtureOf(t, room)
+	retained := room.agentStatus(time.Now().UTC())
+	if retained.Status != "unavailable" || retained.Reason == nil || retained.Reason.Code != "quota_exhausted" || retained.ObservedAt == nil || !retained.ObservedAt.Equal(observed) {
+		t.Fatalf("failed publish lost the last observation: %+v", retained)
+	}
 	setRoomTransport(t, room, transport)
-	published := fixture.statusCount()
-	waitFor(t, "reattachment", func() bool { return room.Connected() && fixture.statusCount() > published })
+	if err := room.UpdateStatus(context.Background(), retained); err != nil {
+		t.Fatal(err)
+	}
+	if !room.Connected() || room.SessionGeneration() != generation || fixture.bootstrapCount() != bootstraps {
+		t.Fatal("ordinary status transport failure requested a new attachment")
+	}
 	last := fixture.lastStatus(t)
 	reason, _ := last["reason"].(map[string]any)
 	if last["status"] != "unavailable" || reason["code"] != "quota_exhausted" || last["observed_at"] == nil {
-		t.Fatalf("reattach did not republish the last observation: %#v", last)
+		t.Fatalf("successful publish did not preserve the last observation: %#v", last)
 	}
 }
 

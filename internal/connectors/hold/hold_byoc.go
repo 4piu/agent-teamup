@@ -107,7 +107,6 @@ func newBYOCHoldRoom(setup, lifetime context.Context, options localroom.Options)
 	roomCtx, cancel := context.WithCancel(lifetime)
 	stop := context.AfterFunc(setup, cancel)
 	// The setup's intent governs the first attachment only.
-	options.PassiveStartup = connectorchat.IsPassive(setup)
 	room, err := localroom.New(roomCtx, options)
 	setupEnded := !stop()
 	if err != nil {
