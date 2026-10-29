@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:teamup:p4a2:delivery-record:rev3",
+  "title": "P4a-2 delivery record field-name freeze for P4 A28/A32/A33",
+  "description": "Map/schema artifact only. Product target is internal/connectors/connectorchat/testdata/delivery_record.schema.json after a coding grant. Compact JSON is limited to32768 bytes by the encoder unit; room PUT limit remains65536. Cross-field relations and ID uniqueness by ID are checked by typed validation/model tests. sd is the scalar current Seen-loss episode count; omitted/zero means no active warning. No instructions keys means no announcement; ins gives explicit references; ic gives a collapsed count.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "delivered_through",
+    "instructions_through",
+    "batch",
+    "seen_pending",
+    "read_ahead"
+  ],
+  "properties": {
+    "delivered_through": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "instructions_through": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "batch": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/batch"
+        }
+      ]
+    },
+    "seen_pending": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/message_id"
+      }
+    },
+    "read_ahead": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/read_ahead"
+      }
+    },
+    "sd": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "$defs": {
+    "message_id": {
+      "type": "string",
+      "minLength": 30,
+      "maxLength": 30,
+      "pattern": "^msg_[0-9a-hjkmnp-tv-z]{26}$"
+    },
+    "channel_id": {
+      "type": "string",
+      "minLength": 30,
+      "maxLength": 30,
+      "pattern": "^chn_[0-9a-hjkmnp-tv-z]{26}$"
+    },
+    "batch_id": {
+      "type": "string",
+      "minLength": 30,
+      "maxLength": 30,
+      "pattern": "^bat_[0-9a-hjkmnp-tv-z]{26}$"
+    },
+    "shown": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/message_id"
+        },
+        "cut": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "cut"
+      ]
+    },
+    "read_ahead": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/message_id"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "urgent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "sequence",
+        "urgent"
+      ]
+    },
+    "instruction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "src": {
+              "const": "room"
+            },
+            "rev": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "src",
+            "rev"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "src": {
+              "const": "channel"
+            },
+            "id": {
+              "$ref": "#/$defs/channel_id"
+            },
+            "rev": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "src",
+            "id",
+            "rev"
+          ]
+        }
+      ]
+    },
+    "batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/batch_id"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "through": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "instructions_through": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shown": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/shown"
+          }
+        },
+        "k": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "v": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "mb": {
+          "type": "integer",
+          "minimum": 512,
+          "maximum": 262144
+        },
+        "bb": {
+          "type": "integer",
+          "minimum": 512,
+          "maximum": 262144
+        },
+        "ins": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/instruction"
+          }
+        },
+        "ic": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "attempt",
+        "through",
+        "instructions_through",
+        "shown",
+        "k",
+        "v",
+        "mb",
+        "bb"
+      ],
+      "not": {
+        "required": [
+          "ins",
+          "ic"
+        ]
+      }
+    }
+  }
+}

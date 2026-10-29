@@ -1,0 +1,194 @@
+package connectorchat
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/4piu/agent-teamup/internal/identity"
+)
+
+const maxDeliveryInteger int64 = 1<<53 - 1
+const MaxDeliveryRecordBytes = 32768
+const MaxPendingSeen = 100
+
+// DeliveryRecord is connector-owned metadata stored opaquely by the room.
+// Message bodies, the stream cursor and a delivery queue never belong here.
+type DeliveryRecord struct {
+	DeliveredThrough    int64           `json:"delivered_through"`
+	InstructionsThrough int64           `json:"instructions_through"`
+	Batch               *LandingBatch   `json:"batch"`
+	SeenPending         []string        `json:"seen_pending"`
+	ReadAhead           []ReadAheadItem `json:"read_ahead"`
+	SeenDropped         int64           `json:"sd,omitempty"`
+}
+
+type ReadAheadItem struct {
+	ID       string `json:"id"`
+	Sequence int64  `json:"sequence"`
+	Urgent   bool   `json:"urgent"`
+}
+type ShownMessage struct {
+	ID  string `json:"id"`
+	Cut bool   `json:"cut"`
+}
+type LandingInstruction struct {
+	Source    string `json:"src"`
+	ChannelID string `json:"id,omitempty"`
+	Revision  int64  `json:"rev"`
+}
+type LandingBatch struct {
+	ID                  string               `json:"id"`
+	Attempt             int64                `json:"attempt"`
+	Through             int64                `json:"through"`
+	InstructionsThrough int64                `json:"instructions_through"`
+	Shown               []ShownMessage       `json:"shown"`
+	K                   int64                `json:"k"`
+	V                   int64                `json:"v"`
+	MessageBytes        int64                `json:"mb"`
+	BatchBytes          int64                `json:"bb"`
+	Instructions        []LandingInstruction `json:"ins,omitempty"`
+	InstructionCount    int64                `json:"ic,omitempty"`
+}
+
+func EmptyDeliveryRecord() DeliveryRecord {
+	return DeliveryRecord{SeenPending: []string{}, ReadAhead: []ReadAheadItem{}}
+}
+
+func (r DeliveryRecord) Clone() DeliveryRecord {
+	r.SeenPending = append([]string{}, r.SeenPending...)
+	r.ReadAhead = append([]ReadAheadItem{}, r.ReadAhead...)
+	if r.Batch != nil {
+		b := *r.Batch
+		b.Shown = append([]ShownMessage{}, b.Shown...)
+		b.Instructions = append([]LandingInstruction(nil), b.Instructions...)
+		r.Batch = &b
+	}
+	return r
+}
+
+func EncodeDeliveryRecord(r DeliveryRecord) ([]byte, error) {
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(r)
+	if err == nil && len(body) > MaxDeliveryRecordBytes {
+		return nil, fmt.Errorf("delivery record exceeds %d bytes", MaxDeliveryRecordBytes)
+	}
+	return body, err
+}
+
+func DecodeDeliveryRecord(body []byte) (DeliveryRecord, error) {
+	var r DeliveryRecord
+	if len(body) > MaxDeliveryRecordBytes {
+		return r, errors.New("delivery record exceeds its schema bound")
+	}
+	if err := recordObject(body, &r, []string{"delivered_through", "instructions_through", "batch", "seen_pending", "read_ahead"}, "batch"); err != nil {
+		return r, err
+	}
+	return r, r.Validate()
+}
+
+func (b *LandingBatch) UnmarshalJSON(body []byte) error {
+	type plain LandingBatch
+	return recordObject(body, (*plain)(b), []string{"id", "attempt", "through", "instructions_through", "shown", "k", "v", "mb", "bb"}, "")
+}
+func (v *ShownMessage) UnmarshalJSON(body []byte) error {
+	type plain ShownMessage
+	return recordObject(body, (*plain)(v), []string{"id", "cut"}, "")
+}
+func (v *ReadAheadItem) UnmarshalJSON(body []byte) error {
+	type plain ReadAheadItem
+	return recordObject(body, (*plain)(v), []string{"id", "sequence", "urgent"}, "")
+}
+func (v *LandingInstruction) UnmarshalJSON(body []byte) error {
+	type plain LandingInstruction
+	return recordObject(body, (*plain)(v), []string{"src", "rev"}, "")
+}
+
+func recordObject(body []byte, target any, required []string, nullable string) error {
+	d := json.NewDecoder(bytes.NewReader(body))
+	start, err := d.Token()
+	if err != nil || start != json.Delim('{') {
+		return errors.New("delivery record value must be an object")
+	}
+	fields := map[string]json.RawMessage{}
+	for d.More() {
+		token, err := d.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || fields[name] != nil {
+			return errors.New("duplicate or invalid delivery record field")
+		}
+		var raw json.RawMessage
+		if err = d.Decode(&raw); err != nil {
+			return err
+		}
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) && name != nullable {
+			return fmt.Errorf("delivery record field %s is null", name)
+		}
+		fields[name] = raw
+	}
+	if _, err = d.Token(); err != nil {
+		return err
+	}
+	var trailing any
+	if d.Decode(&trailing) != io.EOF {
+		return errors.New("trailing delivery record data")
+	}
+	for _, name := range required {
+		if _, ok := fields[name]; !ok {
+			return fmt.Errorf("delivery record omitted %s", name)
+		}
+	}
+	d = json.NewDecoder(bytes.NewReader(body))
+	d.DisallowUnknownFields()
+	return d.Decode(target)
+}
+
+func deliveryInteger(n int64) bool { return n >= 0 && n <= maxDeliveryInteger }
+func (r DeliveryRecord) Validate() error {
+	bad := func() error { return errors.New("invalid delivery record state") }
+	if !deliveryInteger(r.DeliveredThrough) || !deliveryInteger(r.InstructionsThrough) || !deliveryInteger(r.SeenDropped) || r.SeenPending == nil || r.ReadAhead == nil || len(r.SeenPending) > 100 || len(r.ReadAhead) > 100 {
+		return bad()
+	}
+	ids := map[string]bool{}
+	for _, id := range r.SeenPending {
+		if identity.Validate(id, "msg") != nil || ids[id] {
+			return bad()
+		}
+		ids[id] = true
+	}
+	ids = map[string]bool{}
+	for _, v := range r.ReadAhead {
+		if identity.Validate(v.ID, "msg") != nil || ids[v.ID] || !deliveryInteger(v.Sequence) || v.Sequence <= r.DeliveredThrough {
+			return bad()
+		}
+		ids[v.ID] = true
+	}
+	if b := r.Batch; b != nil {
+		if identity.Validate(b.ID, "bat") != nil || !deliveryInteger(b.Attempt) || b.Attempt < 1 || !deliveryInteger(b.Through) || b.Through <= r.DeliveredThrough || !deliveryInteger(b.InstructionsThrough) || b.Shown == nil || len(b.Shown) > 100 || !deliveryInteger(b.K) || !deliveryInteger(b.V) || b.V > b.K || b.MessageBytes < 512 || b.MessageBytes > b.BatchBytes || b.BatchBytes > 262144 || !deliveryInteger(b.InstructionCount) || len(b.Instructions) > 100 || (len(b.Instructions) > 0 && b.InstructionCount > 0) {
+			return bad()
+		}
+		ids = map[string]bool{}
+		for _, v := range b.Shown {
+			if identity.Validate(v.ID, "msg") != nil || ids[v.ID] {
+				return bad()
+			}
+			ids[v.ID] = true
+		}
+		ids = map[string]bool{}
+		for _, v := range b.Instructions {
+			if v.Source != "room" && v.Source != "channel" || !deliveryInteger(v.Revision) || v.Revision < 1 || v.Source == "room" && v.ChannelID != "" || v.Source == "channel" && identity.Validate(v.ChannelID, "chn") != nil {
+				return bad()
+			}
+			key := v.Source + v.ChannelID
+			if ids[key] {
+				return bad()
+			}
+			ids[key] = true
+		}
+	}
+	return nil
+}

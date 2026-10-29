@@ -573,6 +573,20 @@ func noticeReplyTime(notice *renderNotice) string {
 	return replyBy.Format("Jan 2, 15:04")
 }
 
+// landingTimeLabel reuses the mailbox's UTC display convention without
+// introducing a clock dependency into the pure landing planner.
+func landingTimeLabel(value, created string) string {
+	at, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return singleLine(value)
+	}
+	start, err := time.Parse(time.RFC3339Nano, created)
+	if err == nil && at.UTC().Year() == start.UTC().Year() && at.UTC().YearDay() == start.UTC().YearDay() {
+		return at.UTC().Format("15:04")
+	}
+	return at.UTC().Format("Jan 2, 15:04")
+}
+
 func replyOverdueState(notice *renderNotice) string {
 	body := notice.Body
 	if body.Presence == "offline" {
