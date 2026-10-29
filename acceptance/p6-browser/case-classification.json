@@ -1,0 +1,170 @@
+[
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 35,
+    "title": "the transcript reads oldest first with sender and worker rows, compact tools and an end divider",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 59,
+    "title": "a message is queued, shown in the strip, cancelled back into the composer, and an uncertain one is sent again",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 94,
+    "title": "Enter sends on a fine pointer and adds a line on a coarse one; Shift+Enter always adds a line",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 113,
+    "title": "a running turn shows the worker working with its live tool, Markdown without raw HTML, and no divider",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 126,
+    "title": "a long transcript opens at the bottom, Load earlier keeps the reader's place, and Jump to latest returns",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 164,
+    "title": "queue two, steer the head into the running turn, cancel the other",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 190,
+    "title": "a steer that missed keeps the message at the head with the exact notice",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 199,
+    "title": "a stale capability says Steer isn't available now and withdraws the offer after a fresh summary",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 211,
+    "title": "room actions that could not be read add no clause, and are never shown as none",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 218,
+    "title": "an uncertain direct-message payload can be discarded",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 229,
+    "title": "process facts page, collapse helpers, refresh, and report macOS unavailability",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 238,
+    "title": "a changed scan while paging replaces rows from the latest first page",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 251,
+    "title": "an oversized process row is explicit and paging can advance past it",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 261,
+    "title": "the stopped card has a stale escaped process fact and macOS is explicit",
+    "classification": "converted / withdrawn",
+    "rule": "P6 R-35, R-36 / D-R36",
+    "reason": "Stopped badge retained in p6-worker-reports; stale leftover-process and macOS process-panel assertions withdrawn by R-35."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 271,
+    "title": "an idle open conversation and its member fact advance on a room event with paged action links",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 289,
+    "title": "conversation failure retries, stopped history is labelled, and the panel is accessible and responsive",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation.spec.ts",
+    "line": 307,
+    "title": "a stopped worker keeps Teamup facts and labels native history unavailable",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation-panel.spec.ts",
+    "line": 27,
+    "title": "the panel never scrolls as a whole, in the worst combination",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation-panel.spec.ts",
+    "line": 73,
+    "title": "the mock refuses a route the real proxy does not allow, and serves room actions",
+    "classification": "converted",
+    "rule": "P6 R-35; R-2 (old room-action/service/fence deletion)",
+    "reason": "Proxy denial assertions retained; removed routes now denied in p6-proxy.spec.ts"
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation-panel.spec.ts",
+    "line": 91,
+    "title": "an ended turn shows the room actions it read",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  },
+  {
+    "source": "plugins/webui/browser-tests/conversation-panel.spec.ts",
+    "line": 105,
+    "title": "a hidden speaker label brought into view scrolls only the transcript",
+    "classification": "withdrawn",
+    "rule": "P6 R-35",
+    "reason": "Only deleted conversation panel, direct-message queue, native transcript, turn/process facts or their panel geometry/accessibility; room composer assertions live in untouched suites."
+  }
+]

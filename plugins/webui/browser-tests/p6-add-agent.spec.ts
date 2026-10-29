@@ -19,9 +19,9 @@ test("P6 I9: Create takes templates, model, effort and folder from config and ho
   await dialog.getByRole("textbox", {name:"Description", exact:true}).fill("P6 wire case");
   await dialog.getByRole("button", {name:"Create", exact:true}).click();
   await expect.poll(() => fixture.posts.length).toBe(1);
-  expect(fixture.posts[0]).toEqual({kind:"create", idempotency_key:expect.any(String), args:{host:"hst_browser", template:"first", model:"model-a", effort:"high", folder:"/project/browser", display_name:"Browser worker", description:"P6 wire case"}});
+  expect(fixture.posts[0]).toEqual({kind:"create", idempotency_key:expect.any(String), args:{host:"svc_00000000000000000000000001", template:"first", model:"model-a", effort:"high", folder:"/project/browser", display_name:"Browser worker", description:"P6 wire case"}});
   await expect(dialog).toContainText("Creating Browser worker…");
-  await expect.poll(() => fixture.reads).toContain("/workers/mem_created/commands/wcmd_browser_1");
+  await expect.poll(() => fixture.reads).toContain("/workers/mem_00000000000000000000000001/commands/cmd_00000000000000000000000001");
 });
 
 for (const invalid of ["model", "effort"] as const) test(`P6 I9: unlisted template ${invalid} requires an explicit supported choice`, async ({page}) => {
@@ -60,11 +60,11 @@ test("P6 I9: Add existing requires a candidate and sends its template adapter", 
   await conversation.selectOption("existing-1");
   await dialog.getByRole("button", {name:"Add", exact:true}).click();
   await expect.poll(() => fixture.posts.length).toBe(1);
-  expect(fixture.posts[0]).toEqual({kind:"add_existing", idempotency_key:expect.any(String), args:{host:"hst_browser", template:"first", adapter:"claude-stream-json", conversation:"existing-1", display_name:"Adopted worker", description:""}});
+  expect(fixture.posts[0]).toEqual({kind:"add_existing", idempotency_key:expect.any(String), args:{host:"svc_00000000000000000000000001", template:"first", adapter:"claude-stream-json", conversation:"existing-1", display_name:"Adopted worker", description:""}});
 });
 
 for (const count of [0, 2]) test(`P6 I9 / R-37: ${count} hosts show the exact host-picking explanation`, async ({page}) => {
-  const fixture = await p6Fixture(page); fixture.hosts = count ? [p6Host(), p6Host("hst_second")] : [];
+  const fixture = await p6Fixture(page); fixture.hosts = count ? [p6Host(), p6Host("svc_00000000000000000000000002")] : [];
   const dialog = await openP6Add(page);
   await expect(dialog).toContainText(count ? "More than one machine can run agents. Teamup can't choose between them yet." : "Managed agents are starting or not running. Check them in Settings.");
   await expect(dialog.getByRole("button", {name:/^(Create|Add)$/})).toHaveCount(0);
@@ -75,13 +75,13 @@ for (const state of ["done", "refused", "failed"]) test(`P6 I9: follows its exac
   const fixture = await p6Fixture(page), dialog = await openP6Add(page);
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Own command");
   await dialog.getByRole("button", {name:"Create", exact:true}).click();
-  await expect.poll(() => fixture.reads).toContain("/workers/mem_created/commands/wcmd_browser_1");
+  await expect.poll(() => fixture.reads).toContain("/workers/mem_00000000000000000000000001/commands/cmd_00000000000000000000000001");
   fixture.readState = state; fixture.readText = state === "done" ? "" : "The app could not start: browser fixture.";
   const readsBefore = fixture.reads.length;
-  await fixture.hint("wcmd_unrelated");
+  await fixture.hint("cmd_00000000000000000000000009");
   await expect.poll(() => fixture.reads.length).toBeGreaterThan(readsBefore);
   await expect(dialog).toBeVisible();
-  await fixture.hint("wcmd_browser_1");
+  await fixture.hint("cmd_00000000000000000000000001");
   if (state === "done") await expect(dialog).toHaveCount(0);
   else await expect(dialog).toContainText(fixture.readText!);
   expect(fixture.posts).toHaveLength(1);
