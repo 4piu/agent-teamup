@@ -32,6 +32,7 @@ type standIn struct {
 	mu       sync.Mutex
 	prompts  []connectorchat.Prompt
 	urgent   []bool
+	outcomes []localroom.DeliveryOutcome
 	state    localroom.DeliveryAppState
 	capacity int64
 	outcome  localroom.DeliveryOutcome
@@ -53,6 +54,7 @@ func (s *standIn) Submit(_ context.Context, p connectorchat.Prompt, urgent bool)
 	defer s.mu.Unlock()
 	s.prompts = append(s.prompts, p)
 	s.urgent = append(s.urgent, urgent)
+	s.outcomes = append(s.outcomes, s.outcome)
 	return localroom.DeliveryResult{Outcome: s.outcome}
 }
 func (s *standIn) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
@@ -78,9 +80,16 @@ type connectorRoom struct {
 
 func newConnectorRoom(t *testing.T, f *fixture) *connectorRoom {
 	t.Helper()
+	return newConnectorRoomAs(t, f, "123e4567-e89b-12d3-a456-426614174099")
+}
+
+// newConnectorRoomAs attaches a connector for the given native subject, so one
+// test can run several agents.
+func newConnectorRoomAs(t *testing.T, f *fixture, subject string) *connectorRoom {
+	t.Helper()
 	ctx := context.Background()
 	room, err := localroom.New(ctx, localroom.Options{
-		ProjectRoot: f.project, Subject: "123e4567-e89b-12d3-a456-426614174099",
+		ProjectRoot: f.project, Subject: subject,
 		Profile: connectorchat.Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture", DisplayPrefix: "P4a2", Description: "P4a-2 stand-in"},
 	})
 	if err != nil {
@@ -94,11 +103,7 @@ func newConnectorRoom(t *testing.T, f *fixture) *connectorRoom {
 	c := &connectorRoom{f: f, room: room, app: app}
 	c.person = f.sender()
 	c.chanID = f.channelID(f.operator())
-	for _, m := range f.members(c.person) {
-		if m.Kind == "agent" {
-			c.member = m.ID
-		}
-	}
+	c.member = room.Attachment().MemberID
 	if c.member == "" {
 		t.Fatal("fixture precondition: the connector's member is not listed")
 	}
@@ -222,7 +227,11 @@ type faultProxy struct {
 	fail func(r *http.Request) int
 	// dropFrame removes an event-stream frame when it returns true.
 	dropFrame func(frame string) bool
-	restore   func()
+	// rewrite may change a request's query before it is forwarded.
+	rewrite func(r *http.Request)
+	streams map[int]context.CancelFunc
+	nextID  int
+	restore func()
 }
 
 func (f *fixture) newFaultProxy(t *testing.T) *faultProxy {
@@ -236,7 +245,7 @@ func (f *fixture) newFaultProxy(t *testing.T) *faultProxy {
 	if err != nil {
 		t.Fatalf("fixture precondition: listen on the proxy endpoint: %v", err)
 	}
-	p := &faultProxy{real: status.SocketPath, listener: listener, counts: map[string]int{}}
+	p := &faultProxy{real: status.SocketPath, listener: listener, counts: map[string]int{}, streams: map[int]context.CancelFunc{}}
 	redirect := func(ctx context.Context, root string) (runtimecore.Status, error) {
 		s, err := runtimecore.Probe(ctx, root)
 		if err != nil {
@@ -262,6 +271,16 @@ func (p *faultProxy) close() {
 	}
 }
 
+// cut ends every request in flight through the proxy, event streams included,
+// as a dropped link does.
+func (p *faultProxy) cut() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, cancel := range p.streams {
+		cancel()
+	}
+}
+
 func (p *faultProxy) count(key string) int { p.mu.Lock(); defer p.mu.Unlock(); return p.counts[key] }
 
 func (p *faultProxy) handle(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +288,21 @@ func (p *faultProxy) handle(w http.ResponseWriter, r *http.Request) {
 	p.counts[r.Method+" "+r.URL.Path]++
 	fail := p.fail
 	drop := p.dropFrame
+	rewrite := p.rewrite
+	ctx, cancel := context.WithCancel(r.Context())
+	id := p.nextID
+	p.nextID++
+	p.streams[id] = cancel
 	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		delete(p.streams, id)
+		p.mu.Unlock()
+		cancel()
+	}()
+	if rewrite != nil {
+		rewrite(r)
+	}
 	if fail != nil {
 		if status := fail(r); status != 0 {
 			w.Header().Set("Content-Type", "application/json")
@@ -282,7 +315,7 @@ func (p *faultProxy) handle(w http.ResponseWriter, r *http.Request) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", p.real)
 	}}
 	defer transport.CloseIdleConnections()
-	out, err := http.NewRequestWithContext(r.Context(), r.Method, "http://teamup.local"+r.URL.RequestURI(), r.Body)
+	out, err := http.NewRequestWithContext(ctx, r.Method, "http://teamup.local"+r.URL.RequestURI(), r.Body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -757,4 +790,401 @@ func TestP4a2C33Holiday(t *testing.T) {
 func newConnectorRoomAgain(t *testing.T, f *fixture) *connectorRoom {
 	t.Helper()
 	return newConnectorRoom(t, f)
+}
+
+// ---- join, Seen by, refusal, removal, cursor reset, read ahead, wire ---------
+
+func (s *standIn) setOutcome(o localroom.DeliveryOutcome) {
+	s.mu.Lock()
+	s.outcome = o
+	s.mu.Unlock()
+}
+
+// accepted returns the texts of the prompts the stand-in accepted.
+func (s *standIn) accepted() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for i, p := range s.prompts {
+		if s.outcomes[i] == localroom.DeliveryAccepted {
+			out = append(out, p.Text)
+		}
+	}
+	return out
+}
+
+func countIn(texts []string, part string) int {
+	n := 0
+	for _, t := range texts {
+		n += strings.Count(t, part)
+	}
+	return n
+}
+
+func (c *connectorRoom) displayName(t *testing.T, member string) string {
+	t.Helper()
+	for _, m := range c.f.members(c.person) {
+		if m.ID == member {
+			return m.Name
+		}
+	}
+	t.Fatalf("fixture precondition: member %s is not listed", member)
+	return ""
+}
+
+// setInstructions replaces the instructions at path (room or channel) as the
+// operator.
+func (c *connectorRoom) setInstructions(t *testing.T, path, text string) {
+	t.Helper()
+	var cur struct {
+		Revision int64 `json:"revision"`
+	}
+	c.f.do(http.MethodGet, path, c.person, nil).decode(t, &cur)
+	if r := c.f.do(http.MethodPut, path, c.f.operator(), map[string]any{"expected_revision": cur.Revision, "text": text}); r.Status >= 300 {
+		t.Fatalf("fixture precondition: instructions %s: %d %s", path, r.Status, r.Body)
+	}
+}
+
+// C-11a (R-45): mail sent while the agent has no connector waits; once the
+// connector attaches, it all lands once. (Mail before the member existed cannot
+// be addressed to it; the mail_paused half runs in P6.)
+func TestP4a2C11WaitingMailLandsAfterJoin(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000")
+	_ = c.room.Close(context.Background())
+	for i := 0; i < 3; i++ {
+		c.send(fmt.Sprintf("c11-%d", i))
+	}
+	time.Sleep(3 * time.Second)
+	if n := c.app.count(); n != 0 {
+		t.Fatalf("mail landed with no connector attached (%d)", n)
+	}
+	c2 := newConnectorRoomAgain(t, f)
+	c2.waitLanding(t, 1, 15*time.Second)
+	time.Sleep(5 * time.Second)
+	all := c2.app.accepted()
+	for i := 0; i < 3; i++ {
+		if n := countIn(all, fmt.Sprintf("c11-%d", i)); n != 1 {
+			t.Errorf("c11-%d must land exactly once after the join, landed %d times", i, n)
+		}
+	}
+}
+
+// C-20 (R-33): A and B both receive a message; B lands (and so reads) first.
+// A's later landing shows `· Seen by <B>`. A Seen after A's landing reaches A
+// with nothing.
+func TestP4a2C20SeenBy(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	a := newConnectorRoomAs(t, f, "123e4567-e89b-12d3-a456-4266141740a1")
+	b := newConnectorRoomAs(t, f, "123e4567-e89b-12d3-a456-4266141740b2")
+	a.setLanding(t, "normal_delay_ms", "1000")
+	bName := a.displayName(t, b.member)
+	a.app.setBusy(true, false)
+	a.room.DeliveryChanged()
+	f.p4Send(a.person, a.chanID, []string{a.member, b.member}, "c20-one", "normal")
+	b.waitLanding(t, 1, 15*time.Second)
+	time.Sleep(3 * time.Second) // B's Seen reaches the room
+	a.app.setBusy(false, false)
+	a.room.DeliveryChanged()
+	a.waitLanding(t, 1, 15*time.Second)
+	if got := a.app.text(0); !strings.Contains(got, "· Seen by "+bName) {
+		t.Errorf("A's item line must end `· Seen by %s`:\n%s", bName, got)
+	}
+	b.app.setBusy(true, false)
+	b.room.DeliveryChanged()
+	f.p4Send(a.person, a.chanID, []string{a.member, b.member}, "c20-two", "normal")
+	a.waitLanding(t, 2, 15*time.Second)
+	b.app.setBusy(false, false)
+	b.room.DeliveryChanged()
+	b.waitLanding(t, 2, 15*time.Second)
+	time.Sleep(8 * time.Second)
+	if n := a.app.count(); n != 2 {
+		t.Errorf("B's Seen after A's landing must reach A with nothing; A has %d landings", n)
+	}
+}
+
+// C-21 (R-37, DT-37): the stand-in refuses outright: no Seen and nothing
+// advances; when it accepts again the message lands once.
+func TestP4a2C21RefusedHandover(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	proxy := f.newFaultProxy(t)
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "2000")
+	seen := "POST /v1/members/" + c.member + "/inbox:seen"
+	c.app.setOutcome(localroom.DeliveryRefused)
+	c.send("c21-refused")
+	c.waitLanding(t, 1, 15*time.Second)
+	time.Sleep(2 * time.Second)
+	if n := proxy.count(seen); n != 0 {
+		t.Fatalf("a refused handover must send no Seen; %d Seen requests", n)
+	}
+	c.app.setOutcome(localroom.DeliveryAccepted)
+	c.f.waitFor(30*time.Second, func() bool { return len(c.app.accepted()) >= 1 }, "the message to land once the stand-in accepts")
+	time.Sleep(5 * time.Second)
+	if n := countIn(c.app.accepted(), "c21-refused"); n != 1 {
+		t.Errorf("the refused message must land exactly once after acceptance, landed %d times", n)
+	}
+	c.f.waitFor(10*time.Second, func() bool { return proxy.count(seen) > 0 }, "Seen after the accepted landing")
+}
+
+// C-22 (R-49, R-13): dismiss the member: its record row is gone (SQL on a
+// VACUUM INTO copy), a late hint causes no landing, and the connector ends with
+// the room's code not_a_member, without a panic.
+func TestP4a2C22RemovedWorker(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000")
+	c.send("c22-before")
+	c.waitLanding(t, 1, 15*time.Second) // the record row now exists
+	c.setLanding(t, "normal_delay_ms", "5000")
+	c.send("c22-late")
+	f.dismiss(f.operator(), c.member)
+	select {
+	case <-c.room.Fenced():
+	case <-time.After(15 * time.Second):
+		t.Fatal("the connector did not stop after its member was dismissed")
+	}
+	if code := localroom.APIErrorCode(c.room.TerminalCause()); code != "not_a_member" {
+		t.Errorf("the connector must end with not_a_member, got %q (%v)", code, c.room.TerminalCause())
+	}
+	time.Sleep(8 * time.Second)
+	if n := c.app.count(); n != 1 {
+		t.Errorf("a late hint after dismissal must cause no landing; %d landings", n)
+	}
+	f.p4DismissalRows(c.member)
+}
+
+// C-29 (R-48, R-6): the proxy forces cursor_reset by sending the stream cursor
+// beyond W. A message whose hint was dropped before the reset and one sent after
+// it each land once; nothing at or below delivered_through lands again.
+func TestP4a2C29CursorReset(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	proxy := f.newFaultProxy(t)
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "600000")
+	c.send("c29-m1")
+	c.waitLanding(t, 1, 15*time.Second)
+	time.Sleep(2 * time.Second)
+	var reset bool
+	proxy.mu.Lock()
+	proxy.dropFrame = func(frame string) bool {
+		proxy.mu.Lock()
+		defer proxy.mu.Unlock()
+		if strings.Contains(frame, "cursor_reset") {
+			reset = true
+		}
+		return strings.Contains(frame, "message.accepted") && !reset
+	}
+	proxy.rewrite = func(r *http.Request) {
+		if r.URL.Path == "/v1/events" {
+			q := r.URL.Query()
+			q.Set("after_sequence", "1000000000")
+			r.URL.RawQuery = q.Encode()
+		}
+	}
+	proxy.mu.Unlock()
+	c.send("c29-m2") // its hint is dropped
+	time.Sleep(time.Second)
+	proxy.cut()
+	c.f.waitFor(15*time.Second, func() bool { proxy.mu.Lock(); defer proxy.mu.Unlock(); return reset }, "a cursor_reset snapshot on the reconnected stream")
+	proxy.mu.Lock()
+	proxy.rewrite = nil
+	proxy.mu.Unlock()
+	c.send("c29-m3")
+	c.f.waitFor(20*time.Second, func() bool {
+		all := c.app.accepted()
+		return countIn(all, "c29-m2") > 0 && countIn(all, "c29-m3") > 0
+	}, "both messages after delivered_through to land")
+	time.Sleep(5 * time.Second)
+	all := c.app.accepted()
+	for _, id := range []string{"c29-m1", "c29-m2", "c29-m3"} {
+		if n := countIn(all, id); n != 1 {
+			t.Errorf("%s must land exactly once across the reset, landed %d times", id, n)
+		}
+	}
+}
+
+// C-34 (R-42, R-28, R-29): (a) 3 waiting, one read whole through the tool: the
+// next landing shows the other 2 only. (b) 12 waiting with the newest read
+// ahead: 9 shown and K = 2.
+func TestP4a2C34ReadAhead(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000", "land_message_count", "10")
+	report := func(id string) {
+		t.Helper()
+		if err := c.room.ReportWholeMessages(context.Background(), []connectorchat.ReadAheadItem{{ID: id, Sequence: c.f.through(c.person)}}); err != nil {
+			t.Fatalf("ReportWholeMessages: %v", err)
+		}
+	}
+	c.app.setBusy(true, false)
+	c.room.DeliveryChanged()
+	c.send("c34a-0")
+	c.send("c34a-1")
+	report(c.f.post(c.person, c.chanID, c.member, "c34a-2", nil).ID)
+	c.app.setBusy(false, false)
+	c.room.DeliveryChanged()
+	c.waitLanding(t, 1, 15*time.Second)
+	got := c.app.text(0)
+	if !strings.Contains(got, "c34a-0") || !strings.Contains(got, "c34a-1") || strings.Contains(got, "c34a-2") {
+		t.Errorf("(a) the landing shows the two unread only:\n%s", got)
+	}
+	if !strings.HasPrefix(got, "Teamup mail: 2 messages · batch ") {
+		t.Errorf("(a) header for two shown items:\n%s", got)
+	}
+	c.app.setBusy(true, false)
+	c.room.DeliveryChanged()
+	for i := 0; i < 11; i++ {
+		c.send(fmt.Sprintf("c34b-%02d", i))
+	}
+	report(c.f.post(c.person, c.chanID, c.member, "c34b-11", nil).ID)
+	c.app.setBusy(false, false)
+	c.room.DeliveryChanged()
+	c.waitLanding(t, 2, 15*time.Second)
+	got = c.app.text(1)
+	if !strings.Contains(got, "2 earlier messages are waiting. Read them with the inbox tool.") {
+		t.Errorf("(b) want K = 2:\n%s", got)
+	}
+	for i := 0; i < 12; i++ {
+		shown := strings.Contains(got, fmt.Sprintf("c34b-%02d", i))
+		if want := i >= 2 && i <= 10; shown != want {
+			t.Errorf("(b) c34b-%02d shown=%v, want %v (9 shown, the newest read ahead)", i, shown, want)
+		}
+	}
+}
+
+// C-37 (R-34, R-19, R-38): the room's and two channels' instructions change,
+// then one message: one landing with three lines, oldest change first, then the
+// message. With land_message_count 2, three changed places collapse to one
+// line. The restart half (announce at most once more after a killed handover)
+// is integration: it needs a killed connector process.
+func TestP4a2C37InstructionsInSeveralPlaces(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000")
+	second := f.p4Channel(f.operator(), "p4a2-c37")
+	f.p4Cohort(f.operator(), second, c.member, f.humanID(c.person), f.humanID(f.operator()))
+	c.send("c37-before")
+	c.waitLanding(t, 1, 15*time.Second)
+	change := func(tag string) {
+		c.setInstructions(t, "/v1/room/instructions", "C-37 room "+tag)
+		time.Sleep(50 * time.Millisecond)
+		c.setInstructions(t, "/v1/channels/"+c.chanID+"/instructions", "C-37 base "+tag)
+		time.Sleep(50 * time.Millisecond)
+		c.setInstructions(t, "/v1/channels/"+second+"/instructions", "C-37 second "+tag)
+	}
+	change("one")
+	time.Sleep(3 * time.Second)
+	c.send("c37-after")
+	c.waitLanding(t, 2, 15*time.Second)
+	got := c.app.text(1)
+	line := regexp.MustCompile(`Instructions changed \((room|#\S+) revision \d+\)\. Read them with read_instructions\.`)
+	found := line.FindAllStringSubmatchIndex(got, -1)
+	if len(found) != 3 {
+		t.Fatalf("want three instruction lines, got %d:\n%.800s", len(found), got)
+	}
+	if got[found[0][2]:found[0][3]] != "room" || got[found[2][2]:found[2][3]] != "#p4a2-c37" || got[found[1][2]:found[1][3]] == "#p4a2-c37" {
+		t.Errorf("lines must be oldest change first: room, base channel, #p4a2-c37:\n%.800s", got)
+	}
+	if strings.Index(got, "c37-after") < found[2][1] {
+		t.Errorf("the message must follow the instruction lines:\n%.800s", got)
+	}
+	c.setLanding(t, "normal_delay_ms", "1000", "land_message_count", "2")
+	change("two")
+	time.Sleep(3 * time.Second)
+	c.send("c37-collapse")
+	c.waitLanding(t, 3, 15*time.Second)
+	got = c.app.text(2)
+	if !strings.Contains(got, "Instructions changed in 3 places. Read them with read_instructions.") || line.MatchString(got) {
+		t.Errorf("more changed places than land_message_count collapse to the exact count line:\n%.800s", got)
+	}
+}
+
+// Q-13 (R-4, R-5, R-9, R-47; connector half): a visible message not addressed
+// to the member and a Seen event each reach the connector (seen at the proxy)
+// and cause no summary fetch and no landing.
+func TestP4a2Q13UnaddressedAndSeenDoNotFetch(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	proxy := f.newFaultProxy(t)
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "600000")
+	x := f.p4Actor("p4a2-q13-x")
+	var unaddressed, seenEvent bool
+	proxy.mu.Lock()
+	proxy.dropFrame = func(frame string) bool {
+		proxy.mu.Lock()
+		defer proxy.mu.Unlock()
+		if strings.Contains(frame, "q13-other") || strings.Contains(frame, `"addressed":false`) {
+			unaddressed = true
+		}
+		if strings.Contains(frame, "message.read_state.updated") {
+			seenEvent = true
+		}
+		return false
+	}
+	proxy.mu.Unlock()
+	control := f.p4Send(c.person, c.chanID, []string{c.member, x.id}, "q13-control", "normal")
+	c.waitLanding(t, 1, 15*time.Second)
+	time.Sleep(3 * time.Second)
+	key := "GET /v1/members/" + c.member + "/messages:summary"
+	proxy.mu.Lock()
+	unaddressed, seenEvent = false, false
+	proxy.mu.Unlock()
+	before := proxy.count(key)
+	f.p4Send(c.person, c.chanID, []string{x.id}, "q13-other", "normal")
+	p4SetupCheck(t, f.p4JSON("POST", "/v1/members/"+x.id+"/inbox:seen", x.handle, map[string]any{"ids": []string{control}}), 200, "")
+	c.f.waitFor(10*time.Second, func() bool { proxy.mu.Lock(); defer proxy.mu.Unlock(); return unaddressed && seenEvent }, "the unaddressed message and the Seen event on the connector's stream")
+	time.Sleep(5 * time.Second)
+	if n := proxy.count(key) - before; n != 0 {
+		t.Errorf("an unaddressed message or a Seen event must cause no fetch; %d summary requests", n)
+	}
+	if n := c.app.count(); n != 1 {
+		t.Errorf("an unaddressed message or a Seen event must cause no landing; %d landings", n)
+	}
+}
+
+// Q-14 (R-31, FMT-31): `Teamup mail: 1 message · batch <id>` for one,
+// `Teamup mail: <n> messages · batch <id>` for more; the batch ID is bat_ plus
+// 26 lowercase base32 characters and new on each attempt with the same
+// messages. (The count-only header is C-35's.)
+func TestP4a2Q14Header(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000")
+	header := regexp.MustCompile(`^Teamup mail: (1 message|(\d+) messages) · batch (bat_[0-9a-z]{26})\n`)
+	c.send("q14-one")
+	c.waitLanding(t, 1, 15*time.Second)
+	if m := header.FindStringSubmatch(c.app.text(0)); m == nil || m[1] != "1 message" {
+		t.Errorf("one shown item: want `Teamup mail: 1 message · batch bat_…`:\n%s", c.app.text(0))
+	}
+	c.app.setBusy(true, false)
+	c.room.DeliveryChanged()
+	c.send("q14-two-a")
+	c.send("q14-two-b")
+	time.Sleep(2 * time.Second)
+	c.app.setOutcome(localroom.DeliveryRefused)
+	c.app.setBusy(false, false)
+	c.room.DeliveryChanged()
+	c.waitLanding(t, 2, 15*time.Second)
+	c.app.setOutcome(localroom.DeliveryAccepted)
+	c.f.waitFor(30*time.Second, func() bool { return len(c.app.accepted()) >= 2 }, "the re-landing after the refusal")
+	refused := header.FindStringSubmatch(c.app.text(1))
+	acc := c.app.accepted()
+	landed := header.FindStringSubmatch(acc[len(acc)-1])
+	if refused == nil || landed == nil || refused[1] != "2 messages" || landed[1] != "2 messages" {
+		t.Fatalf("two shown items: want `Teamup mail: 2 messages · batch bat_…`:\n%s\n---\n%s", c.app.text(1), acc[len(acc)-1])
+	}
+	if refused[3] == landed[3] {
+		t.Errorf("each handover attempt needs a new batch ID; both used %s", landed[3])
+	}
 }
