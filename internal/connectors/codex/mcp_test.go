@@ -604,3 +604,12 @@ func (room *fakeRoom) WithdrawQuestionBatch(_ context.Context, messageID, _ stri
 func (room *fakeRoom) QuestionBatches(context.Context, connectorchat.QuestionBatchesRequest) (map[string]any, error) {
 	return map[string]any{"items": []any{}, "next_after_sequence": 0, "has_more": false, "total": 0}, nil
 }
+
+func (room *fakeRoom) ReportWholeMessages(ctx context.Context, items []connectorchat.ReadAheadItem) error {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	_, err := room.MarkSeen(ctx, ids)
+	return err
+}

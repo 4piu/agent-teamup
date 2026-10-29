@@ -65,7 +65,7 @@ func PrepareWakePrompt(ctx context.Context, room WakeContentRoom, wake MailboxWa
 	}
 	presentation.MaxBytes = int(limit)
 	rendered, err := RenderMailboxPage(page, MailboxRequest{Limit: 100}, presentation)
-	if err != nil || rendered.HasMore || rendered.Oversized || !rendered.Complete || len(rendered.PresentedIDs) != len(page.Messages)+len(page.Notices) {
+	if err != nil || rendered.HasMore || rendered.Oversized || !rendered.AllComplete || len(rendered.PresentedIDs) != len(page.Messages)+len(page.Notices) {
 		return result
 	}
 	result.Content = result.Summary + "\n" + rendered.Text

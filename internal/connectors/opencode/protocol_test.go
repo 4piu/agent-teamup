@@ -439,3 +439,16 @@ func (room *persistentFakeRoom) React(context.Context, bool, string, string, str
 func (room *persistentFakeRoom) Reactions(context.Context, string, string, string, int) (map[string]any, error) {
 	return nil, errors.New("reactions are not wired in this fake room")
 }
+
+func (r *persistentFakeRoom) ReportWholeMessages(ctx context.Context, items []connectorchat.ReadAheadItem) error {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	_, err := r.MarkSeen(ctx, ids)
+	return err
+}
+
+func (r *persistentFakeRoom) OwnMember() connectorchat.Member {
+	return connectorchat.Member{Membership: "active"}
+}

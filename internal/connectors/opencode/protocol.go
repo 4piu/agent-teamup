@@ -250,6 +250,7 @@ func decodePayload(raw json.RawMessage, target any) error {
 // model-facing tools, native status, and the live mailbox wake-ups of its
 // current session. The bridge keeps no input ledger and reports nothing back.
 type persistentRoom interface {
+	connectorchat.OwnMemberReader
 	connectorchat.ToolRoom
 	connectorchat.RenderedToolRoom
 	connectorchat.LeavingRoom

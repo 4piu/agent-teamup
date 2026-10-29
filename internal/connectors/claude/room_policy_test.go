@@ -142,3 +142,9 @@ func TestClaudeRoomPolicyJoinIsWholeTextOverMCP(t *testing.T) {
 		t.Fatal("join lost whole policy/guidance")
 	}
 }
+
+func (r *claudePolicyWakeFixture) OwnMember() connectorchat.Member {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return connectorchat.Member{Membership: "active", MailPaused: r.paused}
+}

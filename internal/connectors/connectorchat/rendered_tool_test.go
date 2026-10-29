@@ -75,3 +75,12 @@ func (room failingRenderedRoom) WithdrawQuestionBatch(context.Context, string, s
 func (room failingRenderedRoom) QuestionBatches(context.Context, QuestionBatchesRequest) (map[string]any, error) {
 	return nil, nil
 }
+
+func (r failingRenderedRoom) ReportWholeMessages(ctx context.Context, items []ReadAheadItem) error {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	_, err := r.MarkSeen(ctx, ids)
+	return err
+}

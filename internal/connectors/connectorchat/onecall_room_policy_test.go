@@ -25,6 +25,7 @@ func (r *policyOneCallRoom) PresentationSettings(context.Context) (settings.Sett
 	p := settings.Defaults()
 	p.MaxToolResultBytes = 32768
 	p.MaxMessageBytes = 1024
+	p.LandMessageBytes = 512
 	p.MaxMessageAttachments = 1
 	return p, nil
 }

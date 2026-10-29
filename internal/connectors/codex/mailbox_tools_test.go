@@ -125,6 +125,7 @@ func TestManagedCodexWholeItemAboveLoweredBudgetKeepsPendingInstructions(t *test
 	wire := newCodexWire()
 	policy := settings.Defaults()
 	policy.MaxMessageBytes, policy.MaxToolResultBytes, policy.MaxMessageAttachments = 1024, 8192, 1
+	policy.LandMessageBytes = 512
 	snapshot, _ := settings.NewSnapshot(policy)
 	initial := Instruction{ChannelID: codexMailboxChannel, Revision: 3, Text: "keep this pending until actually shown"}
 	wire.Set("room", "POST", "/v1/sessions/agent", codexMailboxReply(t, map[string]any{
@@ -210,6 +211,7 @@ func TestManagedCodexWithheldInstructionDoesNotStarveRemoval(t *testing.T) {
 	connector.settings = func(context.Context) (settings.Settings, error) {
 		policy := settings.Defaults()
 		policy.MaxMessageBytes, policy.MaxToolResultBytes, policy.MaxMessageAttachments = 1024, 8192, 1
+		policy.LandMessageBytes = 512
 		return policy, nil
 	}
 	client := connectTestMCP(t, connector)

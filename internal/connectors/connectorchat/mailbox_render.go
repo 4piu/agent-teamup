@@ -55,9 +55,11 @@ type RenderedMailbox struct {
 	NextAfterSequence         int64
 	HasMore                   bool
 	PresentedIDs              []string
-	// Complete is true only when every selected entry was rendered without a
-	// locally-created excerpt, including after mention expansion.
-	Complete                 bool
+	// Complete contains only final, whole message bodies, after mention
+	// expansion and output budgeting. AllComplete retains the staged wake
+	// path's aggregate check until that path is removed.
+	Complete                 []ReadAheadItem
+	AllComplete              bool
 	Oversized                bool
 	EncodedBytes             int
 	HistoryContinuation      *HistoryRequest
@@ -311,7 +313,7 @@ func renderMailboxPrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 }
 
 func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool, history *HistoryRequest, reactions reactionPlan, queue *questionQueue) (RenderedMailbox, error) {
-	result := RenderedMailbox{NextAfterSequence: query.AfterSequence, HasMore: more, PresentedIDs: []string{}, Oversized: oversized, Complete: true}
+	result := RenderedMailbox{NextAfterSequence: query.AfterSequence, HasMore: more, PresentedIDs: []string{}, Oversized: oversized, AllComplete: true}
 	labels, ids := mailboxLabels(entries, p)
 	var text strings.Builder
 	if oversized {
@@ -398,8 +400,11 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 				}
 				fmt.Fprintf(&text, "[complete: %t]\n", !excerpt)
 			}
+			if !excerpt && history == nil && queue == nil {
+				result.Complete = append(result.Complete, ReadAheadItem{ID: message.ID, Sequence: entry.sequence, Urgent: message.Priority == "urgent"})
+			}
 			if excerpt {
-				result.Complete = false
+				result.AllComplete = false
 				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; read message %s]\n", len(whole), message.ID)
 			}
 			// The batch is part of the item, presented whole like its identity.
@@ -433,7 +438,7 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 				fullBytes = *notice.Body.TextBytes
 			}
 			if len(notice.Body.Excerpt) < fullBytes {
-				result.Complete = false
+				result.AllComplete = false
 				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; original message %s]\n", fullBytes, notice.Body.MessageID)
 			}
 		}

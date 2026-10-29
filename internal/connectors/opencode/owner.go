@@ -27,6 +27,7 @@ const (
 
 // ownedRoom is a persistent room that reports its own permanent fence.
 type ownedRoom interface {
+	connectorchat.OwnMemberReader
 	persistentRoom
 	Fenced() <-chan struct{}
 	TerminalCause() error

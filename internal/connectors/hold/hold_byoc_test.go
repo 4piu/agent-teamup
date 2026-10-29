@@ -13,6 +13,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 const holdSubject = "T-f9941a55-3765-421e-972f-05dc1138c3a3"
@@ -51,26 +52,28 @@ func (r *holdFakeRoom) ReadRoomInstructions(context.Context) (*connectorchat.Pre
 
 // holdFakeRoom is a concurrency-safe room and delivery store for the hold.
 type holdFakeRoom struct {
-	policy        *connectorchat.RoomInstructions
-	pendingPolicy *connectorchat.PresentedRoomInstructions
-	mu            sync.Mutex
-	member        string
-	instructions  []connectorchat.Instruction
-	snapshotHook  func(*holdFakeRoom)
-	ensure        func() error
-	ensureCtx     func(context.Context) error
-	wakes         chan connectorchat.MailboxWake
-	mailbox       connectorchat.MailboxPage
-	acknowledged  []string
-	seen          []string
-	fence         chan struct{}
-	fenceOnce     sync.Once
-	cause         error
-	closes        int
-	generation    uint64
-	onSend        func()
-	sends         []connectorchat.SendRequest
-	questions     []string
+	policy          *connectorchat.RoomInstructions
+	pendingPolicy   *connectorchat.PresentedRoomInstructions
+	mu              sync.Mutex
+	member          string
+	instructions    []connectorchat.Instruction
+	snapshotHook    func(*holdFakeRoom)
+	ensure          func() error
+	ensureCtx       func(context.Context) error
+	wakes           chan connectorchat.MailboxWake
+	mailbox         connectorchat.MailboxPage
+	acknowledged    []string
+	seen            []string
+	fence           chan struct{}
+	fenceOnce       sync.Once
+	cause           error
+	closes          int
+	generation      uint64
+	onSend          func()
+	sends           []connectorchat.SendRequest
+	questions       []string
+	deliveryWorkers sync.WaitGroup
+	deliveryStarted bool
 }
 
 func (r *holdFakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
@@ -134,6 +137,7 @@ func (r *holdFakeRoom) Close(context.Context) error {
 	r.closes++
 	r.mu.Unlock()
 	r.fenceWith(nil)
+	r.deliveryWorkers.Wait()
 	return nil
 }
 func (r *holdFakeRoom) EnsureConnected(ctx context.Context) error {
@@ -784,4 +788,52 @@ func (room *holdFakeRoom) QuestionBatches(context.Context, connectorchat.Questio
 	room.questions = append(room.questions, "queue")
 	room.mu.Unlock()
 	return map[string]any{"items": []any{}, "next_after_sequence": 0, "has_more": false, "total": 0}, nil
+}
+
+func (r *holdFakeRoom) ReportWholeMessages(ctx context.Context, items []connectorchat.ReadAheadItem) error {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	_, err := r.MarkSeen(ctx, ids)
+	return err
+}
+
+func (r *holdFakeRoom) OwnMember() connectorchat.Member {
+	return connectorchat.Member{Membership: "active"}
+}
+func (r *holdFakeRoom) DeliveryChanged() {}
+func (r *holdFakeRoom) StartDelivery(port localroom.DeliveryPort) error {
+	r.mu.Lock()
+	if r.deliveryStarted {
+		r.mu.Unlock()
+		return errors.New("delivery already started")
+	}
+	r.deliveryStarted = true
+	r.mu.Unlock()
+	// These are native-retirement unit fixtures, with an explicitly idle app.
+	// The delivery scheduler/reference model is tested in localroom.
+	if pump, ok := port.(*managedWakePump); ok {
+		at := time.Now()
+		_ = pump.observeStatus(context.Background(), managedFrame{Status: "idle", ObservedAt: &at})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.deliveryWorkers.Add(2)
+	go func() { defer r.deliveryWorkers.Done(); <-r.fence; cancel() }()
+	go func() {
+		defer r.deliveryWorkers.Done()
+		defer cancel()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case wake := <-r.wakes:
+				id, _ := identity.Generate("bat")
+				prompt := connectorchat.Prompt{BatchID: id, Text: "Teamup mail: 1 message · batch " + id + "\n\n" + connectorchat.FormatMailboxSummary(wake.MailboxSummary)}
+				_ = port.EncodedSize(prompt)
+				_ = port.Submit(ctx, prompt, wake.Kind == "priority")
+			}
+		}
+	}()
+	return nil
 }

@@ -19,6 +19,7 @@ type mailboxWakeEvent struct {
 }
 
 type wakeRoom interface {
+	connectorchat.OwnMemberReader
 	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
 	IsCurrentSession(uint64) bool
 }
@@ -43,15 +44,10 @@ func runMailboxWakes(ctx context.Context, room wakeRoom, submit func(mailboxWake
 		if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
 			continue
 		}
-		fenceReader, ok := room.(interface {
-			DeliveryFenceState(context.Context) (string, error)
-		})
-		if !ok {
+		if connectorchat.MailPaused(room) {
 			continue
 		}
-		if fence, err := fenceReader.DeliveryFenceState(ctx); err != nil || fence != "released" {
-			continue
-		}
+
 		if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
 			continue
 		}

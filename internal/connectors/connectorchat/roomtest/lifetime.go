@@ -72,6 +72,7 @@ type Reply struct {
 // Wire is a local, in-memory HTTP receiver, with per-instance dependencies.
 // It records only method, path and the synthetic fixture handle.
 type Wire struct {
+	records       ClientRecords
 	mu            sync.Mutex
 	fixtureRoomID string
 	replies       map[string]Reply
@@ -194,6 +195,10 @@ func (wire *Wire) Client(role string) *http.Client {
 		fixtureRoomID := wire.fixtureRoomID
 		wire.mu.Unlock()
 		if !configured {
+			request.Body = io.NopCloser(strings.NewReader(string(body)))
+			if response, handled := wire.records.RoundTrip(request); handled {
+				return response, nil
+			}
 			reply = Reply{Status: 200, Body: `{}`}
 			if request.Method == "POST" && request.URL.Path == "/v1/sessions/agent" {
 				reply = bootstrapReply(connectorchat.PinnedMember{MemberID: "mem_test", AuthorityEpoch: 1})

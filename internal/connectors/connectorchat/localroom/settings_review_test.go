@@ -43,6 +43,7 @@ func TestCommitReadySettingsCopiesTheValidatedCurrentSession(t *testing.T) {
 	})})
 	chosen := settings.Defaults()
 	chosen.MaxMessageBytes, chosen.MaxToolResultBytes, chosen.MaxMessageAttachments = 1024, 8192, 1
+	chosen.LandMessageBytes = 512
 	first, err := settings.NewSnapshot(chosen)
 	if err != nil {
 		t.Fatal(err)

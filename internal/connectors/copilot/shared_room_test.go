@@ -92,6 +92,7 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 		return &connectorchat.RoomInstructions{RoomID: roomID}
 	}
 	fixture := &roomFixture{transport: transport, revoked: map[string]bool{}, wakes: make(chan string, 8)}
+	var records roomtest.ClientRecords
 	server := roomtest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		handle := strings.TrimPrefix(r.Header.Get("Authorization"), "TeamupSession ")
@@ -159,6 +160,16 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 		}
 		defer response.Body.Close()
 		if response.StatusCode == http.StatusNotFound {
+			outgoing.Body = io.NopCloser(strings.NewReader(string(body)))
+			if recordResponse, handled := records.RoundTrip(outgoing); handled {
+				for name, values := range recordResponse.Header {
+					w.Header()[name] = values
+				}
+				w.WriteHeader(recordResponse.StatusCode)
+				_, _ = io.Copy(w, recordResponse.Body)
+				_ = recordResponse.Body.Close()
+				return
+			}
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/v1/snapshot":
 				document := make(map[string]any, len(fallbackSnapshot)+1)
@@ -175,6 +186,9 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
+		}
+		for name, values := range response.Header {
+			w.Header()[name] = values
 		}
 		w.WriteHeader(response.StatusCode)
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/snapshot" && response.StatusCode == http.StatusOK {

@@ -281,16 +281,11 @@ func (room *localRoom) attemptWakeStart(ctx context.Context, wakeArrived bool) b
 		return false
 	}
 	episode.mailChecked = false
-	// The durable delivery fence is authoritative: one read before each due start, none while suspended.
+	// Read the current own-member pause observation at the existing admission site.
 	if room.fenceFresh {
 		room.fenceFresh = false
 	} else {
-		state, err := room.DeliveryFenceState(ctx)
-		if err != nil {
-			episode.mailRetryAt = now.Add(5 * time.Second)
-			return false
-		}
-		room.fenceActive = state != "released"
+		room.fenceActive = connectorchat.MailPaused(room)
 		if room.fenceActive {
 			episode.suspend()
 			room.publishActivity(ctx, episode.activity())
@@ -343,12 +338,8 @@ func timePointer(value time.Time) *time.Time { return &value }
 // suspension, so a fence-suspended temporary episode gets exactly one immediate start (the caller runs the attempt in
 // the same pass). A reset wake from a cold reconnect finds nothing suspended and changes nothing.
 func (room *localRoom) onResetWake(ctx context.Context) {
-	state, err := room.DeliveryFenceState(ctx)
-	if err != nil {
-		return
-	}
 	episode := &room.episode
-	room.fenceActive = state != "released"
+	room.fenceActive = connectorchat.MailPaused(room)
 	if room.fenceActive {
 		if episode.state == episodeWaiting && episode.class == classTemporary && !episode.suspended {
 			episode.suspend()

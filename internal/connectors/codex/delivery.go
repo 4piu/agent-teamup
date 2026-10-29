@@ -209,7 +209,7 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		room.traceWake(pending, "dropped_retired", "")
 		return true
 	}
-	if fence, err := room.DeliveryFenceState(ctx); err != nil || fence != "released" {
+	if connectorchat.MailPaused(room) {
 		return true
 	}
 	if !current {

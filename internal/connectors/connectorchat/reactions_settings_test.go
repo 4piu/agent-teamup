@@ -25,6 +25,7 @@ func (r *servingReactionRoom) Reactions(ctx context.Context, id, emoji, cursor s
 func TestReactionListingUsesServingBudget(t *testing.T) {
 	chosen := settings.Defaults()
 	chosen.MaxMessageBytes, chosen.MaxToolResultBytes, chosen.MaxMessageAttachments = 1024, 8192, 1
+	chosen.LandMessageBytes = 512
 	snapshot, _ := settings.NewSnapshot(chosen)
 	room := &servingReactionRoom{reactionsRoom: reactionsRoom{reactors: 50}, snapshot: snapshot}
 	ctx, served := WithOperationSettings(context.Background())

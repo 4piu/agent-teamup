@@ -378,12 +378,18 @@ func TestCopilotBridgeRetiredDuringWakePreparationNeverSubmits(t *testing.T) {
 	ownerAwait(t, a.done)
 }
 
-func TestCopilotBridgeRetiredDuringFinalFenceReadNeverSubmits(t *testing.T) {
+func TestCopilotBridgePausedOwnMemberNeverReadsLegacyFenceOrSubmits(t *testing.T) {
 	o := ownerFixture(t)
 	prompts := make(chan connectorchat.WakePrompt, 1)
 	o.onWake = func(prompt connectorchat.WakePrompt) { prompts <- prompt }
 	r, transport, _ := ownerRoom(t, o.ctx)
-	transport.onFence = r.Fence
+	transport.mu.Lock()
+	transport.mailPaused = true
+	transport.onFence = func() { t.Error("legacy delivery-fence read") }
+	transport.mu.Unlock()
+	if err := r.RefreshContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	a, err := o.borrow(context.Background())
 	if err != nil {
@@ -393,7 +399,7 @@ func TestCopilotBridgeRetiredDuringFinalFenceReadNeverSubmits(t *testing.T) {
 	fixtureOf(t, r).sendWake(t, r.Attachment().MemberID, "normal", "Alice")
 	select {
 	case prompt := <-prompts:
-		t.Fatalf("retired room submitted after final fence read: %+v", prompt)
+		t.Fatalf("paused member submitted: %+v", prompt)
 	case <-time.After(100 * time.Millisecond):
 	}
 	o.mu.Lock()

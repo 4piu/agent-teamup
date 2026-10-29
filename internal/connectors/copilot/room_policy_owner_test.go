@@ -71,6 +71,7 @@ func TestCopilotJoinPresentsReturnedPolicyWholeWithoutPolicyRead(t *testing.T) {
 		p := settings.Defaults()
 		p.MaxToolResultBytes = 8192
 		p.MaxMessageBytes = 1024
+		p.LandMessageBytes = 512
 		p.MaxMessageAttachments = 1
 		return p, nil
 	}
@@ -99,6 +100,7 @@ func TestCopilotExplicitRoomReadIsOneWholeGETWithoutChannels(t *testing.T) {
 		p := settings.Defaults()
 		p.MaxToolResultBytes = 8192
 		p.MaxMessageBytes = 1024
+		p.LandMessageBytes = 512
 		p.MaxMessageAttachments = 1
 		return p, nil
 	}

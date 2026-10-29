@@ -23,30 +23,51 @@ func (r *seenRecorder) MarkSeen(ctx context.Context, ids []string) (MailboxSeen,
 	return MailboxSeen{}, nil
 }
 
-func TestReportMailboxSeenUsesOnlyFinalSelectedMessagesAndBoundedBatches(t *testing.T) {
-	r := &seenRecorder{}
-	ids := []string{"ntc_private", "msg_first", "msg_first"}
-	for i := 0; i < 100; i++ {
-		ids = append(ids, fmt.Sprintf("msg_%d", i))
+func (r *seenRecorder) ReportWholeMessages(ctx context.Context, items []ReadAheadItem) error {
+	ids := []string{}
+	for _, item := range items {
+		ids = append(ids, item.ID)
 	}
-	ReportMailboxSeen(context.Background(), r, RenderedMailbox{PresentedIDs: ids})
+	_, err := r.MarkSeen(ctx, ids)
+	return err
+}
+
+func TestReportMailboxSeenUsesOnlyCompleteFinalMessagesAndBoundedBatches(t *testing.T) {
+	r := &seenRecorder{}
+	complete := []ReadAheadItem{{ID: "ntc_private"}, {ID: "msg_first", Sequence: 1}, {ID: "msg_first", Sequence: 1}}
+	for i := 0; i < 100; i++ {
+		complete = append(complete, ReadAheadItem{ID: fmt.Sprintf("msg_%d", i), Sequence: int64(i + 2)})
+	}
+	ReportMailboxSeen(context.Background(), r, RenderedMailbox{PresentedIDs: []string{"msg_excerpt"}, Complete: complete})
 	if len(r.batches) != 2 || len(r.batches[0]) != 100 || len(r.batches[1]) != 1 || r.batches[0][0] != "msg_first" {
-		t.Fatalf("batches=%#v", r.batches)
+		t.Fatal(r.batches)
 	}
 	r = &seenRecorder{fail: true}
-	ReportMailboxSeen(context.Background(), r, RenderedMailbox{Text: "successful result", PresentedIDs: ids})
+	ReportMailboxSeen(context.Background(), r, RenderedMailbox{Complete: complete})
 	if len(r.batches) != 1 {
-		t.Fatal("failed report retried or continued")
+		t.Fatal("failed actor completion was retried by the presentation layer")
 	}
-	ReportMailboxSeen(context.Background(), r, RenderedMailbox{PresentedIDs: []string{"ntc_only"}})
+	ReportMailboxSeen(context.Background(), r, RenderedMailbox{PresentedIDs: []string{"msg_excerpt", "ntc_only"}})
 	if len(r.batches) != 1 {
-		t.Fatal("notice reported seen")
+		t.Fatal("presentation ID mistaken for full-body proof")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	ReportMailboxSeen(ctx, r, RenderedMailbox{PresentedIDs: ids})
+	ReportMailboxSeen(ctx, r, RenderedMailbox{Complete: complete})
 	if len(r.batches) != 1 {
-		t.Fatal("cancelled result reported seen")
+		t.Fatal("cancelled output reported")
+	}
+}
+
+func TestRenderedCompletenessIsPerItemAndExcludesExcerpts(t *testing.T) {
+	short := renderTestMessage("msg_short", 1, "chn_a", "2026-10-29T00:00:00Z", "whole")
+	long := renderTestMessage("msg_long", 2, "chn_a", "2026-10-29T00:00:00Z", string(make([]byte, 800)))
+	result, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{short, long}}, MailboxRequest{}, renderTestPresentation())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Complete) != 1 || result.Complete[0].ID != "msg_short" || result.AllComplete {
+		t.Fatalf("complete=%+v aggregate=%v", result.Complete, result.AllComplete)
 	}
 }
 

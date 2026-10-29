@@ -416,27 +416,23 @@ func TestCodexWakeRetiredDuringSummaryNeverSubmits(t *testing.T) {
 	}
 }
 
-func TestCodexWakeRetiredDuringFinalFenceReadNeverSubmits(t *testing.T) {
+func TestCodexPausedOwnMemberNeverReadsLegacyFenceOrSubmits(t *testing.T) {
 	calls := make(chan string, 1)
 	driver := codexWakeDriver{execute: func(_ context.Context, _, _, text string) (ManagedDriverResponse, error) {
 		calls <- text
 		return ManagedDriverResponse{}, nil
 	}}
 	wire := newCodexWire()
-	gate := wire.Gate()
-	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/delivery-fence", roomtest.Reply{Status: http.StatusOK, Body: `{"fence":{"state":"released"}}`, Gate: gate})
 	room := testSharedCodexRoom(t, wire, driver)
+	setCodexMailPaused(t, room, wire, true)
 	room.nativeActivity.Status = "idle"
-	pending := codexTestWake(room.SessionGeneration(), "normal")
-	done := make(chan struct{})
-	go func() { defer close(done); room.submitMailboxWake(context.Background(), pending) }()
-	roomtest.Await(t, gate.Entered, "final fence requested")
-	room.Fence()
-	gate.Release()
-	roomtest.Await(t, done, "submit returned")
+	room.submitMailboxWake(context.Background(), codexTestWake(room.SessionGeneration(), "normal"))
 	select {
 	case text := <-calls:
-		t.Fatalf("retired room submitted after final fence read: %q", text)
+		t.Fatalf("paused member submitted: %q", text)
 	default:
+	}
+	if count := wire.Count("room", "GET", "/v1/members/"+codexFixtureMember+"/delivery-fence"); count != 0 {
+		t.Fatalf("legacy fence requests: %d", count)
 	}
 }

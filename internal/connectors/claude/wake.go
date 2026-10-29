@@ -25,6 +25,7 @@ type wakePromptTarget interface {
 }
 
 type wakeSource interface {
+	connectorchat.OwnMemberReader
 	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
 	IsCurrentSession(uint64) bool
 }
@@ -93,14 +94,10 @@ func runWakes(ctx context.Context, source wakeSource, target WakeTarget, diagnos
 			traceWake(wake, "dropped_not_current", "")
 			continue
 		}
-		if fence, ok := source.(interface {
-			DeliveryFenceState(context.Context) (string, error)
-		}); ok {
-			state, err := fence.DeliveryFenceState(ctx)
-			if err != nil || state != "released" {
-				continue
-			}
+		if connectorchat.MailPaused(source) {
+			continue
 		}
+
 		if ctx.Err() != nil || !source.IsCurrentSession(wake.Generation) {
 			traceWake(wake, "dropped_not_current", "")
 			continue

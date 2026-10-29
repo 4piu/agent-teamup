@@ -99,6 +99,9 @@ func NewWireServer(t *testing.T, wire *Wire, role string) *Server {
 		} else {
 			w.Header().Set("Content-Type", "application/json")
 		}
+		for name, values := range response.Header {
+			w.Header()[name] = values
+		}
 		w.WriteHeader(response.StatusCode)
 		_, _ = io.Copy(w, response.Body)
 		if stream {

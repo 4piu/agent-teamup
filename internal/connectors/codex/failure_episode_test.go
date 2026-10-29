@@ -88,9 +88,22 @@ type episodeHarness struct {
 	bounds [2]time.Duration
 }
 
-func setCodexFence(wire *roomtest.Wire, state string) {
-	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/delivery-fence", roomtest.Reply{Status: 200,
-		Body: `{"fence":{"member_id":"` + codexFixtureMember + `","state":"` + state + `","revision":1}}`})
+// P4 R-46 reads the current own-member copy, without a delivery-fence request.
+func setCodexMailPaused(t *testing.T, room *localRoom, wire *roomtest.Wire, paused bool) {
+	t.Helper()
+	snapshot, err := room.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot["members"] = []map[string]any{{"id": codexFixtureMember, "mail_paused": paused, "membership": "active", "kind": "agent"}}
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire.Set("room", "GET", "/v1/snapshot", roomtest.Reply{Status: 200, Body: string(data)})
+	if err := room.RefreshContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (harness *episodeHarness) fenceReads() int {
@@ -105,7 +118,6 @@ func newEpisodeHarness(t *testing.T) *episodeHarness {
 	driver := &episodeDriver{clock: clock, status: "idle"}
 	wire := newCodexWire()
 	setCodexUnread(wire, codexOneUnread)
-	setCodexFence(wire, "released")
 	room := testSharedCodexRoom(t, wire, driver)
 	harness := &episodeHarness{t: t, room: room, driver: driver, clock: clock, wire: wire, minute: time.Minute, bounds: [2]time.Duration{time.Minute, 15 * time.Minute}}
 	room.clock = clock.now
@@ -604,9 +616,9 @@ func TestStoppingTheWakeLoopCancelsTheEpisode(t *testing.T) {
 
 // C-20: a fence active before a due start sends nothing, leaves n unchanged, suspends the episode and reads the fence
 // no more until a wake.
-func TestAnActiveFenceSuspendsTheEpisodeWithoutAStartOrAPoll(t *testing.T) {
+func TestMailPausedSuspendsTheEpisodeWithoutAStartOrALegacyFencePoll(t *testing.T) {
 	harness := newEpisodeHarness(t)
-	setCodexFence(harness.wire, "fenced")
+	setCodexMailPaused(t, harness.room, harness.wire, true)
 	harness.driver.set("failed", "turn-1", "serverOverloaded")
 	harness.tick(time.Second, false)
 	for step := 0; step < 3; step++ {
@@ -616,13 +628,13 @@ func TestAnActiveFenceSuspendsTheEpisodeWithoutAStartOrAPoll(t *testing.T) {
 	if harness.driver.startCount() != 0 || !episode.suspended || episode.n != 1 || episode.state != episodeWaiting || !episode.nextAt.IsZero() {
 		t.Fatalf("starts=%d %+v", harness.driver.startCount(), episode)
 	}
-	if reads := harness.fenceReads(); reads != 1 {
-		t.Fatalf("fence reads = %d, want one before the due start and none while suspended", reads)
+	if reads := harness.fenceReads(); reads != 0 {
+		t.Fatalf("fence reads = %d, want no legacy fence requests", reads)
 	}
 	for step := 0; step < 100; step++ {
 		harness.tick(10*time.Minute, false)
 	}
-	if harness.fenceReads() != 1 || harness.driver.startCount() != 0 {
+	if harness.fenceReads() != 0 || harness.driver.startCount() != 0 {
 		t.Fatalf("a suspended episode polled the fence (%d reads) or started (%d)", harness.fenceReads(), harness.driver.startCount())
 	}
 	if shown := harness.published(); shown.Status != "unavailable" || shown.Reason == nil || shown.Reason.RetryAt != nil {
@@ -631,9 +643,9 @@ func TestAnActiveFenceSuspendsTheEpisodeWithoutAStartOrAPoll(t *testing.T) {
 }
 
 // A failure first seen at a registration wake while the fence is active starts a suspended episode with no timer.
-func TestAFailureSeenWhileTheFenceIsActiveStartsSuspended(t *testing.T) {
+func TestAFailureSeenWhileMailPausedStartsSuspended(t *testing.T) {
 	harness := newEpisodeHarness(t)
-	setCodexFence(harness.wire, "fenced")
+	setCodexMailPaused(t, harness.room, harness.wire, true)
 	harness.room.onResetWake(context.Background())
 	harness.driver.set("failed", "turn-1", "serverOverloaded")
 	harness.tick(time.Second, false)
@@ -642,7 +654,7 @@ func TestAFailureSeenWhileTheFenceIsActiveStartsSuspended(t *testing.T) {
 		t.Fatalf("%+v", episode)
 	}
 	harness.tick(time.Hour, true)
-	if harness.driver.startCount() != 0 || harness.fenceReads() != 1 {
+	if harness.driver.startCount() != 0 || harness.fenceReads() != 0 {
 		t.Fatalf("starts=%d fence reads=%d", harness.driver.startCount(), harness.fenceReads())
 	}
 }
@@ -651,21 +663,21 @@ func TestAFailureSeenWhileTheFenceIsActiveStartsSuspended(t *testing.T) {
 // a permanent episode sends none; a reset wake from a cold reconnect with the fence released keeps the normal delay.
 func TestReleaseResetWakeStartsOneImmediateAttemptForATemporaryEpisode(t *testing.T) {
 	harness := newEpisodeHarness(t)
-	setCodexFence(harness.wire, "fenced")
+	setCodexMailPaused(t, harness.room, harness.wire, true)
 	harness.driver.set("failed", "turn-1", "serverOverloaded")
 	harness.tick(time.Second, false)
 	harness.tick(time.Minute, false) // due: the fence read suspends the episode
 	if !harness.room.episode.suspended || harness.driver.startCount() != 0 {
 		t.Fatalf("not suspended: %+v", harness.room.episode)
 	}
-	setCodexFence(harness.wire, "released")
+	setCodexMailPaused(t, harness.room, harness.wire, false)
 	harness.room.onResetWake(context.Background())
 	if started := harness.room.attemptWakeStart(context.Background(), true); !started || harness.driver.startCount() != 1 {
 		t.Fatalf("release did not start one attempt: started=%v starts=%d", started, harness.driver.startCount())
 	}
 	harness.room.fenceFresh = false
-	if harness.fenceReads() != 2 {
-		t.Fatalf("fence reads = %d: one before the due start, one at the reset wake, none before the released start", harness.fenceReads())
+	if harness.fenceReads() != 0 {
+		t.Fatalf("fence reads = %d: the own-member pause copy needs no fence request", harness.fenceReads())
 	}
 	if again := harness.tick(5*time.Second, true); again || harness.driver.startCount() != 1 {
 		t.Fatalf("a second start went out: %d", harness.driver.startCount())
@@ -674,11 +686,11 @@ func TestReleaseResetWakeStartsOneImmediateAttemptForATemporaryEpisode(t *testin
 
 func TestReleaseResetWakeStartsNothingForAPermanentEpisodeOrAColdReconnect(t *testing.T) {
 	harness := newEpisodeHarness(t)
-	setCodexFence(harness.wire, "fenced")
+	setCodexMailPaused(t, harness.room, harness.wire, true)
 	harness.driver.set("failed", "turn-1", "unauthorized")
 	harness.room.onResetWake(context.Background())
 	harness.tick(time.Second, false)
-	setCodexFence(harness.wire, "released")
+	setCodexMailPaused(t, harness.room, harness.wire, false)
 	harness.room.onResetWake(context.Background())
 	if harness.room.attemptWakeStart(context.Background(), true) || harness.driver.startCount() != 0 {
 		t.Fatal("a permanent episode started after release")
@@ -696,7 +708,7 @@ func TestReleaseResetWakeStartsNothingForAPermanentEpisodeOrAColdReconnect(t *te
 // Through the loop: a fence-suspended episode is released by a reset wake and starts once.
 func TestLoopReleasesASuspendedEpisodeOnAResetWake(t *testing.T) {
 	harness := newEpisodeHarness(t)
-	setCodexFence(harness.wire, "fenced")
+	setCodexMailPaused(t, harness.room, harness.wire, true)
 	harness.driver.set("failed", "turn-1", "serverOverloaded")
 	source := make(codexChannelWakes)
 	if err := harness.room.StartWorker(func(ctx context.Context) { harness.room.mailboxWakes(ctx, source) }); err != nil {
@@ -704,11 +716,14 @@ func TestLoopReleasesASuspendedEpisodeOnAResetWake(t *testing.T) {
 	}
 	waitCodex(t, func() bool { return harness.published().Status == "unavailable" }, "episode did not start")
 	harness.clock.advance(2 * time.Minute)
-	waitCodex(t, func() bool { return harness.fenceReads() >= 1 }, "the due start did not read the fence")
+	waitCodex(t, func() bool {
+		activity := harness.published()
+		return activity.Status == "unavailable" && activity.Reason != nil && activity.Reason.RetryAt == nil
+	}, "the due start did not suspend on mail_paused")
 	if harness.driver.startCount() != 0 {
 		t.Fatal("started under an active fence")
 	}
-	setCodexFence(harness.wire, "released")
+	setCodexMailPaused(t, harness.room, harness.wire, false)
 	wake := codexTestWake(harness.room.SessionGeneration(), "normal").wake
 	wake.Reason = "reset"
 	sendCodexWake(t, source, wake)

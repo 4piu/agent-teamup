@@ -243,7 +243,7 @@ func (o *bridgeOwner) runWakes(room *copilotRoom) {
 			if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
 				continue
 			}
-			if fence, err := room.DeliveryFenceState(ctx); err != nil || fence != "released" {
+			if connectorchat.MailPaused(room) {
 				continue
 			}
 			if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {

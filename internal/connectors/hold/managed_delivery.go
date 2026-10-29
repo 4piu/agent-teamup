@@ -1,9 +1,12 @@
 package hold
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -59,7 +62,18 @@ func (stream *managedStream) write(frame managedFrame) error {
 }
 
 func (stream *managedStream) execute(ctx context.Context, inputID, text, methodID string) (managedFrame, error) {
+	return stream.executeReserved(ctx, inputID, text, methodID, 0)
+}
+func (stream *managedStream) executeReserved(ctx context.Context, inputID, text, methodID string, reserved uint64) (managedFrame, error) {
+	if err := ctx.Err(); err != nil {
+		return managedFrame{}, err
+	}
 	stream.mu.Lock()
+	if reserved != 0 && stream.nextID+1 != reserved {
+		stream.mu.Unlock()
+		return managedFrame{}, errors.New("native request identity changed before handover")
+	}
+
 	stream.nextID++
 	id := stream.nextID
 	response := make(chan managedFrame, 1)
@@ -168,29 +182,31 @@ func validNativeReceipt(frame managedFrame, kind string) bool {
 	}
 }
 
+// managedWakeStore is the shared room/actor boundary. Hold no longer reads
+// mailbox wakes or owns a delivery decision loop.
 type managedWakeStore interface {
-	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
+	connectorchat.OwnMemberReader
+	StartDelivery(localroom.DeliveryPort) error
+	DeliveryChanged()
 	IsCurrentSession(uint64) bool
 	UpdateStatus(context.Context, localroom.AgentStatus) error
 }
 
-// managedWakePump passes mailbox wake-ups to the harness, one native call at
-// a time. A wake-up carries no content, so it is never repeated: an accepted
-// or uncertain call ends it, and the next server trigger wakes again.
 type managedWakePump struct {
-	store       managedWakeStore
-	stream      *managedStream
-	methods     map[string]ManagedMethod // Trusted native action, never a sender selector.
-	displayName string
-	mu          sync.Mutex
-	activity    string
-	changed     chan struct{} // closed and replaced on every activity change
+	store                      managedWakeStore
+	stream                     *managedStream
+	methods                    map[string]ManagedMethod
+	displayName                string
+	mu                         sync.Mutex
+	activity                   string
+	plannedBatch, plannedInput string
+	plannedNumber              uint64
+	plannedMethod              ManagedMethod
 }
 
 func newManagedWakePump(store managedWakeStore, stream *managedStream, methods map[string]ManagedMethod, displayName, activity string) *managedWakePump {
-	return &managedWakePump{store: store, stream: stream, methods: methods, displayName: displayName, activity: activity, changed: make(chan struct{})}
+	return &managedWakePump{store: store, stream: stream, methods: methods, displayName: displayName, activity: activity}
 }
-
 func (pump *managedWakePump) observeStatus(ctx context.Context, frame managedFrame) error {
 	status := localroom.AgentStatus{Status: frame.Status, ObservedAt: frame.ObservedAt}
 	if frame.Code != "" || frame.Summary != "" {
@@ -200,128 +216,115 @@ func (pump *managedWakePump) observeStatus(ctx context.Context, frame managedFra
 		return err
 	}
 	pump.mu.Lock()
-	if pump.activity != frame.Status {
-		pump.activity = frame.Status
-		close(pump.changed)
-		pump.changed = make(chan struct{})
-	}
+	pump.activity = frame.Status
 	pump.mu.Unlock()
+	pump.store.DeliveryChanged()
 	return nil
 }
-
 func (pump *managedWakePump) run(ctx context.Context) {
-	// The pump is background work: it never starts the server.
-	ctx = connectorchat.Passive(ctx)
-	ctx, cancel := context.WithCancel(ctx)
-	var readers sync.WaitGroup
-	wakes := make(chan connectorchat.MailboxWake)
-	readers.Add(1)
-	go func() {
-		defer readers.Done()
-		defer close(wakes)
-		for {
-			wake, err := pump.store.NextMailboxWake(ctx)
-			if err != nil {
-				return
-			}
-			select {
-			case wakes <- wake:
-			case <-ctx.Done():
-				return
-			}
+	if err := pump.store.StartDelivery(pump); err != nil {
+		fmt.Fprintln(os.Stderr, "Teamup delivery:", err)
+		return
+	}
+	<-ctx.Done()
+}
+func (pump *managedWakePump) Name() string    { return pump.displayName }
+func (pump *managedWakePump) Capacity() int64 { return 0 } // no lower native route limit is declared here
+func (pump *managedWakePump) State() localroom.DeliveryAppState {
+	pump.mu.Lock()
+	defer pump.mu.Unlock()
+	steer, ok := pump.methods["steer"]
+	return localroom.DeliveryAppState{Busy: pump.activity != "idle", CanSteer: pump.activity == "busy" && ok && steer.ResponseKind == "terminal_prompt"}
+}
+func (pump *managedWakePump) methodLocked() (ManagedMethod, error) {
+	if pump.activity == "busy" {
+		if m, ok := pump.methods["steer"]; ok && m.ResponseKind == "terminal_prompt" {
+			return m, nil
 		}
-	}()
-	defer func() { cancel(); readers.Wait() }()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case wake, ok := <-wakes:
-			if !ok {
-				return
-			}
-			pump.submit(ctx, wake)
+	}
+	if pump.activity == "idle" {
+		if m, ok := pump.methods["start"]; ok {
+			return m, nil
 		}
+	}
+	if m, ok := pump.methods["queue"]; ok {
+		return m, nil
+	}
+	return ManagedMethod{}, errors.New("no native method for the current app state")
+}
+func (pump *managedWakePump) reserve(prompt connectorchat.Prompt) (managedFrame, error) {
+	pump.mu.Lock()
+	defer pump.mu.Unlock()
+	if pump.plannedBatch != prompt.BatchID {
+		method, err := pump.methodLocked()
+		if err != nil {
+			return managedFrame{}, err
+		}
+		input, err := identity.Generate("inp")
+		if err != nil {
+			return managedFrame{}, err
+		}
+		pump.stream.mu.Lock()
+		number := pump.stream.nextID + 1
+		pump.stream.mu.Unlock()
+		pump.plannedBatch = prompt.BatchID
+		pump.plannedInput = input
+		pump.plannedNumber = number
+		pump.plannedMethod = method
+	}
+	return managedFrame{Kind: "delivery_request", ID: pump.plannedNumber, Method: pump.plannedMethod.MethodID, InputID: pump.plannedInput, Text: prompt.Text}, nil
+}
+func (pump *managedWakePump) EncodedSize(prompt connectorchat.Prompt) int {
+	frame, err := pump.reserve(prompt)
+	if err != nil {
+		return -1
+	}
+	var body bytes.Buffer
+	encoder := json.NewEncoder(&body)
+	encoder.SetEscapeHTML(false)
+	if encoder.Encode(frame) != nil {
+		return -1
+	}
+	return body.Len()
+}
+func (pump *managedWakePump) Submit(ctx context.Context, prompt connectorchat.Prompt, urgent bool) localroom.DeliveryResult {
+	if err := pump.stream.waitSettled(ctx); err != nil {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: err}
+	}
+	if connectorchat.MailPaused(pump.store) {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: errors.New("mail is paused")}
+	}
+	frame, err := pump.reserve(prompt)
+	if err != nil {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: err}
+	}
+	pump.mu.Lock()
+	method, currentErr := pump.methodLocked()
+	planned := pump.plannedMethod
+	pump.mu.Unlock()
+	if currentErr != nil || method.MethodID != planned.MethodID {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: errors.New("native state changed before handover")}
+	}
+	if state := pump.State(); state.Busy && (!urgent || !state.CanSteer) {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: errors.New("native turn is busy")}
+	}
+	response, err := pump.stream.executeReserved(ctx, frame.InputID, frame.Text, frame.Method, frame.ID)
+	if err != nil || response.InputID != frame.InputID || !validNativeReceipt(response, planned.ResponseKind) {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: err}
+	}
+	switch response.Outcome {
+	case "succeeded":
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+	case "failed":
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: fmt.Errorf("%s: %s", response.Code, response.Summary)}
+	default:
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: fmt.Errorf("%s: %s", response.Code, response.Summary)}
 	}
 }
-
-// submit passes one wake-up through the routes the current activity allows,
-// waiting for an activity change while none does or every route refused. A
-// wake-up for an earlier session is dropped: the new session's registration
-// wakes again.
-func (pump *managedWakePump) submit(ctx context.Context, wake connectorchat.MailboxWake) {
-	short := connectorchat.FormatMailboxSummary(wake.MailboxSummary)
-	for {
-		if err := pump.stream.waitSettled(ctx); err != nil || !pump.store.IsCurrentSession(wake.Generation) {
-			return
-		}
-		pump.mu.Lock()
-		activity, changed := pump.activity, pump.changed
-		pump.mu.Unlock()
-		for _, method := range pump.routes(wake.Kind, activity) {
-			text := short
-			if activity == "idle" && method.NativeAction == "start" {
-				if prompt := connectorchat.PrepareWakeFrom(ctx, pump.store, wake); prompt.Content != "" {
-					text = prompt.Content
-				}
-				if ctx.Err() != nil || !pump.store.IsCurrentSession(wake.Generation) {
-					return
-				}
-				fenceReader, ok := pump.store.(interface {
-					DeliveryFenceState(context.Context) (string, error)
-				})
-				if !ok {
-					return
-				}
-				if fence, err := fenceReader.DeliveryFenceState(ctx); err != nil || fence != "released" {
-					return
-				}
-				if ctx.Err() != nil || !pump.store.IsCurrentSession(wake.Generation) {
-					return
-				}
-				pump.mu.Lock()
-				stillIdle := pump.activity == "idle"
-				pump.mu.Unlock()
-				if !stillIdle {
-					text = short
-				}
-			}
-			inputID, err := identity.Generate("inp")
-			if err != nil {
-				return
-			}
-			response, err := pump.stream.execute(ctx, inputID, text, method.MethodID)
-			if err != nil || response.InputID != inputID || response.Outcome != "failed" {
-				return
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-changed:
-		}
-	}
-}
-
-// routes lists the native methods for a wake-up in preference order: a
-// priority wake-up steers a busy agent, an idle agent starts a turn, and the
-// queue is the fallback.
-func (pump *managedWakePump) routes(kind, activity string) []ManagedMethod {
-	actions := []string{}
-	if kind == "priority" && activity == "busy" {
-		actions = append(actions, "steer")
-	}
-	if activity == "idle" {
-		actions = append(actions, "start")
-	}
-	actions = append(actions, "queue")
-	var routes []ManagedMethod
-	for _, action := range actions {
-		if method, ok := pump.methods[action]; ok {
-			routes = append(routes, method)
-		}
-	}
-	return routes
+func (pump *managedWakePump) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
+	// This shared frame protocol supplies no native history query. The actor
+	// follows the frozen uncertain-handover path; app-specific checks are ports.
+	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
 }
 
 func managedNativeMethods(methods []ManagedMethod) (connectorchat.NativeSupport, map[string]ManagedMethod, error) {

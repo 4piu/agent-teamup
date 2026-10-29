@@ -63,3 +63,10 @@ func TestMailboxWakeEventRetainsPreparedContentForRouteSelection(t *testing.T) {
 		t.Fatalf("prepared wake event = %+v", submitted)
 	}
 }
+
+func (room *retiringWakeRoom) OwnMember() connectorchat.Member {
+	if room.retireAtFence {
+		room.current = false
+	}
+	return connectorchat.Member{Membership: "active", MailPaused: room.fence != "released"}
+}

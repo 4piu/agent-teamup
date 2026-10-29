@@ -74,7 +74,7 @@ func TestOneCallReportsOnlyAfterSuccessfulOutputAndBeforeSessionClose(t *testing
 	}
 }
 
-func TestSelectedExcerptReportsSeenAgainstRealCoreButWithheldAndFetchedDoNot(t *testing.T) {
+func TestOnlyWholePresentationReportsSeenAndExcerptsOrFetchesDoNot(t *testing.T) {
 	ctx := context.Background()
 	room, repo, ready := mailboxCoreClient(t)
 	channels, err := repo.ListChannels(ctx)
@@ -132,6 +132,16 @@ func TestSelectedExcerptReportsSeenAgainstRealCoreButWithheldAndFetchedDoNot(t *
 	}
 	assertSeen(ids[1], false)
 	connectorchat.ReportMailboxSeen(ctx, room, selected)
+	assertSeen(ids[0], false)
+	document, err := room.Message(ctx, ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole, err := connectorchat.RenderFullMessage(document, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connectorchat.ReportMailboxSeen(ctx, room, whole)
 	assertSeen(ids[0], true)
 	assertSeen(ids[1], false)
 	page, err = room.Mailbox(ctx, connectorchat.MailboxRequest{})

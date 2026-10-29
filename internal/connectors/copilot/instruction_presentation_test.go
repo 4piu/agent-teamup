@@ -22,6 +22,7 @@ type instructionTransport struct {
 	policyReads  int
 	onInbox      func()
 	onFence      func()
+	mailPaused   bool
 }
 
 func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -32,7 +33,7 @@ func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.R
 	var value any = map[string]any{}
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
-		value = map[string]any{"through_sequence": 1, "send_wait_timeout_ms": 1000, "cohorts": []map[string]any{{"channel_id": "chn_00000000000000000000000040", "member_ids": []string{"mem_00000000000000000000000008"}}}, "instructions": transport.instructions}
+		value = map[string]any{"members": []map[string]any{{"id": "mem_00000000000000000000000008", "mail_paused": transport.mailPaused, "membership": "active", "kind": "agent"}}, "through_sequence": 1, "send_wait_timeout_ms": 1000, "cohorts": []map[string]any{{"channel_id": "chn_00000000000000000000000040", "member_ids": []string{"mem_00000000000000000000000008"}}}, "instructions": transport.instructions}
 		if transport.policy != nil {
 			value.(map[string]any)["room_instructions"] = transport.policy
 		}

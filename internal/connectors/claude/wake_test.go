@@ -466,3 +466,11 @@ func (buffer *lockedBuffer) String() string {
 	defer buffer.mu.Unlock()
 	return buffer.text.String()
 }
+
+func (source *retiringWakeSource) OwnMember() connectorchat.Member {
+	return connectorchat.Member{Membership: "active"}
+}
+func (source *finalFenceRetiringWakeSource) OwnMember() connectorchat.Member {
+	source.current = false
+	return connectorchat.Member{Membership: "active"}
+}
