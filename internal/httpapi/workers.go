@@ -122,24 +122,32 @@ func (server *Server) createWorkerCommand(writer http.ResponseWriter, request *h
 }
 
 // Invalid known query values are passed to chat, preserving D-R47's role and
-// history-member precedence. Unknown/duplicate query fields remain shape errors.
+// history-member precedence. Unknown query fields remain shape errors.
 func workerCommandQuery(request *http.Request) (int, string, error) {
-	values, err := parseWorkerQuery(request, "limit", "before")
+	values, err := url.ParseQuery(request.URL.RawQuery)
 	if err != nil {
-		return 0, "", err
+		return 0, "", &workerFieldError{field: "query"}
 	}
-	limit := 50
-	if raw, ok := values["limit"]; ok {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil {
-			limit = -1
-		} else {
-			limit = parsed
+	for key := range values {
+		if key != "limit" && key != "before" {
+			return 0, "", &workerFieldError{field: key}
 		}
 	}
-	before := values["before"]
-	if _, ok := values["before"]; ok && before == "" {
+	limit := 50
+	if items, ok := values["limit"]; ok {
+		limit = -1
+		if len(items) == 1 {
+			if parsed, err := strconv.Atoi(items[0]); err == nil {
+				limit = parsed
+			}
+		}
+	}
+	before := ""
+	if items, ok := values["before"]; ok {
 		before = "invalid"
+		if len(items) == 1 && items[0] != "" {
+			before = items[0]
+		}
 	}
 	return limit, before, nil
 }

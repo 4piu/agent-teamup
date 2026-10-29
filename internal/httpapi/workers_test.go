@@ -195,7 +195,7 @@ func TestHTTPOpenWorkerCommandsContract(t *testing.T) {
 		SessionHandle string `json:"session_handle"`
 	}
 	decodeResponse(t, agentResponse, &agent)
-	for _, query := range []string{"", "?limit=0&before=bad"} {
+	for _, query := range []string{"", "?limit=0&before=bad", "?limit=1&limit=2", "?before=bad&before=bad"} {
 		response := fixture.request(http.MethodGet, "/v1/workers/open-commands"+query, "", agent.SessionHandle, nil)
 		if response.Code != 200 || !strings.Contains(response.Body.String(), `"items":[]`) || !strings.Contains(response.Body.String(), `"has_more":false`) {
 			t.Fatalf("agent open: %d %s", response.Code, response.Body)
