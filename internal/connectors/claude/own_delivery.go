@@ -68,6 +68,9 @@ func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Pr
 		var driver *DriverError
 		if errors.As(err, &driver) && driver.DefiniteNoEffect {
 			outcome = localroom.DeliveryRefused
+			if p.route == "tmux" {
+				err = driver.Cause
+			}
 		}
 		return localroom.DeliveryResult{Outcome: outcome, Err: err}
 	}

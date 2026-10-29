@@ -3,8 +3,6 @@ package claude
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -17,7 +15,7 @@ import (
 	"time"
 )
 
-var tmuxPanePattern = regexp.MustCompile(`^%[0-9]+$`)
+var tmuxBatchHeader = regexp.MustCompile(`^Teamup mail(: (1 message|[0-9]+ messages))? · batch bat_([0-9a-z]{26})$`)
 
 const (
 	tmuxPasteSettleDelay  = 150 * time.Millisecond
@@ -27,7 +25,6 @@ const (
 type TmuxSubmitter struct {
 	executable string
 	pane       string
-	ancestor   int
 	mu         sync.Mutex
 }
 
@@ -36,7 +33,7 @@ func NewTmuxSubmitterFromEnvironment(getenv func(string) string) (*TmuxSubmitter
 		return nil, errors.New("environment reader is required")
 	}
 	pane := getenv("TMUX_PANE")
-	if !tmuxPanePattern.MatchString(pane) || getenv("TMUX") == "" {
+	if pane == "" {
 		return nil, errors.New("Claude is not running in a tmux pane")
 	}
 	executable, err := exec.LookPath("tmux")
@@ -54,11 +51,9 @@ func NewTmuxSubmitterFromEnvironment(getenv func(string) string) (*TmuxSubmitter
 	submitter := &TmuxSubmitter{executable: executable, pane: pane}
 	inspectionCtx, cancel := context.WithTimeout(context.Background(), tmuxInspectionTimeout)
 	defer cancel()
-	ancestor, err := submitter.inspectPane(inspectionCtx)
-	if err != nil || !processDescendsFrom(os.Getpid(), ancestor) {
-		return nil, errors.New("tmux pane does not own this Claude connector process")
+	if err := submitter.inspectPane(inspectionCtx); err != nil {
+		return nil, err
 	}
-	submitter.ancestor = ancestor
 	return submitter, nil
 }
 
@@ -68,31 +63,29 @@ func (submitter *TmuxSubmitter) Submit(ctx context.Context, prompt string) error
 	}
 	submitter.mu.Lock()
 	defer submitter.mu.Unlock()
-	ancestor, err := submitter.inspectPane(ctx)
-	if err != nil || ancestor != submitter.ancestor || !processDescendsFrom(os.Getpid(), ancestor) {
-		return &DriverError{Operation: "verify-pane", DefiniteNoEffect: true, Cause: errors.New("bound tmux pane is unavailable")}
+	header, _, _ := strings.Cut(prompt, "\n")
+	match := tmuxBatchHeader.FindStringSubmatch(header)
+	if match == nil {
+		return &DriverError{Operation: "validate-terminal-input", DefiniteNoEffect: true, Cause: errors.New("invalid Teamup batch header")}
 	}
-	name, err := randomTmuxBufferName()
-	if err != nil {
-		return &DriverError{Operation: "create-buffer-name", DefiniteNoEffect: true, Cause: err}
-	}
+	name := "teamup-" + match[3]
 	load := exec.CommandContext(ctx, submitter.executable, "load-buffer", "-b", name, "-")
 	load.Stdin = strings.NewReader(prompt)
 	cleanup := func() {
 		command := exec.Command(submitter.executable, "delete-buffer", "-b", name)
 		_ = command.Run()
 	}
-	if err = load.Run(); err != nil {
+	if err := load.Run(); err != nil {
 		cleanup()
-		return &DriverError{Operation: "load-buffer", DefiniteNoEffect: true, Cause: err}
+		return tmuxFailure("load-buffer", err)
 	}
 	// -p asks tmux to wrap the bytes in bracketed-paste markers when the pane
 	// enabled that terminal mode. Claude then keeps embedded newlines inside one
 	// composer input instead of interpreting them as separate key presses.
 	paste := exec.CommandContext(ctx, submitter.executable, "paste-buffer", "-p", "-d", "-b", name, "-t", submitter.pane)
-	if err = paste.Run(); err != nil {
+	if err := paste.Run(); err != nil {
 		cleanup()
-		return &DriverError{Operation: "paste-buffer", OutcomeUnknown: true, Cause: err}
+		return tmuxFailure("paste-buffer", err)
 	}
 	// tmux returning only means it wrote the bracketed-paste bytes to the pane.
 	// Give Claude's terminal UI a bounded moment to consume the complete paste
@@ -107,27 +100,31 @@ func (submitter *TmuxSubmitter) Submit(ctx context.Context, prompt string) error
 	case <-timer.C:
 	}
 	enter := exec.CommandContext(ctx, submitter.executable, "send-keys", "-t", submitter.pane, "Enter")
-	if err = enter.Run(); err != nil {
-		return &DriverError{Operation: "submit-enter", OutcomeUnknown: true, Cause: err}
+	if err := enter.Run(); err != nil {
+		return tmuxFailure("send-keys", err)
 	}
 	return nil
 }
 
-func (submitter *TmuxSubmitter) inspectPane(ctx context.Context) (int, error) {
-	command := exec.CommandContext(ctx, submitter.executable, "display-message", "-p", "-t", submitter.pane, "#{pane_id}\t#{pane_pid}")
+func (submitter *TmuxSubmitter) inspectPane(ctx context.Context) error {
+	command := exec.CommandContext(ctx, submitter.executable, "display-message", "-p", "-t", submitter.pane, "#{pane_id}")
 	output, err := command.Output()
-	if err != nil || len(output) > 256 {
-		return 0, errors.New("inspect tmux pane")
+	if err != nil {
+		return err
 	}
-	fields := strings.Split(strings.TrimSpace(string(output)), "\t")
-	if len(fields) != 2 || fields[0] != submitter.pane {
-		return 0, errors.New("tmux returned a different pane")
+	if strings.TrimSpace(string(output)) != submitter.pane {
+		return errors.New("tmux returned a different pane")
 	}
-	pid, err := strconv.Atoi(fields[1])
-	if err != nil || pid < 1 {
-		return 0, errors.New("tmux returned an invalid pane process")
+	return nil
+}
+
+func tmuxFailure(command string, err error) error {
+	status := -1
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		status = exit.ExitCode()
 	}
-	return pid, nil
+	return &DriverError{Operation: command, DefiniteNoEffect: true, Cause: fmt.Errorf("Claude Code didn't take the mail: tmux %s failed (exit %d).", command, status)}
 }
 
 func processDescendsFrom(process, ancestor int) bool {
@@ -154,14 +151,6 @@ func processDescendsFrom(process, ancestor int) bool {
 		process = parent
 	}
 	return false
-}
-
-func randomTmuxBufferName() (string, error) {
-	value := make([]byte, 12)
-	if _, err := rand.Read(value); err != nil {
-		return "", fmt.Errorf("generate tmux buffer name: %w", err)
-	}
-	return "teamup-" + hex.EncodeToString(value), nil
 }
 
 var _ TerminalSubmitter = (*TmuxSubmitter)(nil)
