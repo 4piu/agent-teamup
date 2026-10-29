@@ -199,7 +199,14 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	newID := f.p4Send(v.human, v.x, []string{v.m.id, v.n.id}, "joined X", "low")
 	f.p4StreamAssert(live, []string{newID}, hidden)
 	joinedReplay := f.openLedger(v.m.handle, cursor)
-	f.p4StreamAssert(joinedReplay, append(append(visible, lv...), newID), append(hidden, lh...))
+	// P4 A35: current membership also reveals pre-join channel history.
+	joinedVisible := append(append(append([]string{}, visible...), lv...), newID)
+	joinedVisible = append(joinedVisible, hidden...)
+	joinedVisible = append(joinedVisible, lh...)
+	f.p4StreamAssert(joinedReplay, joinedVisible, nil)
+	f.waitFor(5*time.Second, func() bool {
+		return p4Contains(joinedReplay, "message.read_state.updated", hidden[0])
+	}, "P4A_PRODUCT_FAILURE: A35 pre-join Seen visible after joining")
 	// Instructions and member-targeted config have their own event checks below.
 	for _, ch := range []string{v.x, v.y} {
 		f.p4Instruction(v.operator, "/v1/channels/"+ch+"/instructions", "visible instructions")
@@ -220,6 +227,19 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	f.p4StreamAssert(live, []string{barrier}, nil)
 	if p4Count(live, "config.changed") != before {
 		t.Fatalf("P4A_PRODUCT_FAILURE: other member config leaked: %s", live.text())
+	}
+	// A35: leaving hides X's history again on a fresh replay of the old cursor.
+	f.p4Cohort(v.operator, v.x, v.n.id)
+	leftBarrier := f.p4Send(v.human, v.base, []string{v.m.id}, "left X replay barrier", "normal")
+	leftReplay := f.openLedger(v.m.handle, cursor)
+	f.p4PositiveControl(leftReplay, []string{leftBarrier})
+	leftHidden := append(append(append([]string{}, hidden...), lh...), newID)
+	leftVisible := append(append(append([]string{}, visible...), lv...), leftBarrier)
+	f.p4StreamAssert(leftReplay, leftVisible, leftHidden)
+	for _, id := range leftHidden {
+		if p4Contains(leftReplay, "message.read_state.updated", id) {
+			t.Fatalf("P4A_PRODUCT_FAILURE: A35 Seen visible after leaving X: %s", leftReplay.text())
+		}
 	}
 }
 func (f *fixture) p4InstructionRevision(op, path string) int {

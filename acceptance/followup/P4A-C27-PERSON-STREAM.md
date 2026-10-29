@@ -24,3 +24,7 @@ P4 A34 explicitly rules (a): agents and people receive channel message and Seen 
 C-28 now requires its N-only global message in M's replay and live stream, and requires Seen for both phases' unaddressed messages. X remains hidden because M is outside its cohort; its negative message/Seen checks remain. Existing order, roster, instructions, join and config checks remain. The shared addressed-message query fixture and C-28b summary expectations remain unchanged: this amendment changes stream visibility, not mailbox addressing.
 
 The person-viewer supplement above remains committed unchanged. No builds or cases have run at this head. Fail-first requested on badc22b3 for the single corrected C-28 case, once, with the person case held unless separately granted.
+
+## A35 current-membership correction
+
+P4 A35 corrects the pre-join replay reading: visibility follows current membership, the same as channel history. C-28 still excludes X messages/Seen before joining. After M joins X, replay from the original cursor requires both pre-join X messages plus the joined message, and the existing pre-join Seen event. After all unchanged roster/instruction/config checks, M leaves X; a fresh replay from that same old cursor must hide every X message/Seen again, behind an addressed global barrier. Other assertions and the person supplement are unchanged. This is a corrected wrong reading under A35, not a loosening. No build or test run; Codex-Go-Dev-3 owns the granted rerun on 39d9a154.
