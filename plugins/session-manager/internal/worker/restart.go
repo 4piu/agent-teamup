@@ -11,10 +11,17 @@ import (
 // A resolution of "not done" is not another stored status: the actor removes
 // or retries the pending entry as part of its undo/forward decision.
 type journalStep struct {
-	Step     string  `json:"step"`
-	Status   string  `json:"status"`
-	Attempts int     `json:"attempts"`
-	Detail   *string `json:"detail"`
+	Step     string       `json:"step"`
+	Status   string       `json:"status"`
+	Attempts int          `json:"attempts"`
+	Detail   *string      `json:"detail,omitempty"`
+	Reason   string       `json:"reason,omitempty"`
+	Request  *stepRequest `json:"request,omitempty"`
+}
+
+type stepRequest struct {
+	Route string `json:"route"`
+	Body  string `json:"body"`
 }
 
 type notUndoneStep struct {

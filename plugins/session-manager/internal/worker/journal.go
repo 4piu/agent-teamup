@@ -9,10 +9,10 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
-// roomCommit is the room-commit portion of an operation row. The actor owns
-// the row and supplies persistence and transport; this adds no store, journal
-// writer, retry loop or goroutine outside that actor. Local commit points are
-// deliberately separate from this HTTP-specific protocol.
+// roomCommit is the per-step replay projection used by the actor. In the
+// normative store, request bytes live on the step and only the operation's
+// commit point changes commit_state. The actor supplies that mapping and
+// persistence/transport; this helper owns no writer, loop or goroutine.
 type roomCommit struct {
 	State   string
 	Route   string

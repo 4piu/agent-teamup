@@ -1,0 +1,68 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+)
+
+// HostRoom is implemented by the existing passive Teamup client. Reporting
+// runs in the owning actor, never in a second writer or retry goroutine.
+type HostRoom interface {
+	PutWorkerReport(context.Context, string, json.RawMessage) error
+	PostCommandResult(context.Context, string, teamup.WorkerCommandResult) error
+}
+
+func (a *Actor) workerReport() teamup.WorkerReport {
+	w := a.worker
+	r := teamup.WorkerReport{State: w.State, SubState: w.SubState, Reason: w.Reason, Model: w.Model, Effort: w.Effort, Context: a.observedContext, Quota: a.quota}
+	if r.Quota == nil {
+		r.Quota = []teamup.WorkerQuota{}
+	}
+	if w.RecoveringSinceUS != nil {
+		s := time.UnixMicro(*w.RecoveringSinceUS).UTC().Format(time.RFC3339Nano)
+		r.RecoveringSince = &s
+	}
+	return r
+}
+
+// report sends the current observation once. State changes invoke it directly;
+// connect invokes it for every actor; heartbeat retries a failed send only.
+func (a *Actor) report(ctx context.Context) {
+	if a.worker.State == "removed" {
+		a.reportPending = false
+		return
+	}
+	body, err := json.Marshal(a.workerReport())
+	if err == nil {
+		err = a.room.PutWorkerReport(ctx, a.worker.MemberID, body)
+	}
+	a.reportPending = err != nil
+}
+func (a *Actor) reportOutcome(ctx context.Context, o outcomeRecord) {
+	_ = reportStoredOutcome(ctx, a.store, a.room, o, a.options.Now)
+}
+func (a *Actor) reportOutcomes(ctx context.Context) error {
+	outcomes, err := a.store.loadOutcomes(ctx, a.worker.MemberID)
+	if err != nil {
+		return err
+	}
+	for _, o := range outcomes {
+		if o.AckedAtUS == nil {
+			a.reportOutcome(ctx, o)
+		}
+	}
+	return nil
+}
+
+func reportStoredOutcome(ctx context.Context, store *HostStore, room HostRoom, o outcomeRecord, now func() time.Time) error {
+	result := teamup.WorkerCommandResult{Outcome: o.Outcome, Text: o.Text, Result: append(json.RawMessage(nil), o.Result...)}
+	if err := room.PostCommandResult(ctx, o.CommandID, result); err != nil {
+		return err
+	}
+	// A lost answer or failed ACK write retains the exact result for replay.
+	// Bare 409 errors never delete or acknowledge a durable result.
+	return store.acknowledgeOutcome(ctx, o, now().UTC().UnixMicro())
+}

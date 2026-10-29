@@ -44,31 +44,28 @@ CREATE UNIQUE INDEX workers_subject ON workers (subject_namespace, subject_value
 -- At most one operation in progress per worker (P6 R-26, D-R26). Deleted when the operation ends
 -- and its outcome row is written, in the same transaction.
 CREATE TABLE operation (
-  member_id            TEXT    PRIMARY KEY REFERENCES workers (member_id) ON DELETE CASCADE,
-  command_id           TEXT    NOT NULL UNIQUE,                 -- cmd_…
-  kind                 TEXT    NOT NULL CHECK (kind IN ('create','add_existing','start','stop','clear','compact','change_model','stop_task','remove')),
-  args_json            TEXT    NOT NULL,                        -- the HostCommand.args as received
-  phase                TEXT    NOT NULL CHECK (phase IN ('forward','undo')),
-  steps_json           TEXT    NOT NULL,                        -- [{"step":<name>,"status":"pending|done|undone|not_undone","attempts":<int>,"detail":<string|null>}], host.md §3
-  snapshot_json        TEXT    NOT NULL,                        -- what undo restores: host.md §3, per kind
-  commit_state         TEXT    NOT NULL CHECK (commit_state IN ('none','in_flight','committed')),
-  commit_request_json  TEXT,                                    -- the exact request body sent at the commit point, byte for byte
-  commit_route         TEXT,                                    -- e.g. PUT /v1/hosts/self/workers/mem_…
-  started_at_us        INTEGER NOT NULL,
-  -- A request is stored only for a commit point that is a room answer (host.md §3); local commit points
-  -- (a switch written, a native call returned, a read-back) go to 'committed' with no request.
-  CHECK (commit_state <> 'none' OR commit_request_json IS NULL),
-  CHECK (commit_state <> 'in_flight' OR commit_request_json IS NOT NULL),
-  CHECK ((commit_request_json IS NULL) = (commit_route IS NULL))
+  member_id      TEXT    PRIMARY KEY REFERENCES workers (member_id) ON DELETE CASCADE,
+  command_id     TEXT    NOT NULL UNIQUE,                 -- cmd_…
+  kind           TEXT    NOT NULL CHECK (kind IN ('create','add_existing','start','stop','clear','compact','change_model','stop_task','remove')),
+  args_json      TEXT    NOT NULL,                        -- the HostCommand.args as received
+  phase          TEXT    NOT NULL CHECK (phase IN ('forward','undo')),
+  failure_text   TEXT,                                    -- the command's failure text, written when phase becomes 'undo' (host.md §5)
+  steps_json     TEXT    NOT NULL,                        -- array of Step objects, host.md §5
+  snapshot_json  TEXT    NOT NULL,                        -- what undo restores: host.md §3, per kind
+  commit_state   TEXT    NOT NULL CHECK (commit_state IN ('none','in_flight','committed')),
+  started_at_us  INTEGER NOT NULL,
+  CHECK ((phase = 'undo') = (failure_text IS NOT NULL)),
+  CHECK (phase = 'forward' OR commit_state <> 'committed')     -- a committed operation never undoes (D-R26)
 );
 
--- Finished outcomes not yet accepted by the room. A row is deleted once POST …:result answers 204
--- (or 409 result_conflict with an equal recorded outcome), so the table holds only commands in flight.
+-- Finished outcomes. A row is deleted only when a pending-command list fetched after its acked_at_us
+-- no longer contains its command (host.md §6), so the table holds only commands in flight or just acked.
 CREATE TABLE outcomes (
   command_id     TEXT    PRIMARY KEY,
   member_id      TEXT    NOT NULL,
   outcome        TEXT    NOT NULL CHECK (outcome IN ('done','refused','failed')),
   text           TEXT    NOT NULL,
   result_json    TEXT,                                          -- RemoveResult or UndoResult (interfaces/p6-1.yaml)
-  recorded_at_us INTEGER NOT NULL
+  recorded_at_us INTEGER NOT NULL,
+  acked_at_us    INTEGER                                        -- set when the room answers the :result with 204 (host.md §6)
 );

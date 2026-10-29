@@ -1,0 +1,491 @@
+package worker
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+)
+
+// advance runs a single journal step; its caller stays in the same actor until
+// the operation finishes or must await a connector/connect event. Native calls
+// are bracketed by durable pending/done writes, not speculative state.
+func (a *Actor) advance(ctx context.Context) (bool, error) {
+	if a.operation.Phase == "undo" {
+		return false, a.undo(ctx)
+	}
+	op := cloneOperation(*a.operation)
+	steps := operationSteps[op.Kind]
+	index := -1
+	for i, s := range op.Steps {
+		if s.Status == "pending" {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		if len(op.Steps) == len(steps) {
+			var result json.RawMessage
+			if op.Kind == "remove" {
+				conversation := map[string]string{"keep": "kept", "archive": "archived", "delete": "deleted"}[a.removeOption()]
+				result, _ = json.Marshal(struct {
+					Type         string `json:"type"`
+					Conversation string `json:"conversation"`
+				}{"remove", conversation})
+			}
+			return false, a.complete(ctx, "done", "", result, op.Kind == "remove")
+		}
+		index = len(op.Steps)
+		op.Steps = append(op.Steps, journalStep{Step: steps[index], Status: "pending"})
+		if steps[index] == "rebind" || steps[index] == "report_running" {
+			if err := a.prepareRemote(ctx, op, index); err != nil {
+				return true, err
+			}
+			op = cloneOperation(*a.operation)
+		} else if err := a.write(ctx, cloneWorker(a.worker), &op); err != nil {
+			return true, err
+		}
+	}
+	step := op.Steps[index].Step
+	if step == "rebind" || step == "report_running" {
+		return a.remoteStep(ctx, index)
+	}
+	if step == "await_join" && !a.joined {
+		return true, nil
+	}
+	w := cloneWorker(a.worker)
+	var effectErr error
+	switch step {
+	case "reserve", "snapshot":
+		// reserve is inserted atomically with the first pending entry. The
+		// following transaction confirms that local step; snapshot was saved then.
+	case "set_switch":
+		w.RunSwitch = "run"
+		if op.Kind == "stop" {
+			w.RunSwitch = "stopped"
+		} else {
+			w.State = "starting"
+			w.SubState = nil
+			w.Reason = nil
+			w.RecoveringSinceUS = nil
+		}
+	case "create_conversation":
+		var template map[string]json.RawMessage
+		if err := json.Unmarshal(w.TemplateJSON, &template); err != nil {
+			return true, err
+		}
+		subject, err := a.app.Create(ctx, w.Folder, template)
+		effectErr = err
+		if err == nil {
+			w.SubjectNamespace = &subject.Namespace
+			w.SubjectValue = &subject.Value
+		}
+	case "adopt":
+		var args struct {
+			Conversation string `json:"conversation"`
+		}
+		if err := json.Unmarshal(op.Args, &args); err != nil {
+			return true, err
+		}
+		subject, folder, err := a.app.Adopt(ctx, args.Conversation)
+		effectErr = err
+		if err == nil {
+			w.SubjectNamespace = &subject.Namespace
+			w.SubjectValue = &subject.Value
+			w.Folder = folder
+		}
+	case "stop_old", "stop_app":
+		effectErr = a.app.Stop(ctx, a.subject())
+		if effectErr == nil {
+			w.LaunchNonce = nil
+			a.joined = false
+			if op.Kind == "stop" {
+				w.State = "stopped"
+				w.SubState = nil
+				w.Reason = nil
+				w.RecoveringSinceUS = nil
+			}
+		}
+	case "start_app":
+		if a.options.StartApp == nil {
+			return true, errors.New("concrete lifecycle is not installed")
+		}
+		nonce, err := a.options.StartApp(ctx, w)
+		effectErr = err
+		if err == nil {
+			w.LaunchNonce = &nonce
+			w.State = "starting"
+			w.SubState = nil
+			w.Reason = nil
+			w.RecoveringSinceUS = nil
+			a.joined = false
+		}
+	case "await_join":
+		w.State = "running"
+		w.SubState = stringPtr("idle")
+		w.Reason = nil
+		w.RecoveringSinceUS = nil
+	case "compact":
+		effectErr = a.app.Compact(ctx, a.subject())
+	case "abort":
+		effectErr = a.app.AbortTurn(ctx, a.subject())
+	case "set_model", "read_back":
+		if a.options.ModelStep == nil {
+			return true, errors.New("concrete model change is not installed")
+		}
+		model, effort, err := a.options.ModelStep(ctx, step, w, op.Args)
+		effectErr = err
+		if err == nil && step == "read_back" {
+			w.Model = &model
+			w.Effort = effort
+		}
+	case "apply_option":
+		switch a.removeOption() {
+		case "keep":
+		case "archive":
+			effectErr = a.app.ArchiveSession(ctx, a.subject())
+		case "delete":
+			effectErr = a.app.DeleteSession(ctx, a.subject())
+		default:
+			return true, errors.New("invalid removal option")
+		}
+	case "delete_record":
+		// Deletion and cascade occur with the outcome in complete's transaction;
+		// no crash can erase the journal without leaving a durable result.
+	default:
+		return true, fmt.Errorf("unknown operation step %q", step)
+	}
+	if effectErr != nil {
+		return a.effectFailed(ctx, effectErr)
+	}
+	op.Steps[index].Status = "done"
+	if commitPoint(op.Kind, step) && op.Commit.State != "committed" {
+		_, err := commitLocal(op.Commit, func(commit roomCommit) error { op.Commit = commit; return a.write(ctx, w, &op) })
+		return false, err
+	}
+	return false, a.write(ctx, w, &op)
+}
+
+// The first pending mark of a remote step includes the exact request in the
+// same transaction. There is no crash window with an un-replayable pending row.
+func (a *Actor) prepareRemote(ctx context.Context, op operationRecord, index int) error {
+	report := a.workerReport()
+	if op.Steps[index].Step == "rebind" {
+		report.Rebind = &teamup.WorkerRebind{CommandID: op.CommandID, Subject: teamup.WorkerSubject{Namespace: value(a.worker.SubjectNamespace), Value: value(a.worker.SubjectValue)}}
+	}
+	body, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	_, err = prepareRoomCommit("PUT /v1/hosts/self/workers/"+op.MemberID, body, func(saved roomCommit) error {
+		op.Steps[index].Request = &stepRequest{Route: saved.Route, Body: string(saved.Request)}
+		if commitPoint(op.Kind, op.Steps[index].Step) {
+			op.Commit.State = "in_flight"
+		}
+		return a.write(ctx, cloneWorker(a.worker), &op)
+	})
+	return err
+}
+func (a *Actor) remoteStep(ctx context.Context, index int) (bool, error) {
+	op := cloneOperation(*a.operation)
+	step := op.Steps[index]
+	isCommit := commitPoint(op.Kind, step.Step)
+	persist := func(saved roomCommit) error {
+		next := cloneOperation(*a.operation)
+		next.Steps[index].Request = &stepRequest{Route: saved.Route, Body: string(saved.Request)}
+		if saved.State == "committed" {
+			next.Steps[index].Status = "done"
+		}
+		if isCommit {
+			next.Commit.State = saved.State
+		}
+		return a.write(ctx, cloneWorker(a.worker), &next)
+	}
+	if step.Request == nil {
+		return true, errors.New("pending remote step has no persisted request")
+	}
+	saved := roomCommit{State: "in_flight", Route: step.Request.Route, Request: json.RawMessage(step.Request.Body)}
+	decision, err := resolveRoomCommit(ctx, saved, persist, func(ctx context.Context, route string, body json.RawMessage) error {
+		expected := "PUT /v1/hosts/self/workers/" + op.MemberID
+		if route != expected {
+			return errors.New("journal report route does not match worker")
+		}
+		return a.room.PutWorkerReport(ctx, op.MemberID, body)
+	})
+	switch decision {
+	case roomCommitPending:
+		a.waitingConnect = true
+		return true, err
+	case roomCommitUndo:
+		if err == nil {
+			err = errors.New("The host restarted during this command.")
+		}
+		return false, a.beginUndo(ctx, err.Error())
+	case roomCommitFinish:
+		return false, nil
+	default:
+		return true, errors.New("invalid room commit decision")
+	}
+}
+func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
+	op := a.operation
+	if op.Kind == "remove" {
+		raw, _ := json.Marshal(struct {
+			Type         string `json:"type"`
+			Conversation string `json:"conversation"`
+			Reason       string `json:"reason"`
+		}{"remove", "unchanged", err.Error()})
+		o := outcomeRecord{CommandID: op.CommandID, MemberID: op.MemberID, Outcome: "failed", Text: err.Error(), Result: raw, RecordedAtUS: a.options.Now().UTC().UnixMicro()}
+		if previous, e := a.store.loadOutcome(ctx, o.CommandID); e == nil {
+			o = previous
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			return true, e
+		}
+		if e := a.store.saveOutcome(ctx, o); e != nil {
+			return true, e
+		}
+		a.reportOutcome(ctx, o)
+		a.waitingConnect = true
+		return true, nil
+	}
+	if op.Commit.State == "committed" {
+		if op.Kind == "start" || op.Kind == "clear" {
+			if e := a.app.Stop(ctx, a.subject()); e != nil {
+				return true, e
+			}
+			if e := a.loseApp(ctx, err); e != nil {
+				return true, e
+			}
+			return false, a.complete(ctx, "done", "", nil, false)
+		}
+		// Stop has taken effect through its switch, but a failed process closure
+		// must be retried at reconnect before reporting completion.
+		a.waitingConnect = true
+		return true, err
+	}
+	text := err.Error()
+	if errors.Is(err, adapter.ErrUnsupported) {
+		text = a.capabilityText(op.Kind)
+	}
+	return false, a.beginUndo(ctx, text)
+}
+func (a *Actor) capabilityText(kind string) string {
+	if a.options.CapabilityRefusal != nil {
+		if text := a.options.CapabilityRefusal(kind); text != "" {
+			return text
+		}
+	}
+	verb := map[string]string{"compact": "compact", "remove": "delete", "clear": "delete"}[kind]
+	if kind == "stop_task" {
+		return a.options.AppName + " can't stop a running task from Teamup."
+	}
+	return a.options.AppName + " can't " + verb + " a conversation from Teamup."
+}
+
+// resume resolves every pending effect before selecting the frozen commit
+// decision. In particular a precommit Create rebind replays its stored bytes
+// without advancing the operation's commit_state.
+func (a *Actor) resume(ctx context.Context) error {
+	if a.operation == nil {
+		return nil
+	}
+	for i := 0; i < len(a.operation.Steps); i++ {
+		step := a.operation.Steps[i]
+		if step.Status != "pending" {
+			continue
+		}
+		if step.Request != nil {
+			wait, err := a.remoteStep(ctx, i)
+			if err != nil {
+				return err
+			}
+			if wait {
+				return errors.New("remote step is awaiting reconnect")
+			}
+			continue
+		}
+		var args struct {
+			Model  string  `json:"model"`
+			Effort *string `json:"effort"`
+		}
+		if err := json.Unmarshal(a.operation.Args, &args); err != nil {
+			return err
+		}
+		r, err := resolvePendingEffect(ctx, pendingEffectInput{Step: step, Subject: a.subject(), Folder: a.worker.Folder, AppName: a.options.AppName, Model: args.Model, Effort: args.Effort, RemoveOption: a.removeOption()}, a.app)
+		if err != nil {
+			return err
+		}
+		op := cloneOperation(*a.operation)
+		switch r.Action {
+		case pendingDone:
+			op.Steps[i].Status = "done"
+		case pendingNotUndone:
+			op.Steps[i].Status = "not_undone"
+			op.Steps[i].Reason = r.NotUndone.Reason
+			op.Steps[i].Detail = &r.NotUndone.Detail
+		case pendingNotDone:
+			// A not-done effect is omitted from reverse undo. If committed, its
+			// exact forward step is left pending to run/attach again.
+			if op.Commit.State != "committed" {
+				op.Steps = append(op.Steps[:i], op.Steps[i+1:]...)
+				i--
+			}
+		case pendingReplayReport:
+			return errors.New("pending remote step has no persisted request")
+		}
+		w := cloneWorker(a.worker)
+		if r.ModelConfirmed && op.Kind == "change_model" {
+			op.Commit.State = "committed"
+			w.Model = &args.Model
+			w.Effort = args.Effort
+		}
+		if r.FailureText != "" && op.Commit.State != "committed" {
+			text := r.FailureText
+			if r.NotUndone != nil {
+				text = "The host restarted during this command."
+			} // §5 adds the screen sentence.
+			op.Phase = "undo"
+			op.FailureText = &text
+		}
+		if err := a.write(ctx, w, &op); err != nil {
+			return err
+		}
+	}
+	if a.operation.Commit.State != "committed" && a.operation.Phase == "forward" {
+		return a.beginUndo(ctx, "The host restarted during this command.")
+	}
+	return nil
+}
+func (a *Actor) undo(ctx context.Context) error {
+	op := cloneOperation(*a.operation)
+	for i := len(op.Steps) - 1; i >= 0; i-- {
+		step := op.Steps[i]
+		if step.Status != "done" {
+			continue
+		}
+		// attempts is written before the call: crashes cannot reset the bound.
+		var last error
+		attempted := false
+		for step.Attempts < 3 {
+			delay := time.Second << step.Attempts
+			if err := a.options.Wait(ctx, delay); err != nil {
+				return err
+			}
+			step.Attempts++
+			op.Steps[i] = step
+			if err := a.write(ctx, cloneWorker(a.worker), &op); err != nil {
+				return err
+			}
+			attempted = true
+			last = a.undoEffect(ctx, step.Step)
+			if last == nil || errors.Is(last, adapter.ErrUnsupported) {
+				break
+			}
+		}
+		op = cloneOperation(*a.operation)
+		step = op.Steps[i]
+		if attempted && last == nil {
+			step.Status = "undone"
+			step.Reason = ""
+			step.Detail = nil
+		} else {
+			step.Status = "not_undone"
+			step.Reason = "app_error"
+			detail := "The host restarted during this command."
+			if last != nil {
+				detail = last.Error()
+			}
+			if errors.Is(last, adapter.ErrUnsupported) {
+				step.Reason = "unsupported"
+			}
+			step.Detail = &detail
+		}
+		op.Steps[i] = step
+		if err := a.write(ctx, cloneWorker(a.worker), &op); err != nil {
+			return err
+		}
+	}
+	// Clear's snapshot remains the worker's identity until the rebind commits.
+	// Undo restores its confirmed pair even if native cleanup could not finish.
+	if op.Kind == "clear" || op.Kind == "change_model" {
+		var snapshot struct {
+			Subject       teamup.WorkerSubject `json:"subject"`
+			Model, Effort *string
+		}
+		if err := json.Unmarshal(op.Snapshot, &snapshot); err != nil {
+			return err
+		}
+		w := cloneWorker(a.worker)
+		w.Model = snapshot.Model
+		w.Effort = snapshot.Effort
+		if op.Kind == "clear" {
+			w.SubjectNamespace = &snapshot.Subject.Namespace
+			w.SubjectValue = &snapshot.Subject.Value
+		}
+		if err := a.write(ctx, w, &op); err != nil {
+			return err
+		}
+	}
+	return a.finishUndo(ctx)
+}
+func (a *Actor) undoEffect(ctx context.Context, step string) error {
+	op := a.operation
+	switch step {
+	case "reserve", "rebind", "adopt", "await_join", "report_running", "snapshot", "read_back":
+		return nil
+	case "create_conversation":
+		err := a.app.DeleteSession(ctx, a.subject())
+		if op.Kind == "create" && errors.Is(err, adapter.ErrUnsupported) {
+			return a.app.ArchiveSession(ctx, a.subject())
+		}
+		return err
+	case "start_app":
+		return a.app.Stop(ctx, a.subject())
+	case "stop_old":
+		if a.worker.RunSwitch != "run" {
+			return nil
+		}
+		if a.options.StartApp == nil {
+			return errors.New("concrete lifecycle is not installed")
+		}
+		var snapshot struct {
+			Subject       teamup.WorkerSubject `json:"subject"`
+			Model, Effort *string
+		}
+		if err := json.Unmarshal(op.Snapshot, &snapshot); err != nil {
+			return err
+		}
+		w := cloneWorker(a.worker)
+		w.SubjectNamespace = &snapshot.Subject.Namespace
+		w.SubjectValue = &snapshot.Subject.Value
+		w.Model = snapshot.Model
+		w.Effort = snapshot.Effort
+		nonce, err := a.options.StartApp(ctx, w)
+		if err != nil {
+			return err
+		}
+		w.LaunchNonce = &nonce
+		w.State = "starting"
+		w.SubState = nil
+		w.Reason = nil
+		w.RecoveringSinceUS = nil
+		return a.write(ctx, w, a.operation)
+	case "set_model":
+		var snapshot struct {
+			Model  string  `json:"model"`
+			Effort *string `json:"effort"`
+		}
+		if err := json.Unmarshal(op.Snapshot, &snapshot); err != nil {
+			return err
+		}
+		return a.app.SetModel(ctx, a.subject(), snapshot.Model, snapshot.Effort)
+	default:
+		return fmt.Errorf("step %s has no undo", strings.TrimSpace(step))
+	}
+}
