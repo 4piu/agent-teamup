@@ -7,14 +7,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -287,12 +285,12 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	if memberID == "" || channelID == "" {
 		t.Fatalf("missing BYOC member/channel: members=%s channels=%s", membersOutput, channelsOutput)
 	}
-	// Without a native route the message waits in the recipient's mailbox; the
-	// prompt hook is how the conversation learns of it.
+	// Without a native route the message waits in the recipient's mailbox
+	// (connector.md §4.3: route none). P4b-own removed the unread summary in
+	// the prompt hook's additionalContext, so the hook adds nothing.
 	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
 		"--text", "pull-only instruction", "--priority", "normal", "--json"), memberID)
-	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
-	assertClaudePromptContext(t, session, sessionID, summary)
+	assertClaudePromptContext(t, session, sessionID, "")
 	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "inbox", Arguments: map[string]any{"session_id": sessionID, "after_sequence": 0, "limit": 10},
 	})
@@ -316,144 +314,15 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	}
 }
 
-func TestClaudeBYOCConnectorUsesNativeSessionSocketForWakeUps(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping Claude native-session process fixture in short mode")
-	}
-	harness := newRuntimeHarness(t)
-	projectPath := harness.newProject(t, "claude-native-session-connector")
-	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "connector", "claude", "install")
-	// Hold the server: the mailbox checks below are reads, and reads never
-	// start it or extend its short test idle timeout.
-	harness.mustRun(t, projectPath, "server", "up", "-d")
-	selected, err := project.Discover(context.Background(), projectPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	socketPath := filepath.Join(harness.root, "claude-native.sock")
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	// Every wake-up is one connection carrying the auth frame and one user
-	// message. Accept all of them so a repeated submission is observable.
-	prompts := make(chan string, 8)
-	socketErrors := make(chan error, 8)
-	go func() {
-		for {
-			connection, acceptErr := listener.AcceptUnix()
-			if acceptErr != nil {
-				return
-			}
-			scanner := bufio.NewScanner(connection)
-			var auth map[string]any
-			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &auth) != nil || auth["type"] != "auth" || auth["token"] != "fixture-token" {
-				socketErrors <- errors.New("invalid Claude socket auth frame")
-				_ = connection.Close()
-				continue
-			}
-			var frame struct {
-				Type    string `json:"type"`
-				Message struct {
-					Role    string `json:"role"`
-					Content string `json:"content"`
-				} `json:"message"`
-			}
-			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Type != "user" || frame.Message.Role != "user" || frame.Message.Content == "" {
-				socketErrors <- errors.New("invalid Claude socket message frame")
-				_ = connection.Close()
-				continue
-			}
-			prompts <- frame.Message.Content
-			_ = connection.Close()
-		}
-	}()
-
-	const sessionID = "323e4567-e89b-12d3-a456-426614174000"
-	command := harness.command(projectPath, []string{
-		"CLAUDE_CODE_SESSION_ID=" + sessionID,
-		"CLAUDE_PROJECT_DIR=" + projectPath,
-		"TEAMUP_EXPECTED_ROOM_ID=" + selected.Binding.ProjectID,
-		"CLAUDE_CODE_MESSAGING_SOCKET=" + socketPath,
-		"CLAUDE_CODE_MESSAGING_TOKEN=fixture-token",
-	}, "connector", "claude", "mcp")
-	client := mcp.NewClient(&mcp.Implementation{Name: "claude-native-blackbox", Version: "1"}, nil)
-	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 10*time.Second)
-	session, err := client.Connect(connectCtx, &mcp.CommandTransport{Command: command}, nil)
-	cancelConnect()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
-	// P6: the conversation joins, and every call carries its session_id. The
-	// process's current conversation (here the startup one) gets native push.
-	claudeJoinSession(t, session, sessionID)
-	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{"session_id": sessionID}})
-	if err != nil || status.IsError {
-		t.Fatalf("status = %+v, %v", status, err)
-	}
-	statusJSON := blackboxReceiptJSON(t, blackboxInboxText(status, err))
-	if !strings.Contains(statusJSON, `"member":`) || strings.Contains(statusJSON, `"delivery_method"`) {
-		t.Fatalf("native status = %s, %v", statusJSON, err)
-	}
-	memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])
-	channelID := blackboxChannelID(t, harness, projectPath, "global")
-
-	// The send returns at admission; nothing waits for Claude.
-	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", "native process fixture", "--priority", "normal", "--json"), memberID)
-	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
-	select {
-	case prompt := <-prompts:
-		// Each socket wake-up is numbered so Claude Code's peer guard never
-		// sees two identical bodies from this connector.
-		numbered := regexp.MustCompile(`^` + regexp.QuoteMeta(summary) + ` \(wake [1-9][0-9]*\)$`)
-		if !numbered.MatchString(prompt) || strings.Contains(prompt, "native process fixture") {
-			t.Fatalf("native wake-up = %q, want content-free summary %q with a wake number", prompt, summary)
-		}
-	case socketErr := <-socketErrors:
-		t.Fatal(socketErr)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Claude connector did not write the native session socket")
-	}
-	assertNoClaudeSocketWake(t, prompts, socketErrors)
-	// A wake-up reads nothing: the message stays unread until the agent
-	// acknowledges it.
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
-		t.Fatalf("read state after wake-up = %q", state)
-	}
-	// Claude's prompt hook for the submitted wake-up adds the same summary.
-	assertClaudePromptContext(t, session, sessionID, summary)
-
-	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "inbox", Arguments: map[string]any{"session_id": sessionID, "after_sequence": 0, "limit": 10},
-	})
-	inboxText := blackboxInboxText(inbox, err)
-	if err != nil || inbox.IsError || !strings.Contains(inboxText, "native process fixture") {
-		t.Fatalf("inbox = %s, %v", inboxText, err)
-	}
-	// Reading is not acknowledging, and a read starts no further wake-up.
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
-		t.Fatalf("read state after inbox read = %q", state)
-	}
-	assertNoClaudeSocketWake(t, prompts, socketErrors)
-}
-
-// assertNoClaudeSocketWake fails if the native socket receives another
-// submission within a short settling window.
-func assertNoClaudeSocketWake(t *testing.T, prompts <-chan string, socketErrors <-chan error) {
-	t.Helper()
-	select {
-	case prompt := <-prompts:
-		t.Fatalf("unexpected repeated native wake-up %q", prompt)
-	case socketErr := <-socketErrors:
-		t.Fatal(socketErr)
-	case <-time.After(300 * time.Millisecond):
-	}
-}
+// TestClaudeBYOCConnectorUsesNativeSessionSocketForWakeUps was withdrawn for
+// P4b-own (system/connector.md §4.3, interfaces/p4b-own.yaml, dev-notes
+// 045f1ac): it required a content-free numbered `Teamup: N unread … (wake N)`
+// socket wake, no body in the prompt, and the unread summary as the prompt
+// hook's additionalContext; §4.3 removes the wake loop and that context and
+// lands the FMT-31 batch, accepted by the UserPromptSubmit hook. Its kept
+// properties are in cmd/teamup-core/p4b_own_blackbox_test.go (tag p4bown):
+// the socket auth and user frames (TestP4bOwnSocketAcceptedByHook), one
+// hand-over with no repeat, and no additionalContext.
 
 // assertClaudePromptContext runs the UserPromptSubmit hook and checks the
 // unread summary it adds as context; an empty want means no context at all.

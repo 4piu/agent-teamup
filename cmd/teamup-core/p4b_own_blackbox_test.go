@@ -421,3 +421,57 @@ func TestP4bOwnNoWakeNoAdditionalContext(t *testing.T) {
 		t.Errorf("the prompt hook adds no unread summary as additionalContext: %s", text)
 	}
 }
+
+// event sends a Claude lifecycle hook (busy: pre_tool_use; idle: stop).
+func (r *p4bRoom) event(name string) {
+	r.t.Helper()
+	result, err := r.client.CallTool(context.Background(), &mcp.CallToolParams{Name: "session_event", Arguments: map[string]any{
+		"native_subject": r.session, "event": name,
+	}})
+	if err != nil || result == nil || result.IsError {
+		r.t.Fatalf("session_event %s: %+v %v", name, result, err)
+	}
+}
+
+func (r *p4bRoom) tmuxHandovers() int {
+	data, _ := os.ReadFile(r.tmuxLog)
+	return strings.Count(string(data), "argv:send-keys")
+}
+
+// §4 busy gate per route (§4.3 "Busy"): the socket injects into a running
+// turn, so normal mail waits for the turn to end while urgent mail is handed
+// over at once (a steer at the next tool boundary); tmux is Claude Code's own
+// queue, so a due landing is handed over at once while busy.
+func TestP4bOwnBusySocketGatedTmuxQueue(t *testing.T) {
+	t.Run("socket", func(t *testing.T) {
+		r := newP4bRoom(t, "p4b-busy-sock", p4bRoute{socket: true, sessionTail: "09", settings: map[string]int64{"normal_delay_ms": 1000}})
+		r.event("pre_tool_use")
+		r.send("p4b-busy-normal", "")
+		time.Sleep(4 * time.Second)
+		if n := len(r.got()); n != 0 {
+			t.Fatalf("normal mail is not handed over through the socket during a turn: %d hand-overs", n)
+		}
+		r.send("p4b-busy-urgent", "urgent")
+		first := r.waitPrompts(1, 5*time.Second)[0]
+		if !strings.Contains(first, "p4b-busy-urgent") || !strings.Contains(first, " · PRIORITY") {
+			t.Errorf("urgent mail is handed over at once while busy (a steer), with everything waiting: %.300q", first)
+		}
+		r.hook(first)
+	})
+	t.Run("tmux", func(t *testing.T) {
+		r := newP4bRoom(t, "p4b-busy-tmux", p4bRoute{tmuxPane: "%5", sessionTail: "10", settings: map[string]int64{"normal_delay_ms": 1000}})
+		r.event("pre_tool_use")
+		start := time.Now()
+		r.send("p4b-busy-tmux-normal", "")
+		deadline := time.Now().Add(6 * time.Second)
+		for r.tmuxHandovers() == 0 {
+			if time.Now().After(deadline) {
+				t.Fatalf("tmux is a native queue: a due landing is handed over at once while busy")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("handed over after %s while busy, want at once", took)
+		}
+	})
+}
