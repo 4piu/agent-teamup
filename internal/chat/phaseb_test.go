@@ -48,15 +48,15 @@ func TestMergedPublicEventPagingCrossesOverwriteRetirementAndGaps(t *testing.T) 
 		t.Fatal(err)
 	}
 	sequence1, _ := storage.AllocateProjectSequence(room.ctx, tx)
-	if _, err := tx.Exec(`INSERT INTO durable_events(sequence,event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,service_generation,lifecycle_state,payload_json) VALUES(?,?,'service.runtime.updated',1,?,'system','service',?,1,'ready','{}')`, sequence1, eventID1, now, serviceID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO durable_events(sequence,event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,lifecycle_state,payload_json) VALUES(?,?,'service.runtime.updated',1,?,'system','service',?,'ready','{}')`, sequence1, eventID1, now, serviceID); err != nil {
 		t.Fatal(err)
 	}
 	sequence2, _ := storage.AllocateProjectSequence(room.ctx, tx)
-	if _, err := tx.Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,generation,revision,tombstone,retired,sequence,updated_at_us) VALUES(?,'binding','one',1,1,0,0,?,?)`, serviceID, sequence2, now); err != nil {
+	if _, err := tx.Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,revision,tombstone,retired,sequence,updated_at_us) VALUES(?,'binding','one',1,0,0,?,?)`, serviceID, sequence2, now); err != nil {
 		t.Fatal(err)
 	}
 	sequence3, _ := storage.AllocateProjectSequence(room.ctx, tx)
-	if _, err := tx.Exec(`INSERT INTO durable_events(sequence,event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,service_generation,payload_json) VALUES(?,?,'service.resources.reset',1,?,'system','service',?,1,'{}')`, sequence3, eventID2, now, serviceID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO durable_events(sequence,event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,payload_json) VALUES(?,?,'service.resources.reset',1,?,'system','service',?,'{}')`, sequence3, eventID2, now, serviceID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -70,7 +70,7 @@ func TestMergedPublicEventPagingCrossesOverwriteRetirementAndGaps(t *testing.T) 
 	if len(first.Events) != 2 || first.Events[0].Sequence != sequence1 || first.Events[1].Sequence != sequence2 || first.ThroughSequence != sequence2 || !first.HasMore {
 		t.Fatalf("first merged page = %#v", first)
 	}
-	if first.Events[0].LifecycleState != "ready" || first.Events[0].ServiceGeneration == nil || *first.Events[0].ServiceGeneration != 1 || first.Events[1].Tombstone == nil || *first.Events[1].Tombstone || first.Events[1].ActorServiceID != serviceID {
+	if first.Events[0].LifecycleState != "ready" || first.Events[1].Tombstone == nil || *first.Events[1].Tombstone || first.Events[1].ActorServiceID != serviceID {
 		t.Fatalf("lifecycle/resource envelopes = %#v", first.Events)
 	}
 	tx, err = room.store.BeginWrite(room.ctx)
@@ -82,7 +82,7 @@ func TestMergedPublicEventPagingCrossesOverwriteRetirementAndGaps(t *testing.T) 
 		t.Fatal(err)
 	}
 	sequence5, _ := storage.AllocateProjectSequence(room.ctx, tx)
-	if _, err := tx.Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,generation,revision,tombstone,retired,sequence,updated_at_us) VALUES(?,'binding','retired',1,1,0,1,?,?)`, serviceID, sequence5, now); err != nil {
+	if _, err := tx.Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,revision,tombstone,retired,sequence,updated_at_us) VALUES(?,'binding','retired',1,0,1,?,?)`, serviceID, sequence5, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -230,15 +230,14 @@ func TestPublicEventProjectionIncludesServiceEnablementChanges(t *testing.T) {
 
 func TestServiceResourceProjectionUsesTheDeclaredResourceType(t *testing.T) {
 	serviceID, _ := identity.Generate("svc")
-	revision, generation := int64(4), int64(2)
+	revision := int64(4)
 	event, ok := projectPublicEvent(storedPublicEvent{
 		source: "resource", sequence: 1, committedAtUS: time.Now().UnixMicro(),
-		directServiceID:   sql.NullString{String: serviceID, Valid: true},
-		resourceType:      sql.NullString{String: "binding", Valid: true},
-		resourceID:        sql.NullString{String: "bnd_declared", Valid: true},
-		resourceRevision:  sql.NullInt64{Int64: revision, Valid: true},
-		serviceGeneration: sql.NullInt64{Int64: generation, Valid: true},
-		tombstone:         sql.NullBool{Bool: false, Valid: true},
+		directServiceID:  sql.NullString{String: serviceID, Valid: true},
+		resourceType:     sql.NullString{String: "binding", Valid: true},
+		resourceID:       sql.NullString{String: "bnd_declared", Valid: true},
+		resourceRevision: sql.NullInt64{Int64: revision, Valid: true},
+		tombstone:        sql.NullBool{Bool: false, Valid: true},
 	})
 	if !ok || event.EventType != "service.resource.updated" || event.ResourceType != "binding" || event.ResourceID != "bnd_declared" {
 		t.Fatalf("service resource event = %#v visible=%t", event, ok)

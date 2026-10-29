@@ -22,7 +22,6 @@ type fixtureServiceCommands struct {
 	submit      plugins.SubmitServiceCommandRequest
 	claimEmpty  bool
 	report      plugins.ReportServiceCommandRequest
-	cancelledID string
 	reportErr   error
 	listOptions plugins.ServiceCommandListOptions
 }
@@ -31,8 +30,8 @@ func newFixtureServiceCommands(handle string) *fixtureServiceCommands {
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
 	return &fixtureServiceCommands{handle: handle, command: plugins.ServiceCommand{
 		CreationSequence: 1, AcceptedSequence: 1, ID: fixtureCommandID, ServiceID: fixtureServiceID,
-		ServiceSessionID: "ses_00000000000000000000000000",
-		OperationID:      "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"hello"}`),
+		DispatchedSessionID: "ses_00000000000000000000000000",
+		OperationID:         "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"hello"}`),
 		RequesterRole: plugins.CallerOperator, IdempotencyKey: "private-key",
 		State: plugins.ServiceCommandAccepted, Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}}
@@ -59,17 +58,6 @@ func (fixture *fixtureServiceCommands) ClaimServiceCommand(_ context.Context, cr
 	command := fixture.command
 	command.State, command.Revision = plugins.ServiceCommandDispatched, 2
 	return &command, nil
-}
-
-func (fixture *fixtureServiceCommands) CancelServiceCommand(
-	_ context.Context,
-	_ session.Session,
-	commandID string,
-) (plugins.ServiceCommand, error) {
-	fixture.cancelledID = commandID
-	command := fixture.command
-	command.State, command.Revision = plugins.ServiceCommandCancelled, 2
-	return command, nil
 }
 
 func (fixture *fixtureServiceCommands) ReportServiceCommandResult(
@@ -148,8 +136,8 @@ func TestServiceCommandRoutesSeparateRoomAndServiceAuthentication(t *testing.T) 
 		}
 	}
 	response = api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":cancel", "", operator, nil)
-	if response.Code != http.StatusOK || commands.cancelledID != fixtureCommandID {
-		t.Fatalf("cancel status=%d id=%q body=%s", response.Code, commands.cancelledID, response.Body.String())
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("deleted cancel status=%d body=%s", response.Code, response.Body.String())
 	}
 
 	response = api.request(http.MethodPost, "/v1/service-commands:claim", "", serviceHandle, nil)

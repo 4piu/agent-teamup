@@ -60,7 +60,7 @@ func TestRestartAcrossBundleSwitchKeepsIntentionalStopCount(t *testing.T) {
 	fixture, host, paths := newHostFixture(t, false, false)
 	ctx := context.Background()
 	// currentCount reads the running generation's own service context.
-	currentCount := func(generation uint64) int64 {
+	currentCount := func(generation string) int64 {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
 		for {
@@ -70,7 +70,7 @@ func TestRestartAcrossBundleSwitchKeepsIntentionalStopCount(t *testing.T) {
 				return current.IntentionalStopCount
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("service context of generation %d: %v", generation, err)
+				t.Fatalf("service context of session %s: %v", generation, err)
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -79,13 +79,13 @@ func TestRestartAcrossBundleSwitchKeepsIntentionalStopCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := currentCount(started.Generation)
+	before := currentCount(started.SessionID)
 	selectTestBundle(t, fixture.registry, writeHostBundle(t, fixture, "2.0.0", nil))
 	restarted, err := host.Restart(ctx, fixture.actor, projectRepositoryPluginID)
 	if err != nil || restarted.Version != "2.0.0" {
 		t.Fatalf("restart = %#v, %v", restarted, err)
 	}
-	if after := currentCount(restarted.Generation); after != before {
+	if after := currentCount(restarted.SessionID); after != before {
 		t.Fatalf("a restart across a bundle switch counted a stop: %d -> %d", before, after)
 	}
 	if _, err := host.Stop(ctx, fixture.actor, projectRepositoryPluginID); err != nil {
@@ -95,7 +95,7 @@ func TestRestartAcrossBundleSwitchKeepsIntentionalStopCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after := currentCount(again.Generation); after != before+1 {
+	if after := currentCount(again.SessionID); after != before+1 {
 		t.Fatalf("an owner stop was not counted: %d -> %d", before, after)
 	}
 }

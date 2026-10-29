@@ -110,11 +110,9 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/service-commands":                            {"get"},
 		"/v1/service-commands/{command_id}":               {"get"},
 		"/v1/service-commands:claim":                      {"post"},
-		"/v1/service-commands/{command_id}:cancel":        {"post"},
 		"/v1/service-commands/{command_id}:report-result": {"post"},
 		"/v1/session/service-context":                     {"get"},
 		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
-		"/v1/session/wake-reports": {"post"},
 		"/v1/session/human-status": {"put"},
 		"/v1/activity":             {"post"},
 		"/health/live":             {"get"}, "/health/ready": {"get"},
@@ -156,17 +154,14 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	components := rootObject["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)
 	for _, name := range []string{
-		"ErrorDetails", "Reason", "Message", "ReadState", "Notice", "DeliveryClosedNotice", "WakeHealthNotice", "InboxPage", "InboxSummary",
-		"AcknowledgeResponse", "MailboxWake", "WakeReportRequest", "WakeHealth", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
+		"ErrorDetails", "Reason", "Message", "ReadState", "Notice", "DeliveryClosedNotice", "InboxPage", "InboxSummary",
+		"AcknowledgeResponse", "MailboxWake", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
 		"PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceContext", "ServiceView",
 		"ServiceChange", "ServiceChangesRequest", "ServiceChangeResult", "ServiceChangesResponse",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
-		"ServiceCommandAdmissionResponse", "ServiceCommandPage", "ServiceCommandAbandonRequest", "ServiceCommandAbandonResponse",
-		"ServiceCommandCancelObligation", "ServiceCommandCancelRecordRequest", "ServiceCommandCancelRecordResult", "ServiceCommandReportReceipt", "ServiceCommandReportResponse",
-		"RoomActionSent", "RoomActionAcknowledged", "RoomActionsPage", "ManagedDeliveryFence", "ManagedFenceResponse", "EffectAuthority", "RecoveryServiceContext", "RecoveryAuthorityRegistration", "RecoveryAuthorityResult", "RecoveryAuthorityReportRequest", "RecoveryAuthorityReportResult",
-		"ServiceControlOptions", "ServiceControl", "ServiceControlPage", "ServiceControlConsumed", "ServiceControlHandover",
-		"ControlCleanupSubject", "ControlCleanupLink", "ControlCleanupReport", "ControlCleanupReceipt", "ControlCleanupReported", "ControlCleanupRecordedConflict", "BindingRetirement", "BindingRetirementResult",
+		"ServiceCommandAdmissionResponse", "ServiceCommandPage",
+		"RoomActionSent", "RoomActionAcknowledged", "RoomActionsPage",
 	} {
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {
@@ -176,20 +171,20 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	serviceContextSchema := schemas["ServiceContext"].(map[string]any)
 	serviceContextProperties := serviceContextSchema["properties"].(map[string]any)
 	serviceContextRequired := serviceContextSchema["required"].([]any)
-	// Five required lifecycle fields, plus the optional configuration the room
+	// Four required lifecycle fields, plus the optional configuration the room
 	// hands the plugin (P2 D2).
-	if _, hasConfig := serviceContextProperties["config"]; len(serviceContextProperties) != 6 || !hasConfig || len(serviceContextRequired) != 5 || containsJSONText(serviceContextRequired, "config") {
-		t.Fatalf("ServiceContext must expose its five required lifecycle fields and the optional config: %#v", serviceContextSchema)
+	if _, hasConfig := serviceContextProperties["config"]; len(serviceContextProperties) != 5 || !hasConfig || len(serviceContextRequired) != 4 || containsJSONText(serviceContextRequired, "config") {
+		t.Fatalf("ServiceContext must expose its four required lifecycle fields and the optional config: %#v", serviceContextSchema)
 	}
-	for _, name := range []string{"service_id", "service_generation", "enablement_revision", "intentional_stop_count", "launch_purpose"} {
+	for _, name := range []string{"service_id", "enablement_revision", "intentional_stop_count", "launch_purpose"} {
 		if _, ok := serviceContextProperties[name]; !ok || !containsJSONText(serviceContextRequired, name) {
 			t.Errorf("ServiceContext is missing required field %s: %#v", name, serviceContextSchema)
 		}
 	}
 	reportSchema := schemas["ServiceCommandReportRequest"].(map[string]any)
 	reportBranches, ok := reportSchema["oneOf"].([]any)
-	if !ok || len(reportBranches) != 3 {
-		t.Fatalf("service report schema is not a three-branch union: %#v", reportSchema)
+	if !ok || len(reportBranches) != 2 {
+		t.Fatalf("service report schema is not a two-branch union: %#v", reportSchema)
 	}
 	for index, value := range reportBranches {
 		branch, ok := value.(map[string]any)
@@ -222,8 +217,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"stale_session", "channel_archived", "resource_conflict",
 		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
 		"rate_limited", "teamup_updated", "batch_too_large", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
-		"not_admitted_draining", "hold_released",
-		"cleanup_hold_required", "control_not_consumed", "binding_not_retired", "binding_retired", "control_result_conflict", "native_deletion_unsupported",
+		"not_admitted_draining", "session_unknown", "not_this_session",
 	} {
 		if !errorCodes[code] {
 			t.Errorf("Error.code enum is missing HTTP literal %s", code)

@@ -258,7 +258,6 @@ func validatePublishedResources(kind ComponentKind, resources []PublishedResourc
 			return fmt.Errorf("%s.read_operation must name a non-destructive operator and agent operation at its declared version", prefix)
 		}
 		if read.IDField == "" || !schemaRequiresString(operation.InputSchema, read.IDField) ||
-			!schemaRequiresIntegerMinimum(operation.ResultSchema, "service_generation", 1) ||
 			!schemaRequiresString(operation.ResultSchema, "resource_id") ||
 			!schemaRequiresIntegerMinimum(operation.ResultSchema, "resource_revision", 1) {
 			return fmt.Errorf("%s.read_operation schemas do not satisfy the published resource handshake", prefix)

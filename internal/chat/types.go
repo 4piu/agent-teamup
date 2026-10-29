@@ -418,7 +418,6 @@ type PublicDurableEvent struct {
 	CorrelationID       string
 	TargetServiceID     string
 	TargetMemberID      string
-	ServiceGeneration   *int64
 	LifecycleState      string
 	Tombstone           *bool
 }

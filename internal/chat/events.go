@@ -74,7 +74,7 @@ func (r *Repository) ListPublicEvents(ctx context.Context, viewer EventViewer, a
 	rows, err := tx.QueryContext(ctx, `SELECT source,sequence,event_type,schema_version,
 e.committed_at_us, e.actor_role, e.actor_member_id, e.actor_service_id, e.affected_entity_type,
 e.affected_entity_id, e.affected_revision, e.correlation_id,
-b.service_id, b.represented_member_id,e.target_service_id,e.target_member_id,e.service_generation,e.lifecycle_state,
+b.service_id, b.represented_member_id,e.target_service_id,e.target_member_id,e.lifecycle_state,
 resource_type,resource_id,resource_revision,tombstone,
 CASE WHEN e.affected_entity_type='message' THEN EXISTS(
  SELECT 1 FROM messages vm JOIN channels vc ON vc.channel_id=vm.channel_id
@@ -86,9 +86,9 @@ WHEN e.event_type='channel.instructions.updated' THEN EXISTS(
 ELSE 1 END,
 EXISTS(SELECT 1 FROM message_recipients ar WHERE ar.message_id=e.affected_entity_id AND ar.recipient_member_id=?)
 FROM (
- SELECT 'event' source,sequence,event_type,schema_version,committed_at_us,actor_role,actor_member_id,actor_service_id,affected_entity_type,affected_entity_id,affected_revision,correlation_id,target_service_id,target_member_id,service_generation,lifecycle_state,NULL resource_type,NULL resource_id,NULL resource_revision,NULL tombstone FROM (SELECT * FROM durable_events WHERE sequence>? AND sequence<=? ORDER BY sequence LIMIT ?)
+ SELECT 'event' source,sequence,event_type,schema_version,committed_at_us,actor_role,actor_member_id,actor_service_id,affected_entity_type,affected_entity_id,affected_revision,correlation_id,target_service_id,target_member_id,lifecycle_state,NULL resource_type,NULL resource_id,NULL resource_revision,NULL tombstone FROM (SELECT * FROM durable_events WHERE sequence>? AND sequence<=? ORDER BY sequence LIMIT ?)
  UNION ALL
- SELECT 'resource',sequence,'service.resource.updated',1,updated_at_us,'service',NULL,service_id,'resource',resource_id,revision,NULL,service_id,NULL,generation,NULL,resource_type,resource_id,revision,tombstone FROM (SELECT * FROM service_resources WHERE sequence>? AND sequence<=? AND retired=0 ORDER BY sequence LIMIT ?)
+ SELECT 'resource',sequence,'service.resource.updated',1,updated_at_us,'service',NULL,service_id,'resource',resource_id,revision,NULL,service_id,NULL,NULL,resource_type,resource_id,revision,tombstone FROM (SELECT * FROM service_resources WHERE sequence>? AND sequence<=? AND retired=0 ORDER BY sequence LIMIT ?)
 ) e LEFT JOIN bridge_event_attribution b ON b.event_sequence=e.sequence
 LEFT JOIN members viewer ON viewer.member_id=?
 ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, viewer.MemberID, afterSequence, watermark, limit, afterSequence, watermark, limit, viewer.MemberID, limit)
@@ -104,7 +104,7 @@ ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, viewer.MemberID, a
 		if err := rows.Scan(&raw.source, &raw.sequence, &raw.eventType, &raw.schemaVersion,
 			&raw.committedAtUS, &raw.actorRole, &raw.actorMemberID, &raw.directServiceID, &raw.entityType,
 			&raw.entityID, &raw.revision, &raw.correlationID,
-			&raw.serviceID, &raw.representedMemberID, &raw.targetServiceID, &raw.targetMemberID, &raw.serviceGeneration, &raw.lifecycleState,
+			&raw.serviceID, &raw.representedMemberID, &raw.targetServiceID, &raw.targetMemberID, &raw.lifecycleState,
 			&raw.resourceType, &raw.resourceID, &raw.resourceRevision, &raw.tombstone, &memberVisible, &addressed); err != nil {
 			rows.Close()
 			return PublicEventPage{}, fmt.Errorf("scan durable event: %w", err)
@@ -151,7 +151,6 @@ type storedPublicEvent struct {
 	representedMemberID sql.NullString
 	targetServiceID     sql.NullString
 	targetMemberID      sql.NullString
-	serviceGeneration   sql.NullInt64
 	lifecycleState      sql.NullString
 	resourceType        sql.NullString
 	resourceID          sql.NullString
@@ -165,11 +164,11 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 		if !registered || !resource.VariableType {
 			return PublicDurableEvent{}, false
 		}
-		if identity.Validate(raw.directServiceID.String, "svc") != nil || !raw.resourceType.Valid || !raw.resourceID.Valid || !raw.resourceRevision.Valid || !raw.serviceGeneration.Valid || !raw.tombstone.Valid {
+		if identity.Validate(raw.directServiceID.String, "svc") != nil || !raw.resourceType.Valid || !raw.resourceID.Valid || !raw.resourceRevision.Valid || !raw.tombstone.Valid {
 			return PublicDurableEvent{}, false
 		}
-		revision, generation, tombstone := raw.resourceRevision.Int64, raw.serviceGeneration.Int64, raw.tombstone.Bool
-		return PublicDurableEvent{Sequence: raw.sequence, EventType: "service.resource.updated", CommittedAt: fromUnixMicro(raw.committedAtUS), ActorRole: "service", ActorServiceID: raw.directServiceID.String, ResourceType: raw.resourceType.String, ResourceID: raw.resourceID.String, ResourceRevision: &revision, ServiceGeneration: &generation, Tombstone: &tombstone}, true
+		revision, tombstone := raw.resourceRevision.Int64, raw.tombstone.Bool
+		return PublicDurableEvent{Sequence: raw.sequence, EventType: "service.resource.updated", CommittedAt: fromUnixMicro(raw.committedAtUS), ActorRole: "service", ActorServiceID: raw.directServiceID.String, ResourceType: raw.resourceType.String, ResourceID: raw.resourceID.String, ResourceRevision: &revision, Tombstone: &tombstone}, true
 	}
 	if raw.schemaVersion != 1 || raw.sequence < 1 || raw.committedAtUS < 0 ||
 		strings.HasPrefix(raw.eventType, "session.") || raw.entityType == "session" {
@@ -241,10 +240,6 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 	}
 	if raw.targetMemberID.Valid {
 		event.TargetMemberID = raw.targetMemberID.String
-	}
-	if raw.serviceGeneration.Valid {
-		value := raw.serviceGeneration.Int64
-		event.ServiceGeneration = &value
 	}
 	if raw.lifecycleState.Valid {
 		event.LifecycleState = raw.lifecycleState.String

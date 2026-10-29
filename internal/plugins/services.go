@@ -32,7 +32,7 @@ const (
 
 // PublishedOperation is the only runtime-selected part of an operation. The
 // server reconstructs descriptions, destructive flags, and schemas from the
-// manifest snapshot used to activate the exact process generation.
+// manifest snapshot used to activate the exact process launch.
 type PublishedOperation struct {
 	ID             string       `json:"id"`
 	Version        int          `json:"version"`

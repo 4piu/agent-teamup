@@ -80,7 +80,6 @@ type ProcessStatus struct {
 	PluginID     string       `json:"plugin_id"`
 	ServiceID    string       `json:"service_id"`
 	SessionID    string       `json:"session_id,omitempty"`
-	Generation   uint64       `json:"generation"`
 	State        RuntimeState `json:"state"`
 	StartedAt    *time.Time   `json:"started_at,omitempty"`
 	ExitedAt     *time.Time   `json:"exited_at,omitempty"`
@@ -132,7 +131,6 @@ type Host struct {
 	// recovery is in flight. It is taken without waiting; lifecycleMu still
 	// serializes execution.
 	transitions      map[string]string
-	nextGeneration   uint64
 	processes        map[string]*ownedProcess
 	last             map[string]ProcessStatus
 	recoveryAttempts map[string]int
@@ -147,7 +145,7 @@ type ownedProcess struct {
 	pluginID           string
 	serviceID          string
 	sessionID          string
-	generation         uint64
+	launchID           string
 	cmd                *exec.Cmd
 	done               chan struct{}
 	waitErr            error
@@ -257,7 +255,7 @@ func (host *Host) beginTransition(pluginID, transition string) (func(), error) {
 	}, nil
 }
 
-// Start launches one explicit generation. The child is considered running
+// Start launches one explicit launch. The child is considered running
 // only after its complete bootstrap document has been written and the secret
 // bearing descriptor has been closed in the parent.
 func (host *Host) Start(ctx context.Context, actor session.Session, pluginID string) (ProcessStatus, error) {
@@ -342,7 +340,7 @@ func (host *Host) stopProven(ctx context.Context, pluginID, code string) (Proces
 	if process == nil {
 		return host.RuntimeStatus(pluginID), nil
 	}
-	status, err := host.stopGeneration(ctx, process, code)
+	status, err := host.stopLaunch(ctx, process, code)
 	select {
 	case <-process.done:
 		return status, err
@@ -527,6 +525,13 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 	command.Stderr, command.WaitDelay = diagnostics, host.stopGrace
 	configureOwnedProcess(command)
 
+	var launchBytes [16]byte
+	if _, err := io.ReadFull(rand.Reader, launchBytes[:]); err != nil {
+		_ = readPipe.Close()
+		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "launch_id_failed")
+		return ProcessStatus{}, fmt.Errorf("generate launch ID: %w", err)
+	}
+	launchID := hex.EncodeToString(launchBytes[:])
 	host.mu.Lock()
 	if host.draining {
 		host.mu.Unlock()
@@ -551,7 +556,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 	started = true
 	process := &ownedProcess{
 		pluginID: pluginID, serviceID: bootstrap.ServiceID, sessionID: bootstrap.Issued.Session.ID,
-		generation: uint64(bootstrap.Generation), cmd: command, done: make(chan struct{}), state: RuntimeStarting,
+		launchID: launchID, cmd: command, done: make(chan struct{}), state: RuntimeStarting,
 		startedAt:          host.now().UTC(),
 		operations:         cloneOperations(bootstrap.Operations),
 		publishedResources: append([]PublishedResource(nil), bootstrap.PublishedResources...),
@@ -593,7 +598,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 	}
 
 	host.mu.Lock()
-	if current := host.processes[pluginID]; current == process {
+	if current := host.processes[pluginID]; current != nil && current.launchID == process.launchID {
 		if process.state == RuntimeStarting {
 			process.state = RuntimeRunning
 		}
@@ -675,24 +680,25 @@ func (host *Host) wait(process *ownedProcess) {
 	defer deliverEnds()
 	waitErr := process.cmd.Wait()
 	// Close the sole writer after bounded pipe draining, before publishing
-	// exit/removing the generation. A successor may then open the same logs.
+	// exit/removing the launch. A successor may then open the same logs.
 	waitErr = errors.Join(waitErr, process.diagnostics.Close())
 	exitedAt := host.now().UTC()
 	fenceContext, cancelFence := context.WithTimeout(endContext, host.bootstrapTimeout)
-	// The stop reason is written under host.mu by a stop; it is copied under the same lock before anything else uses it.
 	host.mu.Lock()
-	stopReason := process.stopReason
-	host.mu.Unlock()
+	current := host.processes[process.pluginID]
+	if current == nil || current.launchID != process.launchID {
+		host.mu.Unlock()
+		cancelFence()
+		close(process.done)
+		return
+	}
 	lifecycleState := "exited"
-	if unexpectedProcessLoss(stopReason) {
+	if unexpectedProcessLoss(process.stopReason) {
 		lifecycleState = "crashed"
 	}
-	_ = host.repository.recordRuntimeState(fenceContext, process.serviceID, int64(process.generation), lifecycleState)
-	fenceErr := host.repository.RevokeServiceSessionIfCurrent(
-		fenceContext, process.serviceID, process.sessionID, "process_exit",
-	)
+	_ = host.repository.recordRuntimeState(fenceContext, process.serviceID, lifecycleState)
+	fenceErr := host.repository.RevokeServiceSessionIfCurrent(fenceContext, process.serviceID, process.sessionID, "process_exit")
 	cancelFence()
-	host.mu.Lock()
 	process.waitErr = waitErr
 	process.state = RuntimeExited
 	process.runtimeReason = ""
@@ -823,7 +829,7 @@ func (host *Host) processStatusLocked(process *ownedProcess, exitedAt time.Time,
 	startedAt := process.startedAt
 	status := ProcessStatus{
 		PluginID: process.pluginID, ServiceID: process.serviceID, SessionID: process.sessionID,
-		Generation: process.generation, State: process.state, StartedAt: &startedAt, LastFailure: failure,
+		State: process.state, StartedAt: &startedAt, LastFailure: failure,
 		ExpectedStop: !unexpectedProcessLoss(process.stopReason), RuntimeReason: process.runtimeReason,
 		Version: process.version, ManifestPath: process.manifestPath,
 	}
@@ -872,7 +878,6 @@ func (host *Host) overlayRuntime(status *PluginStatus) {
 	}
 	status.RuntimeState = runtimeStatus.State
 	status.RuntimeReason = runtimeStatus.RuntimeReason
-	status.RuntimeGeneration = runtimeStatus.Generation
 	status.RuntimeStartedAt = runtimeStatus.StartedAt
 	status.RuntimeExitedAt = runtimeStatus.ExitedAt
 	status.LastFailure = runtimeStatus.LastFailure
@@ -948,10 +953,10 @@ func (host *Host) stop(ctx context.Context, pluginID, code string) (ProcessStatu
 		return status, ErrProcessNotRunning
 	}
 	host.mu.Unlock()
-	return host.stopGeneration(ctx, process, code)
+	return host.stopLaunch(ctx, process, code)
 }
 
-func (host *Host) stopGeneration(ctx context.Context, process *ownedProcess, code string) (ProcessStatus, error) {
+func (host *Host) stopLaunch(ctx context.Context, process *ownedProcess, code string) (ProcessStatus, error) {
 	host.mu.Lock()
 	if host.processes[process.pluginID] != process {
 		status := host.last[process.pluginID]
@@ -1082,26 +1087,19 @@ func (host *Host) ReapExpired(ctx context.Context) error {
 	}
 	host.mu.Lock()
 	pluginIDs := make([]string, 0)
-	type staleGeneration struct {
-		serviceID  string
-		generation int64
-	}
-	stale := make([]staleGeneration, 0)
 	now := host.now().UTC()
 	for pluginID, process := range host.processes {
 		if _, present := active[process.sessionID]; !present {
 			pluginIDs = append(pluginIDs, pluginID)
 		}
 		if process.publication != nil && process.publication.Ready && !now.Before(process.publication.FreshUntil) {
-			stale = append(stale, staleGeneration{process.serviceID, int64(process.generation)})
+			if err := host.repository.recordRuntimeState(ctx, process.serviceID, "stale"); err != nil {
+				host.mu.Unlock()
+				return err
+			}
 		}
 	}
 	host.mu.Unlock()
-	for _, generation := range stale {
-		if err := host.repository.recordRuntimeState(ctx, generation.serviceID, generation.generation, "stale"); err != nil {
-			return err
-		}
-	}
 	for _, pluginID := range pluginIDs {
 		if _, err := host.stopIfRunning(ctx, pluginID, "lease_expired"); err != nil {
 			return err

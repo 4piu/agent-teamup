@@ -371,7 +371,7 @@ func waitServiceCommand(
 		}
 		switch state {
 		case string(plugins.ServiceCommandSucceeded), string(plugins.ServiceCommandFailed),
-			string(plugins.ServiceCommandOutcomeUnknown), string(plugins.ServiceCommandCancelled):
+			string(plugins.ServiceCommandOutcomeUnknown):
 			if err := writeServiceCommandResult(stdout, options, command, key); err != nil {
 				return err
 			}

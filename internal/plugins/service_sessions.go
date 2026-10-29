@@ -27,7 +27,6 @@ type ServiceBootstrap struct {
 	Entrypoint         Entrypoint
 	Operations         []Operation
 	PublishedResources []PublishedResource
-	Generation         int64
 	Version            string
 	ManifestPath       string
 }
@@ -47,7 +46,8 @@ const (
 )
 
 type launchRecord struct {
-	purpose LaunchPurpose
+	purpose        LaunchPurpose
+	readyPublished bool
 }
 
 // servicePin is the validated bundle a service was last launched from. A
@@ -66,10 +66,9 @@ type ServiceSession struct {
 	PluginID           string
 	ServiceID          string
 	EnablementRevision int64
-	Generation         int64
 }
 
-// ServiceContext is the current enabled service generation and its durable
+// ServiceContext is the current enabled service session and its durable
 // intentional-stop authority. It contains no service credential or session
 // identifier.
 //
@@ -78,7 +77,6 @@ type ServiceSession struct {
 // launched by the server start.
 type ServiceContext struct {
 	ServiceID            string        `json:"service_id"`
-	ServiceGeneration    int64         `json:"service_generation"`
 	EnablementRevision   int64         `json:"enablement_revision"`
 	IntentionalStopCount int64         `json:"intentional_stop_count"`
 	LaunchPurpose        LaunchPurpose `json:"launch_purpose"`
@@ -195,7 +193,7 @@ func (repository *ProjectRepository) issuePinnedServiceSession(
 	defer deliverEnds()
 	// Do not trust a path merely because it was validated at first activation.
 	// Installer-owned bundles are immutable, and this check detects accidental
-	// deletion or mutation before another generation can execute.
+	// deletion or mutation before another launch can execute.
 	if err := validateBundleFingerprint(pin.registration); err != nil {
 		return ServiceBootstrap{}, err
 	}
@@ -267,20 +265,12 @@ func (repository *ProjectRepository) issueServiceSessionLocked(
 			_, _ = repository.serviceSessions.Revoke(issued.Handle)
 		}
 	}()
-	var generation int64
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT generation FROM plugin_service_generations WHERE service_id=?),0)+1`, enablement.ServiceID).Scan(&generation); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO plugin_service_generations(service_id,generation,runtime_state)
-VALUES(?,?,'starting') ON CONFLICT(service_id) DO UPDATE SET generation=excluded.generation,runtime_state='starting',runtime_state_sequence=NULL`, enablement.ServiceID, generation); err != nil {
-		return fmt.Errorf("advance service generation: %w", err)
-	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO plugin_service_sessions(
 session_id, service_id, enablement_revision, server_instance_id, status,
-issued_at_us, last_renewed_at_us, expires_at_us, generation
-) VALUES(?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+issued_at_us, last_renewed_at_us, expires_at_us
+) VALUES(?, ?, ?, ?, 'active', ?, ?, ?)`,
 		issued.Session.ID, enablement.ServiceID, enablement.Revision, repository.serverInstanceID,
-		issued.Session.IssuedAt.UnixMicro(), issued.Session.LastRenewedAt.UnixMicro(), issued.Session.ExpiresAt.UnixMicro(), generation)
+		issued.Session.IssuedAt.UnixMicro(), issued.Session.LastRenewedAt.UnixMicro(), issued.Session.ExpiresAt.UnixMicro())
 	if err != nil {
 		return fmt.Errorf("insert plugin service session: %w", err)
 	}
@@ -288,11 +278,8 @@ issued_at_us, last_renewed_at_us, expires_at_us, generation
 VALUES(?, ?)`, enablement.ServiceID, issued.Session.ID); err != nil {
 		return fmt.Errorf("set current plugin service session: %w", err)
 	}
-	startingSequence, err := repository.appendLifecycleEvent(ctx, tx, ServiceSession{ServiceID: enablement.ServiceID, Generation: generation}, "service.runtime.updated", "starting")
+	_, err = repository.appendLifecycleEvent(ctx, tx, ServiceSession{ServiceID: enablement.ServiceID}, "service.runtime.updated", "starting")
 	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_generations SET runtime_state_sequence=? WHERE service_id=?`, startingSequence, enablement.ServiceID); err != nil {
 		return err
 	}
 	if isHost {
@@ -309,7 +296,6 @@ VALUES(?, ?)`, enablement.ServiceID, issued.Session.ID); err != nil {
 	*bootstrap = ServiceBootstrap{
 		Issued: issued, PluginID: enablement.PluginID, ServiceID: enablement.ServiceID,
 		ConfigPath: enablement.ConfigPath,
-		Generation: generation,
 	}
 	return nil
 }
@@ -377,7 +363,7 @@ func (repository *ProjectRepository) AuthenticateServiceFinalizer(ctx context.Co
 }
 
 // ServiceContext authenticates and renews the current enabled service
-// generation, then reads its cumulative intentional-stop count in the same
+// session, then reads its cumulative intentional-stop count in the same
 // repository transaction. Retained service-session rows are the sole source;
 // no second lifecycle ledger is maintained.
 func (repository *ProjectRepository) ServiceContext(
@@ -395,14 +381,14 @@ func (repository *ProjectRepository) ServiceContext(
 		return ServiceContext{}, ErrServiceSessionFence
 	}
 	return ServiceContext{
-		ServiceID: service.ServiceID, ServiceGeneration: service.Generation, EnablementRevision: service.EnablementRevision,
+		ServiceID: service.ServiceID, EnablementRevision: service.EnablementRevision,
 		IntentionalStopCount: intentionalStopCount,
 		LaunchPurpose:        launch.purpose,
 		Config:               repository.config(service.PluginID),
 	}, nil
 }
 
-// LookupService validates the current service generation without renewing its
+// LookupService validates the current service session without renewing its
 // lease. Long-lived read streams use it so received bytes never become lease
 // heartbeat evidence.
 func (repository *ProjectRepository) LookupService(
@@ -423,8 +409,7 @@ func (repository *ProjectRepository) LookupService(
 	}
 	var pluginID string
 	var enablementRevision int64
-	var generation int64
-	err = repository.store.DB().QueryRowContext(ctx, `SELECT e.plugin_id, e.revision, s.generation
+	err = repository.store.DB().QueryRowContext(ctx, `SELECT e.plugin_id, e.revision
 FROM plugin_service_sessions s
 JOIN plugin_service_current_sessions c
   ON c.service_id = s.service_id AND c.session_id = s.session_id
@@ -433,7 +418,7 @@ WHERE s.session_id = ? AND s.service_id = ? AND s.server_instance_id = ?
   AND s.status = 'active' AND s.expires_at_us > ?
   AND e.enabled = 1 AND e.revision = s.enablement_revision`, snapshot.ID,
 		snapshot.ActingServiceID, repository.serverInstanceID, repository.now().UTC().UnixMicro()).
-		Scan(&pluginID, &enablementRevision, &generation)
+		Scan(&pluginID, &enablementRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ServiceSession{}, ErrServiceSessionFence
 	}
@@ -441,7 +426,7 @@ WHERE s.session_id = ? AND s.service_id = ? AND s.server_instance_id = ?
 		return ServiceSession{}, fmt.Errorf("lookup plugin service session: %w", err)
 	}
 	return ServiceSession{Session: snapshot, PluginID: pluginID, ServiceID: snapshot.ActingServiceID,
-		EnablementRevision: enablementRevision, Generation: generation}, nil
+		EnablementRevision: enablementRevision}, nil
 }
 
 func (repository *ProjectRepository) authenticateService(
@@ -490,10 +475,10 @@ AND EXISTS (SELECT 1 FROM plugin_enablements e
 		return ServiceSession{}, 0, ErrServiceSessionFence
 	}
 	var pluginID string
-	var enablementRevision, generation int64
+	var enablementRevision int64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT e.plugin_id,e.revision,s.generation FROM plugin_enablements e JOIN plugin_service_sessions s ON s.service_id=e.service_id AND s.session_id=? WHERE e.service_id=?`, snapshot.ID, snapshot.ActingServiceID,
-	).Scan(&pluginID, &enablementRevision, &generation); err != nil {
+		`SELECT e.plugin_id,e.revision FROM plugin_enablements e JOIN plugin_service_sessions s ON s.service_id=e.service_id AND s.session_id=? WHERE e.service_id=?`, snapshot.ID, snapshot.ActingServiceID,
+	).Scan(&pluginID, &enablementRevision); err != nil {
 		_, _ = repository.serviceSessions.Revoke(credential)
 		return ServiceSession{}, 0, fmt.Errorf("resolve plugin service identity: %w", err)
 	}
@@ -514,7 +499,7 @@ WHERE service_id = ? AND close_code IN ('plugin_disabled', 'operator_stop')`,
 	}
 	return ServiceSession{
 		Session: snapshot, PluginID: pluginID, ServiceID: snapshot.ActingServiceID,
-		EnablementRevision: enablementRevision, Generation: generation,
+		EnablementRevision: enablementRevision,
 	}, intentionalStopCount, nil
 }
 
@@ -534,7 +519,7 @@ func (repository *ProjectRepository) RevokeServiceSession(ctx context.Context, s
 	return repository.revokeServiceSessionLocked(ctx, serviceID, "", code, repository.now().UTC())
 }
 
-// RevokeServiceSessionIfCurrent fences only the named generation. An exit
+// RevokeServiceSessionIfCurrent fences only the named session. An exit
 // callback from an older owned process must never revoke its replacement.
 func (repository *ProjectRepository) RevokeServiceSessionIfCurrent(
 	ctx context.Context,

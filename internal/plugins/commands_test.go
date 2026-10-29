@@ -115,80 +115,10 @@ func TestServiceCommandReportFormsAreExclusive(t *testing.T) {
 	for _, request := range []ReportServiceCommandRequest{
 		{Outcome: ServiceCommandSucceeded, Result: json.RawMessage(`{}`)},
 		{Outcome: ServiceCommandFailed, FailureCode: "failed", FailureSummary: "failed"},
-		{Outcome: ServiceCommandOutcomeUnknown, FailureCode: "native_unknown", FailureSummary: "native outcome is unknown"},
 	} {
 		if _, err := prepareServiceCommandResult(request); err != nil {
 			t.Fatalf("valid report %#v: %v", request, err)
 		}
-	}
-}
-
-func TestServiceCommandAcceptsExplicitUnknownAndOneLateProof(t *testing.T) {
-	fixture, host, bootstrap := newServiceCommandFixture(t)
-	ctx := context.Background()
-	created, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{
-		OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"uncertain"}`),
-		IdempotencyKey: "explicit-unknown",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimed, err := fixture.repository.ClaimServiceCommand(ctx, bootstrap.Issued.Handle)
-	if err != nil || claimed == nil || claimed.ID != created.Command.ID {
-		t.Fatalf("claim = %#v, %v", claimed, err)
-	}
-	report := ReportServiceCommandRequest{
-		Outcome: ServiceCommandOutcomeUnknown, FailureCode: "native_result_unknown",
-		FailureSummary: "native request started but its result was not observed",
-	}
-	unknown, err := fixture.repository.ReportServiceCommandResult(ctx, bootstrap.Issued.Handle, claimed.ID, report)
-	if err != nil || unknown.State != ServiceCommandOutcomeUnknown || unknown.TerminalCode != report.FailureCode {
-		t.Fatalf("unknown report = %#v, %v", unknown, err)
-	}
-	replayed, err := fixture.repository.ReportServiceCommandResult(ctx, bootstrap.Issued.Handle, claimed.ID, report)
-	if err != nil || replayed.Revision != unknown.Revision {
-		t.Fatalf("unknown replay = %#v, %v", replayed, err)
-	}
-	conflict := report
-	conflict.FailureSummary = "different uncertainty"
-	if _, err := fixture.repository.ReportServiceCommandResult(ctx, bootstrap.Issued.Handle, claimed.ID, conflict); !errors.Is(err, ErrServiceCommandStateConflict) {
-		t.Fatalf("conflicting unknown report = %v", err)
-	}
-	proved, err := fixture.repository.ReportServiceCommandResult(ctx, bootstrap.Issued.Handle, claimed.ID,
-		ReportServiceCommandRequest{Outcome: ServiceCommandSucceeded, Result: json.RawMessage(`{"echoed":"uncertain"}`)})
-	if err != nil || proved.State != ServiceCommandSucceeded || proved.Revision != unknown.Revision+1 {
-		t.Fatalf("late proof = %#v, %v", proved, err)
-	}
-}
-
-func TestServiceCommandCancellationAndQueries(t *testing.T) {
-	fixture, host, bootstrap := newServiceCommandFixture(t)
-	ctx := context.Background()
-	created, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{
-		OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"later"}`),
-		IdempotencyKey: "cancel-one",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cancelled, err := fixture.repository.CancelServiceCommand(ctx, fixture.actor, created.Command.ID)
-	if err != nil || cancelled.State != ServiceCommandCancelled {
-		t.Fatalf("cancelled command = %#v, %v", cancelled, err)
-	}
-	replayed, err := fixture.repository.CancelServiceCommand(ctx, fixture.actor, created.Command.ID)
-	if err != nil || replayed.Revision != cancelled.Revision {
-		t.Fatalf("cancel replay = %#v, %v", replayed, err)
-	}
-	if claimed, err := fixture.repository.ClaimServiceCommand(ctx, bootstrap.Issued.Handle); err != nil || claimed != nil {
-		t.Fatalf("claim after cancel = %#v, %v", claimed, err)
-	}
-	read, err := fixture.repository.GetServiceCommand(ctx, fixture.actor, created.Command.ID)
-	if err != nil || read.State != ServiceCommandCancelled {
-		t.Fatalf("read command = %#v, %v", read, err)
-	}
-	page, err := fixture.repository.ListServiceCommands(ctx, fixture.actor, 0, 1)
-	if err != nil || len(page.Commands) != 1 || page.Commands[0].ID != created.Command.ID || page.HasMore {
-		t.Fatalf("command page = %#v, %v", page, err)
 	}
 }
 
@@ -276,113 +206,6 @@ func TestServiceCommandDescendingPageAtMigratedScale(t *testing.T) {
 	}
 }
 
-func TestServiceCommandLossIsCancelledOrUnknownAndAcceptsBoundedLateProof(t *testing.T) {
-	fixture, host, bootstrap := newServiceCommandFixture(t)
-	ctx := context.Background()
-	accepted, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{
-		OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"not-started"}`),
-		IdempotencyKey: "loss-accepted",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dispatched, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{
-		OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"started"}`),
-		IdempotencyKey: "loss-dispatched",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimed, err := fixture.repository.ClaimServiceCommand(ctx, bootstrap.Issued.Handle)
-	if err != nil || claimed == nil || claimed.ID != accepted.Command.ID {
-		t.Fatalf("first claim = %#v, %v", claimed, err)
-	}
-	// Claim in FIFO order, so cancel the first dispatched command by finishing
-	// it and then claim the command whose uncertain transition is under test.
-	if _, err := fixture.repository.ReportServiceCommandResult(ctx, bootstrap.Issued.Handle, claimed.ID,
-		ReportServiceCommandRequest{Outcome: ServiceCommandFailed, FailureCode: "fixture_failure", FailureSummary: "finished first command"}); err != nil {
-		t.Fatal(err)
-	}
-	claimed, err = fixture.repository.ClaimServiceCommand(ctx, bootstrap.Issued.Handle)
-	if err != nil || claimed == nil || claimed.ID != dispatched.Command.ID {
-		t.Fatalf("second claim = %#v, %v", claimed, err)
-	}
-	third, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{
-		OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"still-accepted"}`),
-		IdempotencyKey: "loss-third",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "test_loss"); err != nil {
-		t.Fatal(err)
-	}
-	unknown, err := fixture.repository.GetServiceCommand(ctx, fixture.actor, dispatched.Command.ID)
-	if err != nil || unknown.State != ServiceCommandOutcomeUnknown {
-		t.Fatalf("unknown command = %#v, %v", unknown, err)
-	}
-	cancelled, err := fixture.repository.GetServiceCommand(ctx, fixture.actor, third.Command.ID)
-	if err != nil || cancelled.State != ServiceCommandCancelled {
-		t.Fatalf("cancelled-on-loss command = %#v, %v", cancelled, err)
-	}
-
-	restarted, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
-	if err != nil {
-		t.Fatal(err)
-	}
-	late, err := fixture.repository.ReportServiceCommandResult(ctx, restarted.Issued.Handle, unknown.ID,
-		ReportServiceCommandRequest{Outcome: ServiceCommandSucceeded, Result: json.RawMessage(`{"echoed":"started"}`)})
-	if err != nil || late.State != ServiceCommandSucceeded || late.Revision != unknown.Revision+1 {
-		t.Fatalf("late proof = %#v, %v", late, err)
-	}
-	if _, err := fixture.repository.ReportServiceCommandResult(ctx, restarted.Issued.Handle, unknown.ID,
-		ReportServiceCommandRequest{Outcome: ServiceCommandFailed, FailureCode: "too_late", FailureSummary: "conflicting proof"}); !errors.Is(err, ErrServiceCommandStateConflict) {
-		t.Fatalf("conflicting late proof = %v", err)
-	}
-}
-
-func TestServiceCommandClaimAndCancelSerialize(t *testing.T) {
-	fixture, host, bootstrap := newServiceCommandFixture(t)
-	created, err := host.SubmitServiceCommand(context.Background(), fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{
-		OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"race"}`),
-		IdempotencyKey: "claim-cancel-race",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := make(chan struct{})
-	claimResult := make(chan *ServiceCommand, 1)
-	claimError := make(chan error, 1)
-	cancelResult := make(chan ServiceCommand, 1)
-	cancelError := make(chan error, 1)
-	go func() {
-		<-start
-		command, err := fixture.repository.ClaimServiceCommand(context.Background(), bootstrap.Issued.Handle)
-		claimResult <- command
-		claimError <- err
-	}()
-	go func() {
-		<-start
-		command, err := fixture.repository.CancelServiceCommand(context.Background(), fixture.actor, created.Command.ID)
-		cancelResult <- command
-		cancelError <- err
-	}()
-	close(start)
-	claimed, claimErr := <-claimResult, <-claimError
-	cancelled, cancelErr := <-cancelResult, <-cancelError
-	if claimErr == nil && claimed != nil {
-		if !errors.Is(cancelErr, ErrServiceCommandStateConflict) || claimed.State != ServiceCommandDispatched {
-			t.Fatalf("claim won: claimed=%#v claimErr=%v cancelled=%#v cancelErr=%v", claimed, claimErr, cancelled, cancelErr)
-		}
-	} else if cancelErr == nil {
-		if claimErr != nil || claimed != nil || cancelled.State != ServiceCommandCancelled {
-			t.Fatalf("cancel won: claimed=%#v claimErr=%v cancelled=%#v cancelErr=%v", claimed, claimErr, cancelled, cancelErr)
-		}
-	} else {
-		t.Fatalf("no race winner: claim=%#v/%v cancel=%#v/%v", claimed, claimErr, cancelled, cancelErr)
-	}
-}
-
 func TestServiceCommandStartupReconciliationNeverRedispatches(t *testing.T) {
 	fixture, host, bootstrap := newServiceCommandFixture(t)
 	created, err := host.SubmitServiceCommand(context.Background(), fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{
@@ -429,7 +252,7 @@ func TestServiceCommandPublicProjectionAndAgentReadScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(encoded), "service_session_id") || strings.Contains(string(encoded), created.Command.ServiceSessionID) {
+	if strings.Contains(string(encoded), "service_session_id") || strings.Contains(string(encoded), bootstrap.Issued.Session.ID) {
 		t.Fatalf("public command exposed service session: %s", encoded)
 	}
 	if _, err := fixture.repository.GetServiceCommand(context.Background(), agentB, created.Command.ID); !errors.Is(err, ErrServiceCommandNotFound) {
@@ -488,7 +311,7 @@ func TestServiceCommandTransitionsClampRegressedClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolved, err := fixture.repository.GetServiceCommand(context.Background(), fixture.actor, pending.Command.ID)
-	if err != nil || resolved.State != ServiceCommandCancelled || resolved.UpdatedAt.Before(pending.Command.UpdatedAt) {
+	if err != nil || resolved.State != ServiceCommandAccepted || resolved.UpdatedAt.Before(pending.Command.UpdatedAt) {
 		t.Fatalf("regressed-clock fence = %#v, %v", resolved, err)
 	}
 }
@@ -550,13 +373,13 @@ func TestServiceCommandConcurrentIdempotencyAndFenceRaces(t *testing.T) {
 		}
 		if submitErr == nil {
 			resolved, err := fixture.repository.GetServiceCommand(context.Background(), fixture.actor, submitted.Command.ID)
-			if err != nil || resolved.State != ServiceCommandCancelled {
+			if err != nil || resolved.State != ServiceCommandAccepted {
 				t.Fatalf("admitted race command = %#v, %v", resolved, err)
 			}
 		} else if !errors.Is(submitErr, ErrServiceCommandUnavailable) {
 			t.Fatalf("submit race error = %v", submitErr)
 		}
-		if got := queryPluginCount(t, fixture.store, "SELECT count(*) FROM plugin_service_commands WHERE state = 'accepted'"); got != 0 {
+		if got := queryPluginCount(t, fixture.store, "SELECT count(*) FROM plugin_service_commands WHERE state = 'accepted'"); got != boolCount(submitErr == nil) {
 			t.Fatalf("orphan accepted commands = %d", got)
 		}
 	})
@@ -767,4 +590,11 @@ func TestCommandResultsKeepTheirTighterBound(t *testing.T) {
 	if _, err := prepareServiceCommandResult(result(MaxServiceCommandJSONBytes + 1)); !errors.Is(err, ErrServiceCommandInvalid) {
 		t.Fatalf("a result one byte over = %v", err)
 	}
+}
+
+func boolCount(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }

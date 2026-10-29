@@ -21,7 +21,6 @@ import (
 type ServiceCommands interface {
 	SubmitServiceCommand(context.Context, session.Session, string, plugins.SubmitServiceCommandRequest) (plugins.SubmitServiceCommandResult, error)
 	ClaimServiceCommand(context.Context, session.Credential) (*plugins.ServiceCommand, error)
-	CancelServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
 	ReportServiceCommandResult(context.Context, session.Credential, string, plugins.ReportServiceCommandRequest) (plugins.ServiceCommand, error)
 	GetServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
 	ListServiceCommandsOrdered(context.Context, session.Session, plugins.ServiceCommandListOptions) (plugins.ServiceCommandPage, error)
@@ -33,27 +32,26 @@ const (
 )
 
 type serviceCommandDocument struct {
-	CreationSequence  int64                        `json:"creation_sequence"`
-	AcceptedSequence  int64                        `json:"accepted_sequence"`
-	ID                string                       `json:"command_id"`
-	ServiceID         string                       `json:"service_id"`
-	OperationID       string                       `json:"operation_id"`
-	OperationVersion  int                          `json:"operation_version"`
-	Destructive       bool                         `json:"destructive"`
-	Arguments         json.RawMessage              `json:"arguments"`
-	RequesterRole     plugins.CallerRole           `json:"requester_role"`
-	RequesterMemberID string                       `json:"requester_member_id,omitempty"`
-	CorrelationID     string                       `json:"correlation_id,omitempty"`
-	State             plugins.ServiceCommandState  `json:"state"`
-	RequestOutcome    *plugins.ServiceCommandState `json:"request_outcome"`
-	Revision          int64                        `json:"revision"`
-	CreatedAt         string                       `json:"created_at"`
-	UpdatedAt         string                       `json:"updated_at"`
-	DispatchedAt      string                       `json:"dispatched_at,omitempty"`
-	TerminalAt        string                       `json:"terminal_at,omitempty"`
-	TerminalCode      string                       `json:"terminal_code,omitempty"`
-	TerminalSummary   string                       `json:"terminal_summary,omitempty"`
-	Result            json.RawMessage              `json:"result,omitempty"`
+	CreationSequence  int64                       `json:"creation_sequence"`
+	AcceptedSequence  int64                       `json:"accepted_sequence"`
+	ID                string                      `json:"command_id"`
+	ServiceID         string                      `json:"service_id"`
+	OperationID       string                      `json:"operation_id"`
+	OperationVersion  int                         `json:"operation_version"`
+	Destructive       bool                        `json:"destructive"`
+	Arguments         json.RawMessage             `json:"arguments"`
+	RequesterRole     plugins.CallerRole          `json:"requester_role"`
+	RequesterMemberID string                      `json:"requester_member_id,omitempty"`
+	CorrelationID     string                      `json:"correlation_id,omitempty"`
+	State             plugins.ServiceCommandState `json:"state"`
+	Revision          int64                       `json:"revision"`
+	CreatedAt         string                      `json:"created_at"`
+	UpdatedAt         string                      `json:"updated_at"`
+	DispatchedAt      string                      `json:"dispatched_at,omitempty"`
+	TerminalAt        string                      `json:"terminal_at,omitempty"`
+	TerminalCode      string                      `json:"terminal_code,omitempty"`
+	TerminalSummary   string                      `json:"terminal_summary,omitempty"`
+	Result            json.RawMessage             `json:"result,omitempty"`
 }
 
 func serviceCommandToDocument(value plugins.ServiceCommand) serviceCommandDocument {
@@ -62,7 +60,7 @@ func serviceCommandToDocument(value plugins.ServiceCommand) serviceCommandDocume
 		OperationID: value.OperationID, OperationVersion: value.OperationVersion,
 		Destructive: value.Destructive, Arguments: value.Arguments,
 		RequesterRole: value.RequesterRole, RequesterMemberID: value.RequesterMemberID,
-		CorrelationID: value.CorrelationID, State: value.State, RequestOutcome: value.RequestOutcome, Revision: value.Revision,
+		CorrelationID: value.CorrelationID, State: value.State, Revision: value.Revision,
 		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
 		TerminalCode: value.TerminalCode, TerminalSummary: value.TerminalSummary, Result: value.Result,
 	}
@@ -254,35 +252,11 @@ func (server *Server) serviceCommandActionRoute(writer http.ResponseWriter, requ
 	}
 	request.SetPathValue("command_id", value[:index])
 	switch value[index+1:] {
-	case "cancel":
-		server.authenticatedNoQuery(server.cancelServiceCommand)(writer, request)
 	case "report-result":
 		server.reportServiceCommandResult(writer, request)
 	default:
 		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
 	}
-}
-
-func (server *Server) cancelServiceCommand(
-	writer http.ResponseWriter,
-	request *http.Request,
-	snapshot session.Session,
-	_ chat.Actor,
-) {
-	if err := requireEmptyBody(request); err != nil {
-		writeError(writer, invalidRequest(err))
-		return
-	}
-	if server.serviceCommands == nil {
-		writeServiceCommandsUnavailable(writer)
-		return
-	}
-	command, err := server.serviceCommands.CancelServiceCommand(request.Context(), snapshot, request.PathValue("command_id"))
-	if err != nil {
-		writeError(writer, mapPluginError(err))
-		return
-	}
-	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(command)})
 }
 
 func (server *Server) claimServiceCommand(writer http.ResponseWriter, request *http.Request) {

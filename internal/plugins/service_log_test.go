@@ -147,7 +147,7 @@ exit 0
 	}
 	before := time.Now()
 	next, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID)
-	if err != nil || next.Generation <= started.Generation || time.Since(before) > time.Second {
+	if err != nil || next.SessionID == started.SessionID || time.Since(before) > time.Second {
 		t.Fatalf("restart=%+v %v duration=%v", next, err, time.Since(before))
 	}
 	old.diagnostics.mu.Lock()

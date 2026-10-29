@@ -86,7 +86,7 @@ func TestHostPassesSecretOnlyThroughInheritedBootstrapAndStopsOwnedProcess(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stopped.State != RuntimeExited || stopped.Generation != status.Generation {
+	if stopped.State != RuntimeExited || stopped.SessionID != status.SessionID {
 		t.Fatalf("stopped process = %#v", stopped)
 	}
 	if _, err := fixture.repository.AuthenticateService(context.Background(), credential); !errors.Is(err, session.ErrSessionRevoked) {
@@ -121,7 +121,7 @@ func TestHostKillsUncooperativeOwnedProcessWithinGrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stopped.State != RuntimeExited || stopped.Generation != started.Generation || time.Since(begin) > time.Second {
+	if stopped.State != RuntimeExited || stopped.SessionID != started.SessionID || time.Since(begin) > time.Second {
 		t.Fatalf("forced stop = %#v after %s", stopped, time.Since(begin))
 	}
 	if stopped.LastFailure != "" {
@@ -135,7 +135,7 @@ func TestHostAutomaticStartOwnsEnabledService(t *testing.T) {
 		t.Fatalf("automatic start failures = %v", failures)
 	}
 	_ = waitReadFile(t, paths.starts)
-	if status := host.RuntimeStatus(projectRepositoryPluginID); status.Generation == 0 {
+	if status := host.RuntimeStatus(projectRepositoryPluginID); status.SessionID == "" {
 		t.Fatalf("automatic start status = %#v", status)
 	}
 	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
@@ -265,7 +265,7 @@ func TestHostUnexpectedRecoveryUsesPinnedBundleAfterSelection(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		status := host.RuntimeStatus(projectRepositoryPluginID)
-		if status.Generation > first.Generation && status.State == RuntimeRunning {
+		if status.SessionID != first.SessionID && status.State == RuntimeRunning {
 			if status.Version != "1.0.0" || status.ManifestPath != fixture.manifest {
 				t.Fatalf("unexpected recovery selected newer bytes: %#v", status)
 			}
@@ -465,7 +465,7 @@ func TestHostLifecycleMutationsSerializeWithProcessStart(t *testing.T) {
 		if err := <-reaped; err != nil {
 			t.Fatalf("serialized reap: %v", err)
 		}
-		if final := host.RuntimeStatus(projectRepositoryPluginID); final.Generation != start.status.Generation || final.State != RuntimeRunning {
+		if final := host.RuntimeStatus(projectRepositoryPluginID); final.SessionID != start.status.SessionID || final.State != RuntimeRunning {
 			t.Fatalf("reap final status = %#v", final)
 		}
 	})
@@ -526,7 +526,7 @@ func TestHostDisableAndLeaseExpiryStopOwnedProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restarted.Generation == started.Generation {
+	if restarted.SessionID == started.SessionID {
 		t.Fatal("explicit restart reused the process generation")
 	}
 	fixture.now = fixture.now.Add(session.DefaultLeaseDuration + time.Second)
@@ -948,12 +948,7 @@ func TestServiceChangeCommitFailureRefundsRealBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	originalNow := fixture.repository.now
-	var fail sync.Once
-	fixture.repository.now = func() time.Time {
-		fail.Do(cancel)
-		return originalNow()
-	}
+	host.afterServiceChangeAdmission = cancel
 	request := ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "commit-failure", Revision: 1}}}
 	if _, err := host.PublishServiceChanges(ctx, credential, document.ServiceID, request); err == nil {
 		t.Fatal("canceled post-admission write unexpectedly committed")
@@ -964,7 +959,7 @@ func TestServiceChangeCommitFailureRefundsRealBucket(t *testing.T) {
 	if bucket.updated.IsZero() || !bucket.updated.Equal(fixture.now) || bucket.tokens != 1 {
 		t.Fatalf("failed commit bucket = %+v, want one token at %s", bucket, fixture.now)
 	}
-	fixture.repository.now = originalNow
+	host.afterServiceChangeAdmission = nil
 	if _, err := host.PublishServiceChanges(context.Background(), credential, document.ServiceID, request); err != nil {
 		t.Fatalf("refunded capacity could not publish at the same fake time: %v", err)
 	}
@@ -980,7 +975,7 @@ func TestReadyMissingPublishedReadOperationHasNoLifecycleEffects(t *testing.T) {
 	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.store.DB().Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,generation,revision,tombstone,retired,sequence,updated_at_us) VALUES(?, 'binding', 'old', 1, 1, 0, 0, 1, ?)`, first.ServiceID, fixture.now.UnixMicro()); err != nil {
+	if _, err := fixture.store.DB().Exec(`INSERT INTO service_resources(service_id,resource_type,resource_id,revision,tombstone,retired,sequence,updated_at_us) VALUES(?, 'binding', 'old', 1, 0, 0, 1, ?)`, first.ServiceID, fixture.now.UnixMicro()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(paths.bootstrap); err != nil {

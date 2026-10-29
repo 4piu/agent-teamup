@@ -51,7 +51,7 @@ func (fixture *fixturePluginAdministration) Restart(_ context.Context, actor ses
 }
 
 func fixtureProcessStatus(pluginID string) plugins.ProcessStatus {
-	return plugins.ProcessStatus{PluginID: pluginID, ServiceID: "svc_00000000000000000000000000", Generation: 1, State: plugins.RuntimeExited}
+	return plugins.ProcessStatus{PluginID: pluginID, ServiceID: "svc_00000000000000000000000000", State: plugins.RuntimeExited}
 }
 
 func fixtureEnablement(pluginID string, enabled bool) plugins.Enablement {

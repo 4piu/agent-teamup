@@ -84,8 +84,8 @@ type ProjectRepository struct {
 	// the bundle last launched: the first validated activation sets it, a
 	// requested launch replaces it, and it survives stop/disable.
 	servicePins map[string]servicePin
-	// serviceLaunches records each issued session's launch purpose and the
-	// setting captured with it, for that session's service context.
+	// serviceLaunches records launch purpose and first-ready publication for
+	// each process-local service session, under mu.
 	serviceLaunches map[string]launchRecord
 	pluginConfig    func(pluginID string) PluginConfig
 	// admissionMu serializes a complete agent authorization+session creation
@@ -595,19 +595,8 @@ WHERE plugin_id = ? AND revision = ?`,
 		return EnablementResult{}, err
 	}
 	if candidate.ComponentKind == ComponentService {
-		var generation int64
-		err := tx.QueryRowContext(ctx, `SELECT generation FROM plugin_service_generations WHERE service_id=?`, candidate.ServiceID).Scan(&generation)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if _, err := repository.appendLifecycleEvent(ctx, tx, ServiceSession{ServiceID: candidate.ServiceID}, "service.runtime.updated", "uninstalled"); err != nil {
 			return EnablementResult{}, err
-		}
-		if err == nil {
-			sequence, err := repository.appendLifecycleEvent(ctx, tx, ServiceSession{ServiceID: candidate.ServiceID, Generation: generation}, "service.runtime.updated", "uninstalled")
-			if err != nil {
-				return EnablementResult{}, err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_generations SET runtime_state='uninstalled',runtime_state_sequence=? WHERE service_id=?`, sequence, candidate.ServiceID); err != nil {
-				return EnablementResult{}, err
-			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM service_resources WHERE service_id=?`, candidate.ServiceID); err != nil {
 			return EnablementResult{}, err

@@ -94,7 +94,7 @@ func TestHostLeaseExpiryRecoversPinnedGenerationAfterExit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	second := waitHostNewGeneration(t, host, first.Generation)
+	second := waitHostNewGeneration(t, host, first.SessionID)
 	if second.ServiceID != first.ServiceID || second.SessionID == first.SessionID ||
 		second.Version != first.Version || second.ManifestPath != first.ManifestPath {
 		t.Fatalf("replacement lost stable identity or lifetime pin: first=%#v second=%#v", first, second)
@@ -119,7 +119,7 @@ func TestHostLeaseExpiryRecoversPinnedGenerationAfterExit(t *testing.T) {
 	host.mu.Lock()
 	pending := host.recoveryPending[projectRepositoryPluginID]
 	host.mu.Unlock()
-	if starts.Load() != 2 || pending || host.RuntimeStatus(projectRepositoryPluginID).Generation != second.Generation {
+	if starts.Load() != 2 || pending || host.RuntimeStatus(projectRepositoryPluginID).SessionID != second.SessionID {
 		t.Fatalf("repeated reap duplicated recovery: starts=%d pending=%v", starts.Load(), pending)
 	}
 }
@@ -139,7 +139,7 @@ func TestHostRenewedHeartbeatPreservesGeneration(t *testing.T) {
 	if err := host.ReapExpired(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if current := host.RuntimeStatus(projectRepositoryPluginID); current.Generation != first.Generation || current.State != RuntimeRunning {
+	if current := host.RuntimeStatus(projectRepositoryPluginID); current.SessionID != first.SessionID || current.State != RuntimeRunning {
 		t.Fatalf("fresh heartbeat did not preserve the child: %#v", current)
 	}
 	host.mu.Lock()
@@ -251,12 +251,12 @@ func TestHostLeaseExpiryRecoveryKeepsExistingBackoffAndBudget(t *testing.T) {
 	}
 }
 
-func waitHostNewGeneration(t *testing.T, host *Host, previous uint64) ProcessStatus {
+func waitHostNewGeneration(t *testing.T, host *Host, previous string) ProcessStatus {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		status := host.RuntimeStatus(projectRepositoryPluginID)
-		if status.State == RuntimeRunning && status.Generation > previous {
+		if status.State == RuntimeRunning && status.SessionID != previous {
 			return status
 		}
 		if time.Now().After(deadline) {
@@ -307,8 +307,8 @@ func hostStartEvidence(host *Host, paths hostTestPaths, began time.Time) string 
 	if process == nil {
 		report.WriteString("  host process: none\n")
 	} else {
-		fmt.Fprintf(&report, "  host process: generation=%d state=%s session=%s last_failure=%q expected_stop=%v pid=%d\n",
-			current.Generation, current.State, current.SessionID, current.LastFailure, current.ExpectedStop, pid)
+		fmt.Fprintf(&report, "  host process: session=%s state=%s session=%s last_failure=%q expected_stop=%v pid=%d\n",
+			current.SessionID, current.State, current.SessionID, current.LastFailure, current.ExpectedStop, pid)
 		select {
 		case <-done:
 			// Wait has returned, so ProcessState is published.
@@ -322,8 +322,8 @@ func hostStartEvidence(host *Host, paths hostTestPaths, began time.Time) string 
 		}
 	}
 	if hasLast {
-		fmt.Fprintf(&report, "  host last: generation=%d state=%s session=%s last_failure=%q expected_stop=%v\n",
-			last.Generation, last.State, last.SessionID, last.LastFailure, last.ExpectedStop)
+		fmt.Fprintf(&report, "  host last: session=%s state=%s session=%s last_failure=%q expected_stop=%v\n",
+			last.SessionID, last.State, last.SessionID, last.LastFailure, last.ExpectedStop)
 	} else {
 		report.WriteString("  host last: none\n")
 	}

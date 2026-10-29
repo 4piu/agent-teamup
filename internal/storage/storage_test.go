@@ -756,8 +756,9 @@ FROM delivery_creation_sequences ORDER BY sequence`)
 VALUES('del_00000000000000000000000008')`)
 }
 
+// Historical command finality schema before the P6 session-only method.
 func TestServiceCommandSchemaEnforcesStateShapesAndIdentityBindings(t *testing.T) {
-	store := openTestStore(t, testProjectA, privateDBPath(t))
+	store := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37))
 	db := store.DB()
 	const (
 		serviceID = "svc_00000000000000000000000000"

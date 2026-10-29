@@ -32,7 +32,7 @@ func changeTestSession(t *testing.T, fixture *projectRepositoryFixture) (Service
 	return auth, bootstrap
 }
 
-func TestServiceChangesRevisionGenerationTombstoneAndAtomicQuota(t *testing.T) {
+func TestServiceChangesRevisionTombstoneAndAtomicQuota(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	auth, _ := changeTestSession(t, fixture)
 	declarations := []PublishedResource{{Type: "binding", IDPattern: `^bnd_[a-z0-9]+$`, MaxActive: 2}}
@@ -133,7 +133,7 @@ func TestServiceChangeAdmissionRefundsPostPreflightFailure(t *testing.T) {
 	}
 }
 
-func TestServiceGenerationPersistsAcrossCoreRestart(t *testing.T) {
+func TestServiceSessionFencesAcrossCoreRestart(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	auth, bootstrap := changeTestSession(t, fixture)
 	manager, err := session.NewManager("server-test-instance-2", session.Config{
@@ -156,10 +156,10 @@ func TestServiceGenerationPersistsAcrossCoreRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.Generation != auth.Generation+1 {
-		t.Fatalf("generation after restart = %d, want %d", next.Generation, auth.Generation+1)
+	if next.Issued.Session.ID == auth.Session.ID {
+		t.Fatal("restart reused service session")
 	}
-	if _, err := restarted.publishServiceChanges(context.Background(), auth, permissiveChangeDeclaration, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "old", Revision: 1}}}); !errors.Is(err, ErrServiceChangeFence) {
+	if _, err := restarted.publishServiceChanges(context.Background(), auth, permissiveChangeDeclaration, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "old", Revision: 1}}}); !errors.Is(err, ErrServiceSessionFence) {
 		t.Fatalf("old generation publication error = %v", err)
 	}
 }
@@ -182,7 +182,7 @@ func TestDisableRollsBackUninstallAndRegisterDeletionTogether(t *testing.T) {
 	}
 	var state string
 	var resources, uninstallEvents int
-	if err := fixture.store.DB().QueryRow(`SELECT runtime_state FROM plugin_service_generations WHERE service_id=?`, auth.ServiceID).Scan(&state); err != nil {
+	if err := fixture.store.DB().QueryRow(`SELECT lifecycle_state FROM durable_events WHERE target_service_id=? AND event_type='service.runtime.updated' ORDER BY sequence DESC LIMIT 1`, auth.ServiceID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.store.DB().QueryRow(`SELECT count(*) FROM service_resources WHERE service_id=?`, auth.ServiceID).Scan(&resources); err != nil {
@@ -222,7 +222,7 @@ func TestCommittedServiceChangeWakesAfterCallerCancellation(t *testing.T) {
 	}
 }
 
-func TestServiceChangesNewGenerationSupersedesAnyRevisionAndReadyRetiresOld(t *testing.T) {
+func TestServiceChangesFirstReadySupersedesAnyRevisionAndRetiresOld(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	auth, bootstrap := changeTestSession(t, fixture)
 	declarations := []PublishedResource{{Type: "binding", IDPattern: `^bnd_[a-z0-9]+$`, MaxActive: 2}}
@@ -240,8 +240,8 @@ func TestServiceChangesNewGenerationSupersedesAnyRevisionAndReadyRetiresOld(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if auth2.Generation != auth.Generation+1 {
-		t.Fatalf("generation=%d old=%d", auth2.Generation, auth.Generation)
+	if auth2.Session.ID == auth.Session.ID {
+		t.Fatal("replacement reused service session")
 	}
 	if _, err := fixture.repository.publishServiceChanges(context.Background(), auth2, declarations, ServiceChangesRequest{Changes: []ServiceChange{{ResourceType: "binding", ResourceID: "bnd_a", Revision: 1}}}); !errors.Is(err, ErrServiceNotReady) {
 		t.Fatalf("before ready err=%v", err)
@@ -253,9 +253,9 @@ func TestServiceChangesNewGenerationSupersedesAnyRevisionAndReadyRetiresOld(t *t
 	if err != nil || result.Results[0].Status != "applied" {
 		t.Fatalf("result=%+v err=%v first=%s", result, err, bootstrap.ServiceID)
 	}
-	var generation, revision, retired int64
-	if err := fixture.store.DB().QueryRow(`SELECT generation,revision,retired FROM service_resources WHERE resource_id='bnd_a'`).Scan(&generation, &revision, &retired); err != nil || generation != auth2.Generation || revision != 1 || retired != 0 {
-		t.Fatalf("row=%d/%d/%d err=%v", generation, revision, retired, err)
+	var revision, retired int64
+	if err := fixture.store.DB().QueryRow(`SELECT revision,retired FROM service_resources WHERE resource_id='bnd_a'`).Scan(&revision, &retired); err != nil || revision != 1 || retired != 0 {
+		t.Fatalf("row=%d/%d err=%v", revision, retired, err)
 	}
 }
 
@@ -266,7 +266,7 @@ func TestServiceLifecyclePersistsTransitionsAndUninstallDeletesRegister(t *testi
 	if err := fixture.store.DB().QueryRow(`SELECT count(*) FROM durable_events WHERE event_type IN ('service.runtime.updated','service.resources.reset') AND affected_entity_id=?`, auth.ServiceID).Scan(&transitions); err != nil || transitions != 3 {
 		t.Fatalf("initial lifecycle events=%d err=%v", transitions, err)
 	}
-	if err := fixture.repository.recordRuntimeState(context.Background(), auth.ServiceID, auth.Generation, "stale"); err != nil {
+	if err := fixture.repository.recordRuntimeState(context.Background(), auth.ServiceID, "stale"); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.repository.markServiceReady(context.Background(), auth); err != nil {
@@ -284,7 +284,7 @@ func TestServiceLifecyclePersistsTransitionsAndUninstallDeletesRegister(t *testi
 		t.Fatalf("resources=%d err=%v", resources, err)
 	}
 	var state string
-	if err := fixture.store.DB().QueryRow(`SELECT runtime_state FROM plugin_service_generations WHERE service_id=?`, auth.ServiceID).Scan(&state); err != nil || state != "uninstalled" {
+	if err := fixture.store.DB().QueryRow(`SELECT lifecycle_state FROM durable_events WHERE target_service_id=? AND event_type='service.runtime.updated' ORDER BY sequence DESC LIMIT 1`, auth.ServiceID).Scan(&state); err != nil || state != "uninstalled" {
 		t.Fatalf("state=%q err=%v", state, err)
 	}
 	if err := fixture.store.DB().QueryRow(`SELECT count(*) FROM durable_events WHERE event_type='service.runtime.updated' AND lifecycle_state='uninstalled' AND affected_entity_id=?`, auth.ServiceID).Scan(&transitions); err != nil || transitions != 1 {

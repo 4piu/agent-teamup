@@ -74,11 +74,11 @@ func TestHostRequestedLaunchAppliesSelectedBundle(t *testing.T) {
 		t.Fatalf("pending update status = %#v", status)
 	}
 	enabled, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{ExpectedRevision: 1})
-	if err != nil || enabled.Changed || host.RuntimeStatus(projectRepositoryPluginID).Generation != first.Generation {
+	if err != nil || enabled.Changed || host.RuntimeStatus(projectRepositoryPluginID).SessionID != first.SessionID {
 		t.Fatalf("redundant enable changed the running generation: %#v, %v", enabled, err)
 	}
 	restarted, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID)
-	if err != nil || restarted.Version != "2.0.0" || restarted.ManifestPath != second || restarted.Generation <= first.Generation {
+	if err != nil || restarted.Version != "2.0.0" || restarted.ManifestPath != second || restarted.SessionID == first.SessionID {
 		t.Fatalf("restart did not apply the selected bundle: %#v, %v", restarted, err)
 	}
 	if status := pluginStatus(t, host); status.PinnedVersion != "2.0.0" || status.RunningVersion != "2.0.0" || status.RestartNeeded {
@@ -127,7 +127,7 @@ func TestHostValidationRefusalLeavesOldBundleRunning(t *testing.T) {
 		t.Fatalf("restart onto a changed bundle = %v", err)
 	}
 	current := host.RuntimeStatus(projectRepositoryPluginID)
-	if current.Generation != first.Generation || current.State != RuntimeRunning || current.Version != "1.0.0" {
+	if current.SessionID != first.SessionID || current.State != RuntimeRunning || current.Version != "1.0.0" {
 		t.Fatalf("refused restart touched the running process: %#v", current)
 	}
 	if status := pluginStatus(t, host); status.PinnedVersion != "1.0.0" {
@@ -184,7 +184,7 @@ func TestHostRecoveryAfterSwitchUsesNewPin(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		status := host.RuntimeStatus(projectRepositoryPluginID)
-		if status.Generation > restarted.Generation && status.State == RuntimeRunning {
+		if status.SessionID != restarted.SessionID && status.State == RuntimeRunning {
 			if status.Version != "2.0.0" || status.ManifestPath != second {
 				t.Fatalf("recovery after a switch ran other bytes: %#v", status)
 			}
@@ -254,7 +254,7 @@ func TestHostUnconfirmedStopStartsNothing(t *testing.T) {
 	}
 	status := pluginStatus(t, host)
 	if status.RuntimeState != RuntimeStopping || status.RuntimeReason != RuntimeReasonStopUnconfirmed ||
-		status.RuntimeGeneration != running.Generation || status.PinnedVersion != "2.0.0" {
+		status.PinnedVersion != "2.0.0" {
 		t.Fatalf("unconfirmed stop status = %#v", status)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -320,7 +320,7 @@ func TestHostTransitionsAreBusyNotQueued(t *testing.T) {
 	if enablement, err := fixture.repository.Get(context.Background(), projectRepositoryPluginID); err != nil || !enablement.Enabled || enablement.Revision != 1 {
 		t.Fatalf("a busy request changed enablement: %#v, %v", enablement, err)
 	}
-	if current := host.RuntimeStatus(projectRepositoryPluginID); current.Generation != first.Generation || current.State != RuntimeRunning {
+	if current := host.RuntimeStatus(projectRepositoryPluginID); current.SessionID != first.SessionID || current.State != RuntimeRunning {
 		t.Fatalf("a busy request changed the process: %#v", current)
 	}
 
@@ -402,7 +402,7 @@ func TestHostCancelledRestartLeavesOldBundleRunning(t *testing.T) {
 	if _, err := host.Restart(ctx, fixture.actor, projectRepositoryPluginID); err == nil {
 		t.Fatal("a cancelled restart succeeded")
 	}
-	if current := host.RuntimeStatus(projectRepositoryPluginID); current.Generation != first.Generation || current.State != RuntimeRunning {
+	if current := host.RuntimeStatus(projectRepositoryPluginID); current.SessionID != first.SessionID || current.State != RuntimeRunning {
 		t.Fatalf("a cancelled restart touched the running process: %#v", current)
 	}
 	restarted, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID)

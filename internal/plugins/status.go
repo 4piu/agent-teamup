@@ -48,7 +48,6 @@ type PluginStatus struct {
 	// RuntimeReason qualifies RuntimeState; stop_unconfirmed means the old
 	// process was not proven gone, so nothing was started in its place.
 	RuntimeReason       string              `json:"runtime_reason,omitempty"`
-	RuntimeGeneration   uint64              `json:"runtime_generation,omitempty"`
 	RuntimeStartedAt    *time.Time          `json:"runtime_started_at,omitempty"`
 	RuntimeExitedAt     *time.Time          `json:"runtime_exited_at,omitempty"`
 	LastFailure         string              `json:"last_failure,omitempty"`

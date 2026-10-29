@@ -53,7 +53,7 @@ VALUES(?,?,?,'echo',1,1,'{}','{}','operator','operator',?,zeroblob(32),?,1,3,?,?
 
 func finalityDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db := openTestStore(t, testProjectA, privateDBPath(t)).DB()
+	db := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37)).DB()
 	insertFinalityService(t, db)
 	return db
 }
@@ -249,7 +249,7 @@ VALUES(?,?,?,'echo',1,1,'{}','{}','operator','operator',?,zeroblob(32),?,1,3,?,?
 		}
 		t.Fatalf("production old-format open=%v", err)
 	}
-	upgraded := openMigrationTestStore(t, testProjectA, path)
+	upgraded := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 37))
 	db := upgraded.DB()
 	assertSingleText(t, db, commandHistorySQL, historyBefore)
 	assertSingleInt(t, db, `SELECT count(*) FROM pragma_foreign_key_check`, 0)
@@ -260,7 +260,7 @@ VALUES(?,?,?,'echo',1,1,'{}','{}','operator','operator',?,zeroblob(32),?,1,3,?,?
 	assertSingleInt(t, db, `SELECT count(*) FROM plugin_service_commands WHERE request_outcome=state`, 3)
 	insertFinalityCommand(t, db, 7, "accepted")
 	assertSingleInt(t, db, `SELECT max(creation_sequence) FROM plugin_service_commands`, 100)
-	fresh := openTestStore(t, testProjectA, privateDBPath(t))
+	fresh := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37))
 	if got, want := schemaText(t, db), schemaText(t, fresh.DB()); got != want {
 		t.Fatal("fresh and manually rehearsed finality schemas differ")
 	}

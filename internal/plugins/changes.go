@@ -70,7 +70,10 @@ type ServiceChangesResult struct {
 
 func (host *Host) PublishServiceChanges(ctx context.Context, credential session.Credential, serviceID string, request ServiceChangesRequest) (ServiceChangesResult, error) {
 	auth, err := host.repository.AuthenticateService(ctx, credential)
-	if err != nil || auth.ServiceID != serviceID {
+	if err != nil {
+		return ServiceChangesResult{}, err
+	}
+	if auth.ServiceID != serviceID {
 		return ServiceChangesResult{}, ErrServiceChangeFence
 	}
 	host.mu.Lock()
@@ -164,28 +167,23 @@ func (repository *ProjectRepository) publishServiceChangesAdmitted(ctx context.C
 		return ServiceChangesResult{}, err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	var state string
-	var generation int64
-	err = tx.QueryRowContext(ctx, `SELECT g.runtime_state,s.generation FROM plugin_service_current_sessions c JOIN plugin_service_sessions s ON s.session_id=c.session_id AND s.service_id=c.service_id JOIN plugin_service_generations g ON g.service_id=c.service_id WHERE c.service_id=? AND c.session_id=?`, auth.ServiceID, auth.Session.ID).Scan(&state, &generation)
-	if errors.Is(err, sql.ErrNoRows) || generation != auth.Generation {
-		return ServiceChangesResult{}, ErrServiceChangeFence
-	}
-	if err != nil {
+	if err := verifyCurrentServiceSession(ctx, tx, repository.serverInstanceID, auth, repository.now().UTC()); err != nil {
 		return ServiceChangesResult{}, err
 	}
-	if state != "ready" {
+	launch, exists := repository.serviceLaunches[auth.Session.ID]
+	if !exists || !launch.readyPublished {
 		return ServiceChangesResult{}, ErrServiceNotReady
 	}
 	// Validate quota against the post-batch register before applying anything.
 	for typ, declaration := range byType {
 		var active int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM service_resources WHERE service_id=? AND resource_type=? AND generation=? AND retired=0`, auth.ServiceID, typ, generation).Scan(&active); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM service_resources WHERE service_id=? AND resource_type=? AND retired=0`, auth.ServiceID, typ).Scan(&active); err != nil {
 			return ServiceChangesResult{}, err
 		}
 		for _, c := range request.Changes {
 			if c.ResourceType == typ {
 				var exists int
-				_ = tx.QueryRowContext(ctx, `SELECT count(*) FROM service_resources WHERE service_id=? AND resource_type=? AND resource_id=? AND generation=? AND retired=0`, auth.ServiceID, typ, c.ResourceID, generation).Scan(&exists)
+				_ = tx.QueryRowContext(ctx, `SELECT count(*) FROM service_resources WHERE service_id=? AND resource_type=? AND resource_id=? AND retired=0`, auth.ServiceID, typ, c.ResourceID).Scan(&exists)
 				if exists == 0 {
 					active++
 				}
@@ -209,9 +207,10 @@ func (repository *ProjectRepository) publishServiceChangesAdmitted(ctx context.C
 	}
 	results := make([]ServiceChangeResult, len(request.Changes))
 	for i, change := range request.Changes {
-		var oldGeneration, oldRevision int64
-		err := tx.QueryRowContext(ctx, `SELECT generation,revision FROM service_resources WHERE service_id=? AND resource_type=? AND resource_id=?`, auth.ServiceID, change.ResourceType, change.ResourceID).Scan(&oldGeneration, &oldRevision)
-		if err == nil && oldGeneration == generation && change.Revision <= oldRevision {
+		var oldRevision int64
+		var retired bool
+		err := tx.QueryRowContext(ctx, `SELECT revision,retired FROM service_resources WHERE service_id=? AND resource_type=? AND resource_id=?`, auth.ServiceID, change.ResourceType, change.ResourceID).Scan(&oldRevision, &retired)
+		if err == nil && !retired && change.Revision <= oldRevision {
 			if change.Revision == oldRevision {
 				results[i].Status = "duplicate"
 			} else {
@@ -226,7 +225,7 @@ func (repository *ProjectRepository) publishServiceChangesAdmitted(ctx context.C
 		if err != nil {
 			return ServiceChangesResult{}, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO service_resources(service_id,resource_type,resource_id,generation,revision,tombstone,retired,sequence,updated_at_us) VALUES(?,?,?,?,?,?,0,?,?) ON CONFLICT(service_id,resource_type,resource_id) DO UPDATE SET generation=excluded.generation,revision=excluded.revision,tombstone=excluded.tombstone,retired=0,sequence=excluded.sequence,updated_at_us=excluded.updated_at_us`, auth.ServiceID, change.ResourceType, change.ResourceID, generation, change.Revision, change.Tombstone, sequence, repository.now().UTC().UnixMicro())
+		_, err = tx.ExecContext(ctx, `INSERT INTO service_resources(service_id,resource_type,resource_id,revision,tombstone,retired,sequence,updated_at_us) VALUES(?,?,?,?,?,0,?,?) ON CONFLICT(service_id,resource_type,resource_id) DO UPDATE SET revision=excluded.revision,tombstone=excluded.tombstone,retired=0,sequence=excluded.sequence,updated_at_us=excluded.updated_at_us`, auth.ServiceID, change.ResourceType, change.ResourceID, change.Revision, change.Tombstone, sequence, repository.now().UTC().UnixMicro())
 		if err != nil {
 			return ServiceChangesResult{}, err
 		}
@@ -252,37 +251,51 @@ func (repository *ProjectRepository) markServiceReady(ctx context.Context, auth 
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	var state string
-	if err := tx.QueryRowContext(ctx, `SELECT runtime_state FROM plugin_service_generations WHERE service_id=? AND generation=?`, auth.ServiceID, auth.Generation).Scan(&state); err != nil {
-		return ErrServiceChangeFence
-	}
-	if state == "ready" {
-		return nil
-	}
-	first := state == "starting"
-	seq, err := repository.appendLifecycleEvent(ctx, tx, auth, "service.runtime.updated", "ready")
-	if err != nil {
+	if err := verifyCurrentServiceSession(ctx, tx, repository.serverInstanceID, auth, repository.now().UTC()); err != nil {
 		return err
 	}
-	if first {
-		if _, err := repository.appendLifecycleEvent(ctx, tx, auth, "service.resources.reset", ""); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE service_resources SET retired=1 WHERE service_id=? AND generation<?`, auth.ServiceID, auth.Generation); err != nil {
-			return err
-		}
+	launch, exists := repository.serviceLaunches[auth.Session.ID]
+	if !exists {
+		return ErrServiceSessionFence
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_generations SET runtime_state='ready',runtime_state_sequence=? WHERE service_id=? AND generation=?`, seq, auth.ServiceID, auth.Generation); err != nil {
+	if launch.readyPublished {
+		var previous string
+		err := tx.QueryRowContext(ctx, `SELECT lifecycle_state FROM durable_events WHERE target_service_id=? AND event_type='service.runtime.updated' ORDER BY sequence DESC LIMIT 1`, auth.ServiceID).Scan(&previous)
+		if err != nil {
+			return err
+		}
+		if previous == "ready" {
+			return nil
+		}
+		if _, err := repository.appendLifecycleEvent(ctx, tx, auth, "service.runtime.updated", "ready"); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		repository.notifyCommandEventCommitted()
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE service_resources SET tombstone=1,retired=1 WHERE service_id=?`, auth.ServiceID); err != nil {
+		return err
+	}
+	if _, err := repository.appendLifecycleEvent(ctx, tx, auth, "service.resources.reset", ""); err != nil {
+		return err
+	}
+	if _, err := repository.appendLifecycleEvent(ctx, tx, auth, "service.runtime.updated", "ready"); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	launch.readyPublished = true
+	repository.serviceLaunches[auth.Session.ID] = launch
 	repository.notifyCommandEventCommitted()
 	return nil
 }
 
-func (repository *ProjectRepository) recordRuntimeState(ctx context.Context, serviceID string, generation int64, state string) error {
+// recordRuntimeState is called with the host's lifecycle/launch fence held.
+func (repository *ProjectRepository) recordRuntimeState(ctx context.Context, serviceID, state string) error {
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
 	tx, err := repository.store.BeginWrite(ctx)
@@ -290,23 +303,15 @@ func (repository *ProjectRepository) recordRuntimeState(ctx context.Context, ser
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	var currentGeneration int64
-	var currentState string
-	if err := tx.QueryRowContext(ctx, `SELECT generation,runtime_state FROM plugin_service_generations WHERE service_id=?`, serviceID).Scan(&currentGeneration, &currentState); err != nil {
+	var previous string
+	err = tx.QueryRowContext(ctx, `SELECT lifecycle_state FROM durable_events WHERE target_service_id=? AND event_type='service.runtime.updated' ORDER BY sequence DESC LIMIT 1`, serviceID).Scan(&previous)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if currentGeneration != generation {
+	if previous == state {
 		return nil
 	}
-	if currentState == state {
-		return nil
-	}
-	auth := ServiceSession{ServiceID: serviceID, Generation: generation}
-	seq, err := repository.appendLifecycleEvent(ctx, tx, auth, "service.runtime.updated", state)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_generations SET runtime_state=?,runtime_state_sequence=? WHERE service_id=? AND generation=?`, state, seq, serviceID, generation); err != nil {
+	if _, err := repository.appendLifecycleEvent(ctx, tx, ServiceSession{ServiceID: serviceID}, "service.runtime.updated", state); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -336,7 +341,7 @@ func (repository *ProjectRepository) appendLifecycleEvent(ctx context.Context, t
 	if state != "" {
 		lifecycle = state
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(sequence,event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,operation,target_service_id,service_generation,lifecycle_state,payload_json) VALUES(?,?,?,1,?,'system','service',?,?,?, ?,?, '{}')`, seq, id, eventType, repository.now().UTC().UnixMicro(), auth.ServiceID, eventType, auth.ServiceID, auth.Generation, lifecycle)
+	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(sequence,event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,operation,target_service_id,lifecycle_state,payload_json) VALUES(?,?,?,1,?,'system','service',?,?,?,?, '{}')`, seq, id, eventType, repository.now().UTC().UnixMicro(), auth.ServiceID, eventType, auth.ServiceID, lifecycle)
 	if err != nil {
 		return 0, fmt.Errorf("append lifecycle event: %w", err)
 	}

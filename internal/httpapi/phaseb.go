@@ -154,7 +154,6 @@ type publicDurableEventDocument struct {
 	CorrelationID       string `json:"correlation_id,omitempty"`
 	TargetServiceID     string `json:"target_service_id,omitempty"`
 	TargetMemberID      string `json:"target_member_id,omitempty"`
-	ServiceGeneration   *int64 `json:"service_generation,omitempty"`
 	State               string `json:"state,omitempty"`
 	Tombstone           *bool  `json:"tombstone,omitempty"`
 }
@@ -170,7 +169,7 @@ func durableEventDocument(event chat.PublicDurableEvent) publicDurableEventDocum
 		RepresentedMemberID: event.RepresentedMemberID, ResourceType: event.ResourceType,
 		ResourceID: event.ResourceID, ResourceRevision: event.ResourceRevision, CorrelationID: event.CorrelationID,
 		Addressed:       addressed,
-		TargetServiceID: event.TargetServiceID, TargetMemberID: event.TargetMemberID, ServiceGeneration: event.ServiceGeneration, State: event.LifecycleState, Tombstone: event.Tombstone,
+		TargetServiceID: event.TargetServiceID, TargetMemberID: event.TargetMemberID, State: event.LifecycleState, Tombstone: event.Tombstone,
 	}
 }
 

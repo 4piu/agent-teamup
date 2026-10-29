@@ -51,7 +51,7 @@ func (auth *fixtureServiceAuthentication) ServiceContext(ctx context.Context, cr
 		return plugins.ServiceContext{}, err
 	}
 	return plugins.ServiceContext{
-		ServiceID: service.ServiceID, ServiceGeneration: service.Generation, EnablementRevision: service.EnablementRevision,
+		ServiceID: service.ServiceID, EnablementRevision: service.EnablementRevision,
 		IntentionalStopCount: auth.intentionalStopCount,
 		LaunchPurpose:        plugins.LaunchServerStart,
 	}, nil
@@ -61,12 +61,8 @@ func (auth *fixtureServiceAuthentication) project(snapshot session.Session) (plu
 	if snapshot.Role != session.RoleService || snapshot.ActingServiceID != auth.serviceID {
 		return plugins.ServiceSession{}, plugins.ErrServiceSessionFence
 	}
-	generation := auth.generation
-	if generation == 0 {
-		generation = 1
-	}
 	return plugins.ServiceSession{Session: snapshot, PluginID: auth.pluginID, ServiceID: auth.serviceID,
-		EnablementRevision: auth.revision, Generation: generation}, nil
+		EnablementRevision: auth.revision}, nil
 }
 
 func installHTTPBridgeFixture(t *testing.T, fixture *apiFixture) (string, *fixtureServiceAuthentication) {

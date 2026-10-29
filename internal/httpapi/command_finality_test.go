@@ -14,18 +14,11 @@ func TestServiceCommandHTTPProjectsExplicitFinality(t *testing.T) {
 	commands := newFixtureServiceCommands("unused")
 	api.server.serviceCommands = commands
 	for _, state := range []plugins.ServiceCommandState{
-		plugins.ServiceCommandAccepted, plugins.ServiceCommandDispatched, plugins.ServiceCommandCancelling,
+		plugins.ServiceCommandAccepted, plugins.ServiceCommandDispatched,
 		plugins.ServiceCommandOutcomeUnknown, plugins.ServiceCommandSucceeded, plugins.ServiceCommandFailed,
-		plugins.ServiceCommandCancelled, plugins.ServiceCommandForced,
 	} {
 		t.Run(string(state), func(t *testing.T) {
 			commands.command.State = state
-			commands.command.RequestOutcome = nil
-			final := state == plugins.ServiceCommandSucceeded || state == plugins.ServiceCommandFailed || state == plugins.ServiceCommandCancelled || state == plugins.ServiceCommandForced
-			if final {
-				value := state
-				commands.command.RequestOutcome = &value
-			}
 			response := api.request(http.MethodGet, "/v1/service-commands/"+fixtureCommandID, "", operator, nil)
 			if response.Code != http.StatusOK {
 				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
@@ -36,12 +29,8 @@ func TestServiceCommandHTTPProjectsExplicitFinality(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &document); err != nil {
 				t.Fatal(err)
 			}
-			want := "null"
-			if final {
-				want = `"` + string(state) + `"`
-			}
-			if got := string(document.Command["request_outcome"]); got != want {
-				t.Fatalf("state=%s request_outcome=%s, want %s", state, got, want)
+			if _, exists := document.Command["request_outcome"]; exists {
+				t.Fatal("removed request_outcome is present")
 			}
 			encoded, err := json.Marshal(document.Command)
 			if err != nil {
