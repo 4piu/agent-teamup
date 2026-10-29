@@ -1,0 +1,78 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+)
+
+// roomCommit is the room-commit portion of an operation row. The actor owns
+// the row and supplies persistence and transport; this adds no store, journal
+// writer, retry loop or goroutine outside that actor. Local commit points are
+// deliberately separate from this HTTP-specific protocol.
+type roomCommit struct {
+	State   string
+	Route   string
+	Request json.RawMessage
+}
+
+type roomCommitDecision int
+
+const (
+	roomCommitPending roomCommitDecision = iota
+	roomCommitFinish
+	roomCommitUndo
+)
+
+func cloneRoomCommit(saved roomCommit) roomCommit {
+	saved.Request = append(json.RawMessage(nil), saved.Request...)
+	return saved
+}
+
+// prepareRoomCommit must finish before any send. It freezes the request bytes
+// so a later change to a report or caller buffer cannot alter a replay.
+func prepareRoomCommit(route string, request json.RawMessage, persist func(roomCommit) error) (roomCommit, error) {
+	if route == "" || !json.Valid(request) {
+		return roomCommit{}, errors.New("invalid room commit request")
+	}
+	saved := cloneRoomCommit(roomCommit{State: "in_flight", Route: route, Request: request})
+	if err := persist(cloneRoomCommit(saved)); err != nil {
+		return roomCommit{}, err
+	}
+	return saved, nil
+}
+
+// resolveRoomCommit applies R-26 exactly once per actor invocation/connect.
+// On restart, none undoes, committed finishes, and in_flight replays the
+// persisted request. No answer leaves it in_flight; it must never cause undo.
+func resolveRoomCommit(ctx context.Context, saved roomCommit, persist func(roomCommit) error, send func(context.Context, string, json.RawMessage) error) (roomCommitDecision, error) {
+	switch saved.State {
+	case "none":
+		return roomCommitUndo, nil
+	case "committed":
+		return roomCommitFinish, nil
+	case "in_flight":
+		if saved.Route == "" || !json.Valid(saved.Request) {
+			return roomCommitPending, errors.New("in_flight room commit has no exact request")
+		}
+	default:
+		return roomCommitPending, fmt.Errorf("invalid room commit state %q", saved.State)
+	}
+	if err := send(ctx, saved.Route, append(json.RawMessage(nil), saved.Request...)); err != nil {
+		var refusal *teamup.ResponseError
+		if errors.As(err, &refusal) && refusal.Status >= 400 && refusal.Status < 500 {
+			return roomCommitUndo, err
+		}
+		return roomCommitPending, err
+	}
+	saved.State = "committed"
+	if err := persist(cloneRoomCommit(saved)); err != nil {
+		// The room may already have applied it. The durable in_flight request
+		// remains the recovery authority; replay it rather than undoing.
+		return roomCommitPending, err
+	}
+	return roomCommitFinish, nil
+}

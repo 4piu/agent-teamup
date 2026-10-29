@@ -3,6 +3,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "worker_start_timeout_ms": {
+      "type": "integer",
+      "minimum": 10000,
+      "maximum": 900000,
+      "default": 120000
+    },
     "recovery_warning_ms": {
       "type": "integer",
       "minimum": 5000,

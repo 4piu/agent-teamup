@@ -51,10 +51,11 @@ func StateFile(active string) string { return filepath.Join(active, DefaultState
 
 // Document is the complete versioned manager configuration.
 type Document struct {
-	RecoveryWarningMs *int               `json:"recovery_warning_ms,omitempty"`
-	RestartPolicy     *RestartPolicy     `json:"-"`
-	FormatVersion     int                `json:"format_version"`
-	Profiles          map[string]Profile `json:"profiles"`
+	RecoveryWarningMs    *int               `json:"recovery_warning_ms,omitempty"`
+	WorkerStartTimeoutMs *int               `json:"worker_start_timeout_ms,omitempty"`
+	RestartPolicy        *RestartPolicy     `json:"-"`
+	FormatVersion        int                `json:"format_version"`
+	Profiles             map[string]Profile `json:"profiles"`
 	// ReconciliationInitialBackoff and ReconciliationMaxBackoff pace the
 	// observation of uncertain operations and the retry of unacknowledged
 	// reports, as Go durations ("5s", "10m"). Empty means the default.
@@ -234,6 +235,9 @@ func checkedActiveDirectory(path string) (active, workspace string, err error) {
 // Validate checks only deterministic local configuration invariants. Harness,
 // account, hook, model, and workspace availability belong to adapter preflight.
 func (document Document) Validate() error {
+	if _, err := document.WorkerStartTimeout(); err != nil {
+		return err
+	}
 	if _, err := document.RecoveryWarning(); err != nil {
 		return err
 	}
