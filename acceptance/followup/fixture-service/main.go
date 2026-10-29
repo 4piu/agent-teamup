@@ -96,6 +96,9 @@ func main() {
 			fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(dir, "service_id"), []byte(doc.ServiceID), 0o600); err != nil {
+		fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "ready"), []byte("ready\n"), 0o600); err != nil {
 		fatal(err)
 	}
@@ -119,6 +122,11 @@ func main() {
 		Kind      string `json:"kind"`
 		Channel   string `json:"channel"`
 		Recipient string `json:"recipient"`
+		// Kind "http" sends one request with this service's own session
+		// (a fake worker host) and writes the status and body.
+		Method string          `json:"method"`
+		Path   string          `json:"path"`
+		Body   json.RawMessage `json:"body"`
 	}
 	for ctx.Err() == nil {
 		entries, _ := filepath.Glob(filepath.Join(dir, "cmd", "*.json"))
@@ -130,6 +138,22 @@ func main() {
 			_ = os.Remove(path)
 			var c command
 			if json.Unmarshal(raw, &c) != nil || c.Name == "" {
+				continue
+			}
+			if c.Kind == "http" {
+				body := ""
+				if len(c.Body) > 0 {
+					body = string(c.Body)
+				}
+				resp, code, _, err := call(c.Method, c.Path, body)
+				out := map[string]any{"name": c.Name, "status": code, "body": string(resp)}
+				if err != nil {
+					out["error"] = err.Error()
+				}
+				enc, _ := json.Marshal(out)
+				tmp := filepath.Join(dir, "out", c.Name+".tmp")
+				_ = os.WriteFile(tmp, enc, 0o600)
+				_ = os.Rename(tmp, filepath.Join(dir, "out", c.Name+".json"))
 				continue
 			}
 			if c.Kind == "events" {
