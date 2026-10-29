@@ -173,9 +173,9 @@ WHERE member_id = ?`, now, member.ID); err != nil {
 	return result, nil
 }
 
-// ReattachAgentSession is the only BYOC session path. It never creates or
-// restores a member. A reconnect with a pin resolves exactly that member and
-// epoch; only a genuinely new connector (no pin) looks the subject's live row up.
+// ReattachAgentSession attaches an existing member by subject, regardless of
+// control mode. It never creates or restores membership. A reconnect pin
+// resolves exactly that member; a new connector looks up the live subject.
 func (r *Repository) ReattachAgentSession(ctx context.Context, request AgentSessionRequest) (AgentAttachment, error) {
 	if request.ManagedOwner != nil {
 		return AgentAttachment{}, fmt.Errorf("%w: managed sessions use IssueAgentSession", ErrInvariant)
@@ -199,16 +199,12 @@ func (r *Repository) ReattachAgentSession(ctx context.Context, request AgentSess
 		if member.Membership == MemberDismissed {
 			return Member{}, ErrMemberDismissed
 		}
-		if managed, err := isManagedTx(ctx, tx, member.ID); err != nil {
-			return Member{}, err
-		} else if managed {
-			return Member{}, ErrManagedOwned
-		}
 		var enrolledAt sql.NullInt64
-		if err := tx.QueryRowContext(ctx, "SELECT byoc_enrolled_at_us FROM agent_members WHERE member_id = ?", member.ID).Scan(&enrolledAt); err != nil {
+		var mode string
+		if err := tx.QueryRowContext(ctx, "SELECT byoc_enrolled_at_us, control_mode FROM agent_members WHERE member_id = ?", member.ID).Scan(&enrolledAt, &mode); err != nil {
 			return Member{}, fmt.Errorf("read enrollment: %w", err)
 		}
-		if !enrolledAt.Valid {
+		if mode != "managed" && !enrolledAt.Valid {
 			return Member{}, ErrNotEnrolled
 		}
 		return member, nil
@@ -232,16 +228,12 @@ func resolvePinnedMemberTx(ctx context.Context, tx *sql.Tx, subject AgentSubject
 	if member.Membership != MemberActive {
 		return Member{}, ErrMemberDismissed
 	}
-	if managed, err := isManagedTx(ctx, tx, member.ID); err != nil {
-		return Member{}, err
-	} else if managed {
-		return Member{}, ErrManagedOwned
-	}
 	var enrolledAt sql.NullInt64
-	if err := tx.QueryRowContext(ctx, "SELECT byoc_enrolled_at_us FROM agent_members WHERE member_id = ?", member.ID).Scan(&enrolledAt); err != nil {
+	var mode string
+	if err := tx.QueryRowContext(ctx, "SELECT byoc_enrolled_at_us, control_mode FROM agent_members WHERE member_id = ?", member.ID).Scan(&enrolledAt, &mode); err != nil {
 		return Member{}, fmt.Errorf("read enrollment: %w", err)
 	}
-	if !enrolledAt.Valid {
+	if mode != "managed" && !enrolledAt.Valid {
 		return Member{}, ErrNotEnrolled
 	}
 	return member, nil

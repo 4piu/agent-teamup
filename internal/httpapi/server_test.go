@@ -685,7 +685,7 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	// Dismissal is final: bootstrap is refused, and an explicit join is
 	// refused until the room allows rejoin, which then admits a new member.
 	matrix := `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`
-	if refused := fixture.request(http.MethodPost, "/v1/sessions/agent", matrix, "", nil); refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), "not_a_member") {
+	if refused := fixture.request(http.MethodPost, "/v1/sessions/agent", matrix, "", nil); refused.Code != http.StatusForbidden || !strings.Contains(refused.Body.String(), `"code":"forbidden"`) || !strings.Contains(refused.Body.String(), "This agent was removed from the room.") {
 		t.Fatalf("bootstrap revived a dismissed member=%d %s", refused.Code, refused.Body.String())
 	}
 	joinBody := func(key string) string {

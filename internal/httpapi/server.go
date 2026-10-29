@@ -647,16 +647,14 @@ type OperatorBootstrapRequest struct {
 }
 
 type AgentBootstrapRequest struct {
-	ConnectorProtocol protocolNumber         `json:"connector_protocol,omitempty"`
-	AdapterID         string                 `json:"adapter_id"`
-	AdapterVersion    string                 `json:"adapter_version"`
-	SubjectNamespace  string                 `json:"subject_namespace"`
-	SubjectValue      string                 `json:"subject_value"`
-	DisplayName       string                 `json:"display_name"`
-	Description       string                 `json:"description,omitempty"`
-	ManagedOwner      *ManagedBootstrapOwner `json:"managed_owner,omitempty"`
-	// PinnedMember is a BYOC reconnect's pinned incarnation. It is never sent
-	// together with ManagedOwner.
+	ConnectorProtocol protocolNumber `json:"connector_protocol,omitempty"`
+	AdapterID         string         `json:"adapter_id"`
+	AdapterVersion    string         `json:"adapter_version"`
+	SubjectNamespace  string         `json:"subject_namespace"`
+	SubjectValue      string         `json:"subject_value"`
+	DisplayName       string         `json:"display_name"`
+	Description       string         `json:"description,omitempty"`
+	// PinnedMember is a reconnect's pinned incarnation.
 	PinnedMember *PinnedMember `json:"pinned_member,omitempty"`
 	// ConnectorBuild is the build of an external connector, reported at
 	// attach. A managed route runs this server's build and never sends it.
@@ -671,13 +669,6 @@ type ConnectorBuildReport struct {
 
 type PinnedMember struct {
 	MemberID string `json:"member_id"`
-}
-
-type ManagedBootstrapOwner struct {
-	BindingID       string               `json:"binding_id"`
-	AcquisitionID   string               `json:"acquisition_id"`
-	Revision        int64                `json:"revision"`
-	EffectAuthority chat.EffectAuthority `json:"effect_authority"`
 }
 
 type sessionDocument struct {
@@ -786,10 +777,6 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 	}
 	var pinned *chat.PinnedMember
 	if body.PinnedMember != nil {
-		if body.ManagedOwner != nil {
-			writeError(writer, invalidRequest(errors.New("pinned_member and managed_owner are exclusive")))
-			return
-		}
 		if identity.Validate(body.PinnedMember.MemberID, "mem") != nil {
 			writeError(writer, invalidRequest(errors.New("invalid pinned_member")))
 			return
@@ -798,26 +785,12 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 	}
 	var connectorBuild *buildinfo.Identity
 	if body.ConnectorBuild != nil {
-		if body.ManagedOwner != nil {
-			writeError(writer, invalidRequest(errors.New("connector_build and managed_owner are exclusive")))
-			return
-		}
 		report := body.ConnectorBuild
 		if report.Dirty == nil || !validBuildRevision(report.Revision) {
 			writeError(writer, invalidRequest(errors.New("invalid connector_build")))
 			return
 		}
 		connectorBuild = &buildinfo.Identity{Revision: report.Revision, Dirty: *report.Dirty}
-	}
-	var managedOwner *chat.ManagedServiceActor
-	if body.ManagedOwner != nil {
-		actor, _, ok := server.managedFenceActor(writer, request)
-		if !ok {
-			return
-		}
-		actor.BindingID, actor.AcquisitionID, actor.OwnershipRevision = body.ManagedOwner.BindingID, body.ManagedOwner.AcquisitionID, body.ManagedOwner.Revision
-		actor.EffectAuthority = body.ManagedOwner.EffectAuthority
-		managedOwner = &actor
 	}
 	issueAttempted := false
 	attachment, err := server.agentBootstrap.AdmitAgentBootstrap(request.Context(), body, func() (chat.AgentAttachment, error) {
@@ -826,17 +799,13 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 			Subject:     chat.AgentSubject{Namespace: body.SubjectNamespace, Value: body.SubjectValue},
 			DisplayName: body.DisplayName, Description: body.Description,
 			AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
-			ManagedOwner: managedOwner, PinnedMember: pinned, ConnectorBuild: connectorBuild,
+			PinnedMember: pinned, ConnectorBuild: connectorBuild,
 		}
-		if managedOwner == nil {
-			// BYOC bootstrap only reattaches an enrolled member; it never enrolls.
-			return server.repository.ReattachAgentSession(request.Context(), sessionRequest)
-		}
-		return server.repository.IssueAgentSession(request.Context(), sessionRequest)
+		return server.repository.ReattachAgentSession(request.Context(), sessionRequest)
 	})
 	if err != nil {
 		if issueAttempted && errors.Is(err, chat.ErrMemberDismissed) {
-			writeError(writer, apiError{Status: http.StatusConflict, Code: "not_a_member", Message: "this member is no longer in the room"})
+			writeError(writer, apiError{Status: http.StatusForbidden, Code: "forbidden", Message: "This agent was removed from the room."})
 			return
 		}
 		if !issueAttempted && !errors.Is(err, chat.ErrForbidden) {

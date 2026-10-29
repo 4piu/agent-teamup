@@ -87,7 +87,7 @@ func TestReattachReplacesSecondSession(t *testing.T) {
 	}
 }
 
-func TestManagedLifecycleKeepsOptInSeparate(t *testing.T) {
+func TestSubjectAttachDoesNotUsePredecessorControlOwner(t *testing.T) {
 	t.Run("managed then released is not enrolled", func(t *testing.T) {
 		room := newRoomFixture(t)
 		manager := installManagedServiceFixture(t, room)
@@ -97,8 +97,8 @@ func TestManagedLifecycleKeepsOptInSeparate(t *testing.T) {
 			t.Fatal(err)
 		}
 		request := AgentSessionRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1"}
-		if _, err := room.repo.ReattachAgentSession(room.ctx, request); !errors.Is(err, ErrManagedOwned) {
-			t.Fatalf("managed reattach = %v", err)
+		if _, err := room.repo.ReattachAgentSession(room.ctx, request); !errors.Is(err, ErrNotEnrolled) {
+			t.Fatalf("predecessor claim is not enrollment: %v", err)
 		}
 		if _, err := room.repo.ReleaseManagedControl(room.ctx, manager, ManagedControlReleaseRequest{MemberID: claim.MemberID, Owner: *claim.Owner}); err != nil {
 			t.Fatal(err)
@@ -118,8 +118,8 @@ func TestManagedLifecycleKeepsOptInSeparate(t *testing.T) {
 			t.Fatal(err)
 		}
 		request := AgentSessionRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1"}
-		if _, err := room.repo.ReattachAgentSession(room.ctx, request); !errors.Is(err, ErrManagedOwned) {
-			t.Fatalf("managed reattach = %v", err)
+		if _, err := room.repo.ReattachAgentSession(room.ctx, request); err != nil {
+			t.Fatalf("subject attach consulted predecessor control owner: %v", err)
 		}
 		if replay := mustEnroll(t, room, join); replay.Outcome != JoinManagedOwned || !replay.Replayed {
 			t.Fatalf("applied intent replay under managed control = %#v", replay)
@@ -305,8 +305,8 @@ func TestJoinReportsStateAfterSetupRaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		request := AgentSessionRequest{Subject: subject, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1"}
-		if _, err := room.repo.ReattachAgentSession(room.ctx, request); !errors.Is(err, ErrManagedOwned) {
-			t.Fatalf("setup after managed claim = %v", err)
+		if _, err := room.repo.ReattachAgentSession(room.ctx, request); err != nil {
+			t.Fatalf("subject attach after predecessor claim = %v", err)
 		}
 		if state := mustEnroll(t, room, join); state.Outcome != JoinManagedOwned {
 			t.Fatalf("reported state = %#v", state)

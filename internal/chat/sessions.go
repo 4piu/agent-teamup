@@ -101,8 +101,10 @@ func (r *Repository) issueAgentSession(ctx context.Context, request AgentSession
 			return ErrMemberDismissed
 		}
 		replacedSessionID = member.CurrentSessionID
-		if err := r.authorizeControlAttachmentTx(ctx, tx, member.ID, request.ManagedOwner); err != nil {
-			return err
+		if request.ManagedOwner != nil {
+			if err := r.authorizeControlAttachmentTx(ctx, tx, member.ID, request.ManagedOwner); err != nil {
+				return err
+			}
 		}
 		epoch, err := memberEpochForSessionTx(ctx, tx, member.ID)
 		if err != nil {

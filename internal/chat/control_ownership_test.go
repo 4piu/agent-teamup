@@ -23,8 +23,8 @@ func TestManagedControlAcquisitionReplayCannotCrossNewOwner(t *testing.T) {
 		t.Fatalf("replay %#v %v", replay, err)
 	}
 	attachment := AgentSessionRequest{Subject: subject, DisplayName: "Owned", AdapterID: "codex-app-server", AdapterVersion: "1"}
-	if _, err := room.attachAgent(attachment); !errors.Is(err, ErrManagedOwned) {
-		t.Fatalf("offline claimed writer bypass: %v", err)
+	if _, err := room.attachAgent(attachment); !errors.Is(err, ErrNotEnrolled) {
+		t.Fatalf("predecessor claim must not enroll a connector: %v", err)
 	}
 	manager.BindingID, manager.AcquisitionID, manager.OwnershipRevision = first.Owner.BindingID, first.Owner.AcquisitionID, first.Owner.Revision
 	manager.EffectAuthority = first.Owner.EffectAuthority
