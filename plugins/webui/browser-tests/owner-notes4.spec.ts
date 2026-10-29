@@ -154,7 +154,7 @@ for (const failInstruction of [false, true]) {
     await dialog.getByRole("textbox", {name: "Description", exact: true}).fill("Design reviews");
     await dialog.getByRole("textbox", {name: "Instruction", exact: true}).fill("Include screenshots.");
     const writes = channelWrites(page);
-    if (failInstruction) await page.route("**/api/v1/channels/*/instructions", (route) => route.fulfill({status: 503,
+    if (failInstruction) await page.route(url => /\/api\/v1\/channels\/[^\/]+\/instructions$/.test(url.pathname), (route) => route.fulfill({status: 503,
       contentType: "application/json", body: JSON.stringify({error: {code: "unavailable", message: "Instruction store unavailable"}})}));
     await dialog.getByRole("button", {name: "Create", exact: true}).click();
     if (failInstruction) await expect(dialog.getByRole("alert")).toContainText("# design was created, but its instruction was not saved");
@@ -338,8 +338,8 @@ test("A25: editing only member metadata leaves its canonical picture untouched",
 test("A25: a stale combined member PATCH keeps every draft and uses the member conflict",async({page})=>{
  await loadDemo(page);const dialog=await editCodex(page);await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("Kept name");await dialog.getByRole("textbox",{name:"Description",exact:true}).fill("Kept description");const picture=dialog.getByRole("radio",{name:"Picture 3",exact:true});const chosen=await picture.evaluate(n=>n.closest("label")!.querySelector("img")!.src);await picture.check();const writes=pictureWrites(page);
  let conflicted=false;
- await page.route("**/api/v1/members/mem_codex",async route=>{if(route.request().method()==="PATCH"&&!conflicted){conflicted=true;await seedPicture(page,"changed-elsewhere");}await route.continue();});
- const refusal=page.waitForResponse(r=>r.url().endsWith("/api/v1/members/mem_codex")&&r.status()===409);await dialog.getByRole("button",{name:"Save",exact:true}).click();await refusal;
+ await page.route(url => /\/api\/v1\/members\/mem_codex$/.test(url.pathname),async route=>{if(route.request().method()==="PATCH"&&!conflicted){conflicted=true;await seedPicture(page,"changed-elsewhere");}await route.continue();});
+ const refusal=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/api/v1/members/mem_codex")&&r.status()===409);await dialog.getByRole("button",{name:"Save",exact:true}).click();await refusal;
  await expect(dialog.getByRole("textbox",{name:"Name",exact:true})).toHaveValue("Kept name");await expect(dialog.getByRole("textbox",{name:"Description",exact:true})).toHaveValue("Kept description");await expect.poll(()=>dialog.locator('.picture-field input:checked').evaluate(n=>n.closest("label")!.querySelector("img")!.src)).toBe(chosen);await expect(dialog).toContainText("Someone changed this member while you were editing.");await expect(dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true})).toBeVisible();expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({avatar_seed:expect.any(String),display_name:"Kept name",description:"Kept description"});
 });
 
@@ -357,8 +357,8 @@ test("A25: avatar-only draft requires member-level review before overwriting new
 
 test("A24: an old snapshot cannot roll back a successful newer avatar save",async({page})=>{
  await loadDemo(page);const dialog=await editCodex(page);const old=await (await page.request.get(`${mock}/test/snapshot`)).json();const picture=dialog.getByRole("radio",{name:"Picture 3",exact:true});const src=await picture.evaluate(n=>n.closest("label")!.querySelector("img")!.src);let release!:()=>void;const gate=new Promise<void>(r=>release=r);let started!:()=>void;const pending=new Promise<void>(r=>started=r);
- await page.route("**/api/v1/snapshot",async route=>{started();await gate;await route.fulfill({json:old});},{times:1});
- try{await page.request.post(`${mock}/test/member`,{data:{member_id:"mem_codex",description:"Trigger canonical reread"}});await pending;await picture.check();await dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true}).click();await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);const avatar=page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');await expect(avatar).toHaveAttribute("src",src);const finished=page.waitForResponse(r=>r.url().endsWith("/api/v1/snapshot"));release();await (await finished).finished();await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(avatar).toHaveAttribute("src",src);}finally{release();}
+ await page.route(url => /\/api\/v1\/snapshot$/.test(url.pathname),async route=>{started();await gate;await route.fulfill({json:old});},{times:1});
+ try{await page.request.post(`${mock}/test/member`,{data:{member_id:"mem_codex",description:"Trigger canonical reread"}});await pending;await picture.check();await dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true}).click();await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);const avatar=page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');await expect(avatar).toHaveAttribute("src",src);const finished=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/api/v1/snapshot"));release();await (await finished).finished();await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(avatar).toHaveAttribute("src",src);}finally{release();}
 });
 
 test("Add agent has its full form on the first frame and does not jump when apps load", async ({page}) => {
@@ -367,7 +367,7 @@ test("Add agent has its full form on the first frame and does not jump when apps
   const waiting = new Promise<void>((resolve) => { release = resolve; });
   // Hold the actual app catalog read. The service catalog may already be
   // warm from Members, but these app choices have not been requested yet.
-  await page.route("**/api/v1/services/*/commands", async (route) => {
+  await page.route(url => /\/api\/v1\/services\/[^\/]+\/commands$/.test(url.pathname), async (route) => {
     if (route.request().postDataJSON().operation_id === "worker.spawn-options") await waiting;
     await route.continue();
   });

@@ -1,5 +1,7 @@
 # Next Web UI slice tester cases
 
+Changelog: 2026-10-29 — fixed legacy fault/response matchers to compare URL pathnames after S5 adds tab/load query parameters; first post-S5 run preserved, correction awaits a separately authorized rerun. Source: saved run-03 traces and follow-up A31 Q3.
+
 Changelog: 2026-10-29 — rebased onto landed P4a-1/S5 (`75c43fa6`), retained the S5 `{tab,load}` mock, and mapped consolidated P7 rule IDs; Delivery request msg_eaxnstazw2cbp07d3tn3da9zdm, P7 consolidation `40c5e9d3` and contracts-consolidation/P7-trace.md.
 
 Current base: `redesign` `75c43fa6`. Authority: consolidated P7 `implementation/2026-10-27-p7-webui-contract-claude.md`, R-8 (project name), R-10 (canonical avatar and combined member save), R-13 (route sweep), R-41 (room composer). The trace is `teamup-work/logs/contracts-consolidation/P7-trace.md`: former A22 → R-41; A24 → R-8/R-10/R-13; A25 → R-10/R-41; A26 → R-40. All ten new cases remain `slice`, on a real room with the Web UI plugin, desktop and 390 px. Direct-message composers are excluded by R-41. No product or shipping asset change.
@@ -61,3 +63,9 @@ Twenty new real-room case/width keys are requirement RED before implementation, 
 Legacy mock baseline: `next-slice/mock-legacy/run-02/` has 52 pass, 42 expected-before-implementation failures under R-8/R-10, and two predecessor connection-text failures. Those two profile cases were re-expressed under R-34/R-36/R-40 at original 4852e80e and passed once per width (`next-slice/profile-w6/run-01/`). Stale-member fault injection reaches genuine member 409; project read-error assertions stay scoped to Project name. Missing project read/focus prerequisites leave later stale-response/a11y oracles unreached, never proven. No oracle is loosened.
 
 This rebase preserves all five next-slice commits patch-identically (`git range-diff` shows `=` for each); only this mapping note is updated afterward. The post-S5 legacy mock run is recorded in place at `teamup-work/logs/P7/next-slice/mock-legacy/manifest.md`, with immutable raw execution artifacts beneath its run directory. No real room/build/model run belongs to this rebase task.
+
+## Current post-S5 mock finding
+
+The single post-S5 run at e0feb78d has 46/96 pass and 50 failures. Eight previously passing keys and four earlier product-RED keys now fail at fixture preconditions because exact URL-suffix interceptors/waits omit S5's query parameters. Saved traces show normal 200/201 instead of injected instruction503, member409, catalog hold/unavailability or status401; snapshot gates also miss. These twelve are fixture failures, not evidence of a product regression. The other38 failures retain the prior missing R-8/R-10 first assertions. Both maintained profile automatic-recovery keys pass.
+
+The corrective commit changes only fault-route/response matching to the exact pathname (including single-segment wildcard restrictions); tab/load values remain on real requests. All response bodies, status codes, times/counts, delays, gates and behavioral assertions are unchanged. Config fault/wait matchers are also corrected so their later branches can be reached when R-8 is implemented. No rerun occurred: the assignment allowed one mock execution per key. Evidence and classification: `next-slice/mock-legacy/manifest.md` and run-03 artifacts. Current fixture correction is source-only, not a passing runtime result.

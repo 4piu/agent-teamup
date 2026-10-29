@@ -49,7 +49,7 @@ test("a manual status failure is dismissible and a later successful choice clear
   // clearTimeout call that crashed on activity and successful status updates.
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
   let failed = true;
-  await page.route("**/api/v1/session/human-status", (route) => failed
+  await page.route(url => /\/api\/v1\/session\/human\-status$/.test(url.pathname), (route) => failed
     ? route.fulfill({status: 401, json: {error: {code: "session_expired", message: "Session expired"}}}) : route.continue());
   const picker = await ownProfile(page); await picker.click();
   await page.getByRole("dialog", {name: "Choose your status", exact: true}).getByRole("button", {name: "Busy", exact: true}).click();

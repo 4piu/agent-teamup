@@ -28,7 +28,7 @@ async function rename(page: Page) {
 }
 async function setName(request:APIRequestContext,display_name:string|null){const r=await request.post(`${mock}/test/project-config`,{data:{display_name}});expect(r.ok()).toBe(true);}
 async function focusReload(page: Page) {
-  const reply = page.waitForResponse((response) => response.url().endsWith("/api/v1/config") && response.request().method() === "GET");
+  const reply = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/api/v1/config") && response.request().method() === "GET");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await reply;
 }
@@ -203,12 +203,12 @@ test("A24: external name refresh has no editable draft or Cancel and writes noth
 });
 
 test("A24: delayed older config read cannot roll back a newer running-name read",async({page,request})=>{
- await load(page);let release!:()=>void;const gate=new Promise<void>(r=>release=r);let start!:()=>void;const pending=new Promise<void>(r=>start=r);await page.route("**/api/v1/config",async route=>{const response=await route.fetch();start();await gate;await route.fulfill({response});},{times:1});
+ await load(page);let release!:()=>void;const gate=new Promise<void>(r=>release=r);let start!:()=>void;const pending=new Promise<void>(r=>start=r);await page.route(url => /\/api\/v1\/config$/.test(url.pathname),async route=>{const response=await route.fetch();start();await gate;await route.fulfill({response});},{times:1});
  try{await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await pending;await setName(request,"Newest");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");release();await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await expect(page).toHaveTitle("Newest · Teamup");}finally{release();}
 });
 
 test("A24: a failed config name read is visible and never enables a local save",async({page})=>{
- await page.route("**/api/v1/config",route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("alert").filter({hasText:/Config read failed|room returned an error/i}).first()).toBeVisible();await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
+ await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("alert").filter({hasText:/Config read failed|room returned an error/i}).first()).toBeVisible();await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
 });
 
 test("A24: focus reload displays externally configured name without an edit or rebase",async({page,request})=>{
@@ -266,17 +266,17 @@ test("same-sender messages to different people show a fresh header; reordered id
 });
 
 test("A24: an unreadable config is visible instead of being presented as an absent name",async({page})=>{
- await page.route("**/api/v1/config",route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config document could not be read"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("alert").filter({hasText:/Config document could not be read|room returned an error/i}).first()).toBeVisible();
+ await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config document could not be read"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("alert").filter({hasText:/Config document could not be read|room returned an error/i}).first()).toBeVisible();
 });
 
 test("Add agent stays unavailable during later runtime polls", async ({page}) => {
   let polls = 0;
-  await page.route("**/api/v1/plugins", async (route) => {
+  await page.route(url => /\/api\/v1\/plugins$/.test(url.pathname), async (route) => {
     polls++;
     if (polls > 1) await new Promise((resolve) => setTimeout(resolve, 250));
     await route.fulfill({contentType: "application/json", body: JSON.stringify({plugins: []})});
   });
-  await page.route("**/api/v1/services", (route) => route.fulfill({contentType: "application/json", body: JSON.stringify({services: []})}));
+  await page.route(url => /\/api\/v1\/services$/.test(url.pathname), (route) => route.fulfill({contentType: "application/json", body: JSON.stringify({services: []})}));
   await page.clock.install();
   await load(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
