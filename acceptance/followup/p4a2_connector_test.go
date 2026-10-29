@@ -474,10 +474,22 @@ func TestP4a2C38SeenRouteDown(t *testing.T) {
 	}
 	proxy.mu.Unlock()
 	for round := 1; round <= 2; round++ {
+		// The app is busy while the 100 are sent, so the window cannot close
+		// part-way through the loop; the landing comes when the turn ends.
+		c.app.setBusy(true, false)
+		c.room.DeliveryChanged()
 		for i := 0; i < 100; i++ {
 			c.send(fmt.Sprintf("c38-r%d-%03d", round, i))
 		}
+		c.app.setBusy(false, false)
+		c.room.DeliveryChanged()
 		c.waitLanding(t, round, 60*time.Second)
+		got := c.app.text(round - 1)
+		for i := 0; i < 100; i++ {
+			if !strings.Contains(got, fmt.Sprintf("c38-r%d-%03d", round, i)) {
+				t.Fatalf("fixture precondition: landing %d must hold all 100 messages whole; c38-r%d-%03d is missing", round, round, i)
+			}
+		}
 	}
 	const warning = "Seen could not be recorded for 100 messages: the room did not accept Seen reports."
 	c.f.waitFor(30*time.Second, func() bool { return containsLine(c.room.DeliveryDiagnostics(), warning) }, "the Seen warning naming 100")
