@@ -121,6 +121,11 @@ test("W1-8 R-4: CLI config.changed keeps one draft and updates the clean field",
   await expect(entry(panel, "connection_timeout_ms").getByRole("spinbutton")).toHaveValue("92000");
   await expect(row.getByRole("textbox")).toHaveValue("Kept local draft"); await expect(row).toContainText(changed);
   await expect(panel).not.toContainText("A newer revision is available.");
+  // R-4: this field's Reload replaces only this draft; page-level Reload above keeps drafts.
+  const savedName = (await config()).entries.find(e => e.key === "display_name")!.saved;
+  await row.getByRole("button", {name: "Reload", exact: true}).click();
+  await expect(row.getByRole("textbox")).toHaveValue(savedName === null ? "" : String(savedName));
+  await expect(entry(panel, "connection_timeout_ms").getByRole("spinbutton")).toHaveValue("92000");
 });
 test("W1-9 R-8/R-9: clearing project name saves null on disk with no header name", async ({page}) => {
   room.teamup("config", "set", "display_name", "Name to clear");
@@ -161,5 +166,8 @@ for (const scope of ["room", "channel"] as const) test(`W1-5 R-5: ${scope} instr
     const other = await room.coreCall("PUT", path, {expected_revision: current.body.revision, text: "Second writer instruction"}, operator); expect(other.status).toBe(200); await route.continue();
   });
   await form.getByRole("button", {name: "Save", exact: true}).click(); await expect(form).toContainText(changed); await expect(field).toHaveValue("Kept instruction draft");
+  // R-4/R-5: this editor's Reload replaces the draft and revision; this oracle is retained.
   await form.getByRole("button", {name: "Reload", exact: true}).click(); await expect(field).toHaveValue("Second writer instruction");
+  const reloaded = await room.coreCall<{revision: number}>("GET", path, undefined, operator);
+  expect(reloaded.status).toBe(200); await expect(form).toContainText(`Revision ${reloaded.body.revision}`);
 });

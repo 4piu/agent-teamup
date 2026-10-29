@@ -63,10 +63,27 @@ test("W1-9 R-9: member and description byte counters and avatar validation", asy
   await expect(panel).toContainText("130/128"); await expect(panel).toContainText("4/4096");
   await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("Enter a name of up to 128 bytes.");
   for (const invalid of ["", "   "]) {await name.fill(invalid); await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("Enter a name of up to 128 bytes.");}
-  await name.fill("Valid name"); const seed = panel.getByRole("textbox", {name: /seed/i}); await seed.fill("bad seed!");
-  await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("Use 1–64 letters, numbers, hyphens or underscores.");
-  await seed.fill("valid-seed"); await page.route(url => /\/api\/v1\/members\/[^/]+$/.test(url.pathname), route => route.request().method() === "PATCH" ? route.fulfill({status: 400, json: {error: {code: "invalid_request", message: "invalid member display metadata"}}}) : route.continue());
-  await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("The room refused these details. Check the name and description.");
+  await name.fill("Valid name");
+  // R-9 / dev-notes 75e1f5a: only the existing picker offers seeds.
+  await expect(panel.getByRole("textbox", {name: /seed/i})).toHaveCount(0);
+  const picture = panel.getByRole("group", {name: "Picture", exact: true}).getByRole("radio", {name: /^Picture \d+$/}).first();
+  await picture.check();
+  const bodies: Array<{avatar_seed?: string}> = [];
+  let refusal = "avatar_seed must be 1 to 64 letters, digits, - or _";
+  await page.route(url => /\/api\/v1\/members\/[^/]+$/.test(url.pathname), route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({status: 400, json: {error: {code: "invalid_request", message: refusal}}});
+  });
+  await panel.getByRole("button", {name: "Save", exact: true}).click();
+  await expect(panel).toContainText("Use 1–64 letters, numbers, hyphens or underscores.");
+  expect(bodies).toHaveLength(1); expect(bodies[0].avatar_seed).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+  await expect(picture).toBeChecked(); await expect(name).toHaveValue("Valid name");
+  refusal = "invalid member display metadata";
+  await panel.getByRole("button", {name: "Save", exact: true}).click();
+  await expect(panel).toContainText("The room refused these details. Check the name and description.");
+  expect(bodies).toHaveLength(2); expect(bodies[1]).toEqual(bodies[0]);
+
 });
 
 async function statusCalls(page: Page) {return (await (await page.request.get(`${origin}/test/mailbox-calls`)).json()).filter((c: any) => c.path.endsWith("human-status"));}
