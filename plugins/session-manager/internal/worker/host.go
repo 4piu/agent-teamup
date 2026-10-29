@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -13,21 +14,54 @@ import (
 // Host is the service event loop's actor registry. Its owner calls Dispatch,
 // Connect and Heartbeat serially; worker state is exclusively inside Actors.
 // Native work on one actor never holds a registry lock or another actor's
-// channel. The executable adopts this replacement in step 1c (S10).
+// mailbox. The executable uses this registry and the replacement store.
 type Host struct {
-	receipts  []<-chan actorReply
-	store     *HostStore
-	room      HostConnection
-	actors    map[string]*Actor
-	makeActor func(context.Context, WorkerRecord) (*Actor, error)
-	reserve   func(context.Context, teamup.HostCommand) (WorkerRecord, error)
-	now       func() time.Time
+	registryMu  sync.RWMutex
+	bootMembers []string
+	async       bool
+	receipts    []<-chan actorReply
+	store       *HostStore
+	room        HostConnection
+	actors      map[string]*Actor
+	makeActor   func(context.Context, WorkerRecord) (*Actor, error)
+	reserve     func(context.Context, teamup.HostCommand) (WorkerRecord, error)
+	now         func() time.Time
 }
 type HostConnection interface {
 	HostRoom
 	ListPendingHostCommands(context.Context) ([]teamup.HostCommand, error)
 	PutHostReport(context.Context, teamup.HostCapabilityReport) error
 }
+
+// EnableAsyncDispatch lets the service loop continue fetching and heartbeating
+// while actors run native operations. Receipts remain retained and drained.
+func (h *Host) EnableAsyncDispatch() { h.async = true }
+func (h *Host) drain(ctx context.Context) error {
+	if !h.async {
+		return h.flush(ctx)
+	}
+	var failures []error
+	for len(h.receipts) > 0 {
+		select {
+		case r := <-h.receipts[0]:
+			h.receipts = h.receipts[1:]
+			failures = append(failures, r.err)
+		default:
+			return errors.Join(failures...)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+type dispatchFailure string
+
+func (r dispatchFailure) Error() string { return string(r) }
+func Fail(text string) error            { return dispatchFailure(text) }
+
+type dispatchRefusal string
+
+func (r dispatchRefusal) Error() string { return string(r) }
+func Refuse(text string) error          { return dispatchRefusal(text) }
 
 func NewHost(ctx context.Context, s *HostStore, room HostConnection, makeActor func(context.Context, WorkerRecord) (*Actor, error), reserve func(context.Context, teamup.HostCommand) (WorkerRecord, error), now func() time.Time) (*Host, error) {
 	if s == nil || room == nil || makeActor == nil || reserve == nil {
@@ -42,12 +76,15 @@ func NewHost(ctx context.Context, s *HostStore, room HostConnection, makeActor f
 		return nil, err
 	}
 	for _, w := range workers {
+		h.bootMembers = append(h.bootMembers, w.MemberID)
 		a, err := makeActor(ctx, w)
 		if err != nil {
 			h.Close()
 			return nil, err
 		}
+		h.registryMu.Lock()
 		h.actors[w.MemberID] = a
+		h.registryMu.Unlock()
 	}
 	return h, nil
 }
@@ -63,6 +100,21 @@ func (h *Host) Dispatch(ctx context.Context, c teamup.HostCommand) error {
 		}
 		w, err := h.reserve(ctx, c)
 		if err != nil {
+			var refusal dispatchRefusal
+			var failure dispatchFailure
+			outcome := ""
+			if errors.As(err, &refusal) {
+				outcome = "refused"
+			} else if errors.As(err, &failure) {
+				outcome = "failed"
+			}
+			if outcome != "" {
+				o := outcomeRecord{CommandID: c.ID, MemberID: c.MemberID, Outcome: outcome, Text: err.Error(), RecordedAtUS: h.now().UTC().UnixMicro()}
+				if e := h.store.saveOutcome(ctx, o); e != nil {
+					return e
+				}
+				return reportStoredOutcome(ctx, h.store, h.room, o, h.now)
+			}
 			return err
 		}
 		if w.MemberID != c.MemberID {
@@ -72,7 +124,9 @@ func (h *Host) Dispatch(ctx context.Context, c teamup.HostCommand) error {
 		if err != nil {
 			return err
 		}
+		h.registryMu.Lock()
 		h.actors[w.MemberID] = a
+		h.registryMu.Unlock()
 	}
 	receipt, err := h.actors[c.MemberID].post(ctx, ActorEvent{Command: &c})
 	if err != nil {
@@ -86,9 +140,16 @@ func (h *Host) Dispatch(ctx context.Context, c teamup.HostCommand) error {
 // A result's ACK is pruned only by a strictly later list. Workers deleted by
 // failed Create or successful Remove still have durable outcomes to report.
 func (h *Host) Connect(ctx context.Context, capabilities teamup.HostCapabilityReport) error {
+	if err := h.room.PutHostReport(ctx, capabilities); err != nil {
+		return err
+	}
+	return h.fetch(ctx, true)
+}
+func (h *Host) Fetch(ctx context.Context) error { return h.fetch(ctx, false) }
+func (h *Host) fetch(ctx context.Context, connected bool) error {
 	// Drain prior deliveries before fetching another list. An earlier failed
 	// attempt is evidence, not a reason to skip this connect's retry.
-	prior := h.flush(ctx)
+	prior := h.drain(ctx)
 	if ctx.Err() != nil {
 		return errors.Join(prior, ctx.Err())
 	}
@@ -105,7 +166,7 @@ func (h *Host) Connect(ctx context.Context, capabilities teamup.HostCapabilityRe
 	// list then run once; they do not get an immediate second attempt when a
 	// room answer is lost during their first send.
 	for _, id := range h.memberIDs() {
-		receipt, err := h.actors[id].post(ctx, ActorEvent{Connected: true, PendingList: &PendingList{FetchedAtUS: fetched, IDs: pending}})
+		receipt, err := h.actors[id].post(ctx, ActorEvent{Connected: connected, PendingList: &PendingList{FetchedAtUS: fetched, IDs: pending}})
 		if err != nil {
 			return errors.Join(prior, err)
 		}
@@ -116,7 +177,7 @@ func (h *Host) Connect(ctx context.Context, capabilities teamup.HostCapabilityRe
 			return errors.Join(prior, err)
 		}
 	}
-	current := h.flush(ctx)
+	current := h.drain(ctx)
 	if ctx.Err() != nil {
 		return errors.Join(prior, current, ctx.Err())
 	}
@@ -138,7 +199,7 @@ func (h *Host) Connect(ctx context.Context, capabilities teamup.HostCapabilityRe
 	if err := h.collectRetired(ctx); err != nil {
 		return errors.Join(prior, current, err)
 	}
-	return errors.Join(prior, current, h.room.PutHostReport(ctx, capabilities))
+	return errors.Join(prior, current)
 }
 
 // Event routes app, recovery and connector observations through the same
@@ -156,7 +217,7 @@ func (h *Host) Event(ctx context.Context, member string, event ActorEvent) error
 	return nil
 }
 func (h *Host) Heartbeat(ctx context.Context) error {
-	if err := h.flush(ctx); err != nil {
+	if err := h.drain(ctx); err != nil {
 		return err
 	}
 	for _, id := range h.memberIDs() {
@@ -166,7 +227,38 @@ func (h *Host) Heartbeat(ctx context.Context) error {
 		}
 		h.receipts = append(h.receipts, receipt)
 	}
-	return h.flush(ctx)
+	err := h.drain(ctx)
+	outcomes, e := h.store.loadAllOutcomes(ctx)
+	if e != nil {
+		return errors.Join(err, e)
+	}
+	for _, o := range outcomes {
+		if h.actors[o.MemberID] == nil && o.AckedAtUS == nil {
+			err = errors.Join(err, reportStoredOutcome(ctx, h.store, h.room, o, h.now))
+		}
+	}
+	return err
+}
+
+func (h *Host) Startup(ctx context.Context, purpose, policy string) error {
+	for _, id := range h.bootMembers {
+		if err := h.Event(ctx, id, ActorEvent{Startup: &Startup{Purpose: purpose, RestartPolicy: policy}}); err != nil {
+			return err
+		}
+	}
+	return h.drain(ctx)
+}
+
+// Link is called only by the service loop. The actor validates each landing
+// again, so a link authenticated before Clear cannot write into a new launch.
+func (h *Host) Link(ctx context.Context, member string, event ActorEvent) (ActorView, error) {
+	h.registryMu.RLock()
+	a := h.actors[member]
+	h.registryMu.RUnlock()
+	if a == nil {
+		return ActorView{}, errors.New("unknown_member")
+	}
+	return a.Handle(ctx, event)
 }
 func (h *Host) flush(ctx context.Context) error {
 	var failures []error
@@ -187,6 +279,12 @@ func (h *Host) flush(ctx context.Context) error {
 // Terminal actors live only as long as their durable outcomes. This prevents
 // a long-lived host accumulating one goroutine per historical removed worker.
 func (h *Host) collectRetired(ctx context.Context) error {
+	// An asynchronous reserved actor may not have inserted its first journal
+	// transaction yet. Only inspect retirement after all dispatched events
+	// have receipts, so an absent row cannot mean an unstarted Create.
+	if len(h.receipts) > 0 {
+		return nil
+	}
 	for _, id := range h.memberIDs() {
 		if _, err := h.store.loadWorker(ctx, id); err == nil {
 			continue
@@ -199,7 +297,9 @@ func (h *Host) collectRetired(ctx context.Context) error {
 		}
 		if len(outcomes) == 0 {
 			h.actors[id].Close()
+			h.registryMu.Lock()
 			delete(h.actors, id)
+			h.registryMu.Unlock()
 		}
 	}
 	return nil
@@ -218,7 +318,7 @@ func (h *Host) Close() {
 	}
 }
 
-// post waits only until this event reaches the actor's single channel. The
+// post appends to the actor's transport mailbox without waiting for native I/O. The
 // host retains and drains the buffered receipt; asynchronous errors are never
 // dropped. Across different workers, all posts precede the receipt drain.
 func (a *Actor) post(ctx context.Context, event ActorEvent) (<-chan actorReply, error) {
@@ -229,7 +329,11 @@ func (a *Actor) post(ctx context.Context, event ActorEvent) (<-chan actorReply, 
 		return nil, ctx.Err()
 	case <-a.done:
 		return nil, errors.New("worker actor is closed")
-	case a.input <- actorInput{event: event, reply: receipt}:
-		return receipt, nil
+	default:
 	}
+	a.inboxMu.Lock()
+	a.inbox = append(a.inbox, actorInput{event: event, reply: receipt})
+	a.inboxMu.Unlock()
+	a.signalInput()
+	return receipt, nil
 }

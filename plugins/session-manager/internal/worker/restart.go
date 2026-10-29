@@ -73,6 +73,9 @@ func resolvePendingEffect(ctx context.Context, in pendingEffectInput, app adapte
 	case "reserve", "set_switch", "snapshot", "delete_record", "adopt", "await_join":
 		return pendingEffectResolution{Action: pendingNotDone}, nil
 	case "create_conversation":
+		if app != nil && app.ID() == "claude-stream-json" {
+			return pendingEffectResolution{Action: pendingNotDone}, nil
+		}
 		detail := fmt.Sprintf("The host restarted while creating a conversation in %s; one may have been left in %s.", in.Folder, in.AppName)
 		return pendingEffectResolution{
 			Action:      pendingNotUndone,

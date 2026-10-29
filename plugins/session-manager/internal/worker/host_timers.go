@@ -1,0 +1,185 @@
+package worker
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"time"
+)
+
+// Timers are inputs to the owning actor, never another state writer. Clearing
+// an alarm removes its channel from select as well as stopping its timer: an
+// already queued firing cannot mutate a later launch or recovery cycle.
+type actorAlarm struct {
+	fire <-chan time.Time
+	stop func()
+	at   time.Time
+}
+
+func (t *actorAlarm) clear() {
+	if t.stop != nil {
+		t.stop()
+	}
+	*t = actorAlarm{}
+}
+func (a *Actor) alarm(t *actorAlarm, at time.Time) {
+	if t.fire != nil && t.at.Equal(at) {
+		return
+	}
+	t.clear()
+	t.fire, t.stop = a.options.Timer(at.Sub(a.options.Now()))
+	t.at = at
+}
+func (a *Actor) cancelTimers() { a.joinAlarm.clear(); a.recoveryAlarm.clear(); a.warningAlarm.clear() }
+
+// The native dependency must honor this context. Native Launch does not use
+// CommandContext: expiry of the start bound must not kill a successful launch.
+// The separate join timer starts only after Start/Attach has returned.
+func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
+	bound := a.options.JoinTimeout()
+	if bound <= 0 {
+		return "", errors.New("invalid worker start timeout")
+	}
+	start, cancel := context.WithTimeout(ctx, appStartTimeout)
+	defer cancel()
+	var nonce string
+	var err error
+	if a.options.StartApp != nil {
+		nonce, err = a.options.StartApp(start, w)
+	} else {
+		var raw [32]byte
+		if _, err = rand.Read(raw[:]); err != nil {
+			return "", err
+		}
+		nonce = hex.EncodeToString(raw[:])
+		var template map[string]json.RawMessage
+		if err = json.Unmarshal(w.TemplateJSON, &template); err != nil {
+			return "", err
+		}
+		var env []string
+		if a.options.Environment != nil {
+			env = a.options.Environment(w.MemberID, nonce)
+		}
+		a.appEvents, err = a.app.Start(start, adapter.Launch{Subject: adapter.Subject{Namespace: value(w.SubjectNamespace), Value: value(w.SubjectValue)}, Folder: w.Folder, Template: template, Model: value(w.Model), Effort: w.Effort, Env: env})
+	}
+	if err == nil {
+		err = start.Err()
+	}
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			stopErr := a.app.Stop(ctx, a.subject())
+			a.appEvents = nil
+			return "", errors.Join(errors.New(joinFailureText(bound)), stopErr)
+		}
+		return "", err
+	}
+	a.joinBound = bound
+	a.alarm(&a.joinAlarm, a.options.Now().Add(bound))
+	return nonce, nil
+}
+
+func (a *Actor) joinFailed(ctx context.Context) error {
+	if a.worker.LaunchNonce == nil || a.joined || a.worker.RunSwitch != "run" {
+		return nil
+	}
+	if err := a.app.Stop(ctx, a.subject()); err != nil {
+		return err
+	}
+	a.appEvents = nil
+	a.joinAlarm.clear()
+	kind := "recovery"
+	committed := true
+	if a.operation != nil && !a.resumeAfterJoin {
+		kind = a.operation.Kind
+		committed = a.operation.Commit.State == "committed"
+	}
+	action, err := failedJoin(kind, committed)
+	if err != nil {
+		return err
+	}
+	if action.undo {
+		return a.beginUndo(ctx, joinFailureText(a.joinBound))
+	}
+	if err = a.loseApp(ctx, errors.New(joinFailureText(a.joinBound))); err != nil {
+		return err
+	}
+	if action.outcome != "" {
+		return a.complete(ctx, action.outcome, "", nil, false)
+	}
+	return nil
+}
+
+func (a *Actor) runBackground(ctx context.Context, join, recover bool) {
+	var err error
+	if join {
+		err = a.joinFailed(ctx)
+	}
+	if err == nil {
+		err = a.handle(ctx, ActorEvent{RecoveryTick: recover})
+	}
+	if err == nil {
+		err = a.refreshTimers(ctx)
+	}
+	if err != nil {
+		// Retain autonomous I/O failures for the next service delivery/heartbeat;
+		// never spin retrying a failed write or lose it in an unobserved goroutine.
+		a.backgroundError = errors.Join(a.backgroundError, err)
+		a.cancelTimers()
+	}
+}
+
+func (a *Actor) refreshTimers(ctx context.Context) error {
+	w := a.worker
+	if w.RunSwitch != "run" || w.State == "stopped" || w.State == "needs_you" || w.State == "removed" {
+		a.cancelTimers()
+		a.recoveryDelay = 0
+		return nil
+	}
+	if a.joined || w.LaunchNonce == nil {
+		a.joinAlarm.clear()
+	}
+	if w.State != "recovering" {
+		a.recoveryAlarm.clear()
+		a.warningAlarm.clear()
+		if w.State == "running" {
+			a.recoveryDelay = 0
+		}
+		return nil
+	}
+	if w.RecoveringSinceUS == nil {
+		return errors.New("recovering worker has no start time")
+	}
+	since := time.UnixMicro(*w.RecoveringSinceUS)
+	threshold := a.options.RecoveryWarning()
+	if threshold <= 0 {
+		return errors.New("invalid recovery warning threshold")
+	}
+	warning := recoveryWarning(w.State, a.options.AppName, since, a.options.Now(), threshold)
+	if warning != value(w.Reason) {
+		w = cloneWorker(w)
+		w.Reason = nil
+		if warning != "" {
+			w.Reason = &warning
+		}
+		if err := a.write(ctx, w, a.operation); err != nil {
+			return err
+		}
+	}
+	if warning == "" {
+		a.alarm(&a.warningAlarm, since.Add(threshold).Add(time.Nanosecond))
+	} else {
+		a.warningAlarm.clear()
+	}
+	if (a.operation == nil || a.resumeAfterJoin) && w.LaunchNonce == nil {
+		if a.recoveryAlarm.fire == nil {
+			a.recoveryDelay = nextRecoveryDelay(a.recoveryDelay)
+			a.alarm(&a.recoveryAlarm, a.options.Now().Add(a.recoveryDelay))
+		}
+	} else {
+		a.recoveryAlarm.clear()
+	}
+	return nil
+}

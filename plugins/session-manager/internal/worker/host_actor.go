@@ -8,22 +8,28 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
-// ActorOptions supplies host-local dependencies. StartApp and ModelStep are
-// the concrete lifecycle/model implementations assigned to step 1c; the actor
-// owns every mutation they return. They must not write the host store.
+// ActorOptions supplies host-local dependencies. Optional StartApp and
+// ModelStep hooks support model-free tests; the actor owns every mutation
+// they return. They must not write the host store.
 type ActorOptions struct {
 	Now               func() time.Time
 	Wait              func(context.Context, time.Duration) error
+	Timer             func(time.Duration) (<-chan time.Time, func())
+	JoinTimeout       func() time.Duration
+	RecoveryWarning   func() time.Duration
 	AppName           string
 	CapabilityRefusal func(string) string
 	StartApp          func(context.Context, WorkerRecord) (string, error)
 	ModelStep         func(context.Context, string, WorkerRecord, json.RawMessage) (string, *string, error)
+	Environment       func(member, nonce string) []string
+	Log               func(string)
 }
 
 // ActorEvent is the single input channel's vocabulary. A command waits behind
@@ -37,7 +43,11 @@ type ActorEvent struct {
 	PendingList                        *PendingList
 	Context                            *teamup.WorkerContext
 	Quota                              []teamup.WorkerQuota
+	Landing                            *Landing
+	Startup                            *Startup
 }
+type Landing struct{ Nonce, RequestID, Prompt string }
+type Startup struct{ Purpose, RestartPolicy string }
 type ConnectorState struct {
 	Nonce                 string
 	RoomJoined, Reachable bool
@@ -61,7 +71,9 @@ type actorInput struct {
 }
 
 type Actor struct {
-	input           chan actorInput
+	input           chan struct{}
+	inboxMu         sync.Mutex
+	inbox           []actorInput
 	done            chan struct{}
 	cancel          context.CancelFunc
 	store           *HostStore
@@ -77,13 +89,34 @@ type Actor struct {
 	quota           []teamup.WorkerQuota
 	// resuming is consumed before any new command at load; an I/O failure
 	// leaves it set so reconnect can finish resolution without a second writer.
-	resuming       bool
-	waitingConnect bool
+	resuming        bool
+	waitingConnect  bool
+	joinAlarm       actorAlarm
+	recoveryAlarm   actorAlarm
+	warningAlarm    actorAlarm
+	joinBound       time.Duration
+	recoveryDelay   time.Duration
+	backgroundError error
+	appEvents       <-chan adapter.Event
+	reportRemoved   bool
+	modelDeadline   time.Time
+	resumeAfterJoin bool
 }
 
 func NewActor(ctx context.Context, s *HostStore, member string, app adapter.Adapter, room HostRoom, options ActorOptions) (*Actor, error) {
 	w, err := s.loadWorker(ctx, member)
 	if err != nil {
+		return nil, err
+	}
+	return newActor(ctx, s, w, app, room, options)
+}
+
+func OpenActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Adapter, room HostRoom, options ActorOptions) (*Actor, error) {
+	stored, err := s.loadWorker(ctx, w.MemberID)
+	if err == nil {
+		return newActor(ctx, s, stored, app, room, options)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	return newActor(ctx, s, w, app, room, options)
@@ -105,6 +138,18 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 	}
 	if options.Now == nil {
 		options.Now = time.Now
+	}
+	if options.Timer == nil {
+		options.Timer = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTimer(d)
+			return t.C, func() { t.Stop() }
+		}
+	}
+	if options.JoinTimeout == nil {
+		options.JoinTimeout = func() time.Duration { return 120 * time.Second }
+	}
+	if options.RecoveryWarning == nil {
+		options.RecoveryWarning = func() time.Duration { return time.Minute }
 	}
 	if options.Wait == nil {
 		options.Wait = func(ctx context.Context, d time.Duration) error {
@@ -129,10 +174,11 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 		return nil, err
 	}
 	actorCtx, cancel := context.WithCancel(ctx)
-	a := &Actor{input: make(chan actorInput), done: make(chan struct{}), cancel: cancel, store: s, app: app, room: room, options: options, worker: cloneWorker(w), quota: []teamup.WorkerQuota{}}
+	a := &Actor{input: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel, store: s, app: app, room: room, options: options, worker: cloneWorker(w), quota: []teamup.WorkerQuota{}}
 	if err == nil {
 		a.operation = &op
 		a.resuming = true
+		a.resumeAfterJoin = app.ID() == "claude-stream-json" && options.StartApp == nil && op.Kind == "change_model" && op.Commit.State != "committed"
 	}
 	go a.run(actorCtx)
 	return a, nil
@@ -170,14 +216,9 @@ func cloneActorEvent(event ActorEvent) ActorEvent {
 	return event
 }
 func (a *Actor) Handle(ctx context.Context, event ActorEvent) (ActorView, error) {
-	event = cloneActorEvent(event)
-	reply := make(chan actorReply, 1)
-	select {
-	case <-ctx.Done():
-		return ActorView{}, ctx.Err()
-	case <-a.done:
-		return ActorView{}, errors.New("worker actor is closed")
-	case a.input <- actorInput{event: event, reply: reply}:
+	reply, err := a.post(ctx, event)
+	if err != nil {
+		return ActorView{}, err
 	}
 	select {
 	case <-ctx.Done():
@@ -191,12 +232,52 @@ func (a *Actor) Handle(ctx context.Context, event ActorEvent) (ActorView, error)
 func (a *Actor) Close() { a.cancel(); <-a.done }
 func (a *Actor) run(ctx context.Context) {
 	defer close(a.done)
+	defer a.cancelTimers()
 	for {
 		select {
 		case <-ctx.Done():
+			if a.worker.LaunchNonce != nil {
+				_ = a.app.Stop(context.Background(), a.subject())
+			}
 			return
-		case input := <-a.input:
+		case e, ok := <-a.appEvents:
+			if !ok {
+				a.appEvents = nil
+				continue
+			}
+			err := a.handle(ctx, ActorEvent{App: &e})
+			if err == nil {
+				err = a.refreshTimers(ctx)
+			}
+			a.backgroundError = errors.Join(a.backgroundError, err)
+		case <-a.joinAlarm.fire:
+			a.joinAlarm.clear()
+			a.runBackground(ctx, true, false)
+		case <-a.recoveryAlarm.fire:
+			a.recoveryAlarm.clear()
+			a.runBackground(ctx, false, true)
+		case <-a.warningAlarm.fire:
+			a.warningAlarm.clear()
+			a.runBackground(ctx, false, false)
+		case <-a.input:
+			a.inboxMu.Lock()
+			var input actorInput
+			if len(a.inbox) > 0 {
+				input = a.inbox[0]
+				a.inbox[0] = actorInput{}
+				a.inbox = a.inbox[1:]
+			}
+			more := len(a.inbox) > 0
+			a.inboxMu.Unlock()
+			if more {
+				a.signalInput()
+			}
 			err := a.handle(ctx, input.event)
+			if err == nil {
+				err = a.refreshTimers(ctx)
+			}
+			err = errors.Join(a.backgroundError, err)
+			a.backgroundError = nil
 			if err != nil { // Never keep a speculative in-memory write after failed SQL.
 				if w, e := a.store.loadWorker(ctx, a.worker.MemberID); e == nil {
 					a.worker = w
@@ -211,20 +292,84 @@ func (a *Actor) run(ctx context.Context) {
 			if a.operation != nil {
 				view.OperationID = a.operation.CommandID
 			}
-			input.reply <- actorReply{view: view, err: err}
+			if input.reply != nil {
+				input.reply <- actorReply{view: view, err: err}
+			}
+			if a.operation == nil && len(a.queue) > 0 {
+				a.signalInput()
+			}
 		}
 	}
 }
 func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
-	if a.resuming {
+	if a.resuming && !a.resumeAfterJoin {
 		if err := a.resume(ctx); err != nil {
 			return err
 		}
 		a.resuming = false
 	}
+	if e.Startup != nil && a.operation != nil {
+		if err := a.startPending(ctx, *e.Startup); err != nil {
+			return err
+		}
+	}
+	if e.Landing != nil {
+		if e.Landing.Nonce == "" || e.Landing.Nonce != value(a.worker.LaunchNonce) {
+			return errors.New("Managed link refused: stale launch.")
+		}
+		lander, ok := a.app.(interface {
+			Land(context.Context, string, string) error
+		})
+		if !ok {
+			return adapter.ErrUnsupported
+		}
+		return lander.Land(ctx, e.Landing.RequestID, e.Landing.Prompt)
+	}
+	if e.Startup != nil && a.operation == nil {
+		w := cloneWorker(a.worker)
+		w.LaunchNonce = nil
+		if e.Startup.Purpose == "server_start" {
+			switch e.Startup.RestartPolicy {
+			case "on":
+				w.RunSwitch = "run"
+			case "off":
+				w.RunSwitch = "stopped"
+			case "last_state":
+			default:
+				return errors.New("invalid restart policy")
+			}
+		}
+		if w.RunSwitch == "stopped" {
+			w.State = "stopped"
+			w.SubState = nil
+			w.Reason = nil
+			w.RecoveringSinceUS = nil
+			return a.write(ctx, w, nil)
+		}
+		if w.State != "needs_you" && w.State != "removed" {
+			nonce, err := a.startApp(ctx, w)
+			if err != nil {
+				return a.loseApp(ctx, err)
+			}
+			w.State = "starting"
+			w.SubState = nil
+			w.Reason = nil
+			w.RecoveringSinceUS = nil
+			w.LaunchNonce = &nonce
+			a.joined = false
+			if err = a.write(ctx, w, nil); err != nil {
+				return err
+			}
+		}
+	}
 	if e.PendingList != nil {
 		if err := a.store.pruneOutcomes(ctx, a.worker.MemberID, e.PendingList.FetchedAtUS, e.PendingList.IDs); err != nil {
 			return err
+		}
+		if !e.Connected {
+			if err := a.reportOutcomes(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	if e.Context != nil || e.Quota != nil {
@@ -243,7 +388,13 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 	if e.Connector != nil {
 		c := e.Connector
 		if joinedCurrentLaunch(value(a.worker.LaunchNonce), c.Nonce, c.RoomJoined) && c.Reachable {
+			if a.options.StartApp == nil {
+				if err := a.readJoinedModel(ctx); err != nil {
+					return err
+				}
+			}
 			a.joined = true
+			a.joinAlarm.clear()
 			if a.operation == nil && a.worker.RunSwitch == "run" && (a.worker.State == "starting" || a.worker.State == "recovering") {
 				w := cloneWorker(a.worker)
 				w.State = "running"
@@ -256,10 +407,6 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 				if err := a.write(ctx, w, nil); err != nil {
 					return err
 				}
-			}
-		} else if c.Nonce == value(a.worker.LaunchNonce) && !c.Reachable && a.worker.State == "running" {
-			if err := a.loseApp(ctx, errors.New("connector disconnected")); err != nil {
-				return err
 			}
 		}
 	}
@@ -291,14 +438,16 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 			return err
 		}
 		a.report(ctx)
-	} else if e.Heartbeat && a.reportPending {
-		a.report(ctx)
-	}
-	if e.RecoveryTick && a.worker.RunSwitch == "run" && a.worker.State == "recovering" && a.operation == nil {
-		if a.options.StartApp == nil {
-			return errors.New("concrete lifecycle is not installed")
+	} else if e.Heartbeat {
+		if a.reportPending {
+			a.report(ctx)
 		}
-		nonce, err := a.options.StartApp(ctx, cloneWorker(a.worker))
+		if err := a.reportOutcomes(ctx); err != nil {
+			return err
+		}
+	}
+	if e.RecoveryTick && a.worker.RunSwitch == "run" && a.worker.State == "recovering" && (a.operation == nil || a.resumeAfterJoin) {
+		nonce, err := a.startApp(ctx, cloneWorker(a.worker))
 		if err != nil {
 			return a.loseApp(ctx, err)
 		}
@@ -312,6 +461,9 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 	// A pending room request, Remove cleanup failure or unresolved native
 	// effect retries only on connect, never on unrelated commands or heartbeats.
 	if a.waitingConnect && !e.Connected {
+		return nil
+	}
+	if a.resumeAfterJoin {
 		return nil
 	}
 	if e.Connected {
@@ -340,6 +492,13 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		}
 	}
 }
+
+func (a *Actor) signalInput() {
+	select {
+	case a.input <- struct{}{}:
+	default:
+	}
+}
 func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) error {
 	w.UpdatedAtUS = a.options.Now().UTC().UnixMicro()
 	if err := a.store.save(ctx, &w, op); err != nil {
@@ -348,7 +507,7 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	changed := reportStateChanged(a.worker, w)
 	a.worker = w
 	a.operation = op
-	if changed {
+	if changed && !(op != nil && (op.Kind == "create" || op.Kind == "add_existing") && op.Commit.State != "committed" && w.State == "running") {
 		a.report(ctx)
 	}
 	return nil
@@ -414,7 +573,7 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 		return nil
 	}
 	if e.Kind == adapter.Idle || e.Kind == adapter.Busy {
-		if a.worker.State != "running" {
+		if a.worker.State != "running" && e.Kind != adapter.Busy {
 			return nil
 		}
 		sub := "idle"
@@ -422,11 +581,48 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 			sub = "busy"
 		}
 		w := cloneWorker(a.worker)
+		w.State = "running"
 		w.SubState = &sub
+		w.Reason = nil
+		w.RecoveringSinceUS = nil
 		return a.write(ctx, w, a.operation)
 	}
 	if e.Kind != adapter.Exited && e.Kind != adapter.Error {
 		return errors.New("unknown app event")
+	}
+	// Closing a failed process drains its independent stderr pipe before
+	// classification. The Claude result retains that bounded evidence source.
+	closed := false
+	if e.Kind == adapter.Error && a.appEvents != nil {
+		if err := a.app.Stop(ctx, a.subject()); err != nil {
+			return err
+		}
+		a.appEvents = nil
+		closed = true
+	}
+	if e.Kind == adapter.Error && a.app.Classify(e.Err) != adapter.Recoverable {
+		if !closed {
+			if err := a.app.Stop(ctx, a.subject()); err != nil {
+				return err
+			}
+		}
+		a.appEvents = nil
+		if err := a.loseApp(ctx, e.Err); err != nil {
+			return err
+		}
+		if a.resumeAfterJoin {
+			return a.failLostModelChange(ctx)
+		}
+		if a.operation != nil && (a.operation.Kind == "create" || a.operation.Kind == "add_existing" || a.operation.Kind == "clear" || a.operation.Kind == "start") {
+			if a.operation.Commit.State == "committed" {
+				return a.complete(ctx, "done", "", nil, false)
+			}
+			return a.beginUndo(ctx, value(a.worker.Reason))
+		}
+		return nil
+	}
+	if a.joinAlarm.fire != nil && !a.joined {
+		return a.joinFailed(ctx)
 	}
 	if a.operation != nil {
 		if a.operation.Kind == "create" || a.operation.Kind == "add_existing" || a.operation.Kind == "clear" || a.operation.Kind == "start" {
@@ -446,6 +642,12 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 			return a.complete(ctx, "done", "", nil, false)
 		}
 	}
+	if a.appEvents != nil {
+		if err := a.app.Stop(ctx, a.subject()); err != nil {
+			return err
+		}
+		a.appEvents = nil
+	}
 	return a.loseApp(ctx, e.Err)
 }
 func (a *Actor) loseApp(ctx context.Context, err error) error {
@@ -453,6 +655,7 @@ func (a *Actor) loseApp(ctx context.Context, err error) error {
 		return nil
 	}
 	w := cloneWorker(a.worker)
+	a.joinAlarm.clear()
 	w.SubState = nil
 	w.LaunchNonce = nil
 	a.joined = false
@@ -524,6 +727,22 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 	}
 	op := operationRecord{MemberID: c.MemberID, CommandID: c.ID, Kind: c.Kind, Args: append(json.RawMessage(nil), c.Args...), Phase: "forward", Steps: []journalStep{}, Snapshot: json.RawMessage(`{}`), Commit: roomCommit{State: "none"}, StartedAtUS: a.options.Now().UTC().UnixMicro()}
 	if c.Kind == "clear" || c.Kind == "change_model" {
+		if c.Kind == "change_model" && a.options.ModelStep == nil {
+			var args struct {
+				Model  string  `json:"model"`
+				Effort *string `json:"effort"`
+			}
+			if err := json.Unmarshal(c.Args, &args); err != nil {
+				return err
+			}
+			caps, err := a.app.Capabilities(ctx)
+			if err != nil {
+				return a.recordRefusal(ctx, c, err.Error())
+			}
+			if err = ValidateModel(caps, a.options.AppName, args.Model, args.Effort); err != nil {
+				return a.recordRefusal(ctx, c, err.Error())
+			}
+		}
 		snapshot := map[string]any{"model": a.worker.Model, "effort": a.worker.Effort}
 		if c.Kind == "clear" {
 			snapshot["subject"] = teamup.WorkerSubject{Namespace: value(a.worker.SubjectNamespace), Value: value(a.worker.SubjectValue)}

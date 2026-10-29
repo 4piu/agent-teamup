@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -407,8 +408,8 @@ func TestListModelsDecodesRowsAndRefusesMalformedOnes(t *testing.T) {
 		s.answer(t, success(id, answer))
 		return <-done
 	}
-	got := list(`{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"d","supportsEffort":true},{"value":"haiku","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku","description":"d"}]}`)
-	if got.err != nil || len(got.models) != 2 || got.models[0] != (ModelOption{Value: "default", ResolvedModel: "claude-opus-5-5", DisplayName: "Default (recommended)"}) {
+	got := list(`{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"d","supportsEffort":true,"supportedEffortLevels":["low","high"]},{"value":"haiku","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku","description":"d"}]}`)
+	if got.err != nil || len(got.models) != 2 || !reflect.DeepEqual(got.models[0], ModelOption{Value: "default", ResolvedModel: "claude-opus-5-5", DisplayName: "Default (recommended)", Efforts: []string{"low", "high"}}) {
 		t.Fatalf("models=%+v err=%v", got.models, got.err)
 	}
 	if got = list(`{"models":[{"value":"haiku","displayName":"Haiku"}]}`); got.err == nil {
@@ -444,7 +445,7 @@ type pipedClaude struct {
 	answers io.WriteCloser
 }
 
-func newPipedClaude(t *testing.T) *pipedClaude {
+func newPipedClaude(t *testing.T, configure ...func(*Controller)) *pipedClaude {
 	t.Helper()
 	inputReader, inputWriter, err := os.Pipe()
 	if err != nil {
@@ -454,6 +455,9 @@ func newPipedClaude(t *testing.T) *pipedClaude {
 	controller := &Controller{
 		stdin: inputWriter, deliveries: make(map[string]*delivery), controls: make(map[string]chan controlOutcome),
 		capabilities: make(map[string]bool), notify: make(chan struct{}), done: make(chan struct{}), closeGrace: time.Second,
+	}
+	for _, apply := range configure {
+		apply(controller)
 	}
 	go controller.readLoop(outputReader)
 	t.Cleanup(func() {

@@ -52,6 +52,8 @@ type LaunchOptions struct {
 	Environment       []string
 	ExpectedSessionID string
 	CloseGrace        time.Duration
+	Managed           bool
+	Observe           func(kind string, err error)
 }
 
 type Receipt struct {

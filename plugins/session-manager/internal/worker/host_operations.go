@@ -103,6 +103,8 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 	case "stop_old", "stop_app":
 		effectErr = a.app.Stop(ctx, a.subject())
 		if effectErr == nil {
+			a.appEvents = nil
+			a.joinAlarm.clear()
 			w.LaunchNonce = nil
 			a.joined = false
 			if op.Kind == "stop" {
@@ -113,10 +115,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 			}
 		}
 	case "start_app":
-		if a.options.StartApp == nil {
-			return true, errors.New("concrete lifecycle is not installed")
-		}
-		nonce, err := a.options.StartApp(ctx, w)
+		nonce, err := a.startApp(ctx, w)
 		effectErr = err
 		if err == nil {
 			w.LaunchNonce = &nonce
@@ -136,10 +135,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 	case "abort":
 		effectErr = a.app.AbortTurn(ctx, a.subject())
 	case "set_model", "read_back":
-		if a.options.ModelStep == nil {
-			return true, errors.New("concrete model change is not installed")
-		}
-		model, effort, err := a.options.ModelStep(ctx, step, w, op.Args)
+		model, effort, err := a.modelStep(ctx, step, w, op.Args)
 		effectErr = err
 		if err == nil && step == "read_back" {
 			w.Model = &model
@@ -162,6 +158,12 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		return true, fmt.Errorf("unknown operation step %q", step)
 	}
 	if effectErr != nil {
+		if step == "set_model" && a.options.ModelStep == nil {
+			op.Steps[index].Status = "done"
+			if err := a.write(ctx, w, &op); err != nil {
+				return true, err
+			}
+		}
 		return a.effectFailed(ctx, effectErr)
 	}
 	op.Steps[index].Status = "done"
@@ -440,6 +442,9 @@ func (a *Actor) undoEffect(ctx context.Context, step string) error {
 	case "reserve", "rebind", "adopt", "await_join", "report_running", "snapshot", "read_back":
 		return nil
 	case "create_conversation":
+		if a.app.ID() == "claude-stream-json" {
+			return nil
+		}
 		err := a.app.DeleteSession(ctx, a.subject())
 		if op.Kind == "create" && errors.Is(err, adapter.ErrUnsupported) {
 			return a.app.ArchiveSession(ctx, a.subject())
@@ -450,9 +455,6 @@ func (a *Actor) undoEffect(ctx context.Context, step string) error {
 	case "stop_old":
 		if a.worker.RunSwitch != "run" {
 			return nil
-		}
-		if a.options.StartApp == nil {
-			return errors.New("concrete lifecycle is not installed")
 		}
 		var snapshot struct {
 			Subject       teamup.WorkerSubject `json:"subject"`
@@ -466,7 +468,7 @@ func (a *Actor) undoEffect(ctx context.Context, step string) error {
 		w.SubjectValue = &snapshot.Subject.Value
 		w.Model = snapshot.Model
 		w.Effort = snapshot.Effort
-		nonce, err := a.options.StartApp(ctx, w)
+		nonce, err := a.startApp(ctx, w)
 		if err != nil {
 			return err
 		}
@@ -484,7 +486,9 @@ func (a *Actor) undoEffect(ctx context.Context, step string) error {
 		if err := json.Unmarshal(op.Snapshot, &snapshot); err != nil {
 			return err
 		}
-		return a.app.SetModel(ctx, a.subject(), snapshot.Model, snapshot.Effort)
+		bounded, cancel := context.WithTimeout(ctx, appStartTimeout)
+		defer cancel()
+		return a.app.SetModel(bounded, a.subject(), snapshot.Model, snapshot.Effort)
 	default:
 		return fmt.Errorf("step %s has no undo", strings.TrimSpace(step))
 	}

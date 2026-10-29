@@ -1,225 +1,196 @@
+// Package claudedriver serves host.md §8's authenticated managed link. Native
+// calls and worker state stay in the actor reached through Handler.
 package claudedriver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+	"github.com/google/uuid"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
-	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
-const (
-	maximumFrame       = 24 << 10
-	maximumConnections = 32
-	handshakeTimeout   = 2 * time.Second
-)
+const maximumFrame = 524288
 
-// Server exposes one driver through a private, same-UID Unix socket. Each
-// connection carries exactly one request and response; reconnect/replay safety
-// is owned by Driver rather than by transport state.
+type Frame struct {
+	Type         string `json:"type"`
+	Protocol     int    `json:"protocol,omitempty"`
+	MemberID     string `json:"member_id,omitempty"`
+	LaunchNonce  string `json:"launch_nonce,omitempty"`
+	Room         string `json:"room,omitempty"`
+	RequestID    string `json:"request_id,omitempty"`
+	BatchID      string `json:"batch_id,omitempty"`
+	Priority     string `json:"priority,omitempty"`
+	Prompt       string `json:"prompt,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	ReceiptState string `json:"receipt_state,omitempty"`
+}
+type Handler func(context.Context, Frame) Frame
 type Server struct {
-	listener       *net.UnixListener
-	path           string
-	driver         *Driver
-	ctx            context.Context
-	cancel         context.CancelFunc
-	limit          chan struct{}
-	contextMu      sync.RWMutex
-	managedContext *teamup.ManagedContext
-
-	closeOnce sync.Once
-	wg        sync.WaitGroup
+	listener    *net.UnixListener
+	path        string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	handler     Handler
+	wg          sync.WaitGroup
+	mu          sync.Mutex
+	connections map[*net.UnixConn]struct{}
+	once        sync.Once
 }
 
-func Listen(ctx context.Context, runtimeDirectory string, driver *Driver) (*Server, error) {
-	if ctx == nil || driver == nil {
-		return nil, errors.New("driver context and implementation are required")
+func Listen(ctx context.Context, path string, handle Handler) (*Server, error) {
+	if ctx == nil || handle == nil || !filepath.IsAbs(path) {
+		return nil, errors.New("managed link dependencies are required")
 	}
-	if err := validatePrivateDirectory(runtimeDirectory); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	var entropy [16]byte
-	if _, err := rand.Read(entropy[:]); err != nil {
-		return nil, errors.New("generate Claude driver socket name")
+	// A socket left by a dead host is never an app/process adoption authority.
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return nil, errors.New("managed link path is not a socket")
+		}
+		c, e := net.DialTimeout("unix", path, time.Second)
+		if e == nil {
+			c.Close()
+			return nil, errors.New("managed link is already running")
+		}
+		if err = os.Remove(path); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
-	path := filepath.Join(runtimeDirectory, "claude-driver-"+hex.EncodeToString(entropy[:])+".sock")
-	if len(path) > 100 {
-		return nil, errors.New("Claude driver socket path is too long")
-	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		return nil, errors.New("listen on Claude driver socket")
+		return nil, err
 	}
-	listener.SetUnlinkOnClose(true)
-	if err = os.Chmod(path, 0o600); err != nil {
-		_ = listener.Close()
-		return nil, errors.New("protect Claude driver socket")
+	l.SetUnlinkOnClose(true)
+	if err = os.Chmod(path, 0600); err != nil {
+		l.Close()
+		return nil, err
 	}
-	serverCtx, cancel := context.WithCancel(ctx)
-	server := &Server{listener: listener, path: path, driver: driver, ctx: serverCtx, cancel: cancel, limit: make(chan struct{}, maximumConnections)}
-	server.wg.Add(1)
-	go server.accept()
-	return server, nil
+	lifetime, cancel := context.WithCancel(ctx)
+	s := &Server{listener: l, path: path, ctx: lifetime, cancel: cancel, handler: handle, connections: map[*net.UnixConn]struct{}{}}
+	s.wg.Add(1)
+	go s.accept()
+	return s, nil
 }
-
-func (server *Server) Path() string { return server.path }
-
-// Execute runs one delivery request through the same driver the private socket
-// serves, in process: the manager's own direct messages take exactly the path a
-// room delivery does, with the same replay protection and recording.
-func (server *Server) Execute(ctx context.Context, request Request) Response {
-	return server.driver.Execute(ctx, request)
-}
-
-func (server *Server) SetManagedContext(value teamup.ManagedContext) error {
-	if value.SessionHandle == "" || value.SubjectNamespace != "claude" || value.SubjectValue != server.driver.sessionID || value.Owner.BindingID != server.driver.bindingID || value.Owner.ControlMode != "managed" || value.Owner.Revision < 1 {
-		return errors.New("invalid managed Claude bootstrap context")
-	}
-	server.contextMu.Lock()
-	defer server.contextMu.Unlock()
-	if server.managedContext != nil && (server.managedContext.SubjectValue != value.SubjectValue || server.managedContext.Owner != value.Owner) {
-		return errors.New("managed Claude acquisition changed")
-	}
-	server.managedContext = &value
-	return nil
-}
-
-func (server *Server) Close() error {
-	var result error
-	server.closeOnce.Do(func() {
-		server.cancel()
-		result = server.listener.Close()
-		server.wg.Wait()
+func (s *Server) Path() string { return s.path }
+func (s *Server) Close() error {
+	var err error
+	s.once.Do(func() {
+		s.cancel()
+		err = s.listener.Close()
+		s.mu.Lock()
+		for c := range s.connections {
+			c.Close()
+		}
+		s.mu.Unlock()
+		s.wg.Wait()
 	})
-	if errors.Is(result, net.ErrClosed) {
+	if errors.Is(err, net.ErrClosed) {
 		return nil
 	}
-	return result
+	return err
 }
-
-func (server *Server) accept() {
-	defer server.wg.Done()
+func (s *Server) accept() {
+	defer s.wg.Done()
 	for {
-		connection, err := server.listener.AcceptUnix()
+		c, err := s.listener.AcceptUnix()
 		if err != nil {
 			return
 		}
-		select {
-		case server.limit <- struct{}{}:
-			server.wg.Add(1)
-			go server.serve(connection)
+		s.mu.Lock()
+		if s.ctx.Err() != nil {
+			s.mu.Unlock()
+			c.Close()
+			return
+		}
+		s.connections[c] = struct{}{}
+		s.wg.Add(1)
+		s.mu.Unlock()
+		go s.serve(c)
+	}
+}
+func (s *Server) serve(c *net.UnixConn) {
+	defer s.wg.Done()
+	defer c.Close()
+	defer func() { s.mu.Lock(); delete(s.connections, c); s.mu.Unlock() }()
+	if validatePeerUID(c) != nil {
+		return
+	}
+	reader := bufio.NewScanner(c)
+	reader.Buffer(make([]byte, 4096), maximumFrame+1)
+	write := func(f Frame) bool {
+		c.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		err := json.NewEncoder(c).Encode(f)
+		c.SetWriteDeadline(time.Time{})
+		return err == nil
+	}
+	read := func() (Frame, bool) {
+		if !reader.Scan() {
+			return Frame{}, false
+		}
+		raw := reader.Bytes()
+		if len(raw) > maximumFrame || !utf8.Valid(raw) {
+			return Frame{}, false
+		}
+		var f Frame
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		if d.Decode(&f) != nil {
+			return Frame{}, false
+		}
+		var trailing any
+		if !errors.Is(d.Decode(&trailing), io.EOF) {
+			return Frame{}, false
+		}
+		return f, true
+	}
+	c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	hello, ok := read()
+	if !ok || hello.Type != "hello" || hello.Protocol != 1 || hello.MemberID == "" || len(hello.LaunchNonce) != 64 {
+		write(Frame{Type: "refused", Reason: "protocol"})
+		return
+	}
+	response := s.handler(s.ctx, hello)
+	if !write(response) || response.Type != "welcome" {
+		return
+	}
+	c.SetReadDeadline(time.Time{})
+	for {
+		f, ok := read()
+		if !ok {
+			return
+		}
+		switch f.Type {
+		case "joined":
+		case "status":
+			if f.Room != "connected" && f.Room != "lost" {
+				return
+			}
+		case "land":
+			id, e := uuid.Parse(f.RequestID)
+			if e != nil || id.String() != f.RequestID || f.Prompt == "" || len(f.BatchID) < 5 || f.BatchID[:4] != "bat_" || (f.Priority != "normal" && f.Priority != "urgent") {
+				return
+			}
 		default:
-			_ = connection.Close()
+			return
+		}
+		f.MemberID = hello.MemberID
+		f.LaunchNonce = hello.LaunchNonce
+		result := s.handler(s.ctx, f)
+		if f.Type == "land" && !write(result) {
+			return
 		}
 	}
-}
-
-func (server *Server) serve(connection *net.UnixConn) {
-	defer server.wg.Done()
-	defer func() { <-server.limit }()
-	defer connection.Close()
-	if err := validatePeerUID(connection); err != nil {
-		return
-	}
-	_ = connection.SetReadDeadline(time.Now().Add(handshakeTimeout))
-	reader := bufio.NewReaderSize(connection, maximumFrame+1)
-	var request Request
-	if err := readFrame(reader, &request); err != nil {
-		return
-	}
-	_ = connection.SetReadDeadline(time.Time{})
-	var response Response
-	if request.Method == "managed-context" {
-		server.contextMu.RLock()
-		value := server.managedContext
-		server.contextMu.RUnlock()
-		response = failure(request, "managed_context_unavailable", "The exact managed acquisition is not armed for room attachment.")
-		if request.Version == ProtocolVersion && request.BindingID == server.driver.bindingID && request.NativeSessionID == server.driver.sessionID && request.InputID == "" && request.CommandUUID == "" && request.Text == "" && value != nil {
-			response = Response{Version: ProtocolVersion, NativeSessionID: request.NativeSessionID, Outcome: "succeeded", ManagedContext: value}
-		}
-	} else if request.Method == MethodStatus {
-		// Exact binding and session, and nothing else, before reading this
-		// driver's own controller; the answer is the controller's view now.
-		response = failure(request, "invalid_request", "the private Claude status request was rejected")
-		if request.Version == ProtocolVersion && request.BindingID == server.driver.bindingID && request.NativeSessionID == server.driver.sessionID && request.InputID == "" && request.CommandUUID == "" && request.Text == "" {
-			response = statusResponse(request.NativeSessionID, server.driver.control.Activity(),
-				time.Now().UTC().Format(time.RFC3339Nano), RuntimeFrom(server.driver.control.Runtime()))
-		}
-	} else {
-		response = server.driver.Execute(server.ctx, request)
-	}
-	_ = connection.SetWriteDeadline(time.Now().Add(handshakeTimeout))
-	_ = writeFrame(connection, response)
-}
-
-func readFrame(reader *bufio.Reader, target any) error {
-	line, err := reader.ReadBytes('\n')
-	if err != nil || len(line) == 0 {
-		return errors.New("read bounded Claude driver frame")
-	}
-	decoder := json.NewDecoder(strings.NewReader(string(line)))
-	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(target); err != nil {
-		return errors.New("decode Claude driver frame")
-	}
-	var trailing any
-	if err = decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return errors.New("decode trailing Claude driver data")
-	}
-	return nil
-}
-
-// statusResponse is the status answer with the stream's runtime, or with
-// the activity alone if the runtime would not fit one bounded frame.
-func statusResponse(sessionID, status, observedAt string, runtime *Runtime) Response {
-	response := Response{Version: ProtocolVersion, NativeSessionID: sessionID, Outcome: "succeeded",
-		Status: status, ObservedAt: observedAt, Runtime: runtime}
-	if data, err := json.Marshal(response); err != nil || len(data)+1 > maximumFrame {
-		response.Runtime = nil
-	}
-	return response
-}
-
-func writeFrame(writer io.Writer, value any) error {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return errors.New("encode bounded Claude driver frame")
-	}
-	data = append(data, '\n')
-	for len(data) > 0 {
-		written, writeErr := writer.Write(data)
-		if writeErr != nil {
-			return errors.New("write Claude driver frame")
-		}
-		if written == 0 {
-			return io.ErrShortWrite
-		}
-		data = data[written:]
-	}
-	return nil
-}
-
-func validatePrivateDirectory(path string) error {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return errors.New("Claude driver directory must be canonical and absolute")
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("Claude driver directory is not private")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Getuid()) {
-		return errors.New("Claude driver directory has the wrong owner")
-	}
-	return nil
 }

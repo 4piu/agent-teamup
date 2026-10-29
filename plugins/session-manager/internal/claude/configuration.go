@@ -23,6 +23,7 @@ type ModelOption struct {
 	Value         string
 	ResolvedModel string
 	DisplayName   string
+	Efforts       []string
 }
 
 // AppliedSettings is get_settings' applied model and effort for the
@@ -76,9 +77,82 @@ func (c *Controller) ListModels(ctx context.Context) ([]ModelOption, error) {
 			return nil, &ControllerError{Kind: ErrorProtocol, Operation: "list_models", Message: "a model row is malformed"}
 		}
 		option.Value, option.ResolvedModel, option.DisplayName = value, resolved, display
+		if raw, present := row["supportsEffort"]; present {
+			var supported bool
+			if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &supported) != nil {
+				return nil, &ControllerError{Kind: ErrorProtocol, Operation: "list_models", Message: "a model's effort capability is malformed"}
+			}
+			if supported {
+				if json.Unmarshal(row["supportedEffortLevels"], &option.Efforts) != nil || len(option.Efforts) == 0 {
+					return nil, &ControllerError{Kind: ErrorProtocol, Operation: "list_models", Message: "a model's effort levels are missing"}
+				}
+				seen := map[string]bool{}
+				for _, effort := range option.Efforts {
+					if effort == "" || !utf8.ValidString(effort) || bytes.IndexByte([]byte(effort), 0) >= 0 || seen[effort] {
+						return nil, &ControllerError{Kind: ErrorProtocol, Operation: "list_models", Message: "a model's effort levels are malformed"}
+					}
+					seen[effort] = true
+				}
+			}
+		}
 		options = append(options, option)
 	}
 	return options, nil
+}
+
+// ApplyEffort is the model-free native primitive observed in the P6 Claude
+// probe: apply_flag_settings {settings:{effortLevel}}, then get_settings.
+// The adapter validates against a fresh ListModels before calling this: Claude
+// itself acknowledges invalid levels, so a success answer is never proof that
+// an effort was applied. The returned pair is deliberately unjudged.
+func (c *Controller) ApplyEffort(ctx context.Context, effort string) (AppliedSettings, error) {
+	if effort == "" || !utf8.ValidString(effort) || bytes.IndexByte([]byte(effort), 0) >= 0 {
+		return AppliedSettings{}, &ControllerError{Kind: ErrorProtocol, Operation: "apply_flag_settings", Message: "the effort name is invalid", DefiniteNoEffect: true}
+	}
+	return c.applyFlags(ctx, map[string]any{"effortLevel": effort})
+}
+
+// ApplyModelSettings is host.md §9's atomic native flag request. Its caller
+// validates user choices first and judges only the subsequent read-back pair.
+func (c *Controller) ApplyModelSettings(ctx context.Context, model string, effort *string) (AppliedSettings, error) {
+	if model == "" {
+		return AppliedSettings{}, errors.New("model is required")
+	}
+	settings := map[string]any{"model": model, "effortLevel": effort}
+	return c.applyFlags(ctx, settings)
+}
+
+func (c *Controller) applyFlags(ctx context.Context, settings map[string]any) (AppliedSettings, error) {
+	if err := ctx.Err(); err != nil {
+		return AppliedSettings{}, &ControllerError{Kind: ErrorTimeout, Operation: "apply_flag_settings", Message: "cancelled before native input", DefiniteNoEffect: true, Cause: err}
+	}
+	c.mu.Lock()
+	if err := c.readyLocked("apply_flag_settings"); err != nil {
+		c.mu.Unlock()
+		return AppliedSettings{}, err
+	}
+	if c.configuring || !c.idleLocked() {
+		c.mu.Unlock()
+		return AppliedSettings{}, &ControllerError{Kind: ErrorProtocol, Operation: "apply_flag_settings", Message: "the native session is not idle", DefiniteNoEffect: true, Cause: ErrNotIdle}
+	}
+	c.configuring = true
+	c.mu.Unlock()
+	defer func() { c.mu.Lock(); c.configuring = false; c.mu.Unlock() }()
+	outcome, session, err := c.request(ctx, "apply_flag_settings", map[string]any{"subtype": "apply_flag_settings", "settings": settings})
+	if err != nil {
+		return AppliedSettings{}, err
+	}
+	if outcome.subtype != "success" {
+		return AppliedSettings{}, &ControllerError{Kind: ErrorProtocol, Operation: "apply_flag_settings", Message: "Claude refused the effort", OutcomeUnknown: true}
+	}
+	applied, err := c.GetAppliedSettings(ctx)
+	if err != nil {
+		return AppliedSettings{}, err
+	}
+	if applied.SessionID != session {
+		return AppliedSettings{}, &ControllerError{Kind: ErrorProtocol, Operation: "apply_flag_settings", Message: "the session changed during the switch", OutcomeUnknown: true}
+	}
+	return applied, nil
 }
 
 // GetAppliedSettings reads the session's applied model and effort
@@ -166,7 +240,7 @@ func (c *Controller) readyLocked(operation string) error {
 		return &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "the native process has exited", DefiniteNoEffect: true}
 	default:
 	}
-	if !c.initialized || c.sessionID == "" {
+	if (!c.initialized || c.sessionID == "") && operation != "list_models" && operation != "get_settings" && !(c.managed && c.sessionID != "" && operation == "apply_flag_settings") {
 		return &ControllerError{Kind: ErrorProtocol, Operation: operation, Message: "the native session is not initialized", DefiniteNoEffect: true}
 	}
 	return nil

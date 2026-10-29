@@ -195,3 +195,146 @@ func TestActorReporterConformsToPinnedWireSchema(t *testing.T) {
 		}
 	}
 }
+
+// A second fetch can queue several commands behind a blocked native call on
+// one worker while another worker completes. The host must not wait for the
+// first worker's actor mailbox or receipt before dispatching the second one.
+func TestAsyncHostFetchKeepsIndependentWorkerMoving(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	s, _ := openActorStore(t)
+	for _, member := range []string{"first", "second"} {
+		w := sampleWorker()
+		w.MemberID, w.RunSwitch, w.State = member, "run", "running"
+		w.SubState, w.Model = stringPtr("idle"), stringPtr("old")
+		if err := s.save(ctx, &w, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	room := &hostRoom{}
+	factory := func(ctx context.Context, w WorkerRecord) (*Actor, error) {
+		return newActor(ctx, s, w, &actorApp{}, room, ActorOptions{AppName: "Claude Code", ModelStep: func(ctx context.Context, step string, _ WorkerRecord, _ json.RawMessage) (string, *string, error) {
+			if step == "set_model" {
+				close(entered)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return "", nil, ctx.Err()
+				}
+			}
+			return "new", nil, nil
+		}})
+	}
+	h, err := NewHost(ctx, s, room, factory, func(context.Context, teamup.HostCommand) (WorkerRecord, error) {
+		t.Fatal("unexpected reserve")
+		return WorkerRecord{}, nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	defer close(release)
+	h.EnableAsyncDispatch()
+	change := teamup.HostCommand{ID: "change", MemberID: "first", Kind: "change_model", Args: json.RawMessage(`{"model":"new","effort":null}`)}
+	room.commands = []teamup.HostCommand{change}
+	if err := h.Connect(ctx, teamup.HostCapabilityReport{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	room.commands = []teamup.HostCommand{change, {ID: "stop-first", MemberID: "first", Kind: "stop", Args: json.RawMessage(`{}`)}, {ID: "stop-second", MemberID: "second", Kind: "stop", Args: json.RawMessage(`{}`)}}
+	if err := h.Fetch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// This barrier is on the other actor only, with the first still blocked.
+	v, err := h.Link(ctx, "second", ActorEvent{})
+	if err != nil || v.Worker.State != "stopped" {
+		t.Fatal(v, err)
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.results["stop-second"].Outcome != "done" || room.results["stop-first"].Outcome != "" {
+		t.Fatal(room.results)
+	}
+}
+
+func TestCreateFailureBeforeReserveIsDurableWithoutActor(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openActorStore(t)
+	room := &hostRoom{}
+	h, err := NewHost(ctx, s, room, func(context.Context, WorkerRecord) (*Actor, error) {
+		t.Fatal("reserved actor for failed model")
+		return nil, nil
+	}, func(context.Context, teamup.HostCommand) (WorkerRecord, error) {
+		return WorkerRecord{}, Fail("native model-list refusal")
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	c := cmd("create", "create")
+	if err = h.Dispatch(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.loadOutcome(ctx, c.ID)
+	if err != nil || o.Outcome != "failed" || o.AckedAtUS == nil {
+		t.Fatal(o, err)
+	}
+	if _, err = s.loadWorker(ctx, c.MemberID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("worker reserved", err)
+	}
+}
+
+func TestWorkerReportFailureRetriesOnlyAtItsFrozenTrigger(t *testing.T) {
+	for _, row := range []struct {
+		name              string
+		failure           error
+		heartbeat, change int
+		log               string
+	}{
+		{"transport", errors.New("offline"), 2, 3, ""},
+		{"server", &teamup.ResponseError{Status: 503, Code: "unavailable", Message: "later"}, 2, 3, ""},
+		{"input", &teamup.ResponseError{Status: 422, Code: "invalid_report", Message: "bad state"}, 1, 2, "Worker report refused: invalid_report bad state."},
+		{"removed", &teamup.ResponseError{Status: 409, Code: "member_removed", Message: "removed"}, 1, 1, ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			s, _ := openActorStore(t)
+			w := sampleWorker()
+			w.RunSwitch, w.State = "run", "running"
+			w.SubState = stringPtr("idle")
+			if err := s.save(context.Background(), &w, nil); err != nil {
+				t.Fatal(err)
+			}
+			room := &actorRoom{reportErr: row.failure}
+			var logs []string
+			a, err := NewActor(context.Background(), s, w.MemberID, &actorApp{}, room, ActorOptions{AppName: "Claude Code", Log: func(s string) { logs = append(logs, s) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			mustEvent(t, a, ActorEvent{Connected: true})
+			mustEvent(t, a, ActorEvent{Heartbeat: true})
+			room.mu.Lock()
+			n := len(room.reports)
+			room.reportErr = nil
+			room.mu.Unlock()
+			if n != row.heartbeat {
+				t.Fatal("heartbeat attempts", n, row.heartbeat)
+			}
+			mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
+			room.mu.Lock()
+			n = len(room.reports)
+			room.mu.Unlock()
+			if n != row.change {
+				t.Fatal("changed report attempts", n, row.change)
+			}
+			if row.log != "" && (len(logs) != 1 || logs[0] != row.log) {
+				t.Fatal(logs)
+			}
+		})
+	}
+}

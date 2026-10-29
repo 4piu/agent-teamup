@@ -65,22 +65,36 @@ func (o FailureObservation) Failure(stderr string) error {
 type NativeFailure struct {
 	auth        bool
 	unavailable bool
+	stderr      *boundedBuffer
 }
 
-func (*NativeFailure) Error() string                   { return "Claude returned an error result" }
-func (e *NativeFailure) AuthenticationFailed() bool    { return e != nil && e.auth }
-func (e *NativeFailure) ConversationUnavailable() bool { return e != nil && e.unavailable }
+func (*NativeFailure) Error() string                { return "Claude returned an error result" }
+func (e *NativeFailure) AuthenticationFailed() bool { return e != nil && e.auth }
+func (e *NativeFailure) ConversationUnavailable() bool {
+	if e == nil || !e.unavailable {
+		return false
+	}
+	if e.stderr != nil {
+		return strings.Contains(e.stderr.String(), "No conversation found with session ID")
+	}
+	return true
+}
 
-// NativeFailure returns the current structured failure independently of the
-// legacy manager's text-based result classification. The new adapter consumes
-// this snapshot; no lifecycle action or state transition happens here.
+// NativeFailure preserves the structured result and its bounded stderr source.
+// The pipes are read independently; Stop drains stderr before the actor makes
+// its final classification, so a diagnostic arriving after the result is kept.
 func (c *Controller) NativeFailure() error {
 	c.mu.Lock()
-	observation := c.failureObservation
-	c.mu.Unlock()
-	stderr := ""
-	if c.stderr != nil {
-		stderr = c.stderr.String()
+	defer c.mu.Unlock()
+	if c.failureObservation.last == nil {
+		return nil
 	}
-	return observation.Failure(stderr)
+	result := *c.failureObservation.last
+	result.stderr = c.stderr
+	// Without a stderr pipe the structured result alone cannot prove that
+	// this conversation is unavailable.
+	if result.stderr == nil {
+		result.unavailable = false
+	}
+	return &result
 }

@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -31,7 +33,7 @@ func (a *Actor) workerReport() teamup.WorkerReport {
 // report sends the current observation once. State changes invoke it directly;
 // connect invokes it for every actor; heartbeat retries a failed send only.
 func (a *Actor) report(ctx context.Context) {
-	if a.worker.State == "removed" {
+	if a.worker.State == "removed" || a.reportRemoved {
 		a.reportPending = false
 		return
 	}
@@ -40,6 +42,15 @@ func (a *Actor) report(ctx context.Context) {
 		err = a.room.PutWorkerReport(ctx, a.worker.MemberID, body)
 	}
 	a.reportPending = err != nil
+	var refusal *teamup.ResponseError
+	if errors.As(err, &refusal) && refusal.Status >= 400 && refusal.Status < 500 {
+		a.reportPending = false
+		if refusal.Status == 409 && refusal.Code == "member_removed" {
+			a.reportRemoved = true
+		} else if a.options.Log != nil {
+			a.options.Log(fmt.Sprintf("Worker report refused: %s %s.", refusal.Code, refusal.Message))
+		}
+	}
 }
 func (a *Actor) reportOutcome(ctx context.Context, o outcomeRecord) {
 	_ = reportStoredOutcome(ctx, a.store, a.room, o, a.options.Now)

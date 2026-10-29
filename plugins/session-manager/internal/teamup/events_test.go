@@ -52,7 +52,9 @@ func TestWatchEventsReportsDurableEventsAndTheCursor(t *testing.T) {
 }
 
 func TestWatchEventsRefusesAnErrorStatusAndAMalformedEvent(t *testing.T) {
-	refused := &Client{http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return response(401, `{"error":{"code":"unauthorized"}}`), nil })}}
+	refused := &Client{http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return response(401, `{"error":{"code":"unauthorized"}}`), nil
+	})}}
 	var failure *ResponseError
 	if _, err := refused.WatchEvents(context.Background(), 0, func(Event) {}, func(int64) {}); !errors.As(err, &failure) || failure.Status != 401 {
 		t.Fatalf("status error = %v", err)

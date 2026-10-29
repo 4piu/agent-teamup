@@ -37,7 +37,7 @@ func TestSectionsBuildProfilesFromTemplatesAndMachineKeysFromThePluginFile(t *te
 	document, err := base.WithSections(
 		[]byte(`{"fast":{"adapter":"codex-app-server","model":"gpt-x","reasoning_effort":"low","sandbox":"read-only","approval_policy":"never","base_instructions":"Be brief.","allow_external_clients":true},
 		         "plain":{"adapter":"claude-stream-json","reasoning_effort":null}}`),
-		[]byte(`{"codex_binary":"/opt/codex","claude_binary":"/opt/claude","reconciliation_initial_backoff":"7s","turn_log_max_turns_per_worker":50,"managed_claude_launch_gap_ms":0}`))
+		[]byte(`{"codex_binary":"/opt/codex","claude_binary":"/opt/claude"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,12 +48,6 @@ func TestSectionsBuildProfilesFromTemplatesAndMachineKeysFromThePluginFile(t *te
 	}
 	if plain.ClaudeBinary != "/opt/claude" || plain.CodexBinary != "" || plain.ReasoningEffort != "" || plain.Sandbox != "danger-full-access" || plain.ApprovalPolicy != "never" {
 		t.Fatalf("plain = %+v", plain)
-	}
-	initial, _, err := document.ReconciliationBackoff()
-	gap, _ := document.ClaudeLaunchGap()
-	retention, _ := document.TurnLogRetention()
-	if err != nil || initial.Seconds() != 7 || gap != 0 || retention != 50 {
-		t.Fatalf("machine keys: %v %v %v %v", initial, gap, retention, err)
 	}
 	if _, old := document.Profiles["old"]; old {
 		t.Fatal("the old settings file leaked a profile")
@@ -90,15 +84,5 @@ func TestSectionsRefuseBadInputAndLeaveTheBaseUnchanged(t *testing.T) {
 	}
 	if len(base.Profiles) != 0 {
 		t.Fatal("the base changed")
-	}
-}
-
-func TestStateFileIsOneFixedNameInTheActiveDirectory(t *testing.T) {
-	if got := StateFile("/active"); got != filepath.Join("/active", DefaultStateFile) {
-		t.Fatalf("state file = %q", got)
-	}
-	base := baseDocument(t)
-	if _, err := base.WithSections(nil, []byte(`{"state_path":"db/manager.sqlite3"}`)); err == nil || !strings.Contains(err.Error(), "state_path") {
-		t.Fatalf("a state_path key in the plugin section = %v, want it refused as unknown", err)
 	}
 }

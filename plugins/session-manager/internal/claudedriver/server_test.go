@@ -3,143 +3,75 @@ package claudedriver
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 )
 
-func TestPrivateServerRoundTripAndReplay(t *testing.T) {
-	request := testRequest(t)
-	control := &fakeController{receipt: claude.Receipt{MessageID: request.CommandUUID, SessionID: testSession, State: "queued"}}
-	driver := newTestDriver(t, control)
-	server := listenTestServer(t, driver)
-
-	first := roundTrip(t, server.Path(), request)
-	second := roundTrip(t, server.Path(), request)
-	control.mu.Lock()
-	calls := control.calls
-	control.mu.Unlock()
-	if first.Outcome != "succeeded" || second != first || calls != 1 {
-		t.Fatalf("first = %+v, second = %+v, calls = %d", first, second, calls)
-	}
-	info, err := os.Stat(server.Path())
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode = %v, %v", info, err)
-	}
-}
-
-func TestPrivateServerRejectsUnknownAndMalformedFrames(t *testing.T) {
-	control := &fakeController{}
-	server := listenTestServer(t, newTestDriver(t, control))
-	for name, payload := range map[string]string{
-		"unknown":   `{"version":1,"unknown":true}` + "\n",
-		"malformed": strings.Repeat("x", maximumFrame) + "\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			connection, err := net.DialTimeout("unix", server.Path(), time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer connection.Close()
-			_ = connection.SetDeadline(time.Now().Add(time.Second))
-			if _, err = connection.Write([]byte(payload)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err = bufio.NewReader(connection).ReadBytes('\n'); err == nil {
-				t.Fatal("invalid request received a response")
-			}
-		})
-	}
-	control.mu.Lock()
-	calls := control.calls
-	control.mu.Unlock()
-	if calls != 0 {
-		t.Fatalf("native calls = %d", calls)
-	}
-}
-
-func TestPrivateServerPreservesWholeLargeInput(t *testing.T) {
-	request := testRequest(t)
-	request.Text = strings.Repeat("whole original input ", 5000)
-	control := &fakeController{receipt: claude.Receipt{MessageID: request.CommandUUID, SessionID: testSession, State: "queued"}}
-	server := listenTestServer(t, newTestDriver(t, control))
-	response := roundTrip(t, server.Path(), request)
-	if response.Outcome != "succeeded" {
-		t.Fatalf("large input rejected: %+v", response)
-	}
-}
-
-func TestListenRequiresPrivateOwnedDirectory(t *testing.T) {
-	directory := t.TempDir()
-	if err := os.Chmod(directory, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Listen(context.Background(), directory, newTestDriver(t, &fakeController{})); err == nil {
-		t.Fatal("public directory accepted")
-	}
-	nested := filepath.Join(directory, "missing")
-	if _, err := Listen(context.Background(), nested, newTestDriver(t, &fakeController{})); err == nil {
-		t.Fatal("missing directory accepted")
-	}
-}
-
-func listenTestServer(t *testing.T, driver *Driver) *Server {
-	t.Helper()
-	directory, err := os.MkdirTemp("", "tu-cd.")
+func TestManagedLinkProtocolAndCleanup(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "p6-link-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Remove(directory) })
-	if err := os.Chmod(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	server, err := Listen(context.Background(), directory, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := server.Close(); err != nil {
-			t.Errorf("close server: %v", err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	frames := make(chan Frame, 8)
+	path := filepath.Join(dir, "host-link.sock")
+	s, err := Listen(context.Background(), path, func(_ context.Context, f Frame) Frame {
+		frames <- f
+		if f.Type == "hello" {
+			if f.LaunchNonce != strings.Repeat("a", 64) {
+				return Frame{Type: "refused", Reason: "stale_launch"}
+			}
+			return Frame{Type: "welcome", Protocol: 1}
 		}
-		if _, err := os.Lstat(server.Path()); !os.IsNotExist(err) {
-			t.Errorf("driver socket remains after close: %v", err)
-		}
+		return Frame{Type: "land_result", RequestID: f.RequestID, ReceiptState: "queued"}
 	})
-	return server
-}
-
-func roundTrip(t *testing.T, path string, request Request) Response {
-	t.Helper()
-	connection, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer connection.Close()
-	_ = connection.SetDeadline(time.Now().Add(time.Second))
-	if err = writeFrame(connection, request); err != nil {
+	defer s.Close()
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal(info, err)
+	}
+	c, err := net.Dial("unix", path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var response Response
-	if err = readFrame(bufio.NewReader(connection), &response); err != nil {
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(time.Second))
+	enc := json.NewEncoder(c)
+	reader := bufio.NewReader(c)
+	enc.Encode(Frame{Type: "hello", Protocol: 1, MemberID: "mem_worker", LaunchNonce: strings.Repeat("a", 64)})
+	line, err := reader.ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != `{"type":"welcome","protocol":1}` {
+		t.Fatal(line, err)
+	}
+	enc.Encode(Frame{Type: "joined"})
+	enc.Encode(Frame{Type: "status", Room: "lost"})
+	enc.Encode(Frame{Type: "land", RequestID: "12345678-1234-4234-8234-123456789012", BatchID: "bat_test", Priority: "urgent", Prompt: "Hello"})
+	line, err = reader.ReadString('\n')
+	if err != nil || !strings.Contains(line, `"receipt_state":"queued"`) || strings.Contains(line, `reason`) {
+		t.Fatal(line, err)
+	}
+	for _, kind := range []string{"hello", "joined", "status", "land"} {
+		f := <-frames
+		if f.Type != kind || f.MemberID != "mem_worker" || f.LaunchNonce != strings.Repeat("a", 64) {
+			t.Fatal(f)
+		}
+	}
+	enc.Encode(Frame{Type: "unknown"})
+	if _, err = reader.ReadString('\n'); err == nil {
+		t.Fatal("unknown frame retained link")
+	}
+	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return response
-}
-
-// The in-process path runs the very driver the private socket serves: a replay
-// does not reach the controller twice.
-func TestInProcessExecuteIsTheSocketsDriver(t *testing.T) {
-	control := queuedController(t)
-	server := listenTestServer(t, newTestDriver(t, control))
-	request := testRequest(t)
-	first := server.Execute(context.Background(), request)
-	second := server.Execute(context.Background(), request)
-	if first.Outcome != "succeeded" || second != first || control.calls != 1 {
-		t.Fatalf("first=%+v second=%+v calls=%d", first, second, control.calls)
+	if _, err = os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("socket survived cleanup", err)
 	}
 }

@@ -200,10 +200,10 @@ func TestActorStateReferenceModel(t *testing.T) {
 				app.class = class
 				wantChange := false
 				if kind == adapter.Idle || kind == adapter.Busy {
-					if state == "running" {
+					if state == "running" || (state == "recovering" && kind == adapter.Busy) {
 						next := map[adapter.EventKind]string{adapter.Idle: "idle", adapter.Busy: "busy"}[kind]
-						wantChange = next != sub
-						sub = next
+						wantChange = state != "running" || next != sub
+						state, sub = "running", next
 					}
 				} else if state != "stopped" && state != "needs_you" {
 					next := "recovering"
@@ -290,20 +290,14 @@ func TestActorUndoAttemptsAndUnknownCreateAcrossRestart(t *testing.T) {
 	room.mu.Lock()
 	result := room.results["create"]
 	room.mu.Unlock()
-	if result.Outcome != "failed" || result.Text != "The host restarted during this command. Couldn't undo: removing the new conversation (the host restarted during this step)." {
+	if result.Outcome != "failed" || result.Text != "The host restarted during this command." {
 		t.Fatal(result)
 	}
 	if _, err := s.loadWorker(ctx, w.MemberID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("reserve was not undone", err)
 	}
-	var undo struct {
-		NotUndone []notUndoneStep `json:"not_undone"`
-	}
-	if err := json.Unmarshal(result.Result, &undo); err != nil {
-		t.Fatal(err)
-	}
-	if len(undo.NotUndone) != 1 || undo.NotUndone[0].Reason != "unknown_effect" {
-		t.Fatal(undo)
+	if len(result.Result) != 0 && string(result.Result) != "null" {
+		t.Fatal("Claude Create left an undo effect", string(result.Result))
 	}
 }
 
@@ -563,8 +557,8 @@ func TestActorCommandReferenceModel(t *testing.T) {
 					app.class = adapter.Class(rng.Intn(5))
 					event := adapter.Event{Kind: kind, Err: errors.New("native")}
 					if state != "stopped" && state != "needs_you" {
-						if kind == adapter.Busy && state == "running" {
-							sub = "busy"
+						if kind == adapter.Busy && (state == "running" || state == "recovering") {
+							state, sub = "running", "busy"
 						} else if kind == adapter.Idle && state == "running" {
 							sub = "idle"
 						} else if kind == adapter.Error || kind == adapter.Exited {
@@ -656,6 +650,7 @@ func TestActorUndoRetriesAreDurableAndReverseOrdered(t *testing.T) {
 	ctx := context.Background()
 	s, path := openActorStore(t)
 	w := sampleWorker()
+	w.Adapter = "codex-app-server"
 	w.State = "starting"
 	w.RunSwitch = "run"
 	w.SubjectNamespace = stringPtr("claude")
@@ -709,6 +704,8 @@ func TestActorUndoRetriesAreDurableAndReverseOrdered(t *testing.T) {
 	}
 }
 
+func (*undoActorApp) ID() string { return "codex-app-server" }
+
 type undoActorApp struct {
 	actorApp
 	failure error
@@ -728,6 +725,7 @@ func TestActorCrashAfterLastUndoAttemptDoesNotInventSuccess(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openActorStore(t)
 	w := sampleWorker()
+	w.Adapter = "codex-app-server"
 	text := "original failure"
 	op := operationRecord{MemberID: w.MemberID, CommandID: "create", Kind: "create", Args: []byte(`{}`), Phase: "undo", FailureText: &text, Steps: []journalStep{{Step: "reserve", Status: "done"}, {Step: "create_conversation", Status: "done", Attempts: 3}}, Snapshot: []byte(`{}`), Commit: roomCommit{State: "none"}, StartedAtUS: 1}
 	if err := s.save(ctx, &w, &op); err != nil {

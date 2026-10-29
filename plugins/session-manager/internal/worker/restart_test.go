@@ -19,6 +19,7 @@ type pendingApp struct {
 	err                                      error
 }
 
+func (a *pendingApp) ID() string { return "generic-app" }
 func (a *pendingApp) Stop(context.Context, adapter.Subject) error {
 	a.stops++
 	if a.err != nil {

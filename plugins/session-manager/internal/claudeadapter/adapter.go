@@ -1,0 +1,333 @@
+// Package claudeadapter implements host.md §9. One instance belongs to one
+// worker actor; the capability probe has its own short-lived controller.
+package claudeadapter
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/history/claudehistory"
+	"github.com/google/uuid"
+)
+
+const Namespace = "claude-code-session-v1"
+
+var ErrConversationUnavailable = errors.New("The conversation can't be opened. Clear it to start a new one, or remove the worker.")
+
+type Native interface {
+	ListModels(context.Context) ([]claude.ModelOption, error)
+	GetAppliedSettings(context.Context) (claude.AppliedSettings, error)
+	ApplyModelSettings(context.Context, string, *string) (claude.AppliedSettings, error)
+	Land(context.Context, string, string) error
+	Close(context.Context) error
+	Done() <-chan struct{}
+}
+type Launcher func(context.Context, claude.LaunchOptions) (Native, error)
+type Adapter struct {
+	Executable, ConfigDir, Project string
+	Launch                         Launcher
+	native                         Native
+	subject                        adapter.Subject
+	events                         <-chan adapter.Event
+	eventsDone                     <-chan struct{}
+	cancel                         context.CancelFunc
+}
+
+var _ adapter.Adapter = (*Adapter)(nil)
+
+func (a *Adapter) ID() string { return claude.AdapterID }
+func (a *Adapter) launch(ctx context.Context, o claude.LaunchOptions) (Native, error) {
+	if a.Launch != nil {
+		return a.Launch(ctx, o)
+	}
+	return claude.Launch(ctx, o)
+}
+func streamArgs() []string {
+	return []string{"--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json"}
+}
+func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: a.Project, Args: streamArgs(), CloseGrace: 5 * time.Second})
+	if err != nil {
+		return adapter.Capabilities{}, err
+	}
+	defer n.Close(context.Background())
+	models, err := n.ListModels(ctx)
+	if err != nil {
+		return adapter.Capabilities{}, err
+	}
+	settings, err := n.GetAppliedSettings(ctx)
+	if err != nil {
+		return adapter.Capabilities{}, err
+	}
+	candidates, err := a.candidates(ctx)
+	if err != nil {
+		return adapter.Capabilities{}, err
+	}
+	result := adapter.Capabilities{Models: []adapter.ModelChoice{}, DefaultModel: settings.Model, DefaultEffort: settings.Effort, RemoveOptions: []string{"keep"}, Candidates: candidates}
+	for _, m := range models {
+		efforts := append([]string{}, m.Efforts...)
+		result.Models = append(result.Models, adapter.ModelChoice{Model: m.Value, Efforts: efforts})
+	}
+	if err = n.Close(ctx); err != nil {
+		return adapter.Capabilities{}, err
+	}
+	if err = ctx.Err(); err != nil {
+		return adapter.Capabilities{}, err
+	}
+	return result, nil
+}
+func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
+	files, err := filepath.Glob(filepath.Join(a.ConfigDir, "projects", "*", "*.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	type item struct {
+		path     string
+		modified time.Time
+	}
+	list := make([]item, 0, len(files))
+	for _, p := range files {
+		info, e := os.Stat(p)
+		if e != nil {
+			return nil, e
+		}
+		if info.Mode().IsRegular() {
+			list = append(list, item{p, info.ModTime()})
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].modified.Equal(list[j].modified) {
+			return list[i].path < list[j].path
+		}
+		return list[i].modified.After(list[j].modified)
+	})
+	if len(list) > 200 {
+		list = list[:200]
+	}
+	result := []adapter.Candidate{}
+	for _, p := range list {
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		id := strings.TrimSuffix(filepath.Base(p.path), ".jsonl")
+		parsed, e := uuid.Parse(id)
+		if e != nil || parsed.String() != id {
+			continue
+		}
+		title, folder, e := claudehistory.Summary(ctx, p.path)
+		if e != nil {
+			return nil, e
+		}
+		if !filepath.IsAbs(folder) {
+			continue
+		}
+		result = append(result, adapter.Candidate{Conversation: id, Title: title, Folder: folder})
+	}
+	return result, nil
+}
+func (a *Adapter) Create(ctx context.Context, _ string, _ map[string]json.RawMessage) (adapter.Subject, error) {
+	if err := ctx.Err(); err != nil {
+		return adapter.Subject{}, err
+	}
+	id, err := uuid.NewRandom()
+	return adapter.Subject{Namespace: Namespace, Value: id.String()}, err
+}
+func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string, error) {
+	candidates, err := a.candidates(ctx)
+	if err != nil {
+		return adapter.Subject{}, "", err
+	}
+	for _, c := range candidates {
+		if c.Conversation == id {
+			exists, e := a.transcript(adapter.Subject{Namespace: Namespace, Value: id}, c.Folder)
+			if e != nil {
+				return adapter.Subject{}, "", e
+			}
+			if !exists {
+				return adapter.Subject{}, "", ErrConversationUnavailable
+			}
+			return adapter.Subject{Namespace: Namespace, Value: id}, c.Folder, nil
+		}
+	}
+	return adapter.Subject{}, "", ErrConversationUnavailable
+}
+func (a *Adapter) transcript(s adapter.Subject, folder string) (bool, error) {
+	id, e := uuid.Parse(s.Value)
+	if e != nil || id.String() != s.Value || s.Namespace != Namespace {
+		return false, ErrConversationUnavailable
+	}
+	slug := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, folder)
+	_, e = os.Stat(filepath.Join(a.ConfigDir, "projects", slug, s.Value+".jsonl"))
+	if errors.Is(e, os.ErrNotExist) {
+		return false, nil
+	}
+	return e == nil, e
+}
+func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if a.native != nil {
+		select {
+		case <-a.native.Done():
+			if err := a.Stop(ctx, a.subject); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, errors.New("Claude process is already running")
+		}
+	}
+	exists, err := a.transcript(l.Subject, l.Folder)
+	if err != nil {
+		return nil, err
+	}
+	args := streamArgs()
+	if l.Model != "" {
+		args = append(args, "--model", l.Model)
+	}
+	if l.Model != "" && l.Effort != nil {
+		args = append(args, "--effort", *l.Effort)
+	}
+	var approval, instructions string
+	if raw := l.Template["approval_policy"]; len(raw) > 0 {
+		if err = json.Unmarshal(raw, &approval); err != nil {
+			return nil, err
+		}
+	}
+	if raw := l.Template["base_instructions"]; len(raw) > 0 {
+		if err = json.Unmarshal(raw, &instructions); err != nil {
+			return nil, err
+		}
+	}
+	if approval != "" {
+		args = append(args, "--permission-mode", approval)
+	}
+	if instructions != "" {
+		args = append(args, "--append-system-prompt", instructions)
+	}
+	mode := "--session-id"
+	if exists {
+		mode = "--resume"
+	}
+	args = append(args, mode, l.Subject.Value)
+	lifetime, cancel := context.WithCancel(context.Background())
+	events, publish, eventsDone := nativeEvents(lifetime)
+	observe := func(kind string, err error) {
+		k, ok := map[string]adapter.EventKind{"busy": adapter.Busy, "idle": adapter.Idle, "error": adapter.Error, "exited": adapter.Exited}[kind]
+		if !ok {
+			return
+		}
+		publish(adapter.Event{Kind: k, Err: err})
+	}
+	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe})
+	if err != nil {
+		cancel()
+		<-eventsDone
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		cancel()
+		_ = n.Close(context.Background())
+		<-eventsDone
+		return nil, err
+	}
+	a.native, a.subject, a.events, a.cancel, a.eventsDone = n, l.Subject, events, cancel, eventsDone
+	return events, nil
+}
+func (a *Adapter) Attach(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if a.native == nil || a.subject != l.Subject {
+		return nil, errors.New("Claude process is not owned by this host")
+	}
+	select {
+	case <-a.native.Done():
+		return nil, errors.New("Claude process has exited")
+	default:
+		return a.events, nil
+	}
+}
+func (a *Adapter) Stop(ctx context.Context, s adapter.Subject) error {
+	if a.native == nil {
+		return nil
+	}
+	if a.subject != s {
+		return errors.New("Claude subject differs from the owned process")
+	}
+	a.cancel()
+	<-a.eventsDone
+	err := a.native.Close(ctx)
+	select {
+	case <-a.native.Done():
+		a.native = nil
+		a.events = nil
+		a.cancel = nil
+		return nil
+	default:
+		if err == nil {
+			err = errors.New("Claude process did not close")
+		}
+		return err
+	}
+}
+func (a *Adapter) SetModel(ctx context.Context, s adapter.Subject, model string, effort *string) error {
+	if a.native == nil || a.subject != s {
+		return errors.New("Claude process is not running")
+	}
+	_, err := a.native.ApplyModelSettings(ctx, model, effort)
+	return err
+}
+func (a *Adapter) ReadModel(ctx context.Context, s adapter.Subject) (string, *string, error) {
+	if a.native == nil || a.subject != s {
+		return "", nil, errors.New("Claude process is not running")
+	}
+	settings, err := a.native.GetAppliedSettings(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	if settings.Model == nil {
+		return "", nil, errors.New("Claude did not report a model")
+	}
+	return *settings.Model, settings.Effort, nil
+}
+func (a *Adapter) Land(ctx context.Context, id, prompt string) error {
+	if a.native == nil {
+		return errors.New("Claude process is not running")
+	}
+	return a.native.Land(ctx, id, prompt)
+}
+func (*Adapter) DeleteSession(context.Context, adapter.Subject) error  { return adapter.ErrUnsupported }
+func (*Adapter) ArchiveSession(context.Context, adapter.Subject) error { return adapter.ErrUnsupported }
+func (*Adapter) AbortTurn(context.Context, adapter.Subject) error      { return adapter.ErrUnsupported }
+func (*Adapter) Compact(context.Context, adapter.Subject) error        { return adapter.ErrUnsupported }
+func (*Adapter) Classify(err error) adapter.Class {
+	if errors.Is(err, ErrConversationUnavailable) {
+		return adapter.ConversationUnavailable
+	}
+	var native *claude.NativeFailure
+	if errors.As(err, &native) {
+		if native.AuthenticationFailed() {
+			return adapter.AuthRequired
+		}
+		if native.ConversationUnavailable() {
+			return adapter.ConversationUnavailable
+		}
+	}
+	return adapter.Recoverable
+}

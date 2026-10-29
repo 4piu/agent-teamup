@@ -57,6 +57,7 @@ type Controller struct {
 	// terminated is set when terminate signals the process on purpose after a stream violation.
 	terminated atomic.Bool
 	nativeTurn bool
+	landing    <-chan struct{}
 	// configuring is set while SetModel's switch and readback run, so
 	// Submit refuses new native input until they end (configuration.go).
 	configuring bool
@@ -79,6 +80,8 @@ type Controller struct {
 	stderr             *boundedBuffer
 	closeOnce          sync.Once
 	closeErr           error
+	managed            bool
+	observe            func(string, error)
 }
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
@@ -185,14 +188,16 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		sessionID:    options.ExpectedSessionID,
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
-		stderr: &boundedBuffer{limit: maximumStderr},
+		stderr:  &boundedBuffer{limit: maximumStderr},
+		managed: options.Managed, observe: options.Observe,
 	}
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
 	started = true
 	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.Process.Pid)
-	go func() { _, _ = io.Copy(c.stderr, stderr) }()
+	stderrComplete := make(chan struct{})
+	go func() { _, _ = io.Copy(c.stderr, stderr); close(stderrComplete) }()
 	readComplete := make(chan struct{})
 	go func() {
 		c.readLoop(stdout)
@@ -202,8 +207,12 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		// StdoutPipe requires all reads to complete before Wait; otherwise
 		// Wait may close the pipe while lifecycle receipts remain buffered.
 		<-readComplete
+		<-stderrComplete
 		err := cmd.Wait()
 		nativeprocess.PublishExit(c.done, c.wait, err)
+		if c.observe != nil {
+			c.observe("exited", errors.Join(err, c.NativeFailure()))
+		}
 	}()
 	return c, nil
 }
@@ -514,6 +523,7 @@ func (c *Controller) Close(ctx context.Context) error {
 			return
 		}
 		if c.cmd.Process != nil {
+			c.terminated.Store(true)
 			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
 		}
 		if c.waitForExit(ctx, c.closeGrace) {
@@ -646,9 +656,24 @@ func (c *Controller) readLoop(reader io.Reader) {
 			c.violate(&ControllerError{Kind: ErrorProtocol, Operation: "read", Message: "malformed stream event", Cause: err})
 			return
 		}
+		if c.managed && event.Type == "result" {
+			c.mu.Lock()
+			landing := c.landing
+			c.mu.Unlock()
+			if landing != nil {
+				<-landing
+			}
+		}
 		if err := c.accept(event); err != nil {
 			c.violate(err)
 			return
+		}
+		if c.observe != nil && event.Type == "result" {
+			if event.IsError {
+				c.observe("error", c.NativeFailure())
+			} else {
+				c.observe("idle", nil)
+			}
 		}
 	}
 	err := scanner.Err()
@@ -703,6 +728,9 @@ func (c *Controller) accept(event streamEnvelope) error {
 			c.capabilities[capability] = true
 		}
 	case "command_lifecycle":
+		if c.managed {
+			break
+		}
 		if !canonicalID.MatchString(event.CommandUUID) || !canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID) {
 			return protocolError("invalid lifecycle identity", true)
 		}
@@ -738,6 +766,11 @@ func (c *Controller) accept(event streamEnvelope) error {
 			return protocolError("invalid result identity", true)
 		}
 		c.failureObservation.observe(event)
+		if c.managed {
+			c.nativeTurn = false
+			c.observeResultLocked(event, time.Now().UTC())
+			break
+		}
 		// Decision: a result without user_message_uuid ends a turn Claude
 		// started itself (a finished background task, for example) and is
 		// native activity, not a violation. Serves: managed Claude stays

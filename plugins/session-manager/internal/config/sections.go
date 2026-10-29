@@ -22,21 +22,14 @@ func (d Document) RestartDefault() string {
 }
 
 type pluginSection struct {
-	RecoveryWarningMs            *int           `json:"recovery_warning_ms"`
-	WorkerStartTimeoutMs         *int           `json:"worker_start_timeout_ms"`
-	RestartPolicy                *RestartPolicy `json:"restart_policy"`
-	ReconciliationInitialBackoff string         `json:"reconciliation_initial_backoff"`
-	ReconciliationMaxBackoff     string         `json:"reconciliation_max_backoff"`
-	TurnLogMaxTurnsPerWorker     int            `json:"turn_log_max_turns_per_worker"`
-	ProcessScanIntervalSeconds   int            `json:"process_scan_interval_seconds"`
-	ProcessArgvPreviewBytes      int            `json:"process_argv_preview_bytes"`
-	ProcessCWDPreviewBytes       int            `json:"process_cwd_preview_bytes"`
-	ManagedClaudeLaunchGapMs     *int           `json:"managed_claude_launch_gap_ms"`
-	CodexBinary                  string         `json:"codex_binary"`
-	ClaudeBinary                 string         `json:"claude_binary"`
-	CopilotBinary                string         `json:"copilot_binary"`
-	OpenCodeBinary               string         `json:"opencode_binary"`
-	TeamupBinary                 string         `json:"teamup_binary"`
+	RecoveryWarningMs    *int           `json:"recovery_warning_ms"`
+	WorkerStartTimeoutMs *int           `json:"worker_start_timeout_ms"`
+	RestartPolicy        *RestartPolicy `json:"restart_policy"`
+	CodexBinary          string         `json:"codex_binary"`
+	ClaudeBinary         string         `json:"claude_binary"`
+	CopilotBinary        string         `json:"copilot_binary"`
+	OpenCodeBinary       string         `json:"opencode_binary"`
+	TeamupBinary         string         `json:"teamup_binary"`
 }
 
 // template is one entry of the room's templates.json: today's profile fields
@@ -84,13 +77,13 @@ func (document Document) WithSections(templates, plugin json.RawMessage) (Docume
 		return Document{}, errors.New("restart_policy.default must be off, last_state or on")
 	}
 	result.Profiles = make(map[string]Profile, len(entries))
-	result.ReconciliationInitialBackoff = section.ReconciliationInitialBackoff
-	result.ReconciliationMaxBackoff = section.ReconciliationMaxBackoff
-	result.TurnLogMaxTurnsPerWorker = section.TurnLogMaxTurnsPerWorker
-	result.ProcessScanIntervalSeconds = section.ProcessScanIntervalSeconds
-	result.ProcessArgvPreviewBytes = section.ProcessArgvPreviewBytes
-	result.ProcessCWDPreviewBytes = section.ProcessCWDPreviewBytes
-	result.ManagedClaudeLaunchGapMs = section.ManagedClaudeLaunchGapMs
+	result.ClaudeBinary = section.ClaudeBinary
+	result.Templates = map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(templates)) > 0 {
+		if err := json.Unmarshal(templates, &result.Templates); err != nil {
+			return Document{}, err
+		}
+	}
 	ids := make([]string, 0, len(entries))
 	for id := range entries {
 		ids = append(ids, id)

@@ -64,3 +64,25 @@ func TestFailureEvidenceIgnoresChildAndWrongSessionFrames(t *testing.T) {
 		t.Fatalf("unmatched failure classified: %+v", c.NativeFailure())
 	}
 }
+
+// Stderr and stdout use independent pipes: an error result can be read before
+// the diagnostic on stderr. The error carried to the actor must retain that
+// evidence when Stop drains both pipes before classification.
+func TestNativeFailureRetainsStderrArrivingAfterResult(t *testing.T) {
+	c := &Controller{sessionID: scriptedSession, notify: make(chan struct{}), stderr: &boundedBuffer{limit: maximumStderr}, managed: true}
+	var event streamEnvelope
+	if err := json.Unmarshal([]byte(`{"type":"result","session_id":"`+scriptedSession+`","subtype":"error_during_execution","num_turns":0,"is_error":true}`), &event); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.accept(event); err != nil {
+		t.Fatal(err)
+	}
+	var failure *NativeFailure
+	if !errors.As(c.NativeFailure(), &failure) || failure.ConversationUnavailable() {
+		t.Fatal(failure)
+	}
+	_, _ = c.stderr.Write([]byte("No conversation found with session ID: " + scriptedSession))
+	if !failure.ConversationUnavailable() {
+		t.Fatal("lost stderr evidence across process closure")
+	}
+}
