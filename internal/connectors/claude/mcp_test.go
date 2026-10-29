@@ -243,7 +243,7 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 26 {
+	if listErr != nil || len(listed.Tools) != 28 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	connectortest.AssertToolSurface(t, listed.Tools, "attach", "session_check", "session_event", "read_instructions", "message")
