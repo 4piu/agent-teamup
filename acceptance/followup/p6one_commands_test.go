@@ -85,6 +85,7 @@ func TestP6F16CommandToRemovedWorker(t *testing.T) {
 func TestP6F9HostOffline(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("f9-worker")
+	r.completeCreate(c)
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
 		"context": nil, "quota": []any{}, "recovering_since": nil,
@@ -147,6 +148,18 @@ func (r *p6Room) reportRunning(h *fakeHost, member string) {
 	})
 	if rep.Status != http.StatusNoContent {
 		r.f.t.Fatalf("worker report from %s = %d %s, want 204", h.pluginID, rep.Status, rep.Body)
+	}
+}
+
+// completeCreate has the host take the create and report it done, so a
+// later loss of the host's session doesn't fail an unfetched create (B8).
+func (r *p6Room) completeCreate(c p6Created) {
+	r.f.t.Helper()
+	if !has(r.host, c.Command.CommandID) {
+		r.f.t.Fatalf("fixture precondition: the host fetches the create")
+	}
+	if res := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+c.Command.CommandID+":result", map[string]any{"outcome": "done", "text": ""}); res.Status != http.StatusNoContent {
+		r.f.t.Fatalf("fixture precondition: create result = %d %s", res.Status, res.Body)
 	}
 }
 

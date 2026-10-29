@@ -83,6 +83,7 @@ func TestP6B8HostSessionEndsBeforeFetch(t *testing.T) {
 func TestP6C6HostDropsMidCommand(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("c6m-worker")
+	r.completeCreate(c)
 	r.reportRunning(r.host, c.MemberID)
 	var change p6Command
 	r.command(c.MemberID, "change_model", map[string]any{"model": p6Model, "effort": "high"}).decode(t, &change)

@@ -118,10 +118,20 @@ type fakeLink struct {
 
 func (f *fixture) newFakeLink(answer string) *fakeLink {
 	f.t.Helper()
-	l := &fakeLink{path: filepath.Join(f.root, "hl.sock"), frames: make(chan map[string]any, 16), answer: answer}
+	// The connector refuses a link socket with group or other bits
+	// (host.md §8, mode 0600), so the fake one lives in a private directory
+	// and is 0600 whatever the umask.
+	dir := filepath.Join(f.root, "hl")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	l := &fakeLink{path: filepath.Join(dir, "hl.sock"), frames: make(chan map[string]any, 16), answer: answer}
 	listener, err := net.Listen("unix", l.path)
 	if err != nil {
 		f.t.Fatalf("fixture precondition: listen on the fake link: %v", err)
+	}
+	if err := os.Chmod(l.path, 0o600); err != nil {
+		f.t.Fatalf("fixture precondition: chmod the fake link: %v", err)
 	}
 	f.t.Cleanup(func() { _ = listener.Close() })
 	go func() {
