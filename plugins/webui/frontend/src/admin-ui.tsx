@@ -217,7 +217,7 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
       action={{label: "Keep mine", onClick: () => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}} />}
     <p className="field-note">Revision {instruction?.revision ?? 0}</p>
     <label>Instruction<Textarea readOnly={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
-    {instruction && <p className="field-note">Last updated by {instruction.author_member_id ? authorName(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></p>}
+    {instruction && instruction.revision > 0 && <p className="field-note">Last updated by {instruction.author_member_id ? authorName(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></p>}
     {instructionStale && <Alert tone="warning" title={changedElsewhere}
       action={{label:"Reload",onClick:() => void perform(async () => {
         const latest = await controller.channelInstruction(channel.id);

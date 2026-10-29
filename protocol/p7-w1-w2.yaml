@@ -117,6 +117,11 @@ paths:
       summary: Channel instructions (R-5). Existing.
       responses:
         "200": {content: {application/json: {schema: {$ref: '#/components/schemas/Instruction'}}}}
+        "404":
+          description: >
+            not_found. For a channel the page has in its snapshot this means the channel has never had
+            instructions: the page shows an empty editor with `Revision 0`, and the first save sends
+            expected_revision 0 (the room creates revision 1). The room doesn't synthesize a revision-0 document.
     put:
       summary: Save channel instructions (R-5). Existing.
       requestBody:
@@ -125,6 +130,7 @@ paths:
       responses:
         "200": {content: {application/json: {schema: {$ref: '#/components/schemas/Instruction'}}}}
         "400": {description: "invalid_request · `invalid instruction revision or text`"}
+        "404": {description: "not_found: the channel is gone; the page shows its shared failure text"}
         "409": {description: "revision_conflict · `resource revision is stale`"}
   /v1/members/{member_id}:
     parameters:
@@ -212,7 +218,7 @@ components:
     Instruction:
       description: >
         Channel instruction document as the room sends it (internal/httpapi instructionDocument). The page reads
-        only channel_id, text and revision; revision 0 means never set (empty text). author_role,
+        only channel_id, text and revision; revision 0 never appears in a 200 for a channel: a never-set channel answers GET with 404 (see the path). author_role,
         author_member_id and updated_at are not read by the page.
       type: object
       required: [channel_id, text, revision]

@@ -89,6 +89,12 @@ describe("W-1 channel instruction R-4/R-5",()=>{
 
 
 describe("W-1 controller confirmation fences R-2/R-4/R-8",()=>{
+ it("maps GET 404 for a known channel to an empty revision-0 editor without swallowing a missing channel",async()=>{
+  const controller=new RoomController(wire(vi.fn(async()=>{throw new HTTPError(404,{error:{code:"not_found"}});})));
+  Object.assign(controller,{state:{...controller.current(),snapshot:{channels:[{id:"chn_known"}],instructions:[]}}});
+  await expect(controller.channelInstruction("chn_known")).resolves.toMatchObject({channel_id:"chn_known",text:"",revision:0});
+  await expect(controller.channelInstruction("chn_missing")).rejects.toBeInstanceOf(HTTPError);
+ });
  it("keeps the old header through pending save, blocks focus reads and accepts the confirmed reread",async()=>{
   let current=doc("Before"),finish!:(value:unknown)=>void;
   const fetchJSON=vi.fn(async(_path:string,init?:RequestInit):Promise<unknown>=>init?.method==="PUT"?new Promise(done=>{finish=done;}):current);

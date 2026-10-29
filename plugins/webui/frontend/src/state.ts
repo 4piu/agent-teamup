@@ -532,7 +532,13 @@ export class RoomController {
   async deleteChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:delete`, "POST", body); }
   async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body); }
   async channelInstruction(channelID: string): Promise<import("./types").Instruction> {
-    const value = await this.transport.fetchJSON<import("./types").Instruction>(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`);
+    let value: import("./types").Instruction;
+    try {value = await this.transport.fetchJSON<import("./types").Instruction>(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`);}
+    catch (error) {
+      if (!(error instanceof HTTPError) || error.status !== 404 || !this.state.snapshot?.channels.some(channel => channel.id === channelID)) throw error;
+      // R-5: only a known channel's missing instruction means never set.
+      value = {channel_id:channelID,text:"",revision:0,author_role:"",updated_at:""};
+    }
     const prior = this.state.snapshot?.instructions.find(item => item.channel_id === channelID);
     if (prior && prior.revision > value.revision) return prior;
     if (this.state.snapshot) this.patch({snapshot:{...this.state.snapshot,instructions:[...this.state.snapshot.instructions.filter(item => item.channel_id !== channelID),value]}});
