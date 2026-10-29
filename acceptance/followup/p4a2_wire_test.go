@@ -3,7 +3,10 @@
 package followup
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -59,4 +62,46 @@ func TestP4a2AddressedFieldOnMemberStream(t *testing.T) {
 		}
 	}
 	_ = http.StatusOK
+}
+
+// R-4 (service half): `addressed` never appears on a service stream. The
+// tester-owned fixture service reads its own /v1/events for a few seconds
+// while a message is sent, and writes the raw frames to its answer file.
+func TestP4a2AddressedNeverOnServiceStream(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	op := f.operator()
+	to := f.enroll("p4a2-svc-a", "Svc A")
+	person := f.sender()
+	channel := f.channelID(op)
+	cs := f.installChangeServiceWith("manifest-bridge.json")
+	name := "events001"
+	data, _ := json.Marshal(map[string]any{"name": name, "kind": "events", "count": 7000})
+	tmp := filepath.Join(cs.dir, "cmd", name+".tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(cs.dir, "cmd", name+".json")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond) // let the service open its stream
+	m := f.post(person, channel, to, "p4a2-service-stream", nil)
+	var raw []byte
+	f.waitFor(20*time.Second, func() bool {
+		var err error
+		raw, err = os.ReadFile(filepath.Join(cs.dir, "out", name+".json"))
+		return err == nil
+	}, "the fixture service's event frames")
+	var out struct {
+		Frames string `json:"frames"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("frames answer: %v\n%s", err, raw)
+	}
+	if !strings.Contains(out.Frames, m.ID) {
+		t.Fatalf("PRECONDITION NOT MET: the service stream did not show the message %s:\n%.600s", m.ID, out.Frames)
+	}
+	if strings.Contains(out.Frames, `"addressed"`) {
+		t.Errorf("a service stream carries `addressed` (R-4: member streams only):\n%.800s", out.Frames)
+	}
 }

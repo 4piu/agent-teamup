@@ -132,6 +132,33 @@ func main() {
 			if json.Unmarshal(raw, &c) != nil || c.Name == "" {
 				continue
 			}
+			if c.Kind == "events" {
+				// Read the service's own event stream for c.Count milliseconds and
+				// write the raw frames to the answer file.
+				seconds := time.Duration(c.Count) * time.Millisecond
+				streamCtx, cancelStream := context.WithTimeout(ctx, seconds)
+				req, _ := http.NewRequestWithContext(streamCtx, http.MethodGet, "http://teamup.local/v1/events?after_sequence=0", nil)
+				req.Header.Set("Authorization", "TeamupSession "+doc.SessionHandle)
+				req.Header.Set("Accept", "text/event-stream")
+				var frames strings.Builder
+				if resp, err := client.Do(req); err == nil {
+					buf := make([]byte, 4096)
+					for {
+						n, rerr := resp.Body.Read(buf)
+						frames.Write(buf[:n])
+						if rerr != nil {
+							break
+						}
+					}
+					resp.Body.Close()
+				}
+				cancelStream()
+				enc, _ := json.Marshal(map[string]any{"name": c.Name, "frames": frames.String()})
+				tmp := filepath.Join(dir, "out", c.Name+".tmp")
+				_ = os.WriteFile(tmp, enc, 0o600)
+				_ = os.Rename(tmp, filepath.Join(dir, "out", c.Name+".json"))
+				continue
+			}
 			if c.Kind == "bridge" {
 				codes := map[string]int{}
 				first := ""
