@@ -17,6 +17,9 @@ import (
 
 const managedPollInterval = 250 * time.Millisecond
 
+// Only failures before encode is called prove this attempt wrote nothing.
+var errNativeNotWritten = errors.New("native input was not written")
+
 type managedFrame struct {
 	Kind            string                      `json:"kind"`
 	ID              uint64                      `json:"id,omitempty"`
@@ -66,12 +69,16 @@ func (stream *managedStream) execute(ctx context.Context, inputID, text, methodI
 }
 func (stream *managedStream) executeReserved(ctx context.Context, inputID, text, methodID string, reserved uint64) (managedFrame, error) {
 	if err := ctx.Err(); err != nil {
-		return managedFrame{}, err
+		return managedFrame{}, fmt.Errorf("%w: %w", errNativeNotWritten, err)
 	}
 	stream.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		stream.mu.Unlock()
+		return managedFrame{}, fmt.Errorf("%w: %w", errNativeNotWritten, err)
+	}
 	if reserved != 0 && stream.nextID+1 != reserved {
 		stream.mu.Unlock()
-		return managedFrame{}, errors.New("native request identity changed before handover")
+		return managedFrame{}, fmt.Errorf("%w: native request identity changed before handover", errNativeNotWritten)
 	}
 
 	stream.nextID++
@@ -289,7 +296,7 @@ func (pump *managedWakePump) EncodedSize(prompt connectorchat.Prompt) int {
 }
 func (pump *managedWakePump) Submit(ctx context.Context, prompt connectorchat.Prompt, urgent bool) localroom.DeliveryResult {
 	if err := pump.stream.waitSettled(ctx); err != nil {
-		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: err}
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: err}
 	}
 	if connectorchat.MailPaused(pump.store) {
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: errors.New("mail is paused")}
@@ -309,6 +316,9 @@ func (pump *managedWakePump) Submit(ctx context.Context, prompt connectorchat.Pr
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: errors.New("native turn is busy")}
 	}
 	response, err := pump.stream.executeReserved(ctx, frame.InputID, frame.Text, frame.Method, frame.ID)
+	if errors.Is(err, errNativeNotWritten) {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: err}
+	}
 	if err != nil || response.InputID != frame.InputID || !validNativeReceipt(response, planned.ResponseKind) {
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: err}
 	}
