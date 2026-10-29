@@ -60,6 +60,22 @@ func (f *fixture) installFakeHost(pluginID, name string, adapters ...string) *fa
 	}
 	doc["plugin_id"], doc["display_name"] = pluginID, name
 	doc["entrypoint"].(map[string]any)["arguments"] = []string{state}
+	if len(adapters) > 0 && pluginID == "fu.host" {
+		// The first host declares the templates.json schema, as the session
+		// manager does; without a declaring plugin the room treats templates
+		// as unused (configprovider), and create has no template to read.
+		doc["config_schemas"] = map[string]any{"templates.json": "schemas/templates.schema.json"}
+		schema, err := os.ReadFile(filepath.Join(f.repoRoot(), "plugins", "session-manager", "schemas", "templates.schema.json"))
+		if err != nil {
+			f.t.Fatalf("fixture precondition: the templates schema: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(bundle, "schemas"), 0o700); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bundle, "schemas", "templates.schema.json"), schema, 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+	}
 	if len(adapters) > 0 {
 		var list []map[string]any
 		for _, a := range adapters {
@@ -202,8 +218,8 @@ func newP6Room(t *testing.T) *p6Room {
 	f := newFixture(t)
 	f.up()
 	r := &p6Room{f: f, owner: f.operator()}
-	r.templates(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": p6Model, "reasoning_effort": "medium"}})
 	r.host = f.installFakeHost("fu.host", "Fixture Host", "claude-stream-json")
+	r.templates(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": p6Model, "reasoning_effort": "medium"}})
 	if rep := r.host.report(); rep.Status != http.StatusNoContent {
 		t.Fatalf("PUT /v1/hosts/self (capability report) = %d %s, want 204", rep.Status, rep.Body)
 	}
