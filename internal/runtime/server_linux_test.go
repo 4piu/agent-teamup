@@ -236,25 +236,7 @@ func TestUnsettledUseAndManualHoldBlockIdle(t *testing.T) {
 	}
 }
 
-func TestOpenManagerHoldKeepsServerUp(t *testing.T) {
-	server, store, _, _ := newDrainTestServer(t)
-	if _, err := store.DB().Exec(`INSERT INTO service_work_holds(service_id, hold_id, created_at_us) VALUES('svc', 'res:cmd_open', 1)`); err != nil {
-		t.Fatal(err)
-	}
-	waitIdleDeadline()
-	if server.checkIdle() {
-		t.Fatal("drained with an open manager hold")
-	}
-	if _, err := store.DB().Exec(`UPDATE service_work_holds SET released_at_us = 2`); err != nil {
-		t.Fatal(err)
-	}
-	waitIdleDeadline()
-	if !server.checkIdle() {
-		t.Fatal("a released manager hold kept the server up")
-	}
-}
-
-func TestFixtureHoldAndReadFailure(t *testing.T) {
+func TestFixtureHoldAndNoDatabaseRead(t *testing.T) {
 	server, store, _, _ := newDrainTestServer(t)
 	hold := httptest.NewRecorder()
 	server.testHold(hold, httptest.NewRequest(http.MethodPost, "/_test/hold?active=true", nil))
@@ -267,8 +249,8 @@ func TestFixtureHoldAndReadFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdleDeadline()
-	if server.checkIdle() || server.gate.Draining() {
-		t.Fatal("a failed hold read drained the server")
+	if !server.checkIdle() || !server.gate.Draining() {
+		t.Fatal("idle shutdown still depends on the removed durable-hold read")
 	}
 }
 
@@ -339,7 +321,6 @@ func TestHealthIdleFieldsAreExplicitNulls(t *testing.T) {
 	expect(startup, "phase", `"startup_grace"`)
 	expect(startup, "last_use_at", "null")
 	expect(startup, "idle_deadline_at", "set")
-	expect(startup, "work_holds", "null")
 
 	settle, err := server.gate.AdmitUse(context.Background())
 	if err != nil {
@@ -363,7 +344,7 @@ func TestHealthIdleFieldsAreExplicitNulls(t *testing.T) {
 	if err := json.Unmarshal(unavailable, &fields); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"phase", "last_use_at", "idle_deadline_at", "work_holds"} {
+	for _, name := range []string{"phase", "last_use_at", "idle_deadline_at"} {
 		expect(fields, name, "null")
 	}
 }

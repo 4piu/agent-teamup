@@ -627,12 +627,6 @@ func (repository *ProjectRepository) ClaimServiceCommand(
 	if err != nil {
 		return nil, err
 	}
-	// A dispatched command is a durable hold.
-	releaseHold, err := repository.reserveHold(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseHold()
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
 	if repository.draining {

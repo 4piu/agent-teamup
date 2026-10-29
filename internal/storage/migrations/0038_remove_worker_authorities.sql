@@ -18,3 +18,5 @@ DROP TABLE managed_delivery_fences;
 DROP TABLE wake_correlations;
 DROP TABLE wake_health;
 DROP TABLE wake_report_replays;
+
+DROP TABLE service_work_holds;

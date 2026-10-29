@@ -30,9 +30,6 @@ import (
 
 const (
 	DefaultIdleGrace = 30 * time.Second
-	// holdReadTimeout bounds the drain check's database read. A slow or
-	// failed read keeps the server up.
-	holdReadTimeout = 5 * time.Second
 	// maxIdleCheckInterval bounds how late an idle check can run.
 	maxIdleCheckInterval       = time.Second
 	DefaultChildShutdownBudget = 4 * time.Second
@@ -53,21 +50,14 @@ const (
 )
 
 type healthDocument struct {
-	ProtocolVersion int                `json:"protocol_version"`
-	ProjectID       string             `json:"project_id"`
-	InstanceNonce   string             `json:"instance_nonce"`
-	State           string             `json:"state"`
-	ManualHold      bool               `json:"manual_hold"`
-	Phase           *string            `json:"phase"`
-	LastUseAt       *string            `json:"last_use_at"`
-	IdleDeadlineAt  *string            `json:"idle_deadline_at"`
-	WorkHolds       *workHoldsDocument `json:"work_holds"`
-}
-
-type workHoldsDocument struct {
-	ObservedAt      string `json:"observed_at"`
-	CommandDispatch int64  `json:"command_dispatch"`
-	ManagerWork     int64  `json:"manager_work"`
+	ProtocolVersion int     `json:"protocol_version"`
+	ProjectID       string  `json:"project_id"`
+	InstanceNonce   string  `json:"instance_nonce"`
+	State           string  `json:"state"`
+	ManualHold      bool    `json:"manual_hold"`
+	Phase           *string `json:"phase"`
+	LastUseAt       *string `json:"last_use_at"`
+	IdleDeadlineAt  *string `json:"idle_deadline_at"`
 }
 
 type childServer struct {
@@ -206,8 +196,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
 		ChannelDeleteBarrier:  server.pluginHost.PrepareChannelDelete,
-		Ready:                 server.isReady, Gate: server.gate, WorkHolds: server.plugins,
-		EventBatchWindow: server.eventBatchWindow,
+		EventBatchWindow:      server.eventBatchWindow,
 	})
 	if err != nil {
 		return err
@@ -606,13 +595,7 @@ func (server *childServer) health(writer http.ResponseWriter, request *http.Requ
 		document.Phase = &phase
 		document.LastUseAt = formatOptionalTime(snapshot.LastUse)
 		document.IdleDeadlineAt = formatOptionalTime(snapshot.Deadline)
-		if observation := snapshot.Observation; observation != nil {
-			document.WorkHolds = &workHoldsDocument{
-				ObservedAt:      observation.ObservedAt.UTC().Format(time.RFC3339Nano),
-				CommandDispatch: observation.Counts.CommandDispatch,
-				ManagerWork:     observation.Counts.ManagerWork,
-			}
-		}
+
 	}
 	writeJSON(writer, document)
 }
@@ -668,20 +651,18 @@ func (server *childServer) idleCheckInterval() time.Duration {
 	return max(min(server.idleGrace, server.idleTimeout, 4*maxIdleCheckInterval)/4, 10*time.Millisecond)
 }
 
-// checkIdle runs one close-read-decide transition and reports whether it
+// checkIdle runs one idle decision and reports whether it
 // began idle drain.
 func (server *childServer) checkIdle() bool {
 	closing, ok := server.gate.TryClose()
 	if !ok {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), holdReadTimeout)
-	counts, err := storage.ReadWorkHolds(ctx, server.store)
-	cancel()
+	counts := activity.HoldCounts{}
 	if server.fixtureHold.Load() {
 		counts.Fixture = 1
 	}
-	if !closing.Decide(counts, err) {
+	if !closing.Decide(counts, nil) {
 		return false
 	}
 	server.beginDrain()

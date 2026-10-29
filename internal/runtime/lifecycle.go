@@ -50,10 +50,9 @@ type Status struct {
 	// Phase is startup_grace, active or held while the server is running,
 	// and null otherwise. Unavailable timestamps and a missing hold
 	// observation are explicit nulls.
-	Phase          *string            `json:"phase"`
-	LastUseAt      *string            `json:"last_use_at"`
-	IdleDeadlineAt *string            `json:"idle_deadline_at"`
-	WorkHolds      *workHoldsDocument `json:"work_holds"`
+	Phase          *string `json:"phase"`
+	LastUseAt      *string `json:"last_use_at"`
+	IdleDeadlineAt *string `json:"idle_deadline_at"`
 }
 
 // ErrNotRunning means no ready, verified server was found. Probe never starts
@@ -792,7 +791,6 @@ func statusFrom(resolved resolvedProject, descriptor localruntime.Descriptor, he
 		Phase:             health.Phase,
 		LastUseAt:         health.LastUseAt,
 		IdleDeadlineAt:    health.IdleDeadlineAt,
-		WorkHolds:         health.WorkHolds,
 	}
 }
 

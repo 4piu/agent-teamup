@@ -104,7 +104,6 @@ type Config struct {
 	// Gate admits uses. A nil gate admits everything, for tests that build
 	// the API alone.
 	Gate              *activity.Gate
-	WorkHolds         WorkHolds
 	OnPresenceChanged func()
 	SSEKeepalive      time.Duration
 	SSEKeepaliveC     <-chan time.Time
@@ -129,7 +128,6 @@ type Server struct {
 	channelDeleteBarrier  chat.ChannelDeleteBarrier
 	ready                 func() bool
 	gate                  *activity.Gate
-	workHolds             WorkHolds
 	onPresenceChanged     func()
 	streamContext         context.Context
 	streamCancel          context.CancelFunc
@@ -205,7 +203,6 @@ func New(config Config) (*Server, error) {
 		channelDeleteBarrier:  config.ChannelDeleteBarrier,
 		ready:                 config.Ready, onPresenceChanged: config.OnPresenceChanged,
 		gate:          config.Gate,
-		workHolds:     config.WorkHolds,
 		streamContext: streamContext, streamCancel: streamCancel,
 		streamsIdle:  streamsIdle,
 		sseKeepalive: config.SSEKeepalive, sseWriteTimeout: config.SSEWriteTimeout,
@@ -279,9 +276,6 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/hosts/self", server.putHostReport)
 	mux.HandleFunc("PUT /v1/hosts/self/workers/{member_id}", server.putWorkerReport)
 	mux.HandleFunc("POST /v1/activity", server.postActivity)
-	mux.HandleFunc("PUT /v1/services/{service_id}/work-holds/{hold_id}", server.putWorkHold)
-	mux.HandleFunc("DELETE /v1/services/{service_id}/work-holds/{hold_id}", server.deleteWorkHold)
-	mux.HandleFunc("GET /v1/services/{service_id}/work-holds", server.listWorkHolds)
 	mux.HandleFunc("POST /v1/sessions/operator", server.operatorBootstrap)
 	mux.HandleFunc("POST /v1/sessions/agent", server.agentBootstrapHandler)
 	mux.HandleFunc("POST /v1/sessions/agent:join", server.agentJoinHandler)
@@ -378,7 +372,6 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/services/{service_id}/changes", "/v1/service-commands", "/v1/service-commands/{command_id}",
 		"/v1/service-commands:claim", "/v1/activity",
-		"/v1/services/{service_id}/work-holds", "/v1/services/{service_id}/work-holds/{hold_id}",
 	} {
 		mux.HandleFunc(pattern, methodNotAllowed)
 	}
@@ -431,8 +424,8 @@ func (server *Server) intent(next http.Handler) http.Handler {
 
 // drainFinalizingRoute reports the routes that settle or maintain existing
 // work, which the repository still serves during drain: heartbeats, status
-// reports, session close, mailbox acknowledgments, command result reports,
-// work-hold release.
+// reports, mailbox acknowledgments and command result reports,
+// and session close.
 // They are never a use, whatever the header says, so the gate never refuses
 // them and they never keep the server up.
 func drainFinalizingRoute(request *http.Request) bool {
@@ -445,7 +438,7 @@ func drainFinalizingRoute(request *http.Request) bool {
 	case http.MethodPut:
 		return path == "/v1/session/agent-status"
 	case http.MethodDelete:
-		return path == "/v1/session" || (strings.HasPrefix(path, "/v1/services/") && strings.Contains(path, "/work-holds/"))
+		return path == "/v1/session"
 	}
 	return false
 }

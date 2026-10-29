@@ -812,10 +812,7 @@ func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, json
 		if status.IdleDeadlineAt != nil {
 			_, _ = fmt.Fprintf(writer, "Idle deadline: %s\n", *status.IdleDeadlineAt)
 		}
-		if holds := status.WorkHolds; holds != nil {
-			_, _ = fmt.Fprintf(writer, "Work holds (observed %s): commands %d, manager %d\n",
-				holds.ObservedAt, holds.CommandDispatch, holds.ManagerWork)
-		}
+
 	}
 	if status.LifecycleWarning != "" {
 		_, _ = fmt.Fprintf(stderr, "teamup: warning: %s\n", status.LifecycleWarning)

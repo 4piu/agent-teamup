@@ -1,7 +1,6 @@
 // Package activity decides when a project server is unused. It admits uses
-// and creator reservations, and commits idle drain only after a durable hold
-// read taken while admission is closed. The database is the only source of
-// durable holds; the gate keeps none in memory.
+// and creator reservations, and commits idle drain only after a fixture hold
+// check taken while admission is closed.
 package activity
 
 import (
@@ -37,19 +36,17 @@ const (
 	modeDraining
 )
 
-// HoldCounts is one consistent read of the durable holds.
+// HoldCounts is the fixture hold at an idle decision.
 type HoldCounts struct {
-	CommandDispatch int64 `json:"command_dispatch"`
-	ManagerWork     int64 `json:"manager_work"`
-	Fixture         int64 `json:"-"`
+	Fixture int64 `json:"-"`
 }
 
 // Total reports the number of holds of every kind.
 func (counts HoldCounts) Total() int64 {
-	return counts.CommandDispatch + counts.ManagerWork + counts.Fixture
+	return counts.Fixture
 }
 
-// Observation is the diagnostic result of the last completed hold read.
+// Observation is the last completed fixture-hold check.
 type Observation struct {
 	ObservedAt time.Time
 	Counts     HoldCounts

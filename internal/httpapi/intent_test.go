@@ -136,7 +136,7 @@ func TestUseWaitsForCloseDecision(t *testing.T) {
 		t.Fatalf("use was admitted while closing: %d", code)
 	case <-time.After(20 * time.Millisecond):
 	}
-	closing.Decide(activity.HoldCounts{ManagerWork: 1}, nil)
+	closing.Decide(activity.HoldCounts{Fixture: 1}, nil)
 	if code := <-done; code != http.StatusNoContent {
 		t.Fatalf("use after the gate reopened: %d", code)
 	}

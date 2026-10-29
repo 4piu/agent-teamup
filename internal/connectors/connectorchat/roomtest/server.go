@@ -50,7 +50,7 @@ func NewServer(t *testing.T, handler http.Handler) *Server {
 				"protocol_version": descriptor.ProtocolVersion,
 				"project_id":       descriptor.ProjectID, "instance_nonce": descriptor.InstanceNonce,
 				"state": "ready", "manual_hold": false,
-				"phase": "active", "last_use_at": nil, "idle_deadline_at": nil, "work_holds": nil,
+				"phase": "active", "last_use_at": nil, "idle_deadline_at": nil,
 			})
 			return
 		}

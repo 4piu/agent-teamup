@@ -114,12 +114,10 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/service-commands/{command_id}:report-result": {"post"},
 		"/v1/session/service-context":                     {"get"},
 		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
-		"/v1/session/wake-reports":                       {"post"},
-		"/v1/session/human-status":                       {"put"},
-		"/v1/activity":                                   {"post"},
-		"/v1/services/{service_id}/work-holds":           {"get"},
-		"/v1/services/{service_id}/work-holds/{hold_id}": {"put", "delete"},
-		"/health/live":                                   {"get"}, "/health/ready": {"get"},
+		"/v1/session/wake-reports": {"post"},
+		"/v1/session/human-status": {"put"},
+		"/v1/activity":             {"post"},
+		"/health/live":             {"get"}, "/health/ready": {"get"},
 	}
 	if len(document.Paths) != len(expected) {
 		t.Fatalf("artifact path count=%d want=%d", len(document.Paths), len(expected))
@@ -166,7 +164,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
 		"ServiceCommandAdmissionResponse", "ServiceCommandPage", "ServiceCommandAbandonRequest", "ServiceCommandAbandonResponse",
 		"ServiceCommandCancelObligation", "ServiceCommandCancelRecordRequest", "ServiceCommandCancelRecordResult", "ServiceCommandReportReceipt", "ServiceCommandReportResponse",
-		"RoomActionSent", "RoomActionAcknowledged", "RoomActionsPage", "ManagedDeliveryFence", "ManagedFenceResponse", "WorkHold", "WorkHoldPage", "EffectAuthority", "RecoveryServiceContext", "RecoveryAuthorityRegistration", "RecoveryAuthorityResult", "RecoveryAuthorityReportRequest", "RecoveryAuthorityReportResult",
+		"RoomActionSent", "RoomActionAcknowledged", "RoomActionsPage", "ManagedDeliveryFence", "ManagedFenceResponse", "EffectAuthority", "RecoveryServiceContext", "RecoveryAuthorityRegistration", "RecoveryAuthorityResult", "RecoveryAuthorityReportRequest", "RecoveryAuthorityReportResult",
 		"ServiceControlOptions", "ServiceControl", "ServiceControlPage", "ServiceControlConsumed", "ServiceControlHandover",
 		"ControlCleanupSubject", "ControlCleanupLink", "ControlCleanupReport", "ControlCleanupReceipt", "ControlCleanupReported", "ControlCleanupRecordedConflict", "BindingRetirement", "BindingRetirementResult",
 	} {

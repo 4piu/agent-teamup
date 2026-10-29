@@ -12,7 +12,7 @@ func TestWorkerAuthorityStoresRemoved(t *testing.T) {
 		"control_outbox", "service_control_report_conflicts", "service_control_report_ledger",
 		"service_control_results", "service_command_report_ledger", "service_command_cancel_records",
 		"service_control_handovers", "service_command_abandon_admissions", "service_command_abandon_controls",
-		"wake_correlations", "wake_health", "wake_report_replays",
+		"wake_correlations", "wake_health", "wake_report_replays", "service_work_holds",
 	} {
 		var count int
 		if err := s.DB().QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name=?`, table).Scan(&count); err != nil {
