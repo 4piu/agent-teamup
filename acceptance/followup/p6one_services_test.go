@@ -236,7 +236,9 @@ func serverRunning(f *fixture) bool {
 func idleRoom(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
-	f.env = append(f.env, "TEAMUP_TEST_IDLE_TIMEOUT=4s")
+	// The startup grace matches the timeout, so a room with only passive
+	// requests reaches its 4 s deadline instead of the 30 s default grace.
+	f.env = append(f.env, "TEAMUP_TEST_IDLE_TIMEOUT=4s", "TEAMUP_TEST_IDLE_GRACE=4s")
 	f.must("server", "ensure")
 	return f
 }

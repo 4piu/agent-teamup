@@ -430,7 +430,10 @@ func TestP6B3NameRules(t *testing.T) {
 	expectRefusal(t, "duplicate name", r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "claude-worker", "b3-taken")),
 		http.StatusConflict, "name_taken", "A member called b3-taken already exists.")
 	for _, name := range []string{"", strings.Repeat("n", 65), "bad\x07name"} {
-		expectRefusal(t, fmt.Sprintf("name %q", name), r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "claude-worker", name)),
+		// The key must be valid on its own, so the name rule is what refuses.
+		body := createBody(r.host.serviceID, "claude-worker", name)
+		body["idempotency_key"] = "p6-b3-" + randomHex32()[:8]
+		expectRefusal(t, fmt.Sprintf("name %q", name), r.f.do(http.MethodPost, "/v1/workers", r.owner, body),
 			http.StatusUnprocessableEntity, "input_invalid", "Names must be 1–64 characters with no control characters.")
 	}
 	if after := r.countAgents(); after != before {
@@ -530,7 +533,7 @@ func TestP6B11TargetHostBeforeFirstReport(t *testing.T) {
 // C16 (R-31, interface file): `:dismiss` on a managed worker admits remove
 // keep and returns the DismissalResult; a replay is replayed:true; a new key
 // on the removed worker is 409 member_removed; the Dismissal has exactly its
-// fields.
+// fields, kind remove (R-31, Claude-PM msg_rq0ztpjcdp1ceqy60hkka60bf4).
 func TestP6C16DismissManagedWorker(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("c16-worker")
@@ -581,8 +584,8 @@ func TestP6C16DismissManagedWorker(t *testing.T) {
 	for k := range fields {
 		got = append(got, k)
 	}
-	if strings.Join(sorted(got), ",") != strings.Join(want, ",") || string(fields["kind"]) != `"dismiss"` || string(fields["command_id"]) != `"`+*result.CommandID+`"` {
-		t.Errorf("the Dismissal has exactly %v, kind dismiss and the remove's command_id: %s", want, doc.Body)
+	if strings.Join(sorted(got), ",") != strings.Join(want, ",") || string(fields["kind"]) != `"remove"` || string(fields["command_id"]) != `"`+*result.CommandID+`"` {
+		t.Errorf("the Dismissal has exactly %v, kind remove and the remove's command_id: %s", want, doc.Body)
 	}
 }
 
