@@ -1,6 +1,6 @@
 import {useEffect, useState} from "react";
 import type {ProjectSettings, ProjectStore} from "./project";
-import {FormRow, FormSection} from "./ui";
+import {Button, FormRow, FormSection} from "./ui";
 
 /** R-8: header and tab title follow the room's running display name. */
 export function ProjectName({store, projectID}: {store: ProjectStore | undefined; projectID?: string}) {
@@ -19,10 +19,19 @@ export function ProjectName({store, projectID}: {store: ProjectStore | undefined
 /** R-8: editing returns with W-1; this slice presents the existing value. */
 export function ProjectNameSettings({store}: {store: ProjectStore}) {
   const [, redraw] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   useEffect(() => store.subscribe(() => redraw(value => value + 1)), [store]);
+  const retry = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    try { await store.load(); } finally { setRetrying(false); }
+  };
   return <FormSection title="Project"><FormRow label="Project name">
     <p className="project-name-value">{store.current().displayName ?? "Teamup"}</p>
     <p className="field-note">Change it with: teamup config set display_name {"<name>"}</p>
-    {store.loadError() && <p className="validation-error" role="alert">{store.loadError()}</p>}
+    {store.loadError() && <div role="alert">
+      <p className="validation-error">{store.loadError()}</p>
+      <Button type="button" variant="outline" disabled={retrying} aria-busy={retrying || undefined} onClick={() => void retry()}>Retry</Button>
+    </div>}
   </FormRow></FormSection>;
 }
