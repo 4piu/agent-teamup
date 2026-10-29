@@ -1,0 +1,69 @@
+import {expect, type Page} from "@playwright/test";
+import {openPaired} from "./auth-helpers";
+
+// Browser-only wire fixture. Shapes come from interfaces/p6-1.yaml, not product
+// types. Route interception deliberately does not assert proxy conformance.
+export const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
+export function p6Host(id = "hst_browser") {
+  return {host_id:id, display_name:"Browser test host", reported_at:new Date().toISOString(), report:{
+    default_folder:"/project/browser", adapters:[{adapter:"claude-stream-json", default_model:"model-a", default_effort:"high",
+      models:[{model:"model-a", efforts:["low", "high"]}, {model:"model-no-levels", efforts:[]}],
+      remove_options:["keep"], candidates:[{conversation:"existing-1", title:"Previous work", folder:"/project/previous"}]}]}};
+}
+export function p6Command(kind: string, args: Record<string, unknown>, id = "wcmd_browser_1") {
+  return {command_id:id, member_id:"mem_created", kind, args, sender:{kind:"operator", member_id:"human_self"},
+    state:"pending", result_text:null as string|null, created_at:new Date().toISOString(), finished_at:null as string|null};
+}
+export async function p6Fixture(page: Page) {
+  await page.request.post(`${mock}/test/reset`);
+  await page.request.post(`${mock}/test/seed-demo`);
+  const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();
+  for (const members of [snapshot.members, snapshot.live.members]) for (const member of members) {
+    delete member.delivery_paused; member.mail_paused = false; member.worker = null;
+  }
+  await page.request.post(`${mock}/test/snapshot`, {data:snapshot});
+  const fixture = {
+    hosts:[p6Host()],
+    templates:{
+      first:{adapter:"claude-stream-json", model:"model-a", reasoning_effort:"high"},
+      unavailable:{adapter:"codex-app-server", model:"absent"},
+      second:{adapter:"claude-stream-json", model:"model-no-levels"}
+    } as Record<string, Record<string, string>>,
+    posts:[] as Array<{kind:string; args:Record<string, unknown>; idempotency_key:string}>,
+    reads:[] as string[], commands:new Map<string, ReturnType<typeof p6Command>>(),
+    loseNext:false, readState:"pending", readText:null as string|null,
+    async hint(id: string) {
+      const result = await page.request.post(`${mock}/test/p6-event`, {data:{event_type:"worker.command", resource_type:"member", resource_id:"mem_created", correlation_id:id}});
+      expect(result.ok()).toBe(true);
+    }
+  };
+  await page.route("**/api/v1/**", async route => {
+    const request = route.request(), path = new URL(request.url()).pathname.replace(/^.*\/api\/v1/, "");
+    if (request.method() === "GET" && path === "/hosts") return route.fulfill({json:{hosts:fixture.hosts}});
+    if (request.method() === "GET" && path === "/config") return route.fulfill({json:{revision:"browser-p6", entries:[], templates:fixture.templates, plugins:{}}});
+    if (request.method() === "POST" && path === "/workers") {
+      const sent = request.postDataJSON(); fixture.posts.push(sent);
+      let command = [...fixture.commands.values()].find(item => (item as any).key === sent.idempotency_key);
+      if (!command) {command = p6Command(sent.kind, sent.args, `wcmd_browser_${fixture.commands.size + 1}`); Object.defineProperty(command, "key", {value:sent.idempotency_key}); fixture.commands.set(command.command_id, command);}
+      if (fixture.loseNext) {fixture.loseNext = false; return route.abort("failed");}
+      return route.fulfill({status:202, json:{member_id:command.member_id, command}});
+    }
+    if (request.method() === "GET" && path.startsWith("/workers/mem_created/commands")) {
+      fixture.reads.push(path);
+      const id = path.split("/")[4];
+      if (!id) return route.fulfill({json:{items:[p6Command("create", {}, "wcmd_unrelated")], has_more:false}});
+      const command = fixture.commands.get(id);
+      if (!command) return route.fulfill({status:404, json:{error:{code:"not_found", message:"No such command."}}});
+      return route.fulfill({json:{...command, state:fixture.readState, result_text:fixture.readText, finished_at:fixture.readState === "pending" ? null : new Date().toISOString()}});
+    }
+    await route.continue();
+  });
+  return fixture;
+}
+export async function openP6Add(page: Page) {
+  await openPaired(page);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
+  await page.getByRole("button", {name:"Add agent", exact:true}).click();
+  return page.getByRole("dialog", {name:"Add agent", exact:true});
+}

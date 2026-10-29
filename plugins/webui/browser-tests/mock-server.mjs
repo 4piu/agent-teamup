@@ -289,6 +289,13 @@ createServer(async (request, response) => {
     return json(response,{ok:true});
   }
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
+  // P6 caller tests supply payload-free hints; no native/model process is used.
+  if (url.pathname === "/test/p6-event" && request.method === "POST") {
+    const hint = await body(request);
+    snapshot = {...snapshot, through_sequence:snapshot.through_sequence + 1};
+    for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({...hint, sequence:snapshot.through_sequence})}\n\n`);
+    return json(response, {ok:true});
+  }
   if (url.pathname === "/test/mailbox" && request.method === "POST") { ({history, inbox} = await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/mailbox-calls") return json(response, mailboxCalls);
   if (url.pathname === "/test/search-calls") return json(response, searchCalls);
