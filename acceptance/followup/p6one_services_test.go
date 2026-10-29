@@ -3,6 +3,7 @@
 package followup
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -255,8 +256,9 @@ func waitStopped(t *testing.T, f *fixture, within time.Duration, why string) {
 // the room stops once idle_timeout_ms has passed since the last activity
 // (the start or end of an operator, agent or person request) with no request
 // being served and no hold. A dispatched generic command and service
-// sessions' requests don't hold it; a stream alone doesn't; a request in
-// flight does; each request resets the timer.
+// sessions' requests don't hold it; a stream alone doesn't; requests marked
+// Teamup-Intent: passive don't (Claude-PM msg_nmtb4w3rbv0932tdcfd0t2yygr); a
+// request in flight does; each request resets the timer.
 func TestP6S5IdleGate(t *testing.T) {
 	t.Run("dispatched command does not hold", func(t *testing.T) {
 		f := idleRoom(t)
@@ -292,6 +294,21 @@ func TestP6S5IdleGate(t *testing.T) {
 			t.Fatalf("requests every 2 s keep resetting the 4 s idle timer")
 		}
 		waitStopped(t, f, 20*time.Second, "once requests stop the room idles out")
+	})
+	t.Run("passive requests alone let it idle", func(t *testing.T) {
+		f := idleRoom(t)
+		owner := f.operator()
+		deadline := time.Now().Add(20 * time.Second)
+		for serverRunning(f) {
+			if time.Now().After(deadline) {
+				t.Fatalf("requests marked Teamup-Intent: passive must not keep the room up (room.md §5 activityOf): still running 20 s later")
+			}
+			code, _ := passiveRequest(f.socket(), owner)
+			if code == 0 {
+				break // the room is gone
+			}
+			time.Sleep(2 * time.Second)
+		}
 	})
 	t.Run("a request in flight holds", func(t *testing.T) {
 		f := idleRoom(t)
@@ -331,4 +348,24 @@ func slowRequest(socket, handle string, d time.Duration) error {
 	}
 	_, err = io.Copy(io.Discard, io.LimitReader(conn, 1<<16))
 	return err
+}
+
+// passiveRequest sends GET /v1/channels as the operator with
+// Teamup-Intent: passive; it returns 0 when the room can't be reached.
+func passiveRequest(socket, handle string) (int, error) {
+	if socket == "" {
+		return 0, nil
+	}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}}
+	req, _ := http.NewRequest(http.MethodGet, "http://teamup.local/v1/channels", nil)
+	req.Header.Set("Authorization", "TeamupSession "+handle)
+	req.Header.Set("Teamup-Intent", "passive")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
 }
