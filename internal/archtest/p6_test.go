@@ -180,7 +180,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 				// include REPLACE and conflict-updates; constants are checked as well.
 				sql := strings.Join(strings.FieldsFunc(strings.ToLower(value), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }), " ")
 				words := " " + sql + " "
-				if filepath.Base(path) != "worker_commands.go" {
+				if filepath.ToSlash(filepath.Clean(path)) != "../chat/worker_commands.go" {
 					for _, write := range []string{"insert into worker_commands", "insert or replace into worker_commands", "replace into worker_commands", "update worker_commands", "delete from worker_commands"} {
 						if strings.Contains(words, " "+write+" ") {
 							bad = append(bad, "worker_commands write outside worker_commands.go")
@@ -221,8 +221,8 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 }
 
 func TestP6RoomStructuralRules(t *testing.T) {
-	for _, pkg := range []string{"chat", "httpapi"} {
-		err := filepath.WalkDir(filepath.Join("..", pkg), func(path string, entry fs.DirEntry, err error) error {
+	for _, dir := range []string{"..", filepath.Join("..", "..", "cmd")} {
+		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -234,6 +234,9 @@ func TestP6RoomStructuralRules(t *testing.T) {
 				return err
 			}
 			for _, violation := range bad {
+				if !strings.Contains(filepath.ToSlash(path), "/chat/") && !strings.Contains(filepath.ToSlash(path), "/httpapi/") && !strings.HasPrefix(violation, "worker_commands write") {
+					continue
+				}
 				t.Errorf("%s: %s", path, violation)
 			}
 			return nil
