@@ -150,7 +150,8 @@ test("Settings separates General, Access, Attachments, Plugins and Diagnostics w
   await expect(panel.locator(".worker-card")).toHaveCount(0);
   await page.keyboard.press("ArrowRight");
   await expect(panel.getByRole("tab", {name: "Diagnostics", exact: true})).toBeFocused();
-  await expect(panel.locator(".worker-card").first()).toBeVisible();
+  await expect(panel.locator(".worker-card")).toHaveCount(0);
+  await expect(panel.getByRole("heading", {name:"Plugins", exact:true})).toBeVisible();
   await page.keyboard.press("ArrowRight");
   await expect(web).toBeFocused();
   await page.keyboard.press("ArrowLeft");
@@ -271,21 +272,21 @@ test("A24: an unreadable config is visible instead of being presented as an abse
  await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config document could not be read"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});const group=panel.getByRole("group",{name:"Project name",exact:true});await expect(group.getByRole("alert").getByText(projectReadFailure,{exact:true})).toBeVisible();await expect(group.getByRole("button",{name:"Retry",exact:true})).toBeVisible();await expect(group).not.toContainText("Config document could not be read");
 });
 
-test("Add agent stays unavailable during later runtime polls", async ({page}) => {
+test("Add agent stays unavailable during later host capability refreshes", async ({page, request}) => {
   let polls = 0;
-  await page.route(url => /\/api\/v1\/plugins$/.test(url.pathname), async (route) => {
+  await page.route(url => /\/api\/v1\/hosts$/.test(url.pathname), async (route) => {
     polls++;
     if (polls > 1) await new Promise((resolve) => setTimeout(resolve, 250));
-    await route.fulfill({contentType: "application/json", body: JSON.stringify({plugins: []})});
+    await route.fulfill({json:{hosts:[]}});
   });
-  await page.route(url => /\/api\/v1\/services$/.test(url.pathname), (route) => route.fulfill({contentType: "application/json", body: JSON.stringify({services: []})}));
   await page.clock.install();
   await load(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
   await page.getByRole("button", {name: "Add agent", exact: true}).click();
   const dialog = page.getByRole("dialog", {name: "Add agent", exact: true});
-  await expect(dialog).toContainText("not installed in this project");
-  // Sample every render, including each intentionally slow refresh window.
+  const unavailable = "Managed agents are starting or not running. Check them in Settings.";
+  await expect(dialog).toContainText(unavailable);
+  // Sample every render, including each intentionally slow host refresh.
   await dialog.evaluate((element) => {
     const states: string[] = [];
     const observe = () => states.push(element.textContent ?? "");
@@ -293,17 +294,17 @@ test("Add agent stays unavailable during later runtime polls", async ({page}) =>
     observer.observe(element, {subtree: true, childList: true, characterData: true});
     observe(); (window as unknown as {agentPollStates: string[]}).agentPollStates = states;
   });
-  // Service health is not an event, so each 30 s safety refresh (AT-94 §2.3) re-reads the plugins; pass three, each one slowed
-  // by the route above, and wait for each re-read before the next.
+  // P6 R-34: host.updated triggers capability reads; no service polling.
   const before = polls;
   for (let refresh = 1; refresh <= 3; refresh++) {
     await page.clock.runFor(30_000);
+    expect((await request.post(`${mock}/test/p6-event`, {data:{event_type:"host.updated", resource_type:"host", resource_id:"svc_00000000000000000000000001"}})).ok()).toBe(true);
     await expect.poll(() => polls).toBeGreaterThanOrEqual(before + refresh);
     await page.waitForTimeout(300);
   }
   const states = await page.evaluate(() => (window as unknown as {agentPollStates: string[]}).agentPollStates);
-  expect(states.every((text) => text.includes("not installed in this project") && !text.includes("Loading the apps"))).toBe(true);
-  await expect(dialog.getByRole("combobox", {name: "App", exact: true})).toHaveCount(0);
+  expect(states.every((text) => text.includes(unavailable) && !text.includes("Loading…"))).toBe(true);
+  await expect(dialog.getByRole("combobox", {name: "Template", exact: true})).toHaveCount(0);
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

@@ -1,145 +1,153 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page, type Locator} from "@playwright/test";
+import {openMemberCard as openWideMemberCard, memberCard, closeMemberCard, personRow} from "./member-card-helpers";
+import {openP6Add} from "./p6-fixture";
 
-// Phase 4 of the Web UI polish plan: the runtime panel organised around
-// workers, launch forms in disclosures, and the inline dismiss confirmation.
+// P6 R-35 removes Settings' managed-worker section. Surviving profile,
+// keyboard, launch, geometry and accessibility properties move to People/Add.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
-
-async function openWorkers(page: Page) {
+const name = "opencode-worker a1b2c3";
+async function people(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
-  // Worker records live in Settings › Diagnostics.
-  await page.getByRole("button", {name: "Settings"}).click();
-  const panel = page.getByRole("dialog", {name: "Settings"});
-  await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
-  await expect(panel.locator(".worker-card").first()).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  if (!await personRow(page, name).isVisible()) await page.getByRole("button", {name:"Members", exact:true}).click();
+}
+async function openProfile(page: Page, row: Locator) {
+  // The card uses an inclusive 40rem media query, including exactly 640px.
+  if (await row.locator(".member-avatar-button").getAttribute("aria-haspopup") === "dialog") {
+    await row.locator(".member-avatar-button").click();
+    await expect(memberCard(page)).toBeVisible();
+    return memberCard(page);
+  }
+  return openWideMemberCard(page, row);
+}
+async function diagnostics(page: Page) {
+  // A collapsed People pane is modal; close it before opening Settings.
+  if (await page.locator("#roster-panel").getAttribute("aria-modal") === "true") await page.keyboard.press("Escape");
+  await page.getByRole("button", {name:"Settings", exact:true}).click();
+  const panel = page.getByRole("dialog", {name:"Settings", exact:true});
+  await panel.getByRole("tab", {name:"Diagnostics", exact:true}).click();
+  await expect(panel.getByRole("heading", {name:"Plugins", exact:true})).toBeVisible();
   return panel;
 }
-const card = (panel: ReturnType<Page["locator"]>, name: string) => panel.getByRole("article", {name});
-
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
 });
-test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
+test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
 
-test("each agent has one card: its state as chips, its actions, and internals under Diagnostics", async ({page}) => {
-  const panel = await openWorkers(page);
-  const working = card(panel, "opencode-worker a1b2c3");
-  await expect(working.locator(".runtime-chip")).toHaveText(["Binding: managed", "Pause: none", "Turn: working", "Provider: ready"]);
-  await expect(working.locator(".binding-id")).toContainText("bnd_01JWORKER1OPENCODE000000000 · revision 1");
-  await expect(working.getByRole("button", {name: "Inspect binding"})).toBeVisible();
-  // Per-binding fields are filled in, not shown.
-  await expect(working.getByRole("textbox", {name: "Binding ID"})).toHaveCount(0);
-  await expect(working.getByText("Controller", {exact: true})).toBeHidden();
-  await working.getByText("Diagnostics", {exact: true}).click();
-  await expect(working.getByText("Controller", {exact: true})).toBeVisible();
-  // BYOC agents are listed without controls.
-  await expect(panel.locator(".worker-card.uncorrelated").filter({hasText: "Claude 98d7fe32"})).toContainText("Not correlated to a manager binding.");
+test("P6 R-35/R-36: each agent card shows report chips without removed binding internals", async ({page}) => {
+  await people(page);
+  const working = await openProfile(page, personRow(page, name));
+  await expect(working.locator(".member-card-chips")).toContainText("Working");
+  await expect(working.getByRole("textbox", {name:"Binding ID"})).toHaveCount(0);
+  await expect(working.getByText("Controller", {exact:true})).toHaveCount(0);
+  await expect(working.getByRole("button", {name:"Inspect binding"})).toHaveCount(0);
+  await closeMemberCard(page);
+  const byoc = personRow(page, "Claude 98d7fe32");
+  await byoc.getByRole("button", {name:"Actions for Claude 98d7fe32"}).click();
+  await expect(page.getByRole("menuitem", {name:"Pause room delivery", exact:true})).toBeVisible();
+  await expect(page.getByRole("menuitem", {name:"Start", exact:true})).toHaveCount(0);
 });
 
-test("each card shows room presence and activity apart from the manager facts, and follows live updates", async ({page, request}) => {
-  const panel = await openWorkers(page);
-  const offline = card(panel, "claude-live 6b4ffc41");
-  await expect(offline.locator(".room-status")).toContainText("Presence");
-  await expect(offline.locator(".room-status dd").first()).toHaveText(/^Offline · last online /);
-  await expect(offline.locator(".room-status dd").nth(1)).toHaveText("Idle");
-  await expect(offline.locator(".room-status dd").nth(1)).toHaveAttribute("title", "Last observed state of an earlier session.");
-  await expect(offline.locator(".runtime-chip").filter({hasText: "Turn:"})).toHaveText("Turn: idle");
-  // A live change arrives while the modal panel is open.
+test("P6 R-36: cards keep room presence and historical activity apart from confirmed worker reports", async ({page, request}) => {
+  await people(page);
+  const offline = await openProfile(page, personRow(page, "claude-live 6b4ffc41"));
+  await expect(offline.locator(".member-presence")).toHaveText(/^Offline · last seen /);
+  await expect(offline.locator(".member-card-note")).toContainText("values below are from that session");
+  await expect(offline.locator(".member-card-chips")).toContainText("Stopped");
+  await expect(offline.locator(".fact").filter({has:page.locator("dt", {hasText:"Activity"})})).toHaveAttribute("data-historical", "true");
+  await closeMemberCard(page);
+  const working = await openProfile(page, personRow(page, name));
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
-  const busy = (member: {id: string}) => member.id === "mem_worker1" ? {...member, activity: {status: "waiting", reason: null, observed_at: "2026-10-12T12:05:00Z", historical: false}} : member;
-  await request.post(`${mock}/test/snapshot`, {data: {...room, through_sequence: room.through_sequence + 1, members: room.members.map(busy), live: {...room.live, members: room.live.members.map(busy)}}});
-  await expect(card(panel, "opencode-worker a1b2c3").locator(".room-status dd").nth(1)).toHaveText("Waiting");
+  const update = (member: {id:string; worker:any}) => member.id === "mem_worker1" ? {...member,
+    activity:{status:"waiting", reason:null, observed_at:"2026-10-12T12:05:00Z", historical:false},
+    worker:{...member.worker, state:"running", sub_state:"idle"}} : member;
+  await request.post(`${mock}/test/snapshot`, {data:{...room, through_sequence:room.through_sequence + 1,
+    members:room.members.map(update), live:{...room.live, members:room.live.members.map(update)}}});
+  await expect(working.locator(".member-card-chips")).toContainText("Idle");
+  await expect(working.locator(".member-card-chips")).not.toContainText("Waiting");
 });
 
-test("an OpenCode binding offers no Pause after inspection, and the outcome shows on its card", async ({page}) => {
-  // Keep Members closed so this explicitly tests a cold manual inspection,
-  // rather than racing the visible pane's automatic read-only preparation.
-  await page.setViewportSize({width: 390, height: 844});
-  const panel = await openWorkers(page);
-  const working = card(panel, "opencode-worker a1b2c3");
-  await expect(working.getByText("Inspect this binding to check whether Pause is supported.")).toBeVisible();
-  await working.getByRole("button", {name: "Inspect binding"}).click();
-  await expect(working.getByRole("status")).toContainText("Last action: Inspect binding · succeeded");
-  await expect(working.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
-  await working.getByText("Diagnostics", {exact: true}).click();
-  await expect(working.getByText("Service command outcomes")).toBeVisible();
+test("P6 R-30/R-35: OpenCode offers room delivery pause without binding inspection", async ({page}) => {
+  await people(page);
+  await personRow(page, name).getByRole("button", {name:`Actions for ${name}`}).click();
+  await expect(page.getByRole("menuitem", {name:"Pause room delivery", exact:true})).toBeVisible();
+  await expect(page.getByRole("menuitem", {name:/Inspect binding/})).toHaveCount(0);
 });
 
-test("a preloaded OpenCode card already knows Pause is unsupported", async ({page, request}) => {
-  await page.setViewportSize({width: 1280, height: 900});
-  const panel = await openWorkers(page);
-  const working = card(panel, "opencode-worker a1b2c3");
-  await expect.poll(async () => {
-    const document = await (await request.get(`${mock}/test/room/api/v1/service-commands`)).json();
-    return document.commands.some((command: {operation_id: string; state: string; arguments: {binding_id?: string}}) => command.operation_id === "worker.inspect" &&
-      command.state === "succeeded" && command.arguments.binding_id === "bnd_01JWORKER1OPENCODE000000000");
-  }).toBe(true);
-  await expect(working.getByText("Inspect this binding to check whether Pause is supported.")).toHaveCount(0);
-  await expect(working.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
-  await working.getByText("Diagnostics", {exact: true}).click();
-  await expect(working.getByText("Service command outcomes")).toBeVisible();
-});
-
-test("a keyboard user keeps their place when a card action disables its form while busy", async ({page}) => {
-  const panel = await openWorkers(page);
-  const working = card(panel, "opencode-worker a1b2c3");
-  const inspect = working.getByRole("button", {name: "Inspect binding"});
-  await inspect.focus();
-  await page.keyboard.press("Enter");
-  await expect(working.getByRole("status")).toContainText("Inspect binding · succeeded");
-  // Focus never fell out of the dialog, and returns to the control used.
-  await expect(inspect).toBeFocused();
+test("P6 R-35: a keyboard user keeps their place when a card action disables its form while busy", async ({page, request}) => {
+  await request.post(`${mock}/test/worker-script`, {data:[{kind:"pause", state:"pending"}]});
+  await people(page);
+  const opener = personRow(page, name).getByRole("button", {name:`Actions for ${name}`});
+  await opener.focus(); await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", {name:"Pause room delivery", exact:true}).click();
+  const dialog = page.getByRole("dialog", {name:`Pause room delivery for ${name}?`, exact:true});
+  const submit = dialog.getByRole("button", {name:"Pause room delivery", exact:true});
+  await submit.focus(); await page.keyboard.press("Enter");
+  await expect(submit).toBeDisabled();
   await page.keyboard.press("Tab");
-  expect(await panel.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  expect(await dialog.evaluate(element => element.contains(document.activeElement))).toBe(true);
+  const {posts} = await (await request.get(`${mock}/test/worker-posts`)).json();
+  expect(posts).toHaveLength(1);
+  await request.post(`${mock}/test/finish-command`, {data:{command_id:posts[0].command_id, state:"done"}});
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
 });
 
-test("a paused Claude worker keeps secondary controls out of Diagnostics", async ({page}) => {
-  const panel = await openWorkers(page);
-  const paused = card(panel, "claude-live 6b4ffc41");
-  // Diagnostics says only the badge word for the state (UI round 2, B.4).
-  await expect(paused.getByText("Paused", {exact: true})).toBeVisible();
-  await expect(paused.getByText(/wake-ups are paused/)).toHaveCount(0);
-  await expect(paused.getByRole("button", {name: "Resume worker"})).toHaveCount(0);
-  await expect(paused.getByRole("button", {name: "Stop task"})).toHaveCount(0);
-  await expect(paused.getByRole("button", {name: "Change model"})).toHaveCount(0);
+test("P6 R-35: Settings Diagnostics contains no managed-worker secondary controls", async ({page}) => {
+  await people(page);
+  const panel = await diagnostics(page);
+  await expect(panel.locator(".worker-card")).toHaveCount(0);
+  await expect(panel.getByText(/wake-ups are paused/)).toHaveCount(0);
+  for (const label of ["Resume worker", "Stop task", "Change model"])
+    await expect(panel.getByRole("button", {name:label, exact:true})).toHaveCount(0);
 });
 
-test("Spawn worker sits in a disclosure with its launch choices beside it", async ({page}) => {
-  const panel = await openWorkers(page);
-  await expect(panel.getByRole("button", {name: "Spawn worker"})).toBeHidden();
-  const spawn = panel.locator("details.runtime-card").filter({has: page.locator(":scope > summary", {hasText: /^Spawn worker$/})});
-  await spawn.locator(":scope > summary").click();
-  await spawn.getByRole("button", {name: "Load worker launch choices"}).click();
-  const harness = spawn.getByRole("combobox", {name: "Harness"});
-  await expect(harness.locator("option")).toHaveCount(5);
-  await harness.selectOption("claude");
-  await expect(spawn.getByRole("combobox", {name: "Model"})).toBeVisible();
-  await expect(spawn.getByRole("button", {name: "Spawn worker"})).toBeEnabled();
+test("P6 R-46: launch choices are beside the Create form in Add agent", async ({page}) => {
+  const dialog = await openP6Add(page);
+  await expect(dialog.getByRole("combobox", {name:"Template", exact:true}).locator("option")).toHaveCount(3);
+  await dialog.getByRole("combobox", {name:"Template", exact:true}).selectOption("claude");
+  await expect(dialog.getByRole("combobox", {name:"Model", exact:true})).toBeVisible();
+  await expect(dialog.getByText("App: Claude Code", {exact:true})).toBeVisible();
+  await expect(dialog.getByRole("combobox", {name:"App", exact:true})).toHaveCount(0);
+  await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Launch choices");
+  await expect(dialog.getByRole("button", {name:"Create", exact:true})).toBeEnabled();
 });
 
-// Removal is confirmed in a dialog from the person menu: see room.spec and restructure.spec.
-
-for (const size of [{width: 1440, height: 900}, {width: 850, height: 900}, {width: 833, height: 700}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}]) {
-  test(`the worker panel does not overflow at ${size.width}×${size.height} with everything open`, async ({page}) => {
-    await page.setViewportSize(size);
-    const panel = await openWorkers(page);
-    await panel.evaluate((element) => element.querySelectorAll("details").forEach((details) => { details.open = true; }));
-    expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+for (const size of [{width:1440,height:900}, {width:850,height:900}, {width:833,height:700}, {width:390,height:844}, {width:320,height:568}, {width:640,height:360}]) {
+  test(`P6 R-35: surviving worker surfaces do not overflow at ${size.width}×${size.height} with everything open`, async ({page}) => {
+    await page.setViewportSize(size); await people(page);
+    const card = await openProfile(page, personRow(page, name));
+    expect(await card.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    await closeMemberCard(page);
+    const panel = await diagnostics(page);
+    await panel.evaluate(element => element.querySelectorAll("details").forEach(details => {details.open = true;}));
+    expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await panel.getByRole("button", {name:"Close", exact:true}).click();
+    if (!await personRow(page, name).isVisible()) await page.getByRole("button", {name:"Members", exact:true}).click();
+    await page.getByRole("button", {name:"Add agent", exact:true}).click();
+    const add = page.getByRole("dialog", {name:"Add agent", exact:true});
+    expect(await add.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
-
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`the open worker panel has no axe violations in the ${colorScheme} theme`, async ({page}) => {
-    await page.emulateMedia({colorScheme});
-    const panel = await openWorkers(page);
-    await card(panel, "opencode-worker a1b2c3").getByRole("button", {name: "Inspect binding"}).click();
-    await expect(card(panel, "opencode-worker a1b2c3").getByRole("status")).toContainText("succeeded");
-    await panel.evaluate((element) => element.querySelectorAll("details").forEach((details) => { details.open = true; }));
-    const results = await new AxeBuilder({page}).include(".details-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-    expect(results.violations).toEqual([]);
+  test(`P6 R-35: surviving worker surfaces have no axe violations in the ${colorScheme} theme`, async ({page}) => {
+    await page.emulateMedia({colorScheme}); await people(page);
+    const card = await openProfile(page, personRow(page, name));
+    const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+    expect((await new AxeBuilder({page}).include(".member-card, .member-sheet").withTags(tags).analyze()).violations).toEqual([]);
+    await closeMemberCard(page);
+    const panel = await diagnostics(page);
+    await panel.evaluate(element => element.querySelectorAll("details").forEach(details => {details.open = true;}));
+    expect((await new AxeBuilder({page}).include(".details-panel").withTags(tags).analyze()).violations).toEqual([]);
+    await panel.getByRole("button", {name:"Close", exact:true}).click();
+    if (!await personRow(page, name).isVisible()) await page.getByRole("button", {name:"Members", exact:true}).click();
+    await page.getByRole("button", {name:"Add agent", exact:true}).click();
+    await expect(page.getByRole("dialog", {name:"Add agent", exact:true})).toBeVisible();
+    expect((await new AxeBuilder({page}).include('[role="dialog"]').withTags(tags).analyze()).violations).toEqual([]);
   });
 }

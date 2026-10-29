@@ -2,7 +2,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {messageAction} from "./message-actions";
-import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
+import {openMemberCard, personRow} from "./member-card-helpers";
 
 // UI polish round 2 (owner feedback, 2026-10-21): the contract's C-IDs, one block each.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -20,26 +20,12 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("C-1: the member card's footer is one button, Conversation, at the right (full width on a phone sheet)", async ({page}) => {
+test("P6 R-35 / C-1: the member card has no removed Conversation footer", async ({page}) => {
   await load(page);
   const card = await openMemberCard(page, personRow(page, worker));
-  const footer = card.locator(".member-card-footer");
-  await expect(footer).toBeVisible();
-  const buttons = footer.getByRole("button");
-  await expect(buttons).toHaveCount(1);
-  await expect(buttons.first()).toHaveText("Conversation");
+  await expect(card.locator(".member-card-footer")).toHaveCount(0);
+  await expect(card.getByRole("button", {name:"Conversation", exact:true})).toHaveCount(0);
   await expect(card.getByRole("button", {name: "More actions"})).toHaveCount(0);
-  const box = (await buttons.first().boundingBox())!;
-  const area = (await footer.boundingBox())!;
-  // Vertically centred in the footer, with no extra margin above it (amendment A1).
-  expect(Math.abs((box.y - area.y) - ((area.y + area.height) - (box.y + box.height)))).toBeLessThanOrEqual(1);
-  if (page.viewportSize()!.width < 600) {
-    expect(Math.abs(box.x - area.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(box.width - area.width)).toBeLessThanOrEqual(1);
-  } else {
-    expect(Math.abs((box.x + box.width) - (area.x + area.width))).toBeLessThanOrEqual(1);
-    expect(box.width).toBeLessThan(area.width / 2);
-  }
 });
 
 test("C-2: every recipient picker row's content starts at the row's left padding, including Everyone and the group rows", async ({page}) => {
@@ -148,7 +134,9 @@ test("C-4: Plugins and Diagnostics show each decided removal and replacement", a
   await expect(plugins.getByText("This page.", {exact: true})).toBeVisible();
   await expect(plugins.getByText("This page. It is started from the terminal.")).toHaveCount(0);
   await plugins.getByRole("tab", {name: "Diagnostics", exact: true}).click();
-  await expect(plugins.getByRole("heading", {name: "Managed workers"})).toBeVisible();
+  await expect(plugins.getByRole("heading", {name: "Managed workers"})).toHaveCount(0);
+  await expect(plugins.getByRole("heading", {name:"Plugins", exact:true})).toBeVisible();
+  await expect(plugins.locator(".worker-card")).toHaveCount(0);
   for (const gone of ["Registration and Teamup server lifecycle remain CLI-only.", "Choices are informational. Teamup never auto-submits a configuration change.", "native input remains paused", "wake-ups are paused"]) {
     await expect(plugins.getByText(gone, {exact: false}), gone).toHaveCount(0);
   }
@@ -199,11 +187,14 @@ test("C-6: replying to your own message (Reply and Reply all) addresses its orig
   }
 });
 
-// C-7: the roster badge for a worker that is being paused or resumed, from the mock in each pause state.
+// P6 R-36 replaces manager pause states with reported app state. Preserve
+// the badge/spinner and reduced-motion presentation assertions on those states.
 const pausing = "opencode-worker a1b2c3";
-for (const [state, word, busy] of [["fencing", "Pausing", true], ["pausing", "Pausing", true], ["resuming", "Resuming", true], ["paused", "Paused", false], ["error", "Paused", false]] as const) {
-  test(`C-7: a worker whose pause state is ${state} shows "${word}"${busy ? " with a spinner" : " and no spinner"}`, async ({page, request}) => {
-    await request.post(`${mock}/test/binding`, {data: {member_id: "mem_worker1", pause_state: state}});
+for (const [state, sub_state, word, busy] of [["starting", null, "Starting", true], ["recovering", null, "Recovering", true], ["running", "busy", "Working", false], ["stopped", null, "Stopped", false], ["needs_you", null, "Needs you", false]] as const) {
+  test(`P6 R-36 / C-7: report ${state}/${sub_state} shows "${word}"${busy ? " with a spinner" : " and no spinner"}`, async ({page, request}) => {
+    const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+    const worker = snapshot.members.find((member: {id:string}) => member.id === "mem_worker1").worker;
+    expect((await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", worker:{...worker, state, sub_state}}})).ok()).toBe(true);
     await load(page);
     const badge = personRow(page, pausing).locator(".person-badge");
     await expect(badge).toHaveText(word);
@@ -213,21 +204,13 @@ for (const [state, word, busy] of [["fencing", "Pausing", true], ["pausing", "Pa
 
 test("C-7: the badge spinner stands still under reduced motion", async ({page, request}) => {
   await page.emulateMedia({reducedMotion: "reduce"});
-  await request.post(`${mock}/test/binding`, {data: {member_id: "mem_worker1", pause_state: "resuming"}});
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const worker = snapshot.members.find((member: {id:string}) => member.id === "mem_worker1").worker;
+  expect((await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", worker:{...worker, state:"starting", sub_state:null}}})).ok()).toBe(true);
   await load(page);
   const spinner = personRow(page, pausing).locator(".ui-badge-spinner");
   await expect(spinner).toHaveCount(1);
   expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
   await page.emulateMedia({reducedMotion: "no-preference"});
   expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("ui-badge-spin");
-});
-
-test("C-7: the member menu shows Resuming… as an unavailable item while resuming", async ({page, request}) => {
-  await request.post(`${mock}/test/binding`, {data: {member_id: "mem_worker1", pause_state: "resuming", controller_state: "none"}});
-  await load(page);
-  await personRow(page, pausing).getByRole("button", {name: `Actions for ${pausing}`}).click();
-  const item = page.getByRole("menuitem", {name: "Resuming…"});
-  await expect(item).toHaveAttribute("aria-disabled", "true");
-  await expect(page.getByRole("menuitem", {name: "Resume", exact: true})).toHaveCount(0);
-  await expect(page.getByRole("menuitem", {name: "Retry now"})).toHaveCount(0);
 });

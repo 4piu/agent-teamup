@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-29: migrated seven peripheral/worker legacy suites (71 original declarations plus Conversation catalog parameter), preserving surviving assertions; transferred People/Add geometry and accessibility; classified unchanged A24 null-name failure against exact base and P7 R-8. Twelve legacy suites remain.
+
 - 2026-10-29: shared mock/demo converted to host capability, member.worker/mail_paused and worker command routes; added authenticated HTTP fixture check and three shared-HTTP browser cases; coherent step-1 checkpoint for resume request msg_qn0tq5wkbtnc5yz3vew883ma00. Legacy suite migration is next.
 - 2026-10-29: first coherent checkpoint: P6 wire fixtures, R-46 caller cases, report/badge cases, and R-35 conversation withdrawal with surviving proxy assertions; assignment msg_11zawamp99zxgwhzgqa0y3as8m.
 
@@ -13,20 +15,39 @@ Assigned contract: dev-notes `224302f897ff86fab8021b2b0b8468c5781343b4` and dism
 
 ## Completed classification and assertion changes
 
-`case-classification.json` records each of the 21 original test declarations in conversation.spec.ts and conversation-panel.spec.ts, with source line, rule and reason. Twenty original cases concern removed surfaces; one proxy case is converted. The stopped-badge assertion within the retired process case survives in `p6-worker-reports.spec.ts`. All original assertions in other existing suites remain unchanged at this checkpoint. The full assertion diff is in the external evidence folder.
+`case-classification.json` records each of the 21 original test declarations in conversation.spec.ts and conversation-panel.spec.ts, with source line, rule and reason. Twenty original cases concern removed surfaces; one proxy case is converted. The stopped-badge assertion within the retired process case survives in `p6-worker-reports.spec.ts`. The first checkpoint left other suites unchanged. The seven-suite step below records the subsequent assertion review; the full diffs and source/AST assertion inventory are in the external evidence folder.
 
 - Withdrawn by R-35: conversation transcript/history, direct-message queue/steer/cancel/discard, room-action turn counts, process facts/alerts and the deleted panels' scroll/accessibility cases. This does not withdraw equivalent room-message/composer properties in surviving suites.
 - Converted proxy case: preserve deliveries, GET session:use and extra-path denial; room-actions becomes denied; add every removed service/fence operation. Browser auth and CSRF remain in force.
 - Added R-46 / I9: Create fields and exact payload; template key order/adapter filtering; invalid template model/effort gating; model with no levels sends null; Add existing candidates and exact payload; zero/two-host explanations; pending then exact-ID done/refused/failed despite another latest command; lost admission retries identical args and key. Desktop and phone.
 - Added I1/I2/I3/I7 and C15: all six D-R36 badges, live report changes with independent mail pause, Host offline/historical state and no host-only actions. Includes absence of deleted Conversation/last-turn/leftover surfaces.
 
+## Completed legacy migration step (seven suites)
+
+Case classification now has 93 rows: the original 21 conversation declarations plus 71 declarations from this step and one removed catalog parameter. This step retains 50 declarations unchanged, converts 16, splits one footer case, withdraws four declarations, and withdraws the Conversation catalog parameter. Dynamic loops remain loops; declaration counts are not executed-case counts.
+
+| Suite | Original declarations | Disposition / surviving coverage |
+|---|---:|---|
+| agents-after-restart.spec.ts | 6 | Withdraw only Add's legacy Adopt-service upgrade/restart flow (R-35/R-46); all five other declarations are byte-identical. |
+| catalog.spec.ts | 2 | Retain generic checks and every surviving target, including Diagnostics plugin details; remove Conversation parameter only (R-35). |
+| owner-notes5.spec.ts | 20 | Keep all cases; replace removed worker visibility with absence, and service availability polling with three delayed host-hint refreshes (R-34/R-35/R-37/R-46). |
+| request-budget.spec.ts | 3 | Retain idle 60-request/5-MiB and no-room-read checks; worker.command hints replace service events. Withdraw only open-Conversation budget (R-13/R-34/R-35). |
+| trusted-clients.spec.ts | 20 | Initial-ready sentinel becomes GET hosts; every activation, draft, upload and identity oracle retained. |
+| ui-polish-r2.spec.ts | 11 | Withdraw footer geometry for deleted Conversation and obsolete Resuming menu. Keep absent More actions, plugin details, all unrelated polish, five state badge/spinner cases and reduced-motion checks (R-35/R-36). |
+| workers.spec.ts | 9 | Transfer report/presence/live state, Pause availability, busy keyboard focus, launch choices, six viewport sizes and light/dark WCAG checks to People/Add/surviving Diagnostics. Withdraw automatic binding inspection only (R-30/R-35/R-36/R-46). |
+
+`legacy-assertion-audit.json` includes exact before/after callback source and every assertion expression, including helper assertions, against 60b1b4b9; `legacy-assertion-diff.patch` is the full source delta. The 61 removed expression spellings and 53 added spellings reflect deleted-surface withdrawals and property transfers, not 61 lost properties. Per-case reasons are in case-classification.json. Both original panel/page zero-overflow checks survive for every size; card and Add checks are additional. All five WCAG tag sets survive on Diagnostics and are also applied to People/Add. No product source, assets or allowlist is changed.
+
+P6-affected peripheral mock checks pass 18/18, and transferred worker mock checks compose 28/28 (9 + 2 + 3 desktop, then 14 phone). First setup failures remain with causes in legacy-fixture-corrections.md. Tests use a disposable build of UI 6b38ec8f; this is caller/fixture proof, not real-server or committed-assets acceptance. The idle 60-second request/heap and command-hint checks pass 2/2. The broader auth run then stopped before pairing at its unchanged public-entry Verify assertion; cause unresolved, trace retained, no retry. The separately selected activation-sentinel case also stops at the existing pairing helper before reaching the changed hosts sentinel; runtime activation validation stays pending. All first traces remain; no auth acceptance. Further checks and exclusions are recorded in the evidence manifest.
+
+The initial mixed run passed seven desktop owner-notes5 cases, then stopped on unchanged A24's null-name fallback assertion. A once-only comparison at exact base cd6e0887 fails at the same assertion. P7 R-8 requires no header name and the W1W2 legacy disposition already marks this key superseded. The assertion stays byte-identical here; it is a pre-existing superseded oracle, not a P6 regression. Both traces remain. The following title assertion and unexecuted cases have no verdict from that run.
+
 ## Remaining conversion queue
 
-These rows are planned conversion/withdrawal classifications, **not completed changes**. No file listed below has been deleted or had an assertion weakened. Shared demo/mock conversion is complete; each legacy case still needs its assertion review before the broad browser gate.
+These twelve rows remain planned conversion/withdrawal classifications, **not completed changes**. Shared demo/mock conversion and the seven-suite step above are complete; every remaining case still needs assertion review before the broad browser gate.
 
 | Suite | Required conversion / withdrawal | Authority |
 |---|---|---|
-| agents-after-restart.spec.ts | Convert worker restart actions and launch-choice failures to host/command routes; retain settings, reason-copy, inaccessible-feed and responsive checks. | R-35, R-37, R-46 |
 | applied-model.spec.ts | Convert model choices to host report / worker.adapter; retain load gating, confirmed-model and refresh/error/display/a11y assertions. | R-27, R-35–R-37, R-46 |
 | dialog-controls.spec.ts | Convert actual dialog failure injection to P6 reads; preserve secondary geometry, focus, contrast, disabled and boundary assertions. | R-35, R-46; standing screen rules |
 | dialog-results.spec.ts | Convert create/change_model commands and result states; R-46 replaces success-with-Add-another with close-on-done. Preserve frozen request, duplicate prevention, error, retry and layout/a11y checks. | R-11, R-35, R-37, R-46 |
@@ -39,12 +60,6 @@ These rows are planned conversion/withdrawal classifications, **not completed ch
 | real-room.spec.ts | Convert BYOC fences to worker pause/resume and mail_paused; preserve identity, delivery effects and all real-room browser/status/message cases. | R-30, R-35, R-42 |
 | restructure.spec.ts | Convert Create/Add, model, remove and lifecycle flows to P6; withdraw binding/acquire-only and deleted diagnostic controls. Preserve all surviving menus, dialogs, settings, validation, concurrency and accessibility oracles. | R-7, R-11, R-27, R-31, R-35–R-37, R-46 |
 | room.spec.ts | Convert managed/BYOC Pause/Resume and remove; replace delivery_paused fixtures. Preserve room message/draft, channel and acknowledgment assertions. | R-30, R-31, R-35 |
-| trusted-clients.spec.ts | Replace activation-gated room-actions sentinel with surviving read; preserve trust/activation ordering, draft, upload and identity oracles. | R-35; existing auth contract |
-| workers.spec.ts | Withdraw Settings managed Diagnostics UI; transfer surviving report state, action focus, layout and a11y assertions to People/card tests. | R-35–R-37 |
-| request-budget.spec.ts | Withdraw open-conversation-only budget; convert service-command event/read counts to P6 command hints without dropping surviving no-room-reread and heap/request checks. | R-13, R-34, R-35 |
-| catalog.spec.ts | Remove deleted conversation and managed Diagnostics catalog targets; retain all surviving catalog targets. | R-35 |
-| ui-polish-r2.spec.ts | Withdraw Conversation footer; convert Diagnostics removal assertions and retain Plugins, menu hitboxes, picker alignment and other polish. | R-35 |
-| owner-notes5.spec.ts | Remove managed Diagnostics expectations and convert Add availability to hosts; preserve settings keyboard routing, admin boundaries, rename and message cases. | R-35, R-37, R-46 |
 
 The shared `demo-room.mjs` and `mock-server.mjs` now use P6 hosts/capabilities/templates, member.worker/mail_paused and worker commands. Old service-command, binding, transcript/process and room-action machinery is removed. Browser allowlist/product code remain untouched on this tester branch; validation uses the assigned UI candidate's allowlist in a disposable copy.
 
@@ -59,11 +74,11 @@ The shared `demo-room.mjs` and `mock-server.mjs` now use P6 hosts/capabilities/t
 | GET `/test/worker-posts` | Exact kind/args/body idempotency key, member, command ID and admission reply disposition. | R-11 |
 | POST `/test/finish-command` | `{command_id,state,result_text?,result?}` updates only that command and emits its exact-ID hint. | R-12a, R-34, R-46 |
 | POST `/test/release-held-command`; GET `/test/held-commands` | Release/inspect one held scripted admission. | retained request-result test mechanism |
-| POST `/test/seed-command-budget`; POST `/test/command-events` | 20,000 P6 commands/six members; three worker.command hints per requested count. Budget assertions in the legacy suite remain pending conversion. | R-12, R-13, R-34 |
+| POST `/test/seed-command-budget`; POST `/test/command-events` | 20,000 P6 commands/six members; three worker.command hints per requested count. Idle budget and hint assertions are now migrated. | R-12, R-13, R-34 |
 
 Unscripted create/add and host commands remain pending; room pause/resume are done immediately. Tests finish commands explicitly. Reports are independent: finishing change_model does not manufacture a confirmed model. Remove dismisses the member at admission while its command stays readable. A newly created member's target host is retained before its first report (R-9). The fixture is a browser scenario tool, not a complete core/host implementation or schema-conformance oracle; native capability entries are data, never evidence of native support.
 
-Three additional cases in `p6-shared-fixture.spec.ts`, each desktop/phone, exercise shared HTTP without route interception: Create pending → exact-ID done/close; Pause confirmation → mail-only change while app remains Working; worker report hint and host disappearance. The 21 legacy declaration classifications are byte-unchanged at this checkpoint. No existing .spec.ts assertion was edited or removed. The remaining 19 suites above are all still pending.
+Three additional cases in `p6-shared-fixture.spec.ts`, each desktop/phone, exercise shared HTTP without route interception: Create pending → exact-ID done/close; Pause confirmation → mail-only change while app remains Working; worker report hint and host disappearance. Those shared-fixture changes left legacy specs untouched at 60b1b4b9; the later seven-suite changes and remaining twelve suites are recorded above.
 
 The authenticated HTTP probe is `acceptance/p6-browser/shared-fixture.test.mjs`: run from the repository root with `P6_FIXTURE_ROOT=<disposable candidate plugins/webui> node --test acceptance/p6-browser/shared-fixture.test.mjs`. It picks an owned ephemeral port and kills its child in finally. Use a disposable copy of UI source 6b38ec8f plus this checkpoint's browser fixtures and the UI candidate allowlist, not this tester branch's predecessor allowlist. Browser validation uses `TEAMUP_MOCK_PORT=4270` and the four p6-*.spec.ts files. Never use 4179.
 
@@ -79,6 +94,6 @@ Integrated runtime, real-server browser acceptance, committed combined shipping 
 
 ## Resume
 
-Start from this branch checkpoint and this record, without relying on conversation history. Shared fixtures are complete. Next convert each pending suite with a case-level classification and assertion diff; add remaining browser cases (notably model/report/quota/context/removal and surviving dialog geometry/a11y). Preserve first failures and reuse eligible evidence. Only after the combined shipping-assets head is provided run real-server acceptance.
+Start from this branch checkpoint and this record, without relying on conversation history. Shared fixtures and seven peripheral/worker suite conversions are complete. Next convert the twelve pending suites with a case-level classification and assertion diff; add remaining browser cases (notably model/report/quota/context/removal and surviving dialog geometry/a11y). Preserve first failures and reuse eligible evidence. Only after the combined shipping-assets head is provided run real-server acceptance.
 
-Cleanup: owned mock/probe processes stopped; owned port 4270 verified free; disposable candidate copy/assets/dependency symlink and edit script removed. Removed clean test-P4d-own worktree and retained its branch at cbbe516d. Tester branch/worktree and evidence stay for continuation/review until landing and installation smoke respectively.
+Cleanup: no owned mock process remains; ports 4271/4272 verified free by bind; both disposable candidate/base copies, rebuilt assets and dependency symlinks removed. Evidence and tester branch/worktree retained. Removed clean test-P4d-own worktree and retained its branch at cbbe516d. Tester branch/worktree and evidence stay for continuation/review until landing and installation smoke respectively.
