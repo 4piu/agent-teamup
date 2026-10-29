@@ -2,7 +2,7 @@
 
 Read-only coverage audit at tester d54b66dc against P4a-1 reviewer B1 (`logs/P4/A28/review/p4a1-code-review-claude-reviewer-2.md`). No builds, tests or runtime probes.
 
-**Gap: yes.** Existing C-28 (`p4a_queries_test.go`, TestP4aC28FilteredReplayAndLive) opens agent M/N streams and interprets addressing for those viewers. The C-27 inherited integration list explicitly makes the person a recipient; its unread-navigation.spec.ts message fixture likewise uses recipient_member_ids:[human_self]. Neither asserts that an actual person viewer receives messages sent between *other* members in a channel the person can read. The reviewer found precisely that missing property. Existing agent assertions are not changed while Claude-PM's (a)/(b) ruling is pending.
+**Gap: yes.** Existing C-28 (`p4a_queries_test.go`, TestP4aC28FilteredReplayAndLive) opens agent M/N streams and interprets addressing for those viewers. The C-27 inherited integration list explicitly makes the person a recipient; its unread-navigation.spec.ts message fixture likewise uses recipient_member_ids:[human_self]. Neither asserts that an actual person viewer receives messages sent between *other* members in a channel the person can read. The reviewer found precisely that missing property. This audit preceded P4 A34; the channel-visibility ruling now also corrects C-28 as documented below.
 
 ## Draft slice supplement
 
@@ -16,3 +16,11 @@ Read-only coverage audit at tester d54b66dc against P4a-1 reviewer B1 (`logs/P4/
 - Missing barrier is setup failure; barrier present but A-to-B message/Seen absent is P4A_PRODUCT_FAILURE. Shared cleanup cancels both ledgers and stops only the owned scratch room. No guessed negative visibility rule, no agent-visibility arm, no product edit.
 
 Fail-first is held for Delivery's separate explicit grant. Nothing has run. If replay fails first, the live arm remains unreached and is not claimed. No old case/oracle is weakened; the ordinary90/105s driver caps apply to this new TestP4a case.
+
+## A34 correction to C-28
+
+P4 A34 explicitly rules (a): agents and people receive channel message and Seen events whether addressed or not. This corrects C-28's wrong reading; private mail is P5 and is not represented by an N-only recipient list in the global channel.
+
+C-28 now requires its N-only global message in M's replay and live stream, and requires Seen for both phases' unaddressed messages. X remains hidden because M is outside its cohort; its negative message/Seen checks remain. Existing order, roster, instructions, join and config checks remain. The shared addressed-message query fixture and C-28b summary expectations remain unchanged: this amendment changes stream visibility, not mailbox addressing.
+
+The person-viewer supplement above remains committed unchanged. No builds or cases have run at this head. Fail-first requested on badc22b3 for the single corrected C-28 case, once, with the person case held unless separately granted.

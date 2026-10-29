@@ -126,7 +126,7 @@ func (f *fixture) p4StreamAssert(l *ledger, visible, hidden []string) {
 			}
 		}
 		return true
-	}, "visible stream messages")
+	}, "P4A_PRODUCT_FAILURE: visible stream messages")
 	for _, id := range hidden {
 		if p4Contains(l, "message.accepted", id) {
 			f.t.Fatalf("P4A_PRODUCT_FAILURE: invisible message %s leaked: %s", id, l.text())
@@ -156,19 +156,31 @@ func TestP4aC28FilteredReplayAndLive(t *testing.T) {
 	v := p4VisibleRoom(t)
 	f := v.f
 	cursor := f.through(v.human)
-	visible, hidden := v.emit("replay")
-	// Positive control proves hidden-X and private-N events exist before exclusion.
+	// P4 A34: channel membership, not addressing, determines SSE visibility.
+	// Keep emit's addressed-query fixture unchanged for C-28b summaries.
+	emitStream := func(phase string) (visible, hidden []string) {
+		visible, hidden = v.emit(phase)
+		visible = append(visible, hidden[1]) // N-only mail in M's global channel.
+		hidden = hidden[:1]                  // X excludes M from its cohort.
+		return
+	}
+	visible, hidden := emitStream("replay")
+	// N receives both X and the unaddressed-to-M global message.
 	control := f.openLedger(v.n.handle, cursor)
 	f.p4PositiveControl(control, append([]string{visible[0]}, hidden...))
 	replay := f.openLedger(v.m.handle, cursor)
 	f.p4StreamAssert(replay, visible, hidden)
 	live := f.openLedger(v.m.handle, f.through(v.human))
-	lv, lh := v.emit("live")
+	lv, lh := emitStream("live")
 	f.p4StreamAssert(live, lv, lh)
 	v.seen(v.n, hidden...)
 	v.seen(v.n, visible[0])
-	v.seen(v.m, visible...)
+	v.seen(v.m, visible[:2]...)
+	v.seen(v.n, visible[2], lv[2])
 	f.waitFor(5*time.Second, func() bool { return p4Contains(live, "message.read_state.updated", visible[0]) }, "visible Seen")
+	f.waitFor(5*time.Second, func() bool {
+		return p4Contains(live, "message.read_state.updated", visible[2]) && p4Contains(live, "message.read_state.updated", lv[2])
+	}, "P4A_PRODUCT_FAILURE: A34 unaddressed channel Seen")
 	for _, id := range hidden {
 		if p4Contains(live, "message.read_state.updated", id) {
 			t.Fatalf("P4A_PRODUCT_FAILURE: invisible Seen leaked: %s", live.text())
