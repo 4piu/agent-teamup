@@ -45,7 +45,8 @@ VALUES(50,'evt_00000000000000000000000050','private.deleted',1,50,'system','room
 	assertSingleInt(t, upgraded.DB(), `SELECT floor FROM project_sequence WHERE singleton=1`, 50)
 	assertSingleInt(t, upgraded.DB(), `SELECT accepted_event_sequence FROM plugin_service_commands WHERE command_id='`+commandID+`'`, 7)
 	assertSingleText(t, upgraded.DB(), `SELECT target_service_id FROM durable_events WHERE sequence=7`, finalityService)
-	assertSingleInt(t, upgraded.DB(), `SELECT generation FROM plugin_service_sessions WHERE session_id='`+finalitySession+`'`, 0)
+	// The current session-owned schema removes the historical generation field.
+	assertSingleInt(t, upgraded.DB(), `SELECT count(*) FROM pragma_table_info('plugin_service_sessions') WHERE name='generation'`, 0)
 	assertSingleText(t, upgraded.DB(), `PRAGMA integrity_check`, "ok")
 	assertSingleInt(t, upgraded.DB(), `SELECT count(*) FROM pragma_foreign_key_check`, 0)
 
