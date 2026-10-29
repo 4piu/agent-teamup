@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-29: preserved e64049d2 browser-fixture removals of runtime.idle_grace_active (room.md §5, msg_np992st50693m1m1qfxbb65eeg); three properties removed, no assertion or other fixture behavior changed. Prior mock results remain pinned to their recorded sources; no new runtime verdict.
+
 - 2026-10-29: migrated seven peripheral/worker legacy suites (71 original declarations plus Conversation catalog parameter), preserving surviving assertions; transferred People/Add geometry and accessibility; classified unchanged A24 null-name failure against exact base and P7 R-8. Twelve legacy suites remain.
 
 - 2026-10-29: shared mock/demo converted to host capability, member.worker/mail_paused and worker command routes; added authenticated HTTP fixture check and three shared-HTTP browser cases; coherent step-1 checkpoint for resume request msg_qn0tq5wkbtnc5yz3vew883ma00. Legacy suite migration is next.
