@@ -175,7 +175,9 @@ func TestP6G8WorkerTools(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	cmd := exec.Command(f.executable(), "connector", "claude", "mcp")
-	cmd.Dir, cmd.Env = f.project, f.env
+	cmd.Dir = f.project
+	cmd.Env = append(append([]string{}, f.env...), "CLAUDE_CODE_SESSION_ID=123e4567-e89b-12d3-a456-4266141740f2",
+		"CLAUDE_PROJECT_DIR="+f.project, "TEAMUP_EXPECTED_ROOM_ID="+f.projectID())
 	client := mcp.NewClient(&mcp.Implementation{Name: "p6-g8", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
