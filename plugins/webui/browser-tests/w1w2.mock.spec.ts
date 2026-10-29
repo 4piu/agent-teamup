@@ -131,6 +131,12 @@ test("W2-3 R-15/R-16: two tabs, reload and offline projection", async ({page, co
   const toggle = page.getByRole("button", {name: "Members", exact: true}); if (page.viewportSize()!.width < 600) await toggle.click();
   const row = page.locator("#roster-panel .person").filter({hasText: peer.display_name}); await expect(row).toContainText(/Offline · last seen/);
 });
+// R-17 / dev-notes 94103d8: every refusal preserves an editable, selected code.
+async function expectRefusedCode(page: Page, value: string) {
+  const code = page.getByRole("textbox", {name: "Enter code", exact: true});
+  await expect(code).toHaveValue(value); await expect(code).toBeFocused();
+  await expect.poll(() => code.evaluate(el => [(el as HTMLInputElement).selectionStart, (el as HTMLInputElement).selectionEnd])).toEqual([0, value.length]);
+}
 test("W2-4 R-17: pending then wrong-code refusal", async ({page, request}) => {
   const auth = await (await request.get(`${origin}/test/auth`)).json(); await page.goto(`${origin}${auth.public_prefix}`);
   await expect(page.getByText("Enter the eight-character code shown by Teamup, for example XXXX-XXXX.", {exact: true})).toBeVisible();
@@ -140,16 +146,25 @@ test("W2-4 R-17: pending then wrong-code refusal", async ({page, request}) => {
   await page.getByRole("button", {name: "Pair browser", exact: true}).click();
   try {await expect(page.getByRole("button", {name: "Pairing…", exact: true})).toBeDisabled({timeout: 1000});} finally {release();}
   await expect(page.getByText("That pairing code is not correct. Check the code the Web UI shows and try again.", {exact: true})).toBeVisible();
-  await expect(page.getByRole("textbox", {name: "Enter code", exact: true})).toHaveValue("XXXX-XXXX");
+  await expectRefusedCode(page, "XXXX-XXXX");
 });
-test("W2-5 R-17: lock reset_at rendered as local time", async ({page, request}) => {
+test("W2-5 R-17: local reset time and button disabled until reset_at", async ({page, request}) => {
   const auth = await (await request.get(`${origin}/test/auth`)).json();
   // Drive the existing launcher's lock counter, then inject only its published error shape.
   for (let i = 0; i < 10; i++) await request.post(`${origin}${auth.public_prefix}pair`, {headers: {Origin: origin}, data: {name: "Wrong code", code: "XXXX-XXXX"}});
   const locked = await request.post(`${origin}${auth.public_prefix}pair`, {headers: {Origin: origin}, data: {name: "Wrong code", code: "XXXX-XXXX"}}); expect(locked.status()).toBe(429);
   const body = await locked.json(); const reset = body.reset_at ?? body.error?.reset_at; expect(Number.isFinite(Date.parse(reset))).toBe(true);
+  // Freeze the page clock exactly 60 seconds before the real lock's reset_at;
+  // advance it explicitly to exercise the deadline without a real-time wait.
+  const lockedAt = Date.parse(reset) - 60000;
+  await page.clock.install({time: new Date(lockedAt)}); await page.clock.pauseAt(new Date(lockedAt));
   await page.route("**/pair", route => route.fulfill({status: 429, json: body})); await page.goto(`${origin}${auth.public_prefix}`);
   await page.getByRole("textbox", {name: "Enter code", exact: true}).fill("XXXX-XXXX"); await page.getByRole("button", {name: "Pair browser", exact: true}).click();
-  const local = await page.evaluate(at => new Date(at).toLocaleTimeString(), reset);
+  const local = await page.evaluate(at => new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(new Date(at)), reset);
   await expect(page.getByText(`Too many wrong pairing codes. Pairing reopens at ${local}.`, {exact: true})).toBeVisible();
+  await expectRefusedCode(page, "XXXX-XXXX");
+  const pair = page.getByRole("button", {name: "Pair browser", exact: true});
+  await expect(pair).toBeDisabled();
+  await page.clock.runFor(59999); await expect(pair).toBeDisabled();
+  await page.clock.runFor(1); await expect(pair).toBeEnabled();
 });
