@@ -192,7 +192,6 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
 		install := args[0] == "install"
 		dryRun := false
-		var compatibility *bool
 		for index := 1; index < len(args); index++ {
 			switch args[index] {
 			case "--dry-run":
@@ -200,28 +199,11 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 					return claudeConnectorUsage(stderr, install)
 				}
 				dryRun = true
-			case "--compatibility-submit":
-				if !install || compatibility != nil || index+1 >= len(args) {
-					return claudeConnectorUsage(stderr, install)
-				}
-				index++
-				value := args[index] == "on"
-				if !value && args[index] != "off" {
-					return claudeConnectorUsage(stderr, install)
-				}
-				compatibility = &value
 			default:
 				return claudeConnectorUsage(stderr, install)
 			}
 		}
-		if install && compatibility == nil && interactiveInput(stdin) {
-			var promptErr error
-			compatibility, promptErr = promptClaudeCompatibility(stdin, stdout)
-			if promptErr != nil {
-				return commandError(stderr, "read Claude install choice", promptErr)
-			}
-		}
-		return runClaudeAuthorization(install, dryRun, compatibility, stdout, stderr)
+		return runClaudeAuthorization(install, dryRun, stdout, stderr)
 	}
 	if len(args) >= 1 && args[0] == "status-line" && (len(args) == 1 || len(args) == 3 && args[1] == "--then") {
 		inner := ""
@@ -257,7 +239,7 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 
 func claudeConnectorUsage(stderr io.Writer, install bool) int {
 	if install {
-		return usageError(stderr, "usage: teamup connector claude install [--dry-run] [--compatibility-submit on|off]")
+		return usageError(stderr, "usage: teamup connector claude install [--dry-run]")
 	}
 	return usageError(stderr, "usage: teamup connector claude uninstall [--dry-run]")
 }
@@ -403,7 +385,7 @@ func verifiedProjectExecutable(root string) (string, error) {
 	return path, nil
 }
 
-func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, stderr io.Writer) int {
+func runClaudeAuthorization(install, dryRun bool, stdout, stderr io.Writer) int {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return commandError(stderr, "resolve current directory", err)
@@ -419,7 +401,7 @@ func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, s
 		if err != nil {
 			return commandError(stderr, "resolve Teamup manager executable", err)
 		}
-		plan, err = claude.PlanBootstrapWithOptions(selected.Root, executable, selected.Binding.ProjectID, claude.BootstrapOptions{CompatibilitySubmit: compatibility})
+		plan, err = claude.PlanBootstrap(selected.Root, executable, selected.Binding.ProjectID)
 	} else {
 		plan, err = claude.PlanUnbootstrap(selected.Root)
 	}
@@ -451,9 +433,6 @@ func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, s
 	_, _ = fmt.Fprintf(stdout, "Claude connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Claude must trust this project, the Teamup server, and its identity-check hook; review them with /mcp and /hooks in Claude.")
-		if compatibility != nil && *compatibility {
-			_, _ = fmt.Fprintln(stdout, "Compatibility submission is enabled only for Claude sessions launched inside tmux; success requires the exact UserPromptSubmit hook receipt.")
-		}
 	}
 	return ExitOK
 }

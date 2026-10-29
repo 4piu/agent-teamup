@@ -267,7 +267,7 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 	name := args[0]
 	description := map[string]string{
 		"amp":      "Installs Amp's project plugin for its stable root-thread connector.",
-		"claude":   "Installs Claude's project MCP entry and identity-check hooks. During interactive installation, Teamup asks whether to keep, enable, or disable the optional idle-only tmux compatibility delivery method.",
+		"claude":   "Installs Claude's project MCP entry and identity-check hooks.",
 		"codex":    "Installs Codex project MCP and SessionStart-hook configuration for stable root-thread attachment.",
 		"copilot":  "Installs the Teamup project extension for GitHub Copilot CLI foreground sessions.",
 		"opencode": "Installs OpenCode's dependency-free project plugin for persistent root-session attachment.",
@@ -276,11 +276,6 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 		return "", false
 	}
 	installUsage := fmt.Sprintf("teamup connector %s install [--dry-run]", name)
-	additionalOptions := ""
-	if name == "claude" {
-		installUsage += " [--compatibility-submit on|off]"
-		additionalOptions = "\n\n--compatibility-submit on|off sets the idle-only tmux method explicitly,\nincluding in non-interactive installs. It is not valid for uninstall.\n"
-	}
 	return fmt.Sprintf(`Usage:
   %s
   teamup connector %s uninstall [--dry-run]
@@ -289,6 +284,6 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 
 --dry-run previews project-file changes without writing them. Connector
 runtime entrypoints are installed plumbing and are not
-ordinary user commands.%s
-`, installUsage, name, description, additionalOptions), true
+ordinary user commands.
+`, installUsage, name, description), true
 }
