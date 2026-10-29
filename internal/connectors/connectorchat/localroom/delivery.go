@@ -383,14 +383,14 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 			a.refuse(ctx, e.result.Err)
 			return
 		}
-		// Uncertainty remains durable; a subsequent check resolves it through
-		// the port's restart check before any repeated handover.
+		// Uncertainty remains durable. Re-evaluate immediately through the
+		// port's restart check; the native route already waited for its result.
 		if e.result.Err != nil {
 			a.log(e.result.Err.Error())
 			a.problemLine = e.result.Err.Error()
 			a.publishDeliveryDiagnostics()
 		}
-		a.retryAt = a.now().Add(time.Duration(a.interval()) * time.Millisecond)
+		a.retryAt = time.Time{}
 	}
 }
 

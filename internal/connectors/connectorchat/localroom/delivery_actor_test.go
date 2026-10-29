@@ -303,6 +303,12 @@ func (f *actorFixture) pump() {
 		select {
 		case e := <-f.actor.events:
 			f.actor.handle(f.room.ctx, e)
+			// Checkpoint the fake's immediate uncertain result so the test can
+			// change its next outcome. Real ports wait 30–60 s before uncertainty;
+			// pumping an always-uncertain fake to quiescence cannot terminate.
+			if e.kind == "native" && e.result.Outcome == DeliveryUncertain {
+				break
+			}
 			f.actor.step(f.room.ctx, f.now)
 		case <-time.After(time.Second):
 			f.t.Fatal("native unit completion missing")
