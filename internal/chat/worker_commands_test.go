@@ -223,3 +223,59 @@ func TestWorkerCommandCreateRechecksConnectedHostsAtAdmission(t *testing.T) {
 	requireWorkerError(t, err, "no_host")
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM worker_commands`, 0)
 }
+
+func TestWorkerCommandDuplicateConversationRefusesWithoutCreatingRows(t *testing.T) {
+	room := newRoomFixture(t)
+	host, _ := installWorkerHost(t, room)
+	host.Adapters = map[string]string{"claude-stream-json": "test-subject"}
+	admission := WorkerAdmission{Host: host, HostName: "Fixture", ConnectedHosts: []HostRef{host}, TemplateAdapter: "claude-stream-json"}
+	args := AddExistingWorkerArgs{Host: host.HostID, Template: "worker", Adapter: "claude-stream-json", Conversation: "existing", DisplayName: "First"}
+	body, _ := json.Marshal(args)
+	if _, err := room.repo.CreateWorker(room.ctx, room.actor, CreateWorkerRequest{Kind: "add_existing", Args: body, IdempotencyKey: "first"}, admission); err != nil {
+		t.Fatal(err)
+	}
+	args.DisplayName = "Second"
+	body, _ = json.Marshal(args)
+	_, err := room.repo.CreateWorker(room.ctx, room.actor, CreateWorkerRequest{Kind: "add_existing", Args: body, IdempotencyKey: "second"}, admission)
+	var refusal *WorkerError
+	if !errors.As(err, &refusal) || refusal.Status != 409 || refusal.Code != "conversation_in_room" || refusal.Message != "This conversation is already in the room as First." {
+		t.Fatalf("duplicate refusal = %v", err)
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM worker_commands`, 1)
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM members WHERE display_name='Second'`, 0)
+}
+
+func TestWorkerCommandBeforeFirstReportUsesCreationHost(t *testing.T) {
+	room := newRoomFixture(t)
+	host, actor := installWorkerHost(t, room)
+	created := createTestWorker(t, room, host, "before-report")
+	command, err := room.repo.CreateWorkerCommand(room.ctx, room.actor, created.MemberID, WorkerCommandRequest{Kind: "remove", Args: json.RawMessage(`{"conversation":"keep"}`), IdempotencyKey: "early-remove"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM worker_commands WHERE command_id=? AND target_host_id=? AND admitted_session_id=?`, 1, command.CommandID, host.HostID, actor.SessionID)
+}
+
+func TestWorkerCommandTemplateAdapterAdmissionRefusals(t *testing.T) {
+	for _, mismatch := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unavailable", true: "mismatch"}[mismatch], func(t *testing.T) {
+			room := newRoomFixture(t)
+			host, _ := installWorkerHost(t, room)
+			admission := WorkerAdmission{Host: host, HostName: "Fixture", ConnectedHosts: []HostRef{host}, TemplateAdapter: "claude-stream-json"}
+			args := AddExistingWorkerArgs{Host: host.HostID, Template: "worker", Adapter: "claude-stream-json", Conversation: "existing", DisplayName: "Worker"}
+			code, message, status := "adapter_unavailable", "The host Fixture can't run Claude Code workers.", 409
+			if mismatch {
+				host.Adapters["claude-stream-json"] = "claude-session"
+				args.Adapter = "codex-app-server"
+				code, message, status = "input_invalid", "The template worker is for Claude Code, not Codex.", 422
+			}
+			body, _ := json.Marshal(args)
+			_, err := room.repo.CreateWorker(room.ctx, room.actor, CreateWorkerRequest{Kind: "add_existing", Args: body, IdempotencyKey: "adapter"}, admission)
+			var refusal *WorkerError
+			if !errors.As(err, &refusal) || refusal.Status != status || refusal.Code != code || refusal.Message != message {
+				t.Fatalf("adapter refusal = %v", err)
+			}
+			assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM worker_commands`, 0)
+		})
+	}
+}

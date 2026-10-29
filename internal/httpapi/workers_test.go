@@ -92,3 +92,24 @@ func TestHTTPWorkerCommandRoutesRejectWrongKindArgsAndQueries(t *testing.T) {
 		t.Fatalf("empty failure: %d %s", response.Code, response.Body)
 	}
 }
+
+func TestHTTPWorkerNameValueRulesFollowShapeValidation(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	_, directory := installHTTPWorkerHost(t, fixture)
+	operator, _ := bootstrapOperator(t, fixture, true)
+	fixture.server.config = workerFixtureConfig{}
+	for _, name := range []string{"", strings.Repeat("x", 65), "bad\nname"} {
+		args := chat.CreateWorkerArgs{Host: directory.info.ServiceID, Template: "worker", Folder: "/fixture", Model: "model", DisplayName: name}
+		rawArgs, _ := json.Marshal(args)
+		body, _ := json.Marshal(chat.CreateWorkerRequest{Kind: "create", Args: rawArgs, IdempotencyKey: "invalid-name"})
+		response := fixture.request(http.MethodPost, "/v1/workers", string(body), operator, nil)
+		if response.Code != 422 || !strings.Contains(response.Body.String(), `"code":"input_invalid"`) || !strings.Contains(response.Body.String(), "Names must be 1–64 characters with no control characters.") {
+			t.Fatalf("invalid name %q: %d %s", name, response.Code, response.Body)
+		}
+	}
+	body := `{"kind":"create","args":{"host":"` + directory.info.ServiceID + `","template":"worker","folder":"/fixture","model":"model","effort":null,"display_name":4,"description":""},"idempotency_key":"wrong-type"}`
+	response := fixture.request(http.MethodPost, "/v1/workers", body, operator, nil)
+	if response.Code != 400 {
+		t.Fatalf("wrong name type: %d %s", response.Code, response.Body)
+	}
+}

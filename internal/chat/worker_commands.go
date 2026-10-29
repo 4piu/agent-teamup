@@ -278,13 +278,23 @@ func (r *Repository) CreateWorker(ctx context.Context, actor Actor, request Crea
 		if admission.TemplateAdapter == "" {
 			return workerError(422, "unknown_value", "Unknown template: "+args.Template+".")
 		}
-		adapter := admission.TemplateAdapter
-		if request.Kind == "add_existing" {
-			adapter = args.Adapter
-		}
-		namespace, ok := admission.Host.Adapters[adapter]
+		appNames := map[string]string{"claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode"}
+		namespace, ok := admission.Host.Adapters[admission.TemplateAdapter]
 		if !ok {
-			return workerError(400, "invalid_request", "args.adapter is invalid")
+			return workerError(409, "adapter_unavailable", "The host "+admission.HostName+" can't run "+appNames[admission.TemplateAdapter]+" workers.")
+		}
+		if request.Kind == "add_existing" {
+			if args.Adapter != admission.TemplateAdapter {
+				return workerError(422, "input_invalid", "The template "+args.Template+" is for "+appNames[admission.TemplateAdapter]+", not "+appNames[args.Adapter]+".")
+			}
+			var name string
+			err := tx.QueryRowContext(ctx, `SELECT m.display_name FROM agent_members a JOIN members m ON m.member_id=a.member_id WHERE a.connector_namespace=? AND a.connector_subject_value=? AND a.retired_at_us IS NULL`, namespace, args.Conversation).Scan(&name)
+			if err == nil {
+				return workerError(409, "conversation_in_room", "This conversation is already in the room as "+name+".")
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		}
 		commandID, err := r.generateID("cmd")
 		if err != nil {
@@ -392,7 +402,9 @@ func (r *Repository) CreateWorkerCommand(ctx context.Context, actor Actor, membe
 		}
 		var target, admitted string
 		if !roomKind && mode == "managed" {
-			err := tx.QueryRowContext(ctx, `SELECT host_id FROM worker_reports WHERE member_id=?`, memberID).Scan(&target)
+			err := tx.QueryRowContext(ctx, `SELECT coalesce(
+(SELECT host_id FROM worker_reports WHERE member_id=?),
+(SELECT target_host_id FROM worker_commands WHERE member_id=? AND kind IN ('create','add_existing') ORDER BY created_at_us,command_id LIMIT 1))`, memberID, memberID).Scan(&target)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
