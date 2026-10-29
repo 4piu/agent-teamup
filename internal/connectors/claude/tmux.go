@@ -76,7 +76,9 @@ func (submitter *TmuxSubmitter) Submit(ctx context.Context, prompt string) error
 	load := exec.CommandContext(ctx, submitter.executable, "load-buffer", "-b", name, "-")
 	load.Stdin = strings.NewReader(prompt)
 	cleanup := func() {
-		command := exec.Command(submitter.executable, "delete-buffer", "-b", name)
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), tmuxInspectionTimeout)
+		defer cancel()
+		command := exec.CommandContext(cleanupCtx, submitter.executable, "delete-buffer", "-b", name)
 		_ = command.Run()
 	}
 	if err := load.Run(); err != nil {
