@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"testing"
 )
@@ -33,10 +32,10 @@ func TestTmuxSubmitterBindsInheritedPaneAndPreservesEffectBoundary(t *testing.T)
 	logPath := filepath.Join(directory, "calls.log")
 	script := `#!/bin/sh
 set -eu
-printf '%s\n' "$1" >> "$TEAMUP_TEST_TMUX_LOG"
+printf '%s\n' "$*" >> "$TEAMUP_TEST_TMUX_LOG"
 case "$1" in
   display-message)
-    printf '%%7\t%s\n' "$TEAMUP_TEST_CONNECTOR_PID"
+    printf '%%7\n'
     ;;
   load-buffer)
     /usr/bin/cat >/dev/null
@@ -61,22 +60,22 @@ esac
 	t.Setenv("TMUX", filepath.Join(directory, "socket")+",1,0")
 	t.Setenv("TMUX_PANE", "%7")
 	t.Setenv("TEAMUP_TEST_TMUX_LOG", logPath)
-	t.Setenv("TEAMUP_TEST_CONNECTOR_PID", strconv.Itoa(os.Getpid()))
+
 	submitter, err := NewTmuxSubmitterFromEnvironment(os.Getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := submitter.Submit(context.Background(), "exact prompt"); err != nil {
+	if err := submitter.Submit(context.Background(), ownTestPrompt().Text); err != nil {
 		t.Fatal(err)
 	}
 	calls, err := os.ReadFile(logPath)
-	if err != nil || string(calls) != "display-message\ndisplay-message\nload-buffer\npaste-buffer\nsend-keys\n" {
+	if err != nil || string(calls) != "display-message -p -t %7 #{pane_id}\nload-buffer -b teamup-00000000000000000000000001 -\npaste-buffer -p -d -b teamup-00000000000000000000000001 -t %7\nsend-keys -t %7 Enter\n" {
 		t.Fatalf("calls = %q, err=%v", calls, err)
 	}
 	t.Setenv("TEAMUP_TEST_TMUX_FAIL", "paste-buffer")
-	err = submitter.Submit(context.Background(), "uncertain prompt")
+	err = submitter.Submit(context.Background(), ownTestPrompt().Text)
 	var failure *DriverError
-	if !errors.As(err, &failure) || failure.DefiniteNoEffect || !failure.OutcomeUnknown {
+	if !errors.As(err, &failure) || !failure.DefiniteNoEffect || failure.OutcomeUnknown {
 		t.Fatalf("paste failure = %#v", err)
 	}
 }
