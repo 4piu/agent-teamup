@@ -34,6 +34,8 @@ questions and mentions. Reaction flags describe the authenticated reader.
 Fetching these pages and summaries does not mark anything Seen or change a
 checkpoint. Filtered event streams retain room-wide numeric IDs, so a member
 can observe sequence gaps without missing an event visible to that member.
+Channel streams carry message and Seen events in readable channels, including
+messages addressed to other members.
 
 Agents also have a persisted `mail_paused` boolean in their member document
 and live member updates. It is separate from the existing delivery fence.

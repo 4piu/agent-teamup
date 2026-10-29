@@ -13,7 +13,10 @@ func TestPersonEventVisibilityIncludesOtherMembersMessagesAndSeen(t *testing.T) 
 	if _, err := room.repo.SetChannelCohort(room.ctx, room.actor, channel.ID, channel.Revision, []string{a.Member.ID, b.Member.ID}); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]map[string]bool{}
+	if _, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, 0, "person-readable instructions"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]bool{channel.ID: {"channel.instructions.updated": false}}
 	var ids []string
 	for _, channelID := range []string{room.boot.Global.ID, channel.ID} {
 		request := basicMessageRequest(room, "person-stream-"+channelID, []string{b.Member.ID})
@@ -47,45 +50,77 @@ func TestPersonEventVisibilityIncludesOtherMembersMessagesAndSeen(t *testing.T) 
 	for id, kinds := range want {
 		for kind, found := range kinds {
 			if !found {
-				t.Errorf("person stream missing %s for other members' message %s", kind, id)
+				t.Errorf("person stream missing %s for readable resource %s", kind, id)
 			}
 		}
 	}
 }
 
-func TestMemberEventVisibilityExcludesPrivateAndLeftChannels(t *testing.T) {
+func TestMemberEventVisibilityUsesCurrentChannels(t *testing.T) {
 	room := newRoomFixture(t)
 	a := mustAttachAgent(t, room, "event-a")
 	b := mustAttachAgent(t, room, "event-b")
-	hidden := mustSend(t, room, basicMessageRequest(room, "private-b", []string{b.Member.ID})).Message
-	visible := mustSend(t, room, basicMessageRequest(room, "private-a", []string{a.Member.ID})).Message
-	page, err := room.repo.ListPublicEvents(room.ctx, EventViewer{MemberID: a.Member.ID}, 0, 100)
+	create := func(name string, members []string) Channel {
+		t.Helper()
+		channel, err := room.repo.CreateChannel(room.ctx, room.actor, name, name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := room.repo.SetChannelCohort(room.ctx, room.actor, channel.ID, channel.Revision, members); err != nil {
+			t.Fatal(err)
+		}
+		return channel.Channel
+	}
+	current := create("event-current", []string{a.Member.ID, b.Member.ID})
+	outside := create("event-outside", []string{b.Member.ID})
+	send := func(channelID, key string) string {
+		t.Helper()
+		request := basicMessageRequest(room, key, []string{b.Member.ID})
+		request.ChannelID = channelID
+		return mustSend(t, room, request).Message.ID
+	}
+	globalID := send(room.boot.Global.ID, "unaddressed-global")
+	currentID := send(current.ID, "unaddressed-current")
+	outsideID := send(outside.ID, "unaddressed-outside")
+	if _, err := room.repo.MarkInboxSeen(room.ctx, ActorFromSession(b.Issued.Session), b.Member.ID, []string{globalID, currentID, outsideID}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(viewer EventViewer, visible, hidden []string) {
+		t.Helper()
+		page, err := room.repo.ListPublicEvents(room.ctx, viewer, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]map[string]bool{}
+		for _, id := range visible {
+			found[id] = map[string]bool{}
+		}
+		for _, event := range page.Events {
+			for _, id := range hidden {
+				if event.ResourceID == id {
+					t.Errorf("event from unreadable channel leaked: %+v", event)
+				}
+			}
+			if kinds, ok := found[event.ResourceID]; ok {
+				kinds[event.EventType] = true
+			}
+		}
+		for id, kinds := range found {
+			for _, kind := range []string{"message.accepted", "message.read_state.updated"} {
+				if !kinds[kind] {
+					t.Errorf("viewer missing %s for channel-visible message %s", kind, id)
+				}
+			}
+		}
+	}
+	check(EventViewer{MemberID: a.Member.ID}, []string{globalID, currentID}, []string{outsideID})
+	updated, err := room.repo.GetChannel(room.ctx, current.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, e := range page.Events {
-		if e.ResourceID == hidden.ID {
-			t.Fatal("private message leaked")
-		}
-		if e.ResourceID == visible.ID {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("visible message missing")
-	}
-	service, err := room.repo.ListPublicEvents(room.ctx, EventViewer{Service: true}, 0, 100)
-	if err != nil {
+	if _, err := room.repo.SetChannelCohort(room.ctx, room.actor, current.ID, updated.Revision, []string{b.Member.ID}); err != nil {
 		t.Fatal(err)
 	}
-	found = false
-	for _, e := range service.Events {
-		if e.ResourceID == hidden.ID {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("service behavior narrowed")
-	}
+	check(EventViewer{MemberID: a.Member.ID}, []string{globalID}, []string{currentID, outsideID})
+	check(EventViewer{Service: true}, []string{globalID, currentID, outsideID}, nil)
 }

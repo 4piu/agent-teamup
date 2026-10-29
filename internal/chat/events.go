@@ -79,18 +79,18 @@ resource_type,resource_id,resource_revision,tombstone,
 CASE WHEN e.affected_entity_type='message' THEN EXISTS(
  SELECT 1 FROM messages vm JOIN channels vc ON vc.channel_id=vm.channel_id
  WHERE vm.message_id=e.affected_entity_id AND vc.status='active'
- AND EXISTS(SELECT 1 FROM message_recipients vr WHERE vr.message_id=vm.message_id AND vr.recipient_member_id=?)
- AND (vc.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=vc.channel_id AND cm.member_id=?)))
+ AND (viewer.kind='human' OR vc.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=vc.channel_id AND cm.member_id=?)))
 WHEN e.event_type='channel.instructions.updated' THEN EXISTS(
  SELECT 1 FROM channels vc WHERE vc.channel_id=e.affected_entity_id AND vc.status='active'
- AND (vc.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=vc.channel_id AND cm.member_id=?)))
+ AND (viewer.kind='human' OR vc.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=vc.channel_id AND cm.member_id=?)))
 ELSE 1 END
 FROM (
  SELECT 'event' source,sequence,event_type,schema_version,committed_at_us,actor_role,actor_member_id,actor_service_id,affected_entity_type,affected_entity_id,affected_revision,correlation_id,target_service_id,target_member_id,service_generation,lifecycle_state,NULL resource_type,NULL resource_id,NULL resource_revision,NULL tombstone FROM (SELECT * FROM durable_events WHERE sequence>? AND sequence<=? ORDER BY sequence LIMIT ?)
  UNION ALL
  SELECT 'resource',sequence,'service.resource.updated',1,updated_at_us,'service',NULL,service_id,'resource',resource_id,revision,NULL,service_id,NULL,generation,NULL,resource_type,resource_id,revision,tombstone FROM (SELECT * FROM service_resources WHERE sequence>? AND sequence<=? AND retired=0 ORDER BY sequence LIMIT ?)
 ) e LEFT JOIN bridge_event_attribution b ON b.event_sequence=e.sequence
-ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, viewer.MemberID, afterSequence, watermark, limit, afterSequence, watermark, limit, limit)
+LEFT JOIN members viewer ON viewer.member_id=?
+ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, afterSequence, watermark, limit, afterSequence, watermark, limit, viewer.MemberID, limit)
 	if err != nil {
 		return PublicEventPage{}, fmt.Errorf("read durable events: %w", err)
 	}
