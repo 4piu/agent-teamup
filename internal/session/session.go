@@ -313,6 +313,20 @@ func (m *Manager) Lookup(credential Credential) (Session, error) {
 	return m.lookup(credential, false)
 }
 
+// Peek classifies a live in-memory handle without renewal or expiry mutation.
+func (m *Manager) Peek(credential Credential) (Role, bool) {
+	if validateHandle(credential) != nil {
+		return "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.byHandle[credential]
+	if !ok || rec.session.Status != StatusActive || !m.clock.Now().Before(rec.session.ExpiresAt) {
+		return "", false
+	}
+	return rec.session.Role, true
+}
+
 func (m *Manager) lookup(credential Credential, renew bool) (Session, error) {
 	if err := validateHandle(credential); err != nil {
 		return Session{}, err

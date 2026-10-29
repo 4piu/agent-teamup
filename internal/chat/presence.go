@@ -134,6 +134,11 @@ func (r *Repository) syncAllLiveMembersLocked(ctx context.Context) error {
 	return nil
 }
 
+// PeekSessionRole classifies activity without durable reads or session mutation.
+func (r *Repository) PeekSessionRole(credential session.Credential) (session.Role, bool) {
+	return r.sessions.Peek(credential)
+}
+
 // LookupSession authenticates without renewing the lease and validates the
 // matching durable row and current agent fence. Discovering expiry is persisted
 // before the terminal authentication error is returned.

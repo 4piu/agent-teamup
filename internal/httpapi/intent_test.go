@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/activity"
+	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
@@ -43,7 +44,7 @@ func TestIntentHeaderValidation(t *testing.T) {
 		"case":     {"Use"},
 	} {
 		request := httptest.NewRequest(http.MethodGet, "/v1/members", nil)
-		request.Header.Set("Authorization", "Teamup "+operator)
+		request.Header.Set("Authorization", session.AuthorizationScheme+" "+operator)
 		for _, value := range values {
 			request.Header.Add(activity.IntentHeader, value)
 		}
@@ -58,7 +59,7 @@ func TestIntentHeaderValidation(t *testing.T) {
 		t.Errorf("use on the event stream: status=%d", response.Code)
 	}
 	passive := map[string]string{activity.IntentHeader: activity.IntentPassive}
-	if response := fixture.request(http.MethodPost, "/v1/activity", "", "", passive); response.Code != http.StatusBadRequest {
+	if response := fixture.request(http.MethodPost, "/v1/activity", "", "", passive); response.Code != http.StatusNoContent {
 		t.Errorf("passive activity: status=%d", response.Code)
 	}
 	if response := fixture.request(http.MethodPost, "/v1/activity", `{}`, "", nil); response.Code != http.StatusBadRequest {
@@ -68,10 +69,14 @@ func TestIntentHeaderValidation(t *testing.T) {
 
 func TestUseMovesLastUseAndPassiveDoesNot(t *testing.T) {
 	fixture, gate := gatedFixture(t)
-	operator, _ := bootstrapOperator(t, fixture, true) // missing header: a use
+	operator, _ := bootstrapOperator(t, fixture, true)
+	if !gate.Snapshot().LastUse.IsZero() {
+		t.Fatal("unauthenticated bootstrap counted as activity")
+	}
+	fixture.request(http.MethodGet, "/v1/members", "", operator, nil)
 	afterBootstrap := gate.Snapshot()
 	if afterBootstrap.Phase != activity.PhaseActive || afterBootstrap.LastUse.IsZero() {
-		t.Fatalf("bootstrap was not a use: %+v", afterBootstrap)
+		t.Fatalf("authenticated request was not a use: %+v", afterBootstrap)
 	}
 	time.Sleep(2 * time.Millisecond)
 	passive := map[string]string{activity.IntentHeader: activity.IntentPassive}
@@ -81,7 +86,7 @@ func TestUseMovesLastUseAndPassiveDoesNot(t *testing.T) {
 	if got := gate.Snapshot().LastUse; !got.Equal(afterBootstrap.LastUse) {
 		t.Fatal("a passive request moved last use")
 	}
-	if response := fixture.request(http.MethodPost, "/v1/activity", "", "", nil); response.Code != http.StatusNoContent {
+	if response := fixture.request(http.MethodPost, "/v1/activity", "", operator, nil); response.Code != http.StatusNoContent {
 		t.Fatalf("activity: %d %s", response.Code, response.Body)
 	}
 	if got := gate.Snapshot().LastUse; !got.After(afterBootstrap.LastUse) {
@@ -122,6 +127,7 @@ func TestDrainingGateRefusesUseBeforeHandlerButNotPassive(t *testing.T) {
 
 func TestUseWaitsForCloseDecision(t *testing.T) {
 	fixture, gate := gatedFixture(t)
+	operator, _ := bootstrapOperator(t, fixture, true)
 	time.Sleep(2 * time.Millisecond)
 	closing, ok := gate.TryClose()
 	if !ok {
@@ -129,7 +135,7 @@ func TestUseWaitsForCloseDecision(t *testing.T) {
 	}
 	done := make(chan int, 1)
 	go func() {
-		done <- fixture.request(http.MethodPost, "/v1/activity", "", "", nil).Code
+		done <- fixture.request(http.MethodPost, "/v1/activity", "", operator, nil).Code
 	}()
 	select {
 	case code := <-done:
@@ -147,10 +153,8 @@ func TestUseWaitsForCloseDecision(t *testing.T) {
 	}
 }
 
-// A syntactically valid use attempt counts once the gate admits it, even if it
-// then fails authentication. A passive attempt, a rejected header and a gate
-// refusal never count. None of them gains room access.
-func TestInvalidSessionUseCountsButGrantsNothing(t *testing.T) {
+// Invalid credentials remain passive and never gain room access.
+func TestInvalidSessionUseIsPassiveAndGrantsNothing(t *testing.T) {
 	fixture, gate := gatedFixture(t)
 	bogus := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	if response := fixture.request(http.MethodGet, "/v1/members", "", bogus,
@@ -171,8 +175,8 @@ func TestInvalidSessionUseCountsButGrantsNothing(t *testing.T) {
 		map[string]string{activity.IntentHeader: activity.IntentUse}); response.Code != http.StatusUnauthorized {
 		t.Fatalf("use invalid session: %d %s", response.Code, response.Body)
 	}
-	if gate.Snapshot().LastUse.IsZero() {
-		t.Fatal("an admitted use attempt did not count")
+	if !gate.Snapshot().LastUse.IsZero() {
+		t.Fatal("an invalid credential counted as activity")
 	}
 }
 
@@ -185,11 +189,8 @@ func drainGate(t *testing.T, gate *activity.Gate) {
 	}
 }
 
-// The drain-finalizing route classes are never a use: with no header or a
-// use header they move no last use, and a drained gate never refuses them.
-// Ordinary authentication and validation still apply, and malformed headers
-// are still rejected.
-func TestFinalizingRoutesAreNeverAUse(t *testing.T) {
+// Active finalizers count while open and remain admissible during drain.
+func TestFinalizingRoutesCountWhileOpenAndFinishDuringDrain(t *testing.T) {
 	for _, header := range []map[string]string{nil, {activity.IntentHeader: activity.IntentUse}} {
 		f := newMailboxAPIFixture(t)
 		gate := activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
@@ -207,8 +208,8 @@ func TestFinalizingRoutesAreNeverAUse(t *testing.T) {
 				t.Fatalf("%s %s: %d %s", request.method, request.path, response.Code, response.Body)
 			}
 		}
-		if got := gate.Snapshot().LastUse; !got.Equal(before) {
-			t.Fatalf("header=%v: a maintenance request counted as a use", header)
+		if got := gate.Snapshot().LastUse; !got.After(before) {
+			t.Fatalf("header=%v: an agent heartbeat did not count as activity", header)
 		}
 		drainGate(t, gate)
 		f.api.repo.BeginDrain()
@@ -252,8 +253,8 @@ func TestCommandReportIsNeverRefusedByTheGate(t *testing.T) {
 		}
 		claim := fixture.request(http.MethodPost, "/v1/service-commands:claim", "", serviceHandle,
 			map[string]string{activity.IntentHeader: activity.IntentUse})
-		if claim.Code != http.StatusServiceUnavailable || errorCode(t, claim) != "not_admitted_draining" {
-			t.Fatalf("a claim marked use was not gated: %d %s", claim.Code, claim.Body)
+		if claim.Code != http.StatusOK {
+			t.Fatalf("a passive service claim was refused by the gate: %d %s", claim.Code, claim.Body)
 		}
 	}
 }
@@ -265,4 +266,52 @@ func queryString(t *testing.T, store *storage.Store, query string, args ...any) 
 		t.Fatal(err)
 	}
 	return value
+}
+
+func TestP6ActivityKeepsAnActiveRequestInflightButServicesStayPassive(t *testing.T) {
+	f, gate := gatedFixture(t)
+	operator, _ := bootstrapOperator(t, f, true)
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	handler := f.server.intent(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { close(entered); <-release }))
+	request := httptest.NewRequest(http.MethodGet, "/v1/members", nil)
+	request.Header.Set("Authorization", session.AuthorizationScheme+" "+operator)
+	go func() { defer close(done); handler.ServeHTTP(httptest.NewRecorder(), request) }()
+	<-entered
+	start := gate.Snapshot().LastUse
+	time.Sleep(2 * time.Millisecond)
+	if _, ok := gate.TryClose(); ok {
+		t.Error("room closed while an active request was being served")
+	}
+	close(release)
+	<-done
+	if !gate.Snapshot().LastUse.After(start) {
+		t.Fatal("request end did not count as activity")
+	}
+	for _, role := range []session.Role{session.RoleOperator, session.RoleAgent, session.RoleService} {
+		issue := session.IssueRequest{Role: role}
+		if role == session.RoleAgent {
+			issue.ActingMemberID = "mem_00000000000000000000000000"
+			issue.MemberEpoch = 1
+		}
+		if role == session.RoleService {
+			issue.ActingServiceID = fixtureServiceID
+		}
+		issued, err := f.sessions.Issue(issue)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, passive := range []bool{false, true} {
+			before := gate.Snapshot().LastUse
+			request := httptest.NewRequest(http.MethodPost, "/v1/session:heartbeat", nil)
+			request.Header.Set("Authorization", session.AuthorizationScheme+" "+string(issued.Handle))
+			if passive {
+				request.Header.Set(activity.IntentHeader, activity.IntentPassive)
+			}
+			f.server.intent(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(httptest.NewRecorder(), request)
+			moved := gate.Snapshot().LastUse.After(before)
+			if moved != (role != session.RoleService && !passive) {
+				t.Fatalf("role=%s passive=%v moved=%v", role, passive, moved)
+			}
+		}
+	}
 }

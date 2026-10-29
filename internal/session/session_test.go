@@ -455,3 +455,41 @@ func mustIssue(t *testing.T, manager *Manager, role Role) Issued {
 	}
 	return issued
 }
+
+func TestPeekDoesNotRenewOrTerminalize(t *testing.T) {
+	clock := &fakeClock{now: epoch}
+	manager := newTestManager(t, "peek", clock, deterministicEntropy(3))
+	for _, role := range []Role{RoleOperator, RoleAgent, RoleService} {
+		request := IssueRequest{Role: role}
+		if role == RoleAgent {
+			request.ActingMemberID = testActingMember
+			request.MemberEpoch = 1
+		}
+		if role == RoleService {
+			request.ActingServiceID = testActingService
+		}
+		issued, err := manager.Issue(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := manager.byHandle[issued.Handle].session
+		clock.Advance(time.Second)
+		if got, ok := manager.Peek(issued.Handle); !ok || got != role {
+			t.Fatalf("role=%s peek=%s,%v", role, got, ok)
+		}
+		if got := manager.byHandle[issued.Handle].session; got.LastRenewedAt != before.LastRenewedAt || got.ExpiresAt != before.ExpiresAt {
+			t.Fatal("peek renewed session")
+		}
+		clock.Set(before.ExpiresAt)
+		if _, ok := manager.Peek(issued.Handle); ok {
+			t.Fatal("expired handle accepted")
+		}
+		if got := manager.byHandle[issued.Handle].session; got.Status != StatusActive || !got.ClosedAt.IsZero() {
+			t.Fatal("peek terminalized expired record")
+		}
+		clock.Set(epoch)
+	}
+	if _, ok := manager.Peek("invalid"); ok {
+		t.Fatal("invalid handle accepted")
+	}
+}

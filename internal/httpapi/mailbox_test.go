@@ -336,13 +336,13 @@ func TestMailboxPresentationReadsAndAcknowledgmentsArePassive(t *testing.T) {
 	if got := gate.Snapshot().LastUse; !got.Equal(before) {
 		t.Fatal("a passive presentation read or acknowledgment counted as a use")
 	}
-	// An acknowledgment sent with a use header is still a finalizer, never a use.
+	// An acknowledgment with a use header is active while the gate is open.
 	use := map[string]string{activity.IntentHeader: activity.IntentUse}
 	if r := f.api.request(http.MethodPost, "/v1/members/"+f.agentMember+"/inbox:acknowledge",
 		`{"ids":["`+sent.Message.ID+`"]}`, f.agentHandle, use); r.Code != http.StatusOK {
 		t.Fatalf("acknowledge with use header=%d %s", r.Code, r.Body.String())
 	}
-	if got := gate.Snapshot().LastUse; !got.Equal(before) {
-		t.Fatal("an acknowledgment counted as a use")
+	if got := gate.Snapshot().LastUse; !got.After(before) {
+		t.Fatal("an active acknowledgment did not count as a use")
 	}
 }

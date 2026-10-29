@@ -378,10 +378,33 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("/v1/", apiNotFound)
 }
 
-// intent validates the Teamup-Intent header on every /v1 request and admits a
-// use through the activity gate before routing. The listener only accepts
-// peers with the server's UID, so counting a use that later fails
-// authentication can only delay idle shutdown; it never weakens a hold.
+type activityClass bool
+
+const (
+	passive activityClass = false
+	active  activityClass = true
+)
+
+// activityOf is a read-only classification before admission, per room §5.
+func (server *Server) activityOf(request *http.Request) activityClass {
+	if request.Method == http.MethodGet && request.URL.Path == "/v1/events" {
+		return passive
+	}
+	if request.Header.Get(activity.IntentHeader) == activity.IntentPassive {
+		return passive
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		return passive
+	}
+	role, ok := server.repository.PeekSessionRole(credential)
+	if !ok || role == session.RoleService {
+		return passive
+	}
+	return active
+}
+
+// intent validates the header, then admits active requests before routing.
 func (server *Server) intent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		values := request.Header.Values(activity.IntentHeader)
@@ -403,20 +426,19 @@ func (server *Server) intent(next http.Handler) http.Handler {
 			writeIntentError(writer, "the event stream is always passive")
 			return
 		}
-		if request.URL.Path == "/v1/activity" && intent == activity.IntentPassive {
-			writeIntentError(writer, "activity is always a use")
-			return
-		}
-		if intent == activity.IntentUse && server.gate != nil && !finalizing {
+		if server.activityOf(request) == active && server.gate != nil {
 			settle, err := server.gate.AdmitUse(request.Context())
 			if errors.Is(err, activity.ErrDraining) {
-				writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "not_admitted_draining", Message: "server is draining; the request was not admitted", Details: map[string]any{}})
+				if !finalizing {
+					writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "not_admitted_draining", Message: "server is draining; the request was not admitted", Details: map[string]any{}})
+					return
+				}
+			} else if err != nil {
 				return
 			}
-			if err != nil {
-				return // The caller went away while admission waited.
+			if settle != nil {
+				defer settle.Done()
 			}
-			defer settle.Done()
 		}
 		next.ServeHTTP(writer, request)
 	})
@@ -426,8 +448,8 @@ func (server *Server) intent(next http.Handler) http.Handler {
 // work, which the repository still serves during drain: heartbeats, status
 // reports, mailbox acknowledgments and command result reports,
 // and session close.
-// They are never a use, whatever the header says, so the gate never refuses
-// them and they never keep the server up.
+// Active finalizers count while admission is open. During drain they may
+// finish without reopening the gate.
 func drainFinalizingRoute(request *http.Request) bool {
 	path := request.URL.Path
 	switch request.Method {
@@ -447,9 +469,8 @@ func writeIntentError(writer http.ResponseWriter, message string) {
 	writeError(writer, apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: message, Details: map[string]any{"field": activity.IntentHeader}})
 }
 
-// postActivity records one use. Its admission already happened in intent. Like
-// session bootstrap, it relies on the listener's same-UID peer check rather
-// than a session, so `teamup server ensure` needs none.
+// postActivity finishes the activity probe. Classification and any active
+// admission already happened in intent.
 func (server *Server) postActivity(writer http.ResponseWriter, request *http.Request) {
 	if request.ContentLength != 0 {
 		writeError(writer, apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "activity takes no body"})
