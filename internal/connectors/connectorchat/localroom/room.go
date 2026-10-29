@@ -167,6 +167,9 @@ func (room *Room) initializeWithSetup(setup, roomCtx context.Context) error {
 	case <-room.fenced:
 		return room.closedErr()
 	case <-roomCtx.Done():
+		if err := room.closedErr(); err != nil {
+			return err
+		}
 		return roomCtx.Err()
 	case <-setup.Done():
 		room.cancel()
