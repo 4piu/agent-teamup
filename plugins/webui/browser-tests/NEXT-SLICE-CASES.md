@@ -1,5 +1,7 @@
 # Next Web UI slice tester cases
 
+Changelog: 2026-10-29 — R-8 / AT220-01: feedback and Settings Access now require no Project name textbox, a visible named read-only section/value and the exact CLI change hint. Other settings/navigation/geometry assertions remain unchanged. Source: Delivery msg_7zckzjjpbed08qcv9r2d5pxza4. No case executed.
+
 Changelog: 2026-10-29 — R-33: open-key legacy readiness now uses the exact `.connection[data-state="connected"]` page state, preserving existing waits and later properties; avoids R-41 Not connected substring matches. Source: Delivery msg_7zckzjjpbed08qcv9r2d5pxza4. No case executed.
 
 Changelog: 2026-10-29 — real-room R-10 conflict interceptor matches the member pathname so S5 tab/load queries reach the competing revision; all oracles retained, no run. Source: Delivery msg_9fkhzf0d2hw983ynbs1gtj4s0r and developer heavy-20261029-0257 evidence.

@@ -222,7 +222,11 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   const panel = await settings(page); await expect(panel.getByRole("tab", {name: "General", exact: true})).toHaveAttribute("aria-selected", "true");
   await panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}).uncheck();
   await expect(panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true})).toBeDisabled();
-  await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toBeVisible();
+  // R-8 / AT220-01: the named project section is read-only until W-1.
+  await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
+  await expect(panel.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
+  await expect(panel.locator(".project-name-value")).toBeVisible();
+  await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toBeVisible();
   await page.screenshot({path: info.outputPath("walkthrough-general-settings.png")});
   await panel.getByRole("tab", {name: "General", exact: true}).focus(); await page.keyboard.press("ArrowLeft");
   const diagnostics = panel.getByRole("tab", {name: "Diagnostics", exact: true});
