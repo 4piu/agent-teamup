@@ -1,5 +1,7 @@
 # Next Web UI slice tester cases
 
+Changelog: 2026-10-29 — R-8 project read errors assert the exact shared500 sentence plus Retry and exclude raw server text, under Claude-PM’s in-place ruling relayed by msg_ac5qq94m63rxpszvhgx1rz7kvc.
+
 Changelog: 2026-10-29 — the approved 12-key rerun at233a1234 validates the pathname fixture correction: eight PASS, four expected R-10 RED, no fixture failures. Source: Delivery grant msg_7a8jaz9mp6w45sz6g94vag8hn8 and mock-legacy/run-04.
 
 Changelog: 2026-10-29 — fixed legacy fault/response matchers to compare URL pathnames after S5 adds tab/load query parameters; first post-S5 run preserved. Source: saved run-03 traces and follow-up A31 Q3.
@@ -39,7 +41,7 @@ Every replacement below is authorized by R-8/R-10/R-13, not an attempt to make o
 - alias CAS conflict/rebase → no editable name, Save, Keep mine or Use theirs; external config refresh displayed (R-8).
 - name draft/Cancel → read-only external refresh with zero config/project writes (R-8).
 - delayed old local project GET vs local save → delayed config GET cannot roll back newer running-name read (R-8, approved guarded read/generation reuse).
-- local PUT refusal and unreadable project file → config read error visible, no local editor/save (R-8).
+- local PUT refusal and unreadable project file → config read error uses the exact shared500 sentence with Retry, raw text excluded, no local editor/save (R-8).
 - focus-detected edit rebase → external config refresh with no edit/rebase action (R-8).
 - 128-code-point field input → configured 128-code-point name rendered intact with same overflow bound (R-8).
 - overlong local editor validation → no editor or save; config owns value validation (R-8).

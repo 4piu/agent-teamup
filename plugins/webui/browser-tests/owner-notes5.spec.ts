@@ -9,6 +9,8 @@ import {openProjectRename} from "./preference-controls";
 // sound cross asynchronous boundaries. Alternative: DOM-only smoke tests
 // miss stale saves and silent chimes. Cost: a recording audio/notification
 // stand-in; this proves scheduling, not audible hardware output or Safari.
+// P7 R-8: shared failure text and Retry; raw server text stays hidden.
+const projectReadFailure = "The room had a problem with this. Try again; if it keeps happening, restart the room.";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function load(page: Page) {
   await openPaired(page);
@@ -208,7 +210,7 @@ test("A24: delayed older config read cannot roll back a newer running-name read"
 });
 
 test("A24: a failed config name read is visible and never enables a local save",async({page})=>{
- await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("alert").filter({hasText:/Config read failed|room returned an error/i}).first()).toBeVisible();await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
+ await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});const group=panel.getByRole("group",{name:"Project name",exact:true});await expect(group.getByRole("alert").getByText(projectReadFailure,{exact:true})).toBeVisible();await expect(group.getByRole("button",{name:"Retry",exact:true})).toBeVisible();await expect(group).not.toContainText("Config read failed");await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
 });
 
 test("A24: focus reload displays externally configured name without an edit or rebase",async({page,request})=>{
@@ -266,7 +268,7 @@ test("same-sender messages to different people show a fresh header; reordered id
 });
 
 test("A24: an unreadable config is visible instead of being presented as an absent name",async({page})=>{
- await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config document could not be read"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("alert").filter({hasText:/Config document could not be read|room returned an error/i}).first()).toBeVisible();
+ await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config document could not be read"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});const group=panel.getByRole("group",{name:"Project name",exact:true});await expect(group.getByRole("alert").getByText(projectReadFailure,{exact:true})).toBeVisible();await expect(group.getByRole("button",{name:"Retry",exact:true})).toBeVisible();await expect(group).not.toContainText("Config document could not be read");
 });
 
 test("Add agent stays unavailable during later runtime polls", async ({page}) => {
