@@ -707,3 +707,14 @@ func utf8Excerpt(text string, maximum int) string {
 	}
 	return text[:end]
 }
+
+// Keep the pure planner independent of the clock package while comparing
+// RFC3339 instants correctly across differing fractional-second precision.
+func landingSeenBefore(first, second string) bool {
+	a, ea := time.Parse(time.RFC3339Nano, first)
+	b, eb := time.Parse(time.RFC3339Nano, second)
+	if ea != nil || eb != nil {
+		return first < second
+	}
+	return a.Before(b)
+}

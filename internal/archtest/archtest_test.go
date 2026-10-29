@@ -190,3 +190,63 @@ func TestRecordGuardSeesDecoderMutations(t *testing.T) {
 		}
 	}
 }
+
+// P4a-2: the planner is pure and the actor is the only client-record writer.
+func TestLandingPlannerImportsNoHTTPClockOrLocalRoom(t *testing.T) {
+	files := imports(t, "internal/connectors/connectorchat")
+	for path, names := range files {
+		if filepath.Base(path) != "landing.go" {
+			continue
+		}
+		for _, name := range names {
+			if name == "net/http" || name == "time" || name == module+"/internal/connectors/connectorchat/localroom" {
+				t.Errorf("pure planner imports %s", name)
+			}
+		}
+	}
+}
+
+func deliveryWriterCalls(t *testing.T, source string) int {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), "delivery.go", source, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	ast.Inspect(file, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if fn, ok := call.Fun.(*ast.SelectorExpr); ok && fn.Sel.Name == "putClientRecord" {
+			count++
+		}
+		return true
+	})
+	return count
+}
+func TestOnlyDeliveryActorWritesClientRecord(t *testing.T) {
+	dir := filepath.Join("..", "connectors", "connectorchat", "localroom")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "delivery.go" {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deliveryWriterCalls(t, string(body)) != 0 {
+			t.Errorf("%s writes the connector record outside the actor", name)
+		}
+	}
+}
+func TestDeliveryWriterGuardSeesAnOutOfActorWrite(t *testing.T) {
+	if deliveryWriterCalls(t, `package localroom; func f(){ room.putClientRecord(ctx,0,body,1) }`) != 1 {
+		t.Fatal("writer escaped actor guard")
+	}
+}

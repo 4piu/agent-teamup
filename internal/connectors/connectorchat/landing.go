@@ -251,7 +251,7 @@ func RebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings) (Pr
 			if seen[j].SeenAt == nil {
 				return true
 			}
-			return *seen[i].SeenAt < *seen[j].SeenAt
+			return landingSeenBefore(*seen[i].SeenAt, *seen[j].SeenAt)
 		})
 		names := []string{}
 		for _, v := range seen {

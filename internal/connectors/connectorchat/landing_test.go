@@ -99,3 +99,63 @@ func TestLandingRebuildUsesStoredCutsAndLimits(t *testing.T) {
 		t.Fatalf("rebuild changed: %v\n%s\n%s", err, p.Prompt.Text, got.Text)
 	}
 }
+
+func TestLandingCountDecisionTableAndInstructionLines(t *testing.T) {
+	for _, tc := range []struct {
+		k, v  int64
+		shown bool
+		line  string
+	}{
+		{0, 0, true, ""},
+		{1, 0, true, "1 earlier message is waiting. Read it with the inbox tool."},
+		{1, 1, true, "1 earlier message (1 urgent) is waiting. Read it with the inbox tool."},
+		{1, 0, false, "1 new message is waiting. Read it with the inbox tool."},
+		{1, 1, false, "1 new message (1 urgent) is waiting. Read it with the inbox tool."},
+		{2, 0, true, "2 earlier messages are waiting. Read them with the inbox tool."},
+		{2, 1, true, "2 earlier messages (1 urgent) are waiting. Read them with the inbox tool."},
+		{2, 0, false, "2 new messages are waiting. Read them with the inbox tool."},
+		{2, 2, false, "2 new messages (2 urgent) are waiting. Read them with the inbox tool."},
+	} {
+		cfg := landingTestSettings()
+		b := LandingBatch{ID: cfg.BatchID, K: tc.k, V: tc.v, MessageBytes: cfg.MessageBytes, BatchBytes: cfg.BatchBytes}
+		msg := landingTestMessage(1)
+		var messages []Message
+		if tc.shown {
+			b.Shown = []ShownMessage{{ID: msg.ID}}
+			messages = []Message{msg}
+		}
+		got, err := RebuildLanding(b, messages, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.line != "" && !strings.Contains(got.Text, "\n\n"+tc.line) || tc.line == "" && strings.Contains(got.Text, "waiting.") {
+			t.Fatalf("K=%d V=%d shown=%v: %s", tc.k, tc.v, tc.shown, got.Text)
+		}
+	}
+	cfg := landingTestSettings()
+	summary := LandingSummary{ThroughSequence: 1, Count: 1}
+	summary.Instructions.ThroughSequence = 7
+	summary.Instructions.Changed = []InstructionChange{{Source: "room", Revision: 2}, {Source: "channel", ChannelID: "channel", Revision: 4}}
+	plan := PlanLanding(summary, []Message{landingTestMessage(1)}, EmptyDeliveryRecord(), cfg, landingTestSize)
+	expected := "Instructions changed (room revision 2). Read them with read_instructions.\nInstructions changed (#general revision 4). Read them with read_instructions."
+	if plan.Err != nil || !strings.Contains(plan.Prompt.Text, expected) || plan.Batch.InstructionsThrough != 7 {
+		t.Fatalf("instruction plan: %+v", plan)
+	}
+	cfg.MessageCount = 0
+	plan = PlanLanding(summary, nil, EmptyDeliveryRecord(), cfg, landingTestSize)
+	if plan.Err != nil || !strings.Contains(plan.Prompt.Text, "Instructions changed in 2 places. Read them with read_instructions.") {
+		t.Fatalf("collapsed plan: %+v", plan)
+	}
+}
+
+func TestLandingSeenNamesFollowInstantsWithDifferentFractionalPrecision(t *testing.T) {
+	cfg := landingTestSettings()
+	cfg.Members = append(cfg.Members, Member{ID: "earlier", DisplayName: "Earlier"}, Member{ID: "later", DisplayName: "Later"})
+	msg := landingTestMessage(1)
+	earlier, later := "2026-10-29T02:00:00Z", "2026-10-29T02:00:00.1Z"
+	msg.ReadState = []messagewire.ReadState{{MemberID: "later", SeenAt: &later}, {MemberID: "earlier", SeenAt: &earlier}}
+	plan := PlanLanding(LandingSummary{ThroughSequence: 1, Count: 1}, []Message{msg}, EmptyDeliveryRecord(), cfg, landingTestSize)
+	if plan.Err != nil || !strings.Contains(plan.Prompt.Text, "Seen by Earlier, Later") {
+		t.Fatalf("Seen chronology: %v %s", plan.Err, plan.Prompt.Text)
+	}
+}

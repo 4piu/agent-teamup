@@ -503,3 +503,66 @@ func TestDeliveryActorFailedWholeReadSaveSurvivesSessionChange(t *testing.T) {
 		t.Fatalf("read lost across session adoption: %+v", f.actor.record)
 	}
 }
+
+func TestDeliveryActorLateAcceptancePreservesRacingWholeRead(t *testing.T) {
+	for _, readFirst := range []bool{true, false} {
+		t.Run(fmt.Sprint(readFirst), func(t *testing.T) {
+			f := newActorFixture(t)
+			f.port.outcome = DeliveryUncertain
+			f.add("urgent", 40)
+			f.add("normal", 1200)
+			f.pump()
+			batch := *f.actor.record.Batch
+			f.backend.mu.Lock()
+			m := f.backend.messages[1]
+			f.backend.allowedSeen[m.ID] = true
+			f.backend.saveStatus = 503
+			f.backend.mu.Unlock()
+			read := deliveryEvent{kind: "read", items: []connectorchat.ReadAheadItem{{ID: m.ID, Sequence: m.AcceptedSequence}}}
+			accepted := deliveryEvent{kind: "native", id: batch.ID, generation: f.actor.generation, result: DeliveryResult{Outcome: DeliveryAccepted}}
+			if readFirst {
+				f.actor.handle(f.room.ctx, read)
+				f.actor.handle(f.room.ctx, accepted)
+			} else {
+				f.actor.handle(f.room.ctx, accepted)
+				f.actor.handle(f.room.ctx, read)
+			}
+			f.backend.mu.Lock()
+			f.backend.saveStatus = 0
+			f.backend.mu.Unlock()
+			f.now = f.now.Add(time.Second)
+			f.pump()
+			if f.actor.record.DeliveredThrough != 2 || f.actor.record.Batch != nil || len(f.actor.record.SeenPending) != 0 || len(f.actor.record.ReadAhead) != 0 {
+				t.Fatalf("racing completion lost: %+v", f.actor.record)
+			}
+		})
+	}
+}
+
+func TestDeliveryActorNeverSubmitsBeforeJoinIncludingReplay(t *testing.T) {
+	f := newActorFixture(t)
+	f.room.mu.Lock()
+	f.room.contextSnapshot.Members[0].Membership = "pending"
+	f.room.mu.Unlock()
+	f.add("urgent", 40)
+	f.pump()
+	if f.port.submissions != 0 {
+		t.Fatal("submitted before join")
+	}
+	f.room.mu.Lock()
+	f.room.contextSnapshot.Members[0].Membership = "active"
+	f.room.mu.Unlock()
+	f.port.outcome = DeliveryUncertain
+	f.pump()
+	if f.port.submissions != 1 {
+		t.Fatal("joined path did not submit")
+	}
+	f.room.mu.Lock()
+	f.room.contextSnapshot.Members[0].Membership = "pending"
+	f.room.mu.Unlock()
+	f.newActor()
+	f.pump()
+	if f.port.submissions != 1 {
+		t.Fatal("restart replay submitted before join")
+	}
+}

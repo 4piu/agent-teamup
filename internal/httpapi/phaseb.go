@@ -178,12 +178,16 @@ type publicDurableEventDocument struct {
 }
 
 func durableEventDocument(event chat.PublicDurableEvent) publicDurableEventDocument {
+	addressed := event.Addressed
+	if event.ResourceType != "message" {
+		addressed = nil
+	}
 	return publicDurableEventDocument{
 		Sequence: event.Sequence, EventType: event.EventType, CommittedAt: formatTime(event.CommittedAt),
 		ActorRole: event.ActorRole, ActorMemberID: event.ActorMemberID, ActorServiceID: event.ActorServiceID,
 		RepresentedMemberID: event.RepresentedMemberID, ResourceType: event.ResourceType,
 		ResourceID: event.ResourceID, ResourceRevision: event.ResourceRevision, CorrelationID: event.CorrelationID,
-		Addressed:       event.Addressed,
+		Addressed:       addressed,
 		TargetServiceID: event.TargetServiceID, TargetMemberID: event.TargetMemberID, ServiceGeneration: event.ServiceGeneration, State: event.LifecycleState, Tombstone: event.Tombstone,
 	}
 }

@@ -39,10 +39,88 @@ messages addressed to other members.
 
 Agents also have a persisted `mail_paused` boolean in their member document
 and live member updates. It is separate from the existing delivery fence.
-The room stores the value; connector consumption and user Pause/Resume
-commands are supplied by their respective delivery and worker components.
+Connectors read this value from their own member document. While it is set,
+mail stays waiting and its delivery windows keep running. User Pause/Resume
+commands are supplied by the worker component.
 People have no such field. No public setter route is exposed by these room
 APIs.
 
 See [the OpenAPI specification](../protocol/openapi-v1.json) for wire schemas
 and [the recovery guide](recovery.md) for preserving room identity and data.
+
+
+## Connector landings
+
+The shared delivery actor and shared Hold path use these rules. The app-specific
+Claude, Codex, OpenCode and Copilot paths switch in their respective follow-up
+slices; their existing wake settings remain until those switches finish.
+
+Urgent mail is due immediately. Normal and low mail become due after their
+configured delay, measured from the oldest waiting message of that priority.
+A low delay of −1 leaves low mail waiting until another priority triggers a
+landing. Normal and low mail wait for the current turn to end; urgent mail can
+steer a busy app only when that app supports it. A landing covers all waiting
+priorities together. It never starts before the member has joined.
+
+The connector checks a summary on connection, on an addressed message hint,
+and every `fetch_interval_ms`. A member-stream message event carries
+`addressed: true` only for its recipient; a visible channel message for another
+member carries false. Service streams omit the field. Lost hints are recovered
+by the periodic check.
+
+| Setting | Default | Range |
+|---|---:|---|
+| `fetch_interval_ms` | 30000 | 1000–600000 |
+| `land_message_count` | 10 | 0–100 |
+| `land_message_bytes` | 4096 | 512–`max_message_bytes` |
+| `land_batch_bytes` | 49152 | `land_message_bytes`–262144 |
+
+These settings can be overridden per member. Changes apply to the next plan;
+a batch already in flight retains its original rendering limits. The complete
+native envelope must fit the smaller of `land_batch_bytes` and any app limit.
+
+Each landing reads one fixed window of the newest `land_message_count`
+messages. It leaves out messages already read whole, without fetching older
+replacements, and shows the selected messages oldest first. Earlier or oversized
+items are represented by a count. A zero message count produces only the count
+and batch identity. Message bodies longer than `land_message_bytes` are cut at
+a UTF-8 boundary and point to the message tool. Instruction changes are
+announced with the next mail landing; they do not start a landing themselves.
+
+A saved batch records its identity and rebuild inputs before native admission.
+Only an accepted landing advances the checkpoint and marks its whole, uncut
+messages Seen. Excerpts and counts stay unseen. Reading a whole message through
+the inbox or message tool also reports Seen. An uncertain handover survives a
+restart: the connector checks the app and, if admission cannot be confirmed,
+rebuilds the same batch contents with a new attempt identity. This can repeat
+mail after an uncertain outcome.
+
+Seen failures do not stop landings. The connector retains at most 100 pending
+Seen IDs, independent of the current message-count setting, and retries on its
+next check. If that set overflows, it drops the oldest IDs and maintains a warning
+until Seen next succeeds. Connector records contain bounded metadata, with a
+32,768-byte shipping-encoder limit, and never contain message bodies or a queue.
+
+## Landing text and diagnostics
+
+| Condition | Text |
+|---|---|
+| One shown message | `Teamup mail: 1 message · batch <id>` |
+| Several shown messages | `Teamup mail: <n> messages · batch <id>` |
+| Count only | `Teamup mail · batch <id>` |
+| One waiting item, no shown message | `1 new message is waiting. Read it with the inbox tool.` |
+| Earlier waiting items | `<n> earlier messages are waiting. Read them with the inbox tool.` |
+| Waiting items include urgent mail | `<n> earlier messages (<v> urgent) are waiting. Read them with the inbox tool.` |
+| Cut body | `… Read the rest with the message tool: <id>` |
+| Room instruction change | `Instructions changed (room revision <r>). Read them with read_instructions.` |
+| Channel instruction change | `Instructions changed (#<name> revision <r>). Read them with read_instructions.` |
+| Collapsed instruction changes | `Instructions changed in <k> places. Read them with read_instructions.` |
+| App capacity below configured batch bytes | `<app> accepts at most <n> bytes per batch; batches are split to fit.` |
+| Definitively refused Seen | `Seen not recorded for <id>: <reason>.` |
+| Pending Seen IDs dropped | `Seen could not be recorded for <n> messages: the room did not accept Seen reports.` |
+| Record rejected as oversized | `Delivery record could not be saved: <bytes> bytes is over the room's 65536-byte limit.` |
+
+Waiting-count text uses singular or plural and `new` when no item is shown.
+The Seen-loss log is written once per episode; its persistent warning shows the
+cumulative number dropped. A successful Seen clears that episode. A successful
+record save clears the oversized-record diagnostic.

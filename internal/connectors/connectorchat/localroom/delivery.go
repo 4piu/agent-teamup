@@ -744,7 +744,7 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 	b := *a.record.Batch
 	urgent := a.promptUrgent
 	if !lookup {
-		if connectorchat.MailPaused(a.room) || !a.room.sessionConnected() || !a.room.IsCurrentSession(a.generation) {
+		if a.room.OwnMember().Membership != "active" || connectorchat.MailPaused(a.room) || !a.room.sessionConnected() || !a.room.IsCurrentSession(a.generation) {
 			return
 		}
 		if prompt.Text == "" {
@@ -770,8 +770,8 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 		if cap := a.port.Capacity(); cap > 0 && cap < budget {
 			budget = cap
 		}
-		if int64(a.port.EncodedSize(prompt)) > budget {
-			a.fail(fmt.Errorf("saved batch exceeds the native encoded byte budget"))
+		if n := a.port.EncodedSize(prompt); n < 0 || int64(n) > budget {
+			a.fail(errors.New("landing metadata exceeds native route capacity"))
 			return
 		}
 		state := a.port.State()
