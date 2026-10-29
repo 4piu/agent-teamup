@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -212,10 +213,24 @@ func TestSharedHoldExplicitJoinAndResumeBlackBox(t *testing.T) {
 	}
 }
 
-// The real core and hold choose the native route. AT-185 permits complete
-// actionable content on the idle native start; busy follow-up/steer remain
-// exact summaries. Only explicit tool calls change read/ack state. This keeps
-// the existing generic-hold regression; it adds no shipping-harness claim.
+// The real core and hold land P4 mail on Pi's native route (P4 contract at
+// dev-notes 45a9548). Converted from the AT-185 oracle; what P4 retires:
+//   - the unread-summary wake and `[complete: true]`: every landing is the
+//     FMT-31 prompt with the full body (R-28, R-31, R-33);
+//   - busy follow-up queueing: busy normal mail lands nothing until the turn
+//     ends (R-26, DT-26);
+//   - busy steer-queued: Pi's steer is a queued wake with no accepting signal
+//     into the running turn (R-36), so busy urgent mail lands at turn end
+//     (DT-26 "busy, no mid-turn input"; CanSteer needs a terminal-prompt
+//     steer, ruled at dev-notes 5a92774);
+//   - "only tool calls change read state": Seen comes from a landing accepted
+//     by the app (R-40, DT-40) or from a tool read containing the whole body
+//     (R-42); never from a summary, an excerpt or a cut landing (dev-notes
+//     5a92774).
+//
+// Kept: idle mail uses the start route with an inp_ input; an inbox read
+// does not acknowledge; only the explicit acknowledge tool does; and each
+// message lands exactly once (R-39).
 func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process fixture")
@@ -236,53 +251,71 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 	channelID := blackboxChannelID(t, harness, projectPath, "global")
 	hold.write(map[string]any{"kind": "native_status", "status": "idle", "observed_at": time.Now().UTC()})
 	hold.write(map[string]any{"kind": "delivery_enable"})
-	for _, route := range []struct{ activity, priority, method string }{
-		{"idle", "normal", "pi/start-wake"},
-		{"busy", "normal", "pi/follow-up"},
-		{"busy", "urgent", "pi/steer-queued"},
+	header := regexp.MustCompile(`^Teamup mail: 1 message · batch bat_[0-9a-z]{26}\n`)
+	for _, route := range []struct{ name, activity, priority string }{
+		{"idle-normal", "idle", "normal"},
+		{"busy-normal", "busy", "normal"},
+		{"busy-urgent", "busy", "urgent"},
 	} {
-		t.Run(route.method, func(t *testing.T) {
+		t.Run(route.name, func(t *testing.T) {
 			hold.write(map[string]any{"kind": "native_status", "status": route.activity, "observed_at": time.Now().UTC()})
 			// The input loop processes status synchronously before this tool.
 			if _, message := hold.tool("status", `{}`); message != "" {
 				t.Fatal(message)
 			}
-			body := "Private inbox content for " + route.method + ": quotes \" and a newline\nOnly an inbox read may expose this."
+			body := "Private inbox content for " + route.name + ": quotes \" and a newline\nThe whole body lands."
 			sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
 				"--to", memberID, "--text", body, "--priority", route.priority, "--json"), memberID)
-			summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
-			if route.priority == "urgent" {
-				summary = strings.Replace(summary, "1 unread;", "1 unread (1 priority);", 1)
-				summary = strings.Replace(summary, ". Read inbox.", "; priority IDs: "+sent.Message.ID+". Read inbox.", 1)
+			if route.activity == "busy" {
+				// R-26: nothing lands during the turn, whatever the priority.
+				hold.quiet(3 * time.Second)
+				hold.write(map[string]any{"kind": "native_status", "status": "idle", "observed_at": time.Now().UTC()})
 			}
+			turnEnd := time.Now()
 			var wake map[string]any
 			for wake == nil {
 				frame := hold.next()
 				if frame["kind"] == "membership" {
 					continue
 				}
-				if frame["kind"] != "delivery_request" || frame["method"] != route.method {
-					t.Fatalf("wake = %v, want %s", frame, route.method)
-				}
-				text, ok := frame["text"].(string)
-				if route.activity == "idle" && route.method == "pi/start-wake" {
-					if !ok || !strings.HasPrefix(text, summary+"\n") || !strings.Contains(text, body) || !strings.Contains(text, sent.Message.ID) || !strings.Contains(text, "[complete: true]") {
-						t.Fatalf("eligible idle start lacks complete actionable mail: %v", frame)
-					}
-				} else if !ok || text != summary {
-					t.Fatalf("queue/steer wake = %v, want exact summary %q", frame, summary)
+				if frame["kind"] != "delivery_request" || frame["method"] != "pi/start-wake" {
+					t.Fatalf("landing = %v, want pi/start-wake", frame)
 				}
 				wake = frame
+			}
+			if route.activity == "busy" && time.Since(turnEnd) > 3*time.Second {
+				t.Errorf("mail waiting for the turn landed %s after it ended, want at once (urgent within 1 s)", time.Since(turnEnd))
+			}
+			text, _ := wake["text"].(string)
+			item := "— " + sent.Message.ID + " · #global · "
+			if !header.MatchString(text) || !strings.Contains(text, item) || !strings.Contains(text, body) {
+				t.Fatalf("landing is not the FMT-31 prompt with item %q and the full body: %q", item, text)
+			}
+			if priority := strings.Contains(text, " · PRIORITY"); priority != (route.priority == "urgent") {
+				t.Errorf("item line PRIORITY marker = %v for %s mail: %q", priority, route.priority, text)
 			}
 			inputID, _ := wake["input_id"].(string)
 			if !strings.HasPrefix(inputID, "inp_") {
 				t.Fatalf("wake input = %v", wake)
 			}
+			if state, seen := blackboxSeen(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" || seen {
+				t.Fatalf("before the app accepted it: state %s seen %v, want unread and not Seen", state, seen)
+			}
 			hold.write(map[string]any{"kind": "delivery_response", "id": wake["id"], "input_id": inputID,
 				"outcome": "succeeded", "code": "native_message_queued"})
-			if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
-				t.Fatalf("wake acknowledged content: %s", state)
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				state, seen := blackboxSeen(t, harness, projectPath, sent.Message.ID, memberID)
+				if state == "unread" && seen {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("an accepted landing must set Seen without acknowledging: state %s seen %v", state, seen)
+				}
+				time.Sleep(200 * time.Millisecond)
 			}
+			// R-39: the accepted landing is not repeated.
+			hold.quiet(2 * time.Second)
 			result, message := hold.toolResult("inbox", `{"limit":10}`)
 			text, ok := result.(string)
 			if message != "" || !ok || !strings.Contains(text, body) || !strings.Contains(text, sent.Message.ID) {
@@ -300,5 +333,146 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 			}
 		})
 	}
+	seenNow := func(t *testing.T, id string) bool {
+		t.Helper()
+		state, seen := blackboxSeen(t, harness, projectPath, id, memberID)
+		if state != "unread" {
+			t.Fatalf("%s: state %s, want unread (only acknowledge acknowledges)", id, state)
+		}
+		return seen
+	}
+	acknowledge := func(t *testing.T, ids ...string) {
+		t.Helper()
+		ack, message := hold.tool("acknowledge", `{"ids":["`+strings.Join(ids, `","`)+`"]}`)
+		if message != "" || ack == nil {
+			t.Fatalf("acknowledge = %v %q", ack, message)
+		}
+	}
+	// R-42, DT-40: a tool read containing the whole body sets Seen; a summary
+	// (status) or an excerpt never does; mail read ahead in full never lands.
+	t.Run("tool-reads", func(t *testing.T) {
+		hold.write(map[string]any{"kind": "native_status", "status": "busy", "observed_at": time.Now().UTC()})
+		if _, message := hold.tool("status", `{}`); message != "" {
+			t.Fatal(message)
+		}
+		short := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+			"--to", memberID, "--text", "Short body read whole in the inbox.", "--json"), memberID)
+		long := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+			"--to", memberID, "--text", strings.Repeat("x", 3000)+" tail-of-long", "--json"), memberID)
+		if _, message := hold.tool("status", `{}`); message != "" {
+			t.Fatal(message)
+		}
+		if seenNow(t, short.Message.ID) || seenNow(t, long.Message.ID) {
+			t.Fatal("a summary set Seen")
+		}
+		result, message := hold.toolResult("inbox", `{"limit":10}`)
+		text, ok := result.(string)
+		if message != "" || !ok || !strings.Contains(text, "Short body read whole") || strings.Contains(text, "tail-of-long") {
+			t.Fatalf("fixture precondition: the inbox shows the short body whole and the long one as an excerpt: %v %q", result, message)
+		}
+		if !seenNow(t, short.Message.ID) {
+			t.Error("an inbox read containing the whole body must set Seen")
+		}
+		if seenNow(t, long.Message.ID) {
+			t.Error("an excerpt on an inbox page must not set Seen")
+		}
+		result, message = hold.toolResult("message", `{"id":"`+long.Message.ID+`"}`)
+		if text, ok := result.(string); message != "" || !ok || !strings.Contains(text, "tail-of-long") {
+			t.Fatalf("message = %v %q", result, message)
+		}
+		if !seenNow(t, long.Message.ID) {
+			t.Error("a message read containing the whole body must set Seen")
+		}
+		hold.write(map[string]any{"kind": "native_status", "status": "idle", "observed_at": time.Now().UTC()})
+		hold.quiet(3 * time.Second) // both read ahead: nothing lands (R-42)
+		acknowledge(t, short.Message.ID, long.Message.ID)
+	})
+	// R-32, DT-40: a body cut in the landing is not Seen when the landing is
+	// accepted; reading it whole through the message tool sets Seen.
+	t.Run("cut-landing", func(t *testing.T) {
+		cut := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+			"--to", memberID, "--text", strings.Repeat("y", 5000)+" tail-of-cut", "--json"), memberID)
+		var wake map[string]any
+		for wake == nil {
+			frame := hold.next()
+			if frame["kind"] == "membership" {
+				continue
+			}
+			if frame["kind"] != "delivery_request" || frame["method"] != "pi/start-wake" {
+				t.Fatalf("landing = %v, want pi/start-wake", frame)
+			}
+			wake = frame
+		}
+		text, _ := wake["text"].(string)
+		if !strings.Contains(text, "… Read the rest with the message tool: "+cut.Message.ID) || strings.Contains(text, "tail-of-cut") {
+			t.Fatalf("a body over land_message_bytes must be cut with the pointer line: %q", text)
+		}
+		inputID, _ := wake["input_id"].(string)
+		hold.write(map[string]any{"kind": "delivery_response", "id": wake["id"], "input_id": inputID,
+			"outcome": "succeeded", "code": "native_message_queued"})
+		hold.quiet(3 * time.Second)
+		if seenNow(t, cut.Message.ID) {
+			t.Error("a body shown cut must not be Seen when its landing is accepted")
+		}
+		if result, message := hold.toolResult("message", `{"id":"`+cut.Message.ID+`"}`); message != "" {
+			t.Fatalf("message = %v %q", result, message)
+		}
+		if !seenNow(t, cut.Message.ID) {
+			t.Error("reading the cut message whole must set Seen")
+		}
+		acknowledge(t, cut.Message.ID)
+	})
 	hold.stop()
+}
+
+// quiet fails if the hold sends a native delivery within d; other frames
+// (membership) are skipped.
+func (hold *holdProcess) quiet(d time.Duration) {
+	hold.t.Helper()
+	until := time.After(d)
+	for {
+		select {
+		case frame, ok := <-hold.frames:
+			if !ok {
+				hold.t.Fatal("hold closed its output")
+			}
+			if frame["kind"] == "delivery_request" {
+				hold.t.Fatalf("unexpected native delivery: %v", frame)
+			}
+		case <-until:
+			return
+		}
+	}
+}
+
+// blackboxSeen returns the member's read state for the message and whether
+// its Seen is set.
+func blackboxSeen(t *testing.T, harness *runtimeHarness, projectPath, messageID, memberID string) (string, bool) {
+	t.Helper()
+	output := harness.mustRun(t, projectPath, "chat", "show", messageID, "--json")
+	type readState struct {
+		MemberID string  `json:"member_id"`
+		State    string  `json:"state"`
+		SeenAt   *string `json:"seen_at"`
+	}
+	var shown struct {
+		ReadState []readState `json:"read_state"`
+		Message   *struct {
+			ReadState []readState `json:"read_state"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(output), &shown); err != nil {
+		t.Fatalf("show %s: %v; output=%s", messageID, err, output)
+	}
+	states := shown.ReadState
+	if shown.Message != nil {
+		states = shown.Message.ReadState
+	}
+	for _, state := range states {
+		if state.MemberID == memberID {
+			return state.State, state.SeenAt != nil
+		}
+	}
+	t.Fatalf("message %s has no read state for %s: %s", messageID, memberID, output)
+	return "", false
 }
