@@ -92,7 +92,12 @@ Only an accepted landing advances the checkpoint and marks its whole, uncut
 messages Seen. Excerpts and counts stay unseen. Reading a whole message through
 the inbox or message tool also reports Seen. An uncertain handover survives a
 restart: the connector checks the app and, if admission cannot be confirmed,
-rebuilds the same batch contents with a new attempt identity. This can repeat
+rebuilds the same batch selection, cuts, counts and instruction references with
+a new attempt identity. Names and Seen-by information use current values. If
+that re-render exceeds the stored batch-byte setting or the app's capacity, it
+is rendered once more without Seen-by information. If it still exceeds the
+app's capacity, the attempt is refused and the next due evaluation plans again.
+Name growth alone can exceed the stored batch-byte setting. This can repeat
 mail after an uncertain outcome.
 
 Seen failures do not stop landings. The connector retains at most 100 pending

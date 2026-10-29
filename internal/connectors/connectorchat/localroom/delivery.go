@@ -363,13 +363,7 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 			return
 		}
 		if e.result.Outcome == DeliveryRefused {
-			r := a.workingRecord()
-			r.Batch = nil
-			if e.result.Err != nil {
-				a.problemLine = e.result.Err.Error()
-			}
-			a.save(ctx, r, "")
-			a.skipPlan = true
+			a.refuse(ctx, e.result.Err)
 			return
 		}
 		// Uncertainty remains durable; a subsequent check resolves it through
@@ -760,19 +754,26 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 			for _, v := range a.record.ReadAhead {
 				urgent = urgent || (v.Sequence <= b.Through && v.Urgent)
 			}
-			prompt, err = connectorchat.RebuildLanding(b, messages, a.settings())
+			prompt, err = connectorchat.RebuildLandingAttempt(b, messages, a.settings(), a.port.EncodedSize)
 			if err != nil {
-				a.fail(err)
+				if errors.Is(err, connectorchat.ErrLandingRouteCapacity) {
+					a.refuse(ctx, err)
+				} else {
+					a.fail(err)
+				}
 				return
 			}
-		}
-		budget := b.BatchBytes
-		if cap := a.port.Capacity(); cap > 0 && cap < budget {
-			budget = cap
-		}
-		if n := a.port.EncodedSize(prompt); n < 0 || int64(n) > budget {
-			a.fail(errors.New("landing metadata exceeds native route capacity"))
-			return
+		} else {
+			// Fresh plans already fit their stored budget. Only re-rendered names
+			// receive the ruled exception after the Seen fallback above.
+			budget := b.BatchBytes
+			if cap := a.port.Capacity(); cap > 0 && cap < budget {
+				budget = cap
+			}
+			if n := a.port.EncodedSize(prompt); n < 0 || int64(n) > budget {
+				a.refuse(ctx, connectorchat.ErrLandingRouteCapacity)
+				return
+			}
 		}
 		state := a.port.State()
 		if state.Busy && (!urgent || !state.CanSteer) {
@@ -826,6 +827,21 @@ func (a *deliveryActor) batchMessages(ctx context.Context, b connectorchat.Landi
 	}
 	return messages, nil
 }
+
+// An over-capacity replay and a native refusal share the same transition.
+func (a *deliveryActor) refuse(ctx context.Context, err error) {
+	r := a.workingRecord()
+	r.Batch = nil
+	a.needsSubmission = false
+	a.prompt = connectorchat.Prompt{}
+	a.save(ctx, r, "")
+	a.skipPlan = true
+	if err != nil {
+		a.problemLine = err.Error()
+		a.publishDeliveryDiagnostics()
+	}
+}
+
 func (a *deliveryActor) replay(ctx context.Context) {
 	if a.record.Batch == nil {
 		return

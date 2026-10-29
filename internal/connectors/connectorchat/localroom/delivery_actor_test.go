@@ -174,10 +174,19 @@ type actorPort struct {
 	outcome     DeliveryOutcome
 	known       bool
 	submissions int
+	prompts     []connectorchat.Prompt
+	capacity    int64
 }
 
-func (p *actorPort) Name() string    { return "unit-app" }
-func (p *actorPort) Capacity() int64 { return 49152 }
+func (p *actorPort) Name() string { return "unit-app" }
+func (p *actorPort) Capacity() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.capacity != 0 {
+		return p.capacity
+	}
+	return 49152
+}
 func (p *actorPort) EncodedSize(prompt connectorchat.Prompt) int {
 	b, _ := json.Marshal(map[string]string{"input": prompt.Text, "id": prompt.BatchID})
 	return len(b)
@@ -206,6 +215,7 @@ func (p *actorPort) Submit(_ context.Context, prompt connectorchat.Prompt, urgen
 		}
 	}
 	p.submissions++
+	p.prompts = append(p.prompts, prompt)
 	return DeliveryResult{Outcome: p.outcome}
 }
 func (p *actorPort) Lookup(context.Context, connectorchat.LandingBatch) DeliveryResult {

@@ -172,8 +172,47 @@ func PlanLanding(summary LandingSummary, newest []Message, rec DeliveryRecord, c
 }
 
 // RebuildLanding uses the frozen batch inputs, even if current limits changed.
-// Documents are immutable; presentation supplies the current channel names.
+// Identity and cuts are frozen; names and Seen are current presentation values.
 func RebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings) (Prompt, error) {
+	return rebuildLanding(b, messages, cfg, true)
+}
+
+// ErrLandingRouteCapacity means the current presentation cannot be admitted
+// even after removing Seen. The actor handles it as DT-37 refusal.
+var ErrLandingRouteCapacity = errors.New("landing metadata exceeds native route capacity")
+
+// RebuildLandingAttempt applies the ruled re-landing overflow policy through
+// the actual native encoder. Rendering never changes any stored batch field.
+func RebuildLandingAttempt(b LandingBatch, messages []Message, cfg LandingSettings, size func(Prompt) int) (Prompt, error) {
+	if size == nil {
+		return Prompt{}, errors.New("native landing encoder is required")
+	}
+	prompt, err := rebuildLanding(b, messages, cfg, true)
+	if err != nil {
+		return Prompt{}, err
+	}
+	n := size(prompt)
+	if n < 0 {
+		return Prompt{}, errors.New("native landing encoder failed")
+	}
+	if int64(n) > b.BatchBytes || cfg.RouteCapacity > 0 && int64(n) > cfg.RouteCapacity {
+		prompt, err = rebuildLanding(b, messages, cfg, false)
+		if err != nil {
+			return Prompt{}, err
+		}
+		n = size(prompt)
+		if n < 0 {
+			return Prompt{}, errors.New("native landing encoder failed")
+		}
+	}
+	if cfg.RouteCapacity > 0 && int64(n) > cfg.RouteCapacity {
+		return Prompt{}, ErrLandingRouteCapacity
+	}
+	// Name growth can exceed the stored batch byte setting after Seen is removed.
+	return prompt, nil
+}
+
+func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, includeSeen bool) (Prompt, error) {
 	var text strings.Builder
 	switch len(b.Shown) {
 	case 0:
@@ -259,7 +298,7 @@ func RebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings) (Pr
 				names = append(names, landingMemberName(cfg, v.MemberID))
 			}
 		}
-		if len(names) > 0 {
+		if includeSeen && len(names) > 0 {
 			fmt.Fprintf(&text, " · Seen by %s", strings.Join(names, ", "))
 		}
 		text.WriteByte('\n')
