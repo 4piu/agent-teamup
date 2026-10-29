@@ -40,6 +40,7 @@ CREATE TABLE worker_commands (
   UNIQUE (sender_kind, sender_member_id, idempotency_key)
 ) STRICT;
 CREATE UNIQUE INDEX worker_commands_operator_key ON worker_commands (sender_kind, idempotency_key) WHERE sender_member_id IS NULL;
+CREATE INDEX worker_commands_open ON worker_commands (created_at_us DESC, command_id DESC) WHERE state = 'pending' OR (kind = 'remove' AND state = 'failed');
 CREATE INDEX worker_commands_history ON worker_commands (member_id, created_at_us DESC);
 CREATE INDEX worker_commands_pending ON worker_commands (target_host_id, created_at_us) WHERE state = 'pending';
 

@@ -121,31 +121,54 @@ func (server *Server) createWorkerCommand(writer http.ResponseWriter, request *h
 	writeJSON(writer, http.StatusCreated, result)
 }
 
+// Invalid known query values are passed to chat, preserving D-R47's role and
+// history-member precedence. Unknown/duplicate query fields remain shape errors.
+func workerCommandQuery(request *http.Request) (int, string, error) {
+	values, err := parseWorkerQuery(request, "limit", "before")
+	if err != nil {
+		return 0, "", err
+	}
+	limit := 50
+	if raw, ok := values["limit"]; ok {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			limit = -1
+		} else {
+			limit = parsed
+		}
+	}
+	before := values["before"]
+	if _, ok := values["before"]; ok && before == "" {
+		before = "invalid"
+	}
+	return limit, before, nil
+}
+
 func (server *Server) listWorkerCommands(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
 	memberID, ok := workerMemberID(writer, request)
 	if !ok {
 		return
 	}
-	values, err := parseWorkerQuery(request, "limit", "before")
+	limit, before, err := workerCommandQuery(request)
 	if err != nil {
 		workerBodyError(writer, err)
 		return
 	}
-	limit := 50
-	if raw, ok := values["limit"]; ok {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 || parsed > 100 {
-			workerBodyError(writer, &workerFieldError{field: "limit"})
-			return
-		}
-		limit = parsed
-	}
-	before := values["before"]
-	if _, ok := values["before"]; ok && identity.Validate(before, "cmd") != nil {
-		workerBodyError(writer, &workerFieldError{field: "before"})
+	page, err := server.repository.ListWorkerCommands(request.Context(), actor, memberID, limit, before)
+	if err != nil {
+		writeWorkerError(writer, err)
 		return
 	}
-	page, err := server.repository.ListWorkerCommands(request.Context(), actor, memberID, limit, before)
+	writeJSON(writer, http.StatusOK, page)
+}
+
+func (server *Server) listOpenWorkerCommands(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	limit, before, err := workerCommandQuery(request)
+	if err != nil {
+		workerBodyError(writer, err)
+		return
+	}
+	page, err := server.repository.ListOpenWorkerCommands(request.Context(), actor, limit, before)
 	if err != nil {
 		writeWorkerError(writer, err)
 		return

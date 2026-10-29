@@ -45,6 +45,35 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorBody'}
 
+  /v1/workers/open-commands:
+    get:
+      summary: Open commands across the room, newest first (R-47)
+      description: >
+        Every command in state pending, plus every remove command in state failed, when the caller may control
+        workers (R-44); any other caller gets 200 with no items. Order, cursor and refusals: D-R47.
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+        - name: before
+          in: query
+          description: Exclusive cursor; the command_id of the last item of the previous page.
+          schema: {$ref: '#/components/schemas/CommandID'}
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, has_more]
+                properties:
+                  items: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/OpenCommand'}}
+                  has_more: {type: boolean}
+        "400":
+          description: invalid_request `limit is invalid` or `before is invalid` (D-R47)
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorBody'}}}
+
   /v1/workers/{member_id}/commands:
     parameters:
       - {$ref: '#/components/parameters/MemberID'}
@@ -90,6 +119,9 @@ paths:
                 properties:
                   items: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/WorkerCommand'}}
                   has_more: {type: boolean}
+        "400":
+          description: invalid_request `limit is invalid` or `before is invalid` (D-R47; a before of another member is invalid)
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorBody'}}}
         "403": {$ref: '#/components/responses/Forbidden'}
         "404": {$ref: '#/components/responses/NotFound'}
 
@@ -157,7 +189,9 @@ paths:
         "403": {$ref: '#/components/responses/NotAHost'}
         "404": {$ref: '#/components/responses/NotFound'}
         "409":
-          description: member_removed · subject_conflict · rebind_invalid
+          description: >
+            Order (R-14, D-R17): an unknown member is 404 first; then a dismissed member is member_removed
+            whatever the body carries; then rebind_invalid; then subject_conflict.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorBody'}
@@ -411,6 +445,15 @@ components:
         created_at: {$ref: '#/components/schemas/Time'}
         finished_at: {oneOf: [{$ref: '#/components/schemas/Time'}, {type: "null"}]}
 
+    OpenCommand:
+      description: An open command with its member's display_name from the member row (R-47, D-R47).
+      type: object
+      additionalProperties: false
+      required: [command, member_name]
+      properties:
+        command: {$ref: '#/components/schemas/WorkerCommand'}
+        member_name: {type: string, minLength: 1, maxLength: 64}
+
     HostCommand:
       description: A command as the host receives it.
       type: object
@@ -428,7 +471,7 @@ components:
       additionalProperties: false
       required: [outcome, text]
       properties:
-        outcome: {type: string, enum: [done, refused, failed, unknown]}
+        outcome: {type: string, enum: [done, refused, failed, unknown], description: "for create and add_existing, failed or refused dismisses the member (R-18); a conversation that can't be opened is failed (R-19)"}
         text: {type: string, maxLength: 4096, description: Shown verbatim (R-35). Empty string allowed only for done.}
         result: {oneOf: [{$ref: '#/components/schemas/RemoveResult'}, {$ref: '#/components/schemas/UndoResult'}]}
 

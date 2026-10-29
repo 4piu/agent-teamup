@@ -411,6 +411,25 @@
         }
       }
     },
+    "OpenCommand": {
+      "description": "An open command with its member's display_name from the member row (R-47, D-R47).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "member_name"
+      ],
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/WorkerCommand"
+        },
+        "member_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
     "HostCommand": {
       "description": "A command as the host receives it.",
       "type": "object",
@@ -466,7 +485,8 @@
             "refused",
             "failed",
             "unknown"
-          ]
+          ],
+          "description": "for create and add_existing, failed or refused dismisses the member (R-18); a conversation that can't be opened is failed (R-19)"
         },
         "text": {
           "type": "string",
@@ -581,8 +601,10 @@
           "enum": [
             "dismiss",
             "leave",
+            "remove",
             "system"
-          ]
+          ],
+          "description": "dismiss: a person's own app removed with :dismiss; leave: the agent left; remove: a managed worker removed by a person (its remove command, also when admitted through :dismiss); system: removed by the room itself (a failed create, R-18/R-40)"
         },
         "created_at": {
           "$ref": "#/$defs/Time"

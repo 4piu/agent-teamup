@@ -169,3 +169,48 @@ func TestHTTPManagedDismissUsesRemoveAndReplacementDismissalWire(t *testing.T) {
 		t.Fatalf("removed: %d %s", refused.Code, refused.Body)
 	}
 }
+
+func TestHTTPOpenWorkerCommandsContract(t *testing.T) {
+	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	host, directory := installHTTPWorkerHost(t, fixture)
+	operator, _ := bootstrapOperator(t, fixture, true)
+	created := createHTTPWorker(t, fixture, operator, directory.info.ServiceID)
+	response := fixture.request(http.MethodGet, "/v1/workers/open-commands", "", operator, nil)
+	if response.Code != 200 || !strings.Contains(response.Body.String(), created.Command.CommandID) || !strings.Contains(response.Body.String(), `"member_name":"HTTP worker"`) {
+		t.Fatalf("open: %d %s", response.Code, response.Body)
+	}
+	for query, message := range map[string]string{"?limit=0": "limit is invalid", "?limit=101": "limit is invalid", "?limit=abc": "limit is invalid", "?before=bad": "before is invalid", "?before=": "before is invalid", "?before=cmd_00000000000000000000000000": "before is invalid"} {
+		for _, path := range []string{"/v1/workers/open-commands", "/v1/workers/" + created.MemberID + "/commands"} {
+			response := fixture.request(http.MethodGet, path+query, "", operator, nil)
+			if response.Code != 400 || !strings.Contains(response.Body.String(), `"code":"invalid_request"`) || !strings.Contains(response.Body.String(), message) {
+				t.Fatalf("%s%s: %d %s", path, query, response.Code, response.Body)
+			}
+		}
+	}
+	agentResponse := fixture.joinAndBootstrap(`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"open-reader","display_name":"Reader"}`)
+	if agentResponse.Code != 201 {
+		t.Fatalf("agent: %d %s", agentResponse.Code, agentResponse.Body)
+	}
+	var agent struct {
+		SessionHandle string `json:"session_handle"`
+	}
+	decodeResponse(t, agentResponse, &agent)
+	for _, query := range []string{"", "?limit=0&before=bad"} {
+		response := fixture.request(http.MethodGet, "/v1/workers/open-commands"+query, "", agent.SessionHandle, nil)
+		if response.Code != 200 || !strings.Contains(response.Body.String(), `"items":[]`) || !strings.Contains(response.Body.String(), `"has_more":false`) {
+			t.Fatalf("agent open: %d %s", response.Code, response.Body)
+		}
+	}
+	response = fixture.request(http.MethodGet, "/v1/workers/"+created.MemberID+"/commands?limit=0", "", agent.SessionHandle, nil)
+	if response.Code != 403 {
+		t.Fatalf("agent history: %d %s", response.Code, response.Body)
+	}
+	response = fixture.request(http.MethodPost, "/v1/hosts/self/commands/"+created.Command.CommandID+":result", `{"outcome":"done","text":""}`, host, nil)
+	if response.Code != 204 {
+		t.Fatalf("finish: %d %s", response.Code, response.Body)
+	}
+	response = fixture.request(http.MethodGet, "/v1/workers/open-commands", "", operator, nil)
+	if response.Code != 200 || strings.Contains(response.Body.String(), created.Command.CommandID) {
+		t.Fatalf("closed: %d %s", response.Code, response.Body)
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 type CreateWorkerRequest struct {
@@ -80,6 +82,16 @@ type WorkerCommandPage struct {
 	HasMore bool            `json:"has_more"`
 }
 
+type OpenCommand struct {
+	Command    WorkerCommand `json:"command"`
+	MemberName string        `json:"member_name"`
+}
+
+type OpenCommandPage struct {
+	Items   []OpenCommand `json:"items"`
+	HasMore bool          `json:"has_more"`
+}
+
 type HostCommand struct {
 	CommandID string          `json:"command_id"`
 	MemberID  string          `json:"member_id"`
@@ -96,12 +108,13 @@ type WorkerCommandResult struct {
 
 const workerCommandSelect = `SELECT command_id,member_id,kind,args_json,sender_kind,sender_member_id,state,result_text,result_json,created_at_us,updated_at_us FROM worker_commands`
 
-func scanWorkerCommand(row interface{ Scan(...any) error }) (WorkerCommand, error) {
+func scanWorkerCommand(row interface{ Scan(...any) error }, extra ...any) (WorkerCommand, error) {
 	var command WorkerCommand
 	var sender, text, result sql.NullString
 	var args string
 	var created, updated int64
-	err := row.Scan(&command.CommandID, &command.MemberID, &command.Kind, &args, &command.Sender.Kind, &sender, &command.State, &text, &result, &created, &updated)
+	fields := []any{&command.CommandID, &command.MemberID, &command.Kind, &args, &command.Sender.Kind, &sender, &command.State, &text, &result, &created, &updated}
+	err := row.Scan(append(fields, extra...)...)
 	if err != nil {
 		return WorkerCommand{}, err
 	}
@@ -471,44 +484,74 @@ func (r *Repository) createWorkerCommandTx(ctx context.Context, tx *sql.Tx, acto
 }
 
 func (r *Repository) ListWorkerCommands(ctx context.Context, actor Actor, memberID string, limit int, before string) (WorkerCommandPage, error) {
+	open, err := r.listWorkerCommands(ctx, actor, memberID, false, limit, before)
+	page := WorkerCommandPage{Items: []WorkerCommand{}, HasMore: open.HasMore}
+	for _, item := range open.Items {
+		page.Items = append(page.Items, item.Command)
+	}
+	return page, err
+}
+
+func (r *Repository) ListOpenWorkerCommands(ctx context.Context, actor Actor, limit int, before string) (OpenCommandPage, error) {
+	return r.listWorkerCommands(ctx, actor, "", true, limit, before)
+}
+
+// D-R47: role, member (history only), bounds and cursor, then a single ordered
+// read. A closed command remains a valid cursor for the changing open set.
+func (r *Repository) listWorkerCommands(ctx context.Context, actor Actor, memberID string, open bool, limit int, before string) (OpenCommandPage, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	page := WorkerCommandPage{Items: []WorkerCommand{}}
-	if limit == 0 {
-		limit = 50
-	}
-	if limit < 1 || limit > 100 {
-		return page, workerError(400, "invalid_request", "limit is invalid")
-	}
-	// Read under the same room lock; no dispatch stamp belongs on this path.
+	page := OpenCommandPage{Items: []OpenCommand{}}
 	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return page, err
 	}
 	defer tx.Rollback()
 	if err := authorizeWorkerCommandTx(ctx, r, tx, actor); err != nil {
+		var refusal *WorkerError
+		if open && errors.As(err, &refusal) && refusal.Status == 403 {
+			return page, nil
+		}
 		return page, err
 	}
-	member, err := getMemberTx(ctx, tx, memberID, "")
-	if errors.Is(err, ErrNotFound) || err == nil && member.Kind != MemberAgent {
-		return page, workerError(404, "not_found", "No such worker.")
+	if !open {
+		if _, err := getMemberTx(ctx, tx, memberID, ""); errors.Is(err, ErrNotFound) {
+			return page, workerError(404, "not_found", "No such worker.")
+		} else if err != nil {
+			return page, err
+		}
 	}
-	if err != nil {
-		return page, err
+	if limit < 1 || limit > 100 {
+		return page, workerError(400, "invalid_request", "limit is invalid")
 	}
-	query := workerCommandSelect + ` WHERE member_id=?`
-	args := []any{memberID}
+	query := `SELECT c.command_id,c.member_id,c.kind,c.args_json,c.sender_kind,c.sender_member_id,c.state,c.result_text,c.result_json,c.created_at_us,c.updated_at_us,m.display_name FROM worker_commands c JOIN members m ON m.member_id=c.member_id WHERE `
+	var args []any
+	if open {
+		query += `(c.state='pending' OR (c.kind='remove' AND c.state='failed'))`
+	} else {
+		query += `c.member_id=?`
+		args = append(args, memberID)
+	}
 	if before != "" {
+		if identity.Validate(before, "cmd") != nil {
+			return page, workerError(400, "invalid_request", "before is invalid")
+		}
 		var created int64
-		if err := tx.QueryRowContext(ctx, `SELECT created_at_us FROM worker_commands WHERE command_id=? AND member_id=?`, before, memberID).Scan(&created); errors.Is(err, sql.ErrNoRows) {
+		cursorQuery := `SELECT created_at_us FROM worker_commands WHERE command_id=?`
+		cursorArgs := []any{before}
+		if !open {
+			cursorQuery += ` AND member_id=?`
+			cursorArgs = append(cursorArgs, memberID)
+		}
+		if err := tx.QueryRowContext(ctx, cursorQuery, cursorArgs...).Scan(&created); errors.Is(err, sql.ErrNoRows) {
 			return page, workerError(400, "invalid_request", "before is invalid")
 		} else if err != nil {
 			return page, err
 		}
-		query += ` AND (created_at_us<? OR (created_at_us=? AND command_id<?))`
+		query += ` AND (c.created_at_us<? OR (c.created_at_us=? AND c.command_id<?))`
 		args = append(args, created, created, before)
 	}
-	query += ` ORDER BY created_at_us DESC,command_id DESC LIMIT ?`
+	query += ` ORDER BY c.created_at_us DESC,c.command_id DESC LIMIT ?`
 	args = append(args, limit+1)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -516,11 +559,12 @@ func (r *Repository) ListWorkerCommands(ctx context.Context, actor Actor, member
 	}
 	defer rows.Close()
 	for rows.Next() {
-		command, err := scanWorkerCommand(rows)
+		var name string
+		command, err := scanWorkerCommand(rows, &name)
 		if err != nil {
 			return page, err
 		}
-		page.Items = append(page.Items, command)
+		page.Items = append(page.Items, OpenCommand{Command: command, MemberName: name})
 	}
 	if err := rows.Err(); err != nil {
 		return page, err

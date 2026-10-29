@@ -3,6 +3,8 @@ package chat
 import (
 	"encoding/json"
 	"errors"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -312,5 +314,104 @@ func TestWorkerCreateFinalFailuresDismissAtomically(t *testing.T) {
 				assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM member_dismissals WHERE member_id=? AND command_id=? AND kind='system'`, 1, created.MemberID, created.Command.CommandID)
 			})
 		}
+	}
+}
+
+func TestOpenWorkerCommandsPagingAndRemovalVisibility(t *testing.T) {
+	room := newRoomFixture(t)
+	host, hostActor := installWorkerHost(t, room)
+	a := createTestWorker(t, room, host, "open-a")
+	b := createTestWorker(t, room, host, "open-b")
+	c := createTestWorker(t, room, host, "open-c")
+	// Equal timestamps force the command-ID tie break, independent of insertion.
+	want := []string{a.Command.CommandID, b.Command.CommandID, c.Command.CommandID}
+	sort.Sort(sort.Reverse(sort.StringSlice(want)))
+	page, err := room.repo.ListOpenWorkerCommands(room.ctx, room.actor, 1, "")
+	if err != nil || len(page.Items) != 1 || !page.HasMore || page.Items[0].Command.CommandID != want[0] {
+		t.Fatalf("first = %+v, %v; want %s", page, err, want[0])
+	}
+	cursor := page.Items[0].Command.CommandID
+	// The cursor leaves the open set, but still positions the following page.
+	if err := room.repo.ApplyWorkerResult(room.ctx, hostActor, host, cursor, WorkerCommandResult{Outcome: "done", Text: ""}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := room.repo.ListOpenWorkerCommands(room.ctx, room.actor, 1, cursor)
+	if err != nil || len(next.Items) != 1 || !next.HasMore || next.Items[0].Command.CommandID != want[1] {
+		t.Fatalf("closed cursor = %+v, %v", next, err)
+	}
+	last, err := room.repo.ListOpenWorkerCommands(room.ctx, room.actor, 1, next.Items[0].Command.CommandID)
+	if err != nil || len(last.Items) != 1 || last.HasMore || last.Items[0].Command.CommandID != want[2] {
+		t.Fatalf("last = %+v, %v", last, err)
+	}
+	// Projection joins the current name. Removing a member keeps that row/name.
+	if _, err := room.store.DB().Exec(`UPDATE members SET display_name='Renamed' WHERE member_id=?`, a.MemberID); err != nil {
+		t.Fatal(err)
+	}
+	remove, err := room.repo.CreateWorkerCommand(room.ctx, room.actor, a.MemberID, WorkerCommandRequest{Kind: "remove", Args: json.RawMessage(`{"conversation":"keep"}`), IdempotencyKey: "open-remove"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := room.repo.ApplyWorkerResult(room.ctx, hostActor, host, remove.CommandID, WorkerCommandResult{Outcome: "failed", Text: "cleanup failed"}); err != nil {
+		t.Fatal(err)
+	}
+	// A failed non-remove command must not appear beside the failed remove.
+	if b.Command.CommandID != cursor {
+		if err := room.repo.ApplyWorkerResult(room.ctx, hostActor, host, b.Command.CommandID, WorkerCommandResult{Outcome: "failed", Text: "create failed"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err = room.repo.ListOpenWorkerCommands(room.ctx, room.actor, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range page.Items {
+		if item.Command.CommandID == remove.CommandID {
+			found = true
+			if item.MemberName != "Renamed" || item.Command.State != "failed" {
+				t.Fatalf("remove = %+v", item)
+			}
+		}
+		if item.Command.CommandID == b.Command.CommandID {
+			t.Fatal("closed create appears in open set")
+		}
+	}
+	if !found {
+		t.Fatal("dismissed member's failed removal missing")
+	}
+	if err := room.repo.ApplyWorkerResult(room.ctx, hostActor, host, remove.CommandID, WorkerCommandResult{Outcome: "done", Text: "", Result: json.RawMessage(`{"type":"remove","conversation":"kept"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = room.repo.ListOpenWorkerCommands(room.ctx, room.actor, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range page.Items {
+		if item.Command.CommandID == remove.CommandID {
+			t.Fatal("completed removal still open")
+		}
+	}
+	for _, before := range []string{"bad", mustGenerateID(t, "cmd")} {
+		_, err := room.repo.ListOpenWorkerCommands(room.ctx, room.actor, 50, before)
+		requireWorkerError(t, err, "invalid_request")
+	}
+	_, err = room.repo.ListWorkerCommands(room.ctx, room.actor, a.MemberID, 50, b.Command.CommandID)
+	requireWorkerError(t, err, "invalid_request")
+	var indexSQL string
+	if err := room.store.DB().QueryRow(`SELECT sql FROM sqlite_schema WHERE name='worker_commands_open'`).Scan(&indexSQL); err != nil || !strings.Contains(indexSQL, "state = 'pending'") {
+		t.Fatalf("index=%s, %v", indexSQL, err)
+	}
+	agent := mustAttachAgent(t, room, "open-reader")
+	actor := ActorFromSession(agent.Issued.Session)
+	empty, err := room.repo.ListOpenWorkerCommands(room.ctx, actor, 0, "bad")
+	if err != nil || len(empty.Items) != 0 || empty.HasMore {
+		t.Fatalf("reader=%+v,%v", empty, err)
+	}
+	if _, err := room.store.DB().Exec(`UPDATE agent_members SET profile='coordinator' WHERE member_id=?`, agent.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	allowed, err := room.repo.ListOpenWorkerCommands(room.ctx, actor, 50, "")
+	if err != nil || len(allowed.Items) != len(page.Items) {
+		t.Fatalf("coordinator=%+v,%v", allowed, err)
 	}
 }
