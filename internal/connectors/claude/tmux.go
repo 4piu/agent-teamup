@@ -100,26 +100,55 @@ func (submitter *TmuxSubmitter) Submit(ctx context.Context, prompt string) error
 		if !timer.Stop() {
 			<-timer.C
 		}
+		cleanup()
 		return &DriverError{Operation: "settle-paste", OutcomeUnknown: true, Cause: ctx.Err()}
 	case <-timer.C:
 	}
 	enter := exec.CommandContext(ctx, submitter.executable, "send-keys", "-t", submitter.pane, "Enter")
 	if err := enter.Run(); err != nil {
+		cleanup()
 		return tmuxFailure("send-keys", err)
 	}
 	return nil
 }
 
 func (submitter *TmuxSubmitter) inspectPane(ctx context.Context) error {
-	command := exec.CommandContext(ctx, submitter.executable, "display-message", "-p", "-t", submitter.pane, "#{pane_id}")
+	command := exec.CommandContext(ctx, submitter.executable, "display-message", "-p", "-t", submitter.pane, "#{pane_id} #{pane_pid}")
 	output, err := command.Output()
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(output)) != submitter.pane {
+	fields := strings.Fields(string(output))
+	if len(fields) != 2 || fields[0] != submitter.pane {
 		return errors.New("tmux returned a different pane")
 	}
+	ancestor, err := strconv.Atoi(fields[1])
+	if err != nil || ancestor <= 0 || !tmuxPaneOwnsProcess(ctx, os.Getppid(), ancestor) {
+		return errors.New("it isn't running this Claude Code")
+	}
 	return nil
+}
+
+func tmuxPaneOwnsProcess(ctx context.Context, process, ancestor int) bool {
+	seen := make(map[int]bool)
+	for process > 0 && !seen[process] {
+		if process == ancestor {
+			return true
+		}
+		if process == 1 {
+			return false
+		}
+		seen[process] = true
+		output, err := exec.CommandContext(ctx, "ps", "-o", "ppid=", "-p", strconv.Itoa(process)).Output()
+		if err != nil {
+			return false
+		}
+		process, err = strconv.Atoi(strings.TrimSpace(string(output)))
+		if err != nil {
+			return false
+		}
+	}
+	return false
 }
 
 func tmuxFailure(command string, err error) error {
@@ -128,7 +157,8 @@ func tmuxFailure(command string, err error) error {
 	if errors.As(err, &exit) {
 		status = exit.ExitCode()
 	}
-	return &DriverError{Operation: command, DefiniteNoEffect: true, Cause: fmt.Errorf("Claude Code didn't take the mail: tmux %s failed (exit %d).", command, status)}
+	uncertain := command == "send-keys"
+	return &DriverError{Operation: command, DefiniteNoEffect: !uncertain, OutcomeUnknown: uncertain, Cause: fmt.Errorf("Claude Code didn't take the mail: tmux %s failed (exit %d).", command, status)}
 }
 
 func processDescendsFrom(process, ancestor int) bool {
