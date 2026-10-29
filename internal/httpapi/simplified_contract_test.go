@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/chat"
@@ -113,33 +112,45 @@ func TestMailboxExamplesMatchOpenAPI(t *testing.T) {
 		t.Run(name, func(t *testing.T) { assertContractSchema(t, pointer, examples[name]) })
 	}
 }
-func TestDeliveryFenceHTTPOperatorWithoutManagerAndCanonicalProjection(t *testing.T) {
+func TestHTTPRoomPauseWithoutHostAndCanonicalProjection(t *testing.T) {
 	f := newMailboxAPIFixture(t)
-	path := "/v1/members/" + f.agentMember
-	pause := `{"expected_revision":0,"operation_token":"byoc-pause"}`
-	r := f.api.request(http.MethodPost, path+":fence-deliveries", pause, f.operator, nil)
-	if r.Code != http.StatusOK {
+	path := "/v1/workers/" + f.agentMember + "/commands"
+	pause := `{"kind":"pause","args":{},"idempotency_key":"byoc-pause"}`
+	r := f.api.request(http.MethodPost, path, pause, f.operator, nil)
+	if r.Code != http.StatusCreated {
 		t.Fatalf("operator pause=%d %s", r.Code, r.Body.String())
 	}
-	assertContractSchema(t, "/components/schemas/ManagedFenceResponse", r.Body.Bytes())
+	var command chat.WorkerCommand
+	decodeResponse(t, r, &command)
+	if command.Kind != "pause" || command.State != "done" {
+		t.Fatalf("pause command=%+v", command)
+	}
 	// Pause gates wake-ups only: a message is still admitted unread.
 	queued := admitMailboxMessage(t, f, "paused-send")
 	if queued.Message.ReadState[0].State != chat.EntryUnread {
 		t.Fatalf("paused admission=%#v", queued)
 	}
-	r = f.api.request(http.MethodPost, path+":fence-deliveries", pause, f.operator, nil)
-	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"replayed":true`) {
+	r = f.api.request(http.MethodPost, path, pause, f.operator, nil)
+	var replay chat.WorkerCommand
+	decodeResponse(t, r, &replay)
+	if r.Code != http.StatusCreated || replay.CommandID != command.CommandID {
 		t.Fatalf("pause replay=%d %s", r.Code, r.Body.String())
 	}
-	r = f.api.request(http.MethodGet, path, "", f.operator, nil)
+	memberPath := "/v1/members/" + f.agentMember
+	r = f.api.request(http.MethodGet, memberPath, "", f.operator, nil)
 	assertContractSchema(t, "/components/schemas/Member", r.Body.Bytes())
 	var member memberDocument
 	decodeResponse(t, r, &member)
-	if !member.DeliveryPaused || member.Activity == nil || member.Activity.Status != "idle" || member.Membership != "active" || member.ControlMode == nil || *member.ControlMode != "byoc" {
+	if member.MailPaused == nil || !*member.MailPaused || member.Activity == nil || member.Activity.Status != "idle" || member.Membership != "active" || member.ControlMode == nil || *member.ControlMode != "byoc" {
 		t.Fatalf("member=%#v", member)
 	}
-	r = f.api.request(http.MethodPost, path+":release-deliveries", `{"expected_revision":1,"operation_token":"byoc-pause"}`, f.operator, nil)
-	if r.Code != http.StatusOK {
+	r = f.api.request(http.MethodPost, path, `{"kind":"resume","args":{},"idempotency_key":"byoc-resume"}`, f.operator, nil)
+	if r.Code != http.StatusCreated {
 		t.Fatalf("operator resume=%d %s", r.Code, r.Body.String())
+	}
+	r = f.api.request(http.MethodGet, memberPath, "", f.operator, nil)
+	decodeResponse(t, r, &member)
+	if member.MailPaused == nil || *member.MailPaused {
+		t.Fatalf("resumed member=%+v", member)
 	}
 }

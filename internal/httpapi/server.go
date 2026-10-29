@@ -284,15 +284,6 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sessions/operator", server.operatorBootstrap)
 	mux.HandleFunc("POST /v1/sessions/agent", server.agentBootstrapHandler)
 	mux.HandleFunc("POST /v1/sessions/agent:join", server.agentJoinHandler)
-	mux.HandleFunc("POST /v1/managed/control-owners:inspect", server.inspectManagedControl)
-	mux.HandleFunc("POST /v1/managed/control-owners:claim", server.claimManagedControl)
-	mux.HandleFunc("POST /v1/managed/control-owners:release", server.releaseManagedControl)
-	mux.HandleFunc("GET /v1/service-controls", server.listServiceControls)
-	mux.HandleFunc("POST /v1/service-controls/{control_action}", server.serviceControlAction)
-	mux.HandleFunc("POST /v1/service-bindings/{binding_action}", server.retireServiceBinding)
-	mux.HandleFunc("POST /v1/managed/bindings:register", server.registerWorkerBinding)
-	mux.HandleFunc("POST /v1/managed/recovery-authorities:register", server.registerRecoveryAuthority)
-	mux.HandleFunc("POST /v1/managed/recovery-authorities/{recovery_action}", server.reportRecoveryAuthorityResult)
 	mux.HandleFunc("POST /v1/session:heartbeat", server.heartbeat)
 	mux.HandleFunc("GET /v1/session/service-context", server.getServiceContext)
 	mux.HandleFunc("DELETE /v1/session", server.closeSession)
@@ -319,7 +310,6 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/channels/{channel_id}/instructions", server.authenticatedNoQuery(server.putInstruction))
 	mux.HandleFunc("POST /v1/messages", server.authenticatedNoQuery(server.createMessage))
 	mux.HandleFunc("POST /v1/bridge/messages", server.createBridgeMessage)
-	mux.HandleFunc("GET /v1/members/{member_id}/delivery-fence", server.getManagedDeliveryFence)
 	mux.HandleFunc("GET /v1/messages", server.roomReadAuthenticated(server.listMessages))
 	mux.HandleFunc("GET /v1/messages/{message_id}", server.roomReadAuthenticatedNoQuery(server.getMessage))
 	mux.HandleFunc("POST /v1/messages/{message_id}/reactions", server.authenticatedNoQuery(server.addReaction))
@@ -378,7 +368,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/messages/{message_id}/question-batch:withdraw", "/v1/members/{member_id}/question-batches",
 		"/v1/operator/mentions-backfill",
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
-		"/v1/members/{member_id}/delivery-fence", "/v1/members/{member_id}/queue:clear",
+		"/v1/members/{member_id}/queue:clear",
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
 		"/v1/members/{member_id}/client-record", "/v1/members/{member_id}/messages", "/v1/members/{member_id}/messages:summary",
@@ -388,7 +378,6 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/services/{service_id}/changes", "/v1/service-commands", "/v1/service-commands/{command_id}",
 		"/v1/service-commands:claim", "/v1/activity",
-		"/v1/service-controls", "/v1/service-controls/{control_action}", "/v1/service-bindings/{binding_action}",
 		"/v1/services/{service_id}/work-holds", "/v1/services/{service_id}/work-holds/{hold_id}",
 	} {
 		mux.HandleFunc(pattern, methodNotAllowed)
@@ -443,7 +432,7 @@ func (server *Server) intent(next http.Handler) http.Handler {
 // drainFinalizingRoute reports the routes that settle or maintain existing
 // work, which the repository still serves during drain: heartbeats, status
 // reports, session close, mailbox acknowledgments, command result reports,
-// removal cleanup and work-hold release.
+// work-hold release.
 // They are never a use, whatever the header says, so the gate never refuses
 // them and they never keep the server up.
 func drainFinalizingRoute(request *http.Request) bool {
@@ -451,17 +440,12 @@ func drainFinalizingRoute(request *http.Request) bool {
 	switch request.Method {
 	case http.MethodPost:
 		return path == "/v1/session:heartbeat" ||
-			path == "/v1/managed/control-owners:inspect" || path == "/v1/managed/control-owners:release" ||
-			(strings.HasPrefix(path, "/v1/service-controls/") && (strings.HasSuffix(path, ":consume") || strings.HasSuffix(path, ":report-result"))) ||
-			(strings.HasPrefix(path, "/v1/service-bindings/") && strings.HasSuffix(path, ":retire")) ||
 			(strings.HasPrefix(path, "/v1/members/") && (strings.HasSuffix(path, "/inbox:acknowledge") || strings.HasSuffix(path, "/inbox:seen"))) ||
 			(strings.HasPrefix(path, "/v1/service-commands/") && strings.HasSuffix(path, ":report-result"))
 	case http.MethodPut:
 		return path == "/v1/session/agent-status" || path == "/v1/session/wake-reports"
 	case http.MethodDelete:
 		return path == "/v1/session" || (strings.HasPrefix(path, "/v1/services/") && strings.Contains(path, "/work-holds/"))
-	case http.MethodGet:
-		return path == "/v1/service-controls"
 	}
 	return false
 }
@@ -528,11 +512,6 @@ func (server *Server) channelAction(writer http.ResponseWriter, request *http.Re
 type authenticatedHandler func(http.ResponseWriter, *http.Request, session.Session, chat.Actor)
 
 func (server *Server) memberActionRoute(writer http.ResponseWriter, request *http.Request) {
-	_, action, _ := strings.Cut(request.PathValue("member_action"), ":")
-	if action == "fence-deliveries" || action == "release-deliveries" || action == "recover-deliveries" {
-		server.managedMemberAction(writer, request)
-		return
-	}
 	server.authenticatedNoQuery(server.memberAction)(writer, request)
 }
 
