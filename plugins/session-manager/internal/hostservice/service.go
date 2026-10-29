@@ -101,15 +101,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	host.EnableAsyncDispatch()
 	link, err := claudedriver.Listen(ctx, socket, func(ctx context.Context, f claudedriver.Frame) claudedriver.Frame {
 		if f.Type == "hello" {
-			v, e := host.Link(ctx, f.MemberID, worker.ActorEvent{})
-			if e != nil {
-				return claudedriver.Frame{Type: "refused", Reason: "unknown_member"}
-			}
-			if v.Worker.LaunchNonce == nil || *v.Worker.LaunchNonce != f.LaunchNonce {
-				log.Print("Managed link refused: stale launch.")
-				return claudedriver.Frame{Type: "refused", Reason: "stale_launch"}
-			}
-			return claudedriver.Frame{Type: "welcome", Protocol: 1}
+			return helloResponse(ctx, host.Link, f)
 		}
 		if f.Type == "joined" {
 			_, _ = host.Link(ctx, f.MemberID, worker.ActorEvent{Connector: &worker.ConnectorState{Nonce: f.LaunchNonce, RoomJoined: true, Reachable: true}})
@@ -382,4 +374,16 @@ func claudeConfigDir() string {
 		return ""
 	}
 	return filepath.Join(home, ".claude")
+}
+
+func helloResponse(ctx context.Context, link func(context.Context, string, worker.ActorEvent) (worker.ActorView, error), f claudedriver.Frame) claudedriver.Frame {
+	v, e := link(ctx, f.MemberID, worker.ActorEvent{})
+	if e != nil {
+		return claudedriver.Frame{Type: "refused", Reason: "unknown_member"}
+	}
+	if v.Worker.LaunchNonce == nil || *v.Worker.LaunchNonce != f.LaunchNonce {
+		log.Print("Managed link refused: stale launch.")
+		return claudedriver.Frame{Type: "refused", Reason: "stale_launch"}
+	}
+	return claudedriver.Frame{Type: "welcome", Protocol: 1}
 }

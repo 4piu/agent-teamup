@@ -2,9 +2,12 @@ package hostservice
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,7 +18,9 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudedriver"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/worker"
 	"github.com/google/uuid"
 )
 
@@ -291,5 +296,240 @@ func TestCreateModelDisappearedFailsBeforeReserveOrLaunch(t *testing.T) {
 	cancel()
 	if err := receive(t, done); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type capturedLog struct {
+	mu   sync.Mutex
+	data bytes.Buffer
+}
+
+func (l *capturedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.data.Write(p)
+}
+func (l *capturedLog) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.data.String() }
+func captureLog(t *testing.T) *capturedLog {
+	t.Helper()
+	l := &capturedLog{}
+	old := log.Writer()
+	log.SetOutput(l)
+	t.Cleanup(func() { log.SetOutput(old) })
+	return l
+}
+
+type refreshRoom struct {
+	*serviceRoom
+	refreshMu  sync.Mutex
+	contextErr error
+	invalid    bool
+	caps       chan teamup.HostCapabilityReport
+}
+
+func (r *refreshRoom) ServiceContext(ctx context.Context) (teamup.ServiceContext, error) {
+	r.refreshMu.Lock()
+	defer r.refreshMu.Unlock()
+	if r.contextErr != nil {
+		return teamup.ServiceContext{}, r.contextErr
+	}
+	if r.invalid {
+		return teamup.ServiceContext{Config: &teamup.PluginConfig{Sections: map[string]json.RawMessage{"templates": json.RawMessage(`false`)}}}, nil
+	}
+	return r.serviceRoom.ServiceContext(ctx)
+}
+func (r *refreshRoom) PutHostReport(ctx context.Context, c teamup.HostCapabilityReport) error {
+	if err := r.serviceRoom.PutHostReport(ctx, c); err != nil {
+		return err
+	}
+	r.caps <- c
+	return nil
+}
+
+type probeApp struct {
+	*serviceApp
+	probeMu  sync.Mutex
+	probeErr error
+	model    string
+	calls    chan error
+}
+
+func (a *probeApp) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	a.probeMu.Lock()
+	e, m := a.probeErr, a.model
+	a.probeMu.Unlock()
+	if a.calls != nil {
+		a.calls <- e
+	}
+	if e != nil {
+		return adapter.Capabilities{}, e
+	}
+	if m == "" {
+		return a.serviceApp.Capabilities(ctx)
+	}
+	return adapter.Capabilities{Models: []adapter.ModelChoice{{Model: m}}, RemoveOptions: []string{"keep"}}, nil
+}
+func startRefreshService(t *testing.T, initial error) (*refreshRoom, *probeApp, chan error, context.CancelFunc, *capturedLog) {
+	t.Helper()
+	b, base, app := serviceFixture(t)
+	r := &refreshRoom{serviceRoom: base, caps: make(chan teamup.HostCapabilityReport, 32)}
+	p := &probeApp{serviceApp: app, probeErr: initial, model: "initial", calls: make(chan error, 32)}
+	logs := captureLog(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { defer close(done); done <- run(ctx, b, r, func() adapter.Adapter { return p }) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("service did not stop")
+		}
+	})
+	return r, p, done, cancel, logs
+}
+func nextCaps(t *testing.T, r *refreshRoom, done <-chan error) teamup.HostCapabilityReport {
+	t.Helper()
+	select {
+	case c := <-r.caps:
+		return c
+	case e := <-done:
+		t.Fatalf("host exited during capability refresh: %v", e)
+	case <-time.After(3 * time.Second):
+		t.Fatal("capability report never recovered")
+	}
+	return teamup.HostCapabilityReport{}
+}
+func TestCapabilityFailureAtStartupIsNonfatalAndRetriesHeartbeat(t *testing.T) {
+	r, p, done, _, logs := startRefreshService(t, context.DeadlineExceeded)
+	first := nextCaps(t, r, done)
+	if len(first.Adapters) != 0 {
+		t.Fatal("failed adapter advertised without previous success", first)
+	}
+	_ = receive(t, r.watch)
+	p.probeMu.Lock()
+	p.probeErr = nil
+	p.probeMu.Unlock()
+	recovered := nextCaps(t, r, done)
+	if len(recovered.Adapters) != 1 || recovered.Adapters[0].Models[0].Model != "initial" {
+		t.Fatal(recovered)
+	}
+	if !strings.Contains(logs.String(), "Couldn't read Claude Code's models: context deadline exceeded. Creating Claude Code workers is unavailable until it works.") {
+		t.Fatal(logs.String())
+	}
+}
+func TestConfigurationWakeFailuresKeepHostAndRetry(t *testing.T) {
+	for _, failure := range []string{"probe", "context", "apply"} {
+		t.Run(failure, func(t *testing.T) {
+			r, p, done, _, logs := startRefreshService(t, nil)
+			_ = nextCaps(t, r, done)
+			watch := receive(t, r.watch)
+			_ = receive(t, p.calls)
+			r.refreshMu.Lock()
+			p.probeMu.Lock()
+			switch failure {
+			case "probe":
+				p.probeErr = errors.New("probe unavailable")
+			case "context":
+				r.contextErr = errors.New("context unavailable")
+			case "apply":
+				r.invalid = true
+			}
+			p.probeMu.Unlock()
+			r.refreshMu.Unlock()
+			watch(teamup.Event{EventType: "config.changed", Sequence: 1})
+			// A subsequent command fetch is a service-loop barrier after configWake.
+			// ServiceContext/probe failure must leave the loop alive to handle it.
+			deadline := time.NewTimer(3 * time.Second)
+			defer deadline.Stop()
+			for !strings.Contains(logs.String(), map[string]string{"probe": "Keeping the previous list.", "context": "context unavailable", "apply": "Host configuration"}[failure]) {
+				select {
+				case e := <-done:
+					t.Fatalf("host exited: %v", e)
+				case <-deadline.C:
+					t.Fatal("refresh failure was not logged", logs.String())
+				case <-time.After(time.Millisecond):
+				}
+			}
+			// A failed probe retains the old catalog instead of publishing an empty one.
+			if failure == "probe" {
+				select {
+				case c := <-r.caps:
+					t.Fatal("failed probe replaced previous catalog", c)
+				default:
+				}
+			}
+			r.refreshMu.Lock()
+			r.contextErr = nil
+			r.invalid = false
+			r.refreshMu.Unlock()
+			p.probeMu.Lock()
+			p.probeErr = nil
+			p.model = "recovered"
+			p.probeMu.Unlock()
+			c := nextCaps(t, r, done)
+			if len(c.Adapters) != 1 || c.Adapters[0].Models[0].Model != "recovered" {
+				t.Fatal(c)
+			}
+		})
+	}
+}
+
+func TestServiceHelloRefusesStaleAndUnknownWithExactFrameAndClose(t *testing.T) {
+	b, room, app := serviceFixture(t)
+	logs := captureLog(t)
+	project := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(b.DataPath))))
+	args, _ := json.Marshal(map[string]any{"host": "host", "template": "template", "folder": project, "model": "requested", "effort": nil})
+	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: args}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
+	t.Cleanup(func() {
+		cancel()
+		if e := receive(t, done); e != nil {
+			t.Error(e)
+		}
+	})
+	launch := receive(t, app.launches)
+	var socket string
+	for _, env := range launch.Env {
+		if v, ok := strings.CutPrefix(env, "TEAMUP_MANAGED_LINK="); ok {
+			socket = v
+		}
+	}
+	for _, tc := range []struct{ member, reason string }{{"member", "stale_launch"}, {"absent", "unknown_member"}} {
+		c, err := net.Dial("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetDeadline(time.Now().Add(time.Second))
+		if err = json.NewEncoder(c).Encode(map[string]any{"type": "hello", "protocol": 1, "member_id": tc.member, "launch_nonce": strings.Repeat("a", 64)}); err != nil {
+			t.Fatal(err)
+		}
+		reader := bufio.NewReader(c)
+		line, err := reader.ReadString('\n')
+		if err != nil || line != `{"type":"refused","reason":"`+tc.reason+`"}`+"\n" {
+			t.Fatal(line, err)
+		}
+		if _, err = reader.ReadByte(); !errors.Is(err, io.EOF) {
+			t.Fatal("refused socket did not close", err)
+		}
+		c.Close()
+	}
+	if !strings.Contains(logs.String(), "Managed link refused: stale launch.") {
+		t.Fatal(logs.String())
+	}
+}
+
+func TestHelloOperationalFailureDoesNotClaimUnknownMember(t *testing.T) {
+	logs := captureLog(t)
+	result := helloResponse(context.Background(), func(context.Context, string, worker.ActorEvent) (worker.ActorView, error) {
+		return worker.ActorView{}, context.Canceled
+	}, claudedriver.Frame{Type: "hello", MemberID: "member"})
+	if result.Type != "" {
+		t.Fatal("operational error generated protocol refusal", result)
+	}
+	if !strings.Contains(logs.String(), "Managed link closed: context canceled.") {
+		t.Fatal(logs.String())
 	}
 }

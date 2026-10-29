@@ -187,3 +187,83 @@ func TestModelNoConfirmationRestoresSnapshot(t *testing.T) {
 		t.Fatal("snapshot was not restored", app.settings)
 	}
 }
+
+type failingCatalogApp struct {
+	nativeActorApp
+	reads int
+}
+
+func (a *failingCatalogApp) Capabilities(context.Context) (adapter.Capabilities, error) {
+	a.reads++
+	return adapter.Capabilities{}, errors.New("probe unavailable")
+}
+func TestModelCatalogFailureHasExactRefusalAndNoEffect(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openActorStore(t)
+	w := sampleWorker()
+	w.State = "running"
+	w.RunSwitch = "run"
+	w.SubState = stringPtr("idle")
+	w.Model = stringPtr("old")
+	if err := s.save(ctx, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	app := &failingCatalogApp{}
+	room := &actorRoom{}
+	a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "Claude Code"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	c := cmd("change", "change_model")
+	c.Args = json.RawMessage(`{"model":"new","effort":null}`)
+	v := mustEvent(t, a, ActorEvent{Command: &c})
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if r := room.results[c.ID]; r.Outcome != "refused" || r.Text != "Couldn't read Claude Code's models right now. Try again." {
+		t.Fatal(r)
+	}
+	if app.reads != 1 || len(app.settings) != 0 || v.OperationID != "" || value(v.Worker.Model) != "old" {
+		t.Fatal(app.reads, app.settings, v)
+	}
+}
+func TestUnchangedModelPairCompletesWithoutNativeCallOrJournal(t *testing.T) {
+	for _, effort := range []*string{nil, stringPtr("high")} {
+		t.Run(value(effort), func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := openActorStore(t)
+			w := sampleWorker()
+			w.State = "running"
+			w.RunSwitch = "run"
+			w.SubState = stringPtr("idle")
+			w.Model = stringPtr("old")
+			w.Effort = effort
+			if err := s.save(ctx, &w, nil); err != nil {
+				t.Fatal(err)
+			}
+			// Both a native probe and a write to operation are forbidden for this no-op.
+			if _, err := s.db.Exec(`CREATE TRIGGER forbid_noop_operation BEFORE INSERT ON operation BEGIN SELECT RAISE(ABORT,'no-op wrote an operation'); END`); err != nil {
+				t.Fatal(err)
+			}
+			app := &failingCatalogApp{}
+			room := &actorRoom{}
+			a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "Claude Code"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			raw, _ := json.Marshal(map[string]any{"model": "old", "effort": effort})
+			c := cmd("noop", "change_model")
+			c.Args = raw
+			v := mustEvent(t, a, ActorEvent{Command: &c})
+			room.mu.Lock()
+			defer room.mu.Unlock()
+			if r := room.results[c.ID]; r.Outcome != "done" || r.Text != "" {
+				t.Fatal(r)
+			}
+			if app.reads != 0 || len(app.settings) != 0 || v.OperationID != "" || value(v.Worker.Model) != "old" || !equalEffort(v.Worker.Effort, effort) {
+				t.Fatal(app.reads, app.settings, v)
+			}
+		})
+	}
+}

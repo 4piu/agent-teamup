@@ -842,3 +842,67 @@ func TestActorSingleOperationCrashMarks(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateRunningReportsOnlyAtOperationCommit(t *testing.T) {
+	for _, kind := range []string{"create", "add_existing"} {
+		t.Run(kind, func(t *testing.T) {
+			a, s, _, room := actorFixture(t, sampleWorker())
+			c := cmd(kind, kind)
+			c.Args = json.RawMessage(`{"conversation":"existing"}`)
+			mustEvent(t, a, ActorEvent{Command: &c})
+			mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
+			op, err := s.loadOperation(context.Background(), "member")
+			if err != nil || op.Commit.State != "none" {
+				t.Fatal(op, err)
+			}
+			room.mu.Lock()
+			before := append([]teamup.WorkerReport(nil), room.reports...)
+			room.mu.Unlock()
+			for _, r := range before {
+				if r.State == "running" {
+					t.Fatalf("running PUT before report_running: %+v", r)
+				}
+			}
+			mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+			room.mu.Lock()
+			defer room.mu.Unlock()
+			running := 0
+			for _, r := range room.reports {
+				if r.State == "running" {
+					running++
+				}
+			}
+			if running != 1 || room.results[kind].Outcome != "done" {
+				t.Fatal("expected only the operation's commit PUT", running, room.results)
+			}
+		})
+	}
+}
+
+func TestInflightDuplicateIsDroppedBeforeQueueAdmission(t *testing.T) {
+	a, s, app, room := actorFixture(t, sampleWorker())
+	c := cmd("create", "create")
+	mustEvent(t, a, ActorEvent{Command: &c})
+	// await_join keeps the operation active while the same ID is re-dispatched.
+	mustEvent(t, a, ActorEvent{Command: &c})
+	// Drain every event before inspecting the actor-owned queue.
+	a.inboxMu.Lock()
+	pending := len(a.inbox)
+	a.inboxMu.Unlock()
+	if pending != 0 || len(a.queue) != 0 {
+		t.Fatalf("duplicate was admitted to queue: pending=%d queue=%v", pending, a.queue)
+	}
+	op, err := s.loadOperation(context.Background(), "member")
+	if err != nil || op.CommandID != c.ID {
+		t.Fatal(op, err)
+	}
+	mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+	app.mu.Lock()
+	creates := app.creates
+	app.mu.Unlock()
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if creates != 1 || room.rebinds != 1 || len(room.results) != 1 || room.results[c.ID].Outcome != "done" {
+		t.Fatal(creates, room.rebinds, room.results)
+	}
+}

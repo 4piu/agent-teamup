@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/google/uuid"
@@ -166,5 +167,34 @@ func TestCapabilityProbeAndCandidateEvidence(t *testing.T) {
 	}
 	if a.Classify(errors.New("quota authentication_failed")) != adapter.Recoverable {
 		t.Fatal("classified error prose")
+	}
+}
+
+func TestCandidateLimitKeepsOnlyNewestTwoHundred(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "projects", "project")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 201; i++ {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		file := filepath.Join(folder, id+".jsonl")
+		if err := os.WriteFile(file, []byte(`{"type":"user","cwd":"/project","message":{"role":"user","content":"Hello"}}`+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Unix(int64(i), 0)
+		if err := os.Chtimes(file, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &Adapter{ConfigDir: root}
+	got, err := a.candidates(context.Background())
+	if err != nil || len(got) != 200 {
+		t.Fatal(len(got), err)
+	}
+	for i, c := range got {
+		if c.Conversation != fmt.Sprintf("00000000-0000-4000-8000-%012d", 200-i) {
+			t.Fatal(i, c)
+		}
 	}
 }

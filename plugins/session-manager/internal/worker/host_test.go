@@ -338,3 +338,61 @@ func TestWorkerReportFailureRetriesOnlyAtItsFrozenTrigger(t *testing.T) {
 		})
 	}
 }
+
+func TestHostBadCommandNeverStopsPendingList(t *testing.T) {
+	for _, kind := range []string{"stop", "remove", "create"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := openActorStore(t)
+			for _, member := range []string{"first", "last"} {
+				w := sampleWorker()
+				w.MemberID = member
+				w.State = "running"
+				w.RunSwitch = "run"
+				w.SubState = stringPtr("idle")
+				if err := s.save(ctx, &w, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			room := &hostRoom{}
+			h, err := NewHost(ctx, s, room, func(ctx context.Context, w WorkerRecord) (*Actor, error) {
+				return newActor(ctx, s, w, &actorApp{}, room, ActorOptions{AppName: "Claude Code"})
+			}, func(context.Context, teamup.HostCommand) (WorkerRecord, error) {
+				return WorkerRecord{}, errors.New("probe unavailable")
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			room.commands = []teamup.HostCommand{
+				{ID: "first", MemberID: "first", Kind: "stop", Args: json.RawMessage(`{}`)},
+				{ID: "orphan", MemberID: "missing", Kind: kind, Args: json.RawMessage(`{}`)},
+				{ID: "last", MemberID: "last", Kind: "stop", Args: json.RawMessage(`{}`)},
+			}
+			if err := h.Connect(ctx, teamup.HostCapabilityReport{}); err != nil {
+				t.Errorf("one bad command stopped connect: %v", err)
+			}
+			for _, id := range []string{"first", "last"} {
+				o, err := s.loadOutcome(ctx, id)
+				if err != nil || o.Outcome != "done" {
+					t.Errorf("valid command %s was lost: %+v %v", id, o, err)
+				}
+			}
+			o, err := s.loadOutcome(ctx, "orphan")
+			switch kind {
+			case "stop":
+				if err != nil || o.Outcome != "failed" || o.Text != "This machine has no record of this worker. Remove it and add it again." || o.AckedAtUS == nil {
+					t.Fatal(o, err)
+				}
+			case "remove":
+				if err != nil || o.Outcome != "done" || string(o.Result) != `{"type":"remove","conversation":"unchanged"}` || o.AckedAtUS == nil {
+					t.Fatal(o, err)
+				}
+			case "create":
+				if !errors.Is(err, sql.ErrNoRows) {
+					t.Fatal("unclassified error invented an outcome", o, err)
+				}
+			}
+		})
+	}
+}

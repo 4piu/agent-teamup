@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -73,5 +74,57 @@ func TestManagedLinkProtocolAndCleanup(t *testing.T) {
 	}
 	if _, err = os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("socket survived cleanup", err)
+	}
+}
+
+func TestManagedLinkFrameByteBoundary(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "p6-cap-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "link.sock")
+	s, err := Listen(context.Background(), socket, func(_ context.Context, f Frame) Frame {
+		if f.Type == "hello" {
+			return Frame{Type: "welcome", Protocol: 1}
+		}
+		return Frame{Type: "land_result", RequestID: f.RequestID, ReceiptState: "queued"}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, size := range []int{524288, 524289} {
+		t.Run(string(rune(size-524288+'0')), func(t *testing.T) {
+			c, err := net.Dial("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(time.Second))
+			json.NewEncoder(c).Encode(Frame{Type: "hello", Protocol: 1, MemberID: "member", LaunchNonce: strings.Repeat("a", 64)})
+			reader := bufio.NewReader(c)
+			if _, err = reader.ReadString('\n'); err != nil {
+				t.Fatal(err)
+			}
+			f := Frame{Type: "land", RequestID: "12345678-1234-4234-8234-123456789012", BatchID: "bat_test", Priority: "normal", Prompt: "x"}
+			raw, _ := json.Marshal(f)
+			f.Prompt = strings.Repeat("x", size-len(raw)+1)
+			raw, _ = json.Marshal(f)
+			if len(raw) != size {
+				t.Fatal(len(raw))
+			}
+			if _, err = c.Write(append(raw, '\n')); err != nil {
+				t.Fatal(err)
+			}
+			line, err := reader.ReadString('\n')
+			if size == 524288 {
+				if err != nil || !strings.Contains(line, `"receipt_state":"queued"`) {
+					t.Fatal(line, err)
+				}
+			} else if netErr := (net.Error)(nil); err == nil || errors.As(err, &netErr) && netErr.Timeout() {
+				t.Fatal("oversize frame was accepted", line, err)
+			}
+		})
 	}
 }
