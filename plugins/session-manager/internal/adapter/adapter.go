@@ -1,0 +1,77 @@
+// Package adapter defines the frozen P6 seam between worker actors and apps.
+package adapter
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+)
+
+type Subject struct{ Namespace, Value string }
+type Effort = *string
+
+type Capabilities struct {
+	Models             []ModelChoice
+	DefaultModel       *string
+	DefaultEffort      Effort
+	RemoveOptions      []string
+	Compact, AbortTurn bool
+	Candidates         []Candidate
+}
+type ModelChoice struct {
+	Model   string
+	Efforts []string
+}
+type Candidate struct{ Conversation, Title, Folder string }
+
+type Launch struct {
+	Subject  Subject
+	Folder   string
+	Template map[string]json.RawMessage
+	Model    string
+	Effort   Effort
+	Env      []string
+}
+
+type EventKind int
+
+const (
+	Idle EventKind = iota
+	Busy
+	Exited
+	Error
+)
+
+type Event struct {
+	Kind EventKind
+	Err  error
+}
+
+type Class int
+
+const (
+	Recoverable Class = iota
+	AuthRequired
+	QuotaExhausted
+	SetupRequired
+	ConversationUnavailable
+)
+
+type Adapter interface {
+	ID() string
+	Capabilities(ctx context.Context) (Capabilities, error)
+	Create(ctx context.Context, folder string, template map[string]json.RawMessage) (Subject, error)
+	Adopt(ctx context.Context, conversation string) (s Subject, folder string, err error)
+	Start(ctx context.Context, l Launch) (<-chan Event, error)
+	Attach(ctx context.Context, l Launch) (<-chan Event, error)
+	Stop(ctx context.Context, s Subject) error
+	DeleteSession(ctx context.Context, s Subject) error
+	ArchiveSession(ctx context.Context, s Subject) error
+	AbortTurn(ctx context.Context, s Subject) error
+	Compact(ctx context.Context, s Subject) error
+	SetModel(ctx context.Context, s Subject, model string, effort Effort) error
+	ReadModel(ctx context.Context, s Subject) (model string, effort Effort, err error)
+	Classify(err error) Class
+}
+
+var ErrUnsupported = errors.New("unsupported")

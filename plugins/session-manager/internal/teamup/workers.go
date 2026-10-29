@@ -1,0 +1,122 @@
+package teamup
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+)
+
+// HostCommand is the normative P6-1 host command, not a service operation.
+type HostCommand struct {
+	ID        string          `json:"command_id"`
+	MemberID  string          `json:"member_id"`
+	Kind      string          `json:"kind"`
+	Args      json.RawMessage `json:"args"`
+	CreatedAt string          `json:"created_at"`
+}
+
+type WorkerSubject struct {
+	Namespace string `json:"namespace"`
+	Value     string `json:"value"`
+}
+
+type WorkerRebind struct {
+	CommandID string        `json:"command_id"`
+	Subject   WorkerSubject `json:"subject"`
+}
+
+type WorkerContext struct {
+	UsedTokens   int64  `json:"used_tokens"`
+	WindowTokens *int64 `json:"window_tokens"`
+}
+
+type WorkerQuota struct {
+	Account string `json:"account"`
+	Figure  string `json:"figure"`
+	AsOf    string `json:"as_of"`
+}
+
+// Nullable fields are required on the wire; only rebind may be omitted. Reason
+// is the R-23/R-25 display text, rather than an adapter classification code.
+type WorkerReport struct {
+	State           string         `json:"state"`
+	SubState        *string        `json:"sub_state"`
+	Reason          *string        `json:"reason"`
+	Model           *string        `json:"model"`
+	Effort          *string        `json:"effort"`
+	Context         *WorkerContext `json:"context"`
+	Quota           []WorkerQuota  `json:"quota"`
+	RecoveringSince *string        `json:"recovering_since"`
+	Rebind          *WorkerRebind  `json:"rebind,omitempty"`
+}
+
+type WorkerModelChoice struct {
+	Model   string   `json:"model"`
+	Efforts []string `json:"efforts"`
+}
+
+type WorkerCandidate struct {
+	Conversation string `json:"conversation"`
+	Title        string `json:"title"`
+	Folder       string `json:"folder"`
+}
+
+type AdapterCapabilities struct {
+	Adapter       string              `json:"adapter"`
+	Models        []WorkerModelChoice `json:"models"`
+	DefaultModel  *string             `json:"default_model"`
+	DefaultEffort *string             `json:"default_effort"`
+	RemoveOptions []string            `json:"remove_options"`
+	Candidates    []WorkerCandidate   `json:"candidates"`
+}
+
+type HostCapabilityReport struct {
+	Adapters []AdapterCapabilities `json:"adapters"`
+}
+
+type WorkerCommandResult struct {
+	Outcome string          `json:"outcome"`
+	Text    string          `json:"text"`
+	Result  json.RawMessage `json:"result,omitempty"`
+}
+
+// PutWorkerReport sends the exact body already persisted by the actor before
+// an in-flight remote commit. Do not marshal it again: R-26 requires identical
+// request replay. This method never retries or decides whether to undo.
+func (client *Client) PutWorkerReport(ctx context.Context, memberID string, body json.RawMessage) error {
+	if !json.Valid(body) {
+		return errors.New("invalid worker report JSON")
+	}
+	return client.request(ctx, http.MethodPut, "/v1/hosts/self/workers/"+url.PathEscape(memberID), body, http.StatusNoContent, nil)
+}
+
+func (client *Client) PutHostReport(ctx context.Context, report HostCapabilityReport) error {
+	body, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	return client.request(ctx, http.MethodPut, "/v1/hosts/self", body, http.StatusNoContent, nil)
+}
+
+func (client *Client) ListPendingHostCommands(ctx context.Context) ([]HostCommand, error) {
+	var page struct {
+		Items []HostCommand `json:"items"`
+	}
+	if err := client.request(ctx, http.MethodGet, "/v1/hosts/self/commands?state=pending", nil, http.StatusOK, &page); err != nil {
+		return nil, err
+	}
+	if page.Items == nil {
+		return nil, errors.New("Teamup returned no pending command list")
+	}
+	return page.Items, nil
+}
+
+func (client *Client) PostCommandResult(ctx context.Context, commandID string, result WorkerCommandResult) error {
+	body, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	return client.request(ctx, http.MethodPost, "/v1/hosts/self/commands/"+url.PathEscape(commandID)+":result", body, http.StatusNoContent, nil)
+}

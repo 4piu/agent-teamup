@@ -1,0 +1,943 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/WorkerReport",
+  "$defs": {
+    "MemberID": {
+      "type": "string",
+      "pattern": "^mem_[0-9a-z]{26}$"
+    },
+    "CommandID": {
+      "type": "string",
+      "pattern": "^cmd_[0-9a-z]{26}$"
+    },
+    "HostID": {
+      "type": "string",
+      "pattern": "^svc_[0-9a-z]{26}$"
+    },
+    "AdapterID": {
+      "description": "The manifest adapter_id (R-3). P6-1 hosts declare only claude-stream-json.",
+      "type": "string",
+      "enum": [
+        "claude-stream-json",
+        "codex-app-server",
+        "copilot-acp",
+        "opencode-service"
+      ]
+    },
+    "Time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "IdempotencyKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._~-]+$"
+    },
+    "ErrorBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "invalid_request",
+                "forbidden",
+                "not_found",
+                "not_a_host",
+                "no_host",
+                "host_not_connected",
+                "name_taken",
+                "input_invalid",
+                "unknown_value",
+                "member_removed",
+                "byoc_worker",
+                "host_offline",
+                "subject_conflict",
+                "rebind_invalid",
+                "result_conflict",
+                "not_this_host"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "description": "Exact texts. no_host `No worker host is connected.` · host_not_connected `The host <name> isn't connected.` · name_taken `A member called <name> already exists.` · input_invalid: the D-R8 text for the failing input · unknown_value `Unknown <host|template>: <value>.` · member_removed `The worker was removed.` · byoc_worker `This agent runs outside Teamup. Start or stop it in its own app.` · host_offline `The worker's host is offline.` · subject_conflict `This worker is already on another conversation.` · rebind_invalid `That command can't change this worker's conversation.` · result_conflict `This command already has a different result.` · not_this_host `This command was sent to another host.`\n"
+            }
+          }
+        }
+      }
+    },
+    "CreateWorkerRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "args",
+        "idempotency_key"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "create",
+            "add_existing"
+          ]
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/IdempotencyKey"
+        },
+        "args": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CreateArgs"
+            },
+            {
+              "$ref": "#/$defs/AddExistingArgs"
+            }
+          ]
+        }
+      }
+    },
+    "CreateArgs": {
+      "description": "kind create. The template supplies every profile field; model and effort are the person's explicit choice (R-27).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "template",
+        "folder",
+        "model",
+        "effort",
+        "display_name",
+        "description"
+      ],
+      "properties": {
+        "host": {
+          "$ref": "#/$defs/HostID"
+        },
+        "template": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "A key of templates.json"
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Absolute path on the host"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64,
+          "description": "null only for a model without levels"
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      }
+    },
+    "AddExistingArgs": {
+      "description": "kind add_existing. conversation is one of the host's reported candidates.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "template",
+        "adapter",
+        "conversation",
+        "display_name",
+        "description"
+      ],
+      "properties": {
+        "host": {
+          "$ref": "#/$defs/HostID"
+        },
+        "template": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "adapter": {
+          "$ref": "#/$defs/AdapterID"
+        },
+        "conversation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      }
+    },
+    "CreateWorkerResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "member_id",
+        "command"
+      ],
+      "properties": {
+        "member_id": {
+          "$ref": "#/$defs/MemberID"
+        },
+        "command": {
+          "$ref": "#/$defs/WorkerCommand"
+        }
+      }
+    },
+    "WorkerCommandRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "args",
+        "idempotency_key"
+      ],
+      "properties": {
+        "idempotency_key": {
+          "$ref": "#/$defs/IdempotencyKey"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "resume",
+            "start",
+            "stop",
+            "clear",
+            "compact",
+            "change_model",
+            "stop_task",
+            "remove"
+          ]
+        },
+        "args": {
+          "description": "change_model {model, effort}; remove {conversation}; every other kind {} (an empty object).\n",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "maxProperties": 0
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "model",
+                "effort"
+              ],
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "effort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 64
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "conversation"
+              ],
+              "properties": {
+                "conversation": {
+                  "type": "string",
+                  "enum": [
+                    "keep",
+                    "archive",
+                    "delete"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "WorkerCommand": {
+      "description": "A command as people see it (R-12).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command_id",
+        "member_id",
+        "kind",
+        "args",
+        "sender",
+        "state",
+        "result_text",
+        "created_at",
+        "finished_at"
+      ],
+      "properties": {
+        "command_id": {
+          "$ref": "#/$defs/CommandID"
+        },
+        "member_id": {
+          "$ref": "#/$defs/MemberID"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "create",
+            "add_existing",
+            "pause",
+            "resume",
+            "start",
+            "stop",
+            "clear",
+            "compact",
+            "change_model",
+            "stop_task",
+            "remove"
+          ]
+        },
+        "args": {
+          "type": "object",
+          "description": "The admitted args",
+          "as sent.": null
+        },
+        "sender": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "member_id"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "member",
+                "operator"
+              ]
+            },
+            "member_id": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/MemberID"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "done",
+            "refused",
+            "failed",
+            "unknown"
+          ]
+        },
+        "result_text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4096,
+          "description": "null while pending"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RemoveResult"
+            },
+            {
+              "$ref": "#/$defs/UndoResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "finished_at": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "HostCommand": {
+      "description": "A command as the host receives it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command_id",
+        "member_id",
+        "kind",
+        "args",
+        "created_at"
+      ],
+      "properties": {
+        "command_id": {
+          "$ref": "#/$defs/CommandID"
+        },
+        "member_id": {
+          "$ref": "#/$defs/MemberID"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "create",
+            "add_existing",
+            "start",
+            "stop",
+            "clear",
+            "compact",
+            "change_model",
+            "stop_task",
+            "remove"
+          ]
+        },
+        "args": {
+          "type": "object"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Time"
+        }
+      }
+    },
+    "CommandResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "text"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "done",
+            "refused",
+            "failed",
+            "unknown"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Shown verbatim (R-35). Empty string allowed only for done."
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RemoveResult"
+            },
+            {
+              "$ref": "#/$defs/UndoResult"
+            }
+          ]
+        }
+      }
+    },
+    "RemoveResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "conversation"
+      ],
+      "properties": {
+        "type": {
+          "const": "remove"
+        },
+        "conversation": {
+          "type": "string",
+          "enum": [
+            "kept",
+            "archived",
+            "deleted",
+            "unchanged"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 1024
+        }
+      }
+    },
+    "UndoResult": {
+      "description": "R-26 when an undo step could not complete.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "undone",
+        "not_undone"
+      ],
+      "properties": {
+        "type": {
+          "const": "undo"
+        },
+        "undone": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "not_undone": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "step",
+              "reason",
+              "detail"
+            ],
+            "properties": {
+              "step": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            }
+          }
+        }
+      }
+    },
+    "Subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "value"
+      ],
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The adapter's subject_namespace from the manifest"
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "WorkerReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "sub_state",
+        "reason",
+        "model",
+        "effort",
+        "context",
+        "quota",
+        "recovering_since"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "starting",
+            "running",
+            "recovering",
+            "stopped",
+            "needs_you"
+          ]
+        },
+        "sub_state": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "idle",
+            "busy",
+            null
+          ],
+          "description": "Only with running"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The R-23 text with needs_you; the R-25 warning text while recovering past recovery_warning_ms; otherwise null.",
+          "maxLength": 1024
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "context": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "used_tokens",
+                "window_tokens"
+              ],
+              "properties": {
+                "used_tokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "window_tokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quota": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "account",
+              "figure",
+              "as_of"
+            ],
+            "properties": {
+              "account": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "figure": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "as_of": {
+                "$ref": "#/$defs/Time"
+              }
+            }
+          }
+        },
+        "recovering_since": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rebind": {
+          "description": "Present only to move the member to a new subject (D-R17).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command_id",
+            "subject"
+          ],
+          "properties": {
+            "command_id": {
+              "$ref": "#/$defs/CommandID"
+            },
+            "subject": {
+              "$ref": "#/$defs/Subject"
+            }
+          }
+        }
+      }
+    },
+    "Worker": {
+      "description": "The member document's and live.member's `worker` field (R-36); null until the first report.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "sub_state",
+        "reason",
+        "host_id",
+        "model",
+        "effort",
+        "quota",
+        "reported_at"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "starting",
+            "running",
+            "recovering",
+            "stopped",
+            "needs_you"
+          ]
+        },
+        "sub_state": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "idle",
+            "busy",
+            null
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host_id": {
+          "$ref": "#/$defs/HostID"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quota": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "reported_at": {
+          "$ref": "#/$defs/Time"
+        }
+      }
+    },
+    "CapabilityReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapters"
+      ],
+      "properties": {
+        "adapters": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "adapter",
+              "models",
+              "default_model",
+              "default_effort",
+              "remove_options",
+              "candidates"
+            ],
+            "properties": {
+              "adapter": {
+                "$ref": "#/$defs/AdapterID"
+              },
+              "models": {
+                "type": "array",
+                "maxItems": 200,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "efforts"
+                  ],
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "maxLength": 256
+                    },
+                    "efforts": {
+                      "type": "array",
+                      "maxItems": 16,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    }
+                  }
+                }
+              },
+              "default_model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "default_effort": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "remove_options": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "keep",
+                    "archive",
+                    "delete"
+                  ]
+                }
+              },
+              "candidates": {
+                "type": "array",
+                "maxItems": 200,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "conversation",
+                    "title",
+                    "folder"
+                  ],
+                  "properties": {
+                    "conversation": {
+                      "type": "string",
+                      "maxLength": 256
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 256
+                    },
+                    "folder": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host_id",
+        "display_name",
+        "report",
+        "reported_at"
+      ],
+      "properties": {
+        "host_id": {
+          "$ref": "#/$defs/HostID"
+        },
+        "display_name": {
+          "type": "string",
+          "description": "The host service's manifest display_name"
+        },
+        "report": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CapabilityReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reported_at": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Events": {
+      "description": "Stream events (D-R34), all payload-free hints. worker.state {resource_type member, resource_id <member_id>}; worker.command {resource_type member, resource_id <member_id>, correlation_id <command_id>}; host.updated {resource_type host, resource_id <host_id>}.\n",
+      "type": "object"
+    }
+  }
+}
