@@ -109,6 +109,9 @@ exit 0
 	}
 	t.Cleanup(func() { _ = r.client.Close() })
 	claudeJoinSession(t, r.client, r.session)
+	// DT-26 treats an unknown activity as busy; the person's session starts
+	// idle (Stop hook), and the busy case sets busy itself.
+	r.event("stop")
 	r.member = blackboxMemberID(t, harness, r.project, "Claude "+r.session[:8])
 	r.channel = blackboxChannelID(t, harness, r.project, "global")
 	return r

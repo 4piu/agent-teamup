@@ -101,9 +101,10 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if err != nil || !bytes.Contains(firstSettings, []byte(`"tool": "session_check"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"tool": "session_event"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"UserPromptSubmit"`)) ||
-		// Wake-ups need no receipt, so the prompt hook no longer passes the
-		// submitted prompt; its result adds the unread summary instead.
-		bytes.Contains(firstSettings, []byte(`${prompt}`)) ||
+		// P4b-own: the UserPromptSubmit hook passes the whole prompt, which
+		// carries the batch header that confirms a landing (interfaces/
+		// p4b-own.yaml session_event_input.prompt, proven by P-B2).
+		!bytes.Contains(firstSettings, []byte(`${prompt}`)) ||
 		!bytes.Contains(firstSettings, []byte(`"StopFailure"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"PreToolUse"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"native_subject": "${session_id}"`)) {
@@ -126,22 +127,8 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if err != nil || !bytes.Equal(secondSettings, firstSettings) {
 		t.Fatalf("idempotent install changed Claude settings\nfirst=%s\nsecond=%s\nerr=%v", firstSettings, secondSettings, err)
 	}
-	enabled := harness.mustRun(t, projectPath, "connector", "claude", "install", "--compatibility-submit", "on")
-	enabledMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
-	if err != nil || !strings.Contains(enabled, "Compatibility submission is enabled only for Claude sessions launched inside tmux") ||
-		!bytes.Contains(enabledMCP, []byte(`"TEAMUP_CLAUDE_COMPATIBILITY_SUBMIT": "1"`)) {
-		t.Fatalf("compatibility enable output=%s config=%s err=%v", enabled, enabledMCP, err)
-	}
-	harness.mustRun(t, projectPath, "connector", "claude", "install")
-	preservedMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
-	if err != nil || !bytes.Equal(preservedMCP, enabledMCP) {
-		t.Fatalf("ordinary reinstall did not preserve compatibility mode: %s, %v", preservedMCP, err)
-	}
-	harness.mustRun(t, projectPath, "connector", "claude", "install", "--compatibility-submit", "off")
-	disabledMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
-	if err != nil || bytes.Contains(disabledMCP, []byte("TEAMUP_CLAUDE_COMPATIBILITY_SUBMIT")) {
-		t.Fatalf("compatibility disable config=%s err=%v", disabledMCP, err)
-	}
+	// The --compatibility-submit on/off/preserve checks were withdrawn for
+	// P4b-own: connector.md §4.3 removes the flag and compatibility.go.
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "claude", "uninstall")
 	if !strings.Contains(uninstalled, "Claude connector uninstalled for project "+selected.Binding.ProjectID) {
@@ -329,7 +316,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 func assertClaudePromptContext(t *testing.T, session *mcp.ClientSession, sessionID, want string) {
 	t.Helper()
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "session_event", Arguments: map[string]any{
-		"native_subject": sessionID, "event": "user_prompt_submit",
+		"native_subject": sessionID, "event": "user_prompt_submit", "prompt": "an ordinary prompt typed by the person",
 	}})
 	if err != nil || result.IsError {
 		t.Fatalf("prompt hook = %+v %s, %v", result, claudeToolText(result), err)
