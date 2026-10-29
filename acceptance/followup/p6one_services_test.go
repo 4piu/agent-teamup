@@ -157,7 +157,7 @@ func TestP6S4GenericServiceCommands(t *testing.T) {
 	if first.State != "accepted" {
 		t.Errorf("a submitted command is accepted: %+v", first)
 	}
-	claim := h.call(http.MethodPost, "/v1/service-commands:claim", map[string]any{})
+	claim := h.call(http.MethodPost, "/v1/service-commands:claim", nil)
 	if claim.Status != http.StatusOK || decodeSvcCommand(t, claim.Body).State != "dispatched" {
 		t.Fatalf("the live session claims it, dispatched: %d %s", claim.Status, claim.Body)
 	}
@@ -175,7 +175,7 @@ func TestP6S4GenericServiceCommands(t *testing.T) {
 	}
 	// the claiming session ends before a result
 	second := submit(f.operator(), "item_2")
-	if claim := h.call(http.MethodPost, "/v1/service-commands:claim", map[string]any{}); claim.Status != http.StatusOK {
+	if claim := h.call(http.MethodPost, "/v1/service-commands:claim", nil); claim.Status != http.StatusOK {
 		t.Fatalf("claim the second command: %d %s", claim.Status, claim.Body)
 	}
 	old := readState(t, h.dir, "session_handle")
@@ -199,7 +199,7 @@ func TestP6S4GenericServiceCommands(t *testing.T) {
 	if end := f.do(http.MethodDelete, "/v1/session", requester, nil); end.Status >= 300 {
 		t.Fatalf("fixture precondition: end the requester's session: %d %s", end.Status, end.Body)
 	}
-	claimed := h.call(http.MethodPost, "/v1/service-commands:claim", map[string]any{})
+	claimed := h.call(http.MethodPost, "/v1/service-commands:claim", nil)
 	if claimed.Status != http.StatusOK || decodeSvcCommand(t, claimed.Body).CommandID != third.CommandID {
 		t.Errorf("an accepted command survives its requester's session and is claimable: %d %s", claimed.Status, claimed.Body)
 	}
