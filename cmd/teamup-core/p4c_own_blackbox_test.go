@@ -24,7 +24,9 @@ import (
 // P4c-own: Codex in a session the person runs (`connector codex mcp`), against
 // system/connector.md §4 and §4.1 (dev-notes fae7908, §4.1 capacity and exec
 // failure as edited in place by Claude-PM, msg_4x09jyfn8we8016h2xgxaqtnq4),
-// §5 diagnostics (msg_5va34cg97h8a5and094c0dvarg) and P4 C-15 for this route. A fake `codex` executable stands in for Codex; nothing calls a model.
+// §5 diagnostics (msg_5va34cg97h8a5and094c0dvarg), the normative interface
+// file interfaces/p4c-own.yaml (dev-notes 441fe03: argv, outcome order and
+// every diagnostic text) and P4 C-15 for this route. A fake `codex` executable stands in for Codex; nothing calls a model.
 // Build tag p4cown keeps these out of root runs until the route is built.
 //
 // Run (one run, no retry):
@@ -48,19 +50,22 @@ type p4cOwnRoom struct {
 	ordinal  int
 	command  *exec.Cmd
 	client   *mcp.ClientSession
+	stderr   []*codexWakeTraceBuffer // one per connector process
 	member   string
 	channel  string
 	settings map[string]int64
 }
 
 // fakeCodex records each call as call-<n>.args (one argument per line except
-// the message) and call-<n>.msg (the --message argument, byte for byte), and
-// answers by the mode file: accept, refuse, noline or hang.
+// the message), call-<n>.argc and call-<n>.msg (the --message argument, byte
+// for byte), and answers by the mode file: accept, refuse (an empty stderr
+// line first), silent (exit 3, no stderr), noline or hang.
 const fakeCodex = `#!/bin/sh
 dir=%q
 n=$(ls "$dir" | grep -c '\.args$')
 n=$((n+1))
 printf '%%s\n' "$1" "$2" "$3" "$4" > "$dir/call-$n.args.tmp"
+echo $# > "$dir/call-$n.argc"
 if [ "$1" = queue ]; then printf '%%s' "$5" > "$dir/call-$n.msg"; fi
 mv "$dir/call-$n.args.tmp" "$dir/call-$n.args"
 echo $$ > "$dir/call-$n.pid"
@@ -68,7 +73,8 @@ mode=$(cat "$dir/mode" 2>/dev/null || echo accept)
 if [ "$1" != queue ]; then echo "fake codex: no $1" >&2; exit 64; fi
 case "$mode" in
 accept) printf 'Queued message q%%s for thread %%s.\n' "$n" "$3" ;;
-refuse) echo "codex refused the fixture message" >&2; echo "second line" >&2; exit 2 ;;
+refuse) echo "" >&2; echo "codex refused the fixture message" >&2; echo "second line" >&2; exit 2 ;;
+silent) exit 3 ;;
 noline) echo "fixture: nothing queued"; exit 0 ;;
 hang) exec sleep 45 ;;
 esac
@@ -116,6 +122,9 @@ func (r *p4cOwnRoom) start() {
 	r.t.Helper()
 	r.command = r.harness.command(r.project, []string{"CODEX_HOME=" + filepath.Join(r.harness.root, "home", ".codex")},
 		"connector", "codex", "mcp", "--codex-bin", r.binary, "--expected-room-id", r.roomID)
+	buffer := &codexWakeTraceBuffer{}
+	r.command.Stderr = buffer
+	r.stderr = append(r.stderr, buffer)
 	r.client = connectCodexMCPCommand(r.t, r.command)
 }
 
@@ -239,6 +248,7 @@ func (r *p4cOwnRoom) send(text, priority string) string {
 
 type p4cOwnCall struct {
 	n       int
+	argc    string
 	args    []string
 	message string
 }
@@ -255,7 +265,8 @@ func (r *p4cOwnRoom) queueCalls() []p4cOwnCall {
 		}
 		data, _ := os.ReadFile(f)
 		msg, _ := os.ReadFile(filepath.Join(r.calls, fmt.Sprintf("call-%d.msg", n)))
-		out = append(out, p4cOwnCall{n: n, args: strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), message: string(msg)})
+		argc, _ := os.ReadFile(filepath.Join(r.calls, fmt.Sprintf("call-%d.argc", n)))
+		out = append(out, p4cOwnCall{n: n, argc: strings.TrimSpace(string(argc)), args: strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), message: string(msg)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].n < out[j].n })
 	return out
@@ -280,8 +291,8 @@ func (r *p4cOwnRoom) waitCalls(n int, within time.Duration) []p4cOwnCall {
 // the batch ID.
 func (r *p4cOwnRoom) checkHandOver(c p4cOwnCall) string {
 	r.t.Helper()
-	if len(c.args) < 4 || c.args[0] != "queue" || c.args[1] != "--thread" || c.args[2] != p4cOwnSubject || c.args[3] != "--message" {
-		r.t.Fatalf("call %d: want `codex queue --thread %s --message <prompt>`, got %q", c.n, p4cOwnSubject, c.args)
+	if c.argc != "5" || len(c.args) < 4 || c.args[0] != "queue" || c.args[1] != "--thread" || c.args[2] != p4cOwnSubject || c.args[3] != "--message" {
+		r.t.Fatalf("call %d: want exactly `codex queue --thread %s --message <prompt>` (5 arguments), got %s arguments %q", c.n, p4cOwnSubject, c.argc, c.args)
 	}
 	m := p4cOwnHeader.FindStringSubmatch(c.message)
 	if m == nil {
@@ -311,9 +322,9 @@ func (r *p4cOwnRoom) waitSeen(id string, within time.Duration) {
 }
 
 // diagnostics returns the texts of the connector's §5 log lines
-// (<project>/.teamup/logs/connectors/<member_id>.log, `<RFC 3339 UTC time>
-// <text>`, mode 0600), failing on a line of the wrong shape.
-var p4cOwnDiagLine = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T[0-9:.]+Z) (.+)$`)
+// (<project>/.teamup/logs/connectors/<member_id>.log, `<RFC 3339 UTC time with
+// milliseconds> <text>`, mode 0600), failing on a line of the wrong shape.
+var p4cOwnDiagLine = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) (.+)$`)
 
 func (r *p4cOwnRoom) diagnostics() []string {
 	r.t.Helper()
@@ -354,6 +365,7 @@ func (r *p4cOwnRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
 	for {
 		for _, line := range r.diagnostics() {
 			if re.MatchString(line) {
+				r.checkStderr(line)
 				return
 			}
 		}
@@ -362,6 +374,39 @@ func (r *p4cOwnRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// checkStderr asserts §5 "stderr: the same line": the diagnostic text is
+// also written to a connector process's stderr.
+func (r *p4cOwnRoom) checkStderr(text string) {
+	r.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		for _, b := range r.stderr {
+			for _, line := range strings.Split(b.snapshot(), "\n") {
+				if m := p4cOwnDiagLine.FindStringSubmatch(line); m != nil && m[2] == text {
+					return
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			r.t.Errorf("diagnostics line %q is not on the connector's stderr as `<time> <text>`", text)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// status returns the text of the status tool.
+func (r *p4cOwnRoom) status() string {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	result, err := r.client.CallTool(ctx, &mcp.CallToolParams{Name: "status", Meta: mcp.Meta{"threadId": p4cOwnSubject}, Arguments: map[string]any{}})
+	if err != nil || result == nil || result.IsError {
+		r.t.Fatalf("status: %+v %v", result, err)
+	}
+	return externalMailboxMCPText(r.t, result)
 }
 
 func countCalls(calls []p4cOwnCall, part string) int {
@@ -469,12 +514,18 @@ func TestP4cOwnC3UrgentTakesEverything(t *testing.T) {
 	}
 }
 
-// §4.1 "Refused": a non-zero exit, and separately exit 0 without the
+// §4.1 "Refused" (outcome order in interfaces/p4c-own.yaml): a non-zero exit
+// with stderr, a non-zero exit with empty stderr, and exit 0 without the
 // `Queued message ` line: refused, nothing Seen, the batch cleared and
 // re-planned, so the same message lands again under a new batch ID and is
-// accepted once.
+// accepted once; each with its exact diagnostic text.
 func TestP4cOwnRefused(t *testing.T) {
-	for _, mode := range []string{"refuse", "noline"} {
+	texts := map[string]string{
+		"refuse": "Codex didn't accept the mail: codex refused the fixture message.",
+		"silent": "Codex didn't accept the mail (exit 3).",
+		"noline": "Codex didn't confirm the mail was queued.",
+	}
+	for _, mode := range []string{"refuse", "silent", "noline"} {
 		t.Run(mode, func(t *testing.T) {
 			r := newP4cOwnRoom(t, "p4c-own-"+mode, map[string]int64{"normal_delay_ms": 1000})
 			r.setMode(mode)
@@ -498,13 +549,7 @@ func TestP4cOwnRefused(t *testing.T) {
 			if m := len(r.queueCalls()); m != n {
 				t.Errorf("nothing repeats after the accepted landing: %d more calls", m-n)
 			}
-			// §4.1: the first stderr line in diagnostics; noline writes none,
-			// so only the fixed prefix is checked there.
-			want := regexp.MustCompile(`^Codex didn't accept the mail: `)
-			if mode == "refuse" {
-				want = regexp.MustCompile(`^Codex didn't accept the mail: codex refused the fixture message\.$`)
-			}
-			r.waitDiagnostic(want, 5*time.Second)
+			r.waitDiagnostic(regexp.MustCompile("^"+regexp.QuoteMeta(texts[mode])+"$"), 5*time.Second)
 		})
 	}
 }
@@ -520,6 +565,7 @@ func TestP4cOwnUncertainTimeout(t *testing.T) {
 	started := time.Now()
 	hungBatch := r.checkHandOver(first)
 	r.setMode("accept")
+	r.waitDiagnostic(regexp.MustCompile(`^Codex didn't answer within 30 s; the mail will be handed over again\.$`), 45*time.Second)
 	calls := r.waitCalls(2, 90*time.Second)
 	if took := time.Since(started); took < 29*time.Second {
 		t.Errorf("the hand-over was abandoned after %s, before the 30 s bound", took)
@@ -672,5 +718,31 @@ func TestP4cOwnC8CrashDuringHandover(t *testing.T) {
 	time.Sleep(5 * time.Second)
 	if n := len(r.queueCalls()); n != 2 {
 		t.Errorf("exactly one more hand-over after the restart, got %d calls in all", n)
+	}
+}
+
+// §5 status (interfaces/p4c-own.yaml status_tool, Codex only): after two
+// refusals, `status` shows `Recent problems:` then those diagnostic lines,
+// newest first.
+func TestP4cOwnStatusRecentProblems(t *testing.T) {
+	r := newP4cOwnRoom(t, "p4c-own-status", map[string]int64{"normal_delay_ms": 1000})
+	r.setMode("silent")
+	r.send("p4c-status", "")
+	r.waitCalls(1, 10*time.Second)
+	older := "Codex didn't accept the mail (exit 3)."
+	r.waitDiagnostic(regexp.MustCompile("^"+regexp.QuoteMeta(older)+"$"), 5*time.Second)
+	r.setMode("noline")
+	r.waitCalls(2, 60*time.Second)
+	newer := "Codex didn't confirm the mail was queued."
+	r.waitDiagnostic(regexp.MustCompile("^"+regexp.QuoteMeta(newer)+"$"), 5*time.Second)
+	r.setMode("accept")
+	text := r.status()
+	_, after, ok := strings.Cut(text, "Recent problems:")
+	if !ok {
+		t.Fatalf("status lacks `Recent problems:`:\n%s", text)
+	}
+	i, j := strings.Index(after, newer), strings.Index(after, older)
+	if i < 0 || j < 0 || i > j {
+		t.Errorf("`Recent problems:` lists the last lines newest first; got:\n%s", after)
 	}
 }
