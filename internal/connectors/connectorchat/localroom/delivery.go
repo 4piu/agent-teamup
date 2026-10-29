@@ -35,9 +35,16 @@ type DeliveryAppState struct{ Busy, CanSteer bool }
 type DeliveryPort interface {
 	Name() string
 	Capacity() int64
+	// EncodedSize includes the complete native envelope and batch identity.
 	EncodedSize(connectorchat.Prompt) int
 	State() DeliveryAppState
+	// Submit receives one saved batch; bool means urgent. An invocation is
+	// an attempt. Accepted means the app actually admitted the prompt to its
+	// queue/intake, not merely that a socket write succeeded. A model-free
+	// stand-in observes its own intake and returns this same accepting signal.
 	Submit(context.Context, connectorchat.Prompt, bool) DeliveryResult
+	// Lookup checks the saved batch after uncertainty/restart. Only Accepted
+	// proves the app has it; the actor owns any decision to re-render/re-land.
 	Lookup(context.Context, connectorchat.LandingBatch) DeliveryResult
 }
 
