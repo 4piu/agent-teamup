@@ -69,15 +69,16 @@ type Controller struct {
 	// freshSample is set when a root sample is accepted and cleared by the
 	// next result, so a result joins its window only to a sample taken
 	// since the previous result and never re-dates an older one.
-	freshSample bool
-	notify      chan struct{}
-	terminalErr error
-	wait        chan error
-	done        chan struct{}
-	closeGrace  time.Duration
-	stderr      *boundedBuffer
-	closeOnce   sync.Once
-	closeErr    error
+	freshSample        bool
+	notify             chan struct{}
+	terminalErr        error
+	failureObservation FailureObservation
+	wait               chan error
+	done               chan struct{}
+	closeGrace         time.Duration
+	stderr             *boundedBuffer
+	closeOnce          sync.Once
+	closeErr           error
 }
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
@@ -100,6 +101,8 @@ type streamEnvelope struct {
 	TerminalReason  string          `json:"terminal_reason"`
 	Result          string          `json:"result"`
 	IsError         bool            `json:"is_error"`
+	Error           json.RawMessage `json:"error"`
+	NumTurns        json.RawMessage `json:"num_turns"`
 	Message         json.RawMessage `json:"message"`
 	Response        json.RawMessage `json:"response"`
 	// Telemetry stays raw here and is decoded per item by the observe
@@ -734,6 +737,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 		if !canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID) {
 			return protocolError("invalid result identity", true)
 		}
+		c.failureObservation.observe(event)
 		// Decision: a result without user_message_uuid ends a turn Claude
 		// started itself (a finished background task, for example) and is
 		// native activity, not a violation. Serves: managed Claude stays
@@ -800,6 +804,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 		if event.SessionID != "" && (!canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID)) {
 			return protocolError("assistant event changed native session identity", true)
 		}
+		c.failureObservation.observe(event)
 		if event.SessionID != "" {
 			c.observeAssistantLocked(event, time.Now().UTC())
 		}

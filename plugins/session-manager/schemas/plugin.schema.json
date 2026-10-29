@@ -3,6 +3,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "recovery_warning_ms": {
+      "type": "integer",
+      "minimum": 5000,
+      "maximum": 3600000,
+      "default": 60000
+    },
     "reconciliation_initial_backoff": {
       "type": "string"
     },
