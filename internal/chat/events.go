@@ -112,7 +112,7 @@ ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, viewer.MemberID, a
 		page.ThroughSequence = raw.sequence
 		if event, ok := projectPublicEvent(raw); ok {
 			event.memberVisible = memberVisible
-			if viewer.MemberID != "" && !viewer.Service && event.ResourceType == "message" {
+			if viewer.MemberID != "" && viewer.Kind != ViewerService && event.ResourceType == "message" {
 				v := addressed
 				event.Addressed = &v
 			}
@@ -249,7 +249,14 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 
 // sees is the one rule for who may read a projected event.
 func (v EventViewer) sees(event PublicDurableEvent) bool {
-	if v.Service {
+	switch event.EventType {
+	case "service.enablement.updated", "service.runtime.updated", "service.resources.reset", "service.resource.updated":
+		return v.Kind != ViewerAgent
+	}
+	if strings.HasPrefix(event.EventType, "service.command.") {
+		return v.Kind != ViewerAgent
+	}
+	if v.Kind == ViewerService {
 		return visibleToService(event)
 	}
 	return visibleTo(v.MemberID, event)

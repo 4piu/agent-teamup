@@ -14,7 +14,7 @@ func TestMemberMessageEventsProjectAddressedPerViewer(t *testing.T) {
 		{EventViewer{MemberID: a.Member.ID}, addressedBool(false)},
 		{EventViewer{MemberID: b.Member.ID}, addressedBool(true)},
 		{EventViewer{}, nil},
-		{EventViewer{Service: true}, nil},
+		{EventViewer{Kind: ViewerService}, nil},
 	} {
 		page, err := room.repo.ListPublicEvents(room.ctx, tc.viewer, 0, 100)
 		if err != nil {

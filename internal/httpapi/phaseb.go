@@ -226,7 +226,14 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		watermark = currentWatermark
 	}
 	defer server.repository.UnregisterLive(registration)
-	viewer := chat.EventViewer{MemberID: auth.ActingMemberID, Service: serviceStream}
+	kind := chat.ViewerPerson
+	switch auth.Role {
+	case session.RoleAgent:
+		kind = chat.ViewerAgent
+	case session.RoleService:
+		kind = chat.ViewerService
+	}
+	viewer := chat.EventViewer{MemberID: auth.ActingMemberID, Kind: kind}
 	if !server.beginStream() {
 		writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is not ready"})
 		return

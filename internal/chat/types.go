@@ -425,9 +425,17 @@ type PublicDurableEvent struct {
 // EventViewer says who is reading durable events: a member (an agent, or a
 // person acting as one) or a service. The zero value is an operator who is not
 // acting as a member.
+type ViewerKind int
+
+const (
+	ViewerPerson ViewerKind = iota
+	ViewerAgent
+	ViewerService
+)
+
 type EventViewer struct {
 	MemberID string
-	Service  bool
+	Kind     ViewerKind
 }
 
 // MemberRevision names a member and the effective settings revision it is told.

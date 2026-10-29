@@ -73,7 +73,7 @@ func TestMemberAddressedEventsReachOnlyThatMember(t *testing.T) {
 		"the member":  {EventViewer{MemberID: memberTargetA}, []string{memberTargetA + "|", "|"}},
 		"the other":   {EventViewer{MemberID: memberTargetB}, []string{"|"}},
 		"an operator": {EventViewer{}, []string{"|"}},
-		"a service":   {EventViewer{Service: true}, []string{"|"}},
+		"a service":   {EventViewer{Kind: ViewerService}, []string{"|"}},
 	} {
 		got := configEventTargets(t, room, test.viewer)
 		if len(got) != len(test.want) {

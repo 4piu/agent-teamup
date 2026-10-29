@@ -122,5 +122,5 @@ func TestMemberEventVisibilityUsesCurrentChannels(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(EventViewer{MemberID: a.Member.ID}, []string{globalID}, []string{currentID, outsideID})
-	check(EventViewer{Service: true}, []string{globalID, currentID, outsideID}, nil)
+	check(EventViewer{Kind: ViewerService}, []string{globalID, currentID, outsideID}, nil)
 }

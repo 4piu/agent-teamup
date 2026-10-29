@@ -40,3 +40,23 @@ func TestWorkerEventProjectionAndVisibility(t *testing.T) {
 		t.Fatalf("host command routing lost: %+v, %v", event, ok)
 	}
 }
+
+func TestP6ServiceEventsAreHiddenFromAgents(t *testing.T) {
+	for _, kind := range []string{"service.enablement.updated", "service.runtime.updated", "service.resources.reset", "service.resource.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown"} {
+		if (EventViewer{MemberID: "mem_00000000000000000000000000", Kind: ViewerAgent}).sees(PublicDurableEvent{EventType: kind}) {
+			t.Errorf("agent saw %s", kind)
+		}
+	}
+}
+
+func TestP6ServiceEventsReachPeopleAndServices(t *testing.T) {
+	for _, kind := range []ViewerKind{ViewerPerson, ViewerService} {
+		for _, member := range []string{"", "mem_00000000000000000000000000"} {
+			for _, event := range []string{"service.enablement.updated", "service.runtime.updated", "service.resources.reset", "service.resource.updated", "service.command.accepted", "service.command.dispatched", "service.command.failed", "service.command.outcome_unknown", "service.command.succeeded"} {
+				if !(EventViewer{MemberID: member, Kind: kind}).sees(PublicDurableEvent{EventType: event}) {
+					t.Errorf("kind=%v member=%s event=%s hidden", kind, member, event)
+				}
+			}
+		}
+	}
+}
