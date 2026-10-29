@@ -91,12 +91,12 @@ func TestP6S2ResourcesResetAndRuntimeEvents(t *testing.T) {
 	defer live.stop()
 	old := readState(t, cs.dir, "session_handle")
 	restartService(f, cs.id, cs.dir, old)
-	f.waitFor(actionTimeout, func() bool { return live.count("service.resources.reset") >= 1 }, "service.resources.reset after the new session's first ready publication")
+	f.waitFor(actionTimeout, func() bool { return countDurable(live, "service.resources.reset") >= 1 }, "service.resources.reset after the new session's first ready publication")
 	time.Sleep(3 * time.Second) // later heartbeats publish ready again
-	if n := live.count("service.resources.reset"); n != 1 {
+	if n := countDurable(live, "service.resources.reset"); n != 1 {
 		t.Errorf("one reset per session: %d service.resources.reset events", n)
 	}
-	if n := live.count("service.runtime.updated"); n < 2 {
+	if n := countDurable(live, "service.runtime.updated"); n < 2 {
 		t.Errorf("service.runtime.updated on each process state change (exit, starting, ready): %d events", n)
 	}
 	text := live.text()
@@ -369,4 +369,23 @@ func passiveRequest(socket, handle string) (int, error) {
 	}
 	resp.Body.Close()
 	return resp.StatusCode, nil
+}
+
+// countDurable counts the stream's durable events of one type: every durable
+// event is the SSE event `durable.event` with its type in the JSON
+// `event_type` (httpapi durableEventDocument); ledger.count only matches the
+// SSE event name (Codex-Go-Dev-3 msg_jw5jjw97jk3qeg8j1v4zb57kq4).
+func countDurable(l *ledger, eventType string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, fr := range l.frames {
+		var doc struct {
+			EventType string `json:"event_type"`
+		}
+		if fr.Event == "durable.event" && json.Unmarshal([]byte(fr.Data), &doc) == nil && doc.EventType == eventType {
+			n++
+		}
+	}
+	return n
 }
