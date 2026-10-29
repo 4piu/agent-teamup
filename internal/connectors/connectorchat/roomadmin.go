@@ -96,9 +96,6 @@ type RoomAdminCall struct {
 	Body           []byte
 	IdempotencyKey string
 	ChannelID      string
-	// Worker is set for a worker tool, which is a service command rather than
-	// one request; Method and Path are then empty.
-	Worker *WorkerCall
 }
 
 // Headers are the request headers the call needs beyond the session's.
@@ -214,7 +211,7 @@ func EncodeRoomAdmin(tool string, raw []byte) (RoomAdminCall, error) {
 			return RoomAdminCall{}, err
 		}
 		return RoomAdminCall{Tool: tool, Method: http.MethodPut, Path: channelPath(input.ChannelID, "/cohort"), Body: body, ChannelID: input.ChannelID}, nil
-	case ToolWorkerConversation, ToolWorkerMessage, ToolWorkerAdd, ToolWorkerRemove, ToolWorkerClear, ToolWorkerCompact:
+	case ToolHosts, ToolWorkerCreate, ToolWorkerCommand, ToolWorkerHistory:
 		return encodeWorker(tool, raw)
 	case ToolArchiveChannel:
 		var input ArchiveChannelInput
@@ -286,6 +283,9 @@ func RoomAdminReceipt(call RoomAdminCall, answer RoomAdminResponse) (map[string]
 		if err := json.Unmarshal(body, &policy); err != nil {
 			return nil, err
 		}
+		return response, nil
+	}
+	if WorkerTool(call.Tool) {
 		return response, nil
 	}
 	channel := response
@@ -370,9 +370,6 @@ func ExecuteRoomAdmin(ctx context.Context, room RoomAdminRoom, tool string, raw 
 	if err != nil {
 		return nil, err
 	}
-	if call.Worker != nil {
-		return executeWorker(ctx, room, call)
-	}
 	response, err := room.RoomAdmin(Use(ctx), call)
 	if err != nil {
 		var answered interface{ APIErrorCode() string }
@@ -393,6 +390,9 @@ func ExecuteRoomAdmin(ctx context.Context, room RoomAdminRoom, tool string, raw 
 // RoomAdminUncertain says a request got no answer: the outcome is unknown,
 // not a failure. Nothing is retried automatically.
 func RoomAdminUncertain(call RoomAdminCall, err error) error {
+	if WorkerTool(call.Tool) {
+		return fmt.Errorf("Teamup did not answer (%w); repeat the same call with the same idempotency_key and fields", err)
+	}
 	if call.Tool == ToolCreateChannel {
 		return fmt.Errorf("outcome unknown: Teamup did not answer (%w). Retry with the same idempotency_key and fields: a create that was made is returned, not repeated", err)
 	}
@@ -422,16 +422,18 @@ func AddRoomAdminTools(server *mcp.Server, handler RoomAdminHandler) {
 	addRoomAdminTool[SetRoomInstructionsInput](server, ToolSetRoomInstructions, handler)
 	addRoomAdminTool[SetChannelAgentsInput](server, ToolSetChannelAgents, handler)
 	addRoomAdminTool[ArchiveChannelInput](server, ToolArchiveChannel, handler)
-	addRoomAdminTool[WorkerConversationInput](server, ToolWorkerConversation, handler)
-	addRoomAdminTool[WorkerMessageInput](server, ToolWorkerMessage, handler)
-	addRoomAdminTool[WorkerAddInput](server, ToolWorkerAdd, handler)
-	addRoomAdminTool[WorkerRemoveInput](server, ToolWorkerRemove, handler)
-	addRoomAdminTool[WorkerControlInput](server, ToolWorkerClear, handler)
-	addRoomAdminTool[WorkerControlInput](server, ToolWorkerCompact, handler)
+	addRoomAdminTool[HostsInput](server, ToolHosts, handler)
+	addRoomAdminTool[WorkerCreateInput](server, ToolWorkerCreate, handler)
+	addRoomAdminTool[WorkerCommandInput](server, ToolWorkerCommand, handler)
+	addRoomAdminTool[WorkerHistoryInput](server, ToolWorkerHistory, handler)
 }
 
 func addRoomAdminTool[Input any](server *mcp.Server, name string, handler RoomAdminHandler) {
-	mcp.AddTool(server, &mcp.Tool{Name: name, Description: RoomAdminToolDescription(name)},
+	tool := &mcp.Tool{Name: name, Description: RoomAdminToolDescription(name)}
+	if WorkerTool(name) {
+		tool.InputSchema = WorkerToolSchema(name)
+	}
+	mcp.AddTool(server, tool,
 		func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
 			raw, err := json.Marshal(input)
 			if err != nil {

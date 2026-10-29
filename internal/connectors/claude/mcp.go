@@ -754,17 +754,6 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 		return nil, nil, err
 	}
 	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, claudeImplementation)}
-	if tool == connectorchat.ToolWorkerConversation {
-		ctx, presentation.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
-		rendered, renderErr := connectorchat.ExecuteWorkerConversationTool(ctx, room, raw, presentation)
-		if renderErr != nil {
-			return nil, nil, renderErr
-		}
-		if rendered, renderErr = connector.present(room, rendered, presentation); renderErr != nil {
-			return nil, nil, renderErr
-		}
-		return connectorchat.MailboxMCPText(rendered.Text)
-	}
 	ctx, resolveSettings := connectorchat.BindOperationSettings(ctx, room)
 	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw)
 	if err != nil {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,25 +63,10 @@ func TestQuoteArgvIsLosslessAndUsesOneCommand(t *testing.T) {
 	}
 }
 
-func TestConfigureWorkerArgumentsHaveFrozenJSONOrder(t *testing.T) {
-	argv, err := configureWorkerArgv("bind-1", 7, "sonnet", "high", "once")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"service", "invoke", "teamup.session-manager", "worker.configure", "--input", `{"binding_id":"bind-1","expected_revision":7,"model":"sonnet","reasoning_effort":"high"}`, "--idempotency-key", "once", "--yes"}
-	if !reflect.DeepEqual(argv, want) {
-		t.Fatalf("argv=%q", argv)
-	}
-	without, _ := configureWorkerArgv("bind-1", 7, "sonnet", "", "once")
-	if strings.Contains(without[5], "reasoning_effort") {
-		t.Fatalf("optional effort present: %s", without[5])
-	}
-}
-
 func TestFixedHomeOrderAndUnknownStatus(t *testing.T) {
 	status := tuiStatus{Server: "unknown"}
 	actions := fixedHomeActions(status)
-	want := []string{"webui", "connect", "spawn", "workers", "server-up", "server-down", "server-status", "plugins", "configure", "diagnostics", "version", "help", "destroy"}
+	want := []string{"webui", "connect", "workers", "server-up", "server-down", "server-status", "plugins", "configure", "diagnostics", "version", "help", "destroy"}
 	got := make([]string, len(actions))
 	for i, a := range actions {
 		got[i] = a.ID
@@ -149,7 +133,7 @@ func TestDestroyNeedsTypedYesAndSuccessfulDestroyQuits(t *testing.T) {
 }
 
 func TestCancellationReportActionTableCoversFrozenRows(t *testing.T) {
-	for _, id := range []string{"init", "install", "connector", "spawn", "pause", "resume", "stop-task", "configure-worker", "server-up", "server-down", "server-status", "plugin-enable", "plugin-disable", "configure", "diagnostics", "version", "help", "destroy", "webui"} {
+	for _, id := range []string{"init", "install", "connector", "pause", "resume", "stop-task", "configure-worker", "server-up", "server-down", "server-status", "plugin-enable", "plugin-disable", "configure", "diagnostics", "version", "help", "destroy", "webui"} {
 		if len(actionCommandSamples[id]) == 0 {
 			t.Errorf("missing %s", id)
 		}
@@ -178,30 +162,6 @@ func TestActionMappingsResolveThroughRealCLIHelpParser(t *testing.T) {
 		default:
 			t.Fatalf("%s maps to unknown command %q", id, argv[0])
 		}
-	}
-}
-
-func TestInspectWorkerBuildsRevisionBoundCommand(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture")
-	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "teamup")
-	doc := map[string]any{"binding": map[string]any{"binding_id": "b-1", "revision": 9}}
-	encoded, _ := json.Marshal(doc)
-	script := "#!/bin/sh\nprintf '%s\\n' '" + string(encoded) + "'\n"
-	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	argv, err := inspectAndConfigureWorkerArgv(path, "b-1", "gpt-6", "xhigh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if argv[0] != "service" || !strings.Contains(argv[5], `"expected_revision":9`) || !strings.HasPrefix(argv[7], "tui-") {
-		t.Fatalf("argv=%q", argv)
-	}
-	if _, err := configureWorkerArgv("", 0, "", "", ""); err == nil {
-		t.Fatal("invalid input accepted")
 	}
 }
 
@@ -252,19 +212,6 @@ func TestConnectorBatchConfirmsEveryArgvAndClearsOnExit(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if len(m.followups) != 0 || len(m.pending) != 0 {
 		t.Fatal("leaked connector queue")
-	}
-}
-
-func TestConfigureRetryReusesCapturedArgv(t *testing.T) {
-	m := newTUIModel("/bin/false")
-	m.status.Initialized = true
-	m.action = tuiAction{ID: "configure-worker", Argv: []string{"service", "invoke", "teamup.session-manager", "worker.configure", "--idempotency-key", "same"}}
-	m.result = "Failed: uncertain"
-	m.screen = screenResult
-	before := append([]string(nil), m.action.Argv...)
-	m.Update(tea.KeyMsg{Runes: []rune{'r'}, Type: tea.KeyRunes})
-	if m.screen != screenConfirm || !reflect.DeepEqual(before, m.action.Argv) {
-		t.Fatalf("retry changed argv: %q", m.action.Argv)
 	}
 }
 

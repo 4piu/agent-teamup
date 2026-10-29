@@ -61,14 +61,20 @@ var serviceHelp = map[string]helpCommand{
 }
 
 var workerHelp = map[string]helpCommand{
-	"list":      {"teamup worker list [--json]", "List current managed worker bindings and their state."},
-	"show":      {"teamup worker show [BINDING] [--json]", "Inspect one current binding. A terminal can select from a numbered list."},
-	"pause":     {"teamup worker pause [BINDING] [--yes] [--json]", "Pause one existing binding using its current manager revision. A terminal can select a binding."},
-	"resume":    {"teamup worker resume [BINDING] [--yes] [--json]", "Reacquire the pinned native conversation of a paused or released binding. This does not replay its interrupted turn."},
-	"stop-task": {"teamup worker stop-task [BINDING] [--yes] [--json]", "Stop the current task of a Codex worker while Pause is pausing. This is a separate action and does not dismiss the worker."},
-	"options":   {"teamup worker options [--harness ID] [--json]", "Ask the active session manager for observed harness, model, and effort choices without creating a conversation."},
-	"spawn":     {"teamup worker spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Create a pinned managed worker. Without --harness, a terminal presents selectable known choices."},
-	"enroll":    {"teamup worker enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Adopt one exact existing native conversation. Missing choices are prompted in a terminal."},
+	"list":      {"teamup worker list [--json]", "List agents with their reported badge, host and model."},
+	"hosts":     {"teamup worker hosts [--json]", "List connected hosts and their offered adapters and models."},
+	"create":    {"teamup worker create [--host ID] --template ID --folder PATH --model MODEL [--effort LEVEL] --name NAME [--description TEXT] [--json]", "Create a worker. Returns the admitted command without waiting for the host."},
+	"add":       {"teamup worker add [--host ID] --template ID --adapter ID --conversation ID --name NAME [--description TEXT] [--json]", "Add an existing conversation as a worker."},
+	"start":     {"teamup worker start MEMBER [--json]", "Start a worker."},
+	"stop":      {"teamup worker stop MEMBER [--json]", "Stop a worker."},
+	"pause":     {"teamup worker pause MEMBER [--json]", "Pause room delivery."},
+	"resume":    {"teamup worker resume MEMBER [--json]", "Resume room delivery."},
+	"clear":     {"teamup worker clear MEMBER [--json]", "Clear a worker's conversation."},
+	"compact":   {"teamup worker compact MEMBER [--json]", "Compact a worker's conversation."},
+	"stop-task": {"teamup worker stop-task MEMBER [--json]", "Stop the worker's current task."},
+	"model":     {"teamup worker model MEMBER --model MODEL [--effort LEVEL] [--json]", "Change a worker's model and effort."},
+	"remove":    {"teamup worker remove MEMBER [--conversation keep|archive|delete] --yes [--json]", "Remove a worker. Defaults to keeping its conversation."},
+	"history":   {"teamup worker history MEMBER [--limit 1-100] [--before COMMAND] [--json]", "Read a worker's commands, newest first."},
 }
 
 func runHelp(args []string, stdout, stderr io.Writer) int {
@@ -173,7 +179,7 @@ effectful operations require confirmation unless --yes is supplied.
 		}
 		return resolveCommandGroupHelp("service", "Inspect or invoke public plugin service operations.", serviceHelp, args[1:])
 	case "worker":
-		return resolveCommandGroupHelp("worker", "The session manager owns managed worker bindings and native conversation identity. Pause, resume, and stop-task use a fresh binding revision and require confirmation.", workerHelp, args[1:])
+		return resolveCommandGroupHelp("worker", "Workers use the room routes. Commands return at admission; history shows later outcomes.", workerHelp, args[1:])
 	case "webui":
 		return simpleHelp(args, "teamup webui [--listen HOST:PORT] [--public-url URL]", "Start the project's Teamup Web UI server in the foreground. The first default run chooses an available IPv4 loopback port and saves it; subsequent default runs reuse it. --listen overrides the address for this run only; --public-url names the HTTPS or HTTP address and path prefix a reverse proxy serves it at. A new browser pairs with the code the server prints; paired browsers return without one.")
 	case "diagnostics":
@@ -227,7 +233,7 @@ func commandOrder(group string) []string {
 	case "service":
 		return []string{"operations", "invoke"}
 	case "worker":
-		return []string{"list", "show", "options", "spawn", "enroll", "pause", "resume", "stop-task"}
+		return []string{"list", "hosts", "create", "add", "start", "stop", "pause", "resume", "clear", "compact", "stop-task", "model", "remove", "history"}
 	default:
 		return nil
 	}

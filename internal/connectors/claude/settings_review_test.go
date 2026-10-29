@@ -238,22 +238,7 @@ func (r *servingSettingsRoom) RoomAdmin(ctx context.Context, call connectorchat.
 	}
 	served, _ := settings.NewSnapshot(value)
 	connectorchat.RecordOperationSettings(ctx, served)
-	if call.Tool == connectorchat.ToolWorkerConversation {
-		r.workerCalls++
-		if r.workerCalls%2 == 1 {
-			return connectorchat.RoomAdminResponse{Status: 200, Body: map[string]any{"services": []any{map[string]any{
-				"service_id": "svc_manager", "plugin_id": "teamup.session-manager", "availability": "ready",
-				"operations": []any{map[string]any{"id": "worker.conversation", "version": json.Number("1")}},
-			}}}}, nil
-		}
-		result := map[string]any{"binding_id": "bnd_worker", "entries": []any{map[string]any{
-			"source": "worker", "trigger": "message", "at": "2026-10-23T00:00:00Z",
-			"native": map[string]any{"items": []any{map[string]any{"text": strings.Repeat("x", 9000)}}},
-		}}, "history": map[string]any{"available": true}, "next_cursor": nil}
-		return connectorchat.RoomAdminResponse{Status: 201, Body: map[string]any{"command": map[string]any{
-			"command_id": "cmd_worker", "state": "succeeded", "result": result,
-		}}}, nil
-	}
+
 	r.latest.MaxToolResultBytes *= 2
 	r.adminCalls = append(r.adminCalls, call)
 	return connectorchat.RoomAdminResponse{Status: 201, Body: r.adminResponse}, nil
@@ -548,22 +533,23 @@ func TestLeaveReceiptUsesServingSnapshot(t *testing.T) {
 	}
 }
 
-func TestWorkerConversationUsesLateServingSnapshot(t *testing.T) {
+func TestWorkerHistoryUsesLateServingSnapshot(t *testing.T) {
 	initial := settings.Defaults()
 	served := initial
 	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
 	served.LandMessageBytes = 512
 	room := &servingSettingsRoom{fakeRoom: byocRoom(), latest: initial, served: &served}
+	room.adminResponse = map[string]any{"items": []any{strings.Repeat("x", 9000)}}
 	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connector.Close(context.Background()) })
-	result, _, err := connector.roomAdmin(context.Background(), &mcp.CallToolRequest{}, connectorchat.ToolWorkerConversation, []byte(`{"binding_id":"bnd_worker","limit":1}`))
+	result, _, err := connector.roomAdmin(context.Background(), &mcp.CallToolRequest{}, connectorchat.ToolWorkerHistory, []byte(`{"member_id":"mem_worker","limit":1}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(toolText(t, result), `"too_large"`) {
+	if !strings.HasPrefix(toolText(t, result), "[oversized result:") {
 		t.Fatal("worker read used pre-operation settings")
 	}
 }

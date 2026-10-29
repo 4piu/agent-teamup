@@ -22,7 +22,6 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/google/uuid"
 	"github.com/mattn/go-isatty"
 )
 
@@ -65,10 +64,10 @@ func inspectTUIStatus(cwd string, executable ...string) tuiStatus {
 		if len(executable) > 0 {
 			if output, err := queryJSON(executable[0], selected.Root, "worker", "list", "--json"); err == nil {
 				var page struct {
-					Bindings []json.RawMessage `json:"bindings"`
+					Members []json.RawMessage `json:"members"`
 				}
 				if json.Unmarshal(output, &page) == nil {
-					s.Workers = strconv.Itoa(len(page.Bindings))
+					s.Workers = strconv.Itoa(len(page.Members))
 				}
 			}
 		}
@@ -108,6 +107,8 @@ type tuiAction struct {
 	Argv                              []string
 	DisabledReason                    string
 	Destructive, WebUI, ExitOnSuccess bool
+	Managed, HostOffline, MailPaused  bool
+	RemoveOptions                     []string
 }
 
 func (a tuiAction) Title() string { return a.Label }
@@ -130,8 +131,7 @@ func fixedHomeActions(status tuiStatus) []tuiAction {
 	return []tuiAction{
 		{ID: "webui", Label: "Open the Web UI", Detail: "Open the project dashboard", Argv: []string{"webui"}, WebUI: true},
 		{ID: "connect", Label: "Agents · connect a coding tool", Detail: "Connect Claude Code, Codex, OpenCode or Copilot"},
-		{ID: "spawn", Label: "Agents · add a worker", Detail: "Start a managed coding worker"},
-		{ID: "workers", Label: "Agents · manage workers", Detail: "Pause, resume, change model or stop a task"},
+		{ID: "workers", Label: "Agents · manage workers", Detail: "Manage agents and room delivery"},
 		{ID: "server-up", Label: "Server · start", Detail: "Start the project server", Argv: []string{"server", "up", "-d"}, DisabledReason: disabled(!running, "server is already running")},
 		{ID: "server-down", Label: "Server · stop", Detail: "Stop the project server", Argv: []string{"server", "down"}, DisabledReason: disabled(!stopped, "server is already stopped")},
 		{ID: "server-status", Label: "Server · status", Detail: "Show server status", Argv: []string{"server", "status"}},
@@ -146,53 +146,23 @@ func fixedHomeActions(status tuiStatus) []tuiAction {
 
 var actionCommandSamples = map[string][]string{
 	"init": {"init"}, "install": {"install", "core@latest"}, "connector": {"connector", "claude", "install"},
-	"spawn": {"worker", "spawn", "--harness", "claude", "--yes"}, "pause": {"worker", "pause", "binding", "--yes"},
-	"resume": {"worker", "resume", "binding", "--yes"}, "stop-task": {"worker", "stop-task", "binding", "--yes"},
-	"configure-worker": {"service", "invoke", "teamup.session-manager", "worker.configure", "--input", `{"binding_id":"binding","expected_revision":1,"model":"model"}`, "--idempotency-key", "key", "--yes"},
+	"pause":  {"worker", "pause", "mem_worker"},
+	"resume": {"worker", "resume", "mem_worker"}, "stop-task": {"worker", "stop-task", "mem_worker"},
+	"configure-worker": {"worker", "model", "mem_worker", "--model", "model"},
 	"server-up":        {"server", "up", "-d"}, "server-down": {"server", "down"}, "server-status": {"server", "status"},
 	"plugin-enable": {"plugin", "enable", "id"}, "plugin-disable": {"plugin", "disable", "id"}, "configure": {"configure", "id"},
 	"diagnostics": {"diagnostics"}, "version": {"version"}, "help": {"help"}, "destroy": {"destroy", "--yes"}, "webui": {"webui"},
 }
 
-type configureWorkerInput struct {
-	BindingID        string `json:"binding_id"`
-	ExpectedRevision int64  `json:"expected_revision"`
-	Model            string `json:"model"`
-	ReasoningEffort  string `json:"reasoning_effort,omitempty"`
-}
-
-func configureWorkerArgv(binding string, revision int64, model, effort, key string) ([]string, error) {
-	if binding == "" || revision < 1 || model == "" || key == "" {
-		return nil, errors.New("binding, revision, model and idempotency key are required")
+func configureWorkerArgv(member, model, effort string) ([]string, error) {
+	if member == "" || model == "" {
+		return nil, errors.New("member and model are required")
 	}
-	body, err := json.Marshal(configureWorkerInput{binding, revision, model, effort})
-	if err != nil {
-		return nil, err
+	argv := []string{"worker", "model", member, "--model", model}
+	if effort != "" {
+		argv = append(argv, "--effort", effort)
 	}
-	return []string{"service", "invoke", "teamup.session-manager", "worker.configure", "--input", string(body), "--idempotency-key", key, "--yes"}, nil
-}
-
-func inspectAndConfigureWorkerArgv(executable, binding, model, effort string) ([]string, error) {
-	// Inspect immediately before confirmation so the optimistic revision shown
-	// in the command is the freshest one available to this action.
-	command := exec.Command(executable, "worker", "show", binding, "--json")
-	output, err := command.Output()
-	if err != nil {
-		return nil, fmt.Errorf("inspect worker %s: %w", binding, err)
-	}
-	var document struct {
-		Binding struct {
-			BindingID string `json:"binding_id"`
-			Revision  int64  `json:"revision"`
-		} `json:"binding"`
-	}
-	if err := json.Unmarshal(output, &document); err != nil {
-		return nil, fmt.Errorf("decode worker inspection: %w", err)
-	}
-	if document.Binding.BindingID != binding {
-		return nil, errors.New("worker inspection returned a different binding")
-	}
-	return configureWorkerArgv(binding, document.Binding.Revision, model, effort, "tui-"+uuid.NewString())
+	return argv, nil
 }
 
 func quoteArgv(executable string, argv []string) string {
@@ -346,9 +316,6 @@ func (m *tuiModel) harnessActions(command string) []tuiAction {
 			reason = "not found on this machine"
 		}
 		argv := []string{"connector", h.id, "install"}
-		if command == "spawn" {
-			argv = []string{"worker", "spawn", "--harness", h.id, "--yes"}
-		}
 		out = append(out, tuiAction{ID: command + ":" + h.id, Label: h.id, Detail: "Coding tool", Argv: argv, DisabledReason: reason})
 	}
 	return out
@@ -360,22 +327,121 @@ func (m *tuiModel) workerActions() []tuiAction {
 		return []tuiAction{{Label: "Workers unavailable", DisabledReason: err.Error()}}
 	}
 	var page struct {
-		Bindings []struct {
-			BindingID  string `json:"binding_id"`
-			PauseState string `json:"pause_state"`
-		} `json:"bindings"`
+		Members []struct {
+			ID          string `json:"id"`
+			Kind        string `json:"kind"`
+			DisplayName string `json:"display_name"`
+			Membership  string `json:"membership"`
+			ControlMode string `json:"control_mode"`
+			MailPaused  bool   `json:"mail_paused"`
+			Presence    string `json:"presence"`
+			Worker      *struct {
+				State    string  `json:"state"`
+				SubState *string `json:"sub_state"`
+				HostID   string  `json:"host_id"`
+				Adapter  string  `json:"adapter"`
+			} `json:"worker"`
+		} `json:"members"`
 	}
 	if json.Unmarshal(output, &page) != nil {
 		return []tuiAction{{Label: "Workers unavailable", DisabledReason: "invalid worker list"}}
 	}
+	output, err = queryJSON(m.executable, m.cwd, "worker", "hosts", "--json")
+	if err != nil {
+		return []tuiAction{{Label: "Workers unavailable", DisabledReason: err.Error()}}
+	}
+	var hosts struct {
+		Hosts []struct {
+			HostID string `json:"host_id"`
+			Report *struct {
+				Adapters []struct {
+					Adapter       string   `json:"adapter"`
+					RemoveOptions []string `json:"remove_options"`
+				} `json:"adapters"`
+			} `json:"report"`
+		} `json:"hosts"`
+	}
+	if json.Unmarshal(output, &hosts) != nil {
+		return []tuiAction{{Label: "Workers unavailable", DisabledReason: "invalid host list"}}
+	}
 	out := []tuiAction{}
-	for _, b := range page.Bindings {
-		out = append(out, tuiAction{ID: "worker-binding:" + b.BindingID, Label: b.BindingID, Detail: "pause: " + b.PauseState})
+	for _, member := range page.Members {
+		if member.Kind != "agent" || member.Membership == "dismissed" {
+			continue
+		}
+		badge := "Offline"
+		if member.Presence == "online" {
+			badge = "Online"
+		}
+		offline := false
+		options := []string{"keep"}
+		if w := member.Worker; w != nil {
+			badge = map[string]string{"starting": "Starting", "running": "Idle", "recovering": "Recovering", "stopped": "Stopped", "needs_you": "Needs you"}[w.State]
+			if w.SubState != nil && *w.SubState == "busy" {
+				badge = "Working"
+			}
+			offline = true
+			for _, host := range hosts.Hosts {
+				if host.HostID == w.HostID {
+					offline = false
+					if host.Report == nil {
+						continue
+					}
+					for _, adapter := range host.Report.Adapters {
+						if adapter.Adapter == w.Adapter {
+							options = adapter.RemoveOptions
+						}
+					}
+				}
+			}
+			if offline {
+				badge = "Host offline"
+			}
+		} else if member.ControlMode == "managed" {
+			output, err = queryJSON(m.executable, m.cwd, "worker", "history", member.ID, "--limit", "1", "--json")
+			if err != nil {
+				return []tuiAction{{Label: "Workers unavailable", DisabledReason: err.Error()}}
+			}
+			var history struct {
+				Items []struct {
+					Kind  string `json:"kind"`
+					State string `json:"state"`
+				} `json:"items"`
+			}
+			if json.Unmarshal(output, &history) != nil {
+				return []tuiAction{{Label: "Workers unavailable", DisabledReason: "invalid worker history"}}
+			}
+			if len(history.Items) > 0 && history.Items[0].State == "pending" && (history.Items[0].Kind == "create" || history.Items[0].Kind == "add_existing") {
+				badge = "Creating…"
+			}
+		}
+		if member.MailPaused {
+			badge += " · mail paused"
+		}
+		out = append(out, tuiAction{ID: "worker-member:" + member.ID, Label: member.DisplayName, Detail: badge, Managed: member.ControlMode == "managed", HostOffline: offline, MailPaused: member.MailPaused, RemoveOptions: options})
 	}
 	if len(out) == 0 {
-		out = append(out, tuiAction{Label: "No managed workers", DisabledReason: "add a worker first"})
+		out = append(out, tuiAction{Label: "No agents", DisabledReason: "add an agent first"})
 	}
 	return out
+}
+
+func workerPanelActions(member string, selected tuiAction) []tuiAction {
+	pause := "pause"
+	label := "Pause room delivery"
+	if selected.MailPaused {
+		pause = "resume"
+		label = "Resume room delivery"
+	}
+	actions := []tuiAction{{ID: pause, Label: label, Argv: []string{"worker", pause, member}}}
+	if selected.Managed && !selected.HostOffline {
+		for _, a := range []struct{ kind, label string }{{"start", "Start"}, {"stop", "Stop"}, {"clear", "Clear"}, {"compact", "Compact"}, {"stop-task", "Stop current task"}} {
+			actions = append(actions, tuiAction{ID: a.kind, Label: a.label, Argv: []string{"worker", a.kind, member}})
+		}
+		actions = append(actions, tuiAction{ID: "model", Label: "Change model", Detail: "Enter a model and optional reasoning effort"})
+	}
+	actions = append(actions, tuiAction{ID: "remove", Label: "Remove", RemoveOptions: selected.RemoveOptions})
+	return actions
 }
 
 func (m *tuiModel) pluginActions() []tuiAction {
@@ -409,15 +475,23 @@ func (m *tuiModel) chooseSelected(a tuiAction) {
 	}
 	switch m.selectPurpose {
 	case "worker":
-		binding := strings.TrimPrefix(a.ID, "worker-binding:")
-		m.formBinding = binding
-		m.openSelect("worker-action", "Manage "+binding, []tuiAction{{ID: "pause", Label: "Pause", Argv: []string{"worker", "pause", binding, "--yes"}}, {ID: "resume", Label: "Resume", Argv: []string{"worker", "resume", binding, "--yes"}}, {ID: "stop-task", Label: "Stop task", Argv: []string{"worker", "stop-task", binding, "--yes"}}, {ID: "model", Label: "Change model", Detail: "Enter a model and optional reasoning effort"}})
+		member := strings.TrimPrefix(a.ID, "worker-member:")
+		m.formBinding = member
+		m.openSelect("worker-action", "Manage "+a.Label, workerPanelActions(member, a))
 	case "worker-action":
 		if a.ID == "model" {
 			m.startForm("worker-model", "model [reasoning-effort]", "")
+		} else if a.ID == "remove" {
+			options := []tuiAction{}
+			for _, option := range a.RemoveOptions {
+				options = append(options, tuiAction{ID: "remove-" + option, Label: map[string]string{"keep": "Keep conversation", "archive": "Archive conversation", "delete": "Delete conversation"}[option], Argv: []string{"worker", "remove", m.formBinding, "--conversation", option, "--yes"}})
+			}
+			m.openSelect("worker-remove", "Remove worker", options)
 		} else {
 			m.setAction(a)
 		}
+	case "worker-remove":
+		m.setAction(a)
 	case "plugin":
 		id := strings.TrimPrefix(a.ID, "plugin-id:")
 		m.openSelect("plugin-action", "Manage "+id, []tuiAction{{ID: "plugin-enable", Label: "Turn on", Argv: []string{"plugin", "enable", id}}, {ID: "plugin-disable", Label: "Turn off", Argv: append([]string{"plugin", "disable", id}, func() []string {
@@ -662,10 +736,6 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.screen == screenResult {
-			if key == "r" && m.action.ID == "configure-worker" && strings.HasPrefix(m.result, "Failed:") {
-				m.screen = screenConfirm
-				return m, nil
-			}
 			if key == "enter" || key == "esc" || key == "backspace" {
 				if m.status.Initialized {
 					m.openHome()
@@ -845,7 +915,7 @@ func (m *tuiModel) finishForm(value string) tea.Cmd {
 		if len(p) == 2 {
 			effort = p[1]
 		}
-		argv, err := inspectAndConfigureWorkerArgv(m.executable, m.formBinding, p[0], effort)
+		argv, err := configureWorkerArgv(m.formBinding, p[0], effort)
 		if err != nil {
 			m.result = err.Error()
 			m.screen = screenResult
@@ -859,8 +929,6 @@ func (m *tuiModel) chooseHome(a tuiAction) {
 	switch a.ID {
 	case "connect":
 		m.openSelect("connect", "Connect a coding tool", m.harnessActions("connector"))
-	case "spawn":
-		m.openSelect("spawn", "Choose a coding tool", m.harnessActions("spawn"))
 	case "workers":
 		m.openSelect("worker", "Choose a worker", m.workerActions())
 	case "plugins":
@@ -901,6 +969,9 @@ func (m *tuiModel) View() string {
 			}
 		}
 	case screenHome, screenSelect:
+		if m.screen == screenHome {
+			b.WriteString("Add workers from the web page, or with teamup worker create.\n\n")
+		}
 		b.WriteString(m.menu.View())
 	case screenConfirm:
 		b.WriteString("Confirm command\n\n" + quoteArgv(m.executable, m.action.Argv) + "\n\nEnter or y: run · Esc: back\n")
@@ -920,9 +991,6 @@ func (m *tuiModel) View() string {
 		b.WriteString("\n\n" + m.output.View())
 	case screenResult:
 		b.WriteString(m.result + "\n\nEnter: return\n")
-		if m.action.ID == "configure-worker" && strings.HasPrefix(m.result, "Failed:") {
-			b.WriteString("r: retry the exact same command and idempotency key\n")
-		}
 	case screenSummary:
 		b.WriteString("Setup summary\n")
 		for _, s := range m.setup {

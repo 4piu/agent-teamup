@@ -295,12 +295,10 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 		"set_room_instructions":   "expected_revision,text",
 		"set_channel_agents":      "channel_id,expected_revision,member_ids",
 		"archive_channel":         "channel_id,expected_revision",
-		"worker_conversation":     "binding_id,cursor,item_id,limit,turn_key,view",
-		"worker_message":          "action,binding_id,idempotency_key,text,turn_id",
-		"worker_add":              "description,display_name,harness_id,idempotency_key,model,native_conversation_id,profile_id,reasoning_effort",
-		"worker_remove":           "binding_id,confirm,confirm_upgrade,conversation,expected_revision,idempotency_key",
-		"worker_clear":            "binding_id,expected_revision,idempotency_key",
-		"worker_compact":          "binding_id,expected_revision,idempotency_key",
+		"hosts":                   "",
+		"worker_create":           "args,idempotency_key,kind",
+		"worker_command":          "args,idempotency_key,kind,member_id",
+		"worker_history":          "before,limit,member_id",
 		"react_add":               "emoji,idempotency_key,message_id",
 		"react_remove":            "emoji,idempotency_key,message_id",
 		"reactions":               "cursor,emoji,message_id",
@@ -319,8 +317,8 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 	if !strings.Contains(string(sendSchema), `"reply_by":{"type":["string","null"]}`) || !strings.Contains(string(sendSchema), `"reply_within_ms":{"minimum":1,"type":["integer","null"]}`) || property("send", "properties", "reply_within_ms", "minimum") != float64(1) {
 		t.Fatal("send reply deadline schema is not string/positive integer")
 	}
-	if len(result.Schemas) != 28 {
-		t.Errorf("tools = %d, want 28", len(result.Schemas))
+	if len(result.Schemas) != 26 {
+		t.Errorf("tools = %d, want 26", len(result.Schemas))
 	}
 	if property("set_instruction", "properties", "expected_revision", "minimum") != float64(0) || property("archive_channel", "properties", "expected_revision", "minimum") != float64(1) || property("set_channel_agents", "properties", "member_ids", "minItems") != nil {
 		t.Fatal("room administration must allow absent instructions and empty cohorts, with positive channel revisions")

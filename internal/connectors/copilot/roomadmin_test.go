@@ -55,8 +55,10 @@ func TestCopilotRoomAdminPreflightAndReceipt(t *testing.T) {
 func TestCopilotRoomAdminSchemas(t *testing.T) {
 	for _, tool := range connectorchat.RoomAdminTools {
 		schema := roomAdminSchema(tool)
-		required := schema["required"].([]string)
-		if schema["additionalProperties"] != false || schema["properties"] == nil || (tool != connectorchat.ToolWorkerMessage && len(required) == 0) {
+		rawRequired, _ := json.Marshal(schema["required"])
+		var required []string
+		_ = json.Unmarshal(rawRequired, &required)
+		if schema["additionalProperties"] != false || schema["properties"] == nil || (tool != connectorchat.ToolHosts && len(required) == 0) {
 			t.Fatalf("%s schema: %v", tool, schema)
 		}
 		encoded, err := json.Marshal(schema)

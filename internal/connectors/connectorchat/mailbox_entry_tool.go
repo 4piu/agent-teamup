@@ -121,7 +121,9 @@ func RenderMailboxReceipt(receipt any, presentation MailboxPresentation) (Render
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(receipt); err != nil {
+	if text, ok := workerReceiptText(receipt); ok {
+		encoded.WriteString(text)
+	} else if err := encoder.Encode(receipt); err != nil {
 		return RenderedMailbox{}, err
 	}
 	result := RenderedMailbox{Text: strings.TrimSuffix(encoded.String(), "\n")}

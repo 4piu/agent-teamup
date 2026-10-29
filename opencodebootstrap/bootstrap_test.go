@@ -327,10 +327,10 @@ const status = await tools.get("status").execute({}, { sessionID: rootID, signal
 const expectedTools = [
   "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave",
   "create_channel", "update_channel", "set_instruction", "set_room_instructions", "set_channel_agents", "archive_channel",
-  "worker_conversation", "worker_message", "worker_add", "worker_remove", "worker_clear", "worker_compact",
+  "hosts", "worker_create", "worker_command", "worker_history",
   "react_add", "react_remove", "reactions", "question_batch_submit", "question_batch_withdraw", "question_batches",
 ].sort();
-if (tools.size !== 27 || tools.has("reply") || tools.has("join") || JSON.stringify([...tools.keys()].sort()) !== JSON.stringify(expectedTools)) throw new Error("unexpected tool surface: " + [...tools.keys()].sort().join(","));
+if (tools.size !== 25 || tools.has("reply") || tools.has("join") || JSON.stringify([...tools.keys()].sort()) !== JSON.stringify(expectedTools)) throw new Error("unexpected tool surface: " + [...tools.keys()].sort().join(","));
 const instructions = tools.get("read_instructions").input;
 if (instructions.not.properties.room.const !== true || instructions.not.anyOf.map(item => item.required[0]).sort().join(",") !== "after_channel_id,channel_id,revision") throw new Error("room selector exclusions missing");
 const send = tools.get("send");

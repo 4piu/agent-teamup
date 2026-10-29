@@ -207,10 +207,10 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "configure", "fixture.client"); err != nil || !strings.Contains(output, "No guided setup") || !strings.Contains(output, ".teamup/plugin-config/fixture.client/active") {
 		t.Fatalf("manager did not delegate project-local configure: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "help", "worker", "spawn"); err != nil || !strings.Contains(output, "--harness") || !strings.Contains(output, "--model") {
+	if output, err := run(projectRoot, manager, "help", "worker", "create"); err != nil || !strings.Contains(output, "--template") || !strings.Contains(output, "--model") {
 		t.Fatalf("manager did not dispatch worker help: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "worker", "spawn"); err == nil || !strings.Contains(output, "--harness is required") {
+	if output, err := run(projectRoot, manager, "worker", "create"); err == nil || !strings.Contains(output, "--template is required") {
 		t.Fatalf("manager did not dispatch non-interactive worker usage: %v\n%s", err, output)
 	}
 	coreBytes, err := os.ReadFile(bootstrap)

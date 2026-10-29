@@ -1,598 +1,496 @@
 package cli
 
 import (
-	"bufio"
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
-type workerOptions struct {
-	ObservedAt string                `json:"observed_at"`
-	Harnesses  []workerHarnessOption `json:"harnesses"`
-}
-type workerHarnessOption struct {
-	HarnessID              string              `json:"harness_id"`
-	AvailabilityCode       string              `json:"availability_code"`
-	Reason                 *string             `json:"reason"`
-	ModelSelection         string              `json:"model_selection"`
-	DefaultModel           *string             `json:"default_model"`
-	DefaultReasoningEffort *string             `json:"default_reasoning_effort"`
-	Models                 []workerModelOption `json:"models"`
-}
-type workerModelOption struct {
-	Model            string   `json:"model"`
-	ReasoningEfforts []string `json:"reasoning_efforts"`
-}
-
 type workerCommand struct {
-	verb, harness, model, effort, profile, nativeID, bindingID string
-	json, yes                                                  bool
-}
-
-type workerBindingSummary struct {
-	BindingID       string `json:"binding_id"`
-	Revision        int64  `json:"revision"`
-	BindingState    string `json:"binding_state"`
-	PauseState      string `json:"pause_state"`
-	ProfileID       string `json:"profile_id"`
-	ControllerState string `json:"controller_state"`
-	TurnState       string `json:"turn_state"`
-}
-
-type workerBinding struct {
-	BindingID            string  `json:"binding_id"`
-	Revision             int64   `json:"revision"`
-	BindingState         string  `json:"binding_state"`
-	PauseState           string  `json:"pause_state"`
-	ProfileID            string  `json:"profile_id"`
-	MemberID             *string `json:"member_id"`
-	AdapterID            string  `json:"adapter_id"`
-	SubjectNamespace     string  `json:"subject_namespace"`
-	NativeConversationID *string `json:"native_conversation_id"`
-	ConversationState    string  `json:"conversation_state"`
-	ControllerState      string  `json:"controller_state"`
-	TurnState            string  `json:"turn_state"`
-	AttachmentState      string  `json:"attachment_state"`
-}
-
-type workerBindingPage struct {
-	Bindings   []json.RawMessage `json:"bindings"`
-	NextCursor *string           `json:"next_cursor"`
-}
-
-func runWorkerBindingCommand(command workerCommand, stdin io.Reader, stdout, stderr io.Writer) int {
-	if command.verb == "list" {
-		bindings, code := listWorkerBindings(command.json, stderr)
-		if code != ExitOK {
-			return code
-		}
-		if command.json {
-			return writePluginJSON(stdout, stderr, "worker.list", map[string]any{"bindings": bindings})
-		}
-		if len(bindings) == 0 {
-			_, _ = fmt.Fprintln(stdout, "No managed worker bindings.")
-			return ExitOK
-		}
-		for _, raw := range bindings {
-			var binding workerBindingSummary
-			_ = json.Unmarshal(raw, &binding)
-			_, _ = fmt.Fprintf(stdout, "%s  %s  profile=%s  controller=%s  pause=%s  turn=%s  revision=%d\n", binding.BindingID, binding.BindingState, binding.ProfileID, binding.ControllerState, binding.PauseState, binding.TurnState, binding.Revision)
-		}
-		return ExitOK
-	}
-
-	interactive := interactiveInput(stdin)
-	if command.bindingID == "" && (command.json || !interactive) {
-		return pluginUsageError(stderr, command.json, "BINDING is required without an interactive terminal; run teamup worker list to inspect bindings")
-	}
-	if (command.verb == "pause" || command.verb == "resume" || command.verb == "stop-task") && !command.yes && (command.json || !interactive) {
-		return pluginUsageError(stderr, command.json, "worker pause, resume, or stop-task requires --yes without an interactive terminal")
-	}
-	reader := bufio.NewReader(stdin)
-	if command.bindingID == "" {
-		bindings, code := listWorkerBindings(false, stderr)
-		if code != ExitOK {
-			return code
-		}
-		if command.verb == "stop-task" {
-			bindings, code = stopTaskChoices(bindings, stderr)
-			if code != ExitOK {
-				return code
-			}
-		}
-		selected, err := promptWorkerBinding(bindings, reader, stdout)
-		if err != nil {
-			return pluginUsageError(stderr, false, err.Error())
-		}
-		command.bindingID = selected
-	}
-	result, binding, code := inspectWorkerBinding(command.bindingID, command.json, stderr)
-	if code != ExitOK {
-		return code
-	}
-	if command.verb == "show" {
-		if command.json {
-			return writePluginJSON(stdout, stderr, "worker.show", map[string]any{"binding": result})
-		}
-		_, _ = fmt.Fprintf(stdout, "Binding: %s (revision %d)\nProfile: %s\nAdapter: %s\nNative namespace: %s\n", binding.BindingID, binding.Revision, binding.ProfileID, binding.AdapterID, binding.SubjectNamespace)
-		if binding.NativeConversationID != nil {
-			_, _ = fmt.Fprintf(stdout, "Native conversation: %s\n", *binding.NativeConversationID)
-		}
-		_, _ = fmt.Fprintf(stdout, "State: %s; conversation: %s; controller: %s; pause: %s; turn: %s; attachment: %s\n", binding.BindingState, binding.ConversationState, binding.ControllerState, binding.PauseState, binding.TurnState, binding.AttachmentState)
-		return ExitOK
-	}
-	if command.verb == "stop-task" && !canStopWorkerTask(binding) {
-		return pluginUsageError(stderr, command.json, "stop-task is available only for a Codex worker while Pause is pausing")
-	}
-	if !command.yes {
-		if command.verb == "stop-task" {
-			_, _ = fmt.Fprintf(stdout, "Stop the current task for binding %s (revision %d, profile %s, pause %s)? The worker remains managed. [y/N] ", binding.BindingID, binding.Revision, binding.ProfileID, binding.PauseState)
-		} else {
-			_, _ = fmt.Fprintf(stdout, "%s binding %s (revision %d, profile %s, controller %s, pause %s)? [y/N] ", strings.ToUpper(command.verb[:1])+command.verb[1:], binding.BindingID, binding.Revision, binding.ProfileID, binding.ControllerState, binding.PauseState)
-		}
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return pluginUsageError(stderr, false, "could not read confirmation")
-		}
-		if answer := strings.ToLower(strings.TrimSpace(line)); answer != "y" && answer != "yes" {
-			return pluginUsageError(stderr, false, "worker action was not confirmed")
-		}
-	}
-	arguments, err := workerMutationArguments(command.verb, binding, command.json)
-	if err != nil {
-		return pluginRuntimeError(stderr, command.json, "invalid_binding", "could not encode the inspected binding", command.verb+" worker", err)
-	}
-	return runService(arguments, reader, stdout, stderr)
-}
-
-func workerMutationArguments(verb string, binding workerBinding, jsonOutput bool) ([]string, error) {
-	if binding.BindingID == "" || binding.Revision < 1 {
-		return nil, errors.New("binding identity and revision are required")
-	}
-	operation := "controller.pause"
-	if verb == "resume" {
-		operation = "controller.acquire"
-	} else if verb == "stop-task" {
-		if !canStopWorkerTask(binding) {
-			return nil, errors.New("stop-task is available only for a Codex worker while Pause is pausing")
-		}
-		operation = "controller.stop-task"
-	} else if verb != "pause" {
-		return nil, errors.New("unsupported worker mutation")
-	}
-	input, err := json.Marshal(map[string]any{"binding_id": binding.BindingID, "expected_revision": binding.Revision})
-	if err != nil {
-		return nil, err
-	}
-	arguments := []string{"invoke", "teamup.session-manager", operation, "--input", string(input), "--yes"}
-	if jsonOutput {
-		arguments = append(arguments, "--json")
-	}
-	return arguments, nil
-}
-
-func canStopWorkerTask(binding workerBinding) bool {
-	return binding.AdapterID == "codex-app-server" && binding.PauseState == "pausing"
-}
-
-func stopTaskChoices(bindings []json.RawMessage, stderr io.Writer) ([]json.RawMessage, int) {
-	choices := make([]json.RawMessage, 0)
-	for _, raw := range bindings {
-		var summary workerBindingSummary
-		_ = json.Unmarshal(raw, &summary)
-		result, binding, code := inspectWorkerBinding(summary.BindingID, false, stderr)
-		if code != ExitOK {
-			return nil, code
-		}
-		if canStopWorkerTask(binding) {
-			choices = append(choices, result)
-		}
-	}
-	return choices, ExitOK
-}
-
-func promptWorkerBinding(bindings []json.RawMessage, reader *bufio.Reader, output io.Writer) (string, error) {
-	if len(bindings) == 0 {
-		return "", errors.New("there are no managed worker bindings")
-	}
-	_, _ = fmt.Fprintln(output, "Choose a managed worker binding:")
-	for index, raw := range bindings {
-		var binding workerBindingSummary
-		_ = json.Unmarshal(raw, &binding)
-		_, _ = fmt.Fprintf(output, "  [%d] %s (profile %s; controller %s; pause %s; revision %d)\n", index+1, binding.BindingID, binding.ProfileID, binding.ControllerState, binding.PauseState, binding.Revision)
-	}
-	index, err := promptWorkerIndex(reader, output, len(bindings), "Binding")
-	if err != nil {
-		return "", err
-	}
-	var selected workerBindingSummary
-	_ = json.Unmarshal(bindings[index], &selected)
-	return selected.BindingID, nil
-}
-
-func listWorkerBindings(jsonOutput bool, stderr io.Writer) ([]json.RawMessage, int) {
-	bindings := make([]json.RawMessage, 0)
-	seen := map[string]bool{}
-	seenCursors := map[string]bool{}
-	cursor := ""
-	for {
-		input := map[string]any{"limit": 100}
-		if cursor != "" {
-			input["cursor"] = cursor
-		}
-		result, code := queryWorkerManager("worker.list", input, jsonOutput, stderr)
-		if code != ExitOK {
-			return nil, code
-		}
-		var page workerBindingPage
-		if err := json.Unmarshal(result, &page); err != nil || page.Bindings == nil || page.NextCursor != nil && *page.NextCursor == "" {
-			return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned an invalid binding list", "list workers", errors.New("invalid binding list"))
-		}
-		for _, raw := range page.Bindings {
-			var binding workerBindingSummary
-			if err := json.Unmarshal(raw, &binding); err != nil || binding.BindingID == "" || binding.Revision < 1 || seen[binding.BindingID] {
-				return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned an invalid or duplicate binding", "list workers", errors.New("invalid binding summary"))
-			}
-			seen[binding.BindingID] = true
-			bindings = append(bindings, raw)
-		}
-		if page.NextCursor == nil {
-			return bindings, ExitOK
-		}
-		if seenCursors[*page.NextCursor] {
-			break
-		}
-		seenCursors[*page.NextCursor] = true
-		cursor = *page.NextCursor
-	}
-	return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned a cyclic binding list", "list workers", errors.New("binding pagination did not finish"))
-}
-
-func inspectWorkerBinding(bindingID string, jsonOutput bool, stderr io.Writer) (json.RawMessage, workerBinding, int) {
-	result, code := queryWorkerManager("worker.inspect", map[string]any{"binding_id": bindingID}, jsonOutput, stderr)
-	if code != ExitOK {
-		return nil, workerBinding{}, code
-	}
-	var binding workerBinding
-	if err := json.Unmarshal(result, &binding); err != nil || binding.BindingID != bindingID || binding.Revision < 1 || binding.BindingState == "" {
-		return nil, workerBinding{}, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned an invalid inspected binding", "inspect worker", errors.New("invalid binding identity or revision"))
-	}
-	return result, binding, ExitOK
-}
-
-func queryWorkerManager(operation string, input any, jsonOutput bool, stderr io.Writer) (json.RawMessage, int) {
-	encoded, err := json.Marshal(input)
-	if err != nil {
-		return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_input", "could not encode worker query", "query workers", err)
-	}
-	var output bytes.Buffer
-	code := runService([]string{"invoke", "teamup.session-manager", operation, "--input", string(encoded), "--json"}, strings.NewReader(""), &output, stderr)
-	if code != ExitOK {
-		return nil, code
-	}
-	var envelope struct {
-		Command struct {
-			State  string          `json:"state"`
-			Result json.RawMessage `json:"result"`
-		} `json:"command"`
-	}
-	if err := json.Unmarshal(output.Bytes(), &envelope); err != nil || envelope.Command.State != "succeeded" || len(envelope.Command.Result) == 0 || string(envelope.Command.Result) == "null" {
-		return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned an invalid worker query result", "query workers", errors.New("invalid service command result"))
-	}
-	return envelope.Command.Result, ExitOK
-}
-
-func runWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	command, err := parseWorkerCommand(args)
-	if err != nil {
-		return pluginUsageError(stderr, hasJSONFlag(args), err.Error())
-	}
-	if command.verb == "list" || command.verb == "show" || command.verb == "pause" || command.verb == "resume" || command.verb == "stop-task" {
-		return runWorkerBindingCommand(command, stdin, stdout, stderr)
-	}
-	if command.verb == "options" {
-		options, code := fetchWorkerOptions(command.harness, stdout, stderr)
-		if code != ExitOK {
-			return code
-		}
-		if command.json {
-			return writePluginJSON(stdout, stderr, "worker.options", map[string]any{"options": options})
-		}
-		writeWorkerOptions(stdout, options)
-		return ExitOK
-	}
-	interactive := interactiveInput(stdin)
-	reader := bufio.NewReader(stdin)
-	if command.harness == "" {
-		if command.json || !interactive {
-			return pluginUsageError(stderr, command.json, "--harness is required without an interactive terminal; run teamup worker options to inspect choices")
-		}
-		options, code := fetchWorkerOptions("", stdout, stderr)
-		if code != ExitOK {
-			return code
-		}
-		if err := promptWorkerChoices(&command, options, reader, stdout); err != nil {
-			return pluginUsageError(stderr, false, err.Error())
-		}
-	}
-	if command.verb == "enroll" && !supportsWorkerEnrollment(command.harness) {
-		return pluginUsageError(stderr, command.json, "exact enrollment is not supported by this harness")
-	}
-	if command.verb == "enroll" && command.nativeID == "" {
-		if command.json || !interactive {
-			return pluginUsageError(stderr, command.json, "--native-id is required for non-interactive enrollment")
-		}
-		_, _ = fmt.Fprint(stdout, "Exact existing native conversation ID: ")
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return pluginUsageError(stderr, false, "could not read native conversation ID")
-		}
-		command.nativeID = strings.TrimSpace(line)
-		if command.nativeID == "" {
-			return pluginUsageError(stderr, false, "native conversation ID is required")
-		}
-	}
-	if !command.yes && !interactive {
-		return pluginUsageError(stderr, command.json, "worker creation or enrollment requires --yes without an interactive terminal")
-	}
-	input := map[string]any{"harness_id": command.harness}
-	if command.model != "" {
-		input["model"] = command.model
-	}
-	if command.effort != "" {
-		input["reasoning_effort"] = command.effort
-	}
-	if command.profile != "" {
-		input["profile_id"] = command.profile
-	}
-	if command.verb == "enroll" {
-		input["native_conversation_id"] = command.nativeID
-	}
-	encoded, err := json.Marshal(input)
-	if err != nil {
-		return pluginUsageError(stderr, command.json, "could not encode worker choices")
-	}
-	arguments := []string{"invoke", "teamup.session-manager", "worker." + command.verb, "--input", string(encoded)}
-	if command.yes {
-		arguments = append(arguments, "--yes")
-	}
-	if command.json {
-		arguments = append(arguments, "--json")
-	}
-	return runService(arguments, reader, stdout, stderr)
+	verb, member, host, template, folder, model, effort, name, description, adapter, conversation, before string
+	limit                                                                                                 int
+	json, yes                                                                                             bool
 }
 
 func parseWorkerCommand(args []string) (workerCommand, error) {
-	usage := "usage: teamup worker list [--json] | show [BINDING] [--json] | pause|resume|stop-task [BINDING] [--yes] [--json] | options [--harness ID] [--json] | spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json] | enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]"
+	usage := errors.New("usage: teamup worker list | hosts | create | add | start | stop | pause | resume | clear | compact | stop-task | model | remove | history")
 	if len(args) == 0 {
-		return workerCommand{}, errors.New(usage)
+		return workerCommand{}, usage
 	}
-	command := workerCommand{verb: args[0]}
-	if command.verb != "options" && command.verb != "spawn" && command.verb != "enroll" && command.verb != "list" && command.verb != "show" && command.verb != "pause" && command.verb != "resume" && command.verb != "stop-task" {
-		return workerCommand{}, errors.New(usage)
+	c := workerCommand{verb: args[0], limit: 20, conversation: "keep"}
+	flags := map[string]*string{}
+	needsMember := false
+	switch c.verb {
+	case "list", "hosts":
+	case "create":
+		flags = map[string]*string{"--host": &c.host, "--template": &c.template, "--folder": &c.folder, "--model": &c.model, "--effort": &c.effort, "--name": &c.name, "--description": &c.description}
+	case "add":
+		c.conversation = ""
+		flags = map[string]*string{"--host": &c.host, "--template": &c.template, "--adapter": &c.adapter, "--conversation": &c.conversation, "--name": &c.name, "--description": &c.description}
+	case "start", "stop", "pause", "resume", "clear", "compact", "stop-task":
+		needsMember = true
+	case "model":
+		needsMember = true
+		flags = map[string]*string{"--model": &c.model, "--effort": &c.effort}
+	case "remove":
+		needsMember = true
+		flags = map[string]*string{"--conversation": &c.conversation}
+	case "history":
+		needsMember = true
+		flags = map[string]*string{"--before": &c.before}
+	default:
+		return c, usage
 	}
 	seen := map[string]bool{}
-	for index := 1; index < len(args); index++ {
-		flag := args[index]
-		if seen[flag] {
-			return workerCommand{}, fmt.Errorf("%s was specified more than once", flag)
-		}
-		seen[flag] = true
-		switch flag {
-		case "--json":
-			command.json = true
-		case "--yes":
-			command.yes = true
-		case "--harness", "--model", "--effort", "--profile", "--native-id":
-			if index+1 == len(args) || strings.HasPrefix(args[index+1], "--") {
-				return workerCommand{}, fmt.Errorf("%s requires one value", flag)
+	for i := 1; i < len(args); i++ {
+		flag := args[i]
+		if !strings.HasPrefix(flag, "-") {
+			if !needsMember || c.member != "" {
+				return c, usage
 			}
-			index++
-			value := args[index]
-			if value == "" {
-				return workerCommand{}, fmt.Errorf("%s requires one value", flag)
-			}
-			switch flag {
-			case "--harness":
-				command.harness = value
-			case "--model":
-				command.model = value
-			case "--effort":
-				command.effort = value
-			case "--profile":
-				command.profile = value
-			case "--native-id":
-				command.nativeID = value
-			}
-		default:
-			if (command.verb == "show" || command.verb == "pause" || command.verb == "resume" || command.verb == "stop-task") && command.bindingID == "" && !strings.HasPrefix(flag, "-") {
-				command.bindingID = flag
-				continue
-			}
-			return workerCommand{}, errors.New(usage)
-		}
-	}
-	if command.verb == "options" && (command.model != "" || command.effort != "" || command.profile != "" || command.nativeID != "" || command.yes) {
-		return workerCommand{}, errors.New(usage)
-	}
-	if command.verb == "spawn" && command.nativeID != "" {
-		return workerCommand{}, errors.New(usage)
-	}
-	if command.verb == "list" || command.verb == "show" || command.verb == "pause" || command.verb == "resume" || command.verb == "stop-task" {
-		if command.harness != "" || command.model != "" || command.effort != "" || command.profile != "" || command.nativeID != "" || (command.verb == "list" || command.verb == "show") && command.yes {
-			return workerCommand{}, errors.New(usage)
-		}
-	}
-	for _, value := range []string{command.harness, command.model, command.effort, command.profile, command.nativeID, command.bindingID} {
-		if strings.TrimSpace(value) != value || strings.IndexByte(value, 0) >= 0 {
-			return workerCommand{}, errors.New("worker choices must be non-empty canonical values")
-		}
-	}
-	return command, nil
-}
-
-func fetchWorkerOptions(harness string, stdout, stderr io.Writer) (workerOptions, int) {
-	input := map[string]any{}
-	if harness != "" {
-		input["harness_id"] = harness
-	}
-	encoded, _ := json.Marshal(input)
-	var output bytes.Buffer
-	code := runService([]string{"invoke", "teamup.session-manager", "worker.spawn-options", "--input", string(encoded), "--json"}, strings.NewReader(""), &output, stderr)
-	if code != ExitOK {
-		return workerOptions{}, code
-	}
-	var envelope struct {
-		Command struct {
-			Result workerOptions `json:"result"`
-		} `json:"command"`
-	}
-	if err := json.Unmarshal(output.Bytes(), &envelope); err != nil || envelope.Command.Result.ObservedAt == "" || envelope.Command.Result.Harnesses == nil {
-		return workerOptions{}, commandError(stderr, "read worker launch options", errors.New("session manager returned an invalid launch catalog"))
-	}
-	return envelope.Command.Result, ExitOK
-}
-
-func writeWorkerOptions(output io.Writer, options workerOptions) {
-	_, _ = fmt.Fprintf(output, "Worker launch choices observed at %s (not a reservation):\n", options.ObservedAt)
-	for _, harness := range options.Harnesses {
-		reason := ""
-		if harness.Reason != nil {
-			reason = " — " + *harness.Reason
-		}
-		_, _ = fmt.Fprintf(output, "  %s: %s, model selection %s%s\n", harness.HarnessID, harness.AvailabilityCode, harness.ModelSelection, reason)
-		for _, model := range harness.Models {
-			_, _ = fmt.Fprintf(output, "    %s (efforts: %s)\n", model.Model, strings.Join(model.ReasoningEfforts, ", "))
-		}
-	}
-}
-
-func promptWorkerChoices(command *workerCommand, options workerOptions, reader *bufio.Reader, stdout io.Writer) error {
-	selectable := make([]workerHarnessOption, 0, len(options.Harnesses))
-	_, _ = fmt.Fprintf(stdout, "Choose a harness (choices observed at %s):\n", options.ObservedAt)
-	for _, harness := range options.Harnesses {
-		if command.verb == "enroll" && !supportsWorkerEnrollment(harness.HarnessID) {
+			c.member = flag
 			continue
 		}
-		usable := harness.AvailabilityCode == "ready" && harness.ModelSelection != "unavailable" || harness.AvailabilityCode == "unverified" && harness.ModelSelection == "unavailable"
-		label := "unavailable"
-		if usable {
-			selectable = append(selectable, harness)
-			label = strconv.Itoa(len(selectable))
+		if seen[flag] {
+			return c, fmt.Errorf("%s was specified more than once", flag)
 		}
-		reason := ""
-		if harness.Reason != nil {
-			reason = " — " + *harness.Reason
+		seen[flag] = true
+		switch {
+		case flag == "--json":
+			c.json = true
+		case flag == "--yes" && c.verb == "remove":
+			c.yes = true
+		case flag == "--limit" && c.verb == "history":
+			if i+1 == len(args) {
+				return c, errors.New("--limit requires one value")
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 1 || n > 100 {
+				return c, errors.New("--limit must be 1-100")
+			}
+			c.limit = n
+		case flags[flag] != nil:
+			if i+1 == len(args) || strings.HasPrefix(args[i+1], "--") {
+				return c, fmt.Errorf("%s requires one value", flag)
+			}
+			i++
+			*flags[flag] = args[i]
+		default:
+			return c, usage
 		}
-		_, _ = fmt.Fprintf(stdout, "  [%s] %s (%s)%s\n", label, harness.HarnessID, harness.AvailabilityCode, reason)
 	}
-	if len(selectable) == 0 {
-		return errors.New("no harness has selectable launch choices")
+	if needsMember && c.member == "" {
+		return c, errors.New("a worker member ID or exact name is required")
 	}
-	index, err := promptWorkerIndex(reader, stdout, len(selectable), "Harness")
+	required := []string{}
+	if c.verb == "create" {
+		required = []string{"--template", "--folder", "--model", "--name"}
+	}
+	if c.verb == "add" {
+		required = []string{"--template", "--adapter", "--conversation", "--name"}
+	}
+	if c.verb == "model" {
+		required = []string{"--model"}
+	}
+	for _, flag := range required {
+		if *flags[flag] == "" {
+			return c, fmt.Errorf("%s is required", flag)
+		}
+	}
+	if c.verb == "remove" && c.conversation != "keep" && c.conversation != "archive" && c.conversation != "delete" {
+		return c, errors.New("--conversation must be keep, archive or delete")
+	}
+	if c.verb == "remove" && !c.yes {
+		return c, fmt.Errorf("Add --yes to remove %s.", c.member)
+	}
+	return c, nil
+}
+
+func runWorker(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+	c, err := parseWorkerCommand(args)
 	if err != nil {
-		return err
+		return workerDiagnostic(stderr, err, ExitUsage)
 	}
-	selected := selectable[index]
-	command.harness = selected.HarnessID
-	if selected.ModelSelection == "unavailable" {
-		_, _ = fmt.Fprint(stdout, "Named profile ID (optional; blank uses provider defaults): ")
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		command.profile = strings.TrimSpace(line)
-		return nil
+	ctx := context.Background()
+	client, err := ensureChatClient(ctx)
+	if err != nil {
+		return workerDiagnostic(stderr, err, ExitFailure)
 	}
-	if selected.ModelSelection == "catalog" {
-		if len(selected.Models) == 0 {
-			return errors.New("harness returned no model choices")
-		}
-		_, _ = fmt.Fprintln(stdout, "Choose a model:")
-		if command.verb == "enroll" {
-			_, _ = fmt.Fprintln(stdout, "  [0] Keep the existing conversation's observed settings")
-		}
-		for index, model := range selected.Models {
-			_, _ = fmt.Fprintf(stdout, "  [%d] %s\n", index+1, model.Model)
-		}
-		choice, err := promptWorkerIndexAllowZero(reader, stdout, len(selected.Models), "Model")
-		if err != nil {
-			return err
-		}
-		if choice == 0 {
-			if command.verb == "enroll" {
-				return nil
-			}
-			return errors.New("a model choice is required")
-		}
-		model := selected.Models[choice-1]
-		command.model = model.Model
-		if len(model.ReasoningEfforts) > 0 {
-			_, _ = fmt.Fprintln(stdout, "Reasoning effort:")
-			_, _ = fmt.Fprintln(stdout, "  [0] Use harness default")
-			for index, effort := range model.ReasoningEfforts {
-				_, _ = fmt.Fprintf(stdout, "  [%d] %s\n", index+1, effort)
-			}
-			choice, err := promptWorkerIndexAllowZero(reader, stdout, len(model.ReasoningEfforts), "Effort")
+	defer client.close()
+	session, err := client.bootstrap(ctx, false)
+	if err != nil {
+		return workerDiagnostic(stderr, err, ExitFailure)
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), chatRequestTimeout)
+		defer cancel()
+		_ = client.closeSession(closeCtx, session)
+	}()
+	code, err := runWorkerWithClient(ctx, client, session.Handle, c, stdout)
+	if err != nil {
+		return workerDiagnostic(stderr, err, code)
+	}
+	return code
+}
+
+func workerDiagnostic(w io.Writer, err error, code int) int {
+	var api *cliAPIError
+	if errors.As(err, &api) {
+		_, _ = fmt.Fprintln(w, api.Message)
+	} else {
+		_, _ = fmt.Fprintln(w, err)
+	}
+	return code
+}
+
+type workerMember struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	DisplayName string `json:"display_name"`
+	Membership  string `json:"membership"`
+	ControlMode string `json:"control_mode"`
+	MailPaused  bool   `json:"mail_paused"`
+	Presence    string `json:"presence"`
+	Activity    *struct {
+		Status string `json:"status"`
+	} `json:"activity"`
+	Worker *struct {
+		State    string  `json:"state"`
+		SubState *string `json:"sub_state"`
+		HostID   string  `json:"host_id"`
+		Model    *string `json:"model"`
+	} `json:"worker"`
+}
+
+type workerHost struct {
+	HostID      string `json:"host_id"`
+	DisplayName string `json:"display_name"`
+	Report      *struct {
+		Adapters []struct {
+			Adapter string `json:"adapter"`
+			Models  []struct {
+				Model   string   `json:"model"`
+				Efforts []string `json:"efforts"`
+			} `json:"models"`
+		} `json:"adapters"`
+	} `json:"report"`
+}
+
+type workerReceipt struct {
+	CommandID  string  `json:"command_id"`
+	Kind       string  `json:"kind"`
+	State      string  `json:"state"`
+	ResultText *string `json:"result_text"`
+	CreatedAt  string  `json:"created_at"`
+}
+
+func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle string, c workerCommand, out io.Writer) (int, error) {
+	request := func(method, path string, body any) ([]byte, error) {
+		var raw []byte
+		var err error
+		if body != nil {
+			raw, err = json.Marshal(body)
 			if err != nil {
-				return err
-			}
-			if choice > 0 {
-				command.effort = model.ReasoningEfforts[choice-1]
+				return nil, err
 			}
 		}
+		data, _, err := client.request(ctx, method, path, raw, handle, nil)
+		return data, err
 	}
-	if selected.ModelSelection == "explicit" {
-		prompt := "Exact native model ID"
-		if selected.DefaultModel != nil {
-			prompt += " (blank uses observed default " + *selected.DefaultModel + ")"
+	var members []workerMember
+	var hosts []workerHost
+	readMembers := func() ([]byte, error) {
+		raw, err := request(http.MethodGet, "/v1/members", nil)
+		if err == nil {
+			var page struct {
+				Members []workerMember `json:"members"`
+			}
+			err = json.Unmarshal(raw, &page)
+			members = page.Members
 		}
-		_, _ = fmt.Fprintf(stdout, "%s: ", prompt)
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		command.model = strings.TrimSpace(line)
-		if command.model == "" && selected.DefaultModel == nil {
-			return errors.New("an exact native model ID is required")
-		}
+		return raw, err
 	}
-	return nil
-}
+	readHosts := func() ([]byte, error) {
+		raw, err := request(http.MethodGet, "/v1/hosts", nil)
+		if err == nil {
+			var page struct {
+				Hosts []workerHost `json:"hosts"`
+			}
+			err = json.Unmarshal(raw, &page)
+			hosts = page.Hosts
+		}
+		return raw, err
+	}
+	emitJSON := func(raw []byte) (int, error) {
+		_, err := out.Write(raw)
+		if err == nil && (len(raw) == 0 || raw[len(raw)-1] != '\n') {
+			_, err = io.WriteString(out, "\n")
+		}
+		return ExitOK, err
+	}
+	if c.verb == "hosts" {
+		raw, err := readHosts()
+		if err != nil {
+			return ExitFailure, err
+		}
+		if c.json {
+			return emitJSON(raw)
+		}
+		for _, h := range hosts {
+			if _, err = fmt.Fprintf(out, "%s (%s)\n", h.DisplayName, h.HostID); err != nil {
+				return ExitFailure, err
+			}
+			if h.Report == nil {
+				continue
+			}
+			for _, a := range h.Report.Adapters {
+				models := make([]string, 0, len(a.Models))
+				for _, m := range a.Models {
+					models = append(models, m.Model)
+				}
+				if _, err = fmt.Fprintf(out, "  %s: %s\n", a.Adapter, strings.Join(models, ", ")); err != nil {
+					return ExitFailure, err
+				}
+			}
+		}
+		return ExitOK, nil
+	}
+	if c.verb == "list" {
+		raw, err := readMembers()
+		if err != nil {
+			return ExitFailure, err
+		}
+		if c.json {
+			return emitJSON(raw)
+		}
+		if _, err = readHosts(); err != nil {
+			return ExitFailure, err
+		}
+		for _, m := range members {
+			if m.Kind != "agent" {
+				continue
+			}
+			host, model := "—", "—"
+			badge := ""
+			if m.Worker != nil {
+				badge = map[string]string{"starting": "Starting", "running": "Idle", "recovering": "Recovering", "stopped": "Stopped", "needs_you": "Needs you"}[m.Worker.State]
+				if m.Worker.SubState != nil && *m.Worker.SubState == "busy" {
+					badge = "Working"
+				}
+				online := false
+				for _, h := range hosts {
+					if h.HostID == m.Worker.HostID {
+						host = h.DisplayName
+						online = true
+					}
+				}
+				if !online {
+					badge = "Host offline"
+				}
+				if m.Worker.Model != nil {
+					model = *m.Worker.Model
+				}
+			} else if m.ControlMode == "managed" {
+				data, e := request(http.MethodGet, "/v1/workers/"+url.PathEscape(m.ID)+"/commands?limit=1", nil)
+				if e != nil {
+					return ExitFailure, e
+				}
+				var page struct {
+					Items []workerReceipt `json:"items"`
+				}
+				if e = json.Unmarshal(data, &page); e != nil {
+					return ExitFailure, e
+				}
+				if len(page.Items) > 0 && (page.Items[0].Kind == "create" || page.Items[0].Kind == "add_existing") && page.Items[0].State == "pending" {
+					badge = "Creating…"
+				}
+			} else {
+				badge = "Offline"
+				if m.Presence == "online" {
+					badge = "Online"
+					if m.Activity != nil && m.Activity.Status == "busy" {
+						badge = "Working"
+					} else if m.Activity != nil && m.Activity.Status == "idle" {
+						badge = "Idle"
+					}
+				}
+			}
+			if m.MailPaused {
+				badge += " · mail paused"
+			}
+			if _, err = fmt.Fprintf(out, "%s  %s  %s  %s\n", m.DisplayName, badge, host, model); err != nil {
+				return ExitFailure, err
+			}
+		}
+		return ExitOK, nil
+	}
+	if c.verb == "create" || c.verb == "add" {
+		if c.host == "" {
+			if _, err := readHosts(); err != nil {
+				return ExitFailure, err
+			}
+			switch len(hosts) {
+			case 0:
+				return ExitFailure, errors.New("Managed agents are starting or not running. Check them in Settings.")
+			case 1:
+				c.host = hosts[0].HostID
+			default:
+				return ExitFailure, errors.New("More than one machine can run agents. Teamup can't choose between them yet.")
+			}
+		}
+		if c.verb == "create" && c.effort == "" {
+			if hosts == nil {
+				if _, err := readHosts(); err != nil {
+					return ExitFailure, err
+				}
+			}
+			for _, host := range hosts {
+				if host.HostID == c.host && host.Report != nil {
+					for _, adapter := range host.Report.Adapters {
+						for _, model := range adapter.Models {
+							if model.Model == c.model && len(model.Efforts) > 0 {
+								return ExitUsage, errors.New("--effort is required for this model")
+							}
+						}
+					}
+				}
+			}
+		}
 
-func supportsWorkerEnrollment(harnessID string) bool {
-	switch harnessID {
-	case "codex", "copilot", "opencode":
-		return true
-	default:
-		return false
+		args := map[string]any{"host": c.host, "template": c.template, "display_name": c.name, "description": c.description}
+		kind := "create"
+		if c.verb == "create" {
+			args["folder"] = c.folder
+			args["model"] = c.model
+			args["effort"] = nil
+			if c.effort != "" {
+				args["effort"] = c.effort
+			}
+		} else {
+			kind = "add_existing"
+			args["adapter"] = c.adapter
+			args["conversation"] = c.conversation
+		}
+		raw, err := request(http.MethodPost, "/v1/workers", map[string]any{"kind": kind, "args": args, "idempotency_key": uuid.NewString()})
+		if err != nil {
+			return ExitFailure, err
+		}
+		var response struct {
+			Command workerReceipt `json:"command"`
+		}
+		if err = json.Unmarshal(raw, &response); err != nil {
+			return ExitFailure, err
+		}
+		code := workerExit(response.Command)
+		if c.json {
+			_, err = emitJSON(raw)
+			return code, err
+		}
+		text := "Creating"
+		if c.verb == "add" {
+			text = "Adding"
+		}
+		_, err = fmt.Fprintf(out, "%s %s… (%s)\n", text, c.name, response.Command.CommandID)
+		return code, err
 	}
-}
-
-func promptWorkerIndex(reader *bufio.Reader, output io.Writer, maximum int, label string) (int, error) {
-	choice, err := promptWorkerIndexAllowZero(reader, output, maximum, label)
+	memberID, name := c.member, c.member
+	if !strings.HasPrefix(memberID, "mem_") {
+		if _, err := readMembers(); err != nil {
+			return ExitFailure, err
+		}
+		count := 0
+		for _, m := range members {
+			if m.Kind == "agent" && m.DisplayName == c.member {
+				count++
+				memberID = m.ID
+				name = m.DisplayName
+			}
+		}
+		if count != 1 {
+			return ExitUsage, fmt.Errorf("No single worker is called %s.", c.member)
+		}
+	}
+	path := "/v1/workers/" + url.PathEscape(memberID) + "/commands"
+	if c.verb == "history" {
+		query := url.Values{"limit": {strconv.Itoa(c.limit)}}
+		if c.before != "" {
+			query.Set("before", c.before)
+		}
+		raw, err := request(http.MethodGet, path+"?"+query.Encode(), nil)
+		if err != nil {
+			return ExitFailure, err
+		}
+		if c.json {
+			return emitJSON(raw)
+		}
+		var page struct {
+			Items []workerReceipt `json:"items"`
+		}
+		if err = json.Unmarshal(raw, &page); err != nil {
+			return ExitFailure, err
+		}
+		for _, item := range page.Items {
+			text := ""
+			if item.ResultText != nil {
+				text = *item.ResultText
+			}
+			if _, err = fmt.Fprintf(out, "%s  %s  %s  %s\n", item.CreatedAt, item.Kind, item.State, text); err != nil {
+				return ExitFailure, err
+			}
+		}
+		return ExitOK, nil
+	}
+	kind := strings.ReplaceAll(c.verb, "-", "_")
+	args := map[string]any{}
+	if c.verb == "model" {
+		kind = "change_model"
+		args["model"] = c.model
+		args["effort"] = nil
+		if c.effort != "" {
+			args["effort"] = c.effort
+		}
+	}
+	if c.verb == "remove" {
+		args["conversation"] = c.conversation
+	}
+	raw, err := request(http.MethodPost, path, map[string]any{"kind": kind, "args": args, "idempotency_key": uuid.NewString()})
 	if err != nil {
-		return 0, err
+		return ExitFailure, err
 	}
-	if choice == 0 {
-		return 0, errors.New("a choice is required")
+	// Commands are returned directly by the member command route.
+	var receipt workerReceipt
+	if err = json.Unmarshal(raw, &receipt); err != nil {
+		return ExitFailure, err
 	}
-	return choice - 1, nil
+	code := workerExit(receipt)
+	if c.json {
+		_, err = emitJSON(raw)
+		return code, err
+	}
+	if c.verb == "remove" {
+		_, err = fmt.Fprintf(out, "Removing %s… (%s)\n", name, receipt.CommandID)
+	} else {
+		text := kind + ": " + receipt.State
+		if receipt.ResultText != nil && *receipt.ResultText != "" {
+			text += " · " + *receipt.ResultText
+		}
+		_, err = fmt.Fprintln(out, text)
+	}
+	return code, err
 }
-func promptWorkerIndexAllowZero(reader *bufio.Reader, output io.Writer, maximum int, label string) (int, error) {
-	_, _ = fmt.Fprintf(output, "%s number: ", label)
-	line, err := reader.ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return 0, err
+
+func workerExit(receipt workerReceipt) int {
+	if receipt.State == "refused" || receipt.State == "failed" {
+		return ExitFailure
 	}
-	choice, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil || choice < 0 || choice > maximum {
-		return 0, fmt.Errorf("invalid %s choice", strings.ToLower(label))
-	}
-	return choice, nil
+	return ExitOK
 }

@@ -435,31 +435,34 @@ type sessionArchiveChannelInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.ArchiveChannelInput
 }
-type sessionWorkerConversationInput struct {
-	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
-	connectorchat.WorkerConversationInput
+type sessionHostsInput struct {
+	SessionID string `json:"session_id"`
+	connectorchat.HostsInput
 }
-type sessionWorkerMessageInput struct {
-	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
-	connectorchat.WorkerMessageInput
+type sessionWorkerCreateInput struct {
+	SessionID string `json:"session_id"`
+	connectorchat.WorkerCreateInput
 }
-type sessionWorkerAddInput struct {
-	SessionID string `json:"session_id" jsonschema:"your Claude session ID"`
-	connectorchat.WorkerAddInput
+type sessionWorkerCommandInput struct {
+	SessionID string `json:"session_id"`
+	connectorchat.WorkerCommandInput
 }
-type sessionWorkerRemoveInput struct {
-	SessionID string `json:"session_id" jsonschema:"your Claude session ID"`
-	connectorchat.WorkerRemoveInput
-}
-type sessionWorkerControlInput struct {
-	SessionID string `json:"session_id" jsonschema:"your Claude session ID"`
-	connectorchat.WorkerControlInput
+type sessionWorkerHistoryInput struct {
+	SessionID string `json:"session_id"`
+	connectorchat.WorkerHistoryInput
 }
 
 // addSessionRoomAdminTool routes one room-administration tool to the
 // conversation named by session_id, without passing session_id on.
 func addSessionRoomAdminTool[Input any](server *mcp.Server, router *Router, name string, session func(Input) (string, any)) {
-	mcp.AddTool(server, &mcp.Tool{Name: name, Description: connectorchat.RoomAdminToolDescription(name)},
+	tool := &mcp.Tool{Name: name, Description: connectorchat.RoomAdminToolDescription(name)}
+	if connectorchat.WorkerTool(name) {
+		schema := connectorchat.WorkerToolSchema(name)
+		schema["properties"].(map[string]any)["session_id"] = map[string]any{"type": "string"}
+		schema["required"] = append(schema["required"].([]any), "session_id")
+		tool.InputSchema = schema
+	}
+	mcp.AddTool(server, tool,
 		func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
 			sessionID, inner := session(input)
 			connector, err := router.resolve(sessionID)
@@ -662,16 +665,10 @@ func (router *Router) NewServer() *mcp.Server {
 	addSessionRoomAdminTool(server, router, connectorchat.ToolArchiveChannel, func(input sessionArchiveChannelInput) (string, any) {
 		return input.SessionID, input.ArchiveChannelInput
 	})
-	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerConversation, func(input sessionWorkerConversationInput) (string, any) {
-		return input.SessionID, input.WorkerConversationInput
-	})
-	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerMessage, func(input sessionWorkerMessageInput) (string, any) {
-		return input.SessionID, input.WorkerMessageInput
-	})
-	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerAdd, func(input sessionWorkerAddInput) (string, any) { return input.SessionID, input.WorkerAddInput })
-	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerRemove, func(input sessionWorkerRemoveInput) (string, any) { return input.SessionID, input.WorkerRemoveInput })
-	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerClear, func(input sessionWorkerControlInput) (string, any) { return input.SessionID, input.WorkerControlInput })
-	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerCompact, func(input sessionWorkerControlInput) (string, any) { return input.SessionID, input.WorkerControlInput })
+	addSessionRoomAdminTool(server, router, connectorchat.ToolHosts, func(input sessionHostsInput) (string, any) { return input.SessionID, input.HostsInput })
+	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerCreate, func(input sessionWorkerCreateInput) (string, any) { return input.SessionID, input.WorkerCreateInput })
+	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerCommand, func(input sessionWorkerCommandInput) (string, any) { return input.SessionID, input.WorkerCommandInput })
+	addSessionRoomAdminTool(server, router, connectorchat.ToolWorkerHistory, func(input sessionWorkerHistoryInput) (string, any) { return input.SessionID, input.WorkerHistoryInput })
 	return server
 }
 

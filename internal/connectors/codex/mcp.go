@@ -284,17 +284,6 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 	if err != nil {
 		return nil, nil, err
 	}
-	if tool == connectorchat.ToolWorkerConversation {
-		base, renderErr := connectorchat.ExecuteWorkerConversationTool(ctx, room, raw, presentation)
-		if renderErr != nil {
-			return nil, nil, renderErr
-		}
-		mailbox, ok := room.(mailboxRoom)
-		if !ok {
-			return nil, nil, errors.New("attached Codex room does not provide mailbox tools")
-		}
-		return connector.present(mailbox, base, presentation)
-	}
 	receipt, err := connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw)
 	if err != nil {
 		return nil, nil, err

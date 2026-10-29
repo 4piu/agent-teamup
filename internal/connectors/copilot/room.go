@@ -266,7 +266,6 @@ var renderedBridgeMethods = map[string]string{
 	"chat." + connectorchat.ToolQuestionBatchSubmit:   connectorchat.ToolQuestionBatchSubmit,
 	"chat." + connectorchat.ToolQuestionBatchWithdraw: connectorchat.ToolQuestionBatchWithdraw,
 	"chat." + connectorchat.ToolQuestionBatches:       connectorchat.ToolQuestionBatches,
-	"chat." + connectorchat.ToolWorkerConversation:    connectorchat.ToolWorkerConversation,
 }
 
 // mailboxTool runs a rendered tool through the shared renderers. The result
