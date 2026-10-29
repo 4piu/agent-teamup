@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -35,7 +36,7 @@ set -eu
 printf '%s\n' "$*" >> "$TEAMUP_TEST_TMUX_LOG"
 case "$1" in
   display-message)
-    printf '%%7\n'
+    printf '%%7 %s\n' "$TEAMUP_TEST_TMUX_PID"
     ;;
   load-buffer)
     /usr/bin/cat >/dev/null
@@ -60,6 +61,7 @@ esac
 	t.Setenv("TMUX", filepath.Join(directory, "socket")+",1,0")
 	t.Setenv("TMUX_PANE", "%7")
 	t.Setenv("TEAMUP_TEST_TMUX_LOG", logPath)
+	t.Setenv("TEAMUP_TEST_TMUX_PID", fmt.Sprint(os.Getppid()))
 
 	submitter, err := NewTmuxSubmitterFromEnvironment(os.Getenv)
 	if err != nil {
@@ -69,7 +71,7 @@ esac
 		t.Fatal(err)
 	}
 	calls, err := os.ReadFile(logPath)
-	if err != nil || string(calls) != "display-message -p -t %7 #{pane_id}\nload-buffer -b teamup-00000000000000000000000001 -\npaste-buffer -p -d -b teamup-00000000000000000000000001 -t %7\nsend-keys -t %7 Enter\n" {
+	if err != nil || string(calls) != "display-message -p -t %7 #{pane_id} #{pane_pid}\nload-buffer -b teamup-00000000000000000000000001 -\npaste-buffer -p -d -b teamup-00000000000000000000000001 -t %7\nsend-keys -t %7 Enter\n" {
 		t.Fatalf("calls = %q, err=%v", calls, err)
 	}
 	t.Setenv("TEAMUP_TEST_TMUX_FAIL", "paste-buffer")
