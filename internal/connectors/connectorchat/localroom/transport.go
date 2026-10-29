@@ -144,15 +144,22 @@ func requestReader(ctx context.Context, client *http.Client, method, path string
 // Terminal attachment outcomes. They are final for one Room: recovery is a
 // new explicit join and a new Room, never a reconnect loop.
 var (
-	ErrNotEnrolled     = errors.New("this conversation has not joined the Teamup room")
-	ErrMemberDismissed = errors.New("this conversation's Teamup member is dismissed")
-	ErrManagedOwned    = errors.New("this conversation's Teamup member is under managed control")
-	ErrReplaced        = errors.New("Another connection took over this member.")
-	ErrTeamupUpdated   = errors.New("Teamup was updated. Restart this app to reconnect.")
+	ErrNotEnrolled           = errors.New("this conversation has not joined the Teamup room")
+	ErrMemberDismissed error = &terminalCodeError{code: "not_a_member", message: "this conversation's Teamup member is dismissed"}
+	ErrManagedOwned          = errors.New("this conversation's Teamup member is under managed control")
+	ErrReplaced        error = &terminalCodeError{code: "replaced", message: "Another connection took over this member."}
+	ErrTeamupUpdated         = errors.New("Teamup was updated. Restart this app to reconnect.")
 	// ErrRoomNeedsUpdate matches the local refusal of a room below this
 	// client's own minimum (connectorprotocol.CheckRoom).
 	ErrRoomNeedsUpdate error = &connectorprotocol.RoomTooOldError{}
 )
+
+// A terminal connection outcome keeps its canonical room code when carried
+// through a fence or wrapped by Run, including when it arrived on the stream.
+type terminalCodeError struct{ code, message string }
+
+func (failure *terminalCodeError) Error() string        { return failure.message }
+func (failure *terminalCodeError) APIErrorCode() string { return failure.code }
 
 // AttachmentTerminalCause shares definite bootstrap refusal classification
 // with adapter-owned room engines. Only a structured HTTP 409 is authority;
