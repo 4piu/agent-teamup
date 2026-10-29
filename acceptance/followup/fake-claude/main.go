@@ -1,0 +1,166 @@
+//go:build acceptance
+
+// fake-claude stands in for `claude --print --input-format stream-json
+// --output-format stream-json` for the P6-1 host cases (host.md §9). It
+// records each launch (argv, the TEAMUP_MANAGED_* environment, folder) under
+// records/ beside its executable; answers list_models, get_settings and
+// apply_flag_settings; starts the --mcp-config server as an MCP client, as
+// Claude Code does; emits system init with its session ID, and an assistant
+// and a result frame per user frame; creates its transcript file so a second
+// Start resumes. No model is called.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+var out = json.NewEncoder(os.Stdout)
+var outMu sync.Mutex
+
+func emit(v any) {
+	outMu.Lock()
+	defer outMu.Unlock()
+	_ = out.Encode(v)
+}
+
+func flag(args []string, name string) (string, bool) {
+	for i, a := range args {
+		if a == name && i+1 < len(args) {
+			return args[i+1], true
+		}
+	}
+	return "", false
+}
+
+func main() {
+	args := os.Args[1:]
+	self, _ := os.Executable()
+	records := filepath.Join(filepath.Dir(self), "records")
+	_ = os.MkdirAll(records, 0o700)
+	cwd, _ := os.Getwd()
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "TEAMUP_MANAGED_") {
+			k, v, _ := strings.Cut(kv, "=")
+			env[k] = v
+		}
+	}
+	rec, _ := json.Marshal(map[string]any{"args": args, "env": env, "cwd": cwd, "pid": os.Getpid(), "at": time.Now().UTC().Format(time.RFC3339Nano)})
+	_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("launch-%d-%d.json", time.Now().UnixNano(), os.Getpid())), rec, 0o600)
+
+	model, effort := "sonnet", "medium"
+	if m, ok := flag(args, "--model"); ok {
+		model = m
+	}
+	if e, ok := flag(args, "--effort"); ok {
+		effort = e
+	}
+	session, _ := flag(args, "--session-id")
+	if r, ok := flag(args, "--resume"); ok {
+		session = r
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if cfg, ok := flag(args, "--mcp-config"); ok {
+		var doc struct {
+			MCPServers map[string]struct {
+				Command string   `json:"command"`
+				Args    []string `json:"args"`
+			} `json:"mcpServers"`
+		}
+		if json.Unmarshal([]byte(cfg), &doc) == nil {
+			for _, server := range doc.MCPServers {
+				cmd := exec.CommandContext(ctx, server.Command, server.Args...)
+				cmd.Env = os.Environ()
+				cmd.Stderr = os.Stderr
+				client := mcp.NewClient(&mcp.Implementation{Name: "fake-claude", Version: "1"}, nil)
+				if s, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil); err == nil {
+					defer s.Close()
+				} else {
+					fmt.Fprintln(os.Stderr, "fake-claude: MCP server:", err)
+				}
+			}
+		}
+	}
+	if session != "" {
+		home := os.Getenv("CLAUDE_CONFIG_DIR")
+		if home == "" {
+			h, _ := os.UserHomeDir()
+			home = filepath.Join(h, ".claude")
+		}
+		slug := regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(cwd, "-")
+		dir := filepath.Join(home, "projects", slug)
+		_ = os.MkdirAll(dir, 0o700)
+		transcript := filepath.Join(dir, session+".jsonl")
+		if _, err := os.Stat(transcript); err != nil {
+			line, _ := json.Marshal(map[string]any{"type": "user", "cwd": cwd, "sessionId": session, "message": map[string]any{"role": "user", "content": "fixture"}})
+			_ = os.WriteFile(transcript, append(line, '\n'), 0o600)
+		}
+		emit(map[string]any{"type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": []string{}})
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 1<<16), 1<<20)
+	for scanner.Scan() {
+		var frame struct {
+			Type      string          `json:"type"`
+			RequestID string          `json:"request_id"`
+			Request   json.RawMessage `json:"request"`
+			UUID      string          `json:"uuid"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &frame) != nil {
+			continue
+		}
+		switch frame.Type {
+		case "control_request":
+			var req struct {
+				Subtype  string `json:"subtype"`
+				Settings struct {
+					Model       *string `json:"model"`
+					EffortLevel *string `json:"effortLevel"`
+				} `json:"settings"`
+			}
+			_ = json.Unmarshal(frame.Request, &req)
+			var resp any
+			switch req.Subtype {
+			case "list_models":
+				resp = map[string]any{"models": []map[string]any{
+					{"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet", "supportsEffort": true, "supportedEffortLevels": []string{"low", "medium", "high"}},
+					{"value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku", "supportsEffort": false, "supportedEffortLevels": []string{}},
+				}}
+			case "get_settings":
+				applied := map[string]any{"model": model, "effort": effort}
+				if model == "haiku" {
+					applied["effort"] = nil
+				}
+				resp = map[string]any{"effective": map[string]any{}, "sources": []any{}, "applied": applied}
+			case "apply_flag_settings":
+				if req.Settings.Model != nil {
+					model = *req.Settings.Model
+				}
+				if req.Settings.EffortLevel != nil {
+					effort = *req.Settings.EffortLevel
+				}
+			}
+			response := map[string]any{"subtype": "success", "request_id": frame.RequestID}
+			if resp != nil {
+				response["response"] = resp
+			}
+			emit(map[string]any{"type": "control_response", "response": response})
+		case "user":
+			emit(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
+			emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": session, "user_message_uuid": frame.UUID})
+		}
+	}
+}

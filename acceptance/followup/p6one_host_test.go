@@ -1,0 +1,256 @@
+//go:build acceptance && p6one
+
+package followup
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Host-side P6-1 cases: the real session-manager host with its Claude Code
+// adapter, `claude` replaced by fake-claude through the plugin section's
+// claude_binary (host.md §9; Codex-Go-Dev-3 msg_hg4zqg8nb58bcbzjt6gfhg8v8m).
+// No model is called.
+
+type p6RealHost struct {
+	f       *fixture
+	owner   string
+	hostID  string
+	records string
+}
+
+func newP6RealHost(t *testing.T) *p6RealHost {
+	t.Helper()
+	f := newFixture(t)
+	f.installSessionManager()
+	dir := filepath.Join(f.root, "fakeclaude")
+	f.goBuildTagged(".", filepath.Join(dir, "claude"), "./acceptance/followup/fake-claude", "acceptance")
+	section, _ := json.Marshal(map[string]any{"claude_binary": filepath.Join(dir, "claude")})
+	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	tpl, _ := json.Marshal(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": "sonnet", "reasoning_effort": "medium"}})
+	f.writeCfg("templates.json", string(tpl))
+	f.up()
+	f.must("plugin", "enable", sessionManagerID, "--json")
+	h := &p6RealHost{f: f, owner: f.operator(), records: filepath.Join(dir, "records")}
+	var hosts struct {
+		Hosts []struct {
+			HostID string          `json:"host_id"`
+			Report json.RawMessage `json:"report"`
+		} `json:"hosts"`
+	}
+	f.waitFor(30*time.Second, func() bool {
+		res := f.do(http.MethodGet, "/v1/hosts", h.owner, nil)
+		if res.Status != http.StatusOK || json.Unmarshal(res.Body, &hosts) != nil {
+			return false
+		}
+		return len(hosts.Hosts) == 1 && string(hosts.Hosts[0].Report) != "null"
+	}, "the session-manager host listed with its capability report")
+	h.hostID = hosts.Hosts[0].HostID
+	return h
+}
+
+func (h *p6RealHost) waitCommand(member, id string, within time.Duration) p6Command {
+	h.f.t.Helper()
+	var cmd p6Command
+	h.f.waitFor(within, func() bool {
+		h.f.do(http.MethodGet, "/v1/workers/"+member+"/commands/"+id, h.owner, nil).decode(h.f.t, &cmd)
+		return cmd.State != "pending"
+	}, "command "+id+" to finish")
+	return cmd
+}
+
+type p6Worker struct {
+	State  string  `json:"state"`
+	Model  *string `json:"model"`
+	Effort *string `json:"effort"`
+	HostID string  `json:"host_id"`
+}
+
+func (h *p6RealHost) worker(member string) *p6Worker {
+	h.f.t.Helper()
+	var doc struct {
+		Worker *p6Worker `json:"worker"`
+	}
+	h.f.do(http.MethodGet, "/v1/members/"+member, h.owner, nil).decode(h.f.t, &doc)
+	return doc.Worker
+}
+
+func (h *p6RealHost) waitState(member, state string, within time.Duration) {
+	h.f.t.Helper()
+	h.f.waitFor(within, func() bool { w := h.worker(member); return w != nil && w.State == state }, "worker state "+state)
+}
+
+type p6Launch struct {
+	Args []string          `json:"args"`
+	Env  map[string]string `json:"env"`
+	PID  int               `json:"pid"`
+}
+
+// launches returns the managed launches (not the model-free probes), oldest first.
+func (h *p6RealHost) launches() []p6Launch {
+	h.f.t.Helper()
+	files, _ := filepath.Glob(filepath.Join(h.records, "launch-*.json"))
+	sort.Strings(files)
+	var out []p6Launch
+	for _, file := range files {
+		data, _ := os.ReadFile(file)
+		var l p6Launch
+		if json.Unmarshal(data, &l) == nil && l.Env["TEAMUP_MANAGED_MEMBER"] != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func argValue(args []string, name string) (string, bool) {
+	for i, a := range args {
+		if a == name && i+1 < len(args) {
+			return args[i+1], true
+		}
+	}
+	return "", false
+}
+
+func (h *p6RealHost) create(name, model string, effort any) p6Created {
+	h.f.t.Helper()
+	body := map[string]any{"kind": "create", "idempotency_key": "p6h-" + name, "args": map[string]any{
+		"host": h.hostID, "template": "claude-worker", "folder": h.f.project, "model": model, "effort": effort, "display_name": name, "description": ""}}
+	res := h.f.do(http.MethodPost, "/v1/workers", h.owner, body)
+	if res.Status != http.StatusCreated {
+		h.f.t.Fatalf("create = %d %s", res.Status, res.Body)
+	}
+	var c p6Created
+	res.decode(h.f.t, &c)
+	return c
+}
+
+// C-1, B1, B13 (host.md §8/§9, connector.md §1, R-16..R-18): a create on the
+// real host starts Claude Code with §9's exact argv and §8's environment; its
+// managed connector attaches (the member is online) and the worker runs.
+func TestP6HostCreateStartsManagedClaude(t *testing.T) {
+	h := newP6RealHost(t)
+	c := h.create("hc-worker", "sonnet", "medium")
+	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
+		t.Fatalf("the create ends done: %+v", cmd)
+	}
+	h.waitState(c.MemberID, "running", 30*time.Second)
+	launches := h.launches()
+	if len(launches) != 1 {
+		t.Fatalf("one managed launch, got %d", len(launches))
+	}
+	l := launches[0]
+	for _, want := range []string{"--print", "--verbose", "--strict-mcp-config"} {
+		found := false
+		for _, a := range l.Args {
+			found = found || a == want
+		}
+		if !found {
+			t.Errorf("Start's argv carries %s: %q", want, l.Args)
+		}
+	}
+	for flag, want := range map[string]string{"--input-format": "stream-json", "--output-format": "stream-json", "--model": "sonnet", "--effort": "medium"} {
+		if got, _ := argValue(l.Args, flag); got != want {
+			t.Errorf("Start's %s is %q, want %q: %q", flag, got, want, l.Args)
+		}
+	}
+	core := filepath.Join(h.f.project, ".teamup", "programs", "core", "teamup-core")
+	wantMCP := `{"mcpServers":{"teamup":{"command":"` + core + `","args":["connector","claude","mcp","--managed"]}}}`
+	if got, _ := argValue(l.Args, "--mcp-config"); got != wantMCP {
+		t.Errorf("--mcp-config is exactly %s, got %s", wantMCP, got)
+	}
+	if got, _ := argValue(l.Args, "--allowedTools"); !strings.Contains(got, "mcp__teamup__*") {
+		t.Errorf("--allowedTools includes mcp__teamup__*: %q", got)
+	}
+	session, ok := argValue(l.Args, "--session-id")
+	if !ok || !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(session) {
+		t.Errorf("a new conversation starts with --session-id <UUID v4>: %q", l.Args)
+	}
+	if l.Env["TEAMUP_MANAGED_MEMBER"] != c.MemberID || l.Env["TEAMUP_MANAGED_SUBJECT"] != "claude-code-session-v1:"+session ||
+		!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(l.Env["TEAMUP_MANAGED_NONCE"]) || !filepath.IsAbs(l.Env["TEAMUP_MANAGED_LINK"]) {
+		t.Errorf("§8's four variables: %v", l.Env)
+	}
+	online := false
+	for _, m := range h.f.members(h.owner) {
+		online = online || (m.ID == c.MemberID && m.Presence == "online")
+	}
+	if !online {
+		t.Errorf("the managed connector attached: the member is online")
+	}
+}
+
+// C-3 (R-29, host.md §9): Stop ends the app and the worker is stopped; Start
+// launches again and resumes the same conversation.
+func TestP6HostStopStartResumes(t *testing.T) {
+	h := newP6RealHost(t)
+	c := h.create("hs-worker", "sonnet", "medium")
+	h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second)
+	h.waitState(c.MemberID, "running", 30*time.Second)
+	first := h.launches()[0]
+	session, _ := argValue(first.Args, "--session-id")
+	cmd := func(kind string) p6Command {
+		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": kind, "args": map[string]any{}, "idempotency_key": "p6h-" + kind})
+		var admitted p6Command
+		res.decode(t, &admitted)
+		return h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second)
+	}
+	if got := cmd("stop"); got.State != "done" {
+		t.Fatalf("stop ends done: %+v", got)
+	}
+	h.waitState(c.MemberID, "stopped", 30*time.Second)
+	if _, err := os.Stat(filepath.Join("/proc", itoa(first.PID))); err == nil {
+		t.Errorf("Stop ends the app process (pid %d still exists)", first.PID)
+	}
+	if got := cmd("start"); got.State != "done" {
+		t.Fatalf("start ends done: %+v", got)
+	}
+	h.waitState(c.MemberID, "running", 30*time.Second)
+	all := h.launches()
+	if len(all) != 2 {
+		t.Fatalf("two managed launches, got %d", len(all))
+	}
+	if got, _ := argValue(all[1].Args, "--resume"); got != session {
+		t.Errorf("the second Start resumes the same conversation (--resume %s): %q", session, all[1].Args)
+	}
+}
+
+// C-11, D1 (R-27, R-15, host.md §9): the capability report lists list_models'
+// choices; a change to another offered model is done and read back; a model
+// not offered is refused with its text.
+func TestP6HostModelChoices(t *testing.T) {
+	h := newP6RealHost(t)
+	res := h.f.do(http.MethodGet, "/v1/hosts", h.owner, nil)
+	if !strings.Contains(string(res.Body), `{"model":"sonnet","efforts":["low","medium","high"]}`) || !strings.Contains(string(res.Body), `{"model":"haiku","efforts":[]}`) {
+		t.Errorf("the capability report lists the app's models and levels from list_models: %s", res.Body)
+	}
+	c := h.create("hm-worker", "sonnet", "medium")
+	h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second)
+	h.waitState(c.MemberID, "running", 30*time.Second)
+	change := func(model string, effort any) p6Command {
+		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": "change_model", "args": map[string]any{"model": model, "effort": effort}, "idempotency_key": "p6h-cm-" + model})
+		var admitted p6Command
+		res.decode(t, &admitted)
+		return h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second)
+	}
+	if got := change("haiku", nil); got.State != "done" {
+		t.Errorf("a change to an offered model ends done: %+v", got)
+	}
+	if w := h.worker(c.MemberID); w == nil || w.Model == nil || *w.Model != "haiku" || w.Effort != nil {
+		t.Errorf("the card shows the read-back pair haiku / no effort: %+v", w)
+	}
+	got := change("nope", nil)
+	if got.State != "refused" || got.ResultText == nil || !regexp.MustCompile(`^.+ doesn't offer the model nope\. Choose one of the models it lists\.$`).MatchString(*got.ResultText) {
+		t.Errorf("a model not offered is refused `<App> doesn't offer the model nope. Choose one of the models it lists.`: %+v %v", got, got.ResultText)
+	}
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
