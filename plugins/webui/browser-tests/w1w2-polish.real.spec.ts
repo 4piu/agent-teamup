@@ -1,0 +1,75 @@
+import {expect,test,type Page,type Locator} from "@playwright/test";
+import {dirname,resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
+import {W6RealRoom} from "./w6-real-fixture";
+import {settings,entry,draft,changed,profile,pairW1W2FromTerminal} from "./w1w2-helpers";
+const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
+let room:W6RealRoom,operator="",humanLease="";
+test.beforeEach(async({},info)=>{
+ room=new W6RealRoom(`polish-${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g,"_")}`,root);await room.start(root);
+ const op=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:false,connector_protocol:1});expect(op.status,"setup: scratch operator").toBe(201);operator=op.body.session_handle;
+});
+test.afterEach(async()=>{try{if(operator&&room?.roomID)expect((await room.coreCall("DELETE","/v1/session",undefined,operator)).status).toBe(204);}finally{operator="";if(humanLease){await room.coreCall("DELETE","/v1/session",undefined,humanLease);humanLease="";}if(room)await room.cleanup();}});
+async function open(page:Page){await pairW1W2FromTerminal(page,room.launchURL,()=>room.browserOutput);await expect(page.locator(".connection"),"setup: real stream open").toHaveAttribute("data-state","connected");}
+async function capture(page:Page,name:string){await test.info().attach(name,{body:await page.screenshot(),contentType:"image/png"});}
+async function width(field:Locator,reference:Locator,standardMax?:number){
+ const actual=await field.boundingBox(),control=await reference.boundingBox();
+ expect(actual,"setup: visible textarea").toBeTruthy();expect(control,"setup: panel reference control").toBeTruthy();
+ const expected=standardMax===undefined?control!.width:Math.min(control!.width,standardMax);
+ expect.soft(Math.abs(actual!.x-control!.x),"P-3: textarea starts at control column").toBeLessThanOrEqual(1);
+ expect.soft(Math.abs(actual!.width-expected),"P-3: textarea uses standard control width").toBeLessThanOrEqual(1);
+}
+// Oracles: frozen P7 polish table, dev-notes 1239aab. One case per row and eligible viewport.
+test("P-1 R-4 changed-elsewhere uses existing inline warning styling",async({page})=>{
+ await open(page);const panel=await settings(page),row=entry(panel,"display_name");await draft(row,"Keep my draft");room.teamup("config","set","connection_timeout_ms","92000");
+ const notice=row.getByText(changed,{exact:true});await expect(notice).toBeVisible();await expect(row.getByRole("textbox")).toHaveValue("Keep my draft");
+ const invalid=entry(panel,"connection_timeout_ms");await draft(invalid,-1);await invalid.getByRole("button",{name:"Save",exact:true}).click();
+ const refusal=invalid.locator(".validation-error");await expect(refusal).toBeVisible();await capture(page,"P-1-warning-and-refusal");
+ expect(await notice.evaluate(el=>getComputedStyle(el).color),"P-1: same computed ink as actual inline refusal").toBe(await refusal.evaluate(el=>getComputedStyle(el).color));
+});
+test("P-2 R-15 away label and minutes control stay on one desktop line",async({page})=>{
+ await open(page);const popover=await profile(page),select=popover.getByRole("combobox",{name:"Set me away after",exact:true});await expect(select).toBeVisible();
+ const geometry=await select.evaluate(el=>{const label=el.closest("label")!,walker=document.createTreeWalker(label,NodeFilter.SHOW_TEXT);let text:Node|null=null;while((text=walker.nextNode())){if(text.textContent?.includes("Set me away after"))break;}if(!text)throw new Error("Away label text is absent");
+ const range=document.createRange();range.selectNodeContents(text);const box=el.getBoundingClientRect();return {label:[...range.getClientRects()].map(r=>({y:r.y,height:r.height,right:r.right})),control:{x:box.x,y:box.y,bottom:box.bottom}};});
+ await capture(page,"P-2-away-line");expect(geometry.label,"P-2: label itself is one line").toHaveLength(1);
+ expect(geometry.label[0].y,"P-2: label overlaps control line").toBeLessThan(geometry.control.bottom);expect(geometry.label[0].y+geometry.label[0].height).toBeGreaterThan(geometry.control.y);
+ expect(geometry.label[0].right,"P-2: control follows label").toBeLessThanOrEqual(geometry.control.x+1);
+});
+test("P-3 R-5 room and channel instruction textareas use panel control width",async({page})=>{
+ await open(page);const panel=await settings(page),field=panel.getByRole("textbox",{name:"Room instructions",exact:true});await field.scrollIntoViewIfNeeded();await capture(page,"P-3-room-width");
+ const column=field.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," ui-form-control ")][1]');
+ const standardMax=await entry(panel,"display_name").getByRole("textbox").evaluate(el=>parseFloat(getComputedStyle(el).maxWidth));
+ expect(standardMax,"setup: standard input has a finite control-width cap").toBeGreaterThan(0);await width(field,column,standardMax);
+ await page.keyboard.press("Escape");const snap=await room.coreCall<{channels:Array<{id:string;name:string}>}>("GET","/v1/snapshot",undefined,operator);expect(snap.status).toBe(200);
+ if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Channels",exact:true}).click();
+ await page.locator(".channel-button").filter({hasText:`# ${snap.body.channels[0].name}`}).click();await page.getByRole("button",{name:"Edit channel",exact:true}).click();
+ const channel=page.getByRole("textbox",{name:"Instruction",exact:true});await channel.scrollIntoViewIfNeeded();await capture(page,"P-3-channel-width");await width(channel,page.getByRole("textbox",{name:"Description",exact:true}));
+});
+test("P-4 R-3 Reload results stay in Settings header across every tab for ten seconds",async({page})=>{
+ await open(page);const panel=await settings(page),header=panel.locator(":scope > header"),file=resolve(room.project,".teamup/config/settings.json");
+ for(const outcome of ["unchanged","applied","refused"] as const){
+  if(outcome!=="unchanged"){mkdirSync(dirname(file),{recursive:true});let original;try{original=JSON.parse(readFileSync(file,"utf8"));}catch(error){if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;original={format_version:2};}writeFileSync(file,JSON.stringify({...original,connection_timeout_ms:outcome==="applied"?92000:"broken"}));}
+  const result=outcome==="unchanged"?"Nothing changed.":outcome==="applied"?"Reloaded.":"Reload refused:";
+  const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/api/v1/config:reload")&&r.request().method()==="POST");await header.getByRole("button",{name:"Reload",exact:true}).click();
+  expect((await(await response).json()).outcome,"setup: real Reload outcome").toBe(outcome);await expect(panel).toContainText(result);const start=Date.now();
+  for(const tab of await panel.getByRole("tab").all()){await tab.click();await capture(page,`P-4-${outcome}-${await tab.innerText()}`);expect.soft(await header.innerText(),`P-4 ${outcome}: header result on ${await tab.innerText()}`).toContain(result);}
+  await page.waitForTimeout(Math.max(0,9000-(Date.now()-start)));expect.soft(await header.innerText(),`P-4 ${outcome}: visible before ten seconds`).toContain(result);
+  await expect(panel.getByText(result,{exact:outcome!=="refused"})).toHaveCount(0,{timeout:2500});await panel.getByRole("tab",{name:"General",exact:true}).click();
+ }
+});
+test("P-5 R-15 human presence appears once in detail and badge contains only a dot",async({page})=>{
+ // Establish the human presence before either the browser snapshot or live snapshot.
+ const present=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:true,connector_protocol:1});expect(present.status).toBe(201);humanLease=present.body.session_handle;
+ // Real observer credentials make the room human another member, rather than self.
+ // Return the real core snapshot verbatim; no member or presence data is synthesized.
+ await page.route(url=>url.pathname.endsWith("/api/v1/snapshot"),async route=>{
+  const response=await room.coreCall("GET","/v1/snapshot",undefined,operator);expect(response.status,"setup: observer snapshot").toBe(200);await route.fulfill({status:response.status,json:response.body});
+ });
+ await open(page);const snap=await room.coreCall<{members:Array<{id:string;kind:string;display_name:string;presence:string}>}>("GET","/v1/members",undefined,operator);expect(snap.status).toBe(200);
+ const human=snap.body.members.find(m=>m.kind==="human")!;expect(human,"setup: real room human").toBeTruthy();expect(human.presence).toBe("online");
+ if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Members",exact:true}).click();
+ const row=page.locator("#roster-panel .person").filter({has:page.getByText(human.display_name,{exact:true})});await expect(row).toHaveCount(1);await expect(row.locator(".member-presence")).toContainText("Online");await capture(page,"P-5-person-presence");
+ expect.soft((await row.innerText()).match(/\bOnline\b/g),"P-5: Online occurs once").toHaveLength(1);await expect(row.locator(".person-badge"),"P-5: badge contains no word").toHaveText("");
+ await expect(row.locator(".person-badge i, .person-badge .ui-badge-dot, .person-badge .declared-status-dot, .person-badge .presence-dot"),"P-5: dot remains").toHaveCount(1);
+});
