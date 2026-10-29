@@ -37,6 +37,7 @@ type ProjectRepositoryConfig struct {
 	Now                     func() time.Time
 	Entropy                 io.Reader
 	OnDurableEventCommitted func()
+	OnHostSessionEnded      func(hostID, sessionID string)
 	ServiceSessionManager   *session.Manager
 	// Settings is copied and stored inertly. Nil selects project defaults.
 	Settings *settings.Settings
@@ -75,6 +76,7 @@ type ProjectRepository struct {
 	now                     func() time.Time
 	entropy                 io.Reader
 	onDurableEventCommitted func()
+	onHostSessionEnded      func(hostID, sessionID string)
 	serviceSessions         *session.Manager
 	serviceTerminals        map[string]struct{}
 	serviceTerminalCodes    map[string]string
@@ -142,7 +144,8 @@ func NewProjectRepository(
 	repository := &ProjectRepository{
 		store: store, registry: registry, serverInstanceID: serverInstanceID,
 		now: config.Now, entropy: config.Entropy, onDurableEventCommitted: config.OnDurableEventCommitted,
-		serviceSessions: config.ServiceSessionManager, serviceTerminals: make(map[string]struct{}),
+		onHostSessionEnded: config.OnHostSessionEnded,
+		serviceSessions:    config.ServiceSessionManager, serviceTerminals: make(map[string]struct{}),
 		serviceTerminalCodes: make(map[string]string),
 		servicePins:          make(map[string]servicePin),
 		serviceLaunches:      make(map[string]launchRecord),
@@ -369,6 +372,8 @@ func (repository *ProjectRepository) Enable(
 	pluginID string,
 	request EnableRequest,
 ) (EnablementResult, error) {
+	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	repository.admissionMu.Lock()
 	defer repository.admissionMu.Unlock()
 	if request.ExpectedRevision < 0 {
@@ -516,6 +521,7 @@ func (repository *ProjectRepository) enableLocked(
 		return EnablementResult{}, fmt.Errorf("commit plugin enablement: %w", err)
 	}
 	if fencedSessionID != "" {
+		repository.recordHostSessionEnd(ctx, candidate.ServiceID, fencedSessionID)
 		_, _ = repository.serviceSessions.RevokeID(fencedSessionID)
 	}
 	repository.notifyDurableEventCommitted(candidate)
@@ -529,6 +535,8 @@ func (repository *ProjectRepository) Disable(
 	actor session.Session,
 	pluginID string,
 ) (EnablementResult, error) {
+	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	repository.admissionMu.Lock()
 	defer repository.admissionMu.Unlock()
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
@@ -612,6 +620,7 @@ WHERE plugin_id = ? AND revision = ?`,
 		return EnablementResult{}, fmt.Errorf("commit plugin disablement: %w", err)
 	}
 	if fencedSessionID != "" {
+		repository.recordHostSessionEnd(ctx, candidate.ServiceID, fencedSessionID)
 		_, _ = repository.serviceSessions.RevokeID(fencedSessionID)
 	}
 	repository.notifyDurableEventCommitted(candidate)

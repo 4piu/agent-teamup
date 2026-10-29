@@ -93,12 +93,13 @@ type ProcessStatus struct {
 }
 
 type HostConfig struct {
-	ProjectID        string
-	SocketPath       string
-	StopGrace        time.Duration
-	BootstrapTimeout time.Duration
-	Now              func() time.Time
-	SchemaProblem    func(bundleID string) (string, bool)
+	OnHostSessionEnded func(hostID, sessionID string)
+	ProjectID          string
+	SocketPath         string
+	StopGrace          time.Duration
+	BootstrapTimeout   time.Duration
+	Now                func() time.Time
+	SchemaProblem      func(bundleID string) (string, bool)
 }
 
 // Host owns only processes that it started. It never persists or reconstructs
@@ -211,6 +212,11 @@ func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
 	if repository.store.ProjectID() != config.ProjectID || config.SocketPath == "" {
 		return nil, errors.New("plugin process host requires matching project and socket identity")
 	}
+	if config.OnHostSessionEnded != nil {
+		repository.mu.Lock()
+		repository.onHostSessionEnded = config.OnHostSessionEnded
+		repository.mu.Unlock()
+	}
 	if config.StopGrace == 0 {
 		config.StopGrace = DefaultPluginStopGrace
 	}
@@ -255,6 +261,8 @@ func (host *Host) beginTransition(pluginID, transition string) (func(), error) {
 // only after its complete bootstrap document has been written and the secret
 // bearing descriptor has been closed in the parent.
 func (host *Host) Start(ctx context.Context, actor session.Session, pluginID string) (ProcessStatus, error) {
+	ctx, deliverEnds := host.repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	if err := host.repository.authorizeOperatorCurrent(ctx, actor); err != nil {
 		return ProcessStatus{}, err
 	}
@@ -271,6 +279,8 @@ func (host *Host) Start(ctx context.Context, actor session.Session, pluginID str
 
 // Restart applies the bundle selected now. It also restarts a failed service.
 func (host *Host) Restart(ctx context.Context, actor session.Session, pluginID string) (ProcessStatus, error) {
+	ctx, deliverEnds := host.repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	if err := host.repository.authorizeOperatorCurrent(ctx, actor); err != nil {
 		return ProcessStatus{}, err
 	}
@@ -376,6 +386,8 @@ func (host *Host) Enable(
 	pluginID string,
 	request EnableRequest,
 ) (EnablementResult, error) {
+	ctx, deliverEnds := host.repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	release, err := host.beginTransition(pluginID, "enable")
 	if err != nil {
 		return EnablementResult{}, err
@@ -410,6 +422,8 @@ func (host *Host) Enable(
 }
 
 func (host *Host) Disable(ctx context.Context, actor session.Session, pluginID string) (EnablementResult, error) {
+	ctx, deliverEnds := host.repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	release, err := host.beginTransition(pluginID, "disable")
 	if err != nil {
 		return EnablementResult{}, err
@@ -530,7 +544,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		host.mu.Unlock()
 		readPipe.Close()
 		_ = host.repository.RevokeServiceSessionIfCurrent(
-			context.Background(), bootstrap.ServiceID, bootstrap.Issued.Session.ID, "process_start_failed",
+			context.WithoutCancel(ctx), bootstrap.ServiceID, bootstrap.Issued.Session.ID, "process_start_failed",
 		)
 		return ProcessStatus{}, fmt.Errorf("start plugin process: %w", err)
 	}
@@ -657,12 +671,14 @@ func bootstrapEnvironment(environment []string) []string {
 }
 
 func (host *Host) wait(process *ownedProcess) {
+	endContext, deliverEnds := host.repository.collectHostSessionEnds(context.Background())
+	defer deliverEnds()
 	waitErr := process.cmd.Wait()
 	// Close the sole writer after bounded pipe draining, before publishing
 	// exit/removing the generation. A successor may then open the same logs.
 	waitErr = errors.Join(waitErr, process.diagnostics.Close())
 	exitedAt := host.now().UTC()
-	fenceContext, cancelFence := context.WithTimeout(context.Background(), host.bootstrapTimeout)
+	fenceContext, cancelFence := context.WithTimeout(endContext, host.bootstrapTimeout)
 	// The stop reason is written under host.mu by a stop; it is copied under the same lock before anything else uses it.
 	host.mu.Lock()
 	stopReason := process.stopReason
@@ -727,6 +743,8 @@ func (host *Host) scheduleRecoveryLocked(process *ownedProcess) {
 }
 
 func (host *Host) recoverAfterDelay(pluginID, serviceID string, epoch uint64, attempt int) {
+	endContext, deliverEnds := host.repository.collectHostSessionEnds(context.Background())
+	defer deliverEnds()
 	delay := time.Duration(1<<(attempt-1)) * 200 * time.Millisecond
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -758,7 +776,7 @@ func (host *Host) recoverAfterDelay(pluginID, serviceID string, epoch uint64, at
 		return
 	}
 	host.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), host.bootstrapTimeout+host.stopGrace)
+	ctx, cancel := context.WithTimeout(endContext, host.bootstrapTimeout+host.stopGrace)
 	// Recovery relaunches the launched bundle unchanged.
 	_, err := host.startSerialized(ctx, pluginID, LaunchRecovery)
 	cancel()
@@ -904,6 +922,8 @@ func (host *Host) overlayRuntime(status *PluginStatus) {
 }
 
 func (host *Host) Stop(ctx context.Context, actor session.Session, pluginID string) (ProcessStatus, error) {
+	ctx, deliverEnds := host.repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	if err := host.repository.authorizeOperatorCurrent(ctx, actor); err != nil {
 		return ProcessStatus{}, err
 	}
@@ -1020,6 +1040,8 @@ func (host *Host) StartAutomatic(ctx context.Context) map[string]error {
 // startAutomatic launches one service for the server start. The first launch
 // in a server instance uses the selected bundle.
 func (host *Host) startAutomatic(ctx context.Context, pluginID string) (ProcessStatus, error) {
+	ctx, deliverEnds := host.repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	release, err := host.beginTransition(pluginID, "server_start")
 	if err != nil {
 		return ProcessStatus{}, err
@@ -1045,6 +1067,8 @@ func (host *Host) recordFailure(pluginID, serviceID, code string) {
 }
 
 func (host *Host) ReapExpired(ctx context.Context) error {
+	ctx, deliverEnds := host.repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	if err := host.repository.ReapExpiredServiceSessions(ctx); err != nil {
 		return err
 	}
@@ -1102,6 +1126,8 @@ func (host *Host) BeginDrain() bool {
 // retained survivors under the caller's common deadline. Every room stop
 // uses server_stop; the worker host owns restart policy.
 func (host *Host) Shutdown(ctx context.Context) error {
+	ctx, deliverEnds := host.repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	code := "server_stop"
 	host.BeginDrain()
 	host.lifecycleMu.Lock()

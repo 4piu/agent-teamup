@@ -302,18 +302,22 @@ func existingDismissalOutcomeTx(ctx context.Context, tx *sql.Tx, member Member, 
 // control outbox, and the
 // event. It returns the revoked session IDs for after-commit cleanup.
 func (r *Repository) cutoffTx(ctx context.Context, tx *sql.Tx, actor Actor, member Member, kind, scope string,
-	revisionConfirmed *int64, deleteNative bool) (DismissalOutcome, []string, error) {
+	revisionConfirmed *int64, deleteNative bool, commandIDs ...string) (DismissalOutcome, []string, error) {
 	now := r.now().UnixMicro()
+	var commandID any
+	if len(commandIDs) > 0 && commandIDs[0] != "" {
+		commandID = commandIDs[0]
+	}
 	dismissalID, err := r.generateID("dsm")
 	if err != nil {
 		return DismissalOutcome{}, nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO member_dismissals(
 dismissal_id, member_id, kind, actor_scope, revision_confirmed, delete_native_session,
-epoch_before, epoch_after, created_at_us, delivery_disposition, notice_disposition
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'entries_closed', 'created')`,
+epoch_before, epoch_after, created_at_us, command_id, delivery_disposition, notice_disposition
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'entries_closed', 'created')`,
 		dismissalID, member.ID, kind, scope, revisionConfirmed, deleteNative,
-		member.AuthorityEpoch, member.AuthorityEpoch+1, now); err != nil {
+		member.AuthorityEpoch, member.AuthorityEpoch+1, now, commandID); err != nil {
 		return DismissalOutcome{}, nil, fmt.Errorf("record dismissal: %w", err)
 	}
 	if err := r.faultAfterCutoffStep("record"); err != nil {

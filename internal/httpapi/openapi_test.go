@@ -61,6 +61,10 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		t.Fatal(err)
 	}
 	expected := map[string][]string{
+		"/v1/workers":                                                 {"post"},
+		"/v1/workers/{member_id}/commands":                            {"post", "get"},
+		"/v1/hosts/self/commands":                                     {"get"},
+		"/v1/hosts/self/commands/{command_id}:result":                 {"post"},
 		"/v1/hosts":                                                   {"get"},
 		"/v1/hosts/self":                                              {"put"},
 		"/v1/hosts/self/workers/{member_id}":                          {"put"},

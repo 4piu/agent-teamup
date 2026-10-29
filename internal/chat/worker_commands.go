@@ -1,0 +1,671 @@
+package chat
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+type CreateWorkerRequest struct {
+	Kind           string          `json:"kind"`
+	Args           json.RawMessage `json:"args"`
+	IdempotencyKey string          `json:"idempotency_key"`
+}
+
+type CreateWorkerArgs struct {
+	Host        string  `json:"host"`
+	Template    string  `json:"template"`
+	Folder      string  `json:"folder"`
+	Model       string  `json:"model"`
+	Effort      *string `json:"effort"`
+	DisplayName string  `json:"display_name"`
+	Description string  `json:"description"`
+}
+
+type AddExistingWorkerArgs struct {
+	Host         string `json:"host"`
+	Template     string `json:"template"`
+	Adapter      string `json:"adapter"`
+	Conversation string `json:"conversation"`
+	DisplayName  string `json:"display_name"`
+	Description  string `json:"description"`
+}
+
+// WorkerAdmission is the plain directory/template snapshot resolved by HTTP.
+// Live target-session admission is rechecked inside the room transaction.
+type WorkerAdmission struct {
+	Host            HostRef
+	HostName        string
+	ConnectedHosts  []HostRef
+	TemplateAdapter string
+}
+
+type WorkerCommandRequest struct {
+	Kind           string          `json:"kind"`
+	Args           json.RawMessage `json:"args"`
+	IdempotencyKey string          `json:"idempotency_key"`
+}
+
+type WorkerCommandSender struct {
+	Kind     string  `json:"kind"`
+	MemberID *string `json:"member_id"`
+}
+
+type WorkerCommand struct {
+	CommandID  string              `json:"command_id"`
+	MemberID   string              `json:"member_id"`
+	Kind       string              `json:"kind"`
+	Args       json.RawMessage     `json:"args"`
+	Sender     WorkerCommandSender `json:"sender"`
+	State      string              `json:"state"`
+	ResultText *string             `json:"result_text"`
+	Result     json.RawMessage     `json:"result,omitempty"`
+	CreatedAt  time.Time           `json:"created_at"`
+	FinishedAt *time.Time          `json:"finished_at"`
+}
+
+type CreateWorkerResponse struct {
+	MemberID string        `json:"member_id"`
+	Command  WorkerCommand `json:"command"`
+}
+
+type WorkerCommandPage struct {
+	Items   []WorkerCommand `json:"items"`
+	HasMore bool            `json:"has_more"`
+}
+
+type HostCommand struct {
+	CommandID string          `json:"command_id"`
+	MemberID  string          `json:"member_id"`
+	Kind      string          `json:"kind"`
+	Args      json.RawMessage `json:"args"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+type WorkerCommandResult struct {
+	Outcome string          `json:"outcome"`
+	Text    string          `json:"text"`
+	Result  json.RawMessage `json:"result,omitempty"`
+}
+
+const workerCommandSelect = `SELECT command_id,member_id,kind,args_json,sender_kind,sender_member_id,state,result_text,result_json,created_at_us,updated_at_us FROM worker_commands`
+
+func scanWorkerCommand(row interface{ Scan(...any) error }) (WorkerCommand, error) {
+	var command WorkerCommand
+	var sender, text, result sql.NullString
+	var args string
+	var created, updated int64
+	err := row.Scan(&command.CommandID, &command.MemberID, &command.Kind, &args, &command.Sender.Kind, &sender, &command.State, &text, &result, &created, &updated)
+	if err != nil {
+		return WorkerCommand{}, err
+	}
+	command.Args = json.RawMessage(args)
+	if sender.Valid {
+		command.Sender.MemberID = &sender.String
+	}
+	if text.Valid {
+		command.ResultText = &text.String
+	}
+	if result.Valid {
+		command.Result = json.RawMessage(result.String)
+	}
+	command.CreatedAt = time.UnixMicro(created).UTC()
+	if command.State != "pending" {
+		at := time.UnixMicro(updated).UTC()
+		command.FinishedAt = &at
+	}
+	return command, nil
+}
+
+func authorizeWorkerCommandTx(ctx context.Context, r *Repository, tx *sql.Tx, actor Actor) error {
+	if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
+		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrMemberDismissed) {
+			return workerError(403, "forbidden", "You can't control this worker.")
+		}
+		return err
+	}
+	return nil
+}
+
+func workerSender(actor Actor) WorkerCommandSender {
+	if actor.MemberID != "" {
+		id := actor.MemberID
+		return WorkerCommandSender{Kind: "member", MemberID: &id}
+	}
+	return WorkerCommandSender{Kind: "operator"}
+}
+
+func replayWorkerCommandTx(ctx context.Context, tx *sql.Tx, actor Actor, key string) (WorkerCommand, bool, error) {
+	sender := workerSender(actor)
+	command, err := scanWorkerCommand(tx.QueryRowContext(ctx, workerCommandSelect+` WHERE sender_kind=? AND sender_member_id IS ? AND idempotency_key=?`, sender.Kind, sender.MemberID, key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return WorkerCommand{}, false, nil
+	}
+	return command, err == nil, err
+}
+
+func (r *Repository) liveWorkerHostSessionTx(ctx context.Context, tx *sql.Tx, hostID string) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT s.session_id FROM plugin_service_current_sessions c
+JOIN plugin_service_sessions s ON s.session_id=c.session_id AND s.service_id=c.service_id
+JOIN plugin_enablements e ON e.service_id=s.service_id
+WHERE c.service_id=? AND s.server_instance_id=? AND s.status='active' AND s.expires_at_us>?
+AND e.enabled=1 AND e.revision=s.enablement_revision`, hostID, r.sessions.ServerInstanceID(), r.now().UnixMicro()).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+func (r *Repository) insertWorkerCommandTx(ctx context.Context, tx *sql.Tx, actor Actor, memberID, kind, key string, args json.RawMessage, hostID, admitted string, from *WorkerSubject) (WorkerCommand, error) {
+	id, err := r.generateID("cmd")
+	if err != nil {
+		return WorkerCommand{}, err
+	}
+	return r.insertWorkerCommandWithIDTx(ctx, tx, actor, id, memberID, kind, key, args, hostID, admitted, from)
+}
+
+func (r *Repository) insertWorkerCommandWithIDTx(ctx context.Context, tx *sql.Tx, actor Actor, id, memberID, kind, key string, args json.RawMessage, hostID, admitted string, from *WorkerSubject) (WorkerCommand, error) {
+	sender := workerSender(actor)
+	var namespace, value any
+	if from != nil {
+		namespace, value = from.Namespace, from.Value
+	}
+	now := r.now().UnixMicro()
+	_, err := tx.ExecContext(ctx, `INSERT INTO worker_commands(command_id,member_id,kind,args_json,
+rebind_from_namespace,rebind_from_value,sender_kind,sender_member_id,idempotency_key,state,target_host_id,admitted_session_id,created_at_us,updated_at_us)
+VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?)`, id, memberID, kind, string(args), namespace, value, sender.Kind, sender.MemberID, key, nullableText(hostID), nullableText(admitted), now, now)
+	if err != nil {
+		return WorkerCommand{}, fmt.Errorf("insert worker command: %w", err)
+	}
+	return scanWorkerCommand(tx.QueryRowContext(ctx, workerCommandSelect+` WHERE command_id=?`, id))
+}
+
+func (r *Repository) appendWorkerCommandEventTx(ctx context.Context, tx *sql.Tx, actor Actor, command WorkerCommand, hostID string) error {
+	seq, err := r.appendEventSequence(ctx, tx, actor, "worker.command", "member", command.MemberID, nil, nil)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE durable_events SET correlation_id=?,target_service_id=? WHERE sequence=?`, command.CommandID, nullableText(hostID), seq)
+	return err
+}
+
+func (r *Repository) finishWorkerCommandTx(ctx context.Context, tx *sql.Tx, id string, result WorkerCommandResult) (WorkerCommand, error) {
+	var structured any
+	if len(result.Result) > 0 {
+		structured = string(result.Result)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE worker_commands SET state=?,result_text=?,result_json=?,updated_at_us=max(updated_at_us,?) WHERE command_id=?`, result.Outcome, result.Text, structured, r.now().UnixMicro(), id); err != nil {
+		return WorkerCommand{}, err
+	}
+	return scanWorkerCommand(tx.QueryRowContext(ctx, workerCommandSelect+` WHERE command_id=?`, id))
+}
+
+func validWorkerName(name string) bool {
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 64 {
+		return false
+	}
+	for _, ch := range name {
+		if unicode.IsControl(ch) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Repository) CreateWorker(ctx context.Context, actor Actor, request CreateWorkerRequest, admission WorkerAdmission) (CreateWorkerResponse, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var response CreateWorkerResponse
+	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := authorizeWorkerCommandTx(ctx, r, tx, actor); err != nil {
+			return err
+		}
+		if command, found, err := replayWorkerCommandTx(ctx, tx, actor, request.IdempotencyKey); err != nil {
+			return err
+		} else if found {
+			response = CreateWorkerResponse{MemberID: command.MemberID, Command: command}
+			return nil
+		}
+		var args struct {
+			Host         string `json:"host"`
+			Template     string `json:"template"`
+			Adapter      string `json:"adapter"`
+			Conversation string `json:"conversation"`
+			DisplayName  string `json:"display_name"`
+			Description  string `json:"description"`
+		}
+		if err := json.Unmarshal(request.Args, &args); err != nil {
+			return workerError(400, "invalid_request", "args is invalid")
+		}
+		connected := false
+		for _, host := range admission.ConnectedHosts {
+			current, err := r.liveWorkerHostSessionTx(ctx, tx, host.HostID)
+			if err != nil {
+				return err
+			}
+			connected = connected || current != ""
+		}
+		if !connected {
+			return workerError(409, "no_host", "No worker host is connected.")
+		}
+		if admission.Host.HostID != args.Host || len(admission.Host.Adapters) == 0 {
+			return workerError(422, "unknown_value", "Unknown host: "+args.Host+".")
+		}
+		admitted, err := r.liveWorkerHostSessionTx(ctx, tx, args.Host)
+		if err != nil {
+			return err
+		}
+		if admitted == "" {
+			return workerError(409, "host_not_connected", "The host "+admission.HostName+" isn't connected.")
+		}
+		if !validWorkerName(args.DisplayName) {
+			return workerError(422, "input_invalid", "Names must be 1–64 characters with no control characters.")
+		}
+		var nameTaken bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM members WHERE status='active' AND display_name=?)`, args.DisplayName).Scan(&nameTaken); err != nil {
+			return err
+		}
+		if nameTaken {
+			return workerError(409, "name_taken", "A member called "+args.DisplayName+" already exists.")
+		}
+		if admission.TemplateAdapter == "" {
+			return workerError(422, "unknown_value", "Unknown template: "+args.Template+".")
+		}
+		adapter := admission.TemplateAdapter
+		if request.Kind == "add_existing" {
+			adapter = args.Adapter
+		}
+		namespace, ok := admission.Host.Adapters[adapter]
+		if !ok {
+			return workerError(400, "invalid_request", "args.adapter is invalid")
+		}
+		commandID, err := r.generateID("cmd")
+		if err != nil {
+			return err
+		}
+		subject := WorkerSubject{Namespace: namespace, Value: args.Conversation}
+		var from *WorkerSubject
+		if request.Kind == "create" {
+			subject.Value = "pending:" + commandID
+			from = &subject
+		}
+		// Direct insert, never adopt another live member through find-or-create.
+		memberID, err := r.generateID("mem")
+		if err != nil {
+			return err
+		}
+		now := r.now().UnixMicro()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO members(member_id,kind,display_name,description,status,created_at_us,updated_at_us) VALUES(?,'agent',?,?,'active',?,?)`, memberID, args.DisplayName, nullableText(args.Description), now, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_members(member_id,connector_namespace,connector_subject_value,control_mode) VALUES(?,?,?,'managed')`, memberID, subject.Namespace, subject.Value); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO channel_cohort_members(channel_id,member_id,added_at_us) SELECT channel_id,?,? FROM channels WHERE is_global=1`, memberID, now); err != nil {
+			return err
+		}
+		one := int64(1)
+		if err := r.appendEvent(ctx, tx, actor, "member.created", "member", memberID, &one, map[string]string{"connector_namespace": subject.Namespace}); err != nil {
+			return err
+		}
+		command, err := r.insertWorkerCommandWithIDTx(ctx, tx, actor, commandID, memberID, request.Kind, request.IdempotencyKey, request.Args, args.Host, admitted, from)
+		if err != nil {
+			return err
+		}
+		if err := r.appendWorkerCommandEventTx(ctx, tx, actor, command, args.Host); err != nil {
+			return err
+		}
+		response = CreateWorkerResponse{MemberID: memberID, Command: command}
+		return nil
+	})
+	if err == nil {
+		r.syncLiveMemberAfterCommitLocked(ctx, response.MemberID, true)
+	}
+	return response, err
+}
+
+type workerCutoff struct {
+	outcome DismissalOutcome
+	revoked []string
+}
+
+func (r *Repository) publishWorkerCutoffsLocked(ctx context.Context, cutoffs []workerCutoff) {
+	for _, cutoff := range cutoffs {
+		r.afterCutoffLocked(ctx, cutoff.outcome, cutoff.revoked)
+	}
+}
+
+func (r *Repository) notifyWorkerCutoffs(cutoffs *[]workerCutoff) {
+	for _, cutoff := range *cutoffs {
+		id := cutoff.outcome.Member.ID
+		r.memberDismissed(&id)
+	}
+}
+
+func (r *Repository) dismissBySystemTx(ctx context.Context, tx *sql.Tx, memberID, reason, commandID string) (workerCutoff, error) {
+	member, err := getMemberTx(ctx, tx, memberID, "")
+	if err != nil {
+		return workerCutoff{}, err
+	}
+	if member.Membership != MemberActive {
+		return workerCutoff{}, nil
+	}
+	outcome, revoked, err := r.cutoffTx(ctx, tx, Actor{}, member, "system", "system", nil, false, commandID)
+	return workerCutoff{outcome: outcome, revoked: revoked}, err
+}
+
+func (r *Repository) CreateWorkerCommand(ctx context.Context, actor Actor, memberID string, request WorkerCommandRequest) (WorkerCommand, error) {
+	var committed []workerCutoff
+	defer r.notifyWorkerCutoffs(&committed)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var command WorkerCommand
+	var cutoffs []workerCutoff
+	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := authorizeWorkerCommandTx(ctx, r, tx, actor); err != nil {
+			return err
+		}
+		if recorded, found, err := replayWorkerCommandTx(ctx, tx, actor, request.IdempotencyKey); err != nil {
+			return err
+		} else if found {
+			command = recorded
+			return nil
+		}
+		member, err := reportMemberTx(ctx, tx, memberID)
+		if err != nil {
+			return err
+		}
+		var mode string
+		if err := tx.QueryRowContext(ctx, `SELECT control_mode FROM agent_members WHERE member_id=?`, memberID).Scan(&mode); err != nil {
+			return err
+		}
+		roomKind := request.Kind == "pause" || request.Kind == "resume"
+		if mode == "byoc" && !roomKind && request.Kind != "remove" {
+			return workerError(409, "byoc_worker", "This agent runs outside Teamup. Start or stop it in its own app.")
+		}
+		var target, admitted string
+		if !roomKind && mode == "managed" {
+			err := tx.QueryRowContext(ctx, `SELECT host_id FROM worker_reports WHERE member_id=?`, memberID).Scan(&target)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			admitted, err = r.liveWorkerHostSessionTx(ctx, tx, target)
+			if err != nil {
+				return err
+			}
+			if admitted == "" && request.Kind != "remove" {
+				return workerError(409, "host_offline", "The worker's host is offline.")
+			}
+		}
+		var from *WorkerSubject
+		if request.Kind == "clear" {
+			from = &WorkerSubject{Namespace: member.ConnectorNamespace, Value: member.ConnectorSubjectValue}
+		}
+		command, err = r.insertWorkerCommandTx(ctx, tx, actor, memberID, request.Kind, request.IdempotencyKey, request.Args, target, admitted, from)
+		if err != nil {
+			return err
+		}
+		if roomKind {
+			if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET mail_paused=? WHERE member_id=?`, request.Kind == "pause", memberID); err != nil {
+				return err
+			}
+			command, err = r.finishWorkerCommandTx(ctx, tx, command.CommandID, WorkerCommandResult{Outcome: "done", Text: ""})
+			if err != nil {
+				return err
+			}
+		} else if request.Kind == "remove" {
+			cutoff, err := r.dismissBySystemTx(ctx, tx, memberID, "removed", command.CommandID)
+			if err != nil {
+				return err
+			}
+			cutoffs = append(cutoffs, cutoff)
+			if mode == "byoc" {
+				command, err = r.finishWorkerCommandTx(ctx, tx, command.CommandID, WorkerCommandResult{Outcome: "done", Text: "", Result: json.RawMessage(`{"type":"remove","conversation":"unchanged"}`)})
+				if err != nil {
+					return err
+				}
+			}
+		}
+		return r.appendWorkerCommandEventTx(ctx, tx, actor, command, target)
+	})
+	if err == nil {
+		committed = cutoffs
+		r.publishWorkerCutoffsLocked(ctx, cutoffs)
+		if len(cutoffs) == 0 {
+			r.syncLiveMemberAfterCommitLocked(ctx, memberID, true)
+		}
+	}
+	return command, err
+}
+
+func (r *Repository) ListWorkerCommands(ctx context.Context, actor Actor, memberID string, limit int, before string) (WorkerCommandPage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	page := WorkerCommandPage{Items: []WorkerCommand{}}
+	if limit == 0 {
+		limit = 50
+	}
+	if limit < 1 || limit > 100 {
+		return page, workerError(400, "invalid_request", "limit is invalid")
+	}
+	// Read under the same room lock; no dispatch stamp belongs on this path.
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	if err := authorizeWorkerCommandTx(ctx, r, tx, actor); err != nil {
+		return page, err
+	}
+	member, err := getMemberTx(ctx, tx, memberID, "")
+	if errors.Is(err, ErrNotFound) || err == nil && member.Kind != MemberAgent {
+		return page, workerError(404, "not_found", "No such worker.")
+	}
+	if err != nil {
+		return page, err
+	}
+	query := workerCommandSelect + ` WHERE member_id=?`
+	args := []any{memberID}
+	if before != "" {
+		var created int64
+		if err := tx.QueryRowContext(ctx, `SELECT created_at_us FROM worker_commands WHERE command_id=? AND member_id=?`, before, memberID).Scan(&created); errors.Is(err, sql.ErrNoRows) {
+			return page, workerError(400, "invalid_request", "before is invalid")
+		} else if err != nil {
+			return page, err
+		}
+		query += ` AND (created_at_us<? OR (created_at_us=? AND command_id<?))`
+		args = append(args, created, created, before)
+	}
+	query += ` ORDER BY created_at_us DESC,command_id DESC LIMIT ?`
+	args = append(args, limit+1)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		command, err := scanWorkerCommand(rows)
+		if err != nil {
+			return page, err
+		}
+		page.Items = append(page.Items, command)
+	}
+	if err := rows.Err(); err != nil {
+		return page, err
+	}
+	if len(page.Items) > limit {
+		page.HasMore = true
+		page.Items = page.Items[:limit]
+	}
+	return page, nil
+}
+
+func (r *Repository) ListPendingHostCommands(ctx context.Context, actor Actor, host HostRef) ([]HostCommand, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	items := []HostCommand{}
+	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := r.authorizeHostTx(ctx, tx, actor, host); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE worker_commands SET dispatched_session_id=? WHERE target_host_id=? AND state='pending'`, actor.SessionID, host.HostID); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT command_id,member_id,kind,args_json,created_at_us FROM worker_commands WHERE target_host_id=? AND state='pending' AND dispatched_session_id=? ORDER BY created_at_us,command_id`, host.HostID, actor.SessionID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item HostCommand
+			var args string
+			var created int64
+			if err := rows.Scan(&item.CommandID, &item.MemberID, &item.Kind, &args, &created); err != nil {
+				return err
+			}
+			item.Args = json.RawMessage(args)
+			item.CreatedAt = time.UnixMicro(created).UTC()
+			items = append(items, item)
+		}
+		return rows.Err()
+	})
+	return items, err
+}
+
+func equalWorkerResult(command WorkerCommand, result WorkerCommandResult) bool {
+	if command.State != result.Outcome || command.ResultText == nil || *command.ResultText != result.Text {
+		return false
+	}
+	var a, b any
+	if len(command.Result) > 0 {
+		if json.Unmarshal(command.Result, &a) != nil {
+			return false
+		}
+	}
+	if len(result.Result) > 0 {
+		if json.Unmarshal(result.Result, &b) != nil {
+			return false
+		}
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func (r *Repository) ApplyWorkerResult(ctx context.Context, actor Actor, host HostRef, commandID string, result WorkerCommandResult) error {
+	var committed []workerCutoff
+	defer r.notifyWorkerCutoffs(&committed)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var cutoffs []workerCutoff
+	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
+		if err := r.authorizeHostTx(ctx, tx, actor, host); err != nil {
+			return err
+		}
+		command, err := scanWorkerCommand(tx.QueryRowContext(ctx, workerCommandSelect+` WHERE command_id=?`, commandID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return workerError(404, "not_found", "No such command.")
+		}
+		if err != nil {
+			return err
+		}
+		var target sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT target_host_id FROM worker_commands WHERE command_id=?`, commandID).Scan(&target); err != nil {
+			return err
+		}
+		if target.String != host.HostID {
+			return workerError(409, "not_this_host", "This command was sent to another host.")
+		}
+		if equalWorkerResult(command, result) {
+			return nil
+		}
+		if command.State != "pending" && command.State != "unknown" && !(command.Kind == "remove" && command.State == "failed" && result.Outcome == "done") {
+			return workerError(409, "result_conflict", "This command already has a different result.")
+		}
+		command, err = r.finishWorkerCommandTx(ctx, tx, commandID, result)
+		if err != nil {
+			return err
+		}
+		if (command.Kind == "create" || command.Kind == "add_existing") && result.Outcome == "failed" {
+			cutoff, err := r.dismissBySystemTx(ctx, tx, command.MemberID, "create_failed", "")
+			if err != nil {
+				return err
+			}
+			if cutoff.outcome.Member.ID != "" {
+				cutoffs = append(cutoffs, cutoff)
+			}
+		}
+		return r.appendWorkerCommandEventTx(ctx, tx, actor, command, host.HostID)
+	})
+	if err == nil {
+		committed = cutoffs
+		r.publishWorkerCutoffsLocked(ctx, cutoffs)
+	}
+	return err
+}
+
+// ExpireHostCommands consumes the committed session-end fact, without calling
+// plugins or inferring worker state. A later admission/re-list always survives.
+func (r *Repository) ExpireHostCommands(ctx context.Context, hostID, sessionID string) error {
+	var committed []workerCutoff
+	defer r.notifyWorkerCutoffs(&committed)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var cutoffs []workerCutoff
+	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, workerCommandSelect+` WHERE target_host_id=? AND state='pending' AND kind<>'remove'
+AND (dispatched_session_id=? OR (kind IN ('create','add_existing') AND admitted_session_id=? AND dispatched_session_id IS NULL)) ORDER BY created_at_us,command_id`, hostID, sessionID, sessionID)
+		if err != nil {
+			return err
+		}
+		var commands []WorkerCommand
+		for rows.Next() {
+			command, err := scanWorkerCommand(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			commands = append(commands, command)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, command := range commands {
+			var dispatched sql.NullString
+			if err := tx.QueryRowContext(ctx, `SELECT dispatched_session_id FROM worker_commands WHERE command_id=?`, command.CommandID).Scan(&dispatched); err != nil {
+				return err
+			}
+			result := WorkerCommandResult{Outcome: "unknown", Text: "The host went offline during this command."}
+			if !dispatched.Valid {
+				result = WorkerCommandResult{Outcome: "failed", Text: "The host went offline before the worker was created."}
+				cutoff, err := r.dismissBySystemTx(ctx, tx, command.MemberID, "create_failed", "")
+				if err != nil {
+					return err
+				}
+				if cutoff.outcome.Member.ID != "" {
+					cutoffs = append(cutoffs, cutoff)
+				}
+			}
+			command, err = r.finishWorkerCommandTx(ctx, tx, command.CommandID, result)
+			if err != nil {
+				return err
+			}
+			if err := r.appendWorkerCommandEventTx(ctx, tx, Actor{}, command, hostID); err != nil {
+				return err
+			}
+		}
+		return r.appendEvent(ctx, tx, Actor{}, "host.updated", "host", hostID, nil, nil)
+	})
+	if err == nil {
+		committed = cutoffs
+		r.publishWorkerCutoffsLocked(ctx, cutoffs)
+	}
+	return err
+}

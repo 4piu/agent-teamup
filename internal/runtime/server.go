@@ -495,8 +495,14 @@ func (server *childServer) initializeDomain() error {
 			return fmt.Errorf("create test service-session manager: %w", err)
 		}
 	}
+	onHostSessionEnded := func(hostID, sessionID string) {
+		if err := repository.ExpireHostCommands(context.Background(), hostID, sessionID); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "teamup: reconcile ended host session %s: %v\n", sessionID, err)
+		}
+	}
 	pluginRepository, err := plugins.NewProjectRepository(store, registry, manager.ServerInstanceID(), plugins.ProjectRepositoryConfig{
 		OnDurableEventCommitted: repository.NotifyDurableEventCommitted,
+		OnHostSessionEnded:      onHostSessionEnded,
 		ServiceSessionManager:   serviceSessions,
 		SettingsHolder:          roomConfig.holder,
 		Gate:                    server.gate,
@@ -509,6 +515,7 @@ func (server *childServer) initializeDomain() error {
 	roomConfig.serviceTargets = pluginRepository.ConfigTargets
 	pluginHost, err := plugins.NewHost(pluginRepository, plugins.HostConfig{
 		ProjectID: server.projectID, SocketPath: server.socketPath, SchemaProblem: roomConfig.provider.HostSchemaProblem,
+		OnHostSessionEnded: onHostSessionEnded,
 	})
 	if err != nil {
 		_ = store.Close()

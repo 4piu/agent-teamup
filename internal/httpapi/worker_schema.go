@@ -27,7 +27,7 @@ var workerSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error
 		return nil, err
 	}
 	schemas := map[string]*jsonschema.Schema{}
-	for _, name := range []string{"CapabilityReport", "WorkerReport"} {
+	for _, name := range []string{"CapabilityReport", "WorkerReport", "CreateWorkerRequest", "WorkerCommandRequest", "CommandResult"} {
 		schema, err := compiler.Compile(resource + "#/components/schemas/" + name)
 		if err != nil {
 			return nil, err

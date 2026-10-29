@@ -94,6 +94,8 @@ type ServiceContext struct {
 func (repository *ProjectRepository) IssueServiceSession(
 	ctx context.Context, pluginID string, purpose LaunchPurpose,
 ) (ServiceBootstrap, error) {
+	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return ServiceBootstrap{}, fmt.Errorf("plugin ID: %w", err)
 	}
@@ -189,6 +191,8 @@ func (repository *ProjectRepository) replacePin(pluginID string, pin servicePin)
 func (repository *ProjectRepository) issuePinnedServiceSession(
 	ctx context.Context, pluginID string, pin servicePin, launch launchRecord,
 ) (ServiceBootstrap, error) {
+	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	// Do not trust a path merely because it was validated at first activation.
 	// Installer-owned bundles are immutable, and this check detects accidental
 	// deletion or mutation before another generation can execute.
@@ -220,7 +224,7 @@ func (repository *ProjectRepository) issuePinnedServiceSession(
 func (repository *ProjectRepository) issuePinnedServiceSessionLocked(
 	ctx context.Context, enablement Enablement, pin servicePin, launch launchRecord, bootstrap *ServiceBootstrap,
 ) error {
-	if err := repository.issueServiceSessionLocked(ctx, enablement, bootstrap); err != nil {
+	if err := repository.issueServiceSessionLocked(ctx, enablement, bootstrap, len(pin.manifest.ManagedAdapters) > 0); err != nil {
 		return err
 	}
 	repository.serviceLaunches[bootstrap.Issued.Session.ID] = launch
@@ -239,6 +243,7 @@ func (repository *ProjectRepository) issueServiceSessionLocked(
 	ctx context.Context,
 	enablement Enablement,
 	bootstrap *ServiceBootstrap,
+	isHost bool,
 ) error {
 	now := repository.now().UTC()
 	tx, err := repository.store.BeginWrite(ctx)
@@ -246,7 +251,8 @@ func (repository *ProjectRepository) issueServiceSessionLocked(
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck -- commit below makes rollback harmless.
-	if err := repository.retireStaleServiceSession(ctx, tx, enablement.ServiceID, now); err != nil {
+	endedSession, err := repository.retireStaleServiceSession(ctx, tx, enablement.ServiceID, now)
+	if err != nil {
 		return err
 	}
 	issued, err := repository.serviceSessions.Issue(session.IssueRequest{
@@ -289,10 +295,16 @@ VALUES(?, ?)`, enablement.ServiceID, issued.Session.ID); err != nil {
 	if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_generations SET runtime_state_sequence=? WHERE service_id=?`, startingSequence, enablement.ServiceID); err != nil {
 		return err
 	}
+	if isHost {
+		if err := repository.appendHostUpdatedTx(ctx, tx, enablement.ServiceID); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit plugin service session: %w", err)
 	}
 	committed = true
+	repository.recordHostSessionEnd(ctx, enablement.ServiceID, endedSession)
 	repository.notifyCommandEventCommitted()
 	*bootstrap = ServiceBootstrap{
 		Issued: issued, PluginID: enablement.PluginID, ServiceID: enablement.ServiceID,
@@ -307,7 +319,7 @@ func (repository *ProjectRepository) retireStaleServiceSession(
 	tx *sql.Tx,
 	serviceID string,
 	now time.Time,
-) error {
+) (string, error) {
 	var sessionID, status string
 	var expiresAtUS int64
 	err := tx.QueryRowContext(ctx, `SELECT s.session_id, s.status, s.expires_at_us
@@ -315,35 +327,37 @@ FROM plugin_service_current_sessions c
 JOIN plugin_service_sessions s ON s.session_id = c.session_id
 WHERE c.service_id = ?`, serviceID).Scan(&sessionID, &status, &expiresAtUS)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return fmt.Errorf("read current plugin service session: %w", err)
+		return "", fmt.Errorf("read current plugin service session: %w", err)
 	}
 	if status == string(session.StatusActive) && now.UnixMicro() < expiresAtUS {
-		return ErrServiceSessionConflict
+		return "", ErrServiceSessionConflict
 	}
+	endedSession := ""
 	if status == string(session.StatusActive) {
+		endedSession = sessionID
 		if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_sessions
 SET status = 'expired', closed_at_us = max(?, last_renewed_at_us, issued_at_us), close_code = 'lease_expired'
 WHERE session_id = ? AND status = 'active'`, now.UnixMicro(), sessionID); err != nil {
-			return fmt.Errorf("expire stale plugin service session: %w", err)
+			return "", fmt.Errorf("expire stale plugin service session: %w", err)
 		}
 		var closedAtUS int64
 		if err := tx.QueryRowContext(ctx, "SELECT closed_at_us FROM plugin_service_sessions WHERE session_id = ?", sessionID).Scan(&closedAtUS); err != nil {
-			return fmt.Errorf("read expired plugin service timestamp: %w", err)
+			return "", fmt.Errorf("read expired plugin service timestamp: %w", err)
 		}
 		if err := repository.resolveCommandsForLostServiceSessionTx(ctx, tx, sessionID, time.UnixMicro(closedAtUS).UTC()); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		"DELETE FROM plugin_service_current_sessions WHERE service_id = ? AND session_id = ?",
 		serviceID, sessionID,
 	); err != nil {
-		return fmt.Errorf("clear stale plugin service session: %w", err)
+		return "", fmt.Errorf("clear stale plugin service session: %w", err)
 	}
-	return nil
+	return endedSession, nil
 }
 
 // AuthenticateService renews and durably fences one enabled service request.
@@ -507,6 +521,8 @@ WHERE service_id = ? AND close_code IN ('plugin_disabled', 'operator_stop')`,
 // RevokeServiceSession fences a known service before its owned process is
 // stopped. It is idempotent when no current session exists.
 func (repository *ProjectRepository) RevokeServiceSession(ctx context.Context, serviceID, code string) error {
+	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	if err := identity.Validate(serviceID, "svc"); err != nil {
 		return fmt.Errorf("service ID: %w", err)
 	}
@@ -524,6 +540,8 @@ func (repository *ProjectRepository) RevokeServiceSessionIfCurrent(
 	ctx context.Context,
 	serviceID, sessionID, code string,
 ) error {
+	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	if err := identity.Validate(serviceID, "svc"); err != nil {
 		return fmt.Errorf("service ID: %w", err)
 	}
@@ -568,6 +586,7 @@ func (repository *ProjectRepository) revokeServiceSessionLocked(
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit plugin service revocation: %w", err)
 	}
+	repository.recordHostSessionEnd(ctx, serviceID, sessionID)
 	delete(repository.serviceLaunches, sessionID)
 	_, _ = repository.serviceSessions.RevokeID(sessionID)
 	repository.notifyCommandEventCommitted()
@@ -618,6 +637,8 @@ WHERE session_id = ? AND status = 'active'`, now.UnixMicro(), code, sessionID); 
 }
 
 func (repository *ProjectRepository) ReapExpiredServiceSessions(ctx context.Context) error {
+	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
 	repository.serviceSessions.ReapExpired()
@@ -654,12 +675,13 @@ func (repository *ProjectRepository) persistServiceTerminalLocked(ctx context.Co
 WHERE service_id = ? AND session_id = ?`, snapshot.ActingServiceID, snapshot.ID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE plugin_service_sessions SET
+	terminal, err := tx.ExecContext(ctx, `UPDATE plugin_service_sessions SET
 status = ?, last_renewed_at_us = max(?, last_renewed_at_us),
 expires_at_us = max(?, expires_at_us),
 closed_at_us = max(?, last_renewed_at_us, issued_at_us), close_code = ?
 WHERE session_id = ? AND status = 'active'`, snapshot.Status, snapshot.LastRenewedAt.UnixMicro(),
-		snapshot.ExpiresAt.UnixMicro(), snapshot.ClosedAt.UnixMicro(), code, snapshot.ID); err != nil {
+		snapshot.ExpiresAt.UnixMicro(), snapshot.ClosedAt.UnixMicro(), code, snapshot.ID)
+	if err != nil {
 		return err
 	}
 	if err := repository.resolveCommandsForLostServiceSessionTx(ctx, tx, snapshot.ID, snapshot.ClosedAt.UTC()); err != nil {
@@ -667,6 +689,13 @@ WHERE session_id = ? AND status = 'active'`, snapshot.Status, snapshot.LastRenew
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	changed, err := terminal.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed > 0 {
+		repository.recordHostSessionEnd(ctx, snapshot.ActingServiceID, snapshot.ID)
 	}
 	delete(repository.serviceLaunches, snapshot.ID)
 	repository.notifyCommandEventCommitted()
@@ -676,6 +705,8 @@ WHERE session_id = ? AND status = 'active'`, snapshot.Status, snapshot.LastRenew
 // ShutdownServiceSessions closes this server's current service sessions with
 // the code for the shutdown choice captured when shutdown began.
 func (repository *ProjectRepository) ShutdownServiceSessions(ctx context.Context) error {
+	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	code := "server_stop"
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
@@ -712,6 +743,8 @@ WHERE s.server_instance_id = ? ORDER BY c.service_id`, repository.serverInstance
 // server left open. Each such row is classified once, by the setting in
 // effect at this start; a closed row is never classified again.
 func (repository *ProjectRepository) reconcileServiceSessions(ctx context.Context) error {
+	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
+	defer deliverEnds()
 	code := "server_stop"
 	now := repository.now().UTC().UnixMicro()
 	tx, err := repository.store.BeginWrite(ctx)
@@ -719,24 +752,24 @@ func (repository *ProjectRepository) reconcileServiceSessions(ctx context.Contex
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	rows, err := tx.QueryContext(ctx, "SELECT session_id FROM plugin_service_sessions WHERE status = 'active' ORDER BY session_id")
+	rows, err := tx.QueryContext(ctx, "SELECT service_id,session_id FROM plugin_service_sessions WHERE status = 'active' ORDER BY session_id")
 	if err != nil {
 		return fmt.Errorf("list plugin service sessions for reconciliation: %w", err)
 	}
-	var sessionIDs []string
+	var endedSessions []hostSessionEnd
 	for rows.Next() {
-		var sessionID string
-		if err := rows.Scan(&sessionID); err != nil {
+		var ended hostSessionEnd
+		if err := rows.Scan(&ended.hostID, &ended.sessionID); err != nil {
 			rows.Close()
 			return err
 		}
-		sessionIDs = append(sessionIDs, sessionID)
+		endedSessions = append(endedSessions, ended)
 	}
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	for _, sessionID := range sessionIDs {
-		if err := repository.resolveCommandsForLostServiceSessionTx(ctx, tx, sessionID, time.UnixMicro(now).UTC()); err != nil {
+	for _, ended := range endedSessions {
+		if err := repository.resolveCommandsForLostServiceSessionTx(ctx, tx, ended.sessionID, time.UnixMicro(now).UTC()); err != nil {
 			return err
 		}
 	}
@@ -750,6 +783,9 @@ WHERE status = 'active'`, now, code); err != nil {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit plugin service reconciliation: %w", err)
+	}
+	for _, ended := range endedSessions {
+		repository.recordHostSessionEnd(ctx, ended.hostID, ended.sessionID)
 	}
 	return nil
 }

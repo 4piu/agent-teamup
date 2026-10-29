@@ -100,6 +100,8 @@ func TestHTTPNonHostRefusedBeforeBodyOnEverySelfRoute(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPut, "/v1/hosts/self"},
 		{http.MethodPut, "/v1/hosts/self/workers/mem_00000000000000000000000000"},
+		{http.MethodGet, "/v1/hosts/self/commands?state=pending"},
+		{http.MethodPost, "/v1/hosts/self/commands/cmd_00000000000000000000000000:result"},
 	} {
 		response := fixture.request(route.method, route.path, `{"unexpected":true}`, handle, nil)
 		if response.Code != 403 || strings.TrimSpace(response.Body.String()) != `{"error":{"code":"not_a_host","message":"Only a worker host can send this."}}` {
