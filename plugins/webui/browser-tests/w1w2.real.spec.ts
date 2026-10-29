@@ -3,8 +3,7 @@ import {readFileSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {W6RealRoom} from "./w6-real-fixture";
-import {pairFromTerminal} from "./auth-helpers";
-import {settings, entry, draft, changed, failure} from "./w1w2-helpers";
+import {settings, entry, draft, changed, failure, pairW1W2FromTerminal} from "./w1w2-helpers";
 
 type Entry = {key: string; saved: any; running: any; default: any; meaning: string};
 type Config = {revision: string; entries: Entry[]; problems: string[]};
@@ -27,12 +26,12 @@ async function config() {const r = await room.coreCall<Config>("GET", "/v1/confi
 const settingsFile = () => join(room.project, ".teamup", "config", "settings.json");
 function disk() {return JSON.parse(readFileSync(settingsFile(), "utf8"));}
 function editDisk(values: Record<string, unknown>) {writeFileSync(settingsFile(), JSON.stringify({...disk(), ...values}, null, 2));}
-async function open(page: Page) {await pairFromTerminal(page, room.launchURL, () => room.browserOutput); await expect(page.locator(".connection"), "setup: real page connected").toHaveAttribute("data-state", "connected"); return settings(page);}
+async function open(page: Page) {await pairW1W2FromTerminal(page, room.launchURL, () => room.browserOutput); await expect(page.locator(".connection"), "setup: real page connected").toHaveAttribute("data-state", "connected"); return settings(page);}
 async function save(row: Locator) {await row.getByRole("button", {name: "Save", exact: true}).click();}
 async function heldSave(page: Page) {
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>(r => release = r), seen = new Promise<void>(r => entered = r);
-  await page.route("**/api/v1/config/settings", async route => {entered(); await gate; await route.continue();});
+  await page.route(url => url.pathname.endsWith("/api/v1/config/settings"), async route => {entered(); await gate; await route.continue();});
   return {release, seen};
 }
 for (const [key, value] of [["connection_timeout_ms", 91000], ["allow_dismissed_rejoin", true], ["display_name", "W1 confirmed room"]] as const) {
@@ -41,7 +40,7 @@ for (const [key, value] of [["connection_timeout_ms", 91000], ["allow_dismissed_
     const panel = await open(page), row = entry(panel, key); const control = await draft(row, value); const held = await heldSave(page);
     await save(row);
     try {
-      await held.seen; await expect(row.getByText("Saving…", {exact: true})).toBeVisible({timeout: 1000}); await expect(row.getByRole("button", {name: "Save", exact: true})).toBeDisabled();
+      await held.seen; await expect(row.getByText("Saving…", {exact: true})).toBeVisible({timeout: 1000}); await expect(row.getByRole("button", {name: "Saving…", exact: true})).toBeDisabled();
       if (typeof value === "boolean") await expect(control).toBeDisabled(); else await expect(control).not.toBeEditable();
       expect(disk()[key]).toBe(old.saved);
       expect(wire.filter(r => r.path.endsWith("/config/settings"))).toEqual([{path: expect.stringMatching(/\/api\/v1\/config\/settings$/), method: "PUT", body: {expected_revision: before.revision, values: {[key]: value}}}]);
@@ -70,7 +69,7 @@ for (const kind of ["config_edited", "config_stale", "config_invalid", "unknown_
   test(`W1-3 R-3: ${kind} retains edit and offers exact action`, async ({page}) => {
     const panel = await open(page), row = entry(panel, "connection_timeout_ms"); await draft(row, 91000);
     let reply: any;
-    await page.route("**/api/v1/config/settings", async route => {
+    await page.route(url => url.pathname.endsWith("/api/v1/config/settings"), async route => {
       const body = route.request().postDataJSON();
       if (kind === "config_edited") editDisk({connection_timeout_ms: 92000});
       if (kind === "config_stale") {const second = await room.coreCall("PUT", "/v1/config/settings", {expected_revision: (await config()).revision, values: {connection_timeout_ms: 92000}}, operator); expect(second.status, "setup: real second writer").toBe(200);}
@@ -109,7 +108,7 @@ for (const outcome of ["applied", "unchanged", "refused"] as const) test(`W1-4 R
   if (outcome === "applied") editDisk({connection_timeout_ms: 92000});
   if (outcome === "refused") writeFileSync(settingsFile(), '{"format_version":2,"connection_timeout_ms":"broken"}');
   let release!: () => void; const gate = new Promise<void>(r => release = r); let result: any;
-  await page.route("**/api/v1/config:reload", async route => {await gate; const response = await route.fetch(); result = await response.json(); await route.fulfill({response});});
+  await page.route(url => url.pathname.endsWith("/api/v1/config:reload"), async route => {await gate; const response = await route.fetch(); result = await response.json(); await route.fulfill({response});});
   await panel.getByRole("button", {name: "Reload", exact: true}).first().click();
   try {await expect(panel.getByText("Reloading…", {exact: true})).toBeVisible({timeout: 1000});} finally {release();}
   await expect(panel).toContainText(outcome === "applied" ? "Reloaded." : outcome === "unchanged" ? "Nothing changed." : "Reload refused:");

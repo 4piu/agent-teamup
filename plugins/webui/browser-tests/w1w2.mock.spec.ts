@@ -14,8 +14,8 @@ let configDocument: ReturnType<typeof config>;
 test.beforeEach(async ({page, request}) => {
   await request.post(`${origin}/test/reset`); await request.post(`${origin}/test/seed-demo`);
   configDocument = config();
-  await page.route("**/api/v1/config", route => route.fulfill({json: configDocument}));
-  await page.route("**/api/v1/plugins", route => route.fulfill({json: {plugins: [{plugin_id: "demo.plugin", display_name: "Demo Plugin", state: "running", restart_needed: false, enabled: true, managed_adapters: []}]}}));
+  await page.route(url => url.pathname.endsWith("/api/v1/config"), route => route.fulfill({json: configDocument}));
+  await page.route(url => url.pathname.endsWith("/api/v1/plugins"), route => route.fulfill({json: {plugins: [{plugin_id: "demo.plugin", display_name: "Demo Plugin", state: "running", restart_needed: false, enabled: true, managed_adapters: []}]}}));
 });
 
 for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered groups and read-only sources (${theme})`, async ({page}, info) => {
@@ -47,7 +47,7 @@ test("W1-9 R-8: null read shows none and no header name", async ({page}) => {
 });
 for (const value of ["x".repeat(129), "bad\u0001name"]) test(`W1-9 R-9: invalid project name ${value.length} characters`, async ({page}) => {
   await openPaired(page); const row = entry(await settings(page), "display_name"); const writes: unknown[] = [];
-  page.on("request", r => {if (r.method() === "PUT" && r.url().endsWith("/config/settings")) writes.push(r.postDataJSON());});
+  page.on("request", r => {if (r.method() === "PUT" && new URL(r.url()).pathname.endsWith("/config/settings")) writes.push(r.postDataJSON());});
   await draft(row, value); await row.getByRole("button", {name: "Save", exact: true}).click();
   await expect(row).toContainText("Use 1–128 characters with no control characters, or leave it empty.");
   await expect(row).toContainText("Leave it empty to show no name."); expect(writes).toEqual([]);
@@ -65,7 +65,7 @@ test("W1-9 R-9: member and description byte counters and avatar validation", asy
   for (const invalid of ["", "   "]) {await name.fill(invalid); await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("Enter a name of up to 128 bytes.");}
   await name.fill("Valid name"); const seed = panel.getByRole("textbox", {name: /seed/i}); await seed.fill("bad seed!");
   await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("Use 1–64 letters, numbers, hyphens or underscores.");
-  await seed.fill("valid-seed"); await page.route("**/api/v1/members/*", route => route.request().method() === "PATCH" ? route.fulfill({status: 400, json: {error: {code: "invalid_request", message: "invalid member display metadata"}}}) : route.continue());
+  await seed.fill("valid-seed"); await page.route(url => /\/api\/v1\/members\/[^/]+$/.test(url.pathname), route => route.request().method() === "PATCH" ? route.fulfill({status: 400, json: {error: {code: "invalid_request", message: "invalid member display metadata"}}}) : route.continue());
   await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("The room refused these details. Check the name and description.");
 });
 

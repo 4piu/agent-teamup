@@ -1,6 +1,8 @@
 # W-1 settings and W-2 presence browser cases
 
-Changelog: 2026-10-29 — R-5 clarified by Claude-PM (`msg_1jjhq669qz15egqphqcs6mnyr4`, dev-notes `64a8932`): fresh-channel GET 404 opens empty at Revision 0; first PUT sends 0 and creates revision 1. Prior run evidence is retained; revised assertions have not run.
+Changelog: 2026-10-29 — method corrections after developer first-failure packet `msg_4mrgvqzd56c57waf8zq51bdf88`: pathname route matching, W1/W2 Pair browser setup, shared FormRow container, pending Saving… button. Reload-draft and avatar-control oracles remain pending design-PM answers; no runtime rerun.
+
+2026-10-29 — R-5 clarified by Claude-PM (`msg_1jjhq669qz15egqphqcs6mnyr4`, dev-notes `64a8932`): fresh-channel GET 404 opens empty at Revision 0; first PUT sends 0 and creates revision 1. Prior run evidence is retained; revised assertions have not run.
 
 2026-10-29 — initial independent case list and fail-first suite on `b07d1a2e`; includes R-8's null-name arm.
 

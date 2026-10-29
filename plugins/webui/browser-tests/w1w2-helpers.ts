@@ -8,11 +8,23 @@ export async function settings(page: Page) {
   await expect(dialog).toBeVisible();
   return dialog;
 }
-// Locate the smallest semantic field container with its own Save, by the published key.
-// No implementation class or developer-authored test seam is required.
+// FormRow owns its label/help and wraps the inner save form; keep this locator
+// stable while Save changes its accessible name to Saving….
 export function entry(panel: Locator, key: string): Locator {
-  return panel.locator('form, fieldset, [role="group"]').filter({has: panel.page().getByText(key, {exact: true})})
-    .filter({has: panel.page().getByRole("button", {name: "Save", exact: true})}).last();
+  return panel.locator(".ui-form-row").filter({has: panel.page().getByText(key, {exact: true})});
+}
+// R-17 changes pairing to Pair browser; leave earlier-slice auth helpers intact.
+export async function pairW1W2FromTerminal(page: Page, entryURL: string, terminalOutput: () => string) {
+  await page.goto(entryURL);
+  const code = page.getByRole("textbox", {name: "Enter code", exact: true});
+  if (await code.isVisible()) {
+    const codes = [...terminalOutput().matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)];
+    if (!codes.length) throw new Error("The disposable launcher did not print a pairing code.");
+    await code.fill(codes.at(-1)![1]);
+    await page.getByRole("button", {name: "Pair browser", exact: true}).click();
+    await page.getByRole("textbox", {name: "Browser name", exact: true}).fill("Disposable browser");
+    await page.getByRole("button", {name: "Save and continue", exact: true}).click();
+  }
 }
 export function input(row: Locator, value: unknown) {
   return typeof value === "boolean" ? row.getByRole("switch") : typeof value === "number" ? row.getByRole("spinbutton") : row.getByRole("textbox");
