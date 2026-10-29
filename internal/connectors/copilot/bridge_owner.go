@@ -238,20 +238,25 @@ func (o *bridgeOwner) runWakes(room *copilotRoom) {
 		if err != nil {
 			return
 		}
-		if room.IsCurrentSession(wake.Generation) && o.onWake != nil {
-			prompt := connectorchat.PrepareWakeFrom(ctx, room, wake)
-			if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
-				continue
-			}
-			if connectorchat.MailPaused(room) {
-				continue
-			}
-			if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
-				continue
-			}
-			o.onWake(prompt)
-		}
+		o.handoverWake(ctx, room, room, wake)
 	}
+}
+
+func (o *bridgeOwner) handoverWake(ctx context.Context, room *copilotRoom, member connectorchat.OwnMemberReader, wake connectorchat.MailboxWake) {
+	if !room.IsCurrentSession(wake.Generation) || o.onWake == nil {
+		return
+	}
+	prompt := connectorchat.PrepareWakeFrom(ctx, room, wake)
+	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+		return
+	}
+	if connectorchat.MailPaused(member) {
+		return
+	}
+	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
+		return
+	}
+	o.onWake(prompt)
 }
 
 func isEnrollmentRefusal(err error) bool {

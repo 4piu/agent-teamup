@@ -32,6 +32,23 @@ func ownerFixture(t *testing.T) *bridgeOwner {
 	return o
 }
 
+type copilotOwnMemberFunc func() connectorchat.Member
+
+func (fn copilotOwnMemberFunc) OwnMember() connectorchat.Member { return fn() }
+
+func TestCopilotRetiredDuringOwnMemberPauseReadNeverSubmits(t *testing.T) {
+	o := ownerFixture(t)
+	calls := 0
+	o.onWake = func(connectorchat.WakePrompt) { calls++ }
+	r, _, _ := ownerRoom(t, o.ctx)
+	read := false
+	member := copilotOwnMemberFunc(func() connectorchat.Member { read = true; r.Fence(); return connectorchat.Member{Membership: "active"} })
+	o.handoverWake(context.Background(), r, member, connectorchat.MailboxWake{Generation: r.SessionGeneration(), MailboxSummary: connectorchat.MailboxSummary{UnreadTotal: 1}})
+	if !read || calls != 0 {
+		t.Fatalf("pause read=%v native calls=%d", read, calls)
+	}
+}
+
 func ownerRoom(t *testing.T, parent context.Context) (*copilotRoom, *instructionTransport, []instruction) {
 	t.Helper()
 	initial := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "Use exact evidence.", Revision: 1}}

@@ -152,6 +152,10 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 // uncertain native calls both spend it, without changing any mailbox entry.
 // A definite refused steer can wait for an idle-start boundary.
 func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCodexWake) bool {
+	return room.submitMailboxWakeFrom(ctx, pending, room)
+}
+
+func (room *localRoom) submitMailboxWakeFrom(ctx context.Context, pending *pendingCodexWake, member connectorchat.OwnMemberReader) bool {
 	wake := pending.wake
 	if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
 		room.traceWake(pending, "dropped_retired", "")
@@ -209,7 +213,7 @@ func (room *localRoom) submitMailboxWake(ctx context.Context, pending *pendingCo
 		room.traceWake(pending, "dropped_retired", "")
 		return true
 	}
-	if connectorchat.MailPaused(room) {
+	if connectorchat.MailPaused(member) {
 		return true
 	}
 	if !current {

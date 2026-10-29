@@ -15,6 +15,32 @@ import (
 
 type codexWakeCall struct{ method, id, text string }
 
+type codexOwnMemberFunc func() connectorchat.Member
+
+func (fn codexOwnMemberFunc) OwnMember() connectorchat.Member { return fn() }
+
+func TestCodexRetiredDuringOwnMemberPauseReadNeverSubmits(t *testing.T) {
+	calls := 0
+	driver := codexWakeDriver{execute: func(context.Context, string, string, string) (ManagedDriverResponse, error) {
+		calls++
+		return ManagedDriverResponse{}, nil
+	}}
+	wire := newCodexWire()
+	setCodexUnread(wire, codexOneUnread)
+	room := testSharedCodexRoom(t, wire, driver)
+	room.nativeActivity.Status = "idle"
+	read := false
+	member := codexOwnMemberFunc(func() connectorchat.Member {
+		read = true
+		room.Fence()
+		return connectorchat.Member{Membership: "active"}
+	})
+	room.submitMailboxWakeFrom(context.Background(), codexTestWake(room.SessionGeneration(), "normal"), member)
+	if !read || calls != 0 {
+		t.Fatalf("pause read=%v native calls=%d", read, calls)
+	}
+}
+
 type codexWakeDriver struct {
 	fakeManagedDriver
 	execute func(context.Context, string, string, string) (ManagedDriverResponse, error)
