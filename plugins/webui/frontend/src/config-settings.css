@@ -1,13 +1,12 @@
 .config-settings { min-width: 0; }
-.config-toolbar { display: flex; justify-content: flex-end; margin-bottom: 1rem; }
-.config-entry-form { display: flex; align-items: center; gap: .5rem; }
+.config-toolbar { display: flex; justify-content: flex-end; margin-bottom: var(--space-4); }
+.config-entry-form { display: flex; align-items: center; gap: var(--space-2); }
 .config-entry-form > input { min-width: 0; flex: 1; width: 100%; }
 .config-entry-form > button { flex: none; }
 .config-value, .config-confirmed { max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
 .config-value { display: block; margin: 0; }
-.config-confirmed { margin: 0 0 .4rem; }
+.config-confirmed { margin: 0 0 var(--space-1_5); }
 .config-settings .validation-error p { margin: 0; }
-.member-presence { overflow-wrap: anywhere; font-size: var(--text-sm, .8125rem); color: var(--muted-foreground); }
 @media (max-width: 639px) {
   .config-settings .ui-form-label-text, .config-settings .ui-form-label label { overflow-wrap: anywhere; }
 }

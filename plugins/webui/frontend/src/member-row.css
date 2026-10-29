@@ -35,3 +35,5 @@
 .profile-status-button.ui-button { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); width: 100%; height: auto; min-height: 2.5rem; padding: var(--space-0_5); text-align: left; }
 .status-popover .status-choice.ui-button { justify-content: flex-start; width: 100%; height: auto; min-height: 2.25rem; gap: var(--space-2_5); padding: var(--space-2); }
 .status-popover .status-choice[aria-pressed="true"] { background: var(--primary-soft); }
+
+.member-presence { overflow-wrap: anywhere; font-size: var(--text-sm); color: var(--muted-foreground); }

@@ -73,7 +73,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     <form className="config-entry-form" onSubmit={event=>{event.preventDefault();void submit();}}>
       {typeof entry.default === "boolean"
         ? <Switch id={id} aria-label={entry.key} label={entry.key} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
-        : <Input id={id} aria-label={entry.key} type={typeof entry.default === "number" ? "number" : "text"} step={typeof entry.default === "number" ? 1 : undefined} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
+        : <Input className="ui-input" id={id} aria-label={entry.key} type={typeof entry.default === "number" ? "number" : "text"} step={typeof entry.default === "number" ? 1 : undefined} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
       <Button variant="outline" type="submit" disabled={!dirty || !!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>
     </form>
     <p className="field-note">Default: {formatConfigValue(entry.default)}</p>
