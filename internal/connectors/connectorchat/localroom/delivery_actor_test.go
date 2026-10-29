@@ -566,3 +566,65 @@ func TestDeliveryActorNeverSubmitsBeforeJoinIncludingReplay(t *testing.T) {
 		t.Fatal("restart replay submitted before join")
 	}
 }
+
+func TestDeliveryActorSeenLossEpisodeIsBoundedPersistentAndNeverGates(t *testing.T) {
+	f := newActorFixture(t)
+	cfg := f.room.deliverySettings()
+	cfg.LandMessageCount = 100
+	snapshot, err := settings.NewSnapshot(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.room.mu.Lock()
+	f.room.session.settings = snapshot
+	f.room.mu.Unlock()
+	f.backend.mu.Lock()
+	f.backend.seenStatus = 503
+	f.backend.mu.Unlock()
+	for i := 0; i < 100; i++ {
+		f.add("urgent", 40)
+	}
+	f.pump()
+	for i := 0; i < 100; i++ {
+		f.add("urgent", 40)
+	}
+	f.pump()
+	if f.port.submissions != 2 || len(f.actor.record.SeenPending) != 100 || f.actor.record.SeenDropped != 100 || len(f.logs) != 1 {
+		t.Fatalf("loss gated or unbounded: submissions=%d record=%+v logs=%v", f.port.submissions, f.actor.record, f.logs)
+	}
+	first := f.actor.record.SeenPending[0]
+	f.backend.mu.Lock()
+	old := f.backend.messages[0]
+	f.backend.allowedSeen[old.ID] = true
+	f.backend.mu.Unlock()
+	f.actor.handle(f.room.ctx, deliveryEvent{kind: "read", items: []connectorchat.ReadAheadItem{{ID: old.ID, Sequence: old.AcceptedSequence}}})
+	if f.actor.record.SeenPending[0] == first || f.actor.record.SeenDropped != 101 || len(f.logs) != 1 {
+		t.Fatalf("episode did not accumulate: %+v %v", f.actor.record, f.logs)
+	}
+	f.newActor()
+	f.pump()
+	lines := strings.Join(f.room.DeliveryDiagnostics(), "\n")
+	if !strings.Contains(lines, "for 101 messages:") {
+		t.Fatal("warning not restored", lines)
+	}
+	cfg.LandMessageCount = 0
+	snapshot, err = settings.NewSnapshot(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.room.mu.Lock()
+	f.room.session.settings = snapshot
+	f.room.mu.Unlock()
+	f.pump()
+	if len(f.actor.record.SeenPending) != 100 {
+		t.Fatal("setting decrease trimmed pending Seen")
+	}
+	f.backend.mu.Lock()
+	f.backend.seenStatus = 0
+	f.backend.mu.Unlock()
+	f.now = f.now.Add(time.Second)
+	f.pump()
+	if f.actor.record.SeenDropped != 0 || len(f.actor.record.SeenPending) != 0 || strings.Contains(strings.Join(f.room.DeliveryDiagnostics(), "\n"), "Seen could not") || len(f.logs) != 1 {
+		t.Fatalf("Seen recovery did not clear episode: %+v %v", f.actor.record, f.logs)
+	}
+}
