@@ -3,8 +3,12 @@
 package followup
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +16,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
 // P4a-2 connector slice cases (P4a2-case-list.md; rule IDs from dev-notes
@@ -196,4 +201,233 @@ func TestP4a2C3UrgentTakesEverything(t *testing.T) {
 			t.Errorf("the urgent landing must take everything waiting; %s missing:\n%s", want, got)
 		}
 	}
+}
+
+// ---- fault proxy in front of the real room (C-6, C-23, C-26, C-38) ----------
+
+// faultProxy forwards every request to the real room's abstract socket. It can
+// answer chosen requests itself (a status), drop chosen event frames from
+// event streams, and counts requests by "METHOD path". It is reached through
+// localroom.ReplaceDiscoveryForTest, which is process-global; tests that use
+// it must not run in parallel and must call close.
+type faultProxy struct {
+	real     string
+	listener net.Listener
+	server   *http.Server
+	mu       sync.Mutex
+	counts   map[string]int
+	// fail answers the request itself when it returns a non-zero status.
+	fail func(r *http.Request) int
+	// dropFrame removes an event-stream frame when it returns true.
+	dropFrame func(frame string) bool
+	restore   func()
+}
+
+func (f *fixture) newFaultProxy(t *testing.T) *faultProxy {
+	t.Helper()
+	status, err := runtimecore.Probe(context.Background(), f.project)
+	if err != nil {
+		t.Fatalf("fixture precondition: probe the scratch room: %v", err)
+	}
+	name := "@teamup-p4a2-proxy-" + randomHex32()
+	listener, err := net.Listen("unix", name)
+	if err != nil {
+		t.Fatalf("fixture precondition: listen on the proxy endpoint: %v", err)
+	}
+	p := &faultProxy{real: status.SocketPath, listener: listener, counts: map[string]int{}}
+	redirect := func(ctx context.Context, root string) (runtimecore.Status, error) {
+		s, err := runtimecore.Probe(ctx, root)
+		if err != nil {
+			return s, err
+		}
+		s.SocketPath = name
+		return s, nil
+	}
+	p.restore = localroom.ReplaceDiscoveryForTest(redirect, redirect)
+	p.server = &http.Server{Handler: http.HandlerFunc(p.handle)}
+	go func() { _ = p.server.Serve(listener) }()
+	t.Cleanup(p.close)
+	return p
+}
+
+func (p *faultProxy) close() {
+	if p.restore != nil {
+		p.restore()
+		p.restore = nil
+	}
+	if p.server != nil {
+		_ = p.server.Close()
+	}
+}
+
+func (p *faultProxy) count(key string) int { p.mu.Lock(); defer p.mu.Unlock(); return p.counts[key] }
+
+func (p *faultProxy) handle(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	p.counts[r.Method+" "+r.URL.Path]++
+	fail := p.fail
+	drop := p.dropFrame
+	p.mu.Unlock()
+	if fail != nil {
+		if status := fail(r); status != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"error":{"code":"unavailable","message":"fault proxy","details":{}}}`)
+			return
+		}
+	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", p.real)
+	}}
+	defer transport.CloseIdleConnections()
+	out, err := http.NewRequestWithContext(r.Context(), r.Method, "http://teamup.local"+r.URL.RequestURI(), r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	out.Header = r.Header.Clone()
+	resp, err := transport.RoundTrip(out)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	for k, v := range resp.Header {
+		w.Header()[k] = v
+	}
+	w.WriteHeader(resp.StatusCode)
+	flusher, _ := w.(http.Flusher)
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") && drop != nil {
+		reader := bufio.NewReader(resp.Body)
+		var frame strings.Builder
+		for {
+			line, err := reader.ReadString('\n')
+			frame.WriteString(line)
+			if line == "\n" || line == "\r\n" || err != nil {
+				if s := frame.String(); !drop(s) {
+					_, _ = io.WriteString(w, s)
+					if flusher != nil {
+						flusher.Flush()
+					}
+				}
+				frame.Reset()
+				if err != nil {
+					return
+				}
+			}
+		}
+	}
+	buf := make([]byte, 4096)
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			_, _ = w.Write(buf[:n])
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// C-6 (R-25): the proxy drops the message.accepted frames of one message; the
+// mail still lands no later than the window plus one fetch_interval_ms.
+func TestP4a2C6LostHint(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	proxy := f.newFaultProxy(t)
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "2000")
+	proxy.mu.Lock()
+	proxy.dropFrame = func(frame string) bool { return strings.Contains(frame, "message.accepted") }
+	proxy.mu.Unlock()
+	start := time.Now()
+	c.send("c6-lost-hint")
+	c.waitLanding(t, 1, 15*time.Second)
+	if took := time.Since(start); took > 1*time.Second+2*time.Second+3*time.Second {
+		t.Errorf("a lost hint must land no later than the window plus one fetch interval (3 s), took %s", took)
+	}
+	if !strings.Contains(c.app.text(0), "c6-lost-hint") {
+		t.Errorf("the landing lacks the message:\n%s", c.app.text(0))
+	}
+}
+
+// C-23 (R-22, R-25): fetch_interval_ms takes 1 000 to 600 000 (999 and 600 001
+// are refused); with 2 s set, the connector makes one summary request per
+// interval, within +-20 % over 30 s, counted at the proxy.
+func TestP4a2C23FetchInterval(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	proxy := f.newFaultProxy(t)
+	c := newConnectorRoom(t, f)
+	for _, bad := range []string{"999", "600001"} {
+		f.writeCfg("settings.json", settingsJSON("fetch_interval_ms", bad))
+		out, code := f.reload()
+		if code == 0 || !strings.Contains(out, "fetch_interval_ms") {
+			t.Errorf("fetch_interval_ms %s must be refused naming the key, got exit %d:\n%s", bad, code, out)
+		}
+	}
+	c.setLanding(t, "fetch_interval_ms", "2000")
+	key := "GET /v1/members/" + c.member + "/messages:summary"
+	time.Sleep(3 * time.Second)
+	before := proxy.count(key)
+	time.Sleep(30 * time.Second)
+	got := proxy.count(key) - before
+	if got < 12 || got > 18 { // 15 +- 20 %
+		t.Errorf("with fetch_interval_ms 2000 the connector made %d summary requests in 30 s, want 15 +-20 %%", got)
+	}
+}
+
+// C-38 (R-41): the fault proxy makes Seen return 503 across two landings of 100
+// complete messages each. Both land; the second drops the first's 100 IDs and
+// the warning appears once, naming 100; the warning clears once Seen recovers.
+func TestP4a2C38SeenRouteDown(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	proxy := f.newFaultProxy(t)
+	c := newConnectorRoom(t, f)
+	c.setLanding(t, "land_message_count", "100", "normal_delay_ms", "1000", "fetch_interval_ms", "2000")
+	proxy.mu.Lock()
+	down := true
+	proxy.fail = func(r *http.Request) int {
+		proxy.mu.Lock()
+		defer proxy.mu.Unlock()
+		if down && strings.HasSuffix(r.URL.Path, "inbox:seen") {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	}
+	proxy.mu.Unlock()
+	for round := 1; round <= 2; round++ {
+		for i := 0; i < 100; i++ {
+			c.send(fmt.Sprintf("c38-r%d-%03d", round, i))
+		}
+		c.waitLanding(t, round, 60*time.Second)
+	}
+	const warning = "Seen could not be recorded for 100 messages: the room did not accept Seen reports."
+	c.f.waitFor(30*time.Second, func() bool { return containsLine(c.room.DeliveryDiagnostics(), warning) }, "the Seen warning naming 100")
+	n := 0
+	for _, line := range c.room.DeliveryDiagnostics() {
+		if strings.HasPrefix(line, "Seen could not be recorded for") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the warning must appear once per episode, saw it %d times: %v", n, c.room.DeliveryDiagnostics())
+	}
+	proxy.mu.Lock()
+	down = false
+	proxy.mu.Unlock()
+	c.f.waitFor(60*time.Second, func() bool { return !containsLine(c.room.DeliveryDiagnostics(), "Seen could not be recorded for") }, "the warning to clear once Seen recovers")
+}
+
+func containsLine(lines []string, part string) bool {
+	for _, l := range lines {
+		if strings.Contains(l, part) {
+			return true
+		}
+	}
+	return false
 }
