@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -49,7 +50,8 @@ func (f *fixture) keepAlive(handles ...string) (stop func()) {
 			}
 		}
 	}()
-	return func() { close(done); <-finished }
+	var once sync.Once
+	return func() { once.Do(func() { close(done) }); <-finished } // idempotent: callers both defer and stop explicitly
 }
 
 // FUC-4c: the key includes the client, so the same tab ID under two clients coexists.
