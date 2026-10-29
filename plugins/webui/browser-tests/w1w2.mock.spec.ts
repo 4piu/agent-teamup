@@ -1,0 +1,138 @@
+import {expect, test, type Page} from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import {openPaired} from "./auth-helpers";
+import {settings, entry, draft, profile, fit} from "./w1w2-helpers";
+
+const origin = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT}`;
+const config = () => ({revision: "w1w2-fixture-revision", problems: ["plugins/demo.json: note from provider"], entries: [
+  {key: "display_name", saved: "Settings room", running: "Settings room", default: null, start_only: false, applies_at_next_start: false, meaning: "The room's name; null shows none."},
+  {key: "connection_timeout_ms", saved: 90000, running: 90000, default: 90000, start_only: false, applies_at_next_start: false, meaning: "How long a silent connection stays online."},
+  {key: "on_demand", saved: true, running: false, default: false, start_only: true, applies_at_next_start: true, meaning: "Whether the room stops itself when idle."},
+  {key: "allow_dismissed_rejoin", saved: false, running: false, default: false, start_only: false, applies_at_next_start: false, meaning: "Whether a dismissed agent may rejoin."}],
+  plugins: {"demo.plugin": {enabled: true}, "missing.plugin": {enabled: false}}, templates: {Example: {adapter: "fixture"}}});
+let document: ReturnType<typeof config>;
+test.beforeEach(async ({page, request}) => {
+  await request.post(`${origin}/test/reset`); await request.post(`${origin}/test/seed-demo`);
+  document = config();
+  await page.route("**/api/v1/config", route => route.fulfill({json: document}));
+  await page.route("**/api/v1/plugins", route => route.fulfill({json: {plugins: [{plugin_id: "demo.plugin", display_name: "Demo Plugin", state: "running", restart_needed: false, enabled: true, managed_adapters: []}]}}));
+});
+
+for (const theme of ["light", "dark"]) test(`W1-1 R-1/R-6/R-7: ordered groups and read-only sources (${theme})`, async ({page}, info) => {
+  await page.emulateMedia({colorScheme: theme}); await openPaired(page); const panel = await settings(page);
+  const headings = await panel.getByRole("heading").allTextContents();
+  const positions = ["Room", "Demo Plugin", "missing.plugin", "Worker templates"].map(h => headings.indexOf(h));
+  expect(positions.every(i => i >= 0)).toBe(true); expect(positions).toEqual([...positions].sort((a,b) => a-b));
+  const row = entry(panel, "connection_timeout_ms"); await expect(row).toContainText("How long a silent connection stays online."); await expect(row).toContainText("Default: 90000");
+  await expect(entry(panel, "on_demand")).toContainText("Applies at next start · running: false");
+  await expect(panel.getByText("Edit plugins/demo.plugin.json, then Reload.", {exact: true})).toBeVisible();
+  await expect(panel).toContainText("Edit templates.json to change these."); await expect(panel).toContainText("Example"); await expect(panel).toContainText('"adapter"');
+  await expect(panel).toContainText(document.problems[0]);
+  const forbidden: string[] = []; page.on("request", r => {if (r.method() === "PUT" && /config\/(templates|plugins)/.test(r.url())) forbidden.push(r.url());});
+  await fit(panel); expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
+  await page.screenshot({path: info.outputPath(`settings-${theme}.png`), fullPage: true}); expect(forbidden).toEqual([]);
+});
+test("W1-7 R-7: stored milliseconds stay 90000", async ({page}) => {
+  await openPaired(page); const row = entry(await settings(page), "connection_timeout_ms");
+  await expect(row.getByRole("spinbutton")).toHaveValue("90000"); await expect(row).toContainText("Default: 90000");
+});
+test("W1-9 R-8: null read shows none and no header name", async ({page}) => {
+  document.entries[0].saved = document.entries[0].running = null as any;
+  await openPaired(page); const panel = await settings(page);
+  await expect(panel.getByText("Project name: none", {exact: true})).toBeVisible();
+  await expect(page.locator(".topbar h1")).toHaveText("");
+  await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toBeVisible();
+  await panel.getByRole("button", {name: "Change", exact: true}).click();
+  await expect(entry(panel, "display_name").getByRole("textbox")).toBeFocused();
+});
+for (const value of ["x".repeat(129), "bad\u0001name"]) test(`W1-9 R-9: invalid project name ${value.length} characters`, async ({page}) => {
+  await openPaired(page); const row = entry(await settings(page), "display_name"); const writes: unknown[] = [];
+  page.on("request", r => {if (r.method() === "PUT" && r.url().endsWith("/config/settings")) writes.push(r.postDataJSON());});
+  await draft(row, value); await row.getByRole("button", {name: "Save", exact: true}).click();
+  await expect(row).toContainText("Use 1–128 characters with no control characters, or leave it empty.");
+  await expect(row).toContainText("Leave it empty to show no name."); expect(writes).toEqual([]);
+});
+test("W1-9 R-9: member and description byte counters and avatar validation", async ({page}) => {
+  await openPaired(page); const toggle = page.getByRole("button", {name: "Members", exact: true});
+  if (page.viewportSize()!.width < 600) await toggle.click();
+  await page.getByRole("button", {name: "Actions for Codex 01a0b89d", exact: true}).click();
+  await page.getByRole("menuitem", {name: "Edit details", exact: true}).click();
+  const panel = page.getByRole("dialog").filter({has: page.getByRole("textbox", {name: "Name", exact: true})});
+  const name = panel.getByRole("textbox", {name: "Name", exact: true});
+  await name.fill("é".repeat(65)); await panel.getByRole("textbox", {name: "Description", exact: true}).fill("🚀");
+  await expect(panel).toContainText("130/128"); await expect(panel).toContainText("4/4096");
+  await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("Enter a name of up to 128 bytes.");
+  for (const invalid of ["", "   "]) {await name.fill(invalid); await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("Enter a name of up to 128 bytes.");}
+  await name.fill("Valid name"); const seed = panel.getByRole("textbox", {name: /seed/i}); await seed.fill("bad seed!");
+  await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("Use 1–64 letters, numbers, hyphens or underscores.");
+  await seed.fill("valid-seed"); await page.route("**/api/v1/members/*", route => route.request().method() === "PATCH" ? route.fulfill({status: 400, json: {error: {code: "invalid_request", message: "invalid member display metadata"}}}) : route.continue());
+  await panel.getByRole("button", {name: "Save", exact: true}).click(); await expect(panel).toContainText("The room refused these details. Check the name and description.");
+});
+
+async function statusCalls(page: Page) {return (await (await page.request.get(`${origin}/test/mailbox-calls`)).json()).filter((c: any) => c.path.endsWith("human-status"));}
+async function awayPreference(page: Page, value: string) {
+  const menu = await profile(page); const select = menu.getByRole("combobox", {name: "Set me away after", exact: true});
+  await select.selectOption(value); await page.keyboard.press("Escape"); return select;
+}
+test("W2-1 R-15/interface storage: default and every preference; automatic return", async ({page}) => {
+  await page.clock.install(); await openPaired(page); const menu = await profile(page);
+  const select = menu.getByRole("combobox", {name: "Set me away after", exact: true}); await expect(select).toHaveValue("10");
+  await expect(select.locator("option")).toHaveText(["Never", "5 minutes", "10 minutes", "15 minutes", "30 minutes", "60 minutes"]);
+  await select.selectOption("5"); expect(await page.evaluate(() => localStorage.getItem("teamup.autoAwayMinutes"))).toBe("5");
+  await page.keyboard.press("Escape"); await page.clock.runFor(299000); expect(await statusCalls(page)).toEqual([]);
+  await page.clock.runFor(1000); await expect.poll(() => statusCalls(page)).toEqual([{path: "/api/v1/session/human-status", state: "away", automatic: true}]);
+  await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
+  await expect.poll(async () => (await statusCalls(page)).at(-1)).toMatchObject({state: "available", automatic: true});
+  expect(await page.evaluate(() => Number(localStorage.getItem("teamup.lastActivityAt")))).toBeGreaterThan(0);
+  await page.reload(); const again = await profile(page); await expect(again.getByRole("combobox", {name: "Set me away after", exact: true})).toHaveValue("5");
+});
+for (const state of ["busy", "away", "never"] as const) test(`W2-1 R-15 table: ${state} remains unchanged`, async ({page}) => {
+  await page.clock.install(); await openPaired(page); await awayPreference(page, state === "never" ? "0" : "5");
+  if (state !== "never") {const menu = await profile(page); await menu.getByRole("button", {name: state === "busy" ? "Busy" : "Away", exact: true}).click();}
+  const before = await statusCalls(page); await page.clock.runFor(6 * 60000); await page.getByRole("textbox", {name: "Message", exact: true}).press("a"); await page.clock.runFor(1000);
+  expect(await statusCalls(page)).toEqual(before);
+  if (state === "never") expect(await page.evaluate(() => localStorage.getItem("teamup.autoAwayMinutes"))).toBe("0");
+});
+test("W2-2 R-15: only tab B activity postpones tab A", async ({page, context}) => {
+  await page.clock.install(); await openPaired(page); await awayPreference(page, "5");
+  const other = await context.newPage(); await other.goto(page.url()); await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await page.clock.runFor(4 * 60000); await other.getByRole("textbox", {name: "Message", exact: true}).press("b");
+  await expect.poll(() => page.evaluate(() => Number(localStorage.getItem("teamup.lastActivityAt")))).toBeGreaterThan(0);
+  await page.clock.runFor(60000); expect((await statusCalls(page)).filter((c: any) => c.automatic)).toEqual([]);
+  await page.clock.runFor(4 * 60000); await expect.poll(async () => (await statusCalls(page)).some((c: any) => c.state === "away" && c.automatic)).toBe(true); await other.close();
+});
+test("W2-3 R-15/R-16: two tabs, reload and offline projection", async ({page, context, request}) => {
+  await openPaired(page); const other = await context.newPage(); await other.goto(page.url()); await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
+  const observations: string[] = []; await page.exposeFunction("recordPresence", (s: string) => observations.push(s));
+  await page.evaluate(() => {new MutationObserver(() => (window as any).recordPresence(document.querySelector('.human-profile')?.textContent ?? "")).observe(document.body, {subtree: true, childList: true, characterData: true});});
+  await other.reload(); await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected"); await other.close();
+  await expect(page.getByRole("button", {name: "Your status", includeHidden: true})).toHaveAttribute("title", /Online/); expect(observations.filter(s => s.includes("Offline"))).toEqual([]);
+  // UI projection only: room-owned tab lifetime is independently required at integration.
+  const snapshot = await (await request.get(`${origin}/test/snapshot`)).json(); const peer = snapshot.members.find((m: any) => m.kind === "human" && m.id !== snapshot.caller.member_id);
+  expect(peer).toBeTruthy(); for (const list of [snapshot.members, snapshot.live.members]) Object.assign(list.find((m: any) => m.id === peer.id), {presence: "offline", last_online_at: new Date().toISOString()});
+  await request.post(`${origin}/test/snapshot`, {data: snapshot});
+  const toggle = page.getByRole("button", {name: "Members", exact: true}); if (page.viewportSize()!.width < 600) await toggle.click();
+  const row = page.locator("#roster-panel .person").filter({hasText: peer.display_name}); await expect(row).toContainText(/Offline · last seen/);
+});
+test("W2-4 R-17: pending then wrong-code refusal", async ({page, request}) => {
+  const auth = await (await request.get(`${origin}/test/auth`)).json(); await page.goto(`${origin}${auth.public_prefix}`);
+  await expect(page.getByText("Enter the eight-character code shown by Teamup, for example XXXX-XXXX.", {exact: true})).toBeVisible();
+  await page.getByRole("textbox", {name: "Enter code", exact: true}).fill("XXXX-XXXX");
+  let release!: () => void; const held = new Promise<void>(r => release = r);
+  await page.route("**/pair", async route => {await held; await route.fulfill({status: 403, json: {error: {code: "pairing_code_invalid", message: "That pairing code is not correct. Check the code the Web UI shows and try again."}}});});
+  await page.getByRole("button", {name: "Pair browser", exact: true}).click();
+  try {await expect(page.getByRole("button", {name: "Pairing…", exact: true})).toBeDisabled({timeout: 1000});} finally {release();}
+  await expect(page.getByText("That pairing code is not correct. Check the code the Web UI shows and try again.", {exact: true})).toBeVisible();
+  await expect(page.getByRole("textbox", {name: "Enter code", exact: true})).toHaveValue("XXXX-XXXX");
+});
+test("W2-5 R-17: lock reset_at rendered as local time", async ({page, request}) => {
+  const auth = await (await request.get(`${origin}/test/auth`)).json();
+  // Drive the existing launcher's lock counter, then inject only its published error shape.
+  for (let i = 0; i < 10; i++) await request.post(`${origin}${auth.public_prefix}pair`, {headers: {Origin: origin}, data: {name: "Wrong code", code: "XXXX-XXXX"}});
+  const locked = await request.post(`${origin}${auth.public_prefix}pair`, {headers: {Origin: origin}, data: {name: "Wrong code", code: "XXXX-XXXX"}}); expect(locked.status()).toBe(429);
+  const body = await locked.json(); const reset = body.reset_at ?? body.error?.reset_at; expect(Number.isFinite(Date.parse(reset))).toBe(true);
+  await page.route("**/pair", route => route.fulfill({status: 429, json: body})); await page.goto(`${origin}${auth.public_prefix}`);
+  await page.getByRole("textbox", {name: "Enter code", exact: true}).fill("XXXX-XXXX"); await page.getByRole("button", {name: "Pair browser", exact: true}).click();
+  const local = await page.evaluate(at => new Date(at).toLocaleTimeString(), reset);
+  await expect(page.getByText(`Too many wrong pairing codes. Pairing reopens at ${local}.`, {exact: true})).toBeVisible();
+});
