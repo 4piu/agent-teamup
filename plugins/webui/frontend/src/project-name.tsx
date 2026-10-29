@@ -27,11 +27,12 @@ export function ProjectNameSettings({store}: {store: ProjectStore}) {
     try { await store.load(); } finally { setRetrying(false); }
   };
   return <FormSection title="Project"><FormRow label="Project name">
-    <p className="project-name-value">{store.current().displayName ?? "Teamup"}</p>
-    <p className="field-note">Change it with: teamup config set display_name {"<name>"}</p>
-    {store.loadError() && <div role="alert">
+    {store.loadError() ? <div role="alert">
       <p className="validation-error">{store.loadError()}</p>
       <Button type="button" variant="outline" disabled={retrying} aria-busy={retrying || undefined} onClick={() => void retry()}>Retry</Button>
-    </div>}
+    </div> : <>
+      <p className="project-name-value">{store.current().displayName ?? "Teamup"}</p>
+      <p className="field-note">Change it with: teamup config set display_name {"<name>"}</p>
+    </>}
   </FormRow></FormSection>;
 }

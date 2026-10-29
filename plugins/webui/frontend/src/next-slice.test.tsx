@@ -49,12 +49,36 @@ describe("R-8 canonical read-only project name", () => {
     expect(store.loadError()).toBe(serverText);
     expect(wire.fetchJSON.mock.calls.every(([path]) => path === "/api/v1/config")).toBe(true);
   });
-  it("R-8 read-error ruling: shows shared wording and Retry, never the raw server sentence", async () => {
-    const wire = transport(async () => { throw new HTTPError(500, {error: {code: "internal", message: "Config read failed"}}); });
-    const store = new ProjectStore(wire); await store.load();
-    const html = renderToStaticMarkup(<ProjectNameSettings store={store} />);
-    expect(html).toContain(serverText); expect(html).toContain(">Retry<");
-    expect(html).not.toContain("Config read failed");
+  it.each([null, "Earlier name"])("R-8 read-error ruling: shows only failure and Retry after prior name %s, then recovers", async previousName => {
+    const wire = transport(async () => config("Recovered name"));
+    const store = new ProjectStore(wire);
+    if (previousName !== null) {
+      wire.fetchJSON.mockResolvedValueOnce(config(previousName)); await store.load();
+    }
+    const old = (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+    try {
+      await act(async () => root.render(<ProjectNameSettings store={store} />));
+      if (previousName !== null) expect(host.querySelector(".project-name-value")?.textContent).toBe(previousName);
+      wire.fetchJSON.mockRejectedValueOnce(new HTTPError(500, {error: {code: "internal", message: "Config read failed"}}));
+      await act(async () => store.load());
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe(`${serverText}Retry`);
+      expect(host.querySelector(".project-name-value")).toBeNull();
+      expect(host.textContent).not.toContain("Teamup");
+      expect(host.textContent).not.toContain("Earlier name");
+      expect(host.textContent).not.toContain("Change it with:");
+      expect(host.textContent).not.toContain("Config read failed");
+      const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry")!;
+      await act(async () => retry.click());
+      expect(host.querySelector(".project-name-value")?.textContent).toBe("Recovered name");
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(host.textContent).toContain("Change it with: teamup config set display_name <name>");
+    } finally {
+      await act(async () => root.unmount()); host.remove();
+      if (old === undefined) delete (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT;
+      else (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = old;
+    }
   });
   it("R-8 Retry refreshes only config, clears the error and shows the recovered name", async () => {
     const wire = transport(async () => config("Recovered name")); wire.fetchJSON.mockRejectedValueOnce(new HTTPError(500, {}));
