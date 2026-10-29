@@ -1,0 +1,18 @@
+# C-27/B1 person-stream coverage gap
+
+Read-only coverage audit at tester d54b66dc against P4a-1 reviewer B1 (`logs/P4/A28/review/p4a1-code-review-claude-reviewer-2.md`). No builds, tests or runtime probes.
+
+**Gap: yes.** Existing C-28 (`p4a_queries_test.go`, TestP4aC28FilteredReplayAndLive) opens agent M/N streams and interprets addressing for those viewers. The C-27 inherited integration list explicitly makes the person a recipient; its unread-navigation.spec.ts message fixture likewise uses recipient_member_ids:[human_self]. Neither asserts that an actual person viewer receives messages sent between *other* members in a channel the person can read. The reviewer found precisely that missing property. Existing agent assertions are not changed while Claude-PM's (a)/(b) ruling is pending.
+
+## Draft slice supplement
+
+`TestP4aC27PersonStreamIncludesOtherMembersChannelMessages` uses the existing real-room/HTTP/SSE harness. It is a room-side slice supplement, not a replacement for C-27's real page/inbox/read-state/record integration case.
+
+- Bootstrap the attached human operator; heartbeat session JSON proves acting_member_id and role, and member lookup proves that viewer is human and distinct from sender/recipient.
+- Enroll two scripted agents A/B, used only to send and report Seen. No native app/model or agent-viewer stream is involved.
+- A sends to B alone in the global channel. A normal person GET confirms readability, sender, channel and the exact recipient list excluding the viewer. B's Seen POST must return200.
+- For replay, record the person's cursor before target message/Seen and an addressed-to-person barrier. Open the **person's** stream at that cursor. The barrier must arrive first as a setup/stream-health positive control; the same stream must also contain the A-to-B message.accepted and message.read_state.updated envelopes for that target ID.
+- Repeat for a stream opened before the live target/Seen/barrier. Each event assertion has a5s deadline and logs IDs/phase plus raw frames on first failure.
+- Missing barrier is setup failure; barrier present but A-to-B message/Seen absent is P4A_PRODUCT_FAILURE. Shared cleanup cancels both ledgers and stops only the owned scratch room. No guessed negative visibility rule, no agent-visibility arm, no product edit.
+
+Fail-first is held for Delivery's separate explicit grant. Nothing has run. If replay fails first, the live arm remains unreached and is not claimed. No old case/oracle is weakened; the ordinary90/105s driver caps apply to this new TestP4a case.
