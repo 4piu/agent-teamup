@@ -153,8 +153,9 @@ func TestP6S4GenericServiceCommands(t *testing.T) {
 		return decodeSvcCommand(t, string(res.Body)), string(res.Body)
 	}
 	report := func(id string) hostReply {
+		// room.md §4 as ruled (Claude-PM msg_8hwp4qar17b4rct30ma58ah0yw): report_key and kind are removed.
 		return h.call(http.MethodPost, "/v1/service-commands/"+id+":report-result", map[string]any{
-			"report_key": "p6-s4-" + id, "kind": "ordinary", "outcome": "succeeded", "result": map[string]any{"service_generation": 1, "resource_id": "item_1", "resource_revision": 1}})
+			"outcome": "succeeded", "result": map[string]any{"service_generation": 1, "resource_id": "item_1", "resource_revision": 1}})
 	}
 	// accepted → dispatched → succeeded
 	first := submit(f.operator(), "item_1")

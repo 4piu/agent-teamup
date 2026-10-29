@@ -23,8 +23,9 @@ func TestCodexBYOCNormalWakeAfterReadTurnBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
-	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=60s")
+	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=60s", "TEAMUP_TEST_IDLE_GRACE=60s") // room.md §5: no hold keeps a starting room up; the grace covers the connector's first attach
 	t.Setenv("TEAMUP_TEST_IDLE_TIMEOUT", "60s")
+	t.Setenv("TEAMUP_TEST_IDLE_GRACE", "60s")
 	projectPath := harness.newProject(t, "codex-wake-sequence")
 	harness.deferDown(t, projectPath)
 

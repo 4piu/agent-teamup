@@ -29,7 +29,7 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 	// runtime harness's intentionally aggressive 200 ms idle-stop boundary.
 	// Keep the disposable server alive across its join/roster/channel calls so
 	// scheduler pressure cannot replace the routing oracle with a server restart.
-	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s")
+	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s", "TEAMUP_TEST_IDLE_GRACE=30s") // room.md §5: no hold keeps a starting room up; the grace covers the connector's first attach
 	projectPath := harness.newProject(t, "codex-latest-call")
 	harness.deferDown(t, projectPath)
 	const a = "123e4567-e89b-12d3-a456-426614174000"
