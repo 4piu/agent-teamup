@@ -396,7 +396,7 @@ func TestRoomPolicyOrdinarySnapshotResyncsWithoutAnotherRequest(t *testing.T) {
 	if len(room.attachment.Instructions) != 1 || room.attachment.Instructions[0].Revision != 7 || len(room.PendingInstructionUpdates()) != 0 {
 		t.Fatal("policy snapshot changed channel presentation")
 	}
-	if _, err := room.Snapshot(context.Background()); err != nil || room.CurrentRoomInstructions().Revision != 2 {
+	if _, err := room.Snapshot(context.Background()); !errors.Is(err, errSessionRetired) || room.CurrentRoomInstructions().Revision != 2 {
 		t.Fatalf("stale snapshot regressed policy: %v", err)
 	}
 }

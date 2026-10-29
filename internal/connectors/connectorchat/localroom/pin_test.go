@@ -17,9 +17,6 @@ func TestBootstrapCarriesPinnedIncarnationBeforeAnyRoomUse(t *testing.T) {
 			options := testOptions()
 			options.PinnedMember = &pin
 			server := &fakeServer{answer: func(r *http.Request, body string) (*http.Response, error) {
-				if r.Method == http.MethodDelete {
-					return responseWith(http.StatusNoContent, ""), nil
-				}
 				if r.Method != http.MethodPost || r.URL.Path != "/v1/sessions/agent" {
 					t.Fatalf("used a room before validating its incarnation: %s %s", r.Method, r.URL.Path)
 				}
@@ -44,8 +41,8 @@ func TestBootstrapCarriesPinnedIncarnationBeforeAnyRoomUse(t *testing.T) {
 				if !errors.Is(err, connectorchat.ErrPinConflict) || client != nil {
 					t.Fatalf("replacement accepted: %+v %v", response, err)
 				}
-				if server.count("DELETE /v1/session ") != 1 {
-					t.Fatal("replacement session not cleaned")
+				if server.count("DELETE /v1/session ") != 0 {
+					t.Fatal("replacement refusal deleted a session")
 				}
 			} else if err != nil || response.Member.AuthorityEpoch != 4 {
 				t.Fatalf("same incarnation refused: %+v %v", response, err)

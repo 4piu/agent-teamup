@@ -23,6 +23,13 @@ var (
 	errResponseInvalid  = errors.New("Teamup API returned invalid JSON")
 )
 
+// invalidResponse keeps the frozen refusal text while marking unusable
+// server state as terminal for the connection actor.
+type invalidResponse string
+
+func (failure invalidResponse) Error() string { return string(failure) }
+func (failure invalidResponse) Unwrap() error { return errResponseInvalid }
+
 // transportError keeps a failed exchange's cause (a local socket path, for
 // example) out of the message a model may read; errors.Is still sees it.
 type transportError struct{ cause error }
@@ -200,16 +207,12 @@ func isUnauthorized(err error) bool {
 	return errors.As(err, &failure) && failure.status == http.StatusUnauthorized
 }
 
+// reconnectable classifies definite responses on any request. Transport
+// failures reconnect only when the connection actor or heartbeat owns them.
 func reconnectable(err error) bool {
-	if errors.Is(err, errClosed) || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) || errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) || errors.Is(err, ErrRoomNeedsUpdate) {
-		return false
-	}
-	if errors.Is(err, errResponseTooLarge) || errors.Is(err, errResponseInvalid) {
+	if err == nil || errors.Is(err, errClosed) || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) || errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) || errors.Is(err, ErrRoomNeedsUpdate) {
 		return false
 	}
 	var failure *apiError
-	if !errors.As(err, &failure) {
-		return true
-	}
-	return failure.status == http.StatusUnauthorized || failure.status == http.StatusServiceUnavailable
+	return errors.As(err, &failure) && (failure.status == http.StatusUnauthorized || failure.code == "session_unknown" || failure.status == http.StatusServiceUnavailable && failure.code == "server_stopping")
 }

@@ -270,7 +270,7 @@ func newActorFixture(t *testing.T) *actorFixture {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	f.room = &Room{ctx: ctx, cancel: cancel, connected: true, fenced: make(chan struct{}), options: Options{RequestTimeout: time.Second}, session: session{client: client, handle: "unit", generation: 1, settings: snapshot}, attachment: connectorchat.Attachment{MemberID: "own"}, contextSnapshot: connectorchat.ContextSnapshot{Members: []connectorchat.Member{{ID: "own", Kind: "agent", Membership: "active"}}}}
+	f.room = &Room{ctx: ctx, cancel: cancel, connectionState: connectionConnected, connected: true, fenced: make(chan struct{}), options: Options{RequestTimeout: time.Second}, session: session{client: client, handle: "unit", generation: 1, settings: snapshot}, attachment: connectorchat.Attachment{MemberID: "own"}, contextSnapshot: connectorchat.ContextSnapshot{Members: []connectorchat.Member{{ID: "own", Kind: "agent", Membership: "active"}}}}
 	f.port = &actorPort{backend: f.backend, room: f.room, outcome: DeliveryAccepted}
 	f.newActor()
 	t.Cleanup(func() {

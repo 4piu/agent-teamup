@@ -179,22 +179,28 @@ func waitDormant(t *testing.T, what string, condition func() bool) {
 // A healthy request path is insufficient for native delivery: status becomes
 // connected only after the current generation's event stream is open. A
 // refused stream stays visibly disconnected while the pump retries.
-func TestConnectedWaitsForEventPumpAndRecoversAfterRefusal(t *testing.T) {
+func TestConnectedWaitsForEventPumpAndStopsAfter4xxRefusal(t *testing.T) {
 	core := newFakeCore(t)
 	core.eventRefusals = 1
-	core.eventRefused = make(chan struct{}, 1)
-	core.eventGate = make(chan struct{})
-	room := newDormantRoom(t, core)
-	select {
-	case <-core.eventRefused:
-	case <-time.After(5 * time.Second):
-		t.Fatal("event stream was not attempted")
+	useConnect(t, core.connect)
+	room, err := New(context.Background(), testOptions())
+	if err != nil {
+		if !strings.Contains(err.Error(), "live_subscriber_limit") {
+			t.Fatal(err)
+		}
+		return
 	}
+	waitDormant(t, "stream refusal", room.isClosed)
 	if room.Connected() {
-		t.Fatal("room reports connected while its event stream is refused")
+		t.Fatal("refused stream reports connected")
 	}
-	close(core.eventGate)
-	waitDormant(t, "event stream retry", room.Connected)
+	if err := room.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, _, sessions, deletes := core.counts()
+	if sessions != 1 || deletes != 0 {
+		t.Fatalf("sessions=%d deletes=%d", sessions, deletes)
+	}
 }
 
 func TestEventConnectivityBelongsToExactSessionGeneration(t *testing.T) {
@@ -232,9 +238,7 @@ func TestSessionReplacementMovesTheSingleEventPump(t *testing.T) {
 	room := newDormantRoom(t, core)
 	waitDormant(t, "initial event stream", room.Connected)
 	initial := room.SessionGeneration()
-	if err := room.establish(context.Background(), initial, false); err != nil {
-		t.Fatal(err)
-	}
+	room.signalConnection(initial)
 	waitDormant(t, "replacement event stream", func() bool {
 		core.mu.Lock()
 		streams := core.eventStreams
@@ -362,8 +366,8 @@ func TestCloseDuringDormantProbe(t *testing.T) {
 		t.Fatal("a probe that finished after Close reconnected the room")
 	}
 	_, _, sessions, deletes := core.counts()
-	if sessions > 1 && deletes < sessions {
-		t.Fatalf("a late dormant session was not deleted: sessions=%d deletes=%d", sessions, deletes)
+	if deletes != 0 {
+		t.Fatalf("connector deleted sessions: sessions=%d deletes=%d", sessions, deletes)
 	}
 }
 
@@ -444,18 +448,18 @@ func TestConnectProbesForPassiveAndEnsuresForUse(t *testing.T) {
 	}
 }
 
-// A tool call while dormant is a use: it starts the server at once. Failed
-// passive probes never pace it, so it is not refused with a retry delay.
-func TestUseWhileDormantStartsTheServer(t *testing.T) {
+// An ordinary tool call cannot own a competing attach while the connection
+// actor is recovering. A passive recovery never starts the server.
+func TestUseWhileReconnectingDoesNotOwnAnAttach(t *testing.T) {
 	core := newFakeCore(t)
 	room := newDormantRoom(t, core)
 	_, ensuresAtStart, _, _ := core.counts()
 	core.setRunning(false)
-	waitDormant(t, "repeated failed probes", func() bool { probes, _, _, _ := core.counts(); return probes >= 4 })
-	if _, err := room.Snapshot(context.Background()); err != nil {
-		t.Fatalf("a use while dormant failed: %v", err)
+	waitDormant(t, "recovery attempt", func() bool { probes, _, _, _ := core.counts(); return probes >= 1 })
+	if _, err := room.Snapshot(context.Background()); err == nil {
+		t.Fatal("disconnected use succeeded")
 	}
-	if _, ensures, _, _ := core.counts(); ensures != ensuresAtStart+1 || !room.sessionConnected() {
-		t.Fatalf("use while dormant: ensures=%d (start %d) session-connected=%v", ensures, ensuresAtStart, room.sessionConnected())
+	if _, ensures, _, _ := core.counts(); ensures != ensuresAtStart {
+		t.Fatal("ordinary request attached outside the actor")
 	}
 }

@@ -243,6 +243,7 @@ func testRoom(client *http.Client) *Room {
 	_ = options.normalize()
 	snapshot, _ := settings.NewSnapshot(settings.Defaults())
 	return &Room{
+		connectionState:  connectionConnected,
 		attachment:       connectorchat.Attachment{MemberID: "mem_test", AuthorityEpoch: 1, NativeSubject: options.Subject},
 		session:          session{client: client, handle: "ses_test", generation: 1, settings: snapshot},
 		options:          options,
@@ -251,7 +252,7 @@ func testRoom(client *http.Client) *Room {
 		eventsConnected:  true,
 		eventsGeneration: 1,
 		fenced:           make(chan struct{}),
-		dormantWake:      make(chan struct{}, 1),
+		connectionSignal: make(chan connectionSignal, 1),
 	}
 }
 

@@ -26,22 +26,22 @@ import (
 const invalidDormantSettingsWarning = "The saved settings file can't be read; waiting for the server at the default interval."
 
 type Room struct {
-	mu              sync.RWMutex
-	attachment      connectorchat.Attachment
-	contextSnapshot connectorchat.ContextSnapshot
-	session         session
-	options         Options
-	cancel          context.CancelFunc
-	group           sync.WaitGroup
-	reconnectMu     sync.Mutex
+	mu               sync.RWMutex
+	attachment       connectorchat.Attachment
+	contextSnapshot  connectorchat.ContextSnapshot
+	session          session
+	options          Options
+	cancel           context.CancelFunc
+	group            sync.WaitGroup
+	connectionState  connectionState
+	connectionSignal chan connectionSignal
+	connectionReady  chan struct{}
 	// statusMu keeps one status PUT in flight per Room. Each PUT builds its
 	// body under the lock, so it carries the newest stored status and a
 	// session's publications reach the server in order.
-	statusMu        sync.Mutex
-	nextRetry       time.Time
-	retryDelay      time.Duration
-	eventRetryDelay time.Duration
-	connected       bool
+	statusMu             sync.Mutex
+	connectionRetryDelay time.Duration
+	connected            bool
 	// eventsConnected is true only after the current session generation has
 	// opened its live event stream. Ordinary requests can prove the server is
 	// reachable, but they cannot prove mailbox wake-ups have a consumer.
@@ -72,20 +72,12 @@ type Room struct {
 	attachmentsMu sync.Mutex
 	attachments   string
 	fenced        chan struct{}
-	// One cleanup per fence: cleanupDone is created by markFenced and closed
-	// when the claimed DELETE completes; cleanupResult then stays stable.
-	cleanupTarget  session
-	cleanupDone    chan struct{}
-	cleanupClaimed bool
-	cleanupResult  error
-	ctx            context.Context
-	drainOnce      sync.Once
-	drainDone      chan struct{}
+	ctx           context.Context
+	drainOnce     sync.Once
+	drainDone     chan struct{}
 	// Optional per-instance connection dependency for contract fixtures;
 	// existing tests using connectRoom remain supported.
 	connectSession func(context.Context, Options) (*http.Client, error)
-	// dormantWake starts the dormant loop after background contact is lost.
-	dormantWake chan struct{}
 	// Pending wake hints are bounded independently for normal and priority.
 	// They belong to session, and are retired with it under mu.
 	normalWake          *connectorchat.MailboxWake
@@ -124,7 +116,7 @@ func NewWithSetup(lifetime, setup context.Context, options Options) (*Room, erro
 	}
 	roomCtx, cancel := context.WithCancel(lifetime)
 	room := &Room{options: options, ctx: roomCtx, cancel: cancel, status: options.InitialStatus,
-		fenced: make(chan struct{}), dormantWake: make(chan struct{}, 1)}
+		fenced: make(chan struct{})}
 	if err := room.initializeWithSetup(setup, roomCtx); err != nil {
 		// A terminal outcome (not enrolled, dismissed, managed) is returned
 		// typed; no Room exists, so recovery is a new explicit join and New.
@@ -141,31 +133,46 @@ func (room *Room) initializeWithSetup(setup, roomCtx context.Context) error {
 	if room.options.PassiveStartup {
 		setup = connectorchat.Passive(setup)
 	}
-	if err := room.establish(setup, 0, false); err != nil {
+	room.connectionSignal = make(chan connectionSignal, 1)
+	room.connectionReady = make(chan struct{})
+	connectionReady := room.connectionReady
+	ready := make(chan error, 1)
+	room.group.Add(1)
+	go func() {
+		defer room.group.Done()
+		err := room.attachUntilReady(setup)
+		if err != nil && room.TerminalCause() != nil {
+			err = room.TerminalCause()
+		}
+		ready <- err
+		if err != nil {
+			room.markFenced(err)
+			_ = room.finishFence()
+			return
+		}
+		room.connectionLoop(connectorchat.Passive(roomCtx))
+	}()
+	select {
+	case err := <-ready:
+		if err != nil {
+			room.cancel()
+			return err
+		}
+	case <-setup.Done():
 		room.cancel()
-		return err
+		return setup.Err()
 	}
-	room.mu.Lock()
-	if room.closed {
-		room.mu.Unlock()
+	select {
+	case <-connectionReady:
+	case <-room.fenced:
 		return room.closedErr()
+	case <-roomCtx.Done():
+		return roomCtx.Err()
+	case <-setup.Done():
+		room.cancel()
+		return setup.Err()
 	}
-	room.group.Add(3)
-	room.mu.Unlock()
-	background := connectorchat.Passive(roomCtx)
-	go func() {
-		defer room.group.Done()
-		room.heartbeat(background)
-	}()
-	go func() {
-		defer room.group.Done()
-		room.events(background)
-	}()
-	go func() {
-		defer room.group.Done()
-		room.dormant(background)
-	}()
-	return nil
+	return room.StartWorker(room.heartbeat)
 }
 
 // StartWorker admits one adapter-owned background worker under the same lock
@@ -195,8 +202,8 @@ func (room *Room) StartWorker(worker func(context.Context)) error {
 }
 
 // Fence permanently invalidates the room at once, without I/O or waiting, so
-// an owner can retire it while holding its own lock. Close still performs
-// the session cleanup and drain.
+// an owner can retire it while holding its own lock. Close cancels and drains
+// local workers; it never deletes a room-owned session.
 func (room *Room) Fence() { room.markFenced(nil) }
 
 // IsCurrentSession reports, in one step under the room lock, whether the room
@@ -205,52 +212,7 @@ func (room *Room) Fence() { room.markFenced(nil) }
 func (room *Room) IsCurrentSession(generation uint64) bool {
 	room.mu.RLock()
 	defer room.mu.RUnlock()
-	return !room.closed && room.session.generation == generation
-}
-
-// wakeDormant hands a lost background connection to the dormant loop.
-func (room *Room) wakeDormant() {
-	select {
-	case room.dormantWake <- struct{}{}:
-	default:
-	}
-}
-
-// dormant waits for a running server after background contact was lost, and
-// never starts one. Each attempt is a passive establish: Probe, then bootstrap,
-// then commitSession with its closed, generation, member, epoch and pin
-// checks. A use (a tool call) may reattach first; the loop then finds the room
-// connected and waits again. A terminal outcome fences the room for good.
-func (room *Room) dormant(ctx context.Context) {
-	ctx = connectorchat.Passive(ctx)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-room.dormantWake:
-		}
-		for !room.sessionConnected() {
-			if room.closedErr() != nil {
-				return
-			}
-			current := room.currentSession()
-			attemptCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
-			err := room.establish(attemptCtx, current.generation, false)
-			cancel()
-			if errors.Is(err, errClosed) {
-				_ = room.finishFence()
-				return
-			}
-			if room.sessionConnected() {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(room.probeInterval()):
-			}
-		}
-	}
+	return !room.closed && room.connectionState == connectionConnected && room.connected && room.session.generation == generation
 }
 
 // probeInterval reads the project's dormant probe interval each time the room
@@ -280,96 +242,72 @@ func dormantProbeInterval(root string) time.Duration {
 	return defaultDormantProbeInterval
 }
 
-func (room *Room) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
-	if room.options.BootstrapStoppingRetry {
-		var cancelBudget context.CancelFunc
-		ctx, cancelBudget = context.WithTimeout(ctx, bootstrapSetupBudget)
-		defer cancelBudget()
+// establish is called only by the connection actor. It retires before the
+// first network operation, so even a replaced frame preceding the attach answer
+// cannot fence the successor. One invocation is one numbered attempt.
+func (room *Room) establish(ctx context.Context, observedGeneration uint64) error {
+	if err := room.closedErr(); err != nil {
+		return err
 	}
+	if room.currentSession().generation != observedGeneration {
+		return nil
+	}
+	if !room.retireGeneration() {
+		return room.closedErr()
+	}
+	current := room.currentSession()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if room.ctx != nil {
 		stop := context.AfterFunc(room.ctx, cancel)
 		defer stop()
 	}
-	room.reconnectMu.Lock()
-	defer room.reconnectMu.Unlock()
-	if err := room.closedErr(); err != nil {
+	client, response, err := room.bootstrapOnce(ctx)
+	if err != nil {
+		return room.attachmentFailure(err)
+	}
+	// Once issued, retain this handle while retrying status/snapshot steps.
+	status := func() error {
+		call, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+		defer cancel()
+		return request(call, client, http.MethodPut, "/v1/session/agent-status", room.statusBody(), response.SessionHandle, nil, nil)
+	}
+	if err = room.retryAttachmentStep(ctx, status); err != nil {
+		client.CloseIdleConnections()
 		return err
-	}
-	current := room.currentSession()
-	if current.generation != observedGeneration {
-		return nil
-	}
-	if throttle && time.Now().Before(room.nextRetry) {
-		return errors.New("Teamup reattachment is waiting for its bounded retry delay")
-	}
-
-	client, response, err := room.bootstrap(ctx)
-	if cause := terminalCause(err); cause != nil {
-		// Decide the permanent fence while still serialized, so no waiting
-		// establish can recover this Room; cleanup happens after unlock.
-		room.markFenced(cause)
-		if errors.Is(cause, ErrReplaced) || errors.Is(cause, ErrTeamupUpdated) || errors.Is(cause, ErrRoomNeedsUpdate) {
-			fmt.Fprintln(os.Stderr, cause.Error())
-			var tooOld *connectorprotocol.RoomTooOldError
-			if errors.As(cause, &tooOld) {
-				fmt.Fprintln(os.Stderr, "detail: "+tooOld.Diagnostic())
-			}
-		}
-		return fmt.Errorf("%w: %w", errClosed, cause)
-	}
-	if err == nil {
-		statusCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
-		err = request(statusCtx, client, http.MethodPut, "/v1/session/agent-status", room.statusBody(), response.SessionHandle, nil, nil)
-		cancel()
 	}
 	var snapshot connectorchat.ContextSnapshot
-	if err == nil {
-		snapshotCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
-		err = request(snapshotCtx, client, http.MethodGet, "/v1/snapshot", nil, response.SessionHandle, nil, &snapshot)
-		cancel()
-	}
-	if err != nil {
-		if client != nil {
-			err = errors.Join(err, room.closeSession(client, response.SessionHandle))
-		}
-		if closedErr := room.closedErr(); closedErr != nil {
-			return errors.Join(closedErr, err)
-		}
-		// Only a failed use paces later uses. A passive probe fails every
-		// interval while the server is down; counting it would refuse every
-		// tool call, so a use could never start the server.
-		if !connectorchat.IsPassive(ctx) {
-			room.noteReconnectFailure()
-		}
+	if err = room.retryAttachmentStep(ctx, func() error {
+		call, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+		defer cancel()
+		return request(call, client, http.MethodGet, "/v1/snapshot", nil, response.SessionHandle, nil, &snapshot)
+	}); err != nil {
+		client.CloseIdleConnections()
 		return err
 	}
-
-	return room.commitSession(client, response, snapshot, current)
+	if err := room.commitSession(client, response, snapshot, current); err != nil {
+		return room.attachmentFailure(fmt.Errorf("%w: %w", errResponseInvalid, err))
+	}
+	return nil
 }
 
 // commitSession installs a newly bootstrapped session unless Close fenced the
-// room while the bootstrap was in flight; then the late session is deleted.
+// room while the bootstrap was in flight; a late answer is discarded.
 func (room *Room) commitSession(client *http.Client, response connectorchat.BootstrapResponse, snapshot connectorchat.ContextSnapshot, current session) error {
 	room.mu.Lock()
 	if room.closed {
 		room.mu.Unlock()
-		if err := room.closeSession(client, response.SessionHandle); err != nil {
-			// errClosed stays matchable, so the caller never reconnects.
-			return errors.Join(errClosed, fmt.Errorf("delete late Teamup session: %w", err))
-		}
+		client.CloseIdleConnections()
 		return errClosed
 	}
 	if room.attachment.MemberID != "" && room.attachment.MemberID != response.Member.ID {
 		room.mu.Unlock()
-		_ = room.closeSession(client, response.SessionHandle)
-		room.noteReconnectFailure()
+		client.CloseIdleConnections()
 		return errors.New("Teamup reattachment returned a different member for the pinned native conversation")
 	}
 	if room.session.generation != current.generation {
 		room.mu.Unlock()
-		_ = room.closeSession(client, response.SessionHandle)
+		client.CloseIdleConnections()
 		return errors.New("Teamup bootstrap completed on a stale session generation")
 	}
 	policy, policyErr := room.bootstrapRoomInstructions(response, snapshot)
@@ -385,18 +323,19 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	}
 	if policyErr != nil {
 		room.mu.Unlock()
-		return errors.Join(policyErr, room.closeSession(client, response.SessionHandle))
+		client.CloseIdleConnections()
+		return policyErr
 	}
 	pin := connectorchat.PinnedMember{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch}
 	if room.options.ManagedContext == nil {
 		if room.options.PinnedMember != nil && room.options.PinnedMember.MemberID != pin.MemberID {
 			room.mu.Unlock()
-			_ = room.closeSession(client, response.SessionHandle)
+			client.CloseIdleConnections()
 			return connectorchat.ErrPinConflict
 		}
 		if err := connectorchat.ObservePinnedAttachment(room.ctx, pin); err != nil {
 			room.mu.Unlock()
-			_ = room.closeSession(client, response.SessionHandle)
+			client.CloseIdleConnections()
 			return err
 		}
 		room.options.PinnedMember = &pin
@@ -405,7 +344,8 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	// a newer local observation. This does not consume a presentation.
 	if err := room.recordRoomInstructionsLocked(policy); err != nil {
 		room.mu.Unlock()
-		return errors.Join(err, room.closeSession(client, response.SessionHandle))
+		client.CloseIdleConnections()
+		return err
 	}
 	oldClient := room.session.client
 	channels, instructions := connectorchat.AssignedContext(snapshot, response.Member.ID)
@@ -435,11 +375,11 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 		room.eventsCancel = nil
 		room.eventsWatch++
 	}
-	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation + 1, settings: response.Settings}
+	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation, settings: response.Settings}
 	room.eventsConnected = false
 	room.eventsGeneration = 0
 	room.pendingBuildNotice = room.options.ManagedContext == nil && response.Member.ConnectorBuildState == "different"
-	room.connected = true
+	room.connected = false
 	if room.pendingRoomInstructions != nil {
 		room.signalRoomInstructionsLocked()
 	}
@@ -447,18 +387,7 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	if oldClient != nil {
 		oldClient.CloseIdleConnections()
 	}
-	room.nextRetry = time.Time{}
-	room.retryDelay = 0
-	room.eventRetryDelay = 0
-	room.notifyDelivery("connect")
 	return nil
-}
-
-func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat.BootstrapResponse, error) {
-	if room.options.BootstrapStoppingRetry {
-		return bootstrapWithStoppingRetry(parent, room.bootstrapOnce)
-	}
-	return room.bootstrapOnce(parent)
 }
 
 func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connectorchat.BootstrapResponse, error) {
@@ -500,39 +429,38 @@ func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connector
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(rawResponse, &fields) == nil {
 			if raw, ok := fields["settings"]; ok && json.Unmarshal(raw, &settings.Snapshot{}) != nil {
-				_ = room.closeSession(client, response.SessionHandle)
-				return nil, connectorchat.BootstrapResponse{}, errors.New("The Teamup server sent settings this connector can't use. Update Teamup and reconnect.")
+				client.CloseIdleConnections()
+				return nil, connectorchat.BootstrapResponse{}, invalidResponse("The Teamup server sent settings this connector can't use. Update Teamup and reconnect.")
 			}
 		}
 		client.CloseIdleConnections()
 		return nil, connectorchat.BootstrapResponse{}, fmt.Errorf("%w: %v", errResponseInvalid, err)
 	}
 	if response.SessionHandle == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
-		_ = room.closeSession(client, response.SessionHandle)
-		return nil, connectorchat.BootstrapResponse{}, errors.New("incomplete Teamup agent bootstrap response")
+		client.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, fmt.Errorf("%w: incomplete Teamup agent bootstrap response", errResponseInvalid)
 	}
 	if err := response.Settings.Validate(); err != nil {
-		_ = room.closeSession(client, response.SessionHandle)
-		return nil, connectorchat.BootstrapResponse{}, errors.New("The Teamup server sent settings this connector can't use. Update Teamup and reconnect.")
+		client.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, invalidResponse("The Teamup server sent settings this connector can't use. Update Teamup and reconnect.")
 	}
 	if err := connectorprotocol.CheckRoom(connectorprotocol.RoomProtocol(response.ConnectorProtocol)); err != nil {
-		// The room issued a session before this connector could judge it:
-		// close it, and refuse for good (no reconnect loop).
-		_ = room.closeSession(client, response.SessionHandle)
+		// Refuse incompatible authority without deleting the issued session.
+		client.CloseIdleConnections()
 		client.CloseIdleConnections()
 		return nil, connectorchat.BootstrapResponse{}, err
 	}
 	if response.RoomInstructions == nil {
-		cleanup := room.closeSession(client, response.SessionHandle)
-		return nil, connectorchat.BootstrapResponse{}, errors.Join(errResponseInvalid, errors.New("Teamup bootstrap omitted room policy"), cleanup)
+		client.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, errors.Join(errResponseInvalid, errors.New("Teamup bootstrap omitted room policy"))
 	}
 	if room.options.ExpectedRoomID != "" && response.RoomInstructions.RoomID != room.options.ExpectedRoomID {
-		cleanup := room.closeSession(client, response.SessionHandle)
-		return nil, connectorchat.BootstrapResponse{}, errors.Join(errResponseInvalid, errors.New("Teamup bootstrap policy belongs to a different room"), cleanup)
+		client.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, errors.Join(errResponseInvalid, errors.New("Teamup bootstrap policy belongs to a different room"))
 	}
 	if pin != nil && pin.MemberID != response.Member.ID {
-		cleanup := room.closeSession(client, response.SessionHandle)
-		return nil, connectorchat.BootstrapResponse{}, errors.Join(connectorchat.ErrPinConflict, cleanup)
+		client.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, errors.Join(connectorchat.ErrPinConflict)
 	}
 	return client, response, nil
 }
@@ -588,7 +516,8 @@ func connect(parent context.Context, options Options) (*http.Client, error) {
 		return nil, fmt.Errorf("connector is installed for Teamup room %s, but the discovered server is room %s; reinstall the connector for this room", options.ExpectedRoomID, status.ProjectID)
 	}
 	transport := &http.Transport{
-		DisableKeepAlives: true,
+		DisableKeepAlives:     true,
+		ResponseHeaderTimeout: options.RequestTimeout,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return localruntime.DialVerified(ctx, status.SocketPath)
 		},
@@ -675,17 +604,15 @@ func (room *Room) EnsureConnected(ctx context.Context) error {
 func (room *Room) Connected() bool {
 	room.mu.RLock()
 	defer room.mu.RUnlock()
-	return room.connected && room.eventsConnected && room.eventsGeneration == room.session.generation
+	return room.connectionState == connectionConnected && room.connected && room.eventsConnected && room.eventsGeneration == room.session.generation
 }
 
-// sessionConnected is the transport-level state used by the dormant
-// reattachment loop. A newly bootstrapped session is transport-connected
-// before its event pump opens; treating that interval as dormant would create
-// replacement sessions instead of letting the pump retry its stream.
+// sessionConnected is published by the connection actor only after the
+// current stream opens. Delivery must wait through attach and stream retry.
 func (room *Room) sessionConnected() bool {
 	room.mu.RLock()
 	defer room.mu.RUnlock()
-	return room.connected
+	return room.connectionState == connectionConnected && room.connected
 }
 
 func (room *Room) TakeInstructionUpdates() []connectorchat.Instruction {
@@ -700,32 +627,6 @@ func (room *Room) currentSession() session {
 	room.mu.RLock()
 	defer room.mu.RUnlock()
 	return room.session
-}
-
-// setConnected never marks a fenced room connected: a late response that
-// completes after Close or a terminal fence must not resurrect it.
-func (room *Room) setConnected(value bool) {
-	room.mu.Lock()
-	if !(value && room.closed) {
-		room.connected = value
-	}
-	room.mu.Unlock()
-}
-
-// setEventsConnected changes event-stream truth only for the session that
-// made the observation. A predecessor stream can finish after a replacement
-// has opened and must not overwrite the replacement's state.
-func (room *Room) setEventsConnected(generation uint64, value bool) {
-	room.mu.Lock()
-	if !room.closed && room.session.generation == generation {
-		room.eventsConnected = value
-		if value {
-			room.eventsGeneration = generation
-		} else {
-			room.eventsGeneration = 0
-		}
-	}
-	room.mu.Unlock()
 }
 
 // beginEventWatch binds one event request to the exact current generation.
@@ -786,30 +687,16 @@ func (room *Room) queueInstructionLocked(update connectorchat.Instruction) {
 	room.pendingInstructions = append(room.pendingInstructions, update)
 }
 
-func (room *Room) noteReconnectFailure() {
-	if room.retryDelay == 0 {
-		room.retryDelay = defaultReconnectFloor
+func (room *Room) nextConnectionBackoff() time.Duration {
+	if room.connectionRetryDelay == 0 {
+		room.connectionRetryDelay = defaultReconnectFloor
 	} else {
-		room.retryDelay *= 2
-		if room.retryDelay > defaultReconnectCeiling {
-			room.retryDelay = defaultReconnectCeiling
+		room.connectionRetryDelay *= 2
+		if room.connectionRetryDelay > defaultReconnectCeiling {
+			room.connectionRetryDelay = defaultReconnectCeiling
 		}
 	}
-	room.nextRetry = time.Now().Add(room.retryDelay)
-}
-
-func (room *Room) noteEventReconnectFailure() time.Duration {
-	room.reconnectMu.Lock()
-	defer room.reconnectMu.Unlock()
-	if room.eventRetryDelay == 0 {
-		room.eventRetryDelay = defaultReconnectFloor
-	} else {
-		room.eventRetryDelay *= 2
-		if room.eventRetryDelay > defaultReconnectCeiling {
-			room.eventRetryDelay = defaultReconnectCeiling
-		}
-	}
-	return room.eventRetryDelay
+	return room.connectionRetryDelay
 }
 
 func (room *Room) heartbeat(ctx context.Context) {
@@ -828,7 +715,12 @@ func (room *Room) heartbeat(ctx context.Context) {
 			return
 		case <-timer.C:
 			requestCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+			generation := room.SessionGeneration()
 			err := room.do(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
+			var transportFailure *transportError
+			if requestCtx.Err() == nil && errors.As(err, &transportFailure) {
+				room.signalConnection(generation)
+			}
 			if err == nil {
 				room.replayPendingWakeReport(requestCtx)
 				err = room.putStatus(requestCtx)
@@ -853,121 +745,49 @@ func (room *Room) doOnSession(ctx context.Context, method, path string, body []b
 	})
 }
 
-// attemptOnSession runs one request attempt on the current session and, if
-// the transport failed, once more on a reattached session. attempt builds its
-// request afresh each time, so a streamed body is reopened for the retry.
+// attemptOnSession executes exactly once under a generation fence. Only the
+// connection actor may attach; this call preserves the route's original result.
 func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *http.Client, handle string) error) (uint64, error) {
 	if err := room.closedErr(); err != nil {
 		return 0, err
 	}
 	current := room.currentSession()
 	if current.client == nil || current.handle == "" {
-		return 0, errors.New("Teamup agent session is disconnected")
+		return current.generation, errSessionRetired
 	}
-	err := attempt(current.client, current.handle)
-	if err == nil {
-		connectorchat.RecordOperationSettings(ctx, current.settings)
-		room.setConnected(true)
-		return current.generation, nil
+	err := attempt(room.generationClient(current), current.handle)
+	// A late response is never a receipt or authority for local state, including
+	// error-triggered reconnects, settings, Seen and native delivery.
+	if !room.IsCurrentSession(current.generation) {
+		return current.generation, errSessionRetired
 	}
-	if !reconnectable(err) {
-		connectorchat.RecordOperationSettings(ctx, current.settings)
-		var apiFailure *apiError
-		if errors.As(err, &apiFailure) {
-			room.setConnected(true)
-		}
-		return current.generation, err
+	connectorchat.RecordOperationSettings(ctx, current.settings)
+	if ctx.Err() == nil && reconnectable(err) {
+		room.signalConnection(current.generation)
 	}
-	if ctx.Err() != nil {
-		return current.generation, err
-	}
-	room.setConnected(false)
-	// Background work never reattaches inline: it hands the room to the
-	// dormant loop, which waits for a running server.
-	if connectorchat.IsPassive(ctx) {
-		room.wakeDormant()
-		return current.generation, err
-	}
-	if reconnectErr := room.establish(ctx, current.generation, true); reconnectErr != nil {
-		// establish has released reconnectMu here. A terminal outcome fences
-		// the room permanently without draining its loops: this may run on
-		// the heartbeat or event goroutine itself.
-		if errors.Is(reconnectErr, errClosed) {
-			cleanup := room.finishFence()
-			// reconnectErr may carry a late-bootstrap deletion failure.
-			return current.generation, errors.Join(room.closedErr(), fmt.Errorf("request failed before reattach: %v", err), reconnectErr, cleanup)
-		}
-		return current.generation, fmt.Errorf("%w; reattach failed: %v", err, reconnectErr)
-	}
-	replacement := room.currentSession()
-	if replacement.generation == current.generation {
-		return current.generation, err
-	}
-	err = attempt(replacement.client, replacement.handle)
-	connectorchat.RecordOperationSettings(ctx, replacement.settings)
-	if err == nil || !reconnectable(err) {
-		room.setConnected(true)
-	} else {
-		room.setConnected(false)
-	}
-	return replacement.generation, err
+	return current.generation, err
 }
 
-// closeSession deletes a session under its own bounded context and reports
-// whether the deletion failed; pre-existing failure paths may ignore it.
-func (room *Room) closeSession(client *http.Client, handle string) error {
-	if client == nil {
-		return nil
-	}
-	var err error
-	if handle != "" {
-		closeCtx, cancel := context.WithTimeout(context.Background(), room.options.RequestTimeout)
-		err = request(closeCtx, client, http.MethodDelete, "/v1/session", nil, handle, nil, nil)
-		cancel()
-	}
-	client.CloseIdleConnections()
-	return err
-}
-
-// Close fences the room permanently and snapshots its session atomically, so
-// a bootstrap that committed first is deleted here and one that commits later
-// deletes itself. Deletion uses its own bounded context, so it still runs when
-// ctx has expired; only the background-loop drain is bounded by ctx.
+// Close permanently fences and cancels local work. The room owns session
+// replacement/expiry; the caller's deadline bounds only the worker drain.
 func (room *Room) Close(ctx context.Context) error {
-	if room.cancel != nil {
-		room.cancel()
-	} // cancel setup before acquiring mu
 	room.markFenced(nil)
-	room.finishFence()
-	room.mu.RLock()
-	cleanupDone := room.cleanupDone
-	room.mu.RUnlock()
+	_ = room.finishFence()
 	room.drainOnce.Do(func() {
 		room.drainDone = make(chan struct{})
 		go func() { room.group.Wait(); close(room.drainDone) }()
 	})
-	// Wait for the loops and for the one cleanup, whoever claimed it (another
-	// Close, a loop, or an ordinary caller that hit a terminal outcome).
-	var waitErr error
-	for _, wait := range []struct {
-		done <-chan struct{}
-		what string
-	}{{room.drainDone, "Teamup room loops did not stop"}, {cleanupDone, "Teamup session cleanup did not finish"}} {
-		select {
-		case <-wait.done:
-			continue // already complete: never report a timeout for it
-		default:
-		}
-		select {
-		case <-wait.done:
-		case <-ctx.Done():
-			waitErr = errors.Join(waitErr, fmt.Errorf("%s: %w", wait.what, ctx.Err()))
-		}
+	select {
+	case <-room.drainDone:
+		return nil
+	default:
 	}
-	room.mu.RLock()
-	cleanupErr := room.cleanupResult
-	room.mu.RUnlock()
-	return errors.Join(cleanupErr, waitErr)
+	select {
+	case <-room.drainDone:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("Teamup room loops did not stop: %w", ctx.Err())
+	}
 }
 
 func (room *Room) isClosed() bool {
@@ -977,9 +797,8 @@ func (room *Room) isClosed() bool {
 }
 
 // markFenced decides, atomically under mu, that the room is permanently
-// closed, records the first terminal cause, and prepares exactly one cleanup
-// of the captured session with a completion signal. It does no network work,
-// so establish may call it while serialized under reconnectMu.
+// closed and records the first terminal cause. It does no network work,
+// the connection actor may decide a terminal outcome without I/O.
 func (room *Room) markFenced(cause error) {
 	room.mu.Lock()
 	defer room.mu.Unlock()
@@ -987,52 +806,31 @@ func (room *Room) markFenced(cause error) {
 		return
 	}
 	room.closed = true
+	room.connectionState = connectionStopped
 	room.terminal = cause
 	room.connected = false
 	room.normalWake, room.priorityWake = nil, nil
-	room.cleanupTarget = room.session
-	room.cleanupDone = make(chan struct{})
 	if room.fenced != nil {
 		close(room.fenced)
 	}
 }
 
-// finishFence cancels the loops and, if no one has claimed it yet, performs
-// the single cleanup of the captured session under its own bounded context,
-// outside all locks. It never waits for the loops, so a loop may call it. The
-// claimant returns the cleanup failure; the result is kept stable for Close.
-// Already-revoked outcomes are not failures.
+// finishFence is local-only and does not wait for the calling worker.
 func (room *Room) finishFence() error {
 	if room.cancel != nil {
 		room.cancel()
 	}
 	room.mu.Lock()
-	if room.cleanupDone == nil || room.cleanupClaimed {
-		room.mu.Unlock()
-		return nil
+	if room.eventsCancel != nil {
+		room.eventsCancel()
+		room.eventsCancel = nil
 	}
-	room.cleanupClaimed = true
-	current, done := room.cleanupTarget, room.cleanupDone
-	room.cleanupTarget = session{}
+	client := room.session.client
 	room.mu.Unlock()
-	var err error
-	if current.client != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), room.options.RequestTimeout)
-		err = request(cleanupCtx, current.client, http.MethodDelete, "/v1/session", nil, current.handle, nil, nil)
-		cancel()
-		current.client.CloseIdleConnections()
-		if err != nil && (terminalCause(err) != nil || isUnauthorized(err)) {
-			err = nil
-		}
-		if err != nil {
-			err = fmt.Errorf("delete Teamup session: %w", err)
-		}
+	if client != nil {
+		client.CloseIdleConnections()
 	}
-	room.mu.Lock()
-	room.cleanupResult = err
-	room.mu.Unlock()
-	close(done)
-	return err
+	return nil
 }
 
 // closedErr reports why a fenced room refuses work: the typed terminal cause

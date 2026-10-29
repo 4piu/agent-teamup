@@ -53,9 +53,16 @@ func replaceMailboxSession(t *testing.T, room *Room) {
 	response.Session.ID = "ses_replacement"
 	attachment := room.Attachment()
 	response.Member.ID, response.Member.AuthorityEpoch = attachment.MemberID, attachment.AuthorityEpoch
+	room.retireGeneration()
 	if err := room.commitSession(&http.Client{}, response, connectorchat.ContextSnapshot{RoomInstructions: roomPolicyFixture(1, "base policy")}, room.currentSession()); err != nil {
 		t.Fatal(err)
 	}
+	room.mu.Lock()
+	room.connected = true
+	room.connectionState = connectionConnected
+	room.eventsConnected = true
+	room.eventsGeneration = room.session.generation
+	room.mu.Unlock()
 }
 
 func TestMailboxWakesCoalesceSeparatelyBeforePushAdmission(t *testing.T) {

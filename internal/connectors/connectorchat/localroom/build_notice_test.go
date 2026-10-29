@@ -43,7 +43,7 @@ func establishWith(t *testing.T, room *Room, state string, bodies *[]string) {
 	t.Helper()
 	client := buildRoomClient(state, bodies)
 	useConnect(t, func(context.Context, Options) (*http.Client, error) { return client, nil })
-	if err := room.establish(room.ctx, room.session.generation, false); err != nil {
+	if err := room.establish(room.ctx, room.session.generation); err != nil {
 		t.Fatal(err)
 	}
 }

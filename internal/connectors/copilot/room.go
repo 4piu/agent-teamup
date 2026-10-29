@@ -64,7 +64,6 @@ func newCopilotRoomWithSetup(parent, setup context.Context, projectRoot, subject
 	shared, err := localroom.NewWithSetup(parent, setup, localroom.Options{
 		ProjectRoot: projectRoot, Profile: copilotBYOCProfile(), Subject: subject, ExpectedRoomID: expectedRoomID,
 		RequestTimeout: roomRequestTimeout, NativeSupport: connectorchat.NativeSupport{Queue: true},
-		BootstrapStoppingRetry: true,
 	})
 	if err != nil {
 		return nil, err

@@ -67,7 +67,7 @@ func TestLiveSnapshotResetReplacesMembersAndSetsExactCursor(t *testing.T) {
 }
 
 func TestConnectionClosedReplacementFencesWithoutReconnect(t *testing.T) {
-	room := &Room{session: session{generation: 3}, fenced: make(chan struct{})}
+	room := &Room{session: session{generation: 3}, fenced: make(chan struct{}), connectionState: connectionConnected, connected: true, eventsConnected: true, eventsGeneration: 3}
 	err := room.observeEvent(context.Background(), session{generation: 3}, serverEvent{
 		kind: "connection.closed", data: `{"reason":"replaced"}`,
 	})
@@ -81,9 +81,9 @@ func TestConnectionClosedReplacementFencesWithoutReconnect(t *testing.T) {
 
 func TestEventReconnectDelayDoublesToCap(t *testing.T) {
 	room := &Room{}
-	want := []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 10 * time.Second, 10 * time.Second}
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
 	for index, expected := range want {
-		if got := room.noteEventReconnectFailure(); got != expected {
+		if got := room.nextConnectionBackoff(); got != expected {
 			t.Fatalf("attempt %d delay=%s want=%s", index+1, got, expected)
 		}
 	}

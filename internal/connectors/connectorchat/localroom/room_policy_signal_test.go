@@ -46,6 +46,7 @@ func TestRoomPolicyLocalSignalCoalescesClearAndDoesNotConsume(t *testing.T) {
 	}
 	room.mu.Lock()
 	room.connected = true
+	room.connectionState = connectionConnected
 	room.session.generation++
 	room.mu.Unlock()
 	if room.IsCurrentRoomInstructions(latest) {
@@ -85,9 +86,16 @@ func TestRoomPolicyLocalSignalSkipsPresentedBodyAndResyncsGeneration(t *testing.
 	response := connectorchat.BootstrapResponse{SessionHandle: "ses_successor"}
 	response.Member.ID, response.Member.AuthorityEpoch = "mem_test", 1
 	response.RoomInstructions = roomPolicyFixture(2, "pending")
+	room.retireGeneration()
 	if err := room.commitSession(&http.Client{}, response, policySnapshot(2, "pending"), room.currentSession()); err != nil {
 		t.Fatal(err)
 	}
+	room.mu.Lock()
+	room.connected = true
+	room.connectionState = connectionConnected
+	room.eventsConnected = true
+	room.eventsGeneration = room.session.generation
+	room.mu.Unlock()
 	selected, err := room.WaitRoomInstructionsChange(context.Background())
 	if err != nil || selected.SessionGeneration != 2 || !room.IsCurrentRoomInstructions(selected) {
 		t.Fatalf("resync %+v %v", selected, err)

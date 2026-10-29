@@ -15,7 +15,7 @@ func TestTransportErrorDoesNotExposePrivateCause(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "/private/project") || err.Error() != "Teamup API transport failed" {
 		t.Fatalf("transport error = %v", err)
 	}
-	if !errors.Is(err, cause) || !reconnectable(err) {
+	if !errors.Is(err, cause) || reconnectable(err) {
 		t.Fatal("transport error lost its cause or its retry classification")
 	}
 }

@@ -65,7 +65,6 @@ func newLocalRoom(parent context.Context, subject, codexBinary, expectedRoomID s
 func newPreparedRoom(setup, lifetime context.Context, subject, codexBinary, expectedRoomID string) (pushRoom, error) {
 	room, err := newCodexRoom(lifetime, setup, codexBinary, nil, localroom.Options{
 		Profile: codexBYOCProfile(), Subject: subject, ExpectedRoomID: expectedRoomID,
-		BootstrapStoppingRetry: true,
 	}, true)
 	if err != nil {
 		return nil, err

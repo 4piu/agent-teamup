@@ -13,8 +13,8 @@ const (
 	maximumRequestTimeout   = 30 * time.Second
 	minimumHeartbeat        = time.Second
 	maximumHeartbeat        = 5 * time.Minute
-	defaultReconnectFloor   = 250 * time.Millisecond
-	defaultReconnectCeiling = 10 * time.Second
+	defaultReconnectFloor   = time.Second
+	defaultReconnectCeiling = 30 * time.Second
 	// defaultDormantProbeInterval mirrors the core's dormant_probe_interval_ms
 	// default.
 	defaultDormantProbeInterval = 2 * time.Second
@@ -38,10 +38,6 @@ type Options struct {
 	// lookup, and managed workers always, because their manager runs inside
 	// a running server. Later tool calls keep their own intent.
 	PassiveStartup bool
-	// BootstrapStoppingRetry preserves adapters that retry a definite
-	// pre-issuance server_stopping refusal. It never retries status/snapshot
-	// failures or ambiguous transport loss. All setup phases share 20 seconds.
-	BootstrapStoppingRetry bool
 	// DormantProbeInterval overrides the project's dormant_probe_interval_ms,
 	// for tests. Zero reads the project setting each time the room goes
 	// dormant.

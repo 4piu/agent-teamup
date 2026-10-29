@@ -2,6 +2,7 @@ package localroom
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -39,16 +40,13 @@ func TestOperationSettingsStayBoundToServingGeneration(t *testing.T) {
 	room.mu.Unlock()
 
 	ctx, served := connectorchat.WithOperationSettings(context.Background())
-	if _, err := room.doOnSession(ctx, http.MethodGet, "/v1/project", nil, nil, &map[string]any{}); err != nil {
-		t.Fatal(err)
+	if _, err := room.doOnSession(ctx, http.MethodGet, "/v1/project", nil, nil, &map[string]any{}); !errors.Is(err, errSessionRetired) {
+		t.Fatalf("old response=%v", err)
 	}
-	got, err := served.Settings()
-	if err != nil {
-		t.Fatal(err)
+	if _, err := served.Settings(); err == nil {
+		t.Fatal("retired response recorded operation settings")
 	}
-	if got.MaxToolResultBytes != oldValues.MaxToolResultBytes {
-		t.Fatalf("render policy came from newer generation: got %d want %d", got.MaxToolResultBytes, oldValues.MaxToolResultBytes)
-	}
+
 }
 
 func TestWakeMailboxReturnsSettingsFromServingAttempt(t *testing.T) {
@@ -77,11 +75,9 @@ func TestWakeMailboxReturnsSettingsFromServingAttempt(t *testing.T) {
 	room.session.settings = servedSnapshot
 	room.mu.Unlock()
 
-	_, policy, err := room.WakeMailbox(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	_, _, err := room.WakeMailbox(context.Background())
+	if !errors.Is(err, errSessionRetired) {
+		t.Fatalf("old wake response=%v", err)
 	}
-	if policy.WakeInboxBytes != servedValues.WakeInboxBytes {
-		t.Fatalf("wake policy came from latest generation: got %d want %d", policy.WakeInboxBytes, servedValues.WakeInboxBytes)
-	}
+
 }

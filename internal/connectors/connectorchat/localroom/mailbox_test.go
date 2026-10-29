@@ -126,13 +126,13 @@ func TestMailboxPassiveFailuresNeverReattachInline(t *testing.T) {
 			} else {
 				_, err = room.AcknowledgeEntries(context.Background(), []string{mailboxMessageID})
 			}
-			if APIErrorCode(err) != "not_admitted_draining" || discoveries != 0 || exchanges != 1 || room.Connected() {
+			if APIErrorCode(err) != "not_admitted_draining" || discoveries != 0 || exchanges != 1 || !room.Connected() {
 				t.Fatalf("err=%v discoveries=%d exchanges=%d connected=%v", err, discoveries, exchanges, room.Connected())
 			}
 			select {
-			case <-room.dormantWake:
+			case <-room.connectionSignal:
+				t.Fatal("ordinary 503 signalled a reconnect")
 			default:
-				t.Fatal("passive contact loss did not wake the dormant probe loop")
 			}
 		})
 	}

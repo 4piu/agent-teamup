@@ -14,13 +14,10 @@ func agentBootstrapAnswer(protocol string) string {
 		`"member":{"id":"mem_00000000000000000000000000","authority_epoch":1},"channel_ids":[],"instructions":[],"session":{"id":"ses_1"}}`
 }
 
-// A room below this client's minimum is refused locally. The session the room
-// just issued is closed, the refusal is terminal, and nothing is retried.
-func TestBootstrapRefusesARoomBelowTheClientMinimumAndClosesItsSession(t *testing.T) {
+// A room below this client's minimum is refused locally without deleting the
+// issued session. The refusal is terminal and nothing is retried.
+func TestBootstrapRefusesARoomBelowTheClientMinimumWithoutDelete(t *testing.T) {
 	server := &fakeServer{answer: func(r *http.Request, _ string) (*http.Response, error) {
-		if r.Method == http.MethodDelete {
-			return responseWith(http.StatusNoContent, ""), nil
-		}
 		return responseWith(http.StatusCreated, agentBootstrapAnswer(`"connector_protocol":0,"min_connector_protocol":1,`)), nil
 	}}
 	room := &Room{options: testOptions(), connectSession: func(context.Context, Options) (*http.Client, error) { return server.client(), nil }}
@@ -31,8 +28,8 @@ func TestBootstrapRefusesARoomBelowTheClientMinimumAndClosesItsSession(t *testin
 	if err.Error() != "This app needs a newer Teamup room. Update Teamup in this project to continue." {
 		t.Fatalf("user line = %q", err.Error())
 	}
-	if server.count("POST /v1/sessions/agent") != 1 || server.count("DELETE /v1/session ses_too_old") != 1 && server.count("DELETE /v1/session") != 1 {
-		t.Fatalf("requests = %v, want one bootstrap and one close of the issued session", server.seen())
+	if server.count("POST /v1/sessions/agent") != 1 || server.count("DELETE /v1/session") != 0 {
+		t.Fatalf("requests = %v, want one bootstrap and no session delete", server.seen())
 	}
 	if cause := terminalCause(err); cause == nil || !errors.Is(cause, ErrRoomNeedsUpdate) {
 		t.Fatalf("terminalCause = %v, want a terminal cause", cause)

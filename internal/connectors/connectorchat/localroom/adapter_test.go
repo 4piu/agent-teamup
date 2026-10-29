@@ -222,8 +222,8 @@ func TestRefreshContextRejectsAnOldSessionResponse(t *testing.T) {
 		room.mu.Unlock()
 		return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`,"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"old"}]}`), nil
 	})})
-	if err := room.RefreshContext(connectorchat.Passive(context.Background())); err != nil {
-		t.Fatal(err)
+	if err := room.RefreshContext(connectorchat.Passive(context.Background())); !errors.Is(err, errSessionRetired) {
+		t.Fatalf("stale response=%v", err)
 	}
 	if got := room.Attachment().Instructions; len(got) != 1 || got[0].Text != "current" {
 		t.Fatalf("an old-session response overwrote the replacement: %+v", got)
@@ -248,8 +248,8 @@ func TestRefreshContextCannotMutateAfterFence(t *testing.T) {
 }
 
 // The positive control for the generation check: a request that raced a
-// session replacement is retried on the replacement, and that response is
-// current, so it applies.
+// session replacement is discarded; the next independent request on the
+// replacement is current and applies.
 func TestRefreshContextAppliesTheRetryingSessionResponse(t *testing.T) {
 	var room *Room
 	calls := 0
@@ -267,6 +267,12 @@ func TestRefreshContextAppliesTheRetryingSessionResponse(t *testing.T) {
 		}
 		return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`,"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":9,"text":"replacement"}]}`), nil
 	})})
+	if err := room.RefreshContext(context.Background()); !errors.Is(err, errSessionRetired) {
+		t.Fatalf("retired response=%v", err)
+	}
+	if calls != 1 {
+		t.Fatal("old request was replayed")
+	}
 	if err := room.RefreshContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}

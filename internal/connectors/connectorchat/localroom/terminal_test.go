@@ -107,8 +107,23 @@ func TestBootstrapRejectsEveryInvalidSettingsShapeWithTheFrozenError(t *testing.
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := &fakeServer{answer: func(request *http.Request, _ string) (*http.Response, error) {
-				if request.Method == http.MethodDelete {
-					return responseWith(http.StatusNoContent, ""), nil
+				if request.URL.Path == "/v1/events" {
+					reader, writer := io.Pipe()
+					go func() {
+						_, _ = io.WriteString(writer, "id: 0\nevent: live.snapshot\ndata: {\"members\":[],\"cursor_reset\":true,\"cursor\":0}\n\n")
+						<-request.Context().Done()
+						_ = writer.CloseWithError(request.Context().Err())
+					}()
+					response := responseWith(http.StatusOK, "")
+					response.Header.Set("Content-Type", "text/event-stream")
+					response.Body = reader
+					return response, nil
+				}
+				if request.URL.Path == "/v1/snapshot" {
+					return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`}`), nil
+				}
+				if request.URL.Path == "/v1/session/agent-status" {
+					return responseWith(http.StatusOK, `{}`), nil
 				}
 				body := `{"room_instructions":` + roomPolicyFixtureJSON + `,"session_handle":"ses_bad","member":{"id":"mem_00000000000000000000000004","authority_epoch":1}` + test.field + `}`
 				return &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
@@ -119,12 +134,20 @@ func TestBootstrapRejectsEveryInvalidSettingsShapeWithTheFrozenError(t *testing.
 				if err != nil {
 					t.Fatal(err)
 				}
-				_ = room.Close(context.Background())
+				if err := room.Close(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if server.count("DELETE /v1/session") != 0 {
+					t.Fatalf("valid control Close deleted a session: %v", server.seen())
+				}
 				return
 			}
 			const want = "The Teamup server sent settings this connector can't use. Update Teamup and reconnect."
 			if room != nil || err == nil || err.Error() != want {
 				t.Fatalf("New = %v, %v; want %q", room, err, want)
+			}
+			if server.count("DELETE /v1/session") != 0 {
+				t.Fatalf("invalid settings refusal deleted a session: %v", server.seen())
 			}
 		})
 	}
@@ -135,9 +158,6 @@ func TestBootstrapRejectsEveryInvalidSettingsShapeWithTheFrozenError(t *testing.
 // then exits; Close afterwards drains promptly.
 func TestReconnectWorkerFencesOnTerminalOutcomeWithoutSelfWait(t *testing.T) {
 	old := &fakeServer{answer: func(request *http.Request, _ string) (*http.Response, error) {
-		if request.Method == http.MethodDelete {
-			return responseWith(http.StatusUnauthorized, `{"error":{"code":"unauthenticated","message":"","details":{}}}`), nil
-		}
 		return responseWith(http.StatusUnauthorized, `{"error":{"code":"unauthenticated","message":"session revoked","details":{}}}`), nil
 	}}
 	bootstrap := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) { return conflict("member_dismissed") }}
@@ -156,7 +176,7 @@ func TestReconnectWorkerFencesOnTerminalOutcomeWithoutSelfWait(t *testing.T) {
 	}()
 	go func() {
 		defer room.group.Done()
-		room.dormant(ctx)
+		room.connectionLoop(ctx)
 	}()
 	select {
 	case <-room.Fenced():
@@ -192,35 +212,38 @@ func TestReconnectWorkerFencesOnTerminalOutcomeWithoutSelfWait(t *testing.T) {
 	if after := len(old.seen()) + len(bootstrap.seen()); after != before {
 		t.Fatalf("a fenced room sent %d more requests", after-before)
 	}
-	if n := old.count("DELETE /v1/session TeamupSession ses_test"); n < 1 {
-		t.Fatalf("fenced session was not deleted: %v", old.seen())
+	if old.count("DELETE /v1/session") != 0 || bootstrap.count("DELETE /v1/session") != 0 {
+		t.Fatalf("terminal fence deleted a session: old=%v bootstrap=%v", old.seen(), bootstrap.seen())
 	}
 }
 
-// The same terminal fence through an ordinary call (the event loop's probe).
+// An ordinary request returns its own error; the connection actor owns the
+// subsequent terminal reattach decision and cancels the room.
 func TestOrdinaryCallFencesOnTerminalReattach(t *testing.T) {
-	old := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) {
-		return responseWith(http.StatusUnauthorized, `{"error":{"code":"unauthenticated","message":"","details":{}}}`), nil
-	}}
-	bootstrap := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) { return conflict("not_enrolled") }}
-	useConnect(t, func(context.Context, Options) (*http.Client, error) { return bootstrap.client(), nil })
-	room := testRoom(old.client())
-	ctx, cancel := context.WithCancel(context.Background())
-	room.cancel = cancel
-	// The discovering call itself carries the permanent, typed result.
-	if err := room.EnsureConnected(context.Background()); !errors.Is(err, ErrNotEnrolled) || !errors.Is(err, errClosed) || reconnectable(err) {
-		t.Fatalf("EnsureConnected = %v (reconnectable=%t)", err, reconnectable(err))
+	f := newActorLifetimeFixture(t)
+	f.callStatus, f.callCode = 401, "session_unknown"
+	f.onBootstrap = func(context.Context) (*http.Response, error) { return conflict("not_enrolled") }
+	f.start(t)
+	err := f.room.EnsureConnected(context.Background())
+	var failure *apiError
+	if !errors.As(err, &failure) || failure.status != 401 || failure.code != "session_unknown" {
+		t.Fatalf("triggering request = %v, want its original 401", err)
 	}
 	select {
-	case <-room.Fenced():
-	default:
-		t.Fatal("room not fenced")
+	case <-f.room.Fenced():
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection actor did not fence the room")
 	}
-	if ctx.Err() == nil {
-		t.Fatal("room loops were not cancelled")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := f.room.Close(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if room.Connected() {
-		t.Fatal("fenced room still reports connected")
+	if !errors.Is(f.room.TerminalCause(), ErrNotEnrolled) || f.room.ctx.Err() == nil || f.room.Connected() {
+		t.Fatalf("cause=%v cancelled=%v connected=%t", f.room.TerminalCause(), f.room.ctx.Err(), f.room.Connected())
+	}
+	if err := f.room.EnsureConnected(context.Background()); !errors.Is(err, ErrNotEnrolled) || !errors.Is(err, errClosed) {
+		t.Fatalf("request after actor terminal fence = %v", err)
 	}
 }
 
@@ -337,71 +360,6 @@ func TestEnrollIsBoundedUnderABackgroundCaller(t *testing.T) {
 	}
 }
 
-var errCleanupFailed = errors.New("DELETE_CLEANUP_FAILED")
-
-// unauthorizedThenFailedDelete answers 401 to ordinary calls and fails DELETE.
-func unauthorizedThenFailedDelete() *fakeServer {
-	return &fakeServer{answer: func(request *http.Request, _ string) (*http.Response, error) {
-		if request.Method == http.MethodDelete {
-			return nil, errCleanupFailed
-		}
-		return responseWith(http.StatusUnauthorized, `{"error":{"code":"unauthenticated","message":"","details":{}}}`), nil
-	}}
-}
-
-func TestTerminalFenceReportsFailedCleanupOnTheDiscoveringCall(t *testing.T) {
-	old := unauthorizedThenFailedDelete()
-	bootstrap := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) { return conflict("member_dismissed") }}
-	useConnect(t, func(context.Context, Options) (*http.Client, error) { return bootstrap.client(), nil })
-	room := testRoom(old.client())
-	ctx, cancel := context.WithCancel(context.Background())
-	room.cancel = cancel
-	err := room.EnsureConnected(context.Background())
-	if !errors.Is(err, ErrMemberDismissed) || !errors.Is(err, errCleanupFailed) || reconnectable(err) {
-		t.Fatalf("discovering call = %v (reconnectable=%t)", err, reconnectable(err))
-	}
-	select {
-	case <-room.Fenced():
-	default:
-		t.Fatal("room not fenced despite the cleanup failure")
-	}
-	if ctx.Err() == nil {
-		t.Fatal("loops were not cancelled despite the cleanup failure")
-	}
-}
-
-func TestWorkerTerminalCleanupFailureIsReportedByClose(t *testing.T) {
-	old := unauthorizedThenFailedDelete()
-	bootstrap := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) { return conflict("not_enrolled") }}
-	useConnect(t, func(context.Context, Options) (*http.Client, error) { return bootstrap.client(), nil })
-	room := testRoom(old.client())
-	room.options.HeartbeatInterval = time.Second
-	ctx, cancel := context.WithCancel(context.Background())
-	room.cancel = cancel
-	room.group.Add(2)
-	go func() {
-		defer room.group.Done()
-		room.heartbeat(ctx) // ignores its do result
-	}()
-	go func() {
-		defer room.group.Done()
-		room.dormant(ctx) // the passive reattach meets the terminal outcome
-	}()
-	select {
-	case <-room.Fenced():
-	case <-time.After(5 * time.Second):
-		t.Fatal("worker did not fence")
-	}
-	closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer closeCancel()
-	if err := room.Close(closeCtx); !errors.Is(err, errCleanupFailed) {
-		t.Fatalf("Close lost the worker's cleanup failure: %v", err)
-	}
-	if n := old.count("DELETE /v1/session"); n != 1 {
-		t.Fatalf("session deletes = %d, want exactly 1", n)
-	}
-}
-
 // A request already in flight when Close fences the room may still succeed;
 // its late success must not mark the permanently closed room connected.
 func TestLateResponseDoesNotResurrectConnected(t *testing.T) {
@@ -417,7 +375,6 @@ func TestLateResponseDoesNotResurrectConnected(t *testing.T) {
 		return responseWith(http.StatusOK, `{}`), nil
 	}}
 	room := testRoom(server.client())
-	room.setConnected(false)
 	done := make(chan error, 1)
 	go func() { done <- room.EnsureConnected(context.Background()) }()
 	select {
@@ -431,8 +388,8 @@ func TestLateResponseDoesNotResurrectConnected(t *testing.T) {
 	once.Do(func() { close(release) })
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatalf("a committed request was turned into a failure: %v", err)
+		if !errors.Is(err, errSessionRetired) {
+			t.Fatalf("late response was not discarded: %v", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("request did not finish")
@@ -443,21 +400,21 @@ func TestLateResponseDoesNotResurrectConnected(t *testing.T) {
 }
 
 // Serialized-decision guard: the terminal fence is decided before establish
-// returns (under reconnectMu), so a later establish cannot recover the room.
+// returns, so a later establish cannot recover the room.
 // Two sequential establishes, not a concurrently waiting goroutine.
 func TestTerminalDecisionIsSerializedWithinEstablish(t *testing.T) {
 	bootstrap := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) { return conflict("not_enrolled") }}
 	useConnect(t, func(context.Context, Options) (*http.Client, error) { return bootstrap.client(), nil })
 	room := testRoom((&recordingClient{}).client())
 	generation := room.currentSession().generation
-	if err := room.establish(context.Background(), generation, false); !errors.Is(err, ErrNotEnrolled) || !errors.Is(err, errClosed) {
+	if err := room.establish(context.Background(), generation); !errors.Is(err, ErrNotEnrolled) || !errors.Is(err, errClosed) {
 		t.Fatalf("first establish = %v", err)
 	}
-	// The fence is decided before establish returns, before any cleanup.
+	// The fence is decided before establish returns.
 	if !room.isClosed() {
 		t.Fatal("terminal refusal was not decided atomically within establish")
 	}
-	if err := room.establish(context.Background(), generation, false); !errors.Is(err, errClosed) {
+	if err := room.establish(context.Background(), generation); !errors.Is(err, errClosed) {
 		t.Fatalf("waiting establish = %v", err)
 	}
 	if n := bootstrap.count("POST /v1/sessions/agent "); n != 1 {
@@ -476,191 +433,50 @@ func TestTypedTerminalCausesAreNeverReconnectable(t *testing.T) {
 	}
 }
 
-// blockingDelete holds every DELETE until released and can make it fail.
-type blockingDelete struct {
-	entered chan struct{}
-	release chan struct{}
-	once    sync.Once
-	fail    error
-	deletes int
-	mu      sync.Mutex
-}
-
-func newBlockingDelete(t *testing.T, fail error) *blockingDelete {
-	b := &blockingDelete{entered: make(chan struct{}, 8), release: make(chan struct{}), fail: fail}
-	t.Cleanup(b.open)
-	return b
-}
-
-func (b *blockingDelete) open() { b.once.Do(func() { close(b.release) }) }
-
-func (b *blockingDelete) answer(other func(*http.Request) (*http.Response, error)) func(*http.Request, string) (*http.Response, error) {
-	return func(request *http.Request, _ string) (*http.Response, error) {
-		if request.Method != http.MethodDelete {
-			return other(request)
-		}
-		b.mu.Lock()
-		b.deletes++
-		b.mu.Unlock()
-		b.entered <- struct{}{}
-		<-b.release
-		if b.fail != nil {
-			return nil, b.fail
-		}
-		return responseWith(http.StatusNoContent, ""), nil
-	}
-}
-
-func (b *blockingDelete) count() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.deletes
-}
-
-func waitFor(t *testing.T, ch <-chan struct{}, what string) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-	}
-}
-
-func shortContext(t *testing.T) context.Context {
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	t.Cleanup(cancel)
-	return ctx
-}
-
-func TestCloseWaitsForCleanupOwnedByAnotherClose(t *testing.T) {
-	deleting := newBlockingDelete(t, nil)
-	server := &fakeServer{answer: deleting.answer(func(*http.Request) (*http.Response, error) { return responseWith(http.StatusOK, `{}`), nil })}
-	room := testRoom(server.client())
-	first := make(chan error, 1)
-	go func() { first <- room.Close(context.Background()) }()
-	waitFor(t, deleting.entered, "first Close's DELETE")
-	if err := room.Close(shortContext(t)); err == nil || !strings.Contains(err.Error(), "cleanup did not finish") {
-		t.Fatalf("second Close during an in-flight DELETE = %v; want a cleanup timeout, never success", err)
-	}
-	deleting.open()
-	if err := receiveWithin(t, first, "first Close"); err != nil {
-		t.Fatalf("first Close = %v", err)
-	}
-	if err := room.Close(context.Background()); err != nil {
-		t.Fatalf("Close after cleanup = %v", err)
-	}
-	if n := deleting.count(); n != 1 {
-		t.Fatalf("DELETEs = %d, want exactly 1", n)
-	}
-	if room.Connected() {
-		t.Fatal("closed room reports connected")
-	}
-}
-
-func TestCloseWaitsForCleanupOwnedByAnOrdinaryCaller(t *testing.T) {
-	deleting := newBlockingDelete(t, errCleanupFailed)
-	old := &fakeServer{answer: deleting.answer(func(*http.Request) (*http.Response, error) {
-		return responseWith(http.StatusUnauthorized, `{"error":{"code":"unauthenticated","message":"","details":{}}}`), nil
-	})}
-	bootstrap := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) { return conflict("not_enrolled") }}
-	useConnect(t, func(context.Context, Options) (*http.Client, error) { return bootstrap.client(), nil })
-	room := testRoom(old.client())
-	ordinary := make(chan error, 1)
-	go func() { ordinary <- room.EnsureConnected(context.Background()) }()
-	waitFor(t, deleting.entered, "ordinary caller's cleanup DELETE")
-	if err := room.Close(shortContext(t)); err == nil || !strings.Contains(err.Error(), "cleanup did not finish") {
-		t.Fatalf("Close while an ordinary caller owns cleanup = %v; want a cleanup timeout", err)
-	}
-	deleting.open()
-	if err := receiveWithin(t, ordinary, "ordinary caller"); !errors.Is(err, ErrNotEnrolled) || !errors.Is(err, errCleanupFailed) {
-		t.Fatalf("ordinary caller = %v", err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := room.Close(context.Background()); !errors.Is(err, errCleanupFailed) {
-			t.Fatalf("Close %d forgot the unresolved cleanup failure: %v", i, err)
-		}
-	}
-	if n := deleting.count(); n != 1 {
-		t.Fatalf("DELETEs = %d, want exactly 1", n)
-	}
-}
-
-func TestCloseCleanupFailureIsStableAcrossCalls(t *testing.T) {
-	server := &fakeServer{answer: func(request *http.Request, _ string) (*http.Response, error) {
-		if request.Method == http.MethodDelete {
-			return nil, errCleanupFailed
-		}
-		return responseWith(http.StatusOK, `{}`), nil
-	}}
-	room := testRoom(server.client())
-	for i := 0; i < 3; i++ {
-		if err := room.Close(context.Background()); !errors.Is(err, errCleanupFailed) {
-			t.Fatalf("Close %d = %v; want the stable cleanup failure", i, err)
-		}
-	}
-	if n := server.count("DELETE "); n != 1 {
-		t.Fatalf("DELETEs = %d, want exactly 1 (no hidden retry)", n)
-	}
-}
-
-// P1a late bootstrap: Close fences while a reattach is in flight; the late
-// session's deletion fails, and the reattaching call must report it.
-func TestOrdinaryCallReportsLateBootstrapDeletionFailure(t *testing.T) {
-	old := &fakeServer{answer: func(request *http.Request, _ string) (*http.Response, error) {
-		if request.Method == http.MethodDelete {
-			return responseWith(http.StatusNoContent, ""), nil
-		}
-		return responseWith(http.StatusUnauthorized, `{"error":{"code":"unauthenticated","message":"","details":{}}}`), nil
-	}}
-	snapshotEntered := make(chan struct{})
-	releaseSnapshot := make(chan struct{})
+// Close wins over an actor-owned bootstrap already in flight. The original
+// request keeps its 401 result; the late session is discarded without DELETE.
+func TestOrdinaryCallDiscardsLateBootstrapWithoutDelete(t *testing.T) {
+	f := newActorLifetimeFixture(t)
+	f.callStatus, f.callCode = 401, "session_unknown"
+	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	t.Cleanup(func() { once.Do(func() { close(releaseSnapshot) }) })
-	replacement := &fakeServer{answer: func(request *http.Request, _ string) (*http.Response, error) {
-		switch {
-		case request.Method == http.MethodPost && request.URL.Path == "/v1/sessions/agent":
-			return responseWith(http.StatusCreated, `{"room_instructions":`+roomPolicyFixtureJSON+`,"session_handle":"ses_late","member":{"authority_epoch":1,"id":"mem_test"},"channel_ids":[],"instructions":[]}`), nil
-		case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
-			close(snapshotEntered)
-			<-releaseSnapshot
-			return responseWith(http.StatusOK, `{"room_instructions":`+roomPolicyFixtureJSON+`,"through_sequence":1}`), nil
-		case request.Method == http.MethodDelete:
-			return nil, errCleanupFailed
-		}
-		return responseWith(http.StatusOK, `{}`), nil
-	}}
-	useConnect(t, func(context.Context, Options) (*http.Client, error) { return replacement.client(), nil })
-	room := testRoom(old.client())
-	result := make(chan error, 1)
-	go func() { result <- room.EnsureConnected(context.Background()) }()
-	waitFor(t, snapshotEntered, "replacement snapshot")
-	if err := room.Close(context.Background()); err != nil {
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	f.onBootstrap = func(context.Context) (*http.Response, error) {
+		close(entered)
+		<-release // A response already in flight may outlive cancellation.
+		return responseWith(http.StatusCreated, `{"room_instructions":`+roomPolicyFixtureJSON+`,"session_handle":"ses_late","member":{"authority_epoch":1,"id":"mem_00000000000000000000000004"},"channel_ids":[],"instructions":[]}`), nil
+	}
+	f.start(t)
+	err := f.room.EnsureConnected(context.Background())
+	var failure *apiError
+	if !errors.As(err, &failure) || failure.status != 401 || failure.code != "session_unknown" {
+		t.Fatalf("triggering request = %v, want its original 401", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("actor bootstrap did not start")
+	}
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelClose()
+	closed := make(chan error, 1)
+	go func() { closed <- f.room.Close(closeCtx) }()
+	select {
+	case <-f.room.Fenced():
+	case <-closeCtx.Done():
+		t.Fatal("Close did not fence the room")
+	}
+	once.Do(func() { close(release) })
+	if err := <-closed; err != nil {
 		t.Fatalf("Close = %v", err)
 	}
-	once.Do(func() { close(releaseSnapshot) })
-	select {
-	case err := <-result:
-		if !errors.Is(err, errClosed) || !errors.Is(err, errCleanupFailed) || reconnectable(err) {
-			t.Fatalf("reattaching call = %v; want the late-session deletion failure", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("reattaching call did not finish")
-	}
-	if n := replacement.count("DELETE /v1/session TeamupSession ses_late"); n != 1 {
-		t.Fatalf("late session deletes = %d", n)
-	}
-	if room.currentSession().handle == "ses_late" || room.Connected() {
+	if f.room.currentSession().handle == "ses_late" || f.room.Connected() || f.room.ctx.Err() == nil {
 		t.Fatal("late session was installed or the room resurrected")
 	}
-}
-
-func receiveWithin(t *testing.T, result <-chan error, what string) error {
-	t.Helper()
-	select {
-	case err := <-result:
-		return err
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-		return nil
+	if err := f.room.EnsureConnected(context.Background()); !errors.Is(err, errClosed) {
+		t.Fatalf("request after Close = %v", err)
+	}
+	if err := f.room.Close(context.Background()); err != nil {
+		t.Fatalf("repeated Close = %v", err)
 	}
 }

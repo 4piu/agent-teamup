@@ -11,7 +11,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
@@ -22,75 +21,49 @@ type serverEvent struct {
 	id, kind, data string
 }
 
-func (room *Room) events(ctx context.Context) {
-	ctx = connectorchat.Passive(ctx)
-	for ctx.Err() == nil {
-		current := room.currentSession()
-		err := room.watchEvents(ctx, current)
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			room.setEventsConnected(current.generation, false)
-			if errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) || errors.Is(err, ErrRoomNeedsUpdate) || errors.Is(err, errClosed) {
-				_ = room.finishFence()
-				return
-			}
-			// ctx is passive: a failed probe hands the room to the dormant
-			// loop rather than reattaching here.
-			probeCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
-			_ = room.EnsureConnected(probeCtx)
-			cancel()
-		}
-		delay := room.noteEventReconnectFailure()
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		}
+// openEvents is called only by the connection actor. A failed opening keeps
+// the issued handle unless §1's failure precedence requires a fresh attempt.
+func (room *Room) openEvents(ctx context.Context, current session) (io.ReadCloser, func(), error) {
+	watchCtx, finish, valid := room.beginEventWatch(ctx, current.generation)
+	if !valid {
+		return nil, nil, errSessionRetired
 	}
-}
-
-func (room *Room) watchEvents(ctx context.Context, current session) error {
-	watchCtx, finish, currentGeneration := room.beginEventWatch(ctx, current.generation)
-	if !currentGeneration {
-		return errors.New("Teamup event stream belongs to a replaced session")
-	}
-	defer finish()
 	room.mu.RLock()
 	cursor := room.eventCursor
 	room.mu.RUnlock()
-	request, err := http.NewRequestWithContext(watchCtx, http.MethodGet,
+	req, err := http.NewRequestWithContext(watchCtx, http.MethodGet,
 		"http://teamup.local/v1/events?after_sequence="+strconv.FormatInt(cursor, 10), nil)
 	if err != nil {
-		return err
+		finish()
+		return nil, nil, err
 	}
-	request.Header.Set("Authorization", "TeamupSession "+current.handle)
-	request.Header.Set("Accept", "text/event-stream")
-	request.Header.Set(connectorchat.IntentHeader, connectorchat.IntentPassive)
-	response, err := current.client.Do(request)
+	req.Header.Set("Authorization", "TeamupSession "+current.handle)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set(connectorchat.IntentHeader, connectorchat.IntentPassive)
+	response, err := current.client.Do(req)
 	if err != nil {
-		return err
+		finish()
+		return nil, nil, &transportError{cause: err}
 	}
-	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		defer response.Body.Close()
+		defer finish()
 		data, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 		var envelope struct {
 			Error struct {
-				Code string `json:"code"`
+				Code    string `json:"code"`
+				Message string `json:"message"`
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(data, &envelope)
-		return &apiError{status: response.StatusCode, code: envelope.Error.Code}
+		return nil, nil, &apiError{status: response.StatusCode, code: envelope.Error.Code, message: envelope.Error.Message}
 	}
 	if mediaType := strings.SplitN(response.Header.Get("Content-Type"), ";", 2)[0]; mediaType != "text/event-stream" {
-		return errors.New("Teamup event stream returned an unexpected content type")
+		response.Body.Close()
+		finish()
+		return nil, nil, fmt.Errorf("%w: Teamup event stream returned an unexpected content type", errResponseInvalid)
 	}
-	room.setConnected(true)
-	room.setEventsConnected(current.generation, true)
-	return readServerEvents(response.Body, func(event serverEvent) error {
-		return room.observeEvent(ctx, current, event)
-	})
+	return response.Body, finish, nil
 }
 
 func readServerEvents(reader io.Reader, observe func(serverEvent) error) error {
@@ -142,7 +115,7 @@ func readServerEvents(reader io.Reader, observe func(serverEvent) error) error {
 }
 
 func (room *Room) observeEvent(ctx context.Context, source session, event serverEvent) error {
-	if room.currentSession().generation != source.generation {
+	if room.isClosed() || room.currentSession().generation != source.generation {
 		return nil
 	}
 	if event.kind == "mailbox.wake" {
@@ -180,6 +153,9 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 		return nil
 	}
 	if event.kind == "connection.closed" {
+		if !room.Connected() {
+			return nil
+		}
 		var closed struct {
 			Reason string `json:"reason"`
 		}
