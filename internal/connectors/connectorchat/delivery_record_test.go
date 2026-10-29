@@ -95,3 +95,18 @@ func TestDeliveryRecordRejectsUnsupportedOrIncompleteState(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryRecordRejectsExplicitEmptyOptionalRebuildFields(t *testing.T) {
+	r := EmptyDeliveryRecord()
+	r.Batch = &LandingBatch{ID: deliveryTestID("bat", 1), Attempt: 1, Through: 1, Shown: []ShownMessage{}, MessageBytes: 512, BatchBytes: 8192}
+	body, err := EncodeDeliveryRecord(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"ins":[]`, `"ic":0`, `"ins":[{"src":"room","id":"","rev":1}]`} {
+		malformed := bytes.Replace(body, []byte(`"shown":[]`), []byte(`"shown":[],`+field), 1)
+		if _, err := DecodeDeliveryRecord(malformed); err == nil {
+			t.Errorf("accepted %s", field)
+		}
+	}
+}

@@ -56,6 +56,7 @@ type deliveryEvent struct {
 	id         string
 	generation uint64
 	diagnostic string
+	done       chan struct{}
 }
 
 // Only this goroutine owns or writes the record. Native helpers return
@@ -98,7 +99,7 @@ func (room *Room) ensureDeliveryActor() (*deliveryActor, error) {
 		room.mu.Unlock()
 		return a, nil
 	}
-	a := &deliveryActor{room: room, events: make(chan deliveryEvent), record: connectorchat.EmptyDeliveryRecord(), now: time.Now,
+	a := &deliveryActor{room: room, events: make(chan deliveryEvent, 1), record: connectorchat.EmptyDeliveryRecord(), now: time.Now,
 		log: func(s string) { fmt.Fprintln(os.Stderr, s) }}
 	room.delivery = a
 	room.mu.Unlock()
@@ -123,10 +124,16 @@ func (room *Room) StartDelivery(port DeliveryPort) error {
 func (room *Room) DeliveryChanged() { room.notifyDelivery("state") }
 func (room *Room) notifyDelivery(kind string) {
 	room.mu.RLock()
-	a, ctx := room.delivery, room.ctx
+	a := room.delivery
 	room.mu.RUnlock()
 	if a != nil {
-		_ = a.post(ctx, deliveryEvent{kind: kind})
+		// These are coalescible wake hints. Never wait here: reattachment or
+		// status publication may be completing the actor's own HTTP request.
+		// Session identity and current state are re-read at every evaluation.
+		select {
+		case a.events <- deliveryEvent{kind: kind}:
+		default:
+		}
 	}
 }
 func (a *deliveryActor) post(ctx context.Context, event deliveryEvent) error {
@@ -164,7 +171,19 @@ func (room *Room) ReportWholeMessages(ctx context.Context, items []connectorchat
 	if err != nil {
 		return err
 	}
-	return a.post(ctx, deliveryEvent{kind: "read", items: append([]connectorchat.ReadAheadItem(nil), items...)})
+	done := make(chan struct{})
+	if err := a.post(ctx, deliveryEvent{kind: "read", items: append([]connectorchat.ReadAheadItem(nil), items...), done: done}); err != nil {
+		return err
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-room.fenced:
+		return room.closedErr()
+	}
+
 }
 func (room *Room) DeliveryDiagnostics() []string {
 	room.mu.RLock()
@@ -265,6 +284,9 @@ func (a *deliveryActor) fail(err error) {
 }
 
 func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
+	if e.done != nil {
+		defer close(e.done)
+	}
 	switch e.kind {
 	case "port":
 		if a.port != nil {
@@ -274,14 +296,7 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 		a.port = e.port
 		a.dirty = true
 	case "connect":
-		if a.nativeCancel != nil {
-			a.nativeCancel()
-		}
-		a.nativeActive = false
-		a.loaded = false
-		a.pending = nil
-		a.dirty = true
-		a.nextCheck = time.Time{}
+		a.resetSession()
 	case "hint", "reset":
 		a.dirty = true
 	case "state":
@@ -367,6 +382,48 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 	}
 }
 
+// A new session adopts durable authority. Carry only unconfirmed whole-read
+// metadata into that adoption; never carry an old session's proposed landing.
+func (a *deliveryActor) resetSession() {
+	if a.nativeCancel != nil {
+		a.nativeCancel()
+	}
+	a.nativeActive = false
+	if a.pending != nil {
+		reads := connectorchat.EmptyDeliveryRecord()
+		known := map[string]bool{}
+		for _, id := range a.record.SeenPending {
+			known[id] = true
+		}
+		for _, id := range a.pending.SeenPending {
+			if !known[id] {
+				reads.SeenPending = append(reads.SeenPending, id)
+			}
+		}
+		known = map[string]bool{}
+		for _, v := range a.record.ReadAhead {
+			known[v.ID] = true
+		}
+		for _, v := range a.pending.ReadAhead {
+			if !known[v.ID] {
+				reads.ReadAhead = append(reads.ReadAhead, v)
+			}
+		}
+		reads.SeenDropped = a.pending.SeenDropped - a.record.SeenDropped
+		if reads.SeenDropped < 0 {
+			reads.SeenDropped = 0
+		}
+		a.pending = &reads
+		a.unloadedReads = true
+	}
+	a.loaded = false
+	a.dirty = true
+	a.needsSubmission = false
+	a.prompt = connectorchat.Prompt{}
+	a.nextCheck = time.Time{}
+	a.retryAt = time.Time{}
+}
+
 func (a *deliveryActor) load(ctx context.Context) bool {
 	raw, generation, err := a.room.getClientRecord(ctx)
 	if err != nil {
@@ -424,6 +481,9 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	}
 	if a.room.closedErr() != nil {
 		return
+	}
+	if a.loaded && !a.room.IsCurrentSession(a.generation) {
+		a.resetSession()
 	}
 	a.nextDue = time.Time{}
 	interval := a.interval()
@@ -627,6 +687,10 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 	}
 	revision, generation, err := a.room.putClientRecord(ctx, a.revision, body, a.generation)
 	if err != nil {
+		if errors.Is(err, errDeliveryGenerationChanged) {
+			a.resetSession()
+			return
+		}
 		if APIErrorCode(err) == "revision_conflict" {
 			a.pending = nil
 			a.afterSave = ""
@@ -648,8 +712,7 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 		return
 	}
 	if generation != a.generation || !a.room.IsCurrentSession(generation) {
-		a.pending = nil
-		a.loaded = false
+		a.resetSession()
 		return
 	}
 	oldDropped := a.record.SeenDropped
@@ -702,6 +765,14 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 				a.fail(err)
 				return
 			}
+		}
+		budget := b.BatchBytes
+		if cap := a.port.Capacity(); cap > 0 && cap < budget {
+			budget = cap
+		}
+		if int64(a.port.EncodedSize(prompt)) > budget {
+			a.fail(fmt.Errorf("saved batch exceeds the native encoded byte budget"))
+			return
 		}
 		state := a.port.State()
 		if state.Busy && (!urgent || !state.CanSteer) {
@@ -759,7 +830,7 @@ func (a *deliveryActor) replay(ctx context.Context) {
 	if a.record.Batch == nil {
 		return
 	}
-	r := a.record.Clone()
+	r := a.workingRecord()
 	id, err := identity.Generate("bat")
 	if err != nil {
 		a.fail(err)
@@ -837,6 +908,10 @@ func (a *deliveryActor) reportSeen(ctx context.Context) {
 				changed = true
 				r.SeenDropped = 0
 				continue
+			}
+			if APIErrorCode(e) == "replaced" || APIErrorCode(e) == "not_a_member" || APIErrorCode(e) == "member_dismissed" {
+				a.fail(e)
+				return
 			}
 			if errors.As(e, &definite) && definite.APIErrorStatus() >= 400 && definite.APIErrorStatus() < 500 {
 				a.log(fmt.Sprintf("Seen not recorded for %s: %s.", id, e.Error()))

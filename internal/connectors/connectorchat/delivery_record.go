@@ -93,7 +93,18 @@ func DecodeDeliveryRecord(body []byte) (DeliveryRecord, error) {
 
 func (b *LandingBatch) UnmarshalJSON(body []byte) error {
 	type plain LandingBatch
-	return recordObject(body, (*plain)(b), []string{"id", "attempt", "through", "instructions_through", "shown", "k", "v", "mb", "bb"}, "")
+	if err := recordObject(body, (*plain)(b), []string{"id", "attempt", "through", "instructions_through", "shown", "k", "v", "mb", "bb"}, ""); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
+	if _, ok := fields["ins"]; ok && len(b.Instructions) == 0 {
+		return errors.New("empty delivery instruction list")
+	}
+	if _, ok := fields["ic"]; ok && b.InstructionCount < 1 {
+		return errors.New("invalid delivery instruction count")
+	}
+	return nil
 }
 func (v *ShownMessage) UnmarshalJSON(body []byte) error {
 	type plain ShownMessage
@@ -105,7 +116,15 @@ func (v *ReadAheadItem) UnmarshalJSON(body []byte) error {
 }
 func (v *LandingInstruction) UnmarshalJSON(body []byte) error {
 	type plain LandingInstruction
-	return recordObject(body, (*plain)(v), []string{"src", "rev"}, "")
+	if err := recordObject(body, (*plain)(v), []string{"src", "rev"}, ""); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
+	if _, ok := fields["id"]; ok && v.Source == "room" {
+		return errors.New("room instruction has a channel id")
+	}
+	return nil
 }
 
 func recordObject(body []byte, target any, required []string, nullable string) error {

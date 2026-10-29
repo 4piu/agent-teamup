@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +25,8 @@ import (
 // the existing wire operations and validates effects against an independent
 // addressed-message/Seen reference ledger.
 type actorBackend struct {
+	schema                 *jsonschema.Schema
+	saves                  int
 	mu                     sync.Mutex
 	body                   []byte
 	revision               int64
@@ -47,6 +51,7 @@ func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		b.saves++
 		if b.saveStatus != 0 {
 			w.WriteHeader(b.saveStatus)
 			_, _ = fmt.Fprint(w, `{"error":{"code":"temporary","message":"retry"}}`)
@@ -68,6 +73,13 @@ func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			b.bad = err.Error()
 			w.WriteHeader(400)
 			return
+		}
+		var value any
+		if err := json.Unmarshal(body, &value); err != nil {
+			b.bad = err.Error()
+		}
+		if err := b.schema.Validate(value); err != nil {
+			b.bad = err.Error()
 		}
 		old := connectorchat.EmptyDeliveryRecord()
 		if b.revision > 0 {
@@ -218,7 +230,23 @@ type actorFixture struct {
 func newActorFixture(t *testing.T) *actorFixture {
 	t.Helper()
 	f := &actorFixture{t: t, now: time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)}
-	f.backend = &actorBackend{covered: map[string]int{}, allowedSeen: map[string]bool{}}
+	schemaBytes, err := os.ReadFile("../testdata/delivery_record.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schemaDoc any
+	if err := json.Unmarshal(schemaBytes, &schemaDoc); err != nil {
+		t.Fatal(err)
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource("urn:delivery-model", schemaDoc); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := compiler.Compile("urn:delivery-model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.backend = &actorBackend{schema: schema, covered: map[string]int{}, allowedSeen: map[string]bool{}}
 	server := httptest.NewServer(f.backend)
 	client := server.Client()
 	client.Transport = &recordTestTransport{base: client.Transport, origin: server.URL}
@@ -328,7 +356,7 @@ func TestDeliveryActorRandomSequencesMatchReferenceCoverage(t *testing.T) {
 	f := newActorFixture(t)
 	rng := rand.New(rand.NewSource(740321))
 	for i := 0; i < 180; i++ {
-		switch rng.Intn(9) {
+		switch rng.Intn(11) {
 		case 0, 1:
 			f.add([]string{"normal", "low", "urgent"}[rng.Intn(3)], 40+rng.Intn(1400))
 		case 2:
@@ -347,6 +375,7 @@ func TestDeliveryActorRandomSequencesMatchReferenceCoverage(t *testing.T) {
 			cfg := f.room.deliverySettings()
 			cfg.LandMessageCount = int64(rng.Intn(11))
 			cfg.LandMessageBytes = int64(512 + 512*rng.Intn(2))
+			cfg.LandBatchBytes = int64(8192 + 8192*rng.Intn(3))
 			snapshot, _ := settings.NewSnapshot(cfg)
 			f.room.mu.Lock()
 			f.room.session.settings = snapshot
@@ -361,6 +390,19 @@ func TestDeliveryActorRandomSequencesMatchReferenceCoverage(t *testing.T) {
 			f.pause(rng.Intn(2) == 0)
 		case 7:
 			f.actor.handle(f.room.ctx, deliveryEvent{kind: "reset"})
+		case 9:
+			f.port.mu.Lock()
+			f.port.outcome = []DeliveryOutcome{DeliveryAccepted, DeliveryRefused, DeliveryUncertain}[rng.Intn(3)]
+			f.port.known = rng.Intn(2) == 0
+			f.port.mu.Unlock()
+		case 10:
+			f.backend.mu.Lock()
+			if rng.Intn(2) == 0 {
+				f.backend.saveStatus = 503
+			} else {
+				f.backend.saveStatus = 0
+			}
+			f.backend.mu.Unlock()
 		case 8:
 			f.backend.mu.Lock()
 			if rng.Intn(2) == 0 {
@@ -371,7 +413,7 @@ func TestDeliveryActorRandomSequencesMatchReferenceCoverage(t *testing.T) {
 			f.backend.mu.Unlock()
 		}
 		f.pump()
-		if i%29 == 0 {
+		if i%29 == 0 && f.actor.pending == nil {
 			f.actor.workers.Wait()
 			f.newActor()
 			f.pump()
@@ -380,11 +422,14 @@ func TestDeliveryActorRandomSequencesMatchReferenceCoverage(t *testing.T) {
 	f.pause(false)
 	f.port.mu.Lock()
 	f.port.state = DeliveryAppState{}
+	f.port.outcome = DeliveryAccepted
+	f.port.known = true
 	f.port.mu.Unlock()
 	f.backend.mu.Lock()
 	f.backend.seenStatus = 0
+	f.backend.saveStatus = 0
 	f.backend.mu.Unlock()
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 8; i++ {
 		f.now = f.now.Add(3 * time.Second)
 		f.pump()
 	}
@@ -399,5 +444,62 @@ func TestDeliveryActorRandomSequencesMatchReferenceCoverage(t *testing.T) {
 	sort.Strings(ids)
 	if len(ids) > 0 {
 		t.Fatalf("reference model coverage: %v", ids)
+	}
+}
+
+func TestDeliveryNotificationsNeverBlockReattachWhileActorIsInHTTP(t *testing.T) {
+	f := newActorFixture(t)
+	f.room.mu.Lock()
+	f.room.delivery = f.actor
+	f.room.mu.Unlock()
+	f.actor.events <- deliveryEvent{kind: "state"}
+	done := make(chan struct{})
+	go func() { f.room.notifyDelivery("connect"); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(100 * time.Millisecond):
+		// Release the original implementation before reporting its failure.
+		<-f.actor.events
+		<-done
+		t.Fatal("reattach callback blocked behind actor event/HTTP work")
+	}
+}
+
+// A failed save retains complete-read metadata and never retries on unrelated
+// state notifications before the existing fetch tick. Reattach adopts durable
+// authority while preserving that unconfirmed read, without an outbound queue.
+func TestDeliveryActorFailedWholeReadSaveSurvivesSessionChange(t *testing.T) {
+	f := newActorFixture(t)
+	f.pause(true)
+	f.add("normal", 40)
+	f.pump()
+	f.backend.mu.Lock()
+	f.backend.saveStatus = 503
+	m := f.backend.messages[0]
+	f.backend.allowedSeen[m.ID] = true
+	f.backend.mu.Unlock()
+	f.actor.handle(f.room.ctx, deliveryEvent{kind: "read", items: []connectorchat.ReadAheadItem{{ID: m.ID, Sequence: m.AcceptedSequence}}})
+	f.backend.mu.Lock()
+	saves := f.backend.saves
+	f.backend.mu.Unlock()
+	for i := 0; i < 3; i++ {
+		f.actor.handle(f.room.ctx, deliveryEvent{kind: "state"})
+		f.pump()
+	}
+	f.backend.mu.Lock()
+	after := f.backend.saves
+	f.backend.mu.Unlock()
+	if saves != after {
+		t.Fatalf("save retried before fetch tick: %d -> %d", saves, after)
+	}
+	f.room.mu.Lock()
+	f.room.session.generation++
+	f.room.mu.Unlock()
+	f.backend.mu.Lock()
+	f.backend.saveStatus = 0
+	f.backend.mu.Unlock()
+	f.pump()
+	if len(f.actor.record.SeenPending) != 0 || f.actor.record.DeliveredThrough != 1 {
+		t.Fatalf("read lost across session adoption: %+v", f.actor.record)
 	}
 }
