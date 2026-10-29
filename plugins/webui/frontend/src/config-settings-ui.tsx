@@ -8,7 +8,10 @@ const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : t
 
 export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
-  return <div className="config-toolbar"><Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button></div>;
+  return <div className="config-toolbar">
+    {view.reloadText && <div className="config-reload-result" role="status" tabIndex={0}><p>{view.reloadText}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
+    <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button>
+  </div>;
 }
 
 export function ConfigSettings({store, roomInstructions, focusKey, focusRequest = 0}: {store: ConfigSettingsStore; roomInstructions?: ReactNode; focusKey?: string; focusRequest?: number}) {
@@ -18,7 +21,6 @@ export function ConfigSettings({store, roomInstructions, focusKey, focusRequest 
   const root = useRef<HTMLDivElement>(null);
   useEffect(()=>{if (focusKey && document) root.current?.querySelector<HTMLElement>(`[data-config-key="${CSS.escape(focusKey)}"] input`)?.focus();},[focusKey,focusRequest,!!document]);
   return <div className="config-settings" ref={root}>
-    {view.reloadText && <div role="status"><p>{view.reloadText}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
     {view.error && <Alert tone="error" title={view.error} action={{label:"Retry",onClick:()=>void store.load()}}/>}
     {[...(document?.problems??[]),...view.problems].map((line,index)=><p className="validation-error" role="alert" key={index}>{line}</p>)}
     {!document && !view.error && <p role="status">Loading…</p>}
@@ -100,7 +102,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     <p className="field-note">Default: {formatConfigValue(entry.default)}</p>
     {entry.key === "display_name" && <p className="field-note">Leave it empty to show no name.</p>}
     {entry.applies_at_next_start && <p className="field-note">Applies at next start · running: {formatConfigValue(entry.running)}</p>}
-    {changed && !saving && <div className="field-note"><p role="status">{changedElsewhere}</p><Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void reloadField()}>Reload</Button></div>}
+    {changed && !saving && <Alert tone="warning" title={changedElsewhere} detail={<Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void reloadField()}>Reload</Button>}/>}
     {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{line}</p>)}
       {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>failure.action==="reload"?void store.reload():void submit(true)}>{failure.action==="reload"?"Reload":"Retry"}</Button>}
     </div>}

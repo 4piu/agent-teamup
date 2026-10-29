@@ -54,7 +54,7 @@ describe("W-1 integration R-8/R-9",()=>{
   });
   const store=new ConfigSettingsStore(wire(fetchJSON));await act(async()=>root.render(<ConfigSettings store={store}/>));await fill(host.querySelector("input")!,"Kept draft");
   current={...doc("Other writer"),revision:"new-opaque"};await act(async()=>store.load());await submit();
-  const reload=[...host.querySelectorAll("button")].find(button=>button.textContent==="Reload"&&button.closest('[role="alert"]'))!;
+  const reload=[...host.querySelectorAll("button")].find(button=>button.textContent==="Reload"&&button.closest('.validation-error[role="alert"]'))!;
   await act(async()=>reload.click());expect(host.querySelector("input")!.value).toBe("Kept draft");await submit();
   expect(writes.at(-1)).toEqual({expected_revision:"new-opaque",values:{display_name:"Kept draft"}});
  });

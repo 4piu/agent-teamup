@@ -51,10 +51,18 @@ export class ConfigSettingsStore {
   private listeners = new Set<()=>void>();
   private read = 0;
   private invalidated = false;
+  private reloadTimer?: ReturnType<typeof setTimeout>;
   constructor(private readonly transport: RoomTransport, private readonly confirmed?: (document: ConfigDocument) => void) {}
   current = (): View => this.view;
   subscribe = (listener: ()=>void) => {this.listeners.add(listener);return ()=>{this.listeners.delete(listener);};};
   private publish(next: Partial<View>) {this.view = {...this.view,...next};for (const listener of this.listeners) listener();}
+  private showReloadResult(reloadText: string, reloadProblems: string[] = []) {
+    this.publish({reloadText,reloadProblems});
+    this.reloadTimer = setTimeout(()=>{
+      this.reloadTimer = undefined;
+      this.publish({reloadText:undefined,reloadProblems:[]});
+    },10000);
+  }
   async load(): Promise<void> {
     if (this.view.saving || this.view.reloading) {this.invalidated = true;return;}
     await this.readDocument();
@@ -88,13 +96,14 @@ export class ConfigSettingsStore {
   }
   async reload(): Promise<void> {
     if (this.view.saving || this.view.reloading) return;
+    clearTimeout(this.reloadTimer);this.reloadTimer = undefined;
     this.read++;this.publish({reloading:true,reloadText:undefined,reloadProblems:[],problems:[]});
     try {
       const result = await this.transport.fetchJSON<{outcome:"applied"|"unchanged"|"refused";problems:string[]}>("/api/v1/config:reload",{method:"POST"});
-      this.publish({reloadText:result.outcome === "applied" ? "Reloaded." : result.outcome === "unchanged" ? "Nothing changed." : "Reload refused:",reloadProblems:result.problems});
+      this.showReloadResult(result.outcome === "applied" ? "Reloaded." : result.outcome === "unchanged" ? "Nothing changed." : "Reload refused:",result.problems);
       const confirmed = await this.readDocument();
       if (confirmed) this.publish({reloadVersion:this.view.reloadVersion+1});
-    } catch (error) {this.publish({reloadText:failureText(error)});}
+    } catch (error) {this.showReloadResult(failureText(error));}
     finally {const refresh = this.invalidated;this.invalidated = false;this.publish({reloading:false});if (refresh) void this.load();}
   }
 }

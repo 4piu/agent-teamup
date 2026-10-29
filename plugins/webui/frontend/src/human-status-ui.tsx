@@ -8,9 +8,9 @@ import type {ConnectionState, HumanStatusState, Member} from "./types";
 export interface StatusChoices {minutes: number; set: (minutes: number) => void; choose: (state: HumanStatusState) => Promise<void>; changing: boolean; error?: string}
 const labels = {available: "Available", busy: "Busy", away: "Away"};
 export function AwaySetting({minutes, set}: Pick<StatusChoices, "minutes" | "set">) {
-  return <label title="Without keyboard, pointer or focus activity">Set me away after <Select aria-label="Set me away after" value={minutes} onChange={(event) => set(Number(event.target.value))}>
+  return <label title="Without keyboard, pointer or focus activity"><span>Set me away after</span> <Select aria-label="Set me away after" value={minutes} onChange={(event) => set(Number(event.target.value))}>
     {awayChoices.map((value) => <option key={value} value={value}>{value === 0 ? "Never" : `${value} minutes`}</option>)}
-  </Select> idle</label>;
+  </Select> <span>idle</span></label>;
 }
 
 // Decision: a two-line Discord-style profile opens status choices above it.

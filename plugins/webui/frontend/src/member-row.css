@@ -5,6 +5,7 @@
 .person-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1_5); min-width: 0; }
 .person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
 .person-badge { flex: none; }
+.person-presence-dot.ui-badge { padding: 0; border: 0; background: transparent; }
 .person-head .member-actions { position: relative; min-width: 1.75rem; display: flex; justify-content: flex-end; }
 @media (hover: hover) {
   /* Pointer: no column is kept for the hidden ⋯. It sits over the badge's place at the row's right edge and shows, with the badge

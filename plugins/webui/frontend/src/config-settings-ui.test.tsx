@@ -2,7 +2,7 @@
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
-import {ConfigSettings} from "./config-settings-ui";
+import {ConfigReload, ConfigSettings} from "./config-settings-ui";
 import {ConfigSettingsStore, type ConfigDocument} from "./config-settings";
 import {HTTPError, type RoomTransport} from "./transport";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
@@ -53,6 +53,21 @@ it("R-4 external config reload keeps a dirty field and updates a clean field", a
   const {store,set}=await setup();await edit("timeout_ms","2000");const next=doc("r2",3000);next.entries[1].saved=5;set(next);
   await act(async()=>store.load());expect(field().querySelector("input")!.value).toBe("2000");expect(field().textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
   expect(field("other").querySelector("input")!.value).toBe("5");
+  expect(field().querySelector('.ui-alert[data-tone="warning"]')?.textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
+});
+
+it.each(["applied", "unchanged", "refused"])("P-4 keeps the %s result in the header when General unmounts", async outcome=>{
+  const fetchJSON=vi.fn(async(path:string):Promise<unknown>=>path.endsWith("config:reload")?{outcome,problems:outcome==="refused"?["settings.json: invalid value"]:[]}:path.endsWith("plugins")?{plugins:[]}:doc());
+  const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  const render=(general:boolean)=><><header><ConfigReload store={store}/></header>{general&&<ConfigSettings store={store}/>}</>;
+  await act(async()=>root.render(render(true)));
+  await act(async()=>host.querySelector("header button")!.dispatchEvent(new MouseEvent("click",{bubbles:true})));
+  const text=outcome==="applied"?"Reloaded.":outcome==="unchanged"?"Nothing changed.":"Reload refused:";
+  expect(host.querySelector("header [role=status]")?.textContent).toContain(text);
+  expect(host.querySelector('.config-settings')?.textContent).not.toContain(text);
+  await act(async()=>root.render(render(false)));
+  expect(host.querySelector("header [role=status]")?.textContent).toContain(text);
+  if(outcome==="refused")expect(host.querySelector("header")?.textContent).toContain("settings.json: invalid value");
 });
 it("R-3 puts unknown-key problems above groups and strips only this key's prefix", async()=>{
   const {fetchJSON}=await setup();await edit("timeout_ms","2000");fetchJSON.mockRejectedValueOnce(new HTTPError(422,{error:{code:"config_invalid"},problems:["settings.json: timeout_ms: too high","settings.json: alien: unknown key"]}));await save();

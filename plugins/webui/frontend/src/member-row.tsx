@@ -34,7 +34,10 @@ export function MemberRow({member, controller, room, channelName, preload, reord
     <div className="person-body">
       <div className="person-head">
         <strong className="person-name" title={member.display_name} data-detect-ignore>{member.display_name}</strong>
-        <Badge tone={badge.tone} dot={badge.label === "Working"} busy={badge.busy} className="person-badge">{badge.label}</Badge>
+        <Badge tone={badge.tone} dot={member.kind === "human" || badge.label === "Working"} busy={badge.busy}
+          className={`person-badge${member.kind === "human" ? " person-presence-dot" : ""}`} aria-hidden={member.kind === "human" || undefined}>
+          {member.kind === "human" ? null : badge.label}
+        </Badge>
         <MemberMenu member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id)} onMessage={onMessage} />
       </div>
       <small><MemberPresence member={member}/></small>

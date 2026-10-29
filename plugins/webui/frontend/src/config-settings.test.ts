@@ -39,6 +39,24 @@ it("R-3 reload handles refused 200 and rereads config, without another write", a
 it.each([["applied","Reloaded."],["unchanged","Nothing changed."]])("R-3 reload %s", async (outcome,text) => {
   const {store,fetchJSON}=setup();fetchJSON.mockResolvedValueOnce({outcome,revision:"r1",lines:[],problems:[]});await store.reload();expect(store.current().reloadText).toBe(text);
 });
+it("P-4 expires results after 10 seconds and retires the old timer on the next Reload", async()=>{
+  vi.useFakeTimers();
+  try {
+    const {store,fetchJSON}=setup();
+    const result=()=>fetchJSON.mockResolvedValueOnce({outcome:"refused",problems:["settings.json: invalid value"]});
+    result();await store.reload();await vi.advanceTimersByTimeAsync(9999);
+    expect(store.current().reloadText).toBe("Reload refused:");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.current().reloadText).toBeUndefined();expect(store.current().reloadProblems).toEqual([]);
+    result();await store.reload();await vi.advanceTimersByTimeAsync(5000);
+    let finish!:(value:unknown)=>void;
+    fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    const next=store.reload();expect(store.current().reloadText).toBeUndefined();
+    finish({outcome:"applied",problems:[]});await next;
+    await vi.advanceTimersByTimeAsync(5000);expect(store.current().reloadText).toBe("Reloaded.");
+    await vi.advanceTimersByTimeAsync(5000);expect(store.current().reloadText).toBeUndefined();
+  } finally {vi.useRealTimers();}
+});
 it("R-3 routes only this key's 422 problems under the field", () => {
   const result = configSaveFailure(new HTTPError(422,{error:{code:"config_invalid"},problems:["settings.json: timeout_ms: too small","settings.json: other: unknown key"]}),"timeout_ms");
   expect(result).toEqual({messages:["too small"],problems:["settings.json: other: unknown key"]});

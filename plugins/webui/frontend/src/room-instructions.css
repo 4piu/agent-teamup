@@ -13,7 +13,7 @@
 .room-policy-review p { margin: var(--space-1_5) 0; }
 
 /* Edited in place in Settings → General: a visible text box, with its actions only once it differs. */
-.room-policy-editor textarea { display: block; box-sizing: border-box; width: 100%; min-height: 9rem; max-height: 35dvh; resize: vertical; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); color: var(--foreground); font: inherit; padding: var(--space-2); }
+.room-policy-editor textarea { display: block; box-sizing: border-box; width: 100%; max-width: 26.25rem; min-height: 9rem; max-height: 35dvh; resize: vertical; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); color: var(--foreground); font: inherit; padding: var(--space-2); }
 .room-policy-editor .dialog-actions { flex-wrap: wrap; margin-top: var(--space-1_5); }
 .room-policy-editor .validation-error { display: flex; align-items: center; gap: var(--space-1_5); }
 .room-policy-editor .validation-error span { min-width: 0; overflow-wrap: anywhere; }
