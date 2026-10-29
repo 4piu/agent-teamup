@@ -10,15 +10,15 @@ const config = () => ({revision: "w1w2-fixture-revision", problems: ["plugins/de
   {key: "on_demand", saved: true, running: false, default: false, start_only: true, applies_at_next_start: true, meaning: "Whether the room stops itself when idle."},
   {key: "allow_dismissed_rejoin", saved: false, running: false, default: false, start_only: false, applies_at_next_start: false, meaning: "Whether a dismissed agent may rejoin."}],
   plugins: {"demo.plugin": {enabled: true}, "missing.plugin": {enabled: false}}, templates: {Example: {adapter: "fixture"}}});
-let document: ReturnType<typeof config>;
+let configDocument: ReturnType<typeof config>;
 test.beforeEach(async ({page, request}) => {
   await request.post(`${origin}/test/reset`); await request.post(`${origin}/test/seed-demo`);
-  document = config();
-  await page.route("**/api/v1/config", route => route.fulfill({json: document}));
+  configDocument = config();
+  await page.route("**/api/v1/config", route => route.fulfill({json: configDocument}));
   await page.route("**/api/v1/plugins", route => route.fulfill({json: {plugins: [{plugin_id: "demo.plugin", display_name: "Demo Plugin", state: "running", restart_needed: false, enabled: true, managed_adapters: []}]}}));
 });
 
-for (const theme of ["light", "dark"]) test(`W1-1 R-1/R-6/R-7: ordered groups and read-only sources (${theme})`, async ({page}, info) => {
+for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered groups and read-only sources (${theme})`, async ({page}, info) => {
   await page.emulateMedia({colorScheme: theme}); await openPaired(page); const panel = await settings(page);
   const headings = await panel.getByRole("heading").allTextContents();
   const positions = ["Room", "Demo Plugin", "missing.plugin", "Worker templates"].map(h => headings.indexOf(h));
@@ -27,7 +27,7 @@ for (const theme of ["light", "dark"]) test(`W1-1 R-1/R-6/R-7: ordered groups an
   await expect(entry(panel, "on_demand")).toContainText("Applies at next start · running: false");
   await expect(panel.getByText("Edit plugins/demo.plugin.json, then Reload.", {exact: true})).toBeVisible();
   await expect(panel).toContainText("Edit templates.json to change these."); await expect(panel).toContainText("Example"); await expect(panel).toContainText('"adapter"');
-  await expect(panel).toContainText(document.problems[0]);
+  await expect(panel).toContainText(configDocument.problems[0]);
   const forbidden: string[] = []; page.on("request", r => {if (r.method() === "PUT" && /config\/(templates|plugins)/.test(r.url())) forbidden.push(r.url());});
   await fit(panel); expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
   await page.screenshot({path: info.outputPath(`settings-${theme}.png`), fullPage: true}); expect(forbidden).toEqual([]);
@@ -37,7 +37,7 @@ test("W1-7 R-7: stored milliseconds stay 90000", async ({page}) => {
   await expect(row.getByRole("spinbutton")).toHaveValue("90000"); await expect(row).toContainText("Default: 90000");
 });
 test("W1-9 R-8: null read shows none and no header name", async ({page}) => {
-  document.entries[0].saved = document.entries[0].running = null as any;
+  configDocument.entries[0].saved = configDocument.entries[0].running = null as any;
   await openPaired(page); const panel = await settings(page);
   await expect(panel.getByText("Project name: none", {exact: true})).toBeVisible();
   await expect(page.locator(".topbar h1")).toHaveText("");
