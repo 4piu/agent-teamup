@@ -105,7 +105,15 @@ test("W2-1 R-15/interface storage: default and every preference; automatic retur
 });
 for (const state of ["busy", "away", "never"] as const) test(`W2-1 R-15 table: ${state} remains unchanged`, async ({page}) => {
   await page.clock.install(); await openPaired(page); await awayPreference(page, state === "never" ? "0" : "5");
-  if (state !== "never") {const menu = await profile(page); await menu.getByRole("button", {name: state === "busy" ? "Busy" : "Away", exact: true}).click();}
+  if (state !== "never") {
+    const menu = await profile(page);
+    // R-15's manual-state precondition must be applied before advancing idle time.
+    const applied = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/v1/session/human-status") && response.request().method() === "PUT");
+    await menu.getByRole("button", {name: state === "busy" ? "Busy" : "Away", exact: true}).click();
+    const response = await applied; expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({human_status: {state, automatic: false}});
+    await expect.poll(() => statusCalls(page)).toEqual([{path: "/api/v1/session/human-status", state, automatic: false}]);
+  }
   const before = await statusCalls(page); await page.clock.runFor(6 * 60000); await page.getByRole("textbox", {name: "Message", exact: true}).press("a"); await page.clock.runFor(1000);
   expect(await statusCalls(page)).toEqual(before);
   if (state === "never") expect(await page.evaluate(() => localStorage.getItem("teamup.autoAwayMinutes"))).toBe("0");
