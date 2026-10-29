@@ -219,3 +219,44 @@ func TestP6S5NoWorkHolds(t *testing.T) {
 		t.Errorf("the status has no work_holds (room.md §5): %s", out)
 	}
 }
+
+// serverRunning reports whether `server status --json` shows a running room.
+func serverRunning(f *fixture) bool {
+	out, _, code := f.run("server", "status", "--json")
+	return code == 0 && strings.Contains(out, `"state":"running"`)
+}
+
+// S5, the idle half (room.md §5): in a room demand-started without the
+// fixture's manual hold, under a short idle timeout, an open request (an
+// event stream) keeps the room up, and a dispatched generic command does
+// not: once nothing is in flight the room idles out.
+func TestP6S5IdleGate(t *testing.T) {
+	f := newFixture(t)
+	f.env = append(f.env, "TEAMUP_TEST_IDLE_TIMEOUT=4s")
+	f.must("server", "ensure") // demand start, no manual hold
+	h := f.installFakeHost("fu.plain", "Plain Service")
+	owner := f.operator()
+	// an active request holds the room
+	stream := f.openLedger(owner, f.through(owner))
+	time.Sleep(10 * time.Second)
+	if !serverRunning(f) {
+		t.Fatalf("an open request (event stream) keeps the room up past its idle timeout")
+	}
+	// a dispatched generic command does not
+	res := f.do(http.MethodPost, "/v1/services/"+h.serviceID+"/commands", owner, map[string]any{
+		"operation_id": "fixture.resource.read", "operation_version": 1, "arguments": map[string]any{"resource_id": "item_1"}})
+	if res.Status >= 300 {
+		t.Fatalf("submit = %d %s", res.Status, res.Body)
+	}
+	if claim := h.call(http.MethodPost, "/v1/service-commands:claim", nil); claim.Status != http.StatusOK {
+		t.Fatalf("claim = %d %s", claim.Status, claim.Body)
+	}
+	stream.stop()
+	deadline := time.Now().Add(25 * time.Second)
+	for serverRunning(f) {
+		if time.Now().After(deadline) {
+			t.Fatalf("a dispatched generic command must not keep the room up: still running 25 s after the last request (idle timeout 4 s)")
+		}
+		time.Sleep(time.Second)
+	}
+}
