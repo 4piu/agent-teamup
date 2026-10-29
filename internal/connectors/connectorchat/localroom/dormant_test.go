@@ -131,7 +131,7 @@ func (core *fakeCore) client() *http.Client {
 			}
 			reader, writer := io.Pipe()
 			go func() {
-				_, _ = io.WriteString(writer, "id: 0\nevent: live.snapshot\ndata: {\"members\":[],\"runtime\":{\"state\":\"ready\",\"idle_grace_active\":false},\"cursor_reset\":true,\"cursor\":0}\n\n")
+				_, _ = io.WriteString(writer, "id: 0\nevent: live.snapshot\ndata: {\"members\":[],\"runtime\":{\"state\":\"ready\"},\"cursor_reset\":true,\"cursor\":0}\n\n")
 				<-request.Context().Done()
 				_ = writer.CloseWithError(request.Context().Err())
 			}()

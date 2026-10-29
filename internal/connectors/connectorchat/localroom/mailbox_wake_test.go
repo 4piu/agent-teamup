@@ -318,7 +318,7 @@ func TestMailboxWakeArrivesOnTheExistingPassiveUnixEventStream(t *testing.T) {
 				t.Errorf("event request lost handle/cursor: %v %s", r.Header, r.URL)
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "id: 7\nevent: live.snapshot\ndata: {\"members\":[],\"runtime\":{\"state\":\"ready\",\"idle_grace_active\":false},\"cursor_reset\":true,\"cursor\":7}\n\n")
+			fmt.Fprint(w, "id: 7\nevent: live.snapshot\ndata: {\"members\":[],\"runtime\":{\"state\":\"ready\"},\"cursor_reset\":true,\"cursor\":7}\n\n")
 			fmt.Fprintf(w, "event: mailbox.wake\ndata: {\"wake_id\":\"wke_00000000000000000000000000\",\"type\":\"mailbox.wake\",\"member_id\":%q,\"session_id\":%q,\"kind\":\"priority\",\"reason\":\"reset\",\"unread_total\":2,\"unread_priority\":1,\"unread_notices\":1,\"senders\":[{\"member_id\":\"mem_sender\",\"label\":\"Sender\"}],\"priority_ids\":[%q],\"more\":true}\n\n", dormantMember, logicalID, mailboxMessageID)
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()

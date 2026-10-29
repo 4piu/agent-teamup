@@ -304,7 +304,7 @@ func validSnapshot(agentOnline bool, through int64) teamup.Snapshot {
 	if agentOnline {
 		liveAgent = `{"member_id":"` + testAgent + `","online":true,"agent_status":{"methods":[{"method_id":"fixture/queue","contract_version":1,"display_label":"Queue","maximum_arguments_bytes":1024}],"availability":{"state":"available"},"work_state":"idle"}}`
 	}
-	snapshot.Live = []byte(`{"members":[{"member_id":"` + testHuman + `","online":false},` + liveAgent + `],"runtime":{"state":"ready","idle_grace_active":false}}`)
+	snapshot.Live = []byte(`{"members":[{"member_id":"` + testHuman + `","online":false},` + liveAgent + `],"runtime":{"state":"ready"}}`)
 	return snapshot
 }
 

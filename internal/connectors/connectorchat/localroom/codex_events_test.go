@@ -54,7 +54,7 @@ func TestCodexObserveEventAdvancesOnlyValidProcessedCursor(t *testing.T) {
 func TestLiveSnapshotResetReplacesMembersAndSetsExactCursor(t *testing.T) {
 	room := &Room{session: session{generation: 3}, eventCursor: 4, cursorSet: true}
 	room.contextSnapshot.Members = []connectorchat.Member{{ID: "mem_old"}}
-	event := serverEvent{id: "9", kind: "live.snapshot", data: `{"members":[{"id":"mem_new"}],"runtime":{"state":"ready","idle_grace_active":false},"cursor_reset":true,"cursor":9}`}
+	event := serverEvent{id: "9", kind: "live.snapshot", data: `{"members":[{"id":"mem_new"}],"runtime":{"state":"ready"},"cursor_reset":true,"cursor":9}`}
 	if err := room.observeEvent(context.Background(), session{generation: 3}, event); err != nil {
 		t.Fatal(err)
 	}
