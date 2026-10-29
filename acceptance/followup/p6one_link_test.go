@@ -125,10 +125,19 @@ func (f *fixture) newFakeLink(answer string) *fakeLink {
 	}
 	f.t.Cleanup(func() { _ = listener.Close() })
 	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go l.serve(conn)
 		}
+	}()
+	return l
+}
+
+func (l *fakeLink) serve(conn net.Conn) {
+	{
 		defer conn.Close()
 		scanner := bufio.NewScanner(conn)
 		scanner.Buffer(make([]byte, 1<<16), 1<<20)
@@ -149,8 +158,7 @@ func (f *fixture) newFakeLink(answer string) *fakeLink {
 				}
 			}
 		}
-	}()
-	return l
+	}
 }
 
 func (l *fakeLink) next(t *testing.T, within time.Duration) map[string]any {
@@ -246,4 +254,56 @@ func TestP6B13cManagedStartRefusedExits(t *testing.T) {
 		}
 	}
 	_ = os.Remove(link.path)
+}
+
+// B13d (connector.md §1, D-R17; the property kept from the withdrawn
+// TestManagedClaudeConnectorWakeUpBlackBox): a managed connector that is
+// killed and started again with the same launch attaches the same member by
+// its subject (hello, joined again); the room still has one member for that
+// conversation.
+func TestP6B13dManagedRestartKeepsOneMember(t *testing.T) {
+	r := newP6Room(t)
+	c := r.create("b13d-worker")
+	const value = "123e4567-e89b-12d3-a456-4266141740ea"
+	r.rebindWorker(c, value)
+	link := r.f.newFakeLink("welcome")
+	nonce := strings.Repeat("ab", 32)
+	start := func() *exec.Cmd {
+		cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed")
+		cmd.Dir = r.f.project
+		cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, nonce, p6Namespace+":"+value, "")...)
+		stdin, _ := cmd.StdinPipe()
+		t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return cmd
+	}
+	first := start()
+	for _, want := range []string{"hello", "joined"} {
+		if frame := link.next(t, 15*time.Second); frame["type"] != want {
+			t.Fatalf("first start: want %s, got %v", want, frame)
+		}
+	}
+	agents := r.countAgents()
+	_ = first.Process.Kill()
+	_ = first.Wait()
+	start()
+	for _, want := range []string{"hello", "joined"} {
+		if frame := link.next(t, 15*time.Second); frame["type"] != want {
+			t.Fatalf("after the restart: want %s again, got %v", want, frame)
+		}
+	}
+	if n := r.countAgents(); n != agents {
+		t.Errorf("a restarted managed connector reattaches the same member; agents %d -> %d", agents, n)
+	}
+	online := false
+	for _, m := range r.f.members(r.owner) {
+		if m.ID == c.MemberID && m.Presence == "online" {
+			online = true
+		}
+	}
+	if !online {
+		t.Errorf("the same member is attached again after the restart")
+	}
 }
