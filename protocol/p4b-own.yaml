@@ -3,6 +3,8 @@
 # and P-B2 (the mcp_tool hook interpolates ${prompt} whole)
 # (teamup-work/logs/P4/P-B1/manifest.md, SHA-256 a0a1de68c2a6dae2b02f8b00550e973ee17cac631b62f427f8f7085037442c15).
 version: "2026-10-29"
+changelog:
+  - "2026-10-29: tmux construction checks the pane runs this connector's Claude Code (review O1); a tmux failure after the paste is uncertain, not refused, and the buffer is deleted on any failure (review O2) · Claude-Delivery-PM msg_7jw1y6tt21wqsddh7438dzvnvg"
 
 # --- route selection (once, at connector start) ---
 route_selection:
@@ -12,8 +14,8 @@ route_selection:
     construction_failure: "route = none; diagnostic once per start: `Claude Code's message socket isn't usable: <error>.` No fallback to tmux"
   - route: tmux
     when: "the socket variable is not set and TMUX_PANE is set"
-    construction: "`tmux display-message -p -t <TMUX_PANE> '#{pane_id}'` exits 0 and prints TMUX_PANE"
-    construction_failure: "route = none; diagnostic once per start: `The tmux pane <TMUX_PANE> isn't usable: <error>.`"
+    construction: "`tmux display-message -p -t <TMUX_PANE> '#{pane_id} #{pane_pid}'` exits 0 and prints TMUX_PANE, a space and a PID; and that PID is an ancestor of the connector process (walk the parent chain with `ps -o ppid= -p <pid>` from the connector's parent until PID 1). An inherited TMUX_PANE of a pane that doesn't run this Claude Code (a shell, another program) is never pasted into"
+    construction_failure: "route = none; diagnostic once per start: `The tmux pane <TMUX_PANE> isn't usable: <error>.`, where <error> is `it isn't running this Claude Code` when the ancestor check fails"
   - route: none
     when: "neither variable is set, or construction failed"
     diagnostic: "`Claude Code offers no way to receive mail in this session; read it with the inbox tool.` once per start (unless a construction diagnostic was already written)"
@@ -43,7 +45,7 @@ socket_frames:
   outcome: "a write error before the user line is refused (DefiniteNoEffect); a write or flush error on the user line is uncertain"
 
 # --- tmux hand-over ---
-tmux_commands:   # in order; any non-zero exit is refused with `Claude Code didn't take the mail: tmux <command> failed (exit <status>).`
+tmux_commands:   # in order. A non-zero exit of load-buffer or paste-buffer is refused (nothing reached the pane input) with `Claude Code didn't take the mail: tmux <command> failed (exit <status>).`; a non-zero exit of send-keys is uncertain (the text may sit in the input and be submitted later; the hook decides). After any failure, run `tmux delete-buffer -b teamup-<batch_id suffix>` once, ignoring its result
   - ["tmux", "load-buffer", "-b", "teamup-<batch_id suffix>", "-"]      # prompt on stdin
   - ["tmux", "paste-buffer", "-p", "-d", "-b", "teamup-<batch_id suffix>", "-t", "<TMUX_PANE>"]
   - wait_ms: 150
