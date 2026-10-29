@@ -90,13 +90,13 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   };
   return <div data-config-key={entry.key}><FormRow label={entry.key} htmlFor={id} help={entry.meaning}>
     <p className="config-confirmed"><code>{formatConfigValue(entry.saved)}</code></p>
-    <form className="config-entry-form" onSubmit={event=>{event.preventDefault();void submit();}}>
+    {entry.key !== "format_version" && <form className="config-entry-form" onSubmit={event=>{event.preventDefault();void submit();}}>
       {typeof entry.default === "boolean"
         ? <Switch id={id} aria-label={entry.key} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
         : <Input className="ui-input" id={id} aria-label={entry.key} type={typeof entry.default === "number" ? "number" : "text"} step={typeof entry.default === "number" ? 1 : undefined} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
       <Button variant="outline" type="submit" disabled={!dirty || !!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>
       <span className="config-save-status" role="status">{saved ? "Saved" : ""}</span>
-    </form>
+    </form>}
     <p className="field-note">Default: {formatConfigValue(entry.default)}</p>
     {entry.key === "display_name" && <p className="field-note">Leave it empty to show no name.</p>}
     {entry.applies_at_next_start && <p className="field-note">Applies at next start · running: {formatConfigValue(entry.running)}</p>}

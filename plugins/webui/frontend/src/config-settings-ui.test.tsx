@@ -82,6 +82,16 @@ it("R-1 keeps plugin groups titled by ID beside a plugin-list refusal", async()=
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
 });
 
+it("R-2 presents format_version as a read-only format marker", async()=>{
+  const document=doc();document.entries.push({key:"format_version",saved:2,running:2,default:2,start_only:false,applies_at_next_start:false,meaning:"File format; must be 2."});
+  const fetchJSON=vi.fn(async(path:string)=>path.endsWith("plugins")?{plugins:[]}:document);
+  const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async()=>root.render(<ConfigSettings store={store}/>));
+  expect(field("format_version").querySelector("input,button,form")).toBeNull();
+  expect(field("format_version").textContent).toContain("Default: 2");
+  expect(field("format_version").textContent).toContain("File format; must be 2.");
+});
+
 it("R-4 field Reload replaces only its draft while page Reload keeps other drafts", async()=>{
   const {store,set,fetchJSON}=await setup();await edit("timeout_ms","2000");await edit("other","9");const next=doc("r2",3000);next.entries[1].saved=5;set(next);
   await act(async()=>store.load());

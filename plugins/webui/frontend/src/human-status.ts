@@ -17,6 +17,8 @@ export class AutoAway {
   private minutes = 0;
   private status?: HumanStatus;
   private lastActivity: number;
+  private lastActivityWrite?: number;
+  private activityWrite?: number;
   private restore = false;
   private stopped = false;
   constructor(private readonly clock: AwayClock, private readonly send: (state: HumanStatusState, signal: AbortSignal) => Promise<HumanStatus>) {
@@ -34,15 +36,32 @@ export class AutoAway {
   activity() {
     if (this.stopped) return;
     this.lastActivity = this.clock.now();
-    this.clock.writeActivity(this.lastActivity);
+    this.shareActivity();
     this.restoreOnActivity();
     this.arm();
+  }
+  private shareActivity() {
+    const now = this.clock.now();
+    if (this.lastActivityWrite === undefined || now - this.lastActivityWrite >= 1000) {
+      if (this.activityWrite !== undefined) this.clock.cancel(this.activityWrite);
+      this.activityWrite = undefined;
+      this.lastActivityWrite = now;
+      this.clock.writeActivity(this.lastActivity);
+    } else if (this.activityWrite === undefined) {
+      this.activityWrite = this.clock.later(() => {
+        this.activityWrite = undefined;
+        this.lastActivityWrite = this.clock.now();
+        this.clock.writeActivity(this.lastActivity);
+      }, this.lastActivityWrite + 1000 - now);
+    }
   }
   private restoreOnActivity() {
     if (this.stopped || !this.minutes) return;
     if (this.pending?.state === "away") this.restore = true;
     else if (!this.pending && this.status?.state === "away" && this.status.automatic) this.request("available");
   }
+  // A queued storage-only write completes at its deadline so the final
+  // activity is shared without an early extra write. It sends no request.
   stop() { this.stopped = true; this.epoch++; this.pending?.abort.abort(); if (this.timer !== undefined) this.clock.cancel(this.timer); }
   private arm() {
     if (this.timer !== undefined) this.clock.cancel(this.timer);

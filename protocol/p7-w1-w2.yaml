@@ -260,4 +260,9 @@ components:
   x-browser-storage:
     description: Page-local state, one owner (the page), named so tests read the same keys.
     teamup.autoAwayMinutes: "localStorage; integer string, one of 0 5 10 15 30 60; absent = 10"
-    teamup.lastActivityAt: "localStorage; epoch milliseconds string, written on every activity in any tab; tabs observe it through the storage event"
+    teamup.lastActivityAt: >
+      localStorage; epoch milliseconds string; tabs observe it through the storage event. Writes are coalesced:
+      on activity the tab updates its own idle timer at once (and sends the automatic Available of table R-15 at
+      once); it writes the key immediately if it hasn't written in the last 1000 ms, otherwise it schedules one
+      trailing write at (last write + 1000 ms) carrying the newest activity time. At most one write per tab per
+      second; the last activity is always written.

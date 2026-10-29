@@ -8,13 +8,31 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(100_000); });
 afterEach(() => vi.useRealTimers());
 function setup() {
   let shared = 0;
+  const writes = vi.fn((time: number) => { shared = time; });
   const clock: AwayClock = {now: Date.now, later: (callback, ms) => Number(setTimeout(callback, ms)), cancel: clearTimeout,
-    readActivity: () => shared, writeActivity: (time) => { shared = time; }};
+    readActivity: () => shared, writeActivity: writes};
   const send = vi.fn(async (state: HumanStatusState, _signal: AbortSignal) => status(state, state === "away"));
   const machine = new AutoAway(clock, send);
   machine.observe(status()); machine.configure(5);
-  return {machine, send, setShared: (time: number) => { shared = time; }};
+  return {machine, send, writes, setShared: (time: number) => { shared = time; }};
 }
+it("coalesces a burst into immediate and trailing writes of the latest activity", async () => {
+  const {machine, writes} = setup();
+  machine.activity();expect(writes.mock.calls).toEqual([[100_000]]);
+  await vi.advanceTimersByTimeAsync(100);machine.activity();
+  await vi.advanceTimersByTimeAsync(800);machine.activity();
+  expect(writes.mock.calls).toEqual([[100_000]]);
+  await vi.advanceTimersByTimeAsync(99);expect(writes).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);expect(writes.mock.calls).toEqual([[100_000],[100_900]]);
+  await vi.advanceTimersByTimeAsync(100);machine.activity();machine.stop();
+  await vi.advanceTimersByTimeAsync(900);expect(writes.mock.calls).toEqual([[100_000],[100_900],[101_100]]);
+});
+it("restores automatic Available immediately while an activity write is queued", async () => {
+  const {machine, writes, send} = setup();machine.activity();
+  await vi.advanceTimersByTimeAsync(100);machine.observe(status("away",true));machine.activity();
+  expect(send).toHaveBeenCalledWith("available",expect.any(AbortSignal));expect(writes).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(900);expect(writes).toHaveBeenLastCalledWith(100_100);machine.stop();
+});
 it("marks idle away and restores only on real activity", async () => {
   const {machine, send} = setup();
   await vi.advanceTimersByTimeAsync(299_999); expect(send).not.toHaveBeenCalled();
