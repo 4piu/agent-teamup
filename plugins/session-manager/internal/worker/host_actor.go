@@ -507,7 +507,7 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	changed := reportStateChanged(a.worker, w)
 	a.worker = w
 	a.operation = op
-	if changed && !(op != nil && (op.Kind == "create" || op.Kind == "add_existing") && op.Commit.State != "committed" && w.State == "running") {
+	if changed {
 		a.report(ctx)
 	}
 	return nil
@@ -725,6 +725,18 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 			return a.recordRefusal(ctx, c, refusal)
 		}
 	}
+	if c.Kind == "change_model" {
+		var args struct {
+			Model  string
+			Effort *string
+		}
+		if err := json.Unmarshal(c.Args, &args); err != nil {
+			return err
+		}
+		if a.worker.Model != nil && *a.worker.Model == args.Model && equalEffort(a.worker.Effort, args.Effort) {
+			return a.recordCommandOutcome(ctx, c, "done", "")
+		}
+	}
 	op := operationRecord{MemberID: c.MemberID, CommandID: c.ID, Kind: c.Kind, Args: append(json.RawMessage(nil), c.Args...), Phase: "forward", Steps: []journalStep{}, Snapshot: json.RawMessage(`{}`), Commit: roomCommit{State: "none"}, StartedAtUS: a.options.Now().UTC().UnixMicro()}
 	if c.Kind == "clear" || c.Kind == "change_model" {
 		if c.Kind == "change_model" && a.options.ModelStep == nil {
@@ -737,7 +749,7 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 			}
 			caps, err := a.app.Capabilities(ctx)
 			if err != nil {
-				return a.recordRefusal(ctx, c, err.Error())
+				return a.recordRefusal(ctx, c, fmt.Sprintf("Couldn't read %s's models right now. Try again.", a.options.AppName))
 			}
 			if err = ValidateModel(caps, a.options.AppName, args.Model, args.Effort); err != nil {
 				return a.recordRefusal(ctx, c, err.Error())
@@ -775,7 +787,10 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 	return a.write(ctx, w, &op)
 }
 func (a *Actor) recordRefusal(ctx context.Context, c teamup.HostCommand, text string) error {
-	o := outcomeRecord{CommandID: c.ID, MemberID: c.MemberID, Outcome: "refused", Text: text, RecordedAtUS: a.options.Now().UTC().UnixMicro()}
+	return a.recordCommandOutcome(ctx, c, "refused", text)
+}
+func (a *Actor) recordCommandOutcome(ctx context.Context, c teamup.HostCommand, outcome, text string) error {
+	o := outcomeRecord{CommandID: c.ID, MemberID: c.MemberID, Outcome: outcome, Text: text, RecordedAtUS: a.options.Now().UTC().UnixMicro()}
 	if err := a.store.saveOutcome(ctx, o); err != nil {
 		return err
 	}

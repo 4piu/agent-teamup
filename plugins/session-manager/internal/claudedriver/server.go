@@ -163,7 +163,7 @@ func (s *Server) serve(c *net.UnixConn) {
 		return
 	}
 	response := s.handler(s.ctx, hello)
-	if !write(response) || response.Type != "welcome" {
+	if response.Type == "" || !write(response) || response.Type != "welcome" {
 		return
 	}
 	c.SetReadDeadline(time.Time{})

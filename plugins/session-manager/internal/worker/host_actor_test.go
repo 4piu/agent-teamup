@@ -851,6 +851,8 @@ func TestCreateRunningReportsOnlyAtOperationCommit(t *testing.T) {
 			c.Args = json.RawMessage(`{"conversation":"existing"}`)
 			mustEvent(t, a, ActorEvent{Command: &c})
 			mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
+			mustEvent(t, a, ActorEvent{Context: &teamup.WorkerContext{}})
+			mustEvent(t, a, ActorEvent{Connected: true})
 			op, err := s.loadOperation(context.Background(), "member")
 			if err != nil || op.Commit.State != "none" {
 				t.Fatal(op, err)

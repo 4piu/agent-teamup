@@ -123,16 +123,34 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	}
 	defer link.Close()
 	capability := func() (teamup.HostCapabilityReport, error) {
-		caps, e := factory().Capabilities(ctx)
+		probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		caps, e := factory().Capabilities(probe)
+		if e == nil {
+			e = probe.Err()
+		}
 		if e != nil {
 			return teamup.HostCapabilityReport{}, e
 		}
 		return capabilityReport(caps), nil
 	}
-	caps, err := capability()
-	if err != nil {
-		return err
+	caps := teamup.HostCapabilityReport{Adapters: []teamup.AdapterCapabilities{}}
+	haveCaps, capabilityPending := false, false
+	readCapabilities := func() bool {
+		next, e := capability()
+		capabilityPending = e != nil
+		if e != nil {
+			suffix := "Creating Claude Code workers is unavailable until it works."
+			if haveCaps {
+				suffix = "Keeping the previous list."
+			}
+			log.Printf("Couldn't read Claude Code's models: %v. %s", e, suffix)
+			return false
+		}
+		caps, haveCaps = next, true
+		return true
 	}
+	readCapabilities()
 	if err = host.Connect(ctx, caps); err != nil {
 		return err
 	}
@@ -219,20 +237,48 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		if e = apply(next.Config); e != nil {
 			return e
 		}
-		caps, e = capability()
-		if e != nil {
-			return e
-		}
+		readCapabilities()
 		if e = host.Connect(ctx, caps); e != nil {
 			return e
 		}
 		return room.Publish(ctx, true, nil)
+	}
+	configurationPending, capabilityReportPending := false, false
+	publishCapabilities := func() {
+		e := room.PutHostReport(ctx, caps)
+		capabilityReportPending = e != nil
+		if e != nil {
+			log.Printf("Host capability report failed: %v", e)
+		}
+	}
+	refreshConfiguration := func() {
+		next, e := room.ServiceContext(ctx)
+		if e == nil {
+			e = apply(next.Config)
+		}
+		configurationPending = e != nil
+		if e != nil {
+			log.Printf("Host configuration refresh failed: %v", e)
+			return
+		}
+		if readCapabilities() {
+			publishCapabilities()
+		}
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-heartbeat.C:
+			if configurationPending {
+				refreshConfiguration()
+			} else if capabilityPending {
+				if readCapabilities() {
+					publishCapabilities()
+				}
+			} else if capabilityReportPending {
+				publishCapabilities()
+			}
 			if err = room.Publish(ctx, true, nil); err != nil {
 				log.Printf("Host heartbeat failed: %v", err)
 			}
@@ -244,20 +290,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 				log.Printf("Host command fetch failed: %v", err)
 			}
 		case <-configWake:
-			next, e := room.ServiceContext(ctx)
-			if e != nil {
-				return e
-			}
-			if e = apply(next.Config); e != nil {
-				return e
-			}
-			caps, e = capability()
-			if e != nil {
-				return e
-			}
-			if e = room.PutHostReport(ctx, caps); e != nil {
-				log.Printf("Host capability report failed: %v", e)
-			}
+			refreshConfiguration()
 		case end := <-ended:
 			if ctx.Err() != nil {
 				return nil
@@ -378,8 +411,12 @@ func claudeConfigDir() string {
 
 func helloResponse(ctx context.Context, link func(context.Context, string, worker.ActorEvent) (worker.ActorView, error), f claudedriver.Frame) claudedriver.Frame {
 	v, e := link(ctx, f.MemberID, worker.ActorEvent{})
-	if e != nil {
+	if errors.Is(e, worker.ErrUnknownMember) {
 		return claudedriver.Frame{Type: "refused", Reason: "unknown_member"}
+	}
+	if e != nil {
+		log.Printf("Managed link closed: %v.", e)
+		return claudedriver.Frame{}
 	}
 	if v.Worker.LaunchNonce == nil || *v.Worker.LaunchNonce != f.LaunchNonce {
 		log.Print("Managed link refused: stale launch.")

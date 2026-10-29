@@ -33,6 +33,11 @@ func (a *Actor) workerReport() teamup.WorkerReport {
 // report sends the current observation once. State changes invoke it directly;
 // connect invokes it for every actor; heartbeat retries a failed send only.
 func (a *Actor) report(ctx context.Context) {
+	// A running report is Create/Adopt's room commit. Only the operation may
+	// send it until committed, including on reconnect and context updates.
+	if op := a.operation; op != nil && (op.Kind == "create" || op.Kind == "add_existing") && op.Commit.State != "committed" && a.worker.State == "running" {
+		return
+	}
 	if a.worker.State == "removed" || a.reportRemoved {
 		a.reportPending = false
 		return

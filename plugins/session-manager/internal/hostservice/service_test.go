@@ -438,8 +438,7 @@ func TestConfigurationWakeFailuresKeepHostAndRetry(t *testing.T) {
 			p.probeMu.Unlock()
 			r.refreshMu.Unlock()
 			watch(teamup.Event{EventType: "config.changed", Sequence: 1})
-			// A subsequent command fetch is a service-loop barrier after configWake.
-			// ServiceContext/probe failure must leave the loop alive to handle it.
+			// Observe the injected refresh failure before restoring the dependency.
 			deadline := time.NewTimer(3 * time.Second)
 			defer deadline.Stop()
 			for !strings.Contains(logs.String(), map[string]string{"probe": "Keeping the previous list.", "context": "context unavailable", "apply": "Host configuration"}[failure]) {
@@ -532,4 +531,111 @@ func TestHelloOperationalFailureDoesNotClaimUnknownMember(t *testing.T) {
 	if !strings.Contains(logs.String(), "Managed link closed: context canceled.") {
 		t.Fatal(logs.String())
 	}
+}
+
+func TestHelloOperationalFailureClosesSocketWithoutFrame(t *testing.T) {
+	logs := captureLog(t)
+	dir, err := os.MkdirTemp("/tmp", "p6-error-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "link.sock")
+	server, err := claudedriver.Listen(context.Background(), socket, func(ctx context.Context, f claudedriver.Frame) claudedriver.Frame {
+		return helloResponse(ctx, func(context.Context, string, worker.ActorEvent) (worker.ActorView, error) {
+			return worker.ActorView{}, errors.New("worker actor is closed")
+		}, f)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	c, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(time.Second))
+	if err = json.NewEncoder(c).Encode(claudedriver.Frame{Type: "hello", Protocol: 1, MemberID: "member", LaunchNonce: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := bufio.NewReader(c).ReadString('\n')
+	if raw != "" || !errors.Is(err, io.EOF) {
+		t.Fatal("operational error wrote a protocol frame or kept socket", raw, err)
+	}
+	if !strings.Contains(logs.String(), "Managed link closed: worker actor is closed.") {
+		t.Fatal(logs.String())
+	}
+}
+
+func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
+	b, base, app := serviceFixture(t)
+	logs := captureLog(t)
+	room := &refreshRoom{serviceRoom: base, caps: make(chan teamup.HostCapabilityReport, 32)}
+	p := &probeApp{serviceApp: app, calls: make(chan error, 32)}
+	project := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(b.DataPath))))
+	args, _ := json.Marshal(map[string]any{"host": "host", "template": "template", "folder": project, "model": "requested", "effort": nil})
+	base.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: args}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { defer close(done); done <- run(ctx, b, room, func() adapter.Adapter { return p }) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := receive(t, done); err != nil {
+			t.Error(err)
+		}
+	})
+	launch := receive(t, app.launches)
+	_ = nextCaps(t, room, done)
+	var nonce, socket string
+	for _, env := range launch.Env {
+		if v, ok := strings.CutPrefix(env, "TEAMUP_MANAGED_NONCE="); ok {
+			nonce = v
+		}
+		if v, ok := strings.CutPrefix(env, "TEAMUP_MANAGED_LINK="); ok {
+			socket = v
+		}
+	}
+	c, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(time.Second))
+	json.NewEncoder(c).Encode(claudedriver.Frame{Type: "hello", Protocol: 1, MemberID: "member", LaunchNonce: nonce})
+	if _, err = bufio.NewReader(c).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	json.NewEncoder(c).Encode(claudedriver.Frame{Type: "joined"})
+	if result := receive(t, room.results); result.Outcome != "done" {
+		t.Fatal(result)
+	}
+	watch := receive(t, room.watch)
+	// Drain the startup catalog probe and the fresh create admission read.
+	_ = receive(t, p.calls)
+	_ = receive(t, p.calls)
+	p.probeMu.Lock()
+	p.probeErr = errors.New("probe unavailable")
+	p.probeMu.Unlock()
+	watch(teamup.Event{EventType: "config.changed", Sequence: 1})
+	if err = receive(t, p.calls); err == nil {
+		t.Fatal("fault not applied")
+	}
+	// Heartbeat must retry the failed read while the same worker stays alive.
+	if err = receive(t, p.calls); err == nil {
+		t.Fatal("failed read was not retried")
+	}
+	app.mu.Lock()
+	stops := app.stops
+	app.mu.Unlock()
+	if stops != 0 {
+		t.Fatal("refresh stopped the running app", stops)
+	}
+	if !strings.Contains(logs.String(), "Keeping the previous list.") {
+		t.Fatal(logs.String())
+	}
+	p.probeMu.Lock()
+	p.probeErr = nil
+	p.probeMu.Unlock()
+	_ = nextCaps(t, room, done)
 }

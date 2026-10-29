@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -96,7 +97,14 @@ func (h *Host) Dispatch(ctx context.Context, c teamup.HostCommand) error {
 			return err
 		}
 		if c.Kind != "create" && c.Kind != "add_existing" {
-			return errors.New("command has no host worker record")
+			o := outcomeRecord{CommandID: c.ID, MemberID: c.MemberID, Outcome: "failed", Text: "This machine has no record of this worker. Remove it and add it again.", RecordedAtUS: h.now().UTC().UnixMicro()}
+			if c.Kind == "remove" {
+				o.Outcome, o.Text, o.Result = "done", "", []byte(`{"type":"remove","conversation":"unchanged"}`)
+			}
+			if err := h.store.saveOutcome(ctx, o); err != nil {
+				return err
+			}
+			return reportStoredOutcome(ctx, h.store, h.room, o, h.now)
 		}
 		w, err := h.reserve(ctx, c)
 		if err != nil {
@@ -149,14 +157,16 @@ func (h *Host) Fetch(ctx context.Context) error { return h.fetch(ctx, false) }
 func (h *Host) fetch(ctx context.Context, connected bool) error {
 	// Drain prior deliveries before fetching another list. An earlier failed
 	// attempt is evidence, not a reason to skip this connect's retry.
-	prior := h.drain(ctx)
+	if err := h.drain(ctx); err != nil {
+		log.Printf("Host command failed: %v", err)
+	}
 	if ctx.Err() != nil {
-		return errors.Join(prior, ctx.Err())
+		return ctx.Err()
 	}
 	fetched := h.now().UTC().UnixMicro()
 	commands, err := h.room.ListPendingHostCommands(ctx)
 	if err != nil {
-		return errors.Join(prior, err)
+		return err
 	}
 	pending := map[string]bool{}
 	for _, c := range commands {
@@ -168,38 +178,41 @@ func (h *Host) fetch(ctx context.Context, connected bool) error {
 	for _, id := range h.memberIDs() {
 		receipt, err := h.actors[id].post(ctx, ActorEvent{Connected: connected, PendingList: &PendingList{FetchedAtUS: fetched, IDs: pending}})
 		if err != nil {
-			return errors.Join(prior, err)
+			log.Printf("Host worker %s failed: %v", id, err)
+			continue
 		}
 		h.receipts = append(h.receipts, receipt)
 	}
 	for _, c := range commands {
 		if err := h.Dispatch(ctx, c); err != nil {
-			return errors.Join(prior, err)
+			log.Printf("Host command %s failed: %v", c.ID, err)
 		}
 	}
-	current := h.drain(ctx)
+	if err := h.drain(ctx); err != nil {
+		log.Printf("Host command failed: %v", err)
+	}
 	if ctx.Err() != nil {
-		return errors.Join(prior, current, ctx.Err())
+		return ctx.Err()
 	}
 	outcomes, err := h.store.loadAllOutcomes(ctx)
 	if err != nil {
-		return errors.Join(prior, current, err)
+		return err
 	}
 	for _, o := range outcomes {
 		if h.actors[o.MemberID] != nil {
 			continue
 		}
 		if err := h.store.pruneOutcomes(ctx, o.MemberID, fetched, pending); err != nil {
-			return errors.Join(prior, current, err)
+			return err
 		}
 		if o.AckedAtUS == nil {
 			_ = reportStoredOutcome(ctx, h.store, h.room, o, h.now)
 		}
 	}
 	if err := h.collectRetired(ctx); err != nil {
-		return errors.Join(prior, current, err)
+		return err
 	}
-	return errors.Join(prior, current)
+	return nil
 }
 
 // Event routes app, recovery and connector observations through the same
@@ -249,14 +262,17 @@ func (h *Host) Startup(ctx context.Context, purpose, policy string) error {
 	return h.drain(ctx)
 }
 
-// Link is called only by the service loop. The actor validates each landing
+// ErrUnknownMember distinguishes an absent actor from a failed actor request.
+var ErrUnknownMember = errors.New("unknown_member")
+
+// Link is called by the managed-link listener. The actor validates each landing
 // again, so a link authenticated before Clear cannot write into a new launch.
 func (h *Host) Link(ctx context.Context, member string, event ActorEvent) (ActorView, error) {
 	h.registryMu.RLock()
 	a := h.actors[member]
 	h.registryMu.RUnlock()
 	if a == nil {
-		return ActorView{}, errors.New("unknown_member")
+		return ActorView{}, ErrUnknownMember
 	}
 	return a.Handle(ctx, event)
 }
