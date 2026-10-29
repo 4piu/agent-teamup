@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-29: delivery follow-up `msg_20gr21kpkeee6m8d0je9ep6ptc`: add real self-run agent Idle/Working/Waiting preservation checks before disconnect and offline assertions.
+
 - 2026-10-29: align P-1 to amber channel-conflict Alert at dev-notes `13357cb`; align P-5 to preserved non-presence badge words and a real offline agent at `2a348ad`. Prior red-refusal and empty-human-badge oracles are superseded.
 
 - 2026-10-29: add frozen P-1..P-5 real-room browser cases at `ec0eae68`; correct channel-width and real human observer fixtures after preserving first setup failures.
@@ -16,7 +18,7 @@ Every case uses a freshly initialized real core, real Web UI launcher, paired br
 | P-2 (1280 only) | Paired human opens own status popover | Label text has exactly one line rectangle, vertically overlaps minutes control, and precedes it horizontally | After popover is visible / 3 s |
 | P-3 (both widths) | Operator opens Settings Room instructions then existing channel's Edit channel | Room textarea matches the control column capped at the existing standard input max-width; channel textarea matches its Description control, within 1 CSS px | After editor is visible / 3 s |
 | P-4 (both widths) | Operator invokes real page Reload with unchanged, applied and invalid disk configurations; visits every exposed Settings tab | Actual outcome matches setup; exact result appears inside Settings header on every tab, remains at 9 s and clears by 11.5 s; next Reload is exercised for all three outcomes | Response / 3 s, then specified 10 s lifetime |
-| P-5 (both widths) | Real independent-operator snapshot exposes the human as another roster member; real attached-human lease precedes snapshots; model-free agent enrolls, attaches and closes its real session; GET /v1/members verifies offline and last_seen | Human Available/Busy/Away badge words persist, Online appears once in its detail line; real offline agent has Offline once in its last-seen detail line and an empty badge with one dot | Real member online and visible / 3 s |
+| P-5 (both widths) | Real independent-operator snapshot exposes the human as another roster member; real attached-human lease precedes snapshots; model-free agent enrolls, attaches and closes its real session; GET /v1/members verifies offline and last_seen | Human Available/Busy/Away badge words persist, Online appears once in its detail line; real agent Idle/Working/Waiting badge words persist while online; after disconnect, real offline agent has Offline once in its last-seen detail line and an empty badge with one dot | Real member online and visible / 3 s |
 
 P-5 uses a credential bridge for the real snapshot only: it changes neither response fields nor member data. The ordinary browser caller is the human and the roster excludes self; the independent operator is the eligible observer. P-5 now establishes both online human status and offline agent/last-seen through real sessions; no synthetic presence response is used. The earlier empty-human-badge oracle is superseded by the clarified contract. These nine cases are slice regression coverage, not a full W1/W2 acceptance verdict or install smoke. Developer captures in both themes are a separate assignment.
 
