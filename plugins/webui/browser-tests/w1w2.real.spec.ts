@@ -141,9 +141,21 @@ for (const scope of ["room", "channel"] as const) test(`W1-5 R-5: ${scope} instr
     panel = page.getByRole("dialog").filter({has: page.getByRole("textbox", {name: "Instruction", exact: true})});
   }
   const field = panel.getByRole("textbox", {name: scope === "room" ? "Room instructions" : "Instruction", exact: true});
-  const form = field.locator("xpath=ancestor::form[1]"); const first = await room.coreCall<{revision: number}>("GET", path, undefined, operator); expect(first.status).toBe(200);
-  await expect(form).toContainText(`Revision ${first.body.revision}`); await field.fill("First browser instruction");
-  await form.getByRole("button", {name: "Save", exact: true}).click(); await expect.poll(async () => (await room.coreCall<{text: string}>("GET", path, undefined, operator)).body.text).toBe("First browser instruction");
+  const form = field.locator("xpath=ancestor::form[1]"); const first = await room.coreCall<{revision: number}>("GET", path, undefined, operator);
+  // R-5 / dev-notes 64a8932: a fresh snapshot channel has no instruction row.
+  expect(first.status).toBe(scope === "channel" ? 404 : 200);
+  const initialRevision = scope === "channel" ? 0 : first.body.revision;
+  await expect(form).toContainText(`Revision ${initialRevision}`);
+  if (scope === "channel") await expect(field).toHaveValue("");
+  await field.fill("First browser instruction");
+  await form.getByRole("button", {name: "Save", exact: true}).click();
+  await expect.poll(async () => (await room.coreCall<{text: string}>("GET", path, undefined, operator)).body.text).toBe("First browser instruction");
+  expect(wire.filter(r => r.path.endsWith(`/api${path}`) && r.method === "PUT")).toEqual([{path: `/api${path}`, method: "PUT", body: {expected_revision: initialRevision, text: "First browser instruction"}}]);
+  if (scope === "channel") {
+    const saved = await room.coreCall<{revision: number}>("GET", path, undefined, operator);
+    expect(saved.status).toBe(200); expect(saved.body.revision).toBe(1);
+    await expect(form).toContainText("Revision 1");
+  }
   const current = await room.coreCall<{revision: number}>("GET", path, undefined, operator); await field.fill("Kept instruction draft");
   await page.route(url => url.pathname.endsWith(`/api${path}`), async route => {
     if (route.request().method() !== "PUT") return route.continue();
