@@ -272,7 +272,8 @@ func visibleTo(memberID string, event PublicDurableEvent) bool {
 	return true
 }
 
-// visibleToService is the rule for a service: it never sees member-addressed events.
+// Host presence/capability hints are for member displays. Services continue to
+// receive worker.command hints through the existing target-service routing.
 func visibleToService(event PublicDurableEvent) bool {
-	return event.TargetMemberID == ""
+	return event.TargetMemberID == "" && event.EventType != "host.updated"
 }

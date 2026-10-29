@@ -29,6 +29,7 @@ var public = map[string]Resource{
 	"channel.instructions.updated":    {Type: "channel", IDPrefix: "chn"},
 	"channel.updated":                 {Type: "channel", IDPrefix: "chn"},
 	"config.changed":                  {Type: "room", IDPrefix: "prj"},
+	"host.updated":                    {Type: "host", IDPrefix: "svc"},
 	"member.created":                  {Type: "member", IDPrefix: "mem"},
 	"member.delivery_fence.updated":   {Type: "member", IDPrefix: "mem"},
 	"member.dismissed":                {Type: "member", IDPrefix: "mem"},
@@ -54,6 +55,8 @@ var public = map[string]Resource{
 	"service.resource.updated":        {VariableType: true},
 	"service.resources.reset":         {Type: "service", IDPrefix: "svc"},
 	"service.runtime.updated":         {Type: "service", IDPrefix: "svc"},
+	"worker.command":                  {Type: "member", IDPrefix: "mem"},
+	"worker.state":                    {Type: "member", IDPrefix: "mem"},
 }
 
 // ResourceFor returns the declared public resource envelope for eventType.
