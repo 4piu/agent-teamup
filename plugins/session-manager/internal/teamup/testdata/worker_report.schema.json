@@ -4,15 +4,15 @@
   "$defs": {
     "MemberID": {
       "type": "string",
-      "pattern": "^mem_[0-9a-z]{26}$"
+      "pattern": "^mem_[0-9a-hjkmnp-tv-z]{26}$"
     },
     "CommandID": {
       "type": "string",
-      "pattern": "^cmd_[0-9a-z]{26}$"
+      "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"
     },
     "HostID": {
       "type": "string",
-      "pattern": "^svc_[0-9a-z]{26}$"
+      "pattern": "^svc_[0-9a-hjkmnp-tv-z]{26}$"
     },
     "AdapterID": {
       "description": "The manifest adapter_id (R-3). P6-1 hosts declare only claude-stream-json.",
