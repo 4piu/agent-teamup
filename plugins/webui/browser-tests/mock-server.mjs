@@ -4,7 +4,7 @@ import {Readable} from "node:stream";
 import {createHash} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
-import {demoRoom, realRoom, longArgv, longCwd} from "./demo-room.mjs";
+import {demoRoom, realRoom} from "./demo-room.mjs";
 import {searchExcerpt} from "./mock-search.mjs";
 import {browserRouteAllowed} from "./mock-allowlist.mjs";
 
@@ -17,8 +17,8 @@ const defaultAttachmentLimits = {max_message_bytes: 16384, max_attachment_bytes:
 let attachmentLimits = {...defaultAttachmentLimits};
 let attachmentFiles = new Map();
 const members = [
-  {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now},
-  {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now}
+  {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",runtime: null, activity:null,mail_paused:false,worker:null,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now},
+  {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,mail_paused:false,worker:null,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now}
 ];
 const live = {members: structuredClone(members), runtime: {state: "ready"}};
 for (const list of [members, live.members]) for (const member of list) member.human_status = {state: "available", automatic: false, updated_at: now};
@@ -307,25 +307,34 @@ createServer(async (request, response) => {
     formerMemberReads=0;failFormerMemberReads=0;failMentionPages=0;
     sidebarOrder = {revision: 0, channels: [], members: []}; sidebarOrderPuts = []; sidebarOrderFailNext = undefined;
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
-    for (const release of heldMessageReleases.splice(0)) release(); holdNextMessageResponse = false; loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; services = null; queueNextList = false; candidatePages = undefined;
+    for (const release of heldMessageReleases.splice(0)) release(); holdNextMessageResponse = false; loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; workerRoom = null; resetWorkerScript();
     reactionCalls = []; reactionOperations = new Map(); reactionLose = {POST: 0, DELETE: 0}; reactionSummaryConflict = false; reactionReactorConflict = false;
     for (const group of heldReactionReads.splice(0)) for (const release of group) release();
     searchCalls = [];
-    resetConversation(); processGeneration = 1; processPageMode = "normal"; agentsAfterRestart={mode:"valid",value:"last_state",source:"default"};
+    agentsAfterRestart={mode:"valid",value:"last_state",source:"default"};
     commandRequestCount=0;
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
-  if (url.pathname === "/test/seed-command-budget" && request.method === "POST") { seedDemo(); const agents=snapshot.members.filter(member=>member.kind==="agent"); while(agents.length<6){const clone={...agents[0],id:`mem_budget_${agents.length}`,display_name:`Budget worker ${agents.length+1}`};agents.push(clone);snapshot.members.push(clone);snapshot.live.members.push(structuredClone(clone));} const bindingBase=services.bindings[0];services.bindings=agents.slice(0,6).map((member,index)=>({...bindingBase,binding_id:`bnd_budget_${index}`,member_id:member.id,revision:index+1})); const base={service_id:"svc_manager",operation_id:"worker.inspect",operation_version:1,destructive:false,arguments:{binding_id:"bnd_worker"},requester_role:"operator",state:"succeeded",revision:2,created_at:now,updated_at:now,result:{}}; services.commands=Array.from({length:20000},(_,index)=>({...base,creation_sequence:index+1,command_id:`cmd_budget_${String(index+1).padStart(18,"0")}`,...(index%1000===0?{state:"dispatched",revision:2,result:undefined}:{})}));commandRequestCount=0;return json(response,{ok:true}); }
-  // Service-command events as the room stream carries them: accepted, dispatched and succeeded for each of `count` commands.
+  if (url.pathname === "/test/seed-command-budget" && request.method === "POST") {
+    seedDemo();
+    const agents = snapshot.members.filter(member => member.kind === "agent");
+    while (agents.length < 6) {
+      const clone = {...agents[0], id:`mem_budget_${agents.length}`, display_name:`Budget worker ${agents.length + 1}`};
+      agents.push(clone); snapshot.members.push(clone); snapshot.live.members.push(structuredClone(clone));
+    }
+    workerRoom.commands = Array.from({length:20000}, (_, index) => ({
+      command_id:`cmd_${String(index + 1).padStart(26, "0")}`, member_id:agents[index % 6].id, kind:"start", args:{},
+      sender:{kind:"operator", member_id:null}, state:index % 1000 === 0 ? "pending" : "done", result_text:index % 1000 === 0 ? null : "Started.", created_at:now, finished_at:index % 1000 === 0 ? null : now
+    }));
+    commandRequestCount = 0; return json(response, {ok:true});
+  }
+  // Three payload-free hints per command, replacing predecessor service events.
   if (url.pathname === "/test/command-events" && request.method === "POST") {
     const {count = 1} = await body(request);
-    for (let index = 0; index < count; index++) for (const state of ["accepted", "dispatched", "succeeded"]) {
-      snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
-      const event = {sequence: snapshot.through_sequence, event_type: `service.command.${state}`, resource_type: "service_command", resource_id: `cmd_events_${index}`, resource_revision: 1};
-      for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
-    }
-    return json(response, {ok: true});
+    for (let index = 0; index < count; index++) for (let hint = 0; hint < 3; hint++)
+      workerHint("worker.command", "member", "mem_worker1", `cmd_${String(index + 1).padStart(26, "0")}`);
+    return json(response, {ok:true});
   }
   if (url.pathname === "/test/command-request-count" && request.method === "GET") return json(response,{count:commandRequestCount});
   if (url.pathname === "/test/budget-event" && request.method === "POST") { snapshot={...snapshot,through_sequence:snapshot.through_sequence+1};const event={sequence:snapshot.through_sequence,event_type:"room.settings.updated",resource_type:"room",resource_id:"prj_browser_test"};for(const stream of roomStreams)stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);return json(response,{ok:true}); }
@@ -333,7 +342,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/seed-real" && request.method === "POST") { seedReal(); return json(response, {ok: true}); }
   if (url.pathname === "/test/at12" && request.method === "POST") {
     const input=await body(request);if(input.setting)agentsAfterRestart={...agentsAfterRestart,...input.setting};
-    if(input.plugin&&services){services.plugins=services.plugins.map(plugin=>plugin.plugin_id==="teamup.session-manager"?{...plugin,...input.plugin}:plugin);}
+    if(input.plugin&&workerRoom){workerRoom.plugins=workerRoom.plugins.map(plugin=>plugin.plugin_id==="teamup.session-manager"?{...plugin,...input.plugin}:plugin);}
     if(input.impact){const value=structuredClone(snapshot),live=value.live.members;const worker=live.find(member=>member.id==="mem_worker2");Object.assign(worker,{presence:"online",activity:{status:"busy",reason:null,observed_at:now,historical:true}});const base=structuredClone(live.find(member=>member.id==="mem_worker1"));Object.assign(base,{id:"mem_idle",display_name:"Idle managed",activity:{status:"idle",reason:null,observed_at:now,historical:false}});live.push(base);value.members=value.members.filter(member=>member.id!=="mem_worker2").concat(structuredClone(worker),structuredClone(base));publishSnapshot(value);}
     return json(response,{ok:true});
   }
@@ -353,15 +362,20 @@ createServer(async (request, response) => {
     for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
     return json(response, {ok: true});
   }
-  if (url.pathname === "/test/queue-next-list" && request.method === "POST") { queueNextList = true; return json(response, {ok: true}); }
-  if (url.pathname === "/test/candidate-pages" && request.method === "POST") { candidatePages = await body(request); return json(response, {ok: true}); }
-  // A managed worker's binding changed from outside (a pause or resume in progress): the next worker list shows it.
-  if (url.pathname === "/test/binding" && request.method === "POST") {
-    const {member_id, ...patch} = await body(request);
-    services.bindings = services.bindings.map((binding) => binding.member_id === member_id ? {...binding, ...patch, revision: binding.revision + 1} : binding);
-    return json(response, {ok: true});
+  if (url.pathname === "/test/hosts" && request.method === "POST") {
+    const input = await body(request); workerRoom ??= emptyWorkerRoom(); workerRoom.hosts = input.hosts;
+    workerHint("host.updated", "host", input.hosts[0]?.host_id ?? "svc_00000000000000000000000001");
+    return json(response, {ok:true});
   }
-  if (url.pathname === "/test/spawn-options" && request.method === "POST") { services.spawnOptions = await body(request); return json(response, {ok: true}); }
+  if (url.pathname === "/test/templates" && request.method === "POST") {
+    workerRoom ??= emptyWorkerRoom(); workerRoom.templates = await body(request); return json(response, {ok:true});
+  }
+  if (url.pathname === "/test/worker" && request.method === "POST") {
+    const {member_id, ...patch} = await body(request);
+    if (!snapshot.members.some(member => member.id === member_id)) return json(response, {error:"unknown member"}, 404);
+    patchWorkerMember(member_id, patch); workerHint("worker.state", "member", member_id);
+    return json(response, {ok:true});
+  }
   if (url.pathname === "/test/append-message" && request.method === "POST") {
     const message = await body(request);
     history.push(message);
@@ -371,39 +385,21 @@ createServer(async (request, response) => {
     for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
     return json(response, {ok: true});
   }
-  // Scripted session-manager outcomes (dialog results): each step answers
-  // the next command for its operation once. Setting a script releases any
-  // held admissions. Finish moves a dispatched command to a terminal state.
-  if (url.pathname === "/test/manager-script" && request.method === "POST") { for (const release of heldCommands.splice(0)) release(); managerScript = await body(request); managerPosts = []; return json(response, {ok: true}); }
-  if (url.pathname === "/test/process-scan" && request.method === "POST") { processGeneration = Number((await body(request)).generation) || 1; return json(response, {ok:true}); }
-  if (url.pathname === "/test/process-page" && request.method === "POST") { processPageMode = String((await body(request)).mode ?? "normal"); return json(response, {ok:true}); }
-  if (url.pathname === "/test/manager-posts") return json(response, {posts: managerPosts});
-  if (url.pathname === "/test/managed-conversation" && request.method === "POST") {
-    const input = await body(request);
-    if (input.action === "submit") {
-      const turn = conversationEntries.flatMap((entry) => entry.turns).find((value) => value.turn_id === input.turn_id);
-      if (turn) Object.assign(turn, {state:"submitted", delivery:"admitted", submitted_at:conversationTime(3)});
-    } else if (input.action === "advance") {
-      const turn = logTurn("trn_demo_live", {created_at:conversationTime(4),submitted_at:conversationTime(4),started_at:conversationTime(5),ended_at:conversationTime(6)});
-      conversationEntries.unshift({source:"joined",trigger:"wake",turns:[turn],native:{...nativeTurn("native_live",[]),started_at:conversationTime(5),ended_at:conversationTime(6)},disposition:"completed",notes:[],at:conversationTime(6)});
-      const value=structuredClone(snapshot);value.through_sequence++;
-      for(const list of [value.members,value.live.members]){const member=list.find((item)=>item.id==="mem_worker1");if(member){member.activity={...member.activity,status:"idle",observed_at:conversationTime(6)};member.revision++;}}
-      publishSnapshot(value);
-    } else if (input.action === "reset") resetConversation();
-    else if (input.action === "long") { longConversation = true; longCount = Math.max(1, Number(input.count) || 40); longShaped = Boolean(input.shaped); }
-    else if (input.action === "steer-mode") steerMode = String(input.mode);
-    else if (input.action === "running") addRunningEntry(); else if (input.action === "running-long") addRunningEntry(true); else if (input.action === "room-actions-fail") roomActionsFail = true; else if (input.action === "room-actions-ok") roomActionsFail = false;
-    return json(response, {ok:true});
+  // Explicit fixture control: pending/done/refused/failed/unknown, held
+  // admission and lost response. Scripts use P6 kind/args/result_text only.
+  if (url.pathname === "/test/worker-script" && request.method === "POST") {
+    resetWorkerScript(); workerScript = await body(request); return json(response, {ok:true});
   }
-  if (url.pathname === "/test/release-held-command" && request.method === "POST") { const release = heldCommands.shift(); release?.(); return json(response, {released: Boolean(release)}); }
-  if (url.pathname === "/test/held-commands") return json(response, {held: heldCommands.length});
+  if (url.pathname === "/test/worker-posts") return json(response, {posts:workerPosts});
+  if (url.pathname === "/test/release-held-command" && request.method === "POST") { const release = heldCommands.shift(); release?.(); return json(response, {released:Boolean(release)}); }
+  if (url.pathname === "/test/held-commands") return json(response, {held:heldCommands.length});
   if (url.pathname === "/test/finish-command" && request.method === "POST") {
-    const {command_id, ...terminal} = await body(request);
-    const command = services?.commands.find((item) => item.command_id === command_id);
-    if (!command) return json(response, {error: "unknown command"}, 404);
-    Object.assign(command, {revision: command.revision + 1, terminal_at: now, updated_at: now}, terminal);
-    // A command that ends outside the browser's own request is announced on the room stream, as the room does.
-    announceCommand(command);
+    const {command_id, state, result_text, result} = await body(request);
+    const command = workerRoom?.commands.find(item => item.command_id === command_id);
+    if (!command) return json(response, {error:"unknown command"}, 404);
+    if (!["pending", "done", "refused", "failed", "unknown"].includes(state)) return json(response, {error:"invalid command state"}, 400);
+    Object.assign(command, {state, result_text:result_text ?? null, finished_at:state === "pending" ? null : new Date().toISOString(), ...(result === undefined ? {} : {result})});
+    workerHint("worker.command", "member", command.member_id, command.command_id);
     return json(response, {command});
   }
   if (url.pathname === "/test/qa-seed" && request.method === "POST") {
@@ -477,7 +473,7 @@ createServer(async (request, response) => {
     return json(response, {
       revision:"fixture-config-1",
       entries:Object.entries({...attachmentLimits,display_name:projectDisplayName}).map(([key,value]) => ({key,saved:value,running:value,default:value,start_only:false,applies_at_next_start:false,meaning:"Fixture attachment limit"})),
-      templates:{}, plugins
+      templates:workerRoom?.templates ?? {}, plugins
     });
   }
   if (request.method === "GET" && path === "/api/v1/attachments") {
@@ -611,7 +607,7 @@ createServer(async (request, response) => {
   }
   if (request.method === "GET" && /^\/api\/v1\/members\/[^/]+$/.test(path)) {
     const id=decodeURIComponent(path.slice("/api/v1/members/".length));
-    const member=members.find(item=>item.id===id);
+    const member=snapshot.members.find(item=>item.id===id);
     if(member)return json(response,member);
     if(id==="human_former"){formerMemberReads++;if(failFormerMemberReads>0){failFormerMemberReads--;return json(response,{error:{code:"unavailable"}},503);}return json(response,{...members[0],id,display_name:"Former Teammate",membership:"dismissed",presence:"offline",last_online_at:now,dismissed_at:now});}
     return json(response,{error:{code:"not_found"}},404);
@@ -719,67 +715,27 @@ createServer(async (request, response) => {
     roomStreams.add(response);
     return;
   }
-  if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins: services?.plugins ?? []});
-  if (request.method === "GET" && path === "/api/v1/services") return json(response, {services: services?.services ?? []});
-  const roomActionsPath = path.match(/^\/api\/v1\/members\/([^/]+)\/room-actions$/);
-  if (request.method === "GET" && roomActionsPath) {
-    if (roomActionsFail) return json(response,{error:{code:"internal"}},500);
-    const cursor = url.searchParams.get("cursor");
-    if (!cursor) return json(response, {sent:[{message_id:"msg_070",channel_id:"chn_global",accepted_sequence:71,created_at:conversationTime(1),session_id:null}],
-      acknowledged:[{message_id:"msg_069",acknowledged_at:conversationTime(1),session_id:null}],has_more:true,next_cursor:"room-page-2"});
-    if (cursor === "room-page-2") return json(response, {sent:[{message_id:"msg_071",channel_id:"chn_global",accepted_sequence:72,created_at:conversationTime(2),session_id:null}],
-      acknowledged:[],has_more:false,next_cursor:null});
-    return json(response,{error:{code:"invalid_request"}},400);
-  }
-  if (request.method === "GET" && path === "/api/v1/service-commands") {
+  if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins:workerRoom?.plugins ?? []});
+  if (request.method === "GET" && path === "/api/v1/hosts") return json(response, {hosts:workerRoom?.hosts ?? []});
+  const workerPath = path.match(/^\/api\/v1\/workers(?:\/([^/]+)\/commands(?:\/([^/]+))?)?$/);
+  if (workerPath) {
     commandRequestCount++;
-    const all=services?.commands??[],limit=Number(url.searchParams.get("limit")??100),desc=url.searchParams.get("order")==="desc";
-    if(desc){const before=Number(url.searchParams.get("before_creation_sequence")??Infinity),eligible=all.filter(command=>command.creation_sequence<before).sort((a,b)=>b.creation_sequence-a.creation_sequence),commands=eligible.slice(0,limit),has_more=eligible.length>commands.length;return json(response,{commands,through_creation_sequence:all.at(-1)?.creation_sequence??0,has_more,next_before_creation_sequence:has_more?commands.at(-1).creation_sequence:null});}
-    const after = Number(url.searchParams.get("after_creation_sequence") ?? 0),eligible=all.filter(command=>command.creation_sequence>after).sort((a,b)=>a.creation_sequence-b.creation_sequence),commands=eligible.slice(0,limit);
-    return json(response, {commands, through_creation_sequence: commands.at(-1)?.creation_sequence??after, has_more: eligible.length>commands.length,next_before_creation_sequence:null});
-  }
-  if (request.method === "GET" && path.startsWith("/api/v1/service-commands/")) {
-    commandRequestCount++;
-    const command = services?.commands.find((item) => item.command_id === decodeURIComponent(path.split("/").pop()));
-    return command ? json(response, {command}) : json(response, {error: {code: "not_found"}}, 404);
-  }
-  // An ingress ledger: each manager command POST with its idempotency key,
-  // the command it created and how its reply ended, so a browser's own
-  // resend is told apart from an application retry. Unscripted POSTs answer
-  // as before.
-  if (request.method === "POST" && path === "/api/v1/services/svc_manager/commands" && services) {
-    commandRequestCount++;
-    const input = await body(request);
-    const entry = {operation_id: input.operation_id, arguments: input.arguments, idempotency_key: request.headers["idempotency-key"] ?? null, command_id: null, reply: null};
-    managerPosts.push(entry);
-    const index = managerScript.findIndex((step) => step.operation_id === input.operation_id);
-    if (index < 0) {
-      const command = serviceCommand(input), stored = services.commands.at(-1);
-      entry.command_id = command.command_id; entry.reply = "complete";
-      if (fixtureRoom || command.state !== stored.state) announceCommand(stored);
-      return json(response, {command}, 201);
+    const [, memberID, commandID] = workerPath;
+    if (request.method === "GET" && memberID) {
+      const commands = (workerRoom?.commands ?? []).filter(command => command.member_id === memberID);
+      if (commandID) {
+        const command = commands.find(command => command.command_id === commandID);
+        return command ? json(response, command) : workerError(response, "not_found", "No such command.", 404);
+      }
+      if (!snapshot.members.some(member => member.id === memberID)) return workerError(response, "not_found", "No such member.", 404);
+      const limit = Number(url.searchParams.get("limit") ?? 50);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) return workerError(response, "invalid_request", "Invalid limit.", 400);
+      const newest = commands.toReversed(), before = url.searchParams.get("before");
+      const start = before ? newest.findIndex(command => command.command_id === before) + 1 : 0;
+      const eligible = newest.slice(start), items = eligible.slice(0, limit);
+      return json(response, {items, has_more:eligible.length > items.length});
     }
-    const [step] = managerScript.splice(index, 1);
-    if (step.hold) await new Promise((resolve) => heldCommands.push(resolve));
-    const command = serviceCommand(input);
-    entry.command_id = command.command_id;
-    if (step.state && step.state !== "succeeded") {
-      const terminal = step.state !== "dispatched";
-      Object.assign(command, {state: step.state, result: undefined, terminal_at: terminal ? now : undefined, revision: terminal ? 2 : 1,
-        terminal_code: step.terminal_code, terminal_summary: step.terminal_summary});
-    }
-    // A lost response: the command exists, and its reply starts but never
-    // completes. Closing only after part of the reply was handed off is
-    // meant to stop a browser resend of a request whose connection closed
-    // before any reply byte; the test checks what actually arrived.
-    if (step.lose) {
-      response.writeHead(201, {...securityHeaders, "Content-Type": "application/json"});
-      response.write('{"command":', () => { entry.reply = "truncated"; response.destroy(); });
-      return;
-    }
-    entry.reply = "complete";
-    if (fixtureRoom) announceCommand(services.commands.at(-1));
-    return json(response, {command}, 201);
+    if (request.method === "POST" && !commandID) return admitWorkerCommand(request, response, memberID);
   }
   if (request.method === "POST" && path === "/api/v1/messages") {
     let input, files = [];
@@ -883,236 +839,102 @@ createServer(async (request, response) => {
   response.writeHead(404, securityHeaders); response.end();
 }).listen(port, "127.0.0.1");
 
-// The demo session manager (null outside the demo room): its plugins,
-// service, worker bindings and the commands the browser submitted. Every
-// command succeeds at once and applies its effect to the bindings.
-let services = null;
-// The real core announces each command's state on the durable stream as `service.command.<state>`, and the Web UI follows that
-// stream instead of polling the commands page while it is connected. The fixture does the same for the commands the browser did
-// not wait on itself: one a test submitted straight to the room (an external CLI write), and a worker list that was answered as
-// still queued and is terminal by now.
-function announceCommand(stored) {
-  setTimeout(() => {
-    snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
-    const event = {sequence: snapshot.through_sequence, event_type: `service.command.${stored.state}`, resource_type: "service_command", resource_id: stored.command_id, resource_revision: stored.revision};
-    for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
-  }, 0);
+// Browser-only P6 command ledger. Host results and worker reports are
+// independent fixture inputs: a done command never invents a confirmed model.
+function emptyWorkerRoom() { return {plugins:[], hosts:[], templates:{}, commands:[], replays:new Map(), assignedHosts:new Map()}; }
+let workerRoom = null;
+let workerScript = [];
+let workerPosts = [];
+const heldCommands = [];
+function resetWorkerScript() { for (const release of heldCommands.splice(0)) release(); workerScript = []; workerPosts = []; }
+function workerError(response, code, message, status) { return json(response, {error:{code, message}}, status); }
+function workerHint(event_type, resource_type, resource_id, correlation_id) {
+  snapshot = {...snapshot, through_sequence:snapshot.through_sequence + 1};
+  const event = {sequence:snapshot.through_sequence, event_type, resource_type, resource_id, ...(correlation_id ? {correlation_id} : {})};
+  for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
 }
-function serviceCommand(input) {
-  const args = input.arguments ?? {};
-  const index = services.bindings.findIndex((item) => item.binding_id === args.binding_id);
-  const current = services.bindings[index];
-  const change = (extra) => { services.bindings[index] = {...current, ...extra, revision: current.revision + 1}; return services.bindings[index]; };
-  let result;
-  let failure;
-  switch (input.operation_id) {
-    case "worker.list": result = {bindings: services.bindings, next_cursor: null}; break;
-    case "worker.spawn-options": result = services.spawnOptions; break;
-    case "worker.enroll-candidates": {
-      // Pages keyed by app, then by cursor ("" for the first page).
-      const pages = (candidatePages ?? defaultCandidatePages)[args.harness_id];
-      const page = pages?.[args.cursor ?? ""];
-      if (!page) failure = {terminal_code: "unsupported_operation", terminal_summary: "listing existing conversations is not supported for this app yet"};
-      else if (page.fail) failure = {terminal_code: "provider_unavailable", terminal_summary: page.fail};
-      else result = {harness_id: args.harness_id, observed_at: now, ...page};
-      break;
-    }
-    case "worker.inspect": result = {...current, adapter_id: services.adapters[current.member_id], native_conversation_id: `native-${current.member_id}`,
-      availability: {code: current.availability_code, observed_at: current.availability_observed_at, summary: "ready"},
-      requested_settings: {model: null, reasoning_effort: null}, effective_settings: {model: "unknown", reasoning_effort: "unknown"},
-      timestamps: {created_at: current.created_at, last_online_at: current.updated_at}}; break;
-    case "worker.configure-options": result = {requested: null, effective: null, models: [{model: "opencode/big-pickle", display_name: "Big Pickle", reasoning_efforts: ["low", "high"]}]}; break;
-    case "worker.configure": {
-      const model = args.model === "opencode/alias" ? "opencode/canonical" : args.model;
-      const effective_settings = {model, reasoning_effort: args.reasoning_effort || null, observed_at: "2026-10-12T12:01:00Z"};
-      result = {binding_id: current.binding_id, revision: current.revision + 1, effective_settings};
-      change({effective_settings});
-      break;
-    }
-    case "worker.turns": result = {binding_id: args.binding_id, turns: conversationEntries.flatMap((entry) => entry.turns).slice(0, args.limit ?? 20), next_cursor: null}; break;
-    case "worker.conversation": {
-      const older = args.cursor === "older";
-      if (longConversation && args.binding_id === "bnd_01JWORKER1OPENCODE000000000") {
-        const offset = Number(String(args.cursor ?? "long:0").split(":")[1] ?? 0), page = longEntries().slice(offset, offset + 20);
-        result = {binding_id: args.binding_id, entries: page, history: {available: true}, next_cursor: offset + 20 < longEntries().length ? `long:${offset + 20}` : null};
-        break;
-      }
-      result = {binding_id: args.binding_id, entries: older ? [{source:"native_only",trigger:"self",turns:[],native:nativeTurn("native_old",[
-        {id:"old_reply",kind:"assistant",text:{text:"An older native reply",truncated:false,bytes:21}}
-      ]),disposition:"completed",notes:[],at:conversationTime(-20)}] : conversationEntries,
-        history:{available: args.binding_id !== "bnd_01JWORKER2CLAUDE00000000000", ...(args.binding_id === "bnd_01JWORKER2CLAUDE00000000000" ? {unavailable:{code:"worker_not_running",summary:"native history available while the worker is running"}} : {})},
-        next_cursor: older ? null : "older"};
-      break;
-    }
-    case "worker.conversation-item": result = {binding_id: args.binding_id, turn_key: args.turn_key,
-      item:{id:args.item_id,kind:"assistant",text:{text:"The checklist is complete and every required gate passed.",truncated:false,bytes:58}},too_large:null,unavailable:null}; break;
-    case "worker.processes": {
-      const row=(pid,argv,relation="descendant",klass="process")=>({pid,start_time:"2026-10-12T11:50:00Z",elapsed_seconds:600,argv:{text:argv,truncated:false,full_bytes:argv.length},cwd:{text:"/work/agent-teamup",truncated:false,full_bytes:18},relation,class:klass});
-      if(processPageMode==="real"){
-        const real=(pid,argv,relation="descendant",klass="process",elapsed=5400)=>({pid,start_time:"2026-10-12T10:30:00Z",elapsed_seconds:elapsed,argv:{text:argv,truncated:argv.length>200,full_bytes:argv.length},cwd:{text:longCwd,truncated:false,full_bytes:longCwd.length},relation,class:klass});
-        result={scan_id:"scan-real",scanned_at:"2026-10-12T11:59:40Z",os:"linux",baseline_version:"opencode-1",rows:[real(401,longArgv),real(402,"node /home/hooman/Documents/Project/agent-teamup/plugins/webui/node_modules/vitest/vitest.mjs run --reporter=verbose","descendant","process",900),real(403,"go test -count=1 -run TestEverythingInTheWorld ./internal/connectors/...","descendant","process",300),
-          real(404,"python3 -m http.server 8000 --directory /tmp/very-long-directory-name-for-a-scratch-server","escaped","process",86400),real(405,"/usr/bin/tail -f /var/log/some/long/path/to/a/logfile-with-a-long-name-0123456789.log","descendant","unclassified",7200),real(406,"sleep 3600","descendant","process",60),
-          real(407,"opencode helper --stdio","descendant","helper",5400)],unreadable:0,totals:{processes:5,unclassified:1,helpers:1},next_cursor:null,has_more:false,classification_summary:"1 process escaped its worker and is still running"};break;
-      }
-      if(processPageMode==="many"){
-        // Ten non-helper processes with long command lines: the expanded list alone is taller than a phone screen.
-        const long=(index)=>`node /home/hooman/Documents/Project/agent-teamup/plugins/webui/node_modules/vitest/vitest.mjs run --reporter=verbose --testNamePattern=case-${index} ${"--flag-with-a-long-name ".repeat(8)}`;
-        result={scan_id:"scan-many",scanned_at:"2026-10-12T11:59:40Z",os:"linux",baseline_version:"opencode-1",rows:Array.from({length:10},(_,index)=>row(500+index,long(index))),unreadable:0,
-          totals:{processes:10,unclassified:0,helpers:0},next_cursor:null,has_more:false};break;
-      }
-      const second=args.cursor==="process-page-2";
-      const oversized=processPageMode==="oversized"&&!second;
-      result={scan_id:`scan-demo-${processGeneration}`,scanned_at:new Date().toISOString(),os:"linux",baseline_version:"opencode-1",rows:oversized?[]:second?[row(303,"vite --host")]:[row(301,processGeneration===1?"go test ./...":"python latest.py"),row(302,"opencode helper","descendant","helper")],unreadable:2,
-        totals:{processes:2,unclassified:0,helpers:1},next_cursor:second?null:"process-page-2",has_more:!second,...(oversized?{too_large:{bytes:262144,budget:196608}}:{})};break;
-    }
-    case "worker.message": {
-      const id = `trn_direct_${++directCounter}`;
-      const turn = logTurn(id,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,text_bytes:Buffer.byteLength(args.text ?? ""),display_text:{text:args.text ?? "",truncated:false,bytes:Buffer.byteLength(args.text ?? "")}});
-      conversationEntries.unshift({source:"log_only",trigger:"direct",turns:[turn],native:null,notes:[],at:turn.created_at});
-      result={binding_id:args.binding_id,turn,replayed:false}; break;
-    }
-    case "worker.message-cancel": {
-      const entry=conversationEntries.find((value)=>value.turns.some((turn)=>turn.turn_id===args.turn_id));const turn=entry?.turns.find((value)=>value.turn_id===args.turn_id);
-      if(turn)Object.assign(turn,{state:"cancelled_before_submit",disposition:"cancelled",reject_reason:"cancelled_by_author",ended_at:conversationTime(3)});
-      result={turn}; break;
-    }
-    case "worker.message-steer": {
-      // The frozen shape (AT-71 §5.3): {turn_id, idempotency_key}; only the FIFO head waiting row is steerable.
-      const waiting = conversationEntries.filter((value) => value.native === null && value.turns.some((turn) => turn.state === "pending"));
-      const head = waiting.at(-1);
-      const entry = conversationEntries.find((value) => value.turns.some((turn) => turn.turn_id === args.turn_id));
-      const turn = entry?.turns.find((value) => value.turn_id === args.turn_id);
-      if (steerMode === "stale") {
-        const stale = services.bindings.findIndex((item) => item.member_id === "mem_worker1");
-        services.bindings[stale] = {...services.bindings[stale], conversation_capabilities: {steer: false}, revision: services.bindings[stale].revision + 1};
-        failure = {terminal_code: "steer_not_offered", terminal_summary: "this worker does not offer steer"};
-      } else if (!turn || turn.state !== "pending" || head !== entry) failure = {terminal_code: "not_steerable", terminal_summary: "only the first waiting message can be steered"};
-      else if (steerMode === "missed") failure = {terminal_code: "steer_missed", terminal_summary: "the turn ended first"};
-      else {
-        const running = conversationEntries.find((value) => value.native?.running);
-        Object.assign(turn, {state: "submitted", delivery: "admitted", submitted_at: conversationTime(9), ...(running ? {steered_into: running.native.key} : {})});
-        if (running) {
-          running.native.items.push({id: `steer_${turn.turn_id}`, kind: "prompt", text: {text: "[Teamup direct message chat_steer from Hooman]\n" + turn.display_text.text, truncated: false, bytes: 80}, display_text: turn.display_text});
-          running.turns.push(turn);
-          conversationEntries.splice(conversationEntries.indexOf(entry), 1);
-        }
-        result = {turn, steered_into: running?.native.key ?? null};
-      }
-      break;
-    }
-    case "worker.message-resend": {
-      const old=conversationEntries.find((value)=>value.turns.some((turn)=>turn.turn_id===args.turn_id));if(old)old.turns[0].delivery="";
-      const turn=logTurn(`trn_resent_${++directCounter}`,{state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,display_text:old?.turns[0].display_text});
-      conversationEntries.unshift({source:"log_only",trigger:"direct",turns:[turn],native:null,notes:[],at:turn.created_at});result={turn};break;
-    }
-    case "worker.message-discard": {const entry=conversationEntries.find((value)=>value.turns.some((turn)=>turn.turn_id===args.turn_id));if(entry)entry.turns[0].delivery="";result={turn:entry?.turns[0]};break;}
-    case "controller.pause": result = change({pause_state: "paused", controller_state: "none", turn_state: "idle", attachment_state: "offline"}); break;
-    case "controller.acquire": result = change({pause_state: "none", controller_state: "ready", turn_state: "idle", attachment_state: "online"}); break;
-    default: result = current ? change({}) : {};
+function patchWorkerMember(memberID, patch) {
+  const value = structuredClone(snapshot); value.through_sequence++;
+  for (const list of [value.members, value.live.members]) {
+    const member = list.find(member => member.id === memberID);
+    if (member) Object.assign(member, patch, {revision:member.revision + 1});
   }
-  const sequence = services.commands.length + 1;
-  const command = {creation_sequence: sequence, command_id: `cmd_demo_${sequence}`, service_id: "svc_manager", operation_id: input.operation_id,
-    operation_version: services.services[0].operations.find((item) => item.id === input.operation_id)?.version ?? 1,
-    destructive: services.services[0].operations.find((item) => item.id === input.operation_id)?.destructive ?? false,
-    arguments: args, requester_role: "operator", state: failure ? "failed" : "succeeded", revision: 2, created_at: now, updated_at: now, terminal_at: now,
-    ...(failure ?? {result})};
-  services.commands.push(command);
-  // A real service may answer a worker list as still queued; the browser
-  // then observes the command until it is terminal.
-  if (queueNextList && input.operation_id === "worker.list") {
-    queueNextList = false;
-    return {...command, state: "dispatched", revision: 1, terminal_at: undefined, result: undefined};
-  }
-  return command;
+  publishSnapshot(value);
+  const member = value.live.members.find(member => member.id === memberID);
+  if (member) for (const stream of roomStreams) stream.write(`event: live.member\ndata: ${JSON.stringify(member)}\n\n`);
 }
-let managerScript = [];
-let processGeneration = 1;
-let processPageMode = "normal";
+async function admitWorkerCommand(request, response, memberID) {
+  const input = await body(request);
+  const {kind, args, idempotency_key} = input;
+  if (!kind || !args || typeof args !== "object" || Array.isArray(args) || typeof idempotency_key !== "string" || !idempotency_key)
+    return workerError(response, "invalid_request", "Invalid worker command.", 400);
+  workerRoom ??= emptyWorkerRoom();
+  const entry = {member_id:memberID ?? null, kind, args, idempotency_key, command_id:null, reply:null}; workerPosts.push(entry);
+  const key = `${memberID ?? "create"}:${idempotency_key}`, previous = workerRoom.replays.get(key);
+  if (previous) {
+    if (JSON.stringify(previous.input) !== JSON.stringify(input)) return workerError(response, "idempotency_conflict", "Idempotency key reused with different arguments.", 409);
+    entry.command_id = previous.command.command_id; entry.reply = "replayed";
+    return json(response, previous.body, 201);
+  }
+  const creating = memberID === undefined;
+  if (creating && !["create", "add_existing"].includes(kind) || !creating && !["pause", "resume", "start", "stop", "clear", "compact", "change_model", "stop_task", "remove"].includes(kind))
+    return workerError(response, "invalid_request", "Invalid worker command kind.", 400);
+  const member = creating ? null : snapshot.members.find(member => member.id === memberID);
+  if (!creating && !member) return workerError(response, "not_found", "No such member.", 404);
+  if (member?.membership === "dismissed") return workerError(response, "member_removed", "The worker was removed.", 409);
+  if (member?.control_mode === "byoc" && !["pause", "resume", "remove"].includes(kind))
+    return workerError(response, "byoc_worker", "This agent runs outside Teamup. Start or stop it in its own app.", 409);
+  if (creating && !workerRoom.hosts.length) return workerError(response, "no_host", "No worker host is connected.", 409);
+  const hostID = creating ? args.host : workerRoom.assignedHosts.get(memberID) ?? member.worker?.host_id;
+  const host = workerRoom.hosts.find(host => host.host_id === hostID);
+  if (creating && !host) return workerError(response, "host_not_connected", `The host ${args.host} isn't connected.`, 409);
+  if (!creating && !["pause", "resume", "remove"].includes(kind) && !host) return workerError(response, "host_offline", "The worker's host is offline.", 409);
+  if (creating && !workerRoom.templates[args.template]) return workerError(response, "unknown_value", `Unknown template: ${args.template}.`, 422);
+  const scriptIndex = workerScript.findIndex(step => step.kind === kind);
+  const step = scriptIndex < 0 ? {} : workerScript.splice(scriptIndex, 1)[0];
+  if (step.hold) await new Promise(resolve => heldCommands.push(resolve));
+  const index = workerRoom.commands.length + 1;
+  const command = {command_id:`cmd_${String(index).padStart(26, "0")}`, member_id:memberID ?? `mem_${String(index).padStart(26, "0")}`, kind, args,
+    sender:{kind:"operator", member_id:null}, state:step.state ?? (["pause", "resume"].includes(kind) ? "done" : "pending"), result_text:step.result_text ?? null,
+    created_at:new Date().toISOString(), finished_at:null};
+  if (command.state !== "pending") command.finished_at = command.created_at;
+  if (creating) {
+    workerRoom.assignedHosts.set(command.member_id, args.host);
+    const created = {id:command.member_id, kind:"agent", display_name:args.display_name, description:args.description, membership:"active", presence:"offline", control_mode:"managed", profile:"worker", mail_paused:false, worker:null, runtime:null, activity:null, human_status:null, last_online_at:null, revision:1, authority_epoch:1, created_at:command.created_at, updated_at:command.created_at};
+    publishSnapshot({...snapshot, through_sequence:snapshot.through_sequence + 1, members:[...snapshot.members, created], live:{...snapshot.live, members:[...snapshot.live.members, created]}});
+  } else if (["pause", "resume"].includes(kind) && command.state === "done") patchWorkerMember(memberID, {mail_paused:kind === "pause"});
+  else if (kind === "remove") patchWorkerMember(memberID, {membership:"dismissed", presence:"offline", dismissed_at:command.created_at});
+  workerRoom.commands.push(command);
+  const admitted = creating ? {member_id:command.member_id, command:structuredClone(command)} : structuredClone(command);
+  workerRoom.replays.set(key, {input, command, body:admitted});
+  entry.command_id = command.command_id;
+  workerHint("worker.command", "member", command.member_id, command.command_id);
+  if (step.lose) {
+    response.writeHead(201, {...securityHeaders, "Content-Type":"application/json"});
+    response.write('{"command":', () => {entry.reply = "truncated"; response.destroy();}); return;
+  }
+  entry.reply = "complete"; return json(response, admitted, 201);
+}
 let qaScript = [];
 let qaLedger = [];
 let qaOperations = new Map();
 const qaHeld = [];
-let managerPosts = [];
-const heldCommands = [];
-let queueNextList = false;
-let candidatePages;
-let directCounter = 0;
-const conversationTime = (minute) => new Date(Date.UTC(2026, 9, 12, 11, minute)).toISOString().replace(".000", "");
-const logTurn = (id, extra = {}) => ({turn_id:id,trigger:"direct",author_member_id:"human_self",state:"ended",disposition:"completed",control_events:[],text_bytes:18,
-  created_at:conversationTime(0),submitted_at:conversationTime(0),started_at:conversationTime(1),ended_at:conversationTime(2),...extra});
-const nativeTurn = (key, items) => ({key,native_turn_id:key,inputs:[],items,started_at:conversationTime(1),ended_at:conversationTime(2),running:false});
-let conversationEntries = [];
-function addRunningEntry(long = false) {
-  const turn = logTurn("trn_demo_running", {state:"submitted",disposition:"",ended_at:undefined,created_at:conversationTime(7),submitted_at:conversationTime(7),started_at:conversationTime(8)});
-  conversationEntries.unshift({source:"joined",trigger:"direct",turns:[turn],native:{...nativeTurn("native_running",[
-    {id:"run_prompt",kind:"prompt",text:{text:"raw",truncated:false,bytes:3},display_text:{text:"Run the long migration",truncated:false,bytes:22}},
-    {id:"run_reply",kind:"assistant",text:{text:"Starting the **migration** now.\n\n<b>not bold</b>",truncated:false,bytes:50}},
-    {id:"run_tool",kind:"tool",live:true,tool:{name:"bash",status:"running",arguments:{text:long?`./migrate --all ${"--with-a-very-long-option-name ".repeat(20)}`:"./migrate --all",truncated:false,bytes:15}}}]),running:true,started_at:conversationTime(8),ended_at:undefined},notes:[],at:conversationTime(8)});
-}
-let longConversation = false;
-let longCount = 40;
-// With shaped, every turn is a question and an answer, so every turn carries two hidden speaker labels.
-let longShaped = false;
-let steerMode = "accept";
-let roomActionsFail = false;
-// A long history for the paging checks: forty small turns, newest first, each with a reply long enough to scroll.
-const longEntries = () => Array.from({length: longCount}, (_, index) => {
-  const number = longCount - index;
-  const prompt = longShaped ? [{id:`long_prompt_${number}`,kind:"prompt",text:{text:`raw prompt ${number}`,truncated:false,bytes:12},display_text:{text:`Question ${number}: what is the state of item ${number}?`,truncated:false,bytes:48}}] : [];
-  return {source:"native_only",trigger:longShaped?"direct":"self",turns:[],native:nativeTurn(`native_long_${number}`,[...prompt,{id:`long_reply_${number}`,kind:"assistant",text:{text:`Long history reply ${number}\n\nA second paragraph so the row has some height.`,truncated:false,bytes:70}}]),
-    disposition:"completed",notes:[],at:conversationTime(-100 + number)};
-});
-function resetConversation() {
-  directCounter = 0;
-  longConversation = false;
-  longCount = 40;
-  longShaped = false;
-  steerMode = "accept";
-  roomActionsFail = false;
-  conversationEntries = [
-    {source:"joined",trigger:"direct",turns:[logTurn("trn_demo_done")],native:nativeTurn("native_demo",[
-      {id:"prompt_demo",kind:"prompt",text:{text:"[Teamup direct message chat_demo from Hooman]\nReview the release checklist",truncated:false,bytes:72},display_text:{text:"Review the release checklist",truncated:false,bytes:28}},
-      {id:"tool_demo_1",kind:"tool",tool:{name:"bash",status:"completed",exit_code:0,arguments:{text:"go test ./...",truncated:false,bytes:13},result:{text:"ok  \tteamup\t0.4s",truncated:false,bytes:18}}},
-      {id:"tool_demo_2",kind:"tool",tool:{name:"read_file",status:"completed",arguments:{text:"CHECKLIST.md",truncated:false,bytes:12},result:{text:"all items checked",truncated:false,bytes:17}}},
-      {id:"reply_demo",kind:"assistant",text:{text:"The checklist is complete…",truncated:true,bytes:64}}
-    ]),disposition:"completed",notes:[],at:conversationTime(2)},
-    {source:"log_only",trigger:"direct",turns:[logTurn("trn_demo_uncertain",{state:"submitted",disposition:"",delivery:"uncertain",ended_at:undefined,display_text:{text:"Please double check the rollout",truncated:false,bytes:31}})],native:null,notes:[],at:conversationTime(0)}
-  ];
-}
-resetConversation();
-const defaultCandidatePages = {
-  codex: {"": {conversations: [
-    {native_conversation_id: "019a3f12-0000-7000-8000-000000000001", title: "Fix the flaky attachment test", updated_at: now, state: "adoptable", member_id: null},
-    {native_conversation_id: "019a3f12-0000-7000-8000-000000000002", title: "", updated_at: now, state: "adoptable", member_id: null},
-    {native_conversation_id: "019a3f12-0000-7000-8000-000000000003", title: "Owner notes round four", updated_at: now, state: "in_room", member_id: "mem_codex"},
-    {native_conversation_id: "019a3f12-0000-7000-8000-000000000004", title: "Old migration spike", updated_at: now, state: "removed", member_id: null}],
-    next_cursor: null}},
-  copilot: {"": {conversations: [
-    {native_conversation_id: "1ab90560-6fa2-4d64-a7d8-ef307056ad7a", title: "Call the status tool from the teamup MCP", updated_at: now, state: "adoptable", member_id: null}],
-    next_cursor: null}},
-  opencode: {"": {conversations: [], next_cursor: null}}
-};
-
 let paginate = false;
-/** The `real` seed (UI-7): the demo room made awkward, with a running conversation and one queued message. */
+/** The `real` seed (UI-7): awkward surviving room/message/People surfaces. */
 function seedReal() {
   seedDemo();
   const room = realRoom();
-  services = {...room.runtime, commands: []};
+  workerRoom = {...emptyWorkerRoom(), ...room.runtime};
   publishSnapshot(room.snapshot);
   history = room.history;
   inbox = room.inbox;
   attachmentFiles = new Map(room.attachments.map(({base64, ...entry}) => [entry.id, {...entry, bytes: Buffer.from(base64, "base64")}]));
-  processPageMode = "real";
-  addRunningEntry();
-  const queued = logTurn("trn_real_queued", {state:"pending",disposition:"",ended_at:undefined,started_at:undefined,submitted_at:undefined,created_at:conversationTime(9),text_bytes:46,
-    display_text:{text:"After that, please run the full gate once more.",truncated:false,bytes:46}});
-  conversationEntries.unshift({source:"log_only",trigger:"direct",turns:[queued],native:null,notes:[],at:conversationTime(9)});
+
 }
 function seedDemo() {
   paginate = true;
   const room = demoRoom();
-  services = {...room.runtime, commands: []};
+  workerRoom = {...emptyWorkerRoom(), ...room.runtime};
   publishSnapshot(room.snapshot);
   history = room.history;
   inbox = room.inbox;

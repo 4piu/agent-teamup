@@ -23,7 +23,7 @@ const activity = (status) => ({status, reason: null, observed_at: now, historica
 function member(id, kind, name, extra = {}) {
   return {id, kind, display_name: name, membership: "active", presence: "online", runtime: null, activity: null,
     human_status: kind === "human" ? {state: "available", automatic: false, updated_at: now} : null,
-    delivery_paused: false, last_online_at: now, control_mode: null, revision: 1, authority_epoch: 1, created_at: now, updated_at: now, ...extra};
+    mail_paused: false, worker: null, last_online_at: now, control_mode: null, revision: 1, authority_epoch: 1, created_at: now, updated_at: now, ...extra};
 }
 const channel = (id, name, description, global = false) =>
   ({id, name, description, global, status: "active", revision: 1, created_at: now, updated_at: now});
@@ -34,8 +34,8 @@ export function demoRoom() {
     member("human_peer", "human", "Reviewer", {presence: "offline"}),
     member("mem_claude", "agent", "Claude 98d7fe32", {activity: activity("busy"), runtime: runtime("claude-opus-5-5", "high", 384500, 1000000, "Web UI accessibility review", 2), control_mode: "byoc"}),
     member("mem_codex", "agent", "Codex 01a0b89d", {activity: activity("idle"), runtime: runtime("gpt-5.6", "medium", 120000, 272000, null, 0), control_mode: "byoc"}),
-    member("mem_worker1", "agent", "opencode-worker a1b2c3", {activity: activity("busy"), runtime: runtime("opencode/big-pickle", null, 40000, null, "Refactor store migrations", 0), control_mode: "managed", profile: "worker"}),
-    member("mem_worker2", "agent", "claude-live 6b4ffc41", {presence: "offline", activity: {status: "idle", reason: null, observed_at: now, historical: true}, control_mode: "managed", profile: "worker"})
+    member("mem_worker1", "agent", "opencode-worker a1b2c3", {activity: activity("busy"), runtime: runtime("opencode/big-pickle", null, 40000, null, "Refactor store migrations", 0), control_mode: "managed", profile: "worker", worker: demoWorker("opencode-service", "running", "busy")}),
+    member("mem_worker2", "agent", "claude-live 6b4ffc41", {presence: "offline", activity: {status: "idle", reason: null, observed_at: now, historical: true}, control_mode: "managed", profile: "worker", worker: demoWorker("claude-stream-json", "stopped", null)})
   ];
   const channels = [
     channel("chn_global", "global", "Room-wide coordination", true), channel("chn_webui", "webui", "Web UI redesign"),
@@ -67,64 +67,41 @@ export function demoRoom() {
   return {snapshot, history, inbox, runtime: demoRuntime()};
 }
 
-// The session manager behind the two managed workers: an enabled service
-// advertising every operator operation, one working OpenCode binding and one
-// paused Claude binding, plus a disabled bridge and a registration-only client.
-const operation = (id, description, destructive, version = 1, input_schema = {type: "object"}) =>
-  ({id, version, description, destructive, allowed_callers: ["operator"], input_schema, result_schema: {type: "object"}});
-function binding(id, member_id, extra) {
-  return {binding_id: id, origin_command_id: `cmd_origin_${member_id}`, revision: 1, binding_state: "managed", pause_state: "none", profile_id: "worker",
-    member_id, conversation_state: "available", controller_state: "ready", turn_state: "working", attachment_state: "online",
-    availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, ...extra};
+// P6 wire fixture, independently authored from interfaces/p6-1.yaml. Native
+// adapters are capability data only; the demo never starts an app or model.
+export const demoHostID = "svc_00000000000000000000000001";
+export function demoWorker(adapter, state, sub_state) {
+  return {adapter, state, sub_state, reason:null, host_id:demoHostID,
+    model:adapter === "claude-stream-json" ? "claude-opus-5-5" : "opencode/big-pickle",
+    effort:adapter === "claude-stream-json" ? "high" : null, quota:[], reported_at:now};
 }
 export function demoRuntime() {
-  const harnesses = ["codex", "claude", "copilot", "opencode"];
   return {
     plugins: [
-      {plugin_id: "teamup.session-manager", component_kind: "service", state: "active", service_id: "svc_manager", enabled: true, enablement_revision: 1,
+      {plugin_id: "teamup.session-manager", component_kind: "service", state: "active", service_id: demoHostID, enabled: true, enablement_revision: 1,
         observed_version: "0.9.0", pinned_version: "0.9.0", running_version: "0.9.0", runtime_state: "running", service_availability: "ready", restart_needed: false,
         managed_adapters: [{adapter_id: "codex-app-server", adapter_version: "1", subject_namespace: "thread"}, {adapter_id: "claude-stream-json", adapter_version: "1", subject_namespace: "session"}]},
       {plugin_id: "teamup.discord-bridge", component_kind: "service", state: "registered", enabled: false, restart_needed: false, managed_adapters: []},
       {plugin_id: "teamup.webui", component_kind: "client", state: "registered", enabled: false, restart_needed: false, managed_adapters: []}],
-    services: [{service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: [
-      operation("worker.spawn-options", "Inspect supported managed harnesses, observed availability, and selectable model/effort choices without creating a native conversation.", false),
-      operation("worker.spawn", "Create and attach one exact native Codex, Claude, Copilot, or OpenCode conversation from explicit harness choices or an optional named preset.", true, 3),
-      operation("worker.enroll", "Adopt and attach one exact existing native conversation by its native ID.", true, 4,
-        {type: "object", properties: {harness_id: {type: "string", enum: ["codex", "copilot", "opencode"]}}}),
-      operation("worker.enroll-candidates", "List one page of this project's existing conversations in one app, with whether each can be adopted.", false, 1,
-        {type: "object", properties: {harness_id: {type: "string", enum: ["codex", "copilot", "opencode"]}, cursor: {type: "string"}}}),
-      operation("worker.list", "List a bounded page of stored managed-worker bindings.", false),
-      operation("worker.inspect", "Inspect one stored binding by binding or originating command ID.", false),
-      operation("worker.configure-options", "Read the bounded live model and reasoning-effort/native-variant choices for one acquired worker.", false),
-      operation("worker.configure", "Change future-turn model and reasoning-effort/native-variant defaults on one exact managed conversation.", true),
-      operation("worker.turns", "Read the newest Teamup turn facts for a managed conversation.", false),
-      operation("worker.conversation", "Read merged native history and Teamup turn facts.", false),
-      operation("worker.conversation-item", "Read one complete native-history item.", false),
-      operation("worker.processes", "Read one bounded process snapshot.", false),
-      operation("worker.message", "Send a direct message to a managed conversation.", true),
-      operation("worker.message-cancel", "Cancel a direct message that is still waiting.", true),
-      operation("worker.message-steer", "Codex only: steer the head waiting direct message into the running turn without interrupting it.", true),
-      operation("worker.message-resend", "Send an uncertain direct message again with new IDs.", true),
-      operation("worker.message-discard", "Discard an uncertain direct-message payload.", true),
-      operation("controller.acquire", "Resume and attach only a binding's exact native conversation.", true),
-      operation("controller.release", "Drain and stop only an idle manager-owned controller while preserving its binding and conversation.", true),
-      operation("controller.pause", "Codex and Claude only: fence new deliveries promptly, then release the exact managed controller after its current task finishes. Other harnesses return unsupported_operation until connector drain is proven.", true),
-      operation("controller.stop-task", "Codex only: while Pausing with the exact delivery fence, request interruption of the sole active turn and report success only after its matching interrupted terminal notification.", true)]}],
-    bindings: [
-      binding("bnd_01JWORKER1OPENCODE000000000", "mem_worker1", {conversation_capabilities: {steer: true}}),
-      binding("bnd_01JWORKER2CLAUDE00000000000", "mem_worker2", {pause_state: "paused", controller_state: "none", turn_state: "idle", attachment_state: "offline", revision: 4,
-        process_summary:{processes:2,unclassified:0,helpers:1,scanned_at:"2026-10-12T11:58:00Z",scan_age_seconds:120,stale_after_seconds:90,oldest_non_helper:{argv0:"go",elapsed_seconds:600}}})],
-    adapters: {mem_worker1: "opencode-service", mem_worker2: "claude-stream-json"},
-    spawnOptions: {observed_at: now, harnesses: harnesses.map((harness_id) => ({harness_id, availability_code: "ready", reason: null, model_selection: harness_id === "opencode" ? "explicit" : "catalog",
-      default_model: harness_id === "claude" ? "claude-opus-5-5" : harness_id === "codex" ? "gpt-5.6" : null, default_reasoning_effort: "medium",
-      models: harness_id === "opencode" ? [] : [{model: harness_id === "claude" ? "claude-opus-5-5" : "gpt-5.6", reasoning_efforts: ["low", "medium", "high"]}]}))}
+    hosts:[{host_id:demoHostID, display_name:"Demo host", reported_at:now, report:{default_folder:"/home/foo/Documents/Project/agent-teamup", adapters:[
+      {adapter:"claude-stream-json", default_model:"claude-opus-5-5", default_effort:"high", models:[{model:"claude-opus-5-5", efforts:["low", "medium", "high"]}], remove_options:["keep"],
+        candidates:[{conversation:"claude-existing-1", title:"Release review", folder:"/project/release"}]},
+      {adapter:"codex-app-server", default_model:"gpt-5.6", default_effort:"medium", models:[{model:"gpt-5.6", efforts:["low", "medium", "high"]}], remove_options:["keep", "archive"],
+        candidates:[{conversation:"codex-existing-1", title:"Fix the flaky attachment test", folder:"/project/attachments"}]},
+      {adapter:"opencode-service", default_model:"opencode/big-pickle", default_effort:null, models:[{model:"opencode/big-pickle", efforts:[]}, {model:"opencode/canonical", efforts:["low", "high"]}], remove_options:["keep", "delete"], candidates:[]}
+    ]}}],
+    templates:{
+      claude:{adapter:"claude-stream-json", model:"claude-opus-5-5", reasoning_effort:"high"},
+      codex:{adapter:"codex-app-server", model:"gpt-5.6", reasoning_effort:"medium"},
+      opencode:{adapter:"opencode-service", model:"opencode/big-pickle"}
+    }
   };
 }
 
 // ---- The `real` seed (UI-7): the demo room made as awkward as a real one -----------------------------------------------
-// Long names, a worker with six processes (long argv, a path cwd, one escaped), a historical offline member, a long
+// Long names, a historical offline member, a long
 // markdown message with a table and code, a message to eight recipients, an Urgent and a Low message, a reply chain, an
-// image, mentions, an open question batch, and a conversation with a running tool and a queued item (mock-server.mjs).
+// image, mentions and an open question batch.
 
 /** A small valid PNG (a gradient), so an image attachment really loads. */
 function gradientPNG(width, height) {
@@ -197,7 +174,5 @@ export function realRoom() {
   room.history.push(...messages);
   snapshot.through_sequence = sequence + 120;
   room.inbox = {messages: [...messages.slice(-4)], notices: [], has_more: false, next_after_sequence: sequence, unread_total: 4, unread_priority: 1, unread_notices: 0};
-  // The managed workers: six processes on the first, with an escaped one, a long argv and a path cwd.
-  room.runtime.bindings[0] = {...room.runtime.bindings[0], process_summary: {processes: 5, unclassified: 1, helpers: 2, scanned_at: now, scan_age_seconds: 20, stale_after_seconds: 90, oldest_non_helper: {argv0: longArgv.split(" ")[0], elapsed_seconds: 5400}}};
   return {...room, attachments: [{...image, message_id: "msg_real_image", channel_id: "chn_global", sender_member_id: "mem_codex", created_at: at2(sequence - 80), accepted_sequence: sequence, base64: png.toString("base64")}]};
 }
