@@ -68,7 +68,7 @@ func TestP6B12ManagedAttachBySubject(t *testing.T) {
 		Revision int `json:"revision"`
 	}
 	r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &member)
-	if d := r.f.do(http.MethodPost, "/v1/members/"+c.MemberID+":dismiss", r.owner, map[string]any{"expected_revision": member.Revision, "idempotency_key": "p6-b12-dismiss"}); d.Status != http.StatusOK {
+	if d := r.f.do(http.MethodPost, "/v1/members/"+c.MemberID+":dismiss", r.owner, map[string]any{"expected_revision": member.Revision, "confirm": true, "idempotency_key": "p6-b12-dismiss", "options": map[string]any{"delete_native_session": false}}); d.Status != http.StatusOK {
 		t.Fatalf("fixture precondition: dismiss = %d %s", d.Status, d.Body)
 	}
 	expectRefusal(t, "a dismissed worker's subject", r.f.do(http.MethodPost, "/v1/sessions/agent", "", managedAttachBody(value)), http.StatusForbidden, "forbidden", "This agent was removed from the room.")

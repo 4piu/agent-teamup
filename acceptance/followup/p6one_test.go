@@ -519,7 +519,7 @@ func TestP6C16DismissManagedWorker(t *testing.T) {
 		Revision int `json:"revision"`
 	}
 	r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &member)
-	body := map[string]any{"expected_revision": member.Revision, "idempotency_key": "p6-c16-dismiss", "options": map[string]any{"delete_native_session": true}}
+	body := map[string]any{"expected_revision": member.Revision, "confirm": true, "idempotency_key": "p6-c16-dismiss", "options": map[string]any{"delete_native_session": true}}
 	res := r.f.do(http.MethodPost, "/v1/members/"+c.MemberID+":dismiss", r.owner, body)
 	if res.Status != http.StatusOK {
 		t.Fatalf(":dismiss = %d %s, want 200", res.Status, res.Body)
@@ -665,7 +665,7 @@ func TestP6C16bDismissOwnApp(t *testing.T) {
 		}
 		f.do(http.MethodGet, "/v1/members/"+id, owner, nil).decode(t, &member)
 		res := f.do(http.MethodPost, "/v1/members/"+id+":dismiss", owner, map[string]any{
-			"expected_revision": member.Revision, "idempotency_key": "p6-c16b-" + subject, "options": map[string]any{"delete_native_session": del}})
+			"expected_revision": member.Revision, "confirm": true, "idempotency_key": "p6-c16b-" + subject, "options": map[string]any{"delete_native_session": del}})
 		var result struct {
 			Result    string  `json:"result"`
 			CommandID *string `json:"command_id"`
