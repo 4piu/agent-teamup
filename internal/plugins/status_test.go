@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,86 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
+
+// P7 R-1 / W-1a: titles follow the launched pin ahead of a selected update.
+func TestPluginStatusDisplayName(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		pinned     bool
+		unreadable bool
+		missing    bool
+		want       string
+	}{
+		{name: "observed only", want: "Selected Service"},
+		{name: "pinned before selected", pinned: true, want: "Fixture Service"},
+		{name: "pinned with unreadable selection", pinned: true, unreadable: true, want: "Fixture Service"},
+		{name: "unreadable selection", unreadable: true},
+		{name: "missing selection", missing: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newProjectRepositoryFixture(t)
+			ctx := context.Background()
+			host, err := NewHost(fixture.repository, HostConfig{
+				ProjectID: fixture.store.ProjectID(), SocketPath: filepath.Join(t.TempDir(), "teamup.sock"),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.pinned {
+				registration, err := fixture.registry.Get(ctx, projectRepositoryPluginID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				manifest, err := LoadManifest(fixture.manifest)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fixture.repository.servicePins[projectRepositoryPluginID] = servicePin{
+					registration: registration, manifest: manifest,
+				}
+			}
+			selected, _ := writeRegistryTestManifest(t,
+				testManagedBundleDirectory(fixture.registry.root, projectRepositoryPluginID, "2.0.0"),
+				projectRepositoryPluginID, "2.0.0", "")
+			mutateStatusManifest(t, selected, func(document map[string]any) {
+				document["display_name"] = "Selected Service"
+			})
+			selectTestBundle(t, fixture.registry, selected)
+			if test.unreadable {
+				if err := os.WriteFile(selected, []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.missing {
+				if err := os.Remove(selected); err != nil {
+					t.Fatal(err)
+				}
+			}
+			status, err := host.Status(ctx, projectRepositoryPluginID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			statuses, err := host.Statuses(ctx)
+			if err != nil || len(statuses) != 1 {
+				t.Fatalf("statuses = %#v, %v", statuses, err)
+			}
+			for _, status := range []PluginStatus{status, statuses[0]} {
+				data, err := json.Marshal(status)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var fields map[string]any
+				if err := json.Unmarshal(data, &fields); err != nil {
+					t.Fatal(err)
+				}
+				value, present := fields["display_name"]
+				if test.want == "" && present || test.want != "" && value != test.want {
+					t.Fatalf("display_name = %#v (present %v), want %q", value, present, test.want)
+				}
+			}
+		})
+	}
+}
 
 func TestEvaluateRegistrationAndEnablementStates(t *testing.T) {
 	t.Run("registered", func(t *testing.T) {

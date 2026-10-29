@@ -838,6 +838,7 @@ func (host *Host) overlayRuntime(status *PluginStatus) {
 		// update that a plugin restart applies.
 		status.PinnedVersion = pin.manifest.PluginVersion
 		status.PinnedManifestPath = pin.manifest.Path
+		status.DisplayName = pin.manifest.DisplayName
 		status.RestartNeeded = status.ObservedVersion != pin.manifest.PluginVersion ||
 			status.ManifestPath != pin.manifest.Path
 		status.ManagedAdapters = append([]ManagedAdapter{}, pin.manifest.ManagedAdapters...)

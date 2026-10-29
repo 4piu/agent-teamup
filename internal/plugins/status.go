@@ -26,6 +26,7 @@ const (
 type PluginStatus struct {
 	State              PluginState   `json:"state"`
 	PluginID           string        `json:"plugin_id,omitempty"`
+	DisplayName        string        `json:"display_name,omitempty"`
 	ComponentKind      ComponentKind `json:"component_kind,omitempty"`
 	ServiceID          string        `json:"service_id,omitempty"`
 	ManifestPath       string        `json:"manifest_path,omitempty"`
@@ -83,6 +84,7 @@ func evaluateResolvedManifest(registration Registration, enablement Enablement, 
 		enablementPointer = &enablement
 	}
 	status := statusFromInputs(&registration, enablementPointer)
+	status.DisplayName = manifest.DisplayName
 	status.ManifestPath = manifest.Path
 	status.ObservedVersion = manifest.PluginVersion
 	status.ManagedAdapters = append([]ManagedAdapter{}, manifest.ManagedAdapters...)
