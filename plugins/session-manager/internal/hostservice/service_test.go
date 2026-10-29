@@ -639,3 +639,26 @@ func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
 	p.probeMu.Unlock()
 	_ = nextCaps(t, room, done)
 }
+
+func TestUnopenableAdoptFailsWithConversationText(t *testing.T) {
+	b, room, app := serviceFixture(t)
+	room.commands = []teamup.HostCommand{{ID: "adopt", MemberID: "member", Kind: "add_existing", Args: json.RawMessage(`{"host":"host","template":"template","conversation":"unopenable"}`)}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
+	result := receive(t, room.results)
+	if result.Outcome != "failed" || result.Text != "The conversation unopenable can't be opened." {
+		t.Errorf("result=%+v", result)
+	}
+	select {
+	case launch := <-app.launches:
+		t.Errorf("unopenable Adopt launched: %+v", launch)
+	default:
+	}
+	_ = receive(t, room.watch)
+	cancel()
+	if err := receive(t, done); err != nil {
+		t.Fatal(err)
+	}
+}

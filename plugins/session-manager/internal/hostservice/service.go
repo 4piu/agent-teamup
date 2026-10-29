@@ -375,7 +375,7 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 		subject, folder, err := app.Adopt(ctx, args.Conversation)
 		_ = subject
 		if err != nil {
-			return worker.WorkerRecord{}, worker.Refuse(err.Error())
+			return worker.WorkerRecord{}, worker.Fail(fmt.Sprintf("The conversation %s can't be opened.", args.Conversation))
 		}
 		args.Folder = folder
 		args.Model = ""

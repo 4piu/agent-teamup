@@ -193,6 +193,10 @@ func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host Host
 		if err := r.authorizeHostTx(ctx, tx, actor, host); err != nil {
 			return err
 		}
+		if _, err := reportMemberTx(ctx, tx, memberID); err != nil {
+			return err
+		}
+
 		if report.Rebind != nil {
 			declared := false
 			for _, namespace := range host.Adapters {
@@ -204,8 +208,6 @@ func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host Host
 			if err := rebindWorkerSubjectTx(ctx, tx, memberID, *report.Rebind); err != nil {
 				return err
 			}
-		} else if _, err := reportMemberTx(ctx, tx, memberID); err != nil {
-			return err
 		}
 		detail, err := json.Marshal(workerReportDetail{report.Model, report.Effort, report.Context, report.Quota, report.RecoveringSince})
 		if err != nil {

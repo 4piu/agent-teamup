@@ -185,14 +185,15 @@ func TestWorkerReportRefusalsLeaveNoReportOrEvent(t *testing.T) {
 	assertCode(mustGenerateID(t, "mem"), validWorkerReport(), "not_found")
 	report := validWorkerReport()
 	report.Rebind = &WorkerRebind{CommandID: mustGenerateID(t, "cmd"), Subject: WorkerSubject{Namespace: "undeclared", Value: "new"}}
+	assertCode(mustGenerateID(t, "mem"), report, "not_found")
 	assertCode(agent.Member.ID, report, "invalid_request")
 	if _, err := room.store.DB().Exec(`UPDATE members SET status='dismissed',dismissed_at_us=? WHERE member_id=?`, room.clock.Now().UnixMicro(), agent.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertCode(agent.Member.ID, validWorkerReport(), "member_removed")
-	// D-R17 checks an invalid command before membership.
+	// PM-A: membership is checked before every rebind-body refusal.
 	report.Rebind.Subject.Namespace = "test-subject"
-	assertCode(agent.Member.ID, report, "rebind_invalid")
+	assertCode(agent.Member.ID, report, "member_removed")
 	var count int
 	_ = room.store.DB().QueryRow(`SELECT count(*) FROM worker_reports`).Scan(&count)
 	if count != 0 {

@@ -279,3 +279,38 @@ func TestWorkerCommandTemplateAdapterAdmissionRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerCreateFinalFailuresDismissAtomically(t *testing.T) {
+	for _, kind := range []string{"create", "add_existing"} {
+		for _, outcome := range []string{"failed", "refused"} {
+			t.Run(kind+"/"+outcome, func(t *testing.T) {
+				room := newRoomFixture(t)
+				host, actor := installWorkerHost(t, room)
+				created := createTestWorker(t, room, host, "final-failure")
+				// This unit exercises result finality, independently of admission parsing.
+				if _, err := room.store.DB().Exec(`UPDATE worker_commands SET kind=?,rebind_from_namespace=NULL,rebind_from_value=NULL WHERE command_id=?`, kind, created.Command.CommandID); err != nil {
+					t.Fatal(err)
+				}
+				result := WorkerCommandResult{Outcome: outcome, Text: "cannot create"}
+				if _, err := room.store.DB().Exec(`CREATE TRIGGER reject_create_cutoff BEFORE INSERT ON member_dismissals BEGIN SELECT RAISE(ABORT,'cutoff fault'); END`); err != nil {
+					t.Fatal(err)
+				}
+				if err := room.repo.ApplyWorkerResult(room.ctx, actor, host, created.Command.CommandID, result); err == nil {
+					t.Fatal("result committed without its dismissal")
+				}
+				assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM worker_commands WHERE command_id=? AND state='pending'`, 1, created.Command.CommandID)
+				if _, err := room.store.DB().Exec(`DROP TRIGGER reject_create_cutoff`); err != nil {
+					t.Fatal(err)
+				}
+				if err := room.repo.ApplyWorkerResult(room.ctx, actor, host, created.Command.CommandID, result); err != nil {
+					t.Fatal(err)
+				}
+				member, err := room.repo.GetMember(room.ctx, created.MemberID)
+				if err != nil || member.Membership != MemberDismissed {
+					t.Fatalf("member=%+v err=%v", member, err)
+				}
+				assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM member_dismissals WHERE member_id=? AND command_id=? AND kind='system'`, 1, created.MemberID, created.Command.CommandID)
+			})
+		}
+	}
+}

@@ -636,7 +636,7 @@ func (r *Repository) ApplyWorkerResult(ctx context.Context, actor Actor, host Ho
 		if err != nil {
 			return err
 		}
-		if (command.Kind == "create" || command.Kind == "add_existing") && result.Outcome == "failed" {
+		if (command.Kind == "create" || command.Kind == "add_existing") && (result.Outcome == "failed" || result.Outcome == "refused") {
 			cutoff, err := r.dismissBySystemTx(ctx, tx, command.MemberID, command.CommandID)
 			if err != nil {
 				return err
