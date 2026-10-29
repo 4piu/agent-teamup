@@ -171,14 +171,22 @@ func (l *fakeLink) serve(conn net.Conn) {
 	}
 }
 
+// next returns the next hello/joined frame; `status` frames, which the
+// connector may send on any room-connection change (host.md §8), are skipped.
 func (l *fakeLink) next(t *testing.T, within time.Duration) map[string]any {
 	t.Helper()
-	select {
-	case frame := <-l.frames:
-		return frame
-	case <-time.After(within):
-		t.Fatalf("no frame on the managed link within %s", within)
-		return nil
+	deadline := time.After(within)
+	for {
+		select {
+		case frame := <-l.frames:
+			if frame["type"] == "status" {
+				continue
+			}
+			return frame
+		case <-deadline:
+			t.Fatalf("no frame on the managed link within %s", within)
+			return nil
+		}
 	}
 }
 
