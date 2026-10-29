@@ -153,7 +153,7 @@ func TestManagedRuntimeReconnectKeepsObservationTime(t *testing.T) {
 	if err := room.EnsureConnected(connectorchat.Passive(context.Background())); err == nil {
 		t.Fatal("expired session unexpectedly succeeded")
 	}
-	waitCodex(t, func() bool { return room.SessionGeneration() > before }, "passive fixture did not reattach")
+	waitCodex(t, func() bool { return room.SessionGeneration() > before && room.Connected() }, "passive fixture did not finish reattaching")
 	// Use the existing status/heartbeat publication path without reading the
 	// native runtime again. Require a new request after the committed attachment.
 	afterAttachPuts := wire.Count("room", "PUT", "/v1/session/agent-status")
