@@ -96,6 +96,9 @@ func main() {
 			fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(dir, "session_handle"), []byte(doc.SessionHandle), 0o600); err != nil {
+		fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "service_id"), []byte(doc.ServiceID), 0o600); err != nil {
 		fatal(err)
 	}

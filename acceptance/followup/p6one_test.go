@@ -395,7 +395,10 @@ func TestP6B1CreateAdmittedAndDone(t *testing.T) {
 		t.Errorf("the exact command read shows the recorded result: %s", read.Body)
 	}
 	unknown := r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/cmd_00000000000000000000000000", r.owner, nil)
-	expectRefusal(t, "an unknown command ID", unknown, http.StatusNotFound, "not_found", "")
+	expectRefusal(t, "an unknown command ID (R-12a)", unknown, http.StatusNotFound, "not_found", "No such command.")
+	other := r.create("b1-other")
+	cross := r.f.do(http.MethodGet, "/v1/workers/"+other.MemberID+"/commands/"+c.Command.CommandID, r.owner, nil)
+	expectRefusal(t, "another member's command ID (R-12a)", cross, http.StatusNotFound, "not_found", "No such command.")
 	again := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+c.Command.CommandID+":result", map[string]any{"outcome": "failed", "text": "changed"})
 	if again.Status != http.StatusConflict || again.code() != "result_conflict: This command already has a different result." {
 		t.Errorf("a different result for a finished create: want 409 result_conflict, got %d %s", again.Status, again.Body)
