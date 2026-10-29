@@ -29,6 +29,10 @@ func TestDeliveryActorOwnUncertaintyReevaluatesImmediately(t *testing.T) {
 				if event.kind != "native" || event.result.Outcome != DeliveryUncertain {
 					t.Fatalf("first outcome = %+v", event)
 				}
+				// The real routes wait 30–60 s before this outcome. Simulate
+				// that wait, with the next fetch check still in the future.
+				f.now = f.now.Add(30 * time.Second)
+				f.actor.nextCheck = f.now.Add(time.Second)
 				f.actor.handle(f.room.ctx, event)
 			case <-time.After(time.Second):
 				t.Fatal("first native result missing")
@@ -48,5 +52,39 @@ func TestDeliveryActorOwnUncertaintyReevaluatesImmediately(t *testing.T) {
 				t.Fatalf("replay identity: first=%s second=%s mode=%v", first.ID, replay.BatchID, tc.mode)
 			}
 		})
+	}
+}
+
+func TestDeliveryActorImmediateUncertaintyWaitsFromSubmitStart(t *testing.T) {
+	f := newActorFixture(t)
+	f.port.outcome = DeliveryUncertain
+	f.add("urgent", 40)
+	f.pump()
+	start := f.now
+	for _, elapsed := range []time.Duration{0, 999 * time.Millisecond} {
+		f.now = start.Add(elapsed)
+		f.pump()
+		if f.port.submissions != 1 {
+			t.Fatalf("immediate uncertainty retried at %s: submissions=%d", elapsed, f.port.submissions)
+		}
+	}
+	f.now = start.Add(time.Second)
+	f.pump()
+	if f.port.submissions != 2 {
+		t.Fatalf("retry missing at exactly one interval: submissions=%d", f.port.submissions)
+	}
+}
+
+func TestDeliveryActorRepeatedImmediateUncertaintyIsBounded(t *testing.T) {
+	f := newActorFixture(t)
+	f.port.outcome = DeliveryUncertain
+	f.add("urgent", 40)
+	start := f.now
+	for tick := 0; tick <= 20; tick++ {
+		f.now = start.Add(time.Duration(tick) * 500 * time.Millisecond)
+		f.pump()
+		if want := tick/2 + 1; f.port.submissions != want {
+			t.Fatalf("at half-interval %d: submissions=%d, want %d", tick, f.port.submissions, want)
+		}
 	}
 }
