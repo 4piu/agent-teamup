@@ -104,7 +104,7 @@
     "securitySchemes": {"TeamupSession":{"type":"apiKey","in":"header","name":"Authorization","description":"Exact value: TeamupSession <handle>."}},
     "parameters": {
       "TeamupIntent": {"name":"Teamup-Intent","in":"header","required":false,"description":"Exactly one value. use may start or keep the server alive; passive never does. Missing means use, except on /v1/events where it means passive. A repeated, empty or unknown value is 400 invalid_request.","schema":{"type":"string","enum":["use","passive"]}},
-      "MemberID": {"type":"string","pattern":"^mem_[0-9a-hjkmnp-tv-z]{26}$"},
+      "MemberID": {"name":"member_id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/MemberID"}},
       "ChannelID": {"name":"channel_id","in":"path","required":true,"schema":{"type":"string","pattern":"^chn_[0-9a-hjkmnp-tv-z]{26}$"}},
       "MessageID": {"name":"message_id","in":"path","required":true,"schema":{"type":"string","pattern":"^msg_[0-9a-hjkmnp-tv-z]{26}$"}},
       "PluginID": {"name":"plugin_id","in":"path","required":true,"schema":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[a-z0-9]+(?:[._-][a-z0-9]+)*$"}},
