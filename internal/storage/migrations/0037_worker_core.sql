@@ -59,7 +59,7 @@ CREATE TABLE member_dismissals_new (
                                           '*[^0123456789abcdefghjkmnpqrstvwxyz]*'
                                   ),
     member_id             TEXT    NOT NULL UNIQUE REFERENCES agent_members(member_id) ON DELETE RESTRICT,
-    kind                  TEXT    NOT NULL CHECK (kind IN ('dismiss', 'leave', 'legacy', 'system')),
+    kind                  TEXT    NOT NULL CHECK (kind IN ('dismiss', 'leave', 'legacy', 'remove', 'system')),
     actor_scope           TEXT,
     revision_confirmed    INTEGER CHECK (revision_confirmed IS NULL OR revision_confirmed >= 1),
     delete_native_session INTEGER CHECK (delete_native_session IN (0, 1)),
@@ -80,7 +80,8 @@ CREATE TABLE member_dismissals_new (
                           AND delivery_disposition <> 'not_recorded' AND notice_disposition <> 'not_recorded')
     ),
     CHECK (kind <> 'system' OR (actor_scope = 'system' AND delete_native_session = 0)),
-    CHECK ((kind = 'dismiss') = (revision_confirmed IS NOT NULL))
+    CHECK ((kind = 'dismiss') = (revision_confirmed IS NOT NULL)),
+    CHECK ((kind IN ('remove', 'system')) = (command_id IS NOT NULL))
 ) STRICT;
 
 INSERT INTO member_dismissals_new(

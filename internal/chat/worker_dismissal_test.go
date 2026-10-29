@@ -44,7 +44,7 @@ func TestManagedDismissAdmitsRemoveKeepAndReplaysBeforeRevision(t *testing.T) {
 	if command.Kind != "remove" || command.State != "pending" || string(command.Args) != `{"conversation":"keep"}` {
 		t.Fatalf("remove = %+v", command)
 	}
-	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM member_dismissals WHERE member_id=? AND command_id=? AND kind='system' AND delete_native_session=0`, 1, member.ID, command.CommandID)
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM member_dismissals WHERE member_id=? AND command_id=? AND kind='remove' AND actor_scope=? AND delete_native_session=0`, 1, member.ID, command.CommandID, actorScope(room.actor))
 	assertCount(t, room.store.DB(), `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='control_outbox'`, 0)
 	var response map[string]any
 	if err := json.Unmarshal(first.Response, &response); err != nil {

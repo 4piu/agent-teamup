@@ -468,7 +468,7 @@ components:
       properties:
         dismissal_id: {type: string, pattern: '^dsm_[0-9a-hjkmnp-tv-z]{26}$'}
         member_id: {$ref: '#/components/schemas/MemberID'}
-        kind: {type: string, enum: [dismiss, leave, system]}
+        kind: {type: string, enum: [dismiss, leave, remove, system], description: "dismiss: a person's own app removed with :dismiss; leave: the agent left; remove: a managed worker removed by a person (its remove command, also when admitted through :dismiss); system: removed by the room itself (a failed create, R-18/R-40)"}
         created_at: {$ref: '#/components/schemas/Time'}
         command_id: {oneOf: [{$ref: '#/components/schemas/CommandID'}, {type: "null"}], description: "the remove (or failed create) command for a managed member; null for a person's own app and for leave"}
         delete_native_session: {type: boolean}

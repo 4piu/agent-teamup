@@ -123,7 +123,7 @@ func TestWorkerCommandUnfetchedCreatesDismissTogetherAndHooksRunAfterUnlock(t *t
 		if called[memberID] != 1 {
 			t.Fatalf("dismiss callbacks = %v", called)
 		}
-		assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM member_dismissals WHERE member_id=? AND kind='system' AND actor_scope='system' AND revision_confirmed IS NULL AND delete_native_session=0`, 1, memberID)
+		assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM member_dismissals WHERE member_id=? AND kind='system' AND command_id IS NOT NULL AND actor_scope='system' AND revision_confirmed IS NULL AND delete_native_session=0`, 1, memberID)
 		history, err := room.repo.ListWorkerCommands(room.ctx, room.actor, memberID, 50, "")
 		if err != nil || history.Items[0].State != "failed" || *history.Items[0].ResultText != "The host went offline before the worker was created." {
 			t.Fatalf("unfetched result = %+v, %v", history, err)
@@ -172,7 +172,7 @@ func TestWorkerCommandRemoveCutsOffImmediatelyAndCanFinishAfterFailure(t *testin
 	if err != nil || command.State != "pending" {
 		t.Fatalf("remove = %+v, %v", command, err)
 	}
-	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM member_dismissals WHERE member_id=? AND command_id=? AND kind='system'`, 1, created.MemberID, command.CommandID)
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM member_dismissals WHERE member_id=? AND command_id=? AND kind='remove' AND actor_scope=?`, 1, created.MemberID, command.CommandID, actorScope(room.actor))
 	if err := room.repo.ExpireHostCommands(room.ctx, host.HostID, actor.SessionID); err != nil {
 		t.Fatal(err)
 	}

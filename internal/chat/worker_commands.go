@@ -359,7 +359,7 @@ func (r *Repository) notifyWorkerCutoffs(cutoffs *[]workerCutoff) {
 	}
 }
 
-func (r *Repository) dismissBySystemTx(ctx context.Context, tx *sql.Tx, memberID, reason, commandID string) (workerCutoff, error) {
+func (r *Repository) dismissBySystemTx(ctx context.Context, tx *sql.Tx, memberID, commandID string) (workerCutoff, error) {
 	member, err := getMemberTx(ctx, tx, memberID, "")
 	if err != nil {
 		return workerCutoff{}, err
@@ -451,11 +451,8 @@ func (r *Repository) createWorkerCommandTx(ctx context.Context, tx *sql.Tx, acto
 			return WorkerCommand{}, nil, err
 		}
 	} else if request.Kind == "remove" {
-		dismissalCommandID := command.CommandID
-		if mode == "byoc" {
-			dismissalCommandID = ""
-		}
-		cutoff, err := r.dismissBySystemTx(ctx, tx, memberID, "removed", dismissalCommandID)
+		outcome, revoked, err := r.cutoffTx(ctx, tx, actor, member, "remove", actorScope(actor), nil, false, command.CommandID)
+		cutoff := workerCutoff{outcome: outcome, revoked: revoked}
 		if err != nil {
 			return WorkerCommand{}, nil, err
 		}
@@ -640,7 +637,7 @@ func (r *Repository) ApplyWorkerResult(ctx context.Context, actor Actor, host Ho
 			return err
 		}
 		if (command.Kind == "create" || command.Kind == "add_existing") && result.Outcome == "failed" {
-			cutoff, err := r.dismissBySystemTx(ctx, tx, command.MemberID, "create_failed", "")
+			cutoff, err := r.dismissBySystemTx(ctx, tx, command.MemberID, command.CommandID)
 			if err != nil {
 				return err
 			}
@@ -693,7 +690,7 @@ AND (dispatched_session_id=? OR (kind IN ('create','add_existing') AND admitted_
 			result := WorkerCommandResult{Outcome: "unknown", Text: "The host went offline during this command."}
 			if !dispatched.Valid {
 				result = WorkerCommandResult{Outcome: "failed", Text: "The host went offline before the worker was created."}
-				cutoff, err := r.dismissBySystemTx(ctx, tx, command.MemberID, "create_failed", "")
+				cutoff, err := r.dismissBySystemTx(ctx, tx, command.MemberID, command.CommandID)
 				if err != nil {
 					return err
 				}
