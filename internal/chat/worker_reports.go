@@ -52,6 +52,7 @@ type WorkerQuota struct {
 }
 
 type WorkerReport struct {
+	Adapter         string         `json:"adapter"`
 	State           string         `json:"state"`
 	SubState        *string        `json:"sub_state"`
 	Reason          *string        `json:"reason"`
@@ -65,6 +66,7 @@ type WorkerReport struct {
 
 // Worker is the display-only projection of the latest accepted report.
 type Worker struct {
+	Adapter    string        `json:"adapter"`
 	State      string        `json:"state"`
 	SubState   *string       `json:"sub_state"`
 	Reason     *string       `json:"reason"`
@@ -104,7 +106,8 @@ type AdapterCapabilities struct {
 }
 
 type CapabilityReport struct {
-	Adapters []AdapterCapabilities `json:"adapters"`
+	DefaultFolder string                `json:"default_folder"`
+	Adapters      []AdapterCapabilities `json:"adapters"`
 }
 
 type HostReportRecord struct {
@@ -146,9 +149,9 @@ func (r *Repository) PutHostReport(ctx context.Context, actor Actor, host HostRe
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO host_reports(host_id,adapters_json,reported_at_us)
-VALUES(?,?,?) ON CONFLICT(host_id) DO UPDATE SET adapters_json=excluded.adapters_json,reported_at_us=excluded.reported_at_us`,
-			host.HostID, string(adapters), r.now().UnixMicro()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO host_reports(host_id,default_folder,adapters_json,reported_at_us)
+VALUES(?,?,?,?) ON CONFLICT(host_id) DO UPDATE SET default_folder=excluded.default_folder,adapters_json=excluded.adapters_json,reported_at_us=excluded.reported_at_us`,
+			host.HostID, report.DefaultFolder, string(adapters), r.now().UnixMicro()); err != nil {
 			return fmt.Errorf("store host report: %w", err)
 		}
 		return r.appendEvent(ctx, tx, actor, "host.updated", "host", host.HostID, nil, nil)
@@ -164,7 +167,8 @@ func (r *Repository) HostReports(ctx context.Context, hosts []HostRef) (map[stri
 	for _, host := range hosts {
 		var data []byte
 		var reported int64
-		err := r.store.DB().QueryRowContext(ctx, `SELECT adapters_json,reported_at_us FROM host_reports WHERE host_id=?`, host.HostID).Scan(&data, &reported)
+		var folder string
+		err := r.store.DB().QueryRowContext(ctx, `SELECT default_folder,adapters_json,reported_at_us FROM host_reports WHERE host_id=?`, host.HostID).Scan(&folder, &data, &reported)
 		if errors.Is(err, sql.ErrNoRows) {
 			result[host.HostID] = HostReportRecord{}
 			continue
@@ -172,7 +176,7 @@ func (r *Repository) HostReports(ctx context.Context, hosts []HostRef) (map[stri
 		if err != nil {
 			return nil, fmt.Errorf("read host report: %w", err)
 		}
-		report := &CapabilityReport{}
+		report := &CapabilityReport{DefaultFolder: folder}
 		if err := json.Unmarshal(data, &report.Adapters); err != nil {
 			return nil, fmt.Errorf("decode host report: %w", err)
 		}
@@ -207,10 +211,10 @@ func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host Host
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO worker_reports(member_id,host_id,state,sub_state,reason,detail_json,reported_at_us)
-VALUES(?,?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET host_id=excluded.host_id,state=excluded.state,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO worker_reports(member_id,adapter,host_id,state,sub_state,reason,detail_json,reported_at_us)
+VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET adapter=excluded.adapter,host_id=excluded.host_id,state=excluded.state,
 sub_state=excluded.sub_state,reason=excluded.reason,detail_json=excluded.detail_json,reported_at_us=excluded.reported_at_us`,
-			memberID, host.HostID, report.State, report.SubState, report.Reason, string(detail), r.now().UnixMicro()); err != nil {
+			memberID, report.Adapter, host.HostID, report.State, report.SubState, report.Reason, string(detail), r.now().UnixMicro()); err != nil {
 			return fmt.Errorf("store worker report: %w", err)
 		}
 		return r.appendEvent(ctx, tx, actor, "worker.state", "member", memberID, nil, nil)
@@ -274,8 +278,8 @@ func projectWorker(ctx context.Context, database queryer, memberID string) (*Wor
 	var worker Worker
 	var data []byte
 	var reported int64
-	err := database.QueryRowContext(ctx, `SELECT host_id,state,sub_state,reason,detail_json,reported_at_us FROM worker_reports WHERE member_id=?`, memberID).
-		Scan(&worker.HostID, &worker.State, &worker.SubState, &worker.Reason, &data, &reported)
+	err := database.QueryRowContext(ctx, `SELECT adapter,host_id,state,sub_state,reason,detail_json,reported_at_us FROM worker_reports WHERE member_id=?`, memberID).
+		Scan(&worker.Adapter, &worker.HostID, &worker.State, &worker.SubState, &worker.Reason, &data, &reported)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

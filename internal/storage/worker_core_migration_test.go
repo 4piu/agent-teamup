@@ -24,21 +24,28 @@ func TestWorkerCoreMigrationStoredInterface(t *testing.T) {
 	if _, err := db.Exec(`UPDATE agent_members SET control_mode='other' WHERE member_id=?`, testMemberA); err == nil {
 		t.Fatal("invalid control mode accepted")
 	}
-	mustExec(t, db, `INSERT INTO worker_reports(member_id,host_id,state,detail_json,reported_at_us) VALUES(?,'svc_00000000000000000000000000','starting','{}',1)`, testMemberA)
+	mustExec(t, db, `INSERT INTO worker_reports(member_id,adapter,host_id,state,detail_json,reported_at_us) VALUES(?,'claude-stream-json','svc_00000000000000000000000000','starting','{}',1)`, testMemberA)
 	for _, query := range []string{
 		`UPDATE worker_reports SET state='running'`,
 		`UPDATE worker_reports SET sub_state='busy'`,
 		`UPDATE worker_reports SET detail_json='[]'`,
 		`UPDATE worker_reports SET state='invented'`,
+		`UPDATE worker_reports SET adapter=NULL`,
+		`UPDATE worker_reports SET adapter='invented'`,
 	} {
 		if _, err := db.Exec(query); err == nil {
 			t.Fatalf("invalid report accepted: %s", query)
 		}
 	}
 	mustExec(t, db, `UPDATE worker_reports SET state='running',sub_state='busy'`)
-	mustExec(t, db, `INSERT INTO host_reports(host_id,adapters_json,reported_at_us) VALUES('svc_00000000000000000000000000','[]',1)`)
+	mustExec(t, db, `INSERT INTO host_reports(host_id,default_folder,adapters_json,reported_at_us) VALUES('svc_00000000000000000000000000','/fixture','[]',1)`)
 	if _, err := db.Exec(`UPDATE host_reports SET adapters_json='{}'`); err == nil {
 		t.Fatal("non-array capabilities accepted")
+	}
+	for _, query := range []string{`UPDATE host_reports SET default_folder=''`, `UPDATE host_reports SET default_folder=NULL`, `UPDATE host_reports SET default_folder=printf('%4097s','x')`} {
+		if _, err := db.Exec(query); err == nil {
+			t.Fatalf("invalid host folder accepted: %s", query)
+		}
 	}
 }
 

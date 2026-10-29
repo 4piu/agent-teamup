@@ -32,12 +32,15 @@ paths:
         "403": {$ref: '#/components/responses/Forbidden'}
         "409":
           description: >
-            no_host · host_not_connected · name_taken
+            no_host · host_not_connected · name_taken · conversation_in_room · adapter_unavailable
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorBody'}
         "422":
-          description: input_invalid (D-R8 room checks) · unknown_value (host or template)
+          description: >
+            input_invalid (D-R8 room checks, and an add_existing adapter that differs from its template's) ·
+            unknown_value (host or template). Order: a body that doesn't match the schema (missing field, wrong
+            type) is 400 invalid_request; every value rule after that is 422 or 409 per D-R7/D-R8.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorBody'}
@@ -87,6 +90,23 @@ paths:
                 properties:
                   items: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/WorkerCommand'}}
                   has_more: {type: boolean}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+
+  /v1/workers/{member_id}/commands/{command_id}:
+    parameters:
+      - {$ref: '#/components/parameters/MemberID'}
+      - name: command_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/CommandID'}
+    get:
+      summary: One command (P6-1 Web UI dialogs follow their own command with it)
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkerCommand'}
         "403": {$ref: '#/components/responses/Forbidden'}
         "404": {$ref: '#/components/responses/NotFound'}
 
@@ -191,6 +211,49 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorBody'}
 
+  /v1/sessions/agent:
+    post:
+      summary: Connector attach, for a person's own app and for a managed worker alike (changed by P6-1)
+      description: >
+        Body: protocol#/components/schemas/AgentBootstrapRequest at ba6281b3 **without** `managed_owner` (the
+        property is deleted). The room finds the member by (subject_namespace, subject_value) whatever its
+        control_mode; the launch nonce never reaches the room (system/host.md §8). A managed member exists from
+        admission and has its real subject from the create rebind (D-R17), so its connector attaches; a managed
+        member never uses join. Refusals: no member with that subject → 409 not_enrolled; the member is
+        dismissed → 403 forbidden `This agent was removed from the room.`; older client → 409 teamup_updated.
+        The enrollment check that refused managed members is removed.
+
+  /v1/members/{member_id}/dismissal:
+    parameters:
+      - {$ref: '#/components/parameters/MemberID'}
+    get:
+      summary: A removed member's dismissal record (changed by P6-1)
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Dismissal'}
+        "404": {$ref: '#/components/responses/NotFound'}
+
+  /v1/members/{member_id}:dismiss:
+    parameters:
+      - {$ref: '#/components/parameters/MemberID'}
+    post:
+      summary: Remove an agent (changed by P6-1)
+      description: >
+        Body unchanged from ba6281b3 (expected_revision, idempotency_key, options.delete_native_session). For a
+        managed member it admits `remove {conversation: keep}` (R-31), ignoring delete_native_session (a managed
+        conversation's fate is the remove command's option), and records the dismissal with that command's ID.
+        For a person's own app it dismisses with no command. A replay of the idempotency key returns the first
+        DismissalResult with replayed=true (member_control_requests). Refusals as published (403, 404, 409
+        revision_conflict), plus 409 member_removed `The worker was removed.` for an already dismissed member
+        under a new key.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DismissalResult'}
+
 components:
   parameters:
     MemberID:
@@ -236,7 +299,7 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_request, forbidden, not_found, not_a_host, no_host, host_not_connected, name_taken,
+              enum: [invalid_request, forbidden, not_found, not_a_host, no_host, host_not_connected, name_taken, conversation_in_room, adapter_unavailable,
                      input_invalid, unknown_value, member_removed, byoc_worker, host_offline, subject_conflict,
                      rebind_invalid, result_conflict, not_this_host]
             message:
@@ -247,6 +310,9 @@ components:
                 text for the failing input · unknown_value `Unknown <host|template>: <value>.` ·
                 member_removed `The worker was removed.` · byoc_worker `This agent runs outside Teamup. Start
                 or stop it in its own app.` · host_offline `The worker's host is offline.` ·
+                conversation_in_room `This conversation is already in the room as <name>.` · adapter_unavailable
+                `The host <name> can't run <App> workers.` · input_invalid for a template/adapter mismatch `The
+                template <template> is for <App>, not <App2>.` ·
                 subject_conflict `This worker is already on another conversation.` · rebind_invalid `That
                 command can't change this worker's conversation.` · result_conflict `This command already
                 has a different result.` · not_this_host `This command was sent to another host.`
@@ -274,7 +340,7 @@ components:
         folder: {type: string, minLength: 1, maxLength: 4096, description: Absolute path on the host}
         model: {type: string, minLength: 1, maxLength: 256}
         effort: {type: [string, "null"], maxLength: 64, description: null only for a model without levels}
-        display_name: {type: string, minLength: 1, maxLength: 64}
+        display_name: {type: string, description: "value rules are D-R8's (422 input_invalid), not schema bounds"}
         description: {type: string, maxLength: 4096}
 
     AddExistingArgs:
@@ -287,7 +353,7 @@ components:
         template: {type: string, minLength: 1, maxLength: 64}
         adapter: {$ref: '#/components/schemas/AdapterID'}
         conversation: {type: string, minLength: 1, maxLength: 256}
-        display_name: {type: string, minLength: 1, maxLength: 64}
+        display_name: {type: string, description: "value rules are D-R8's (422 input_invalid), not schema bounds"}
         description: {type: string, maxLength: 4096}
 
     CreateWorkerResponse:
@@ -394,6 +460,31 @@ components:
               reason: {type: string}
               detail: {type: string, maxLength: 4096}
 
+    Dismissal:
+      description: Replaces protocol#/components/schemas/Dismissal (cleanup, epochs and dispositions removed).
+      type: object
+      additionalProperties: false
+      required: [dismissal_id, member_id, kind, created_at, command_id, delete_native_session]
+      properties:
+        dismissal_id: {type: string, pattern: '^dsm_[0-9a-hjkmnp-tv-z]{26}$'}
+        member_id: {$ref: '#/components/schemas/MemberID'}
+        kind: {type: string, enum: [dismiss, leave, system]}
+        created_at: {$ref: '#/components/schemas/Time'}
+        command_id: {oneOf: [{$ref: '#/components/schemas/CommandID'}, {type: "null"}], description: "the remove (or failed create) command for a managed member; null for a person's own app and for leave"}
+        delete_native_session: {type: boolean}
+
+    DismissalResult:
+      description: Replaces protocol#/components/schemas/DismissalResult (cleanup removed).
+      type: object
+      additionalProperties: false
+      required: [result, replayed, dismissal_id, member, command_id]
+      properties:
+        result: {type: string, enum: [dismissed, already_dismissed, option_not_applied], description: "option_not_applied: delete_native_session was asked for a person's own app, which Teamup can't delete"}
+        replayed: {type: boolean}
+        dismissal_id: {type: string, pattern: '^dsm_[0-9a-hjkmnp-tv-z]{26}$'}
+        member: {description: "protocol#/components/schemas/Member"}
+        command_id: {oneOf: [{$ref: '#/components/schemas/CommandID'}, {type: "null"}]}
+
     Subject:
       type: object
       additionalProperties: false
@@ -405,8 +496,9 @@ components:
     WorkerReport:
       type: object
       additionalProperties: false
-      required: [state, sub_state, reason, model, effort, context, quota, recovering_since]
+      required: [adapter, state, sub_state, reason, model, effort, context, quota, recovering_since]
       properties:
+        adapter: {$ref: '#/components/schemas/AdapterID'}
         state: {type: string, enum: [starting, running, recovering, stopped, needs_you]}
         sub_state: {type: [string, "null"], enum: [idle, busy, null], description: Only with running}
         reason:
@@ -449,8 +541,9 @@ components:
       description: The member document's and live.member's `worker` field (R-36); null until the first report.
       type: [object, "null"]
       additionalProperties: false
-      required: [state, sub_state, reason, host_id, model, effort, quota, reported_at]
+      required: [adapter, state, sub_state, reason, host_id, model, effort, quota, reported_at]
       properties:
+        adapter: {$ref: '#/components/schemas/AdapterID', description: the worker's manifest adapter, as its host reports it}
         state: {type: string, enum: [starting, running, recovering, stopped, needs_you]}
         sub_state: {type: [string, "null"], enum: [idle, busy, null]}
         reason: {type: [string, "null"]}
@@ -463,8 +556,9 @@ components:
     CapabilityReport:
       type: object
       additionalProperties: false
-      required: [adapters]
+      required: [default_folder, adapters]
       properties:
+        default_folder: {type: string, minLength: 1, maxLength: 4096, description: "the project's folder on this host's machine; the Create dialog's Folder starts with it"}
         adapters:
           type: array
           maxItems: 4

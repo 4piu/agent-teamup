@@ -151,6 +151,27 @@ func (server *Server) listWorkerCommands(writer http.ResponseWriter, request *ht
 	writeJSON(writer, http.StatusOK, page)
 }
 
+func (server *Server) getWorkerCommand(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	if !workerNoQuery(writer, request) {
+		return
+	}
+	memberID, ok := workerMemberID(writer, request)
+	if !ok {
+		return
+	}
+	commandID := request.PathValue("command_id")
+	if identity.Validate(commandID, "cmd") != nil {
+		workerBodyError(writer, &workerFieldError{field: "command_id"})
+		return
+	}
+	command, err := server.repository.GetWorkerCommand(request.Context(), actor, memberID, commandID)
+	if err != nil {
+		writeWorkerError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, command)
+}
+
 func parseWorkerQuery(request *http.Request, allowed ...string) (map[string]string, error) {
 	// URL.Query silently discards invalid escapes; ParseQuery must report them.
 	query, err := url.ParseQuery(request.URL.RawQuery)

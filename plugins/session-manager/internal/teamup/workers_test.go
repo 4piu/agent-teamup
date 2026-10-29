@@ -30,7 +30,7 @@ func workerClient(t *testing.T, transport roundTripFunc) *Client {
 // R-26: replay uses the persisted bytes, including whitespace and field order.
 // The transport does not re-encode a report or generate an idempotency key.
 func TestPutWorkerReportExactReplay(t *testing.T) {
-	body := json.RawMessage(`{ "state":"starting", "sub_state":null, "reason":null, "model":null, "effort":null, "context":null, "quota":[], "recovering_since":null, "rebind":{"command_id":"` + workerTestCommand + `","subject":{"namespace":"claude","value":"new"}} }`)
+	body := json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null, "reason":null, "model":null, "effort":null, "context":null, "quota":[], "recovering_since":null, "rebind":{"command_id":"` + workerTestCommand + `","subject":{"namespace":"claude","value":"new"}} }`)
 	validateWorkerWire(t, "WorkerReport", body)
 	count := 0
 	client := workerClient(t, func(req *http.Request) (*http.Response, error) {
@@ -97,7 +97,7 @@ func TestWorkerClientPendingCapabilityAndResult(t *testing.T) {
 	if err != nil || len(commands) != 1 || commands[0].ID != workerTestCommand || commands[0].MemberID != workerTestMember || commands[0].Kind != "clear" || string(commands[0].Args) != "{}" {
 		t.Fatalf("commands=%+v error=%v", commands, err)
 	}
-	capabilities := HostCapabilityReport{Adapters: []AdapterCapabilities{{Adapter: "claude-stream-json", Models: []WorkerModelChoice{{Model: "opus", Efforts: []string{"high"}}}, RemoveOptions: []string{"keep"}, Candidates: []WorkerCandidate{}}}}
+	capabilities := HostCapabilityReport{DefaultFolder: "/fixture", Adapters: []AdapterCapabilities{{Adapter: "claude-stream-json", Models: []WorkerModelChoice{{Model: "opus", Efforts: []string{"high"}}}, RemoveOptions: []string{"keep"}, Candidates: []WorkerCandidate{}}}}
 	if err := client.PutHostReport(ctx, capabilities); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestWorkerClientPendingCapabilityAndResult(t *testing.T) {
 
 // R-26's actor must distinguish a definite refusal from an unknown answer.
 func TestWorkerClientPreservesRefusalsAndUnknownOutcomes(t *testing.T) {
-	body, err := json.Marshal(WorkerReport{State: "starting", Quota: []WorkerQuota{}})
+	body, err := json.Marshal(WorkerReport{Adapter: "claude-stream-json", State: "starting", Quota: []WorkerQuota{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestWorkerClientPreservesRefusalsAndUnknownOutcomes(t *testing.T) {
 
 func TestWorkerReportWireSchema(t *testing.T) {
 	for _, state := range []string{"starting", "running", "recovering", "stopped", "needs_you"} {
-		report := WorkerReport{State: state, Quota: []WorkerQuota{}}
+		report := WorkerReport{Adapter: "claude-stream-json", State: state, Quota: []WorkerQuota{}}
 		if state == "running" {
 			value := "idle"
 			report.SubState = &value
@@ -176,7 +176,7 @@ func TestWorkerReportWireSchema(t *testing.T) {
 		if err := json.Unmarshal(data, &fields); err != nil {
 			t.Fatal(err)
 		}
-		keys := []string{"state", "sub_state", "reason", "model", "effort", "context", "quota", "recovering_since"}
+		keys := []string{"adapter", "state", "sub_state", "reason", "model", "effort", "context", "quota", "recovering_since"}
 		if len(fields) != len(keys) {
 			t.Fatalf("fields=%v", fields)
 		}

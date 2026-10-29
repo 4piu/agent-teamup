@@ -41,6 +41,7 @@ type WorkerQuota struct {
 // Nullable fields are required on the wire; only rebind may be omitted. Reason
 // is the R-23/R-25 display text, rather than an adapter classification code.
 type WorkerReport struct {
+	Adapter         string         `json:"adapter"`
 	State           string         `json:"state"`
 	SubState        *string        `json:"sub_state"`
 	Reason          *string        `json:"reason"`
@@ -73,7 +74,8 @@ type AdapterCapabilities struct {
 }
 
 type HostCapabilityReport struct {
-	Adapters []AdapterCapabilities `json:"adapters"`
+	DefaultFolder string                `json:"default_folder"`
+	Adapters      []AdapterCapabilities `json:"adapters"`
 }
 
 type WorkerCommandResult struct {

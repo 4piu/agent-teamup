@@ -19,7 +19,7 @@ type HostRoom interface {
 
 func (a *Actor) workerReport() teamup.WorkerReport {
 	w := a.worker
-	r := teamup.WorkerReport{State: w.State, SubState: w.SubState, Reason: w.Reason, Model: w.Model, Effort: w.Effort, Context: a.observedContext, Quota: a.quota}
+	r := teamup.WorkerReport{Adapter: w.Adapter, State: w.State, SubState: w.SubState, Reason: w.Reason, Model: w.Model, Effort: w.Effort, Context: a.observedContext, Quota: a.quota}
 	if r.Quota == nil {
 		r.Quota = []teamup.WorkerQuota{}
 	}

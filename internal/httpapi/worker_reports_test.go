@@ -53,11 +53,11 @@ func TestHTTPHostReportsUseDirectoryAndCanonicalMemberWorker(t *testing.T) {
 	if list.Code != 200 || !strings.Contains(list.Body.String(), `"report":null`) {
 		t.Fatalf("unreported host: %d %s", list.Code, list.Body)
 	}
-	if response := fixture.request(http.MethodPut, "/v1/hosts/self", `{"adapters":[]}`, host, nil); response.Code != 204 {
+	if response := fixture.request(http.MethodPut, "/v1/hosts/self", `{"default_folder":"/fixture","adapters":[]}`, host, nil); response.Code != 204 {
 		t.Fatalf("report: %d %s", response.Code, response.Body)
 	}
 	list = fixture.request(http.MethodGet, "/v1/hosts", "", operator, nil)
-	if list.Code != 200 || !strings.Contains(list.Body.String(), `"report":{"adapters":[]}`) {
+	if list.Code != 200 || !strings.Contains(list.Body.String(), `"report":{"default_folder":"/fixture","adapters":[]}`) {
 		t.Fatalf("reported host: %d %s", list.Code, list.Body)
 	}
 	directory.connected = false
@@ -67,7 +67,7 @@ func TestHTTPHostReportsUseDirectoryAndCanonicalMemberWorker(t *testing.T) {
 	}
 	directory.connected = true
 	missing := "mem_00000000000000000000000000"
-	body := `{"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"quota":[],"recovering_since":null}`
+	body := `{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"quota":[],"recovering_since":null}`
 	response := fixture.request(http.MethodPut, "/v1/hosts/self/workers/"+missing, body, host, nil)
 	if response.Code != 404 || strings.TrimSpace(response.Body.String()) != `{"error":{"code":"not_found","message":"No such worker."}}` {
 		t.Fatalf("missing member: %d %s", response.Code, response.Body)
@@ -113,7 +113,7 @@ func TestHTTPNonHostRefusedBeforeBodyOnEverySelfRoute(t *testing.T) {
 func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := installHTTPWorkerHost(t, fixture)
-	base := `{"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"quota":[],"recovering_since":null}`
+	base := `{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"quota":[],"recovering_since":null}`
 	for _, mutation := range []struct {
 		field  string
 		value  any
@@ -146,11 +146,11 @@ func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 func TestHTTPCapabilityReportValidatesShapeWithoutAppCatalog(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := installHTTPWorkerHost(t, fixture)
-	valid := `{"adapters":[{"adapter":"claude-stream-json","models":[{"model":"unlisted-model","efforts":["custom"]}],"default_model":null,"default_effort":null,"remove_options":["keep"],"candidates":[{"conversation":"conv","title":"Title","folder":"/remote"}]}]}`
+	valid := `{"default_folder":"/fixture","adapters":[{"adapter":"claude-stream-json","models":[{"model":"unlisted-model","efforts":["custom"]}],"default_model":null,"default_effort":null,"remove_options":["keep"],"candidates":[{"conversation":"conv","title":"Title","folder":"/remote"}]}]}`
 	if response := fixture.request(http.MethodPut, "/v1/hosts/self", valid, handle, nil); response.Code != 204 {
 		t.Fatalf("shape-valid report: %d %s", response.Code, response.Body)
 	}
-	for _, body := range []string{`{}`, `{"adapters":null}`, strings.Replace(valid, `"efforts":["custom"]`, `"efforts":null`, 1), strings.Replace(valid, `"remove_options":["keep"]`, `"remove_options":[]`, 1), strings.Replace(valid, `"folder":"/remote"`, `"folder":null`, 1), strings.Replace(valid, `"default_effort":null,`, ``, 1)} {
+	for _, body := range []string{`{}`, `{"default_folder":"/fixture","adapters":null}`, strings.Replace(valid, `"efforts":["custom"]`, `"efforts":null`, 1), strings.Replace(valid, `"remove_options":["keep"]`, `"remove_options":[]`, 1), strings.Replace(valid, `"folder":"/remote"`, `"folder":null`, 1), strings.Replace(valid, `"default_effort":null,`, ``, 1)} {
 		response := fixture.request(http.MethodPut, "/v1/hosts/self", body, handle, nil)
 		if response.Code != 400 {
 			t.Fatalf("invalid report %s: %d %s", body, response.Code, response.Body)

@@ -5,6 +5,7 @@ ALTER TABLE agent_members ADD COLUMN control_mode TEXT NOT NULL DEFAULT 'byoc' C
 
 CREATE TABLE worker_reports (
   member_id TEXT PRIMARY KEY REFERENCES members(member_id) ON DELETE RESTRICT,
+  adapter TEXT NOT NULL CHECK (adapter IN ('claude-stream-json','codex-app-server','copilot-acp','opencode-service')),
   host_id TEXT NOT NULL CHECK (length(host_id)=30 AND substr(host_id,1,4)='svc_' AND substr(host_id,5) NOT GLOB '*[^0123456789abcdefghjkmnpqrstvwxyz]*'),
   state TEXT NOT NULL CHECK (state IN ('starting','running','recovering','stopped','needs_you')),
   sub_state TEXT CHECK (sub_state IS NULL OR sub_state IN ('idle','busy')),
@@ -44,6 +45,7 @@ CREATE INDEX worker_commands_pending ON worker_commands (target_host_id, created
 
 CREATE TABLE host_reports (
   host_id TEXT PRIMARY KEY CHECK (length(host_id)=30 AND substr(host_id,1,4)='svc_' AND substr(host_id,5) NOT GLOB '*[^0123456789abcdefghjkmnpqrstvwxyz]*'),
+  default_folder TEXT NOT NULL CHECK (length(default_folder) BETWEEN 1 AND 4096),
   adapters_json TEXT NOT NULL CHECK (json_valid(adapters_json) AND json_type(adapters_json)='array'),
   reported_at_us INTEGER NOT NULL CHECK (reported_at_us >= 0)
 ) STRICT;

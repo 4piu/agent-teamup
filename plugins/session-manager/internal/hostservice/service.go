@@ -132,9 +132,9 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		if e != nil {
 			return teamup.HostCapabilityReport{}, e
 		}
-		return capabilityReport(caps), nil
+		return capabilityReport(caps, base.Workspace), nil
 	}
-	caps := teamup.HostCapabilityReport{Adapters: []teamup.AdapterCapabilities{}}
+	caps := teamup.HostCapabilityReport{DefaultFolder: base.Workspace, Adapters: []teamup.AdapterCapabilities{}}
 	haveCaps, capabilityPending := false, false
 	readCapabilities := func() bool {
 		next, e := capability()
@@ -388,7 +388,7 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 	}
 	return worker.WorkerRecord{MemberID: c.MemberID, Adapter: p.Adapter, Folder: args.Folder, TemplateID: args.Template, TemplateJSON: append(json.RawMessage(nil), d.Templates[args.Template]...), Model: model, Effort: args.Effort, RunSwitch: "run", State: "starting", CreatedAtUS: now, UpdatedAtUS: now}, nil
 }
-func capabilityReport(c adapter.Capabilities) teamup.HostCapabilityReport {
+func capabilityReport(c adapter.Capabilities, folder string) teamup.HostCapabilityReport {
 	a := teamup.AdapterCapabilities{Adapter: "claude-stream-json", Models: []teamup.WorkerModelChoice{}, DefaultModel: c.DefaultModel, DefaultEffort: c.DefaultEffort, RemoveOptions: c.RemoveOptions, Candidates: []teamup.WorkerCandidate{}}
 	for _, m := range c.Models {
 		a.Models = append(a.Models, teamup.WorkerModelChoice{Model: m.Model, Efforts: append([]string{}, m.Efforts...)})
@@ -396,7 +396,7 @@ func capabilityReport(c adapter.Capabilities) teamup.HostCapabilityReport {
 	for _, v := range c.Candidates {
 		a.Candidates = append(a.Candidates, teamup.WorkerCandidate{Conversation: v.Conversation, Title: v.Title, Folder: v.Folder})
 	}
-	return teamup.HostCapabilityReport{Adapters: []teamup.AdapterCapabilities{a}}
+	return teamup.HostCapabilityReport{DefaultFolder: folder, Adapters: []teamup.AdapterCapabilities{a}}
 }
 func claudeConfigDir() string {
 	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {

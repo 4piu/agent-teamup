@@ -59,6 +59,8 @@
                 "no_host",
                 "host_not_connected",
                 "name_taken",
+                "conversation_in_room",
+                "adapter_unavailable",
                 "input_invalid",
                 "unknown_value",
                 "member_removed",
@@ -72,7 +74,7 @@
             },
             "message": {
               "type": "string",
-              "description": "Exact texts. no_host `No worker host is connected.` · host_not_connected `The host <name> isn't connected.` · name_taken `A member called <name> already exists.` · input_invalid: the D-R8 text for the failing input · unknown_value `Unknown <host|template>: <value>.` · member_removed `The worker was removed.` · byoc_worker `This agent runs outside Teamup. Start or stop it in its own app.` · host_offline `The worker's host is offline.` · subject_conflict `This worker is already on another conversation.` · rebind_invalid `That command can't change this worker's conversation.` · result_conflict `This command already has a different result.` · not_this_host `This command was sent to another host.`\n"
+              "description": "Exact texts. no_host `No worker host is connected.` \u00b7 host_not_connected `The host <name> isn't connected.` \u00b7 name_taken `A member called <name> already exists.` \u00b7 input_invalid: the D-R8 text for the failing input \u00b7 unknown_value `Unknown <host|template>: <value>.` \u00b7 member_removed `The worker was removed.` \u00b7 byoc_worker `This agent runs outside Teamup. Start or stop it in its own app.` \u00b7 host_offline `The worker's host is offline.` \u00b7 conversation_in_room `This conversation is already in the room as <name>.` \u00b7 adapter_unavailable `The host <name> can't run <App> workers.` \u00b7 input_invalid for a template/adapter mismatch `The template <template> is for <App>, not <App2>.` \u00b7 subject_conflict `This worker is already on another conversation.` \u00b7 rebind_invalid `That command can't change this worker's conversation.` \u00b7 result_conflict `This command already has a different result.` \u00b7 not_this_host `This command was sent to another host.`\n"
             }
           }
         }
@@ -153,8 +155,7 @@
         },
         "display_name": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "description": "value rules are D-R8's (422 input_invalid), not schema bounds"
         },
         "description": {
           "type": "string",
@@ -193,8 +194,7 @@
         },
         "display_name": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "description": "value rules are D-R8's (422 input_invalid), not schema bounds"
         },
         "description": {
           "type": "string",
@@ -556,6 +556,96 @@
         }
       }
     },
+    "Dismissal": {
+      "description": "Replaces protocol#/$defs/Dismissal (cleanup, epochs and dispositions removed).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dismissal_id",
+        "member_id",
+        "kind",
+        "created_at",
+        "command_id",
+        "delete_native_session"
+      ],
+      "properties": {
+        "dismissal_id": {
+          "type": "string",
+          "pattern": "^dsm_[0-9a-hjkmnp-tv-z]{26}$"
+        },
+        "member_id": {
+          "$ref": "#/$defs/MemberID"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "dismiss",
+            "leave",
+            "system"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "command_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CommandID"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the remove (or failed create) command for a managed member; null for a person's own app and for leave"
+        },
+        "delete_native_session": {
+          "type": "boolean"
+        }
+      }
+    },
+    "DismissalResult": {
+      "description": "Replaces protocol#/$defs/DismissalResult (cleanup removed).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "replayed",
+        "dismissal_id",
+        "member",
+        "command_id"
+      ],
+      "properties": {
+        "result": {
+          "type": "string",
+          "enum": [
+            "dismissed",
+            "already_dismissed",
+            "option_not_applied"
+          ],
+          "description": "option_not_applied: delete_native_session was asked for a person's own app, which Teamup can't delete"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "dismissal_id": {
+          "type": "string",
+          "pattern": "^dsm_[0-9a-hjkmnp-tv-z]{26}$"
+        },
+        "member": {
+          "description": "protocol#/$defs/Member"
+        },
+        "command_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CommandID"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "Subject": {
       "type": "object",
       "additionalProperties": false,
@@ -581,6 +671,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "adapter",
         "state",
         "sub_state",
         "reason",
@@ -591,6 +682,9 @@
         "recovering_since"
       ],
       "properties": {
+        "adapter": {
+          "$ref": "#/$defs/AdapterID"
+        },
         "state": {
           "type": "string",
           "enum": [
@@ -726,6 +820,7 @@
       ],
       "additionalProperties": false,
       "required": [
+        "adapter",
         "state",
         "sub_state",
         "reason",
@@ -736,6 +831,11 @@
         "reported_at"
       ],
       "properties": {
+        "adapter": {
+          "$ref": "#/$defs/AdapterID",
+          "description": "the worker's manifest adapter",
+          "as its host reports it": null
+        },
         "state": {
           "type": "string",
           "enum": [
@@ -793,9 +893,16 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "default_folder",
         "adapters"
       ],
       "properties": {
+        "default_folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "the project's folder on this host's machine; the Create dialog's Folder starts with it"
+        },
         "adapters": {
           "type": "array",
           "maxItems": 4,

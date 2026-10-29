@@ -33,7 +33,7 @@ func TestHostReportReplacementEmitsEveryAcceptedHint(t *testing.T) {
 	room := newRoomFixture(t)
 	host, actor := installWorkerHost(t, room)
 	for i := 0; i < 2; i++ {
-		if err := room.repo.PutHostReport(room.ctx, actor, host, CapabilityReport{Adapters: []AdapterCapabilities{}}); err != nil {
+		if err := room.repo.PutHostReport(room.ctx, actor, host, CapabilityReport{DefaultFolder: "/fixture", Adapters: []AdapterCapabilities{}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -60,14 +60,14 @@ func TestHostReportReplacementEmitsEveryAcceptedHint(t *testing.T) {
 	if _, err := room.store.DB().Exec(`UPDATE plugin_service_sessions SET status='revoked',closed_at_us=?,close_code='test' WHERE session_id=?`, room.clock.Now().UnixMicro(), actor.SessionID); err != nil {
 		t.Fatal(err)
 	}
-	if err := room.repo.PutHostReport(room.ctx, actor, host, CapabilityReport{Adapters: []AdapterCapabilities{}}); err == nil {
+	if err := room.repo.PutHostReport(room.ctx, actor, host, CapabilityReport{DefaultFolder: "/fixture", Adapters: []AdapterCapabilities{}}); err == nil {
 		t.Fatal("ended service session wrote a host report")
 	}
 }
 
 func validWorkerReport() WorkerReport {
 	model, effort, idle := "model-a", "high", "idle"
-	return WorkerReport{State: "running", SubState: &idle, Model: &model, Effort: &effort,
+	return WorkerReport{Adapter: "claude-stream-json", State: "running", SubState: &idle, Model: &model, Effort: &effort,
 		Quota: []WorkerQuota{{Account: "account", Figure: "50%", AsOf: testEpoch}}, Context: &WorkerContext{UsedTokens: 12}}
 }
 
@@ -117,7 +117,7 @@ func TestWorkerReportLatestHostAndCanonicalLiveProjection(t *testing.T) {
 	_ = json.Unmarshal(raw, &wire)
 	var worker map[string]json.RawMessage
 	_ = json.Unmarshal(wire["worker"], &worker)
-	if len(worker) != 8 || string(worker["quota"]) != "[]" || worker["context"] != nil {
+	if len(worker) != 9 || string(worker["quota"]) != "[]" || worker["context"] != nil {
 		t.Fatalf("worker wire = %s", wire["worker"])
 	}
 }

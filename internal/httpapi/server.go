@@ -272,6 +272,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/workers", server.authenticated(server.createWorker))
 	mux.HandleFunc("POST /v1/workers/{member_id}/commands", server.authenticated(server.createWorkerCommand))
 	mux.HandleFunc("GET /v1/workers/{member_id}/commands", server.authenticated(server.listWorkerCommands))
+	mux.HandleFunc("GET /v1/workers/{member_id}/commands/{command_id}", server.authenticated(server.getWorkerCommand))
 	mux.HandleFunc("GET /v1/hosts/self/commands", server.listHostCommands)
 	mux.HandleFunc("POST /v1/hosts/self/commands/{command_action}", server.postWorkerResult)
 	mux.HandleFunc("GET /v1/hosts", server.authenticatedNoQuery(server.listHosts))

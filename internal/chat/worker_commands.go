@@ -535,6 +535,26 @@ func (r *Repository) ListWorkerCommands(ctx context.Context, actor Actor, member
 	return page, nil
 }
 
+// GetWorkerCommand uses history's authorization and reads only the named
+// member/command pair. Dismissal never removes command history.
+func (r *Repository) GetWorkerCommand(ctx context.Context, actor Actor, memberID, commandID string) (WorkerCommand, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return WorkerCommand{}, err
+	}
+	defer tx.Rollback()
+	if err := authorizeWorkerCommandTx(ctx, r, tx, actor); err != nil {
+		return WorkerCommand{}, err
+	}
+	command, err := scanWorkerCommand(tx.QueryRowContext(ctx, workerCommandSelect+` WHERE command_id=? AND member_id=?`, commandID, memberID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return WorkerCommand{}, workerError(404, "not_found", "No such command.")
+	}
+	return command, err
+}
+
 func (r *Repository) ListPendingHostCommands(ctx context.Context, actor Actor, host HostRef) ([]HostCommand, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
