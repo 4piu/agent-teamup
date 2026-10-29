@@ -108,7 +108,7 @@ test("AT220-02 slice A25: name, description and picture commit together in one P
 });
 test("AT220-02 slice A25: a 409 keeps every draft with the member review action",async({page})=>{
  const m=await target();await open(page);const dialog=await edit(page);const src=await choose(dialog);await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("Kept name");await dialog.getByRole("textbox",{name:"Description",exact:true}).fill("Kept description");
- const sent=writes(page,m.id);let hit=0;await page.route(`**/api/v1/members/${m.id}`,async route=>{
+ const sent=writes(page,m.id);let hit=0;await page.route(url=>url.pathname.endsWith(`/api/v1/members/${m.id}`),async route=>{
   if(route.request().method()==="PATCH"&&hit++===0){const r=await room.coreCall("PATCH",`/v1/members/${m.id}`,{expected_revision:m.revision,display_name:"Other name",description:"Other description",avatar_seed:"other-seed"},operator);expect(r.status,"setup: concurrent real member revision").toBe(200);}await route.continue();
  });
  const refused=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(`/api/v1/members/${m.id}`)&&r.request().method()==="PATCH"&&r.status()===409);
