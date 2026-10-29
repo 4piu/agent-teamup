@@ -46,6 +46,9 @@ type standIn struct {
 func newStandIn() *standIn {
 	return &standIn{capacity: 1 << 20, outcome: localroom.DeliveryAccepted}
 }
+
+// P4d-own shared replay seam; this stand-in keeps existing R-38 new-ID replay.
+func (s *standIn) ReplayMode() localroom.ReplayMode       { return localroom.ReplayNewID }
 func (s *standIn) Name() string                           { return "p4a2-stand-in" }
 func (s *standIn) Capacity() int64                        { return s.capacity }
 func (s *standIn) EncodedSize(p connectorchat.Prompt) int { return len(p.Text) }

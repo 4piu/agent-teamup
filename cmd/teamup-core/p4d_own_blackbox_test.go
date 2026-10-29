@@ -18,7 +18,7 @@ import (
 )
 
 // P4d-own only: system/connector.md §4.2/§5 and interfaces/p4d-own.yaml,
-// dev-notes f3b3b42. A fake plugin peer drives the real connector and room.
+// dev-notes 704e6d4f. A fake plugin peer drives the real connector and room.
 // No OpenCode/model process. Run: go test -tags p4down -count=1 -timeout 15m
 // -run '^TestP4dOwn' -v ./cmd/teamup-core ./opencodebootstrap
 // The build tag leaves ordinary root tests unchanged.
@@ -209,9 +209,9 @@ func TestP4dOwnUncertain35SecondsSameBatch(t *testing.T) {
 	if elapsed < 34*time.Second || elapsed > 38*time.Second {
 		t.Errorf("retry after%s, want35s", elapsed)
 	}
-	if a != b {
-		t.Fatalf("uncertain replay changed batch, prompt or delivery: %#v => %#v", a, b)
-	}
+	if a.BatchID != b.BatchID || a.Delivery != b.Delivery || !strings.Contains(b.Prompt, "p4d-uncertain") {
+		t.Fatalf("uncertain replay changed batch identity, delivery or message: %#v => %#v", a, b)
+	} // §4.2 re-renders the stored batch and increments attempt; prompt bytes may change.
 	r.result(b, "accepted", "")
 	r.seen(id, true)
 	r.quiet(time.Second)

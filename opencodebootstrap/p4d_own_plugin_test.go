@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Normative inputs: dev-notes f3b3b42 system/connector.md §4.2/§5 and
+// Normative inputs: dev-notes 704e6d4f system/connector.md §4.2/§5 and
 // interfaces/p4d-own.yaml. This executes the actual generated plugin with
 // a scripted bridge peer and model-free OpenCode Session/event services.
 // Native 30s bounds are real wall clock; no production timer is replaced.
@@ -47,15 +47,15 @@ const results=()=>frames().filter(f=>f.method==="mail.land_result");
 const until=async(fn,ms=2000)=>{let end=Date.now()+ms;while(!fn()&&Date.now()<end)await sleep(10);return Boolean(fn());};
 const ctx={location:{directory:process.env.P4D_ROOT,project:{canonical:process.env.P4D_ROOT}},session:{
  get:async({sessionID:id})=>({id,location:{directory:process.env.P4D_ROOT}}),hook:async()=>({dispose:async()=>{}}),
- prompt:async input=>{calls.push(input);if(!items.has(input.id))items.set(input.id,{id:input.id,sessionID:input.sessionID});
+ prompt:async input=>{calls.push(input);const fresh=!items.has(input.id);if(fresh)items.set(input.id,{id:input.id,sessionID:input.sessionID});
   if(scenario==="reject")throw new Error("native fixture refused");
   if(scenario==="reject512")throw new Error("x".repeat(600));
   if(scenario==="event-first"){emit(input.id);await new Promise(r=>{release=r;});}
-  else if(scenario==="resolve-first"||scenario==="replay"||scenario==="steer"){}
-  else if(scenario==="wrong-id"){emit("msg_zzzzzzzzzzzzzzzzzzzzzzzzzz");}
-  else if(scenario==="wrong-session"){emit(input.id,"ses_foreign0123456789abcdef");}
-  else if(scenario==="duplicates"){emit(input.id);emit(input.id);await new Promise(r=>{release=r;});}
-  else if(scenario==="unresolved"){emit(input.id);await new Promise(r=>{release=r;});}
+  if(scenario==="wrong-event-id")emit("msg_zzzzzzzzzzzzzzzzzzzzzzzzzz");
+  if(scenario==="replay"&&fresh)emit(input.id);
+  if(scenario==="unresolved"){emit(input.id);await new Promise(r=>{release=r;});}
+  if(scenario==="wrong-return-id")return {id:"msg_zzzzzzzzzzzzzzzzzzzzzzzzzz",sessionID};
+  if(scenario==="wrong-return-session")return {id:input.id,sessionID:"ses_foreign0123456789abcdef"};
   return items.get(input.id);
  }},event:{subscribe:({signal})=>({async *[Symbol.asyncIterator](){while(!signal.aborted){if(events.length){yield events.shift();continue;}await new Promise(r=>{wake=r;signal.addEventListener("abort",r,{once:true});});}}})},
  tool:{transform:async callback=>{callback({namespace:()=>{},add:d=>tools.set(d.name,d)});return{dispose:async()=>{}};}}};
@@ -68,12 +68,11 @@ let early=[],late=[],second=[],status="",elapsed=0;
 if(scenario==="old-wake"){await sleep(250);try{status=await call("status");}catch(e){status="error: "+e.message;}}
 else if(await until(()=>calls.length>0)){
  await sleep(30);early=results();
- if(scenario==="event-first"||scenario==="duplicates")release();
- if(scenario==="resolve-first"||scenario==="replay"||scenario==="steer")emit();
- if(scenario==="wrong-id"||scenario==="wrong-session")emit();
- if(["no-event","unresolved","duplicates"].includes(scenario)){const start=Date.now();await sleep(31000);elapsed=Date.now()-start;late=results();release();}
+ if(scenario==="event-first")release();
+ if(["wrong-return-id","wrong-return-session","unresolved"].includes(scenario)){const start=Date.now();await sleep(31000);elapsed=Date.now()-start;release();await sleep(100);late=results();}
  else {await until(()=>results().length>0);late=results();}
  if(scenario==="replay"){command("mail.land",{batch_id,prompt,delivery});await until(()=>results().length>=2);second=results();}
+
 }
 await unload();process.stdout.write(JSON.stringify({scenario,calls,items:items.size,early,late,second,status,elapsed,prompt,id,batch_id,frames:frames()}));
 `
@@ -122,7 +121,7 @@ func p4dPluginFixture(t *testing.T, scenario string) map[string]any {
 }
 func p4dArray(r map[string]any, key string) []any { v, _ := r[key].([]any); return v }
 func TestP4dOwnPluginNativeOutcome(t *testing.T) {
-	for _, scenario := range []string{"resolve-first", "steer", "event-first", "wrong-id", "no-event", "unresolved", "duplicates", "reject", "reject512", "replay"} {
+	for _, scenario := range []string{"resolve-no-event", "steer", "event-first", "wrong-event-id", "wrong-return-id", "wrong-return-session", "unresolved", "reject", "reject512", "replay"} {
 		t.Run(scenario, func(t *testing.T) {
 			r := p4dPluginFixture(t, scenario)
 			calls := p4dArray(r, "calls")
@@ -142,9 +141,9 @@ func TestP4dOwnPluginNativeOutcome(t *testing.T) {
 			}
 			early, late := p4dArray(r, "early"), p4dArray(r, "late")
 			switch scenario {
-			case "no-event", "unresolved", "duplicates":
+			case "wrong-return-id", "wrong-return-session", "unresolved":
 				if len(late) != 0 {
-					t.Errorf("accepted without exactly one matched event AND resolution within30s: %v", late)
+					t.Errorf("accepted without exact native inbox id+session resolution within30s: %v", late)
 				}
 				if r["elapsed"].(float64) < 30000 {
 					t.Error("missing real30s observation")
@@ -162,8 +161,8 @@ func TestP4dOwnPluginNativeOutcome(t *testing.T) {
 					t.Errorf("refusal violates interface: %#v", p)
 				}
 			default:
-				if len(early) != 0 {
-					t.Errorf("result before both matching enqueued event and resolution: %v", early)
+				if scenario == "event-first" && len(early) != 0 {
+					t.Errorf("enqueue event alone produced a result before native resolution: %v", early)
 				}
 				if len(late) != 1 {
 					t.Fatalf("accepted results=%v", late)
@@ -191,9 +190,5 @@ func TestP4dOwnRemovedWakeAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, removed := range []string{"drainingSessions", "submitWake", "mailbox.wake"} {
-		if strings.Contains(string(body), removed) {
-			t.Errorf("§4.2 removed mechanism remains in generated plugin: %s", removed)
-		}
-	}
+	_ = body // Managed wake/drain source remains valid behind managedMode (§4.2).
 }

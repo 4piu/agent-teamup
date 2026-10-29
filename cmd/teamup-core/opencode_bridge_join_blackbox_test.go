@@ -267,11 +267,8 @@ func agentMemberCount(t *testing.T, harness *runtimeHarness, projectPath string)
 }
 
 // The real bridge reports ready unjoined, creates no member until an explicit
-// join, and serves the mailbox: a send is admitted unread, the bridge pushes
-// its unchanged summary plus a separately prepared content candidate, the inbox
-// tool shows the message, and acknowledge marks exactly it. A joined session
-// reconnects on restart with no tool call and is woken again for mail still
-// unread; a different session never inherits the enrollment.
+// join and resumes that enrollment after bridge restart; another root session
+// cannot inherit it. P4d-own delivery oracles live in p4d_own_blackbox_test.go.
 func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process fixture")
@@ -294,16 +291,16 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	const otherID = "ses_other0123456789abcdefghi"
 
 	first := startOpenCodeBridge(t, harness, projectPath, sessionID, roomID)
-	if _, message := first.tool("chat.status", `{}`); !strings.Contains(message, "has not joined") {
+	if _, message := openCodeIdentityTool(first, "chat.status", `{}`); !strings.Contains(message, "has not joined") {
 		t.Fatalf("unjoined status = %q", message)
 	}
-	if onboard, _ := first.call("chat.onboard", `{}`); onboard["attached"] != false {
+	if onboard, _ := openCodeIdentityCall(first, "chat.onboard", `{}`); onboard["attached"] != false {
 		t.Fatalf("unjoined onboard = %v", onboard)
 	}
 	if count := agentMemberCount(t, harness, projectPath); count != 0 {
 		t.Fatalf("unjoined bridge created %d agent members", count)
 	}
-	joined, message := first.call("chat.join", `{"idempotency_key":"opencode-join-1"}`)
+	joined, message := openCodeIdentityCall(first, "chat.join", `{"idempotency_key":"opencode-join-1"}`)
 	if message != "" || joined["outcome"] != "joined_ready" || joined["access"] != "push" {
 		t.Fatalf("join = %v %q", joined, message)
 	}
@@ -315,35 +312,33 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if joinState.Intents != 1 || joinState.Revision < 1 {
 		t.Fatalf("join state after one join = %+v", joinState)
 	}
-	status, message := first.tool("chat.status", `{}`)
+	status, message := openCodeIdentityTool(first, "chat.status", `{}`)
 	if message != "" || !strings.Contains(status, `"member_id":"`+memberID+`"`) || strings.Contains(status, `"channel_ids"`) {
 		t.Fatalf("status after join = %q %q", status, message)
 	}
-	if onboard, _ := first.call("chat.onboard", `{}`); onboard["attached"] != true || len(onboard["attachment"].(map[string]any)) != 2 {
+	if onboard, _ := openCodeIdentityCall(first, "chat.onboard", `{}`); onboard["attached"] != true || len(onboard["attachment"].(map[string]any)) != 2 {
 		t.Fatalf("joined onboard carries more than identity: %v", onboard)
 	}
 
-	// A send returns at admission and leaves the entry unread; the bridge
-	// preserves the unread summary. The installed queue/steer wrapper submits
-	// only that summary, irrespective of the separate content candidate.
+	// §4.2 retires the summary-wake/drain oracle for own sessions. Delivery,
+	// Seen and replay are now the tagged P4dOwn cases. This case retains only
+	// explicit enrollment, startup resume and distinct-session isolation.
+	// Explicit read, acknowledge and agent-send properties remain independent
+	// of the retired summary-wake protocol; delivery is tested in P4dOwn.
 	channelID := blackboxChannelID(t, harness, projectPath, "global")
 	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
 		"--to", memberID, "--text", "Run the OpenCode mailbox fixture.", "--priority", "normal", "--json"), memberID)
-	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
-	if wake := first.nextWake(); wake.Prompt != summary || wake.Kind != "normal" {
-		t.Fatalf("wake = %+v, want %q normal", wake, summary)
-	}
 	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
-		t.Fatalf("read state after wake-up = %q", state)
+		t.Fatalf("read state before an accepted landing = %q", state)
 	}
-	inbox, message := first.tool("chat.inbox", `{}`)
+	inbox, message := openCodeIdentityTool(first, "chat.inbox", `{}`)
 	if message != "" || !strings.Contains(inbox, sent.Message.ID) || !strings.Contains(inbox, "Run the OpenCode mailbox fixture.") {
 		t.Fatalf("inbox = %q %q", inbox, message)
 	}
 	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
 		t.Fatalf("reading the inbox changed the read state to %q", state)
 	}
-	if receipt, message := first.tool("chat.acknowledge", `{"ids":["`+sent.Message.ID+`"]}`); message != "" || !strings.Contains(receipt, sent.Message.ID) {
+	if receipt, message := openCodeIdentityTool(first, "chat.acknowledge", `{"ids":["`+sent.Message.ID+`"]}`); message != "" || !strings.Contains(receipt, sent.Message.ID) {
 		t.Fatalf("acknowledge = %q %q", receipt, message)
 	}
 	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "acknowledged" {
@@ -353,25 +348,19 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	// The agent's own send is admitted without waiting for its recipient.
 	reply, _ := json.Marshal(map[string]any{"idempotency_key": "opencode-reply-1", "channel_id": channelID,
 		"recipient_member_ids": []string{sent.Message.SenderMemberID}, "text": "OPENCODE_MAILBOX_REPLY"})
-	if receipt, message := first.tool("chat.send", string(reply)); message != "" || !strings.Contains(receipt, `"message"`) {
+	if receipt, message := openCodeIdentityTool(first, "chat.send", string(reply)); message != "" || !strings.Contains(receipt, `"message"`) {
 		t.Fatalf("agent send = %q %q", receipt, message)
 	}
 	if history := harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json"); !strings.Contains(history, "OPENCODE_MAILBOX_REPLY") {
 		t.Fatalf("history = %s", history)
 	}
 
-	// A priority wake-up keeps its kind, for the plugin to steer.
-	pending := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
-		"--to", memberID, "--text", "Priority OpenCode mail.", "--priority", "urgent", "--json"), memberID)
-	if wake := first.nextWake(); wake.Kind != "priority" {
-		t.Fatalf("priority wake = %+v", wake)
-	}
 	first.close()
 
 	resumed := startOpenCodeBridge(t, harness, projectPath, sessionID, roomID)
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		onboard, _ := resumed.call("chat.onboard", `{}`)
+		onboard, _ := openCodeIdentityCall(resumed, "chat.onboard", `{}`)
 		if onboard["attached"] == true {
 			attachment, _ := onboard["attachment"].(map[string]any)
 			if attachment["member_id"] != memberID {
@@ -387,25 +376,66 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if after := readLiveJoinState(t, projectPath, "opencode", sessionID); after != joinState {
 		t.Fatalf("the startup reattach joined again: before=%+v after=%+v", joinState, after)
 	}
-	// The pending mail was covered by the wake-up the first bridge received,
-	// so the reattached session is not woken for it alone; the next batch
-	// announces both messages.
-	if state := blackboxReadState(t, harness, projectPath, pending.Message.ID, memberID); state != "unread" {
-		t.Fatalf("pending read state after resume = %q", state)
-	}
-	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
-		"--to", memberID, "--text", "Normal OpenCode mail after resume.", "--priority", "normal", "--json")
-	if wake := resumed.nextWake(); !strings.HasPrefix(wake.Prompt, "Teamup: 2 unread") {
-		t.Fatalf("resumed batch wake = %+v", wake)
-	}
 	resumed.close()
 
 	other := startOpenCodeBridge(t, harness, projectPath, otherID, roomID)
-	if _, message := other.tool("chat.status", `{}`); !strings.Contains(message, "has not joined") {
+	if _, message := openCodeIdentityTool(other, "chat.status", `{}`); !strings.Contains(message, "has not joined") {
 		t.Fatalf("a different session inherited the enrollment: %q", message)
 	}
 	other.close()
 	if count := agentMemberCount(t, harness, projectPath); count != 1 {
 		t.Fatalf("agent members = %d, want 1", count)
 	}
+}
+
+// Identity-only P3 membership reader for this bounded join/resume case. Other
+// legacy wake fixtures keep their recorded baseline until separately assigned.
+func openCodeIdentityResponse(b *openCodeBridge, method, payload string) copilotBridgeFrame {
+	b.t.Helper()
+	b.serial++
+	id := fmt.Sprintf("identity-%d", b.serial)
+	b.write(fmt.Sprintf(`{"version":1,"kind":"request","id":%q,"method":%q,"payload":%s}`, id, method, payload))
+	for {
+		f := b.frame()
+		if f.Kind == "event" && f.Method == "bridge.membership" {
+			var p struct {
+				Generation int            `json:"child_generation"`
+				Pin        map[string]any `json:"pinned_member"`
+			}
+			if json.Unmarshal(f.Payload, &p) != nil || p.Generation != 1 || len(p.Pin) != 1 {
+				b.t.Fatalf("invalid identity-only membership: %s", f.Payload)
+			}
+			member, ok := p.Pin["member_id"].(string)
+			if !ok || !strings.HasPrefix(member, "mem_") {
+				b.t.Fatalf("invalid member pin: %s", f.Payload)
+			}
+			b.memberships = append(b.memberships, f.Payload)
+			continue
+		}
+		if f.Kind == "response" && f.ID == id {
+			return f
+		}
+	}
+}
+func openCodeIdentityCall(b *openCodeBridge, method, payload string) (map[string]any, string) {
+	f := openCodeIdentityResponse(b, method, payload)
+	if f.Error != nil {
+		return nil, f.Error.Message
+	}
+	var v map[string]any
+	if json.Unmarshal(f.Payload, &v) != nil {
+		b.t.Fatalf("invalid %s response: %s", method, f.Payload)
+	}
+	return v, ""
+}
+func openCodeIdentityTool(b *openCodeBridge, method, payload string) (string, string) {
+	f := openCodeIdentityResponse(b, method, payload)
+	if f.Error != nil {
+		return "", f.Error.Message
+	}
+	var v string
+	if json.Unmarshal(f.Payload, &v) != nil {
+		b.t.Fatalf("invalid %s response: %s", method, f.Payload)
+	}
+	return v, ""
 }
