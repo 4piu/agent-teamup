@@ -138,3 +138,131 @@ func TestP6H1HistoryOrderAndPaging(t *testing.T) {
 		t.Errorf("second page: want the remaining 2 (pause, create), has_more false: %+v", second)
 	}
 }
+
+func (r *p6Room) reportRunning(h *fakeHost, member string) {
+	r.f.t.Helper()
+	rep := h.call(http.MethodPut, "/v1/hosts/self/workers/"+member, map[string]any{
+		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
+		"context": nil, "quota": []any{}, "recovering_since": nil,
+	})
+	if rep.Status != http.StatusNoContent {
+		r.f.t.Fatalf("worker report from %s = %d %s, want 204", h.pluginID, rep.Status, rep.Body)
+	}
+}
+
+func has(h *fakeHost, id string) bool {
+	for _, cmd := range h.pending() {
+		if cmd.CommandID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// A4 and C-22 (R-4, R-9, R-14, R-15): two hosts are both listed; a worker
+// reported by the second host has its next command sent there, not to the
+// host that created it.
+func TestP6C22WorkerMovedToAnotherHost(t *testing.T) {
+	r := newP6Room(t)
+	other := r.f.installFakeHost("fu.host2", "Second Host", "claude-stream-json")
+	other.report()
+	var hosts struct {
+		Hosts []struct {
+			HostID string `json:"host_id"`
+		} `json:"hosts"`
+	}
+	r.f.do(http.MethodGet, "/v1/hosts", r.owner, nil).decode(t, &hosts)
+	if len(hosts.Hosts) != 2 {
+		t.Errorf("A4: both connected hosts are listed, got %+v", hosts)
+	}
+	c := r.create("c22-worker")
+	r.reportRunning(r.host, c.MemberID)
+	r.reportRunning(other, c.MemberID)
+	var stop p6Command
+	r.command(c.MemberID, "stop", nil).decode(t, &stop)
+	if !has(other, stop.CommandID) || has(r.host, stop.CommandID) {
+		t.Errorf("the next command goes to the host of the latest report (Second Host) only")
+	}
+	res := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+stop.CommandID+":result", map[string]any{"outcome": "done", "text": ""})
+	if res.Status != http.StatusConflict || res.code() != "not_this_host: This command was sent to another host." {
+		t.Errorf("a result from the host the command wasn't sent to: want 409 not_this_host, got %d %s", res.Status, res.Body)
+	}
+}
+
+// C-9, C-21, F18 (R-31, R-10): the host's remove result carries RemoveResult;
+// a failed remove may later become done under the same command ID; a failed
+// stop may not.
+func TestP6C9RemoveResultAndRetry(t *testing.T) {
+	r := newP6Room(t)
+	c := r.create("c9-worker")
+	r.reportRunning(r.host, c.MemberID)
+	var remove p6Command
+	r.command(c.MemberID, "remove", map[string]any{"conversation": "keep"}).decode(t, &remove)
+	failed := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+remove.CommandID+":result", map[string]any{
+		"outcome": "failed", "text": "Removing c9-worker: the folder is busy", "result": map[string]any{"type": "remove", "conversation": "unchanged", "reason": "the folder is busy"}})
+	if failed.Status != http.StatusNoContent {
+		t.Fatalf("failed remove result = %d %s", failed.Status, failed.Body)
+	}
+	done := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+remove.CommandID+":result", map[string]any{
+		"outcome": "done", "text": "", "result": map[string]any{"type": "remove", "conversation": "kept"}})
+	if done.Status != http.StatusNoContent {
+		t.Errorf("for remove only, failed may be replaced by done under the same command: %d %s", done.Status, done.Body)
+	}
+	var cmd p6Command
+	r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+remove.CommandID, r.owner, nil).decode(t, &cmd)
+	if cmd.State != "done" {
+		t.Errorf("the remove ends done: %+v", cmd)
+	}
+	d := r.create("c9-other")
+	r.reportRunning(r.host, d.MemberID)
+	var stop p6Command
+	r.command(d.MemberID, "stop", nil).decode(t, &stop)
+	r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+stop.CommandID+":result", map[string]any{"outcome": "failed", "text": "could not stop"})
+	again := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+stop.CommandID+":result", map[string]any{"outcome": "done", "text": ""})
+	if again.Status != http.StatusConflict || again.code() != "result_conflict: This command already has a different result." {
+		t.Errorf("only remove may go failed → done; a stop gives 409 result_conflict, got %d %s", again.Status, again.Body)
+	}
+}
+
+// C14 (R-44, D-R7): a sender without the right over the worker is refused
+// `You can't control this worker.`, before every other check.
+func TestP6C14CommandFromSomeoneNotAllowed(t *testing.T) {
+	r := newP6Room(t)
+	c := r.create("c14-worker")
+	r.f.enroll("p6-c14-agent", "p6-c14-agent")
+	conn := r.f.connect("p6-c14-agent", "p6-c14-agent", nil)
+	res := r.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", conn.Handle, map[string]any{"kind": "stop", "args": map[string]any{}, "idempotency_key": "p6-c14-stop"})
+	expectRefusal(t, "stop from a member without the right", res, http.StatusForbidden, "forbidden", "You can't control this worker.")
+	for _, cmd := range r.host.pending() {
+		if cmd.Kind == "stop" {
+			t.Errorf("a refused command never reaches the host: %+v", cmd)
+		}
+	}
+}
+
+// I1 (R-36): the worker object is null until the first report, then carries
+// exactly the interface's fields.
+func TestP6I1WorkerObject(t *testing.T) {
+	r := newP6Room(t)
+	c := r.create("i1-worker")
+	var before map[string]json.RawMessage
+	r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &before)
+	if raw, ok := before["worker"]; !ok || string(raw) != "null" {
+		t.Errorf("before the first report the member's worker is null: %s", raw)
+	}
+	r.reportRunning(r.host, c.MemberID)
+	var after map[string]json.RawMessage
+	r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &after)
+	var worker map[string]json.RawMessage
+	if json.Unmarshal(after["worker"], &worker) != nil {
+		t.Fatalf("after the report the member has a worker object: %s", after["worker"])
+	}
+	want := []string{"adapter", "effort", "host_id", "model", "quota", "reason", "reported_at", "state", "sub_state"}
+	var got []string
+	for k := range worker {
+		got = append(got, k)
+	}
+	if strings.Join(sorted(got), ",") != strings.Join(want, ",") {
+		t.Errorf("the worker object has exactly %v, got %v", want, sorted(got))
+	}
+}
