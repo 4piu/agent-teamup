@@ -397,16 +397,42 @@ func (r *p4cOwnRoom) checkStderr(text string) {
 	}
 }
 
-// status returns the text of the status tool.
-func (r *p4cOwnRoom) status() string {
+// tool calls one of the connector's tools for the thread and returns its text.
+func (r *p4cOwnRoom) tool(name string, arguments map[string]any) string {
 	r.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	result, err := r.client.CallTool(ctx, &mcp.CallToolParams{Name: "status", Meta: mcp.Meta{"threadId": p4cOwnSubject}, Arguments: map[string]any{}})
+	result, err := r.client.CallTool(ctx, &mcp.CallToolParams{Name: name, Meta: mcp.Meta{"threadId": p4cOwnSubject}, Arguments: arguments})
 	if err != nil || result == nil || result.IsError {
-		r.t.Fatalf("status: %+v %v", result, err)
+		r.t.Fatalf("%s: %+v %v", name, result, err)
 	}
 	return externalMailboxMCPText(r.t, result)
+}
+
+// status returns the text of the status tool.
+func (r *p4cOwnRoom) status() string { return r.tool("status", map[string]any{}) }
+
+// sendAPI sends a normal message as the operator through POST /v1/messages,
+// for texts over the CLI's 64 KiB --text bound.
+func (r *p4cOwnRoom) sendAPI(text string) string {
+	r.t.Helper()
+	api := newExternalAPIClient(externalStatus(r.t, r.harness, r.project).SocketPath)
+	operator, _ := externalOperator(r.t, api, true)
+	body, err := json.Marshal(map[string]any{"channel_id": r.channel, "recipient_member_ids": []string{r.member}, "priority": "normal",
+		"content": map[string]any{"format": "text/plain", "text": text}})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	code, data := api.request(r.t, "POST", "/v1/messages", string(body), operator, map[string]string{"Idempotency-Key": fmt.Sprintf("p4c-own-%d", time.Now().UnixNano())})
+	var sent struct {
+		Message struct {
+			ID string `json:"id"`
+		} `json:"message"`
+	}
+	if code != 201 || json.Unmarshal(data, &sent) != nil || sent.Message.ID == "" {
+		r.t.Fatalf("fixture precondition: API send: %d %.300s", code, data)
+	}
+	return sent.Message.ID
 }
 
 func countCalls(calls []p4cOwnCall, part string) int {
@@ -652,7 +678,7 @@ func TestP4cOwnCapacityBoundary(t *testing.T) {
 		body := fmt.Sprintf("edge-%d-", size)
 		body += strings.Repeat("e", size-overhead-len(body))
 		before := len(r.queueCalls())
-		r.send(body, "")
+		r.sendAPI(body) // over the CLI's 64 KiB --text bound
 		calls := r.waitCalls(before+1, 20*time.Second)
 		msg := calls[before].message
 		r.checkHandOver(calls[before])
@@ -744,5 +770,41 @@ func TestP4cOwnStatusRecentProblems(t *testing.T) {
 	i, j := strings.Index(after, newer), strings.Index(after, older)
 	if i < 0 || j < 0 || i > j {
 		t.Errorf("`Recent problems:` lists the last lines newest first; got:\n%s", after)
+	}
+}
+
+// R-42 on this route, replacing the withdrawn wake tests
+// TestCodexNormalWakeAfterAcknowledgedHeldHintBlackBox and
+// TestCodexBYOCNormalWakeAfterDroppedStaleHintBlackBox: mail the agent reads
+// whole (message tool) and acknowledges before its window closes is never
+// handed to codex; the next message is still handed over once; server.log
+// holds no message body.
+func TestP4cOwnReadAheadNeverLands(t *testing.T) {
+	r := newP4cOwnRoom(t, "p4c-own-ahead", map[string]int64{"normal_delay_ms": 5000})
+	first := r.send("p4c-ahead-read-first", "")
+	if text := r.tool("message", map[string]any{"id": first}); !strings.Contains(text, "p4c-ahead-read-first") {
+		t.Fatalf("fixture precondition: the message tool shows the whole body: %.300s", text)
+	}
+	r.tool("acknowledge", map[string]any{"ids": []string{first}})
+	time.Sleep(8 * time.Second)
+	if n := len(r.queueCalls()); n != 0 {
+		t.Fatalf("mail read whole before its landing must never be handed over; %d codex calls: %.300q", n, r.queueCalls()[0].message)
+	}
+	r.send("p4c-ahead-next", "")
+	calls := r.waitCalls(1, 15*time.Second)
+	r.checkHandOver(calls[0])
+	if !strings.Contains(calls[0].message, "p4c-ahead-next") || strings.Contains(calls[0].message, "p4c-ahead-read-first") {
+		t.Errorf("the next message is handed over, without the one read ahead: %.400q", calls[0].message)
+	}
+	time.Sleep(4 * time.Second)
+	if n := len(r.queueCalls()); n != 1 {
+		t.Errorf("exactly one hand-over, got %d", n)
+	}
+	server, err := os.ReadFile(filepath.Join(r.project, ".teamup", "logs", "server.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(server), "p4c-ahead-") {
+		t.Errorf("server.log holds a message body")
 	}
 }
