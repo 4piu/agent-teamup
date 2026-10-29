@@ -14,9 +14,8 @@ func AssertToolSurface(t *testing.T, tools []*mcp.Tool, extras ...string) {
 		// Coordinator room administration, offered to every agent; the core refuses workers.
 		"create_channel": true, "update_channel": true, "set_instruction": true, "set_channel_agents": true, "archive_channel": true,
 		"set_room_instructions": true,
-		// Managed-worker conversation and direct messages, offered to every agent; the core refuses all but coordinators.
-		"worker_conversation": true, "worker_message": true,
-		"worker_add": true, "worker_remove": true, "worker_clear": true, "worker_compact": true,
+		// Worker tools (P6-1 S12, system/connector-tools.yaml), offered to every agent; the core refuses all but coordinators.
+		"hosts": true, "worker_create": true, "worker_command": true, "worker_history": true,
 		// Reactions, offered to every agent; they notify and wake no one.
 		"react_add": true, "react_remove": true, "reactions": true,
 		// Q&A batches, offered to every agent.
