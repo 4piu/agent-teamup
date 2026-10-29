@@ -196,7 +196,8 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
 		ChannelDeleteBarrier:  server.pluginHost.PrepareChannelDelete,
-		EventBatchWindow:      server.eventBatchWindow,
+		Ready:                 server.isReady, Gate: server.gate,
+		EventBatchWindow: server.eventBatchWindow,
 	})
 	if err != nil {
 		return err
