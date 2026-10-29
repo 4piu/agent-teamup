@@ -46,7 +46,7 @@ export async function p6Fixture(page: Page) {
       let command = [...fixture.commands.values()].find(item => (item as any).key === sent.idempotency_key);
       if (!command) {command = p6Command(sent.kind, sent.args, `wcmd_browser_${fixture.commands.size + 1}`); Object.defineProperty(command, "key", {value:sent.idempotency_key}); fixture.commands.set(command.command_id, command);}
       if (fixture.loseNext) {fixture.loseNext = false; return route.abort("failed");}
-      return route.fulfill({status:202, json:{member_id:command.member_id, command}});
+      return route.fulfill({status:201, json:{member_id:command.member_id, command}});
     }
     if (request.method() === "GET" && path.startsWith("/workers/mem_created/commands")) {
       fixture.reads.push(path);
