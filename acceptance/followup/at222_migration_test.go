@@ -25,12 +25,13 @@ import (
 // core refuses an older store by design and that stays (contract 8c2029c).
 
 type at222Shape struct {
-	counts   map[string]int      // table -> rows, for agent_members, messages and every table referencing messages
-	columns  map[string][]string // table -> ordered column names
-	objects  map[string]string   // index/trigger name -> normalised SQL
-	fts      map[string][]int64  // search word -> message_fts rowids
-	fkCheck  int
-	hasTable map[string]bool
+	counts    map[string]int      // table -> rows, for agent_members, messages and every table referencing messages
+	columns   map[string][]string // table -> ordered column names
+	objects   map[string]string   // index/trigger name -> normalised SQL
+	fts       map[string][]int64  // search word -> message_fts rowids
+	fkCheck   int
+	populated map[string]int // messages rows with the column set
+	hasTable  map[string]bool
 }
 
 var at222Space = regexp.MustCompile(`\s+`)
@@ -42,7 +43,7 @@ func at222Read(t *testing.T, path string, words []string) at222Shape {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	s := at222Shape{counts: map[string]int{}, columns: map[string][]string{}, objects: map[string]string{}, fts: map[string][]int64{}, hasTable: map[string]bool{}}
+	s := at222Shape{populated: map[string]int{}, counts: map[string]int{}, columns: map[string][]string{}, objects: map[string]string{}, fts: map[string][]int64{}, hasTable: map[string]bool{}}
 	all := at222Strings(t, db, `SELECT name FROM sqlite_master WHERE type = 'table'`)
 	for _, n := range all {
 		s.hasTable[n] = true
@@ -62,6 +63,13 @@ func at222Read(t *testing.T, path string, words []string) at222Shape {
 			t.Fatalf("count %s: %v", n, err)
 		}
 		s.counts[n] = c
+	}
+	for _, col := range []string{"reply_to_message_id", "reply_by_us", "regarding_message_id"} {
+		var c int
+		if err := db.QueryRow(`SELECT count(*) FROM messages WHERE "` + col + `" IS NOT NULL`).Scan(&c); err != nil {
+			t.Fatalf("count messages with %s: %v", col, err)
+		}
+		s.populated[col] = c
 	}
 	for _, n := range []string{"agent_members", "messages"} {
 		s.columns[n] = at222Strings(t, db, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, n)
@@ -159,7 +167,14 @@ func TestAT222T8Migration(t *testing.T) {
 	r := f.p4JSON("POST", "/v1/messages", a.handle, map[string]any{"channel_id": ch, "recipient_member_ids": []string{f.humanID(human)}, "priority": "normal", "reply_to_message_id": first,
 		"content": map[string]any{"format": "text/plain", "text": "t8 a answers"}})
 	if r.status != 201 {
-		t.Logf("AT222_SETUP: the reply to %s was refused (%d %s); the store is populated without it", first, r.status, r.body)
+		t.Fatalf("AT222_SETUP_FAILURE: the reply to %s was refused (%d %s)", first, r.status, r.body)
+	}
+	// An attachment and a reaction, so the tables that reference messages are populated.
+	if m := f.post(human, ch, a.id, "t8 marmoset attachment", []byte("t8 attached file")); len(m.Attachments) == 0 {
+		t.Fatalf("AT222_SETUP_FAILURE: the attachment send returned no attachment")
+	}
+	if rr := f.p4JSON("POST", "/v1/messages/"+first+"/reactions", human, map[string]any{"emoji": "👍"}); rr.status != 200 && rr.status != 201 && rr.status != 204 {
+		t.Fatalf("AT222_SETUP_FAILURE: the reaction: %d %s", rr.status, rr.body)
 	}
 	mb := f.at222Member(human, b.id)
 	dr := f.p4JSON("POST", "/v1/members/"+b.id+":dismiss", f.operator(), map[string]any{"expected_revision": mb.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "t8-dismiss"})
@@ -205,6 +220,23 @@ func TestAT222T8Migration(t *testing.T) {
 	was, now := at222Read(t, before, words), at222Read(t, after, words)
 	if was.counts["messages"] < 4 || was.counts["agent_members"] < 3 {
 		t.Fatalf("AT222_SETUP_FAILURE: the populated store is too small: %v", was.counts)
+	}
+	// Positive preconditions (Rex, 20:29): the relationships the contract names exist at the base.
+	for _, col := range []string{"reply_to_message_id", "reply_by_us", "regarding_message_id"} {
+		if was.populated[col] == 0 {
+			t.Fatalf("AT222_SETUP_FAILURE: no message at the base has %s set; the store does not exercise that relationship (%v)", col, was.populated)
+		}
+	}
+	for _, kind := range []string{"attach", "reaction"} {
+		found := false
+		for table, n := range was.counts {
+			if strings.Contains(table, kind) && n > 0 {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("AT222_SETUP_FAILURE: no populated table named like %q references messages at the base (%v)", kind, was.counts)
+		}
 	}
 	if !reflect.DeepEqual(was.counts, now.counts) {
 		t.Errorf("AT222_PRODUCT_FAILURE: row counts changed: %v then %v", was.counts, now.counts)
