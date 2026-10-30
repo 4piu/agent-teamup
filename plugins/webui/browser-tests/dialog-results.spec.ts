@@ -67,7 +67,7 @@ test("P6 R-11/R-46: delayed admission freezes every control and sends one comman
   await expect.poll(async () => (await (await request.get(`${mock}/test/held-commands`)).json()).held).toBe(1);
   await expectFrozen(dialog); await tryToChange(page,dialog,request);
   await request.post(`${mock}/test/release-held-command`);
-  await expect(dialog.getByRole("status")).toContainText("Creating first agent…");
+  await expect(dialog.getByRole("status").filter({hasText:"Waiting for the host"})).toContainText("Creating first agent…");
   const sent = await posts(request); expect(sent).toHaveLength(1); expect(sent[0].args).toMatchObject({template:"claude",display_name:"first agent"});
   await finish(request); await expect(dialog).toHaveCount(0); expect(await posts(request)).toHaveLength(1);
 });
@@ -110,7 +110,7 @@ test("P6 R-46: cancelling a failure sends nothing; reopening requires a delibera
 
 test("P6 R-46: pending add stays frozen until done with no duplicate", async ({page,request}) => {
   await load(page); const dialog = await addAgent(page); await start(dialog,"pending");
-  await expect(dialog.getByRole("status")).toContainText("Creating pending…"); await expectFrozen(dialog); await tryToChange(page,dialog,request);
+  await expect(dialog.getByRole("status").filter({hasText:"Waiting for the host"})).toContainText("Creating pending…"); await expectFrozen(dialog); await tryToChange(page,dialog,request);
   await finish(request); await expect(dialog).toHaveCount(0); expect(await posts(request)).toHaveLength(1);
 });
 
@@ -211,7 +211,7 @@ for (const colorScheme of ["light","dark"] as const) for (const width of [undefi
     await expect(dialog.getByRole("alert")).toHaveText(failure); await shoot(dialog,"create-failed");
     await dialog.getByRole("button", {name:"Create",exact:true}).click(); await expect(dialog.getByRole("alert")).toHaveText(unknown); await shoot(dialog,"create-unknown");
     await dialog.getByRole("button", {name:"Cancel",exact:true}).click(); dialog = await addAgent(page); await start(dialog,"Reviewer");
-    await expect(dialog.getByRole("status")).toContainText("Creating Reviewer…"); await shoot(dialog,"create-pending"); await finish(request); await expect(dialog).toHaveCount(0);
+    await expect(dialog.getByRole("status").filter({hasText:"Waiting for the host"})).toContainText("Creating Reviewer…"); await shoot(dialog,"create-pending"); await finish(request); await expect(dialog).toHaveCount(0);
     dialog = await changeModel(page); await dialog.getByRole("button", {name:"Change model",exact:true}).click();
     await expect(dialog.getByRole("alert")).toContainText("this worker's app cannot change models"); await shoot(dialog,"model-command-failed");
   });

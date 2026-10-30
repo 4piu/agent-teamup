@@ -19,7 +19,9 @@ export async function p6Fixture(page: Page) {
   await page.request.post(`${mock}/test/seed-demo`);
   const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();
   for (const members of [snapshot.members, snapshot.live.members]) for (const member of members) {
-    delete member.delivery_paused; member.mail_paused = false; member.worker = null;
+    delete member.delivery_paused;
+    if (member.kind === "agent") member.mail_paused = false; else delete member.mail_paused;
+    member.worker = null;
   }
   await page.request.post(`${mock}/test/snapshot`, {data:snapshot});
   const fixture = {

@@ -52,7 +52,18 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
     assert.ok(host.report.default_folder.startsWith("/"));
     const config = (await api("config")).body; assert.ok(Object.keys(config.templates).length > 0);
     const roster = (await api("members")).body;
-    for (const member of roster.members) {assert.equal(typeof member.mail_paused, "boolean"); assert.ok("worker" in member); assert.ok(!("delivery_paused" in member));}
+    const checkMembers = members => {
+      assert.ok(members.some(member => member.kind === "human"), "exercise the human branch");
+      assert.ok(members.some(member => member.kind === "agent"), "exercise the agent branch");
+      for (const member of members) {
+        if (member.kind === "human") assert.ok(!("mail_paused" in member), "published Member: mail_paused absent for humans");
+        else assert.equal(typeof member.mail_paused, "boolean", "published Member: agent mail_paused required even when false");
+        assert.ok("worker" in member); assert.ok(!("delivery_paused" in member));
+      }
+    };
+    checkMembers(roster.members);
+    const snapshot = (await api("snapshot")).body;
+    checkMembers(snapshot.members); checkMembers(snapshot.live.members);
     const worker = roster.members.find(member => member.id === "mem_worker1");
     assert.deepEqual((await api("workers/open-commands")).body, {items:[], has_more:false});
     assert.equal(worker.worker.adapter, "opencode-service");

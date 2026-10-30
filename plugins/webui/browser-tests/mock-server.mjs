@@ -17,8 +17,8 @@ const defaultAttachmentLimits = {max_message_bytes: 16384, max_attachment_bytes:
 let attachmentLimits = {...defaultAttachmentLimits};
 let attachmentFiles = new Map();
 const members = [
-  {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",runtime: null, activity:null,mail_paused:false,worker:null,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now},
-  {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,mail_paused:false,worker:null,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now}
+  {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",runtime: null, activity:null,worker:null,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now},
+  {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,worker:null,last_online_at:now,control_mode:null,avatar_seed:null,revision:1,created_at:now,updated_at:now}
 ];
 const live = {members: structuredClone(members), runtime: {state: "ready"}};
 for (const list of [members, live.members]) for (const member of list) member.human_status = {state: "available", automatic: false, updated_at: now};

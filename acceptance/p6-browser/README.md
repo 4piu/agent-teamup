@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-30: Alice msg_86b4mf09g5v9gwn385fa79yccr: shared/default/demo/P6 fixture humans now omit mail_paused; agents retain a boolean. The shared protocol test asserts both branches in members/snapshot/live. It failed first on human presence; corrected human assertions now pass before a second product blocker: R-47 open-commands is absent from the exact candidate browser proxy/allowlist (real authenticated request also 404). The partial caller gate stopped with 113 passed, 29 failed, one interrupted, one explicit skip and 1532 unrun; those are invalid-fixture diagnostic results, not acceptance. Narrowed three pending-status locators to the command status (Waiting for the host), preserving exact Creating texts and all remaining assertions, after R-46a added the independent choice status. No old-head browser retry.
+
 - 2026-10-30: 895b04b6 real acceptance blocked: canonical human snapshot omits mail_paused, but committed browser validation requires it for every member and rejects the whole room (state.ts:49–52,595; member_json.go:23–24,39). Desktop/phone evidence in logs/P6/browser-895b04b6; dependent worker/task-walk oracles remain unreached. Corrected new real fixture GET locators to the authenticated API address actually used by the tab, since pairing restores the public visible URL. No product fix and no acceptance retry. Full caller gate remains in progress.
 
 - 2026-10-30: real fixture-host install initially stopped on config-defaults directory permissions before any page assertion. Matched the existing Go fixture 0700 directory/0600 config setup; tightened new cases to published Creating text and the separate dismissal route before execution. First failure retained.

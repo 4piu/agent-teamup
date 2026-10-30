@@ -23,7 +23,7 @@ const activity = (status) => ({status, reason: null, observed_at: now, historica
 function member(id, kind, name, extra = {}) {
   return {id, kind, display_name: name, membership: "active", presence: "online", runtime: null, activity: null,
     human_status: kind === "human" ? {state: "available", automatic: false, updated_at: now} : null,
-    mail_paused: false, worker: null, last_online_at: now, control_mode: null, revision: 1, authority_epoch: 1, created_at: now, updated_at: now, ...extra};
+    ...(kind === "agent" ? {mail_paused: false} : {}), worker: null, last_online_at: now, control_mode: null, revision: 1, authority_epoch: 1, created_at: now, updated_at: now, ...extra};
 }
 const channel = (id, name, description, global = false) =>
   ({id, name, description, global, status: "active", revision: 1, created_at: now, updated_at: now});
