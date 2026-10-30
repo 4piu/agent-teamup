@@ -69,6 +69,22 @@ func newP63Room(t *testing.T, gate bool) *p63Room {
 			}
 			bin = filepath.Join(wrap, "opencode")
 		}
+		// The fixture gives the room empty HOME/XDG roots; OpenCode must see the
+		// owner's signed-in install (AGENTS §7: scratch folder, own sessions only,
+		// sign-in untouched). Only O-16 swaps in an empty home.
+		var env []string
+		for _, kv := range f.env {
+			if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "XDG_") {
+				continue
+			}
+			env = append(env, kv)
+		}
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "XDG_") {
+				env = append(env, kv)
+			}
+		}
+		f.env = env
 		section["opencode_binary"] = bin
 		templates["opencode-worker"] = map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access"}
 	}
