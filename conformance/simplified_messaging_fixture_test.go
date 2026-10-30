@@ -96,21 +96,21 @@ func (room *simplifiedFixtureRoom) currentFence() map[string]any {
 //     pause subtest; a fence now suppresses wake-ups and cancels nothing.
 //   - "clear replay preserves subsequent arrivals", "clear excludes executing
 //     input": the queue:clear route is gone.
+//
+// P4f removed the wake route, so the pause and offline subtests lost their
+// wake-up assertions (obsolete, P4f contract); their mail oracles stay.
 func TestSimplifiedMessagingExternalOrderedCuts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("external public connector fixture")
 	}
 	harness := newConformanceHarness(t)
-	t.Run("pause fence gates wakes without cancelling unread mail", func(t *testing.T) {
+	t.Run("pause fence cancels no unread mail", func(t *testing.T) {
 		room := newSimplifiedFixtureRoom(t, harness, "simplified-pause")
 		room.publish("ready")
 		paused := room.fence("fence-deliveries", room.currentFence()["revision"], "pause-cut")
 		first := stringField(t, admittedMessage(t, room.send("paused-1", "first while paused"), room.member), "id")
 		second := stringField(t, admittedMessage(t, room.send("paused-2", "second while paused"), room.member), "id")
 		room.fence("release-deliveries", paused["revision"], "pause-cut")
-		// The release's reset is the first submission: in stream order, no
-		// admission wake-up preceded it while the fence held.
-		assertWake(t, waitWakes(t, room.fixture, "alpha", 1)[0], "normal", "reset", "start", 2, 0)
 		messages := inboxMessages(t, room.fixture.readInbox("alpha"))
 		if len(messages) != 2 || messages[0]["id"] != first || messages[1]["id"] != second ||
 			messages[0]["content"].(map[string]any)["text"] != "first while paused" {
@@ -122,14 +122,13 @@ func TestSimplifiedMessagingExternalOrderedCuts(t *testing.T) {
 			}
 		}
 	})
-	t.Run("offline recipient keeps unread mail and is woken on reattach", func(t *testing.T) {
+	t.Run("offline recipient keeps unread mail across reattach", func(t *testing.T) {
 		room := newSimplifiedFixtureRoom(t, harness, "simplified-offline")
 		room.publish("ready")
 		room.offline()
 		id := stringField(t, admittedMessage(t, room.send("offline-1", "sent while offline"), room.member), "id")
 		room.reconnect()
 		room.publish("ready-again")
-		assertWake(t, waitWakes(t, room.fixture, "alpha", 1)[0], "normal", "reset", "start", 1, 0)
 		if ids := inboxIDs(t, room.fixture.readInbox("alpha")); len(ids) != 1 || ids[0] != id {
 			t.Fatalf("inbox after reattach=%v", ids)
 		}

@@ -290,7 +290,8 @@ type frame struct {
 
 // ledger records every frame of one /v1/events stream. It is the scripted
 // consumer's received-frame count: config.changed durable events, and any
-// frame that would start a model turn (mailbox.wake).
+// mailbox.wake frame. P4f removed that frame type; the count stays as the
+// check that config events never bring back a frame that starts a turn.
 type ledger struct {
 	mu     sync.Mutex
 	frames []frame
@@ -384,7 +385,8 @@ func (l *ledger) configChanged() int {
 	return n
 }
 
-// turnStarts counts frames that start a model turn: the content-free wake.
+// turnStarts counts frames that started a model turn before P4f: the
+// content-free wake, which P4f removed. It must stay zero.
 func (l *ledger) turnStarts() int { return l.count("mailbox.wake") }
 
 func (l *ledger) lastConfigChanged() string {

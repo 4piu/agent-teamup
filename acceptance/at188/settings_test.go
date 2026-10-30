@@ -21,12 +21,14 @@ import (
 )
 
 // These are frozen field names, not values read from product defaults at test time.
-// roomFields is the integer room-value set after P2: the 26 values the base
-// carried, minus the nine settings the contract removes (D13).
-var roomFields = strings.Fields(`wake_retry_min_ms wake_retry_max_ms idle_timeout_ms max_message_bytes max_tool_result_bytes wake_inbox_bytes max_attachment_bytes max_message_attachments excerpt_bytes normal_delay_ms low_delay_ms amend_ms max_amendments service_change_rate_per_s service_change_burst event_batch_window_ms reply_grace_ms`)
+// roomFields is the integer room-value set after P4f: the 26 values the base
+// carried, minus the nine settings P2 removes (D13) and the five wake settings
+// P4f removes.
+var roomFields = strings.Fields(`idle_timeout_ms max_message_bytes max_tool_result_bytes max_attachment_bytes max_message_attachments excerpt_bytes normal_delay_ms low_delay_ms service_change_rate_per_s service_change_burst event_batch_window_ms reply_grace_ms`)
 
-// removedFields are the nine keys P2 D13 removes; none may appear anywhere.
-var removedFields = strings.Fields(`watch_inline_observation_ms watch_decision_deadline_ms jobs_running_per_owner jobs_running_per_room notice_budget_per_owner job_retention_hours recovery_backoff_min_ms recovery_backoff_max_ms operation_queue_capacity`)
+// removedFields are the nine keys P2 D13 removes and the five wake settings P4f
+// removes; none may appear anywhere.
+var removedFields = strings.Fields(`watch_inline_observation_ms watch_decision_deadline_ms jobs_running_per_owner jobs_running_per_room notice_budget_per_owner job_retention_hours recovery_backoff_min_ms recovery_backoff_max_ms operation_queue_capacity wake_retry_min_ms wake_retry_max_ms wake_inbox_bytes amend_ms max_amendments`)
 
 // startOnly are the keys P2 D8 says apply only at the next start.
 var startOnly = map[string]bool{"idle_timeout_ms": true, "event_batch_window_ms": true, "on_demand": true}

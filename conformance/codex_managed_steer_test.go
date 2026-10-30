@@ -13,6 +13,10 @@ import (
 
 // This black-box test verifies busy priority steering, idle normal start and
 // a busy normal wake waiting for idle on the same managed conversation.
+// Ratchet integration (P4f F-5, owner 2026-10-30): managed Codex gets no mail
+// on redesign after P4f until P6-2a moves it onto the managed link and the
+// landing port. Mechanism: wake route removed by P4f before its replacement.
+// Nothing restores it here; P6-2a rebuilds these cases.
 func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping managed Codex steer process conformance in short mode")

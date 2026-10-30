@@ -108,7 +108,7 @@ func newRoom(t *testing.T) *room {
 		t.Fatalf("scratch install: %v\n%s", err, output)
 	}
 	r.must("connector", "claude", "install")
-	r.set(map[string]any{"max_message_bytes": 1024, "max_message_attachments": 1, "normal_delay_ms": 0, "amend_ms": 0, "max_amendments": 0, "dormant_probe_interval_ms": 250})
+	r.set(map[string]any{"max_message_bytes": 1024, "max_message_attachments": 1, "normal_delay_ms": 0, "dormant_probe_interval_ms": 250})
 	r.must("server", "up", "-d")
 	t.Logf("scratch room: %s; binary: %s", root, binary)
 	return r

@@ -63,9 +63,8 @@ func startFailureRig(t *testing.T, name, scenario string) *failureRig {
 	}
 	harness.env = replaceEnvironment(harness.env, "CODEX_HOME="+codexHome, "PATH="+fixtureBin+":"+os.Getenv("PATH"))
 	project := harness.project(t, name)
-	// Short backoff so the schedule is observable: 1 s, 2 s, 4 s, ... up to 60 s.
-	setProjectIntSetting(t, project, "wake_retry_min_ms", 1000)
-	setProjectIntSetting(t, project, "wake_retry_max_ms", 60000)
+	// P4f removes wake_retry_min_ms and wake_retry_max_ms (refused keys, p4f.yaml
+	// removed_settings), so the scenario no longer sets them.
 	harness.run(t, project, "server", "up", "-d")
 	harness.installBundle(t, project, manifestPath)
 	configPath := filepath.Join(pluginDirectory, "config.json")
@@ -213,6 +212,10 @@ func reasonOf(t *testing.T, activity map[string]any) map[string]any {
 }
 
 // AS-1: a worker's turn fails with "model at capacity"; messages arrive; the provider recovers. (Without notices.)
+// Ratchet integration (P4f F-5, owner 2026-10-30): managed Codex gets no mail
+// on redesign after P4f until P6-2a moves it onto the managed link and the
+// landing port. Mechanism: wake route removed by P4f before its replacement.
+// Nothing restores it here; P6-2a rebuilds these cases.
 func TestTurnFailureAS1TemporaryFailureRetriesAndRecovers(t *testing.T) {
 	rig := startFailureRig(t, "as1", `{"version":1,"methods":{"turn/start":["complete","fail_server_overloaded","fail_server_overloaded","complete"]}}`)
 	first := rig.send(t, "first message")
@@ -250,6 +253,10 @@ func TestTurnFailureAS1TemporaryFailureRetriesAndRecovers(t *testing.T) {
 }
 
 // AS-2: a worker's turn fails with an authentication error: Unavailable with the reason and no automatic retry.
+// Ratchet integration (P4f F-5, owner 2026-10-30): managed Codex gets no mail
+// on redesign after P4f until P6-2a moves it onto the managed link and the
+// landing port. Mechanism: wake route removed by P4f before its replacement.
+// Nothing restores it here; P6-2a rebuilds these cases.
 func TestTurnFailureAS2PermanentFailureHasNoAutomaticRetry(t *testing.T) {
 	rig := startFailureRig(t, "as2", `{"version":1,"methods":{"turn/start":["complete","fail_unauthorized","complete"]}}`)
 	message := rig.send(t, "needs a sign-in")
@@ -274,6 +281,10 @@ func TestTurnFailureAS2PermanentFailureHasNoAutomaticRetry(t *testing.T) {
 }
 
 // AS-4: during an episode the owner pauses the worker; retries stop; resuming starts a wake.
+// Ratchet integration (P4f F-5, owner 2026-10-30): managed Codex gets no mail
+// on redesign after P4f until P6-2a moves it onto the managed link and the
+// landing port. Mechanism: wake route removed by P4f before its replacement.
+// Nothing restores it here; P6-2a rebuilds these cases.
 func TestTurnFailureAS4PauseStopsRetriesAndResumeStartsAWake(t *testing.T) {
 	rig := startFailureRig(t, "as4", `{"version":1,"methods":{"turn/start":["complete","fail_server_overloaded","complete","complete"]}}`)
 	idle := inspectManagedBinding(t, rig.harness, rig.project, rig.serviceID, rig.bindingID, "as4-inspect-idle")

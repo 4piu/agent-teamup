@@ -38,10 +38,8 @@ type fixtureSubject struct {
 	done                                           chan struct{} // closed when the stream reader and submitter exit
 	ready                                          chan struct{} // closed when the event stream is registered
 	readyOnce                                      sync.Once
-	queued                                         chan struct{}
 	mu                                             sync.Mutex
-	pending                                        []wakeFrame // received wake-ups awaiting native submission, in order
-	published                                      bool        // native submission starts with the first status publish
+	published                                      bool // native submission starts with the first status publish
 	cursor                                         int64
 	gates                                          map[string]*pausedGate
 	support                                        nativeSupport
@@ -144,11 +142,10 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 }
 
 func (subject *fixtureSubject) start() {
-	subject.done, subject.ready, subject.queued = make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	subject.done, subject.ready = make(chan struct{}), make(chan struct{})
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(1)
 	go func() { defer workers.Done(); subject.events() }()
-	go func() { defer workers.Done(); subject.submitter() }()
 	go func() { workers.Wait(); close(subject.done) }()
 	go subject.heartbeat()
 }
@@ -180,7 +177,6 @@ func (subject *fixtureSubject) publish(status string, support nativeSupport, rea
 	}
 	mode := subject.effectiveModeLocked()
 	subject.mu.Unlock()
-	subject.signal()
 	return map[string]any{"member_id": subject.memberID, "status": status, "native_support": support, "wake_mode": mode}, nil
 }
 
@@ -271,25 +267,6 @@ func (subject *fixtureSubject) effectiveModeLocked() string {
 	}
 }
 
-// wakeBoundary chooses the native boundary for one wake-up, or "" when the
-// route submits nothing. Busy means the published status is busy.
-func (subject *fixtureSubject) wakeBoundary(kind string) string {
-	subject.mu.Lock()
-	defer subject.mu.Unlock()
-	mode := subject.effectiveModeLocked()
-	if !subject.available || mode == "pull_only" {
-		return ""
-	}
-	busy := subject.status == "busy"
-	if kind == "priority" && busy && subject.support.Steer && subject.activeTurn {
-		return "steer"
-	}
-	if mode == "wakes_idle" && !busy {
-		return "start"
-	}
-	return "queue"
-}
-
 func (subject *fixtureSubject) stop(clean bool) error {
 	if clean && subject.handle != "" {
 		if err := subject.client.request(context.Background(), http.MethodDelete, "/v1/session", nil, subject.handle, nil); err != nil {
@@ -319,13 +296,6 @@ func (subject *fixtureSubject) heartbeat() {
 	}
 }
 
-func (subject *fixtureSubject) signal() {
-	select {
-	case subject.queued <- struct{}{}:
-	default:
-	}
-}
-
 func (subject *fixtureSubject) events() {
 	for subject.ctx.Err() == nil {
 		if err := subject.readEvents(); err != nil {
@@ -336,26 +306,6 @@ func (subject *fixtureSubject) events() {
 			}
 		}
 	}
-}
-
-// wakeFrame is the live, content-free mailbox.wake frame. Unknown fields are
-// rejected so wire drift is visible.
-type wakeFrame struct {
-	WakeID         string `json:"wake_id"`
-	Type           string `json:"type"`
-	MemberID       string `json:"member_id"`
-	SessionID      string `json:"session_id"`
-	Kind           string `json:"kind"`
-	Reason         string `json:"reason"`
-	UnreadTotal    int64  `json:"unread_total"`
-	UnreadPriority int64  `json:"unread_priority"`
-	UnreadNotices  int64  `json:"unread_notices"`
-	Senders        []struct {
-		MemberID string `json:"member_id"`
-		Label    string `json:"label"`
-	} `json:"senders"`
-	PriorityIDs []string `json:"priority_ids"`
-	More        bool     `json:"more"`
 }
 
 func (subject *fixtureSubject) readEvents() error {
@@ -379,7 +329,7 @@ func (subject *fixtureSubject) readEvents() error {
 	}
 	scanner := bufio.NewScanner(response.Body)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
-	var eventID, eventName, eventData string
+	var eventID, eventName string
 	for scanner.Scan() {
 		line := scanner.Text()
 		switch {
@@ -387,17 +337,9 @@ func (subject *fixtureSubject) readEvents() error {
 			eventID = strings.TrimPrefix(line, "id: ")
 		case strings.HasPrefix(line, "event: "):
 			eventName = strings.TrimPrefix(line, "event: ")
-		case strings.HasPrefix(line, "data: "):
-			eventData = strings.TrimPrefix(line, "data: ")
 		case line == "":
 			if eventName == "live.snapshot" {
 				subject.readyOnce.Do(func() { close(subject.ready) })
-			}
-			if eventName == "mailbox.wake" {
-				if eventID != "" {
-					return errors.New("mailbox wake carried a durable cursor")
-				}
-				subject.handleWake([]byte(eventData))
 			}
 			if eventID != "" {
 				value, parseErr := strconv.ParseInt(eventID, 10, 64)
@@ -409,101 +351,10 @@ func (subject *fixtureSubject) readEvents() error {
 				subject.cursor = value
 				subject.mu.Unlock()
 			}
-			eventID, eventName, eventData = "", "", ""
+			eventID, eventName = "", ""
 		}
 	}
 	return scanner.Err()
-}
-
-func parseWake(data []byte) (wakeFrame, bool) {
-	var frame wakeFrame
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&frame); err != nil || ensureJSONEOF(decoder) != nil || frame.WakeID == "" || frame.Type != "mailbox.wake" ||
-		(frame.Kind != "normal" && frame.Kind != "priority") || frame.Reason == "" || frame.PriorityIDs == nil || frame.Senders == nil {
-		return wakeFrame{}, false
-	}
-	return frame, true
-}
-
-// handleWake queues a wake-up addressed to this subject's current session.
-// Until the first status publish the route is unknown, so wake-ups wait,
-// coalesced to the latest of each kind; afterwards they are submitted in
-// stream order by one submitter.
-func (subject *fixtureSubject) handleWake(data []byte) {
-	frame, ok := parseWake(data)
-	if !ok {
-		_ = subject.output.write(controlEnvelope{Type: "event", Subject: subject.name, Event: "invalid_wake"})
-		return
-	}
-	if frame.MemberID != subject.memberID || frame.SessionID != subject.sessionID {
-		return // not addressed to this subject's current session
-	}
-	subject.mu.Lock()
-	replaced := false
-	if !subject.published {
-		for index := range subject.pending {
-			if subject.pending[index].Kind == frame.Kind {
-				subject.pending[index], replaced = frame, true
-			}
-		}
-	}
-	if !replaced {
-		subject.pending = append(subject.pending, frame)
-	}
-	subject.mu.Unlock()
-	subject.signal()
-}
-
-func (subject *fixtureSubject) submitter() {
-	for {
-		select {
-		case <-subject.ctx.Done():
-			return
-		case <-subject.queued:
-		}
-		for subject.ctx.Err() == nil {
-			subject.mu.Lock()
-			if !subject.published || len(subject.pending) == 0 {
-				subject.mu.Unlock()
-				break
-			}
-			frame := subject.pending[0]
-			subject.pending = subject.pending[1:]
-			subject.mu.Unlock()
-			subject.submitWake(frame)
-		}
-	}
-}
-
-// submitWake submits one wake-up to the simulated harness. It reports nothing
-// back to Teamup, and an interrupted submission is never retried: unread mail
-// stays unread for the next trigger.
-func (subject *fixtureSubject) submitWake(frame wakeFrame) {
-	boundary := subject.wakeBoundary(frame.Kind)
-	if boundary == "" {
-		subject.reportHandled(frame.Kind, boundary) // received; this route submits nothing
-		return
-	}
-	if subject.waitGate("before_wake_effect", frame.Kind) != nil || subject.ctx.Err() != nil {
-		return
-	}
-	summary := fmt.Sprintf("Teamup: %d unread (%d priority); read your inbox.", frame.UnreadTotal, frame.UnreadPriority)
-	if _, err := subject.ledger.append(wakeRecord{Subject: subject.name, SessionID: frame.SessionID, Kind: frame.Kind,
-		Reason: frame.Reason, Boundary: boundary, UnreadTotal: frame.UnreadTotal, UnreadPriority: frame.UnreadPriority,
-		PriorityIDs: frame.PriorityIDs, Summary: summary}); err != nil {
-		_ = subject.output.write(controlEnvelope{Type: "event", Subject: subject.name, Event: "wake_effect_failed"})
-		return
-	}
-	if subject.waitGate("after_wake_effect", frame.Kind) == nil {
-		subject.reportHandled(frame.Kind, boundary)
-	}
-}
-
-// reportHandled tells the controller one wake-up was handled; an empty
-// boundary means none was submitted.
-func (subject *fixtureSubject) reportHandled(kind, boundary string) {
-	_ = subject.output.write(controlEnvelope{Type: "event", Subject: subject.name, Event: "wake_handled", Kind: kind, Boundary: &boundary})
 }
 
 // The agent-side commands below play the model: reading the mailbox and

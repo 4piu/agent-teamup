@@ -33,7 +33,7 @@ uid = "22222222-2222-4222-8222-222222222222"
 config = dict(mcpServers=dict(teamup=dict(command="/usr/bin/python3", args=[str(pathlib.Path(__file__).resolve()), "--mcp-peer"])))
 env = {name: value for name, value in os.environ.items() if name in {
     "HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "CODEX_HOME",
-    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "TEAMUP_WAKE_TRACE"}}
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"}}
 assert "AT187_LEDGER" not in env
 frames = [dict(type="user", uuid=uid, session_id=session, message=dict(role="user", content="Controlled onboarding"))]
 for sequence, request in enumerate([dict(subtype="list_models"), dict(subtype="get_settings"), dict(subtype="set_model", model="sonnet"), dict(subtype="get_settings")]):

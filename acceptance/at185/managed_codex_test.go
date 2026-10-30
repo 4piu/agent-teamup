@@ -124,6 +124,11 @@ func awaitNativeInput(t *testing.T, path, kind string, n int) string {
 	}
 }
 
+// Ratchet integration (P4f F-5, owner 2026-10-30): managed Codex gets no mail
+// on redesign after P4f until P6-2a moves it onto the managed link and the
+// landing port. Mechanism: wake route removed by P4f before its replacement.
+// Nothing restores it here; P6-2a rebuilds this case.
+//
 // A real session manager owns the real managed connector/driver; only Codex's
 // app-server is the existing conformance host. Its ledger records real native
 // method arguments. That host deliberately reads mail on wake, so these tests
@@ -256,6 +261,25 @@ func TestManagedCodexIdleStartAndBusySteerKeepTheirDistinctPayloads(t *testing.T
 	for _, id := range []string{first, normal, urgent} {
 		if state := r.state(id, member); state.State != "unread" {
 			t.Fatalf("native fixture read unexpectedly acknowledged %s: %+v", id, state)
+		}
+	}
+}
+func containsAll(t *testing.T, text string, parts ...string) {
+	t.Helper()
+	for _, part := range parts {
+		if !strings.Contains(text, part) {
+			t.Fatalf("wake lacks complete actionable content %q: %s", part, text)
+		}
+	}
+}
+func hintOnly(t *testing.T, text string, bodies ...string) {
+	t.Helper()
+	if !strings.Contains(strings.ToLower(text), "inbox") {
+		t.Fatalf("fallback lacks instruction to read inbox: %s", text)
+	}
+	for _, body := range bodies {
+		if strings.Contains(text, body) {
+			t.Fatalf("short hint leaked body/excerpt %q: %s", body, text)
 		}
 	}
 }

@@ -54,13 +54,13 @@ displaying a value proves its consumer's timing.
 | `jobs_running_per_owner`, `jobs_running_per_room`, `job_retention_hours` | No current runtime consumer; no invented job/retention behavior |
 | `notice_budget_per_owner` | No current runtime consumer; carry/display/revision only |
 | `recovery_backoff_min_ms`, `recovery_backoff_max_ms`, `operation_queue_capacity` | No current runtime consumer; carry/display/revision only |
-| `wake_retry_min_ms`, `wake_retry_max_ms` | `retry_test.go`: real managed connector/core/manager plus existing model-free failed-turn host; published `retry_at - observed_at` proves pending/restarted minimum and maximum without minute-long sleeps |
+| `wake_retry_min_ms`, `wake_retry_max_ms`, `wake_inbox_bytes`, `amend_ms`, `max_amendments` | Removed by P4f: in `removedFields`, never carried or listed; `retry_test.go` deleted as obsolete |
 | `idle_timeout_ms` | Passive inspection does not prevent real server idle stop; concurrent setter remains pending until start |
 | `max_message_bytes` | Existing admitted large bodies survive lower admission bound; new post-restart admission visibly refuses them |
 | `max_tool_result_bytes` | All four existing connector/plugin processes must retain old budget until restart and acquire new budget after; durable rendering uses new policy |
 | `max_attachment_bytes`, `max_message_attachments` | Existing `/limits` shape and old/pending/new values; actual attachment streaming/count boundary remains excluded |
 | `excerpt_bytes` | Four-family real connector presentation: a middle marker survives a pending edit, is excerpted after restart, and remains available through whole-message reading |
-| `normal_delay_ms`, `low_delay_ms`, `amend_ms`, `max_amendments` | Snapshot carry/display/revision; fixtures seed low mail without native wake calls; detailed scheduling/batching timing remains excluded |
+| `normal_delay_ms`, `low_delay_ms` | Snapshot carry/display/revision; fixtures seed low mail without native wake calls; detailed scheduling/batching timing remains excluded |
 | `service_change_rate_per_s`, `service_change_burst`, `event_batch_window_ms` | Snapshot carry/display/revision; service change admission and SSE event timing remain excluded |
 
 Lifecycle ownership is separate: `dormant_probe_interval_ms` has its own saved
@@ -116,11 +116,6 @@ attachment-streaming timing out of this follow-up: these already had startup
 ownership. Their rows above describe carry/API coverage; candidate developer
 units and independent source review must confirm ownership. They are not new
 behavior claims or owner exclusions for unrelated timing suites.
-
-Managed retry cases also need exact absolute `AT188_SESSION_MANAGER_BINARY`
-and `AT188_CODEX_FIXTURE_BINARY` artifacts for the candidate's manager and
-existing public native fixture. Only that fixture simulates failed native
-turns; no real model is involved. Its ledger stays under the scratch root.
 
 Follow-up cases are static/compile-checked only, not fixture-validated or
 acceptance-passed. Larger-history/network/trust exploration is not implied.

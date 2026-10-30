@@ -51,6 +51,10 @@ func TestR7ASessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
 	harness.run(t, project, "plugin", "disable", "teamup.session-manager", "--yes", "--json")
 }
 
+// Ratchet integration (P4f F-5, owner 2026-10-30): managed Codex gets no mail
+// on redesign after P4f until P6-2a moves it onto the managed link and the
+// landing port. Mechanism: wake route removed by P4f before its replacement.
+// Nothing restores it here; P6-2a rebuilds this case.
 func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping session-manager process conformance in short mode")

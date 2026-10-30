@@ -105,7 +105,7 @@ func newRoom(t *testing.T, graceMS int) *room {
 		}
 	})
 	r.must("init", r.path)
-	r.config(map[string]any{"normal_delay_ms": 0, "low_delay_ms": -1, "amend_ms": 0, "max_amendments": 0, "reply_grace_ms": graceMS})
+	r.config(map[string]any{"normal_delay_ms": 0, "low_delay_ms": -1, "reply_grace_ms": graceMS})
 	module, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
 		t.Fatal(err)

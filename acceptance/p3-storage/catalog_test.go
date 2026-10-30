@@ -36,7 +36,7 @@ var catalog = []catalogRow{
 	{"D4", "A6-4 D7", []string{"TestD4ReconnectBackoff"}, "real connector, listener on the room socket path; two dials per attempt grouped by the source-backed count, gaps 250 doubling to 10 s +-10%"},
 	{"E2", "C-6", []string{"TestE2SilentLoss"}, ""},
 	{"E4", "D8", []string{"TestE4PresenceAndStatusSeparate"}, ""},
-	{"F1", "C-9", []string{"TestF1EventsNeverWake"}, "stand-in counts mailbox.wake frames"},
+	{"F1", "C-9", []string{"TestF1EventsNeverWake"}, "stand-in counts messages at the real Claude connector's native intake"},
 }
 
 func TestCatalogCoversEverySeventeenCasesOnce(t *testing.T) {

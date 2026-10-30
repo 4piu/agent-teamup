@@ -804,9 +804,6 @@ func (s *server) turnStart(request request, action string) error {
 	if err := s.notify("item/started", map[string]any{"threadId": params.ThreadID, "turnId": last.ID, "item": item, "startedAtMs": int64(1700000000000) + accepted.Sequence}); err != nil {
 		return err
 	}
-	if err := s.readMailboxWake(thread, params.Input); err != nil {
-		return err
-	}
 	if kind, failing := failureActions[action]; failing {
 		// A failed turn reads no mailbox: the mail stays unread for the retry.
 		message := "Selected model is at capacity. Please try a different model."
@@ -877,9 +874,6 @@ func (s *server) turnSteer(request request, action string) error {
 	if err := s.writeResult(request.ID, map[string]any{"turnId": turnID}); err != nil {
 		return err
 	}
-	if err := s.readMailboxWake(thread, params.Input); err != nil {
-		return err
-	}
 	if action != "complete" {
 		return nil
 	}
@@ -894,29 +888,6 @@ func (s *server) turnSteer(request request, action string) error {
 		return err
 	}
 	return s.notify("turn/completed", map[string]any{"threadId": params.ThreadID, "turn": turnProjection(*active)})
-}
-
-func (s *server) readMailboxWake(thread *loadedThread, input []json.RawMessage) error {
-	if thread.mcp == nil {
-		return nil
-	}
-	for _, raw := range input {
-		var item struct {
-			Text string `json:"text"`
-		}
-		if json.Unmarshal(raw, &item) != nil || !strings.HasPrefix(item.Text, "Teamup: ") {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := thread.mcp.readMailbox(ctx, thread.persisted.ID)
-		cancel()
-		if err != nil {
-			return err
-		}
-		_, err = s.ledger.append(ledgerEvent{Kind: "mailbox_read", ThreadID: thread.persisted.ID})
-		return err
-	}
-	return nil
 }
 
 func (s *server) turnInterrupt(request request, action string) error {
