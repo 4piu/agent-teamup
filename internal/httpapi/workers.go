@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -11,6 +12,21 @@ import (
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
 )
+
+// Refuse non-controlling callers before inspecting any request fields. The
+// open-set route deliberately returns an empty page for the same caller.
+func (server *Server) workerCaller(writer http.ResponseWriter, request *http.Request, actor chat.Actor, open bool) bool {
+	if err := server.repository.AuthorizeWorkerCommands(request.Context(), actor); err != nil {
+		var refusal *chat.WorkerError
+		if open && errors.As(err, &refusal) && refusal.Status == http.StatusForbidden {
+			writeJSON(writer, http.StatusOK, chat.OpenCommandPage{Items: []chat.OpenCommand{}})
+		} else {
+			writeWorkerError(writer, err)
+		}
+		return false
+	}
+	return true
+}
 
 func workerNoQuery(writer http.ResponseWriter, request *http.Request) bool {
 	if request.URL.RawQuery != "" {
@@ -30,6 +46,9 @@ func workerMemberID(writer http.ResponseWriter, request *http.Request) (string, 
 }
 
 func (server *Server) createWorker(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	if !server.workerCaller(writer, request, actor, false) {
+		return
+	}
 	if !workerNoQuery(writer, request) {
 		return
 	}
@@ -82,6 +101,9 @@ func (server *Server) createWorker(writer http.ResponseWriter, request *http.Req
 }
 
 func (server *Server) createWorkerCommand(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	if !server.workerCaller(writer, request, actor, false) {
+		return
+	}
 	if !workerNoQuery(writer, request) {
 		return
 	}
@@ -153,6 +175,9 @@ func workerCommandQuery(request *http.Request) (int, string, error) {
 }
 
 func (server *Server) listWorkerCommands(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	if !server.workerCaller(writer, request, actor, false) {
+		return
+	}
 	memberID, ok := workerMemberID(writer, request)
 	if !ok {
 		return
@@ -171,6 +196,9 @@ func (server *Server) listWorkerCommands(writer http.ResponseWriter, request *ht
 }
 
 func (server *Server) listOpenWorkerCommands(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	if !server.workerCaller(writer, request, actor, true) {
+		return
+	}
 	limit, before, err := workerCommandQuery(request)
 	if err != nil {
 		workerBodyError(writer, err)
@@ -185,6 +213,9 @@ func (server *Server) listOpenWorkerCommands(writer http.ResponseWriter, request
 }
 
 func (server *Server) getWorkerCommand(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	if !server.workerCaller(writer, request, actor, false) {
+		return
+	}
 	if !workerNoQuery(writer, request) {
 		return
 	}

@@ -166,13 +166,18 @@ func writeDismissalOutcome(writer http.ResponseWriter, outcome chat.DismissalOut
 
 func (server *Server) getDismissal(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
 	record, err := server.repository.GetDismissal(request.Context(), request.PathValue("member_id"))
-	if errors.Is(err, chat.ErrNotDismissed) {
-		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "member has no dismissal",
-			Details: map[string]any{"reason": "not_dismissed"}})
+	if errors.Is(err, chat.ErrNotFound) {
+		writeWorkerAPIError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "No such worker."})
 		return
 	}
 	if err != nil {
 		writeError(writer, mapError(err))
+		return
+	}
+	switch record.Kind {
+	case "dismiss", "leave", "remove", "system":
+	default:
+		writeError(writer, mapError(chat.ErrInvariant))
 		return
 	}
 	deleteNative := record.DeleteNativeSession != nil && *record.DeleteNativeSession

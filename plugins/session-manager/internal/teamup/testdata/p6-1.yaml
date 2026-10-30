@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Teamup P6-1 worker management interface
-  version: "2026-10-29"
+  version: "2026-10-30"
   description: >
     Normative interface for contract P6 (implementation/2026-10-27-p6-worker-management-contract-claude.md),
     slice P6-1. Written by the design PM. The developer copies these paths and schemas verbatim into
@@ -190,8 +190,9 @@ paths:
         "404": {$ref: '#/components/responses/NotFound'}
         "409":
           description: >
-            Order (R-14, D-R17): an unknown member is 404 first; then a dismissed member is member_removed
-            whatever the body carries; then rebind_invalid; then subject_conflict.
+            Order (R-14, D-R17): a body the schema refuses is 400 first; then an unknown member is 404; then a
+            dismissed member is member_removed whatever the body carries; then rebind_invalid (an undeclared
+            subject namespace first); then subject_conflict.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorBody'}
@@ -264,10 +265,13 @@ paths:
       summary: A removed member's dismissal record (changed by P6-1)
       responses:
         "200":
+          description: kind is one of the Dismissal enum; no other value (old rows are mapped by P8's migration)
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Dismissal'}
-        "404": {$ref: '#/components/responses/NotFound'}
+        "404":
+          description: an unknown member, or one with no dismissal; the NotFound body exactly, no details
+          $ref: '#/components/responses/NotFound'
 
   /v1/members/{member_id}:dismiss:
     parameters:
@@ -540,6 +544,10 @@ components:
       type: object
       additionalProperties: false
       required: [adapter, state, sub_state, reason, model, effort, context, quota, recovering_since]
+      allOf:   # the sub_state rule (R-14): running carries idle or busy; every other state carries null
+        - if: {properties: {state: {const: running}}}
+          then: {properties: {sub_state: {enum: [idle, busy]}}}
+          else: {properties: {sub_state: {type: "null"}}}
       properties:
         adapter: {$ref: '#/components/schemas/AdapterID'}
         state: {type: string, enum: [starting, running, recovering, stopped, needs_you]}
@@ -584,7 +592,7 @@ components:
       description: The member document's and live.member's `worker` field (R-36); null until the first report.
       type: [object, "null"]
       additionalProperties: false
-      required: [adapter, state, sub_state, reason, host_id, model, effort, quota, reported_at]
+      required: [adapter, state, sub_state, reason, host_id, model, effort, context, quota, reported_at]
       properties:
         adapter: {$ref: '#/components/schemas/AdapterID', description: the worker's manifest adapter, as its host reports it}
         state: {type: string, enum: [starting, running, recovering, stopped, needs_you]}
@@ -593,7 +601,27 @@ components:
         host_id: {$ref: '#/components/schemas/HostID'}
         model: {type: [string, "null"]}
         effort: {type: [string, "null"]}
-        quota: {type: array, items: {type: object}}
+        context:
+          description: the latest report's context (R-36); the card's Context fact for a managed member
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [used_tokens, window_tokens]
+              properties:
+                used_tokens: {type: integer, minimum: 0}
+                window_tokens: {type: [integer, "null"], minimum: 1}
+            - {type: "null"}
+        quota:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [account, figure, as_of]
+            properties:
+              account: {type: string, maxLength: 256}
+              figure: {type: string, maxLength: 256}
+              as_of: {$ref: '#/components/schemas/Time'}
         reported_at: {$ref: '#/components/schemas/Time'}
 
     CapabilityReport:

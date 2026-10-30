@@ -113,10 +113,6 @@ func (server *Server) putWorkerReport(writer http.ResponseWriter, request *http.
 		workerBodyError(writer, err)
 		return
 	}
-	if body.State == "running" && body.SubState == nil || body.State != "running" && body.SubState != nil {
-		workerBodyError(writer, &workerFieldError{field: "sub_state"})
-		return
-	}
 	if err := server.repository.PutWorkerReport(request.Context(), actor, host, memberID, body); err != nil {
 		writeWorkerError(writer, err)
 		return

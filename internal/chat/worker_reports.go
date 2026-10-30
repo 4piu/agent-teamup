@@ -204,7 +204,7 @@ func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host Host
 				declared = declared || namespace == report.Rebind.Subject.Namespace
 			}
 			if !declared {
-				return workerError(400, "invalid_request", "rebind.subject.namespace is invalid")
+				return workerError(409, "rebind_invalid", "That command can't change this worker's conversation.")
 			}
 			if err := rebindWorkerSubjectTx(ctx, tx, memberID, *report.Rebind); err != nil {
 				return err

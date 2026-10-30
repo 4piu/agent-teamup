@@ -146,6 +146,20 @@ func authorizeWorkerCommandTx(ctx context.Context, r *Repository, tx *sql.Tx, ac
 	return nil
 }
 
+// AuthorizeWorkerCommands applies the same durable caller check used by command
+// admission before HTTP request validation. Admission checks it again in its
+// write transaction so a concurrent authority change cannot admit a command.
+func (r *Repository) AuthorizeWorkerCommands(ctx context.Context, actor Actor) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return authorizeWorkerCommandTx(ctx, r, tx, actor)
+}
+
 func workerSender(actor Actor) WorkerCommandSender {
 	if actor.MemberID != "" {
 		id := actor.MemberID

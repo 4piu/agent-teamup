@@ -74,7 +74,7 @@
             },
             "message": {
               "type": "string",
-              "description": "Exact texts. no_host `No worker host is connected.` \u00b7 host_not_connected `The host <name> isn't connected.` \u00b7 name_taken `A member called <name> already exists.` \u00b7 input_invalid: the D-R8 text for the failing input \u00b7 unknown_value `Unknown <host|template>: <value>.` \u00b7 member_removed `The worker was removed.` \u00b7 byoc_worker `This agent runs outside Teamup. Start or stop it in its own app.` \u00b7 host_offline `The worker's host is offline.` \u00b7 conversation_in_room `This conversation is already in the room as <name>.` \u00b7 adapter_unavailable `The host <name> can't run <App> workers.` \u00b7 input_invalid for a template/adapter mismatch `The template <template> is for <App>, not <App2>.` \u00b7 subject_conflict `This worker is already on another conversation.` \u00b7 rebind_invalid `That command can't change this worker's conversation.` \u00b7 result_conflict `This command already has a different result.` \u00b7 not_this_host `This command was sent to another host.`\n"
+              "description": "Exact texts. no_host `No worker host is connected.` · host_not_connected `The host <name> isn't connected.` · name_taken `A member called <name> already exists.` · input_invalid: the D-R8 text for the failing input · unknown_value `Unknown <host|template>: <value>.` · member_removed `The worker was removed.` · byoc_worker `This agent runs outside Teamup. Start or stop it in its own app.` · host_offline `The worker's host is offline.` · conversation_in_room `This conversation is already in the room as <name>.` · adapter_unavailable `The host <name> can't run <App> workers.` · input_invalid for a template/adapter mismatch `The template <template> is for <App>, not <App2>.` · subject_conflict `This worker is already on another conversation.` · rebind_invalid `That command can't change this worker's conversation.` · result_conflict `This command already has a different result.` · not_this_host `This command was sent to another host.`\n"
             }
           }
         }
@@ -577,7 +577,7 @@
       }
     },
     "Dismissal": {
-      "description": "Replaces protocol#/$defs/Dismissal (cleanup, epochs and dispositions removed).",
+      "description": "Replaces protocol#/components/schemas/Dismissal (cleanup, epochs and dispositions removed).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -626,7 +626,7 @@
       }
     },
     "DismissalResult": {
-      "description": "Replaces protocol#/$defs/DismissalResult (cleanup removed).",
+      "description": "Replaces protocol#/components/schemas/DismissalResult (cleanup removed).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -654,7 +654,7 @@
           "pattern": "^dsm_[0-9a-hjkmnp-tv-z]{26}$"
         },
         "member": {
-          "description": "protocol#/$defs/Member"
+          "description": "protocol#/components/schemas/Member"
         },
         "command_id": {
           "oneOf": [
@@ -702,6 +702,34 @@
         "context",
         "quota",
         "recovering_since"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "running"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "sub_state": {
+                "enum": [
+                  "idle",
+                  "busy"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "sub_state": {
+                "type": "null"
+              }
+            }
+          }
+        }
       ],
       "properties": {
         "adapter": {
@@ -932,8 +960,28 @@
         },
         "quota": {
           "type": "array",
+          "maxItems": 8,
           "items": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "account",
+              "figure",
+              "as_of"
+            ],
+            "properties": {
+              "account": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "figure": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "as_of": {
+                "$ref": "#/$defs/Time"
+              }
+            }
           }
         },
         "reported_at": {

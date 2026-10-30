@@ -181,12 +181,15 @@ func TestWorkerReportRefusalsLeaveNoReportOrEvent(t *testing.T) {
 		if !errors.As(err, &workerErr) || workerErr.Code != code {
 			t.Fatalf("error=%v want %s", err, code)
 		}
+		if code == "rebind_invalid" && workerErr.Status != 409 {
+			t.Fatalf("status=%d want 409", workerErr.Status)
+		}
 	}
 	assertCode(mustGenerateID(t, "mem"), validWorkerReport(), "not_found")
 	report := validWorkerReport()
 	report.Rebind = &WorkerRebind{CommandID: mustGenerateID(t, "cmd"), Subject: WorkerSubject{Namespace: "undeclared", Value: "new"}}
 	assertCode(mustGenerateID(t, "mem"), report, "not_found")
-	assertCode(agent.Member.ID, report, "invalid_request")
+	assertCode(agent.Member.ID, report, "rebind_invalid")
 	if _, err := room.store.DB().Exec(`UPDATE members SET status='dismissed',dismissed_at_us=? WHERE member_id=?`, room.clock.Now().UnixMicro(), agent.Member.ID); err != nil {
 		t.Fatal(err)
 	}
