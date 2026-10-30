@@ -118,10 +118,11 @@ test(`P6 sweep R-35/R-46: ${mode} unknown is verbatim result_text`, async ({page
 });
 
 // These kinds exercise existing confirmation forms independently of the Add entrypoint.
+// Clear submit follows P7 R-24 (Alice 2bc1352); result and ledger oracles stay unchanged.
 for (const [kind, action, submit] of [
   ["start", "Start", "Start"], ["stop", "Stop", "Stop"],
   ["stop_task", "Stop current task", "Stop current task"],
-  ["clear", "Clear conversation", "Clear conversation"], ["compact", "Compact", "Compact"],
+  ["clear", "Clear conversation", "Clear"], ["compact", "Compact", "Compact"],
   ["change_model", "Change model", "Change model"], ["remove", "Remove from room", "Remove from room"]
 ] as const)
 test(`P6 sweep R-35: ${kind} unknown is verbatim result_text`, async ({page, request}) => {

@@ -54,7 +54,7 @@ for (const kind of ["clear", "compact"] as const)
     test(`P6 R-28/R-36: ${kind} context changes only on a new member document`, async ({ page, request }) => {
         test.skip(kind === "compact", "integration P6-2: Compact requires the per-adapter capability report; original oracle retained.");
         const record = await current(request), now = new Date().toISOString();
-        await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: {...record.worker, context:{used_tokens:80000,window_tokens:200000}}, runtime: { ...record.runtime, context: { used_tokens: 160000, window_tokens: 200000, historical: false, source: "fixture.report", observed_at: now } } } });
+        await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: {...record.worker, ...(kind === "clear" ? {state:"running", sub_state:"idle"} : {}), context:{used_tokens:80000,window_tokens:200000}}, runtime: { ...record.runtime, context: { used_tokens: 160000, window_tokens: 200000, historical: false, source: "fixture.report", observed_at: now } } } });
         await load(page);
         const row = personRow(page, name);
         let card = await openMemberCard(page, row);
@@ -63,8 +63,9 @@ for (const kind of ["clear", "compact"] as const)
         await row.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
         const label = kind === "clear" ? "Clear conversation" : "Compact";
         await page.getByRole("menuitem", { name: label, exact: true }).click();
-        const dialog = page.getByRole("dialog", { name: `${label} for ${name}?`, exact: true });
-        await dialog.getByRole("button", { name: label, exact: true }).click();
+        // P7 D-R21/R-24 (Alice 2bc1352): Clear is offered for idle and uses its own confirmation.
+        const dialog = page.getByRole("dialog", { name: kind === "clear" ? `Clear ${name}?` : `${label} for ${name}?`, exact: true });
+        await dialog.getByRole("button", { name: kind === "clear" ? "Clear" : label, exact: true }).click();
         const { posts } = await (await request.get(`${mock}/test/worker-posts`)).json();
         expect(posts).toHaveLength(1);
         expect(posts[0]).toMatchObject({ member_id: member, kind, args: {} });
