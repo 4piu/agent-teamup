@@ -28,6 +28,10 @@ func TestP63ManagedToolCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { session.Close(); cancel(); <-done }()
+	const wantInstructions = "Teamup is a project chatroom. Send returns at durable admission. Whole-message presentation marks Seen. Call status or a read-only Teamup tool before mutating chat state. Channel instruction changes arrive with successful room-tool results where they fit."
+	if got := session.InitializeResult().Instructions; got != wantInstructions {
+		t.Errorf("initialize instructions = %q; want %q", got, wantInstructions)
+	}
 	list, err := session.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
