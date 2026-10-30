@@ -1,6 +1,8 @@
 # P5-2 browser cases
 
-Changelog: 2026-10-30 — initial tester cases for Dave's frozen P5 assignment.
+Changelog:
+- 2026-10-30 — match injected responses by pathname, assert interception, and drive the paused live-state coalescer; Uma's candidate traces identified both fixture defects.
+- 2026-10-30 — initial tester cases for Dave's frozen P5 assignment.
 
 Sources: product base `080626f1644bfd94a4688ab1e4c69ae5a7105517`, dev-notes
 `85af829`, `implementation/2026-10-27-p5-replies-contract-claude.md`,
@@ -31,7 +33,11 @@ The fixtures use exactly the new nullable ReadState fields (`member_id`,
 case checks its paired-cookie-scoped history response before its UI oracle;
 fixture IDs are mock-local, not real-server admission inputs. Deadlines and
 the browser clock are fixed to 2026-10-30 UTC. The Seen response and send
-refusal are explicit test doubles for the new interface. Retired routes are
+refusal are explicit test doubles for the new interface. Interceptors are
+matched independently of the tab/load query; each Seen/refusal case also
+asserts its intended response was injected. The live-state case advances
+the existing 50 ms read-state coalescer after each SSE hint; the separate
+clock-crossing oracle remains unchanged. Retired routes are
 checked in the product allowlist and in browser request observations; actual
 HTTP 404 coverage is Theo's real-server C-1 responsibility.
 

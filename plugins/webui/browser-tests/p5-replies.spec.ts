@@ -84,6 +84,17 @@ function requests(page: Page) {
 }
 const retired = (path: string) => /\/inbox:acknowledge$|\/inbox\/summary$|\/notices\/[^/]+$|\/room-actions$/.test(path);
 
+async function seenDouble(page: Page) {
+  const intercepted: string[][] = [];
+  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), async route => {
+    expect(route.request().method()).toBe("POST");
+    const {ids} = route.request().postDataJSON() as {ids: string[]};
+    await route.fulfill({json: {items: ids.map(id => ({id, state: "seen", seen_at: now}))}});
+    intercepted.push(ids);
+  });
+  return intercepted;
+}
+
 test.use({locale: "en-GB", timezoneId: "UTC"});
 test.afterEach(async ({request}) => { expect((await request.post(`${mock}/test/reset`)).ok()).toBe(true); });
 
@@ -128,24 +139,22 @@ test("P5 C-14 R-28: presenting an ordinary incoming message writes Seen without 
     read_state: [receipt("human_self", null, null)]};
   await seed(request, [incoming]);
   const calls = requests(page);
-  await page.route("**/api/v1/members/human_self/inbox:seen", route => route.fulfill({json: {
-    items: route.request().postDataJSON().ids.map((id: string) => ({id, state: "seen", seen_at: now})),
-  }}));
+  const intercepted = await seenDouble(page);
   await load(page, "chn_global", [incoming.id]);
   await expect(page.locator(`[data-message-id="${incoming.id}"]`)).toBeVisible();
   await expect.poll(() => calls.some(call => call.path.endsWith("/inbox:seen") && call.ids?.includes(incoming.id))).toBe(true);
+  await expect.poll(() => intercepted.some(ids => ids.includes(incoming.id))).toBe(true);
   expect(calls.filter(call => retired(call.path))).toEqual([]);
 });
 
 test("P5 C-14 R-28/R-29: presenting Teamup mail writes Seen without retired calls", async ({page, request}) => {
   await seed(request, [mail()], true);
   const calls = requests(page);
-  await page.route("**/api/v1/members/human_self/inbox:seen", route => route.fulfill({json: {
-    items: route.request().postDataJSON().ids.map((id: string) => ({id, state: "seen", seen_at: now})),
-  }}));
+  const intercepted = await seenDouble(page);
   await load(page, privateID, [mailID]);
   await openMail(page);
   await expect.poll(() => calls.some(call => call.path.endsWith("/inbox:seen") && call.ids?.includes(mailID))).toBe(true);
+  await expect.poll(() => intercepted.some(ids => ids.includes(mailID))).toBe(true);
   expect(calls.filter(call => retired(call.path))).toEqual([]);
 });
 
@@ -153,13 +162,20 @@ test("P5 C-14 R-18/R-29: a refused stale send displays the exact Teamup refusal"
   await seed(request, [message("msg_p5_send_context", null)]);
   // Fault injection at the send boundary represents a draft invalidated by the room.
   // The actual 409/teamup_mail response and its exact text come from interfaces/p5.yaml.
-  await page.route("**/api/v1/messages", async route => {
+  let intercepted = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/messages"), async route => {
     if (route.request().method() !== "POST") return route.continue();
+    intercepted++;
     return route.fulfill({status: 409, json: {error: {code: "teamup_mail", message: refusal}}});
   });
   await load(page, "chn_global", ["msg_p5_send_context"]);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Retained draft");
+  const refused = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/v1/messages") && response.request().method() === "POST");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
+  const response = await refused;
+  expect(intercepted).toBe(1);
+  expect(response.status()).toBe(409);
+  expect(await response.json()).toEqual({error: {code: "teamup_mail", message: refusal}});
   await expect(page.getByText(refusal, {exact: true})).toBeVisible({timeout: 1000});
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Retained draft");
 });
@@ -197,10 +213,20 @@ test("P5 C-3 R-40: read-state events drive Overdue and a late reply clears it", 
   const row = page.locator(`[data-message-id="${item.id}"]`);
   const list = await receiptList(page, row);
   await expect(list).not.toContainText("Overdue");
+  const refreshed: Array<{ok: boolean; state: Promise<ReplyState>}> = [];
+  page.on("response", response => {
+    if (new URL(response.url()).pathname.endsWith(`/api/v1/messages/${item.id}`)) {
+      refreshed.push({ok: response.ok(), state: response.json().then(body => body.read_state[0].reply_state)});
+    }
+  });
   for (const state of ["reminded", "notified", "replied"] as const) {
-    const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/api/v1/messages/${item.id}`));
+    const before = refreshed.length;
     expect((await request.post(`${mock}/test/update-read-state`, {data: {id: item.id, read_state: [receipt("mem_codex", state)]}})).ok()).toBe(true);
-    expect((await refreshed).ok()).toBe(true);
+    // The page clock stays paused elsewhere (including the clock-crossing case).
+    // Drive the existing 50 ms coalescer while allowing the SSE hint to arrive.
+    await expect.poll(async () => { await page.clock.runFor(50); return refreshed.length; }).toBe(before + 1);
+    expect(refreshed[before].ok).toBe(true);
+    expect(await refreshed[before].state).toBe(state);
     if (state === "replied") {
       await expect(list).toContainText("Replied");
       await expect(list).not.toContainText("Overdue");
