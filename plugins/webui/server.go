@@ -1006,6 +1006,9 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		case "hosts":
 			return false, len(segments) == 1
 		case "workers":
+			if len(segments) == 2 && segments[1] == "open-commands" {
+				return false, true
+			}
 			return false, (len(segments) == 3 || len(segments) == 4) && segments[1] != "" && segments[2] == "commands" && (len(segments) == 3 || segments[3] != "")
 		case "channels":
 			return false, len(segments) == 1 || len(segments) == 2 ||

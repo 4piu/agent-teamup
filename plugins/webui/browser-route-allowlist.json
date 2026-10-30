@@ -53,6 +53,7 @@
     ["DELETE", "/v1/attachments/{}"],
     ["POST", "/v1/workers"],
     ["GET", "/v1/hosts"],
+    ["GET", "/v1/workers/open-commands"],
     ["GET", "/v1/workers/{}/commands"],
     ["POST", "/v1/workers/{}/commands"],
     ["GET", "/v1/workers/{}/commands/{}"]
