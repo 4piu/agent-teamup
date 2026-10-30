@@ -17,7 +17,7 @@ export interface Member {
   human_status?: HumanStatus | null;
   /** An agent's retained runtime items; null for humans or when none is retained. */
   runtime: MemberRuntime | null;
-  mail_paused: boolean;
+  mail_paused?: boolean;
   worker: Worker | null;
   /**
    * How an online agent's external connector build relates to the server's,

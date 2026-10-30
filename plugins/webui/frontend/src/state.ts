@@ -49,7 +49,7 @@ function validLiveSnapshot(value: LiveSnapshot): boolean {
 function validLiveMember(value: LiveMember): boolean {
   return typeof value === "object" && value !== null && typeof value.id === "string" && value.id.length > 0 &&
     ["active", "dismissed"].includes(value.membership) && ["online", "offline"].includes(value.presence) &&
-    validActivity(value.activity) && validRuntime(value.runtime) && typeof value.mail_paused === "boolean" && validWorker(value.worker);
+    validActivity(value.activity) && validRuntime(value.runtime) && (value.kind === "agent" ? typeof value.mail_paused === "boolean" : value.kind === "human" && !("mail_paused" in value)) && validWorker(value.worker);
 }
 
 function validWorker(value:LiveMember["worker"]):boolean {

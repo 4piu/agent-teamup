@@ -119,7 +119,7 @@ class FakeTransport implements RoomTransport {
 const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state}});
 const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
   project: {project_id: "prj_test"}, through_sequence: through,
-  members: [{id: "mem_human", kind: "human", display_name: "Boss", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null, mail_paused:false,worker:null, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
+  members: [{id: "mem_human", kind: "human", display_name: "Boss", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null,worker:null, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
   channels: [
     {id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
     {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}
@@ -140,6 +140,23 @@ function deferred<T>() {
 }
 
 describe("RoomController synchronization", () => {
+  it.each([
+    ["human", "absent", true], ["human", false, false], ["human", true, false], ["human", null, false],
+    ["agent", "absent", false], ["agent", false, true], ["agent", true, true], ["agent", null, false], ["agent", "false", false]
+  ] as const)("Member schema: %s mail_paused=%s accepted=%s", async(kind, paused, accepted)=>{
+    const transport=new FakeTransport(), value=snapshot(3);
+    const member={...value.members[0],kind} as Record<string,unknown>;
+    if(paused==="absent") delete member.mail_paused; else member.mail_paused=paused;
+    value.members=[member as unknown as Member];
+    value.live.members=value.members;
+    transport.responses=[value,page(2)];
+    const controller=new RoomController(transport);
+    await controller.start();
+    if(accepted) expect(controller.current().snapshot?.members[0]).toEqual(member);
+    else { expect(controller.current().snapshot).toBeUndefined(); expect(transport.sources).toHaveLength(0); }
+    controller.stop();
+  });
+
   it("keeps an open channel visible when it becomes archived", () => {
     const value = snapshot(9);
     value.channels[0] = {...value.channels[0], status: "archived", archived_at: "2026-10-15T01:00:00Z"};
@@ -234,7 +251,7 @@ describe("RoomController synchronization", () => {
   it("coalesces worker.state member reads and keeps a newer live report over a late read", async () => {
     const transport=new FakeTransport(),room=snapshot(3);
     const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"busy" as const,reason:null,host_id:"svc_host",model:"m",effort:null,quota:[],reported_at:"2026-10-29T14:00:00Z"};
-    const member={...room.members[0],id:"mem_worker",kind:"agent" as const,control_mode:"managed" as const,worker};room.members.unshift(member);
+    const member={...room.members[0],id:"mem_worker",kind:"agent" as const,mail_paused:false,control_mode:"managed" as const,worker};room.members.unshift(member);
     const first=deferred<Member>(),second=deferred<Member>();transport.memberReads.set("/api/v1/members/mem_worker",[first.promise,second.promise]);transport.responses=[room,page(2)];
     const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",{...live(),members:room.members});
     source.emit("durable.event",{sequence:7,event_type:"worker.state",resource_type:"member",resource_id:"mem_worker"});

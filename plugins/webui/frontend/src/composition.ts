@@ -104,7 +104,7 @@ export const connectorBuildNote = "Its Teamup connector build differs from the s
 export function memberCondition(member: Member): string {
   const activity = member.activity;
   const reported = activity && !(activity.status === "unknown" && !activity.observed_at);
-  return [member.presence, activity ? (reported ? `${activity.historical ? "last " : ""}${activity.status}` : "not reported yet") : "", member.mail_paused ? "delivery paused" : "", connectorBuildDiffers(member) ? "connector build differs" : "",
+  return [member.presence, activity ? (reported ? `${activity.historical ? "last " : ""}${activity.status}` : "not reported yet") : "", member.kind === "agent" && member.mail_paused ? "delivery paused" : "", connectorBuildDiffers(member) ? "connector build differs" : "",
     activity?.reason?.summary ?? ""].filter(Boolean).join(" · ");
 }
 // readReceipts is what a message shows of its read state: the recipients who
