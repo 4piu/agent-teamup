@@ -83,7 +83,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		"--to", human, "--text", "first CLI message", "--json")
 	sent := decodeCLISend(t, sendOutput)
 	if sent.IdempotencyKey == "" || sent.Replayed || sent.Message.ID == "" || sent.Message.AcceptedSequence == 0 ||
-		len(sent.Message.ReadState) != 1 || sent.Message.ReadState[0].MemberID != human || sent.Message.ReadState[0].State != "unread" ||
+		len(sent.Message.ReadState) != 1 || sent.Message.ReadState[0].MemberID != human || sent.Message.ReadState[0].SeenAt != nil ||
 		strings.Contains(sendOutput, "recipient_results") {
 		t.Fatalf("send was not an admission with one unread entry: %s", sendOutput)
 	}
@@ -91,7 +91,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 
 	// Text output reports the admission and read state, never receipts.
 	textSend := harness.mustRun(t, project, "chat", "send", "--channel", channel, "--to", human, "--text", "second CLI message")
-	if !strings.HasPrefix(textSend, "Sent msg_") || !strings.Contains(textSend, "  "+human+": unread\n") {
+	if !strings.HasPrefix(textSend, "Sent msg_") || !strings.Contains(textSend, "  "+human+": not seen\n") {
 		t.Fatalf("text send=%q", textSend)
 	}
 	for _, forbidden := range []string{"deliver", "queue", "receipt", "disposition"} {
@@ -105,7 +105,6 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		{"chat", "history", "--limit", "1", "--json"},
 		{"chat", "history", "--at-or-before", fmt.Sprint(sent.Message.AcceptedSequence), "--json"},
 		{"chat", "inbox", "--limit", "1", "--json"},
-		{"chat", "inbox", "--summary", "--json"},
 		{"chat", "show", sent.Message.ID, "--json"},
 	} {
 		output := harness.mustRun(t, project, command...)
@@ -118,7 +117,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	// The human's inbox holds both unread sends, oldest first. A one-item
 	// page continues forward from its next_after_sequence.
 	first := decodeCLIInbox(t, harness.mustRun(t, project, "chat", "inbox", "--limit", "1", "--json"))
-	if len(first.Messages) != 1 || first.Messages[0].ID != sent.Message.ID || !first.HasMore || first.UnreadTotal != 2 ||
+	if len(first.Messages) != 1 || first.Messages[0].ID != sent.Message.ID || !first.HasMore || first.UnseenTotal != 2 ||
 		first.NextAfterSequence != sent.Message.AcceptedSequence {
 		t.Fatalf("first inbox page=%+v", first)
 	}
@@ -128,44 +127,44 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	}
 	textInbox := harness.mustRun(t, project, "chat", "inbox", "--limit", "1")
 	if !strings.Contains(textInbox, sent.Message.ID) || !strings.Contains(textInbox, "first CLI message") ||
-		!strings.Contains(textInbox, "Unread: 2") || !strings.Contains(textInbox, fmt.Sprintf("teamup chat inbox --after %d", sent.Message.AcceptedSequence)) {
+		!strings.Contains(textInbox, "Unseen: 2 (0 urgent)") || !strings.Contains(textInbox, fmt.Sprintf("More unseen messages follow: teamup chat inbox --after %d", sent.Message.AcceptedSequence)) {
 		t.Fatalf("text inbox=%q", textInbox)
 	}
-	// Reading never acknowledges.
-	if state := cliReadState(t, harness.mustRun(t, project, "chat", "show", sent.Message.ID, "--json"), human); state.State != "unread" {
-		t.Fatalf("an inbox read acknowledged: %+v", state)
+	// Reading never marks a message seen.
+	if state := cliReadState(t, harness.mustRun(t, project, "chat", "show", sent.Message.ID, "--json"), human); state.SeenAt != nil {
+		t.Fatalf("an inbox read marked the message seen: %+v", state)
 	}
 
-	acknowledged := harness.mustRun(t, project, "chat", "acknowledge", sent.Message.ID, "--json")
-	var ack struct {
+	seenOutput := harness.mustRun(t, project, "chat", "seen", sent.Message.ID, "--json")
+	var seen struct {
 		Items []struct {
-			ID             string `json:"id"`
-			State          string `json:"state"`
-			AcknowledgedAt string `json:"acknowledged_at"`
+			ID     string `json:"id"`
+			State  string `json:"state"`
+			SeenAt string `json:"seen_at"`
 		} `json:"items"`
 	}
-	if err := json.Unmarshal([]byte(acknowledged), &ack); err != nil || len(ack.Items) != 1 || ack.Items[0].ID != sent.Message.ID ||
-		ack.Items[0].State != "acknowledged" || ack.Items[0].AcknowledgedAt == "" {
-		t.Fatalf("acknowledge=%s err=%v", acknowledged, err)
+	if err := json.Unmarshal([]byte(seenOutput), &seen); err != nil || len(seen.Items) != 1 || seen.Items[0].ID != sent.Message.ID ||
+		seen.Items[0].State != "seen" || seen.Items[0].SeenAt == "" {
+		t.Fatalf("seen=%s err=%v", seenOutput, err)
 	}
-	assertCLIOutputRedacted(t, acknowledged)
+	assertCLIOutputRedacted(t, seenOutput)
 	shown := cliReadState(t, harness.mustRun(t, project, "chat", "show", sent.Message.ID, "--json"), human)
-	if shown.State != "acknowledged" || shown.AcknowledgedAt != ack.Items[0].AcknowledgedAt {
-		t.Fatalf("show after acknowledge=%+v", shown)
+	if shown.SeenAt == nil || *shown.SeenAt != seen.Items[0].SeenAt {
+		t.Fatalf("show after seen=%+v", shown)
 	}
 	textShow := harness.mustRun(t, project, "chat", "show", sent.Message.ID)
-	if !strings.Contains(textShow, human+": acknowledged at "+ack.Items[0].AcknowledgedAt) {
+	if !strings.Contains(textShow, "  "+human+": seen at "+seen.Items[0].SeenAt) {
 		t.Fatalf("text show=%q", textShow)
 	}
 	// A repeat keeps the first time; an unknown ID is reported, not fatal.
 	const unknownMessageID = "msg_k9pztcj956za2r5krxyrda3skw"
-	repeat := harness.mustRun(t, project, "chat", "acknowledge", sent.Message.ID, unknownMessageID)
-	if !strings.Contains(repeat, sent.Message.ID+": acknowledged at "+ack.Items[0].AcknowledgedAt) || !strings.Contains(repeat, unknownMessageID+": not found") {
-		t.Fatalf("repeat acknowledge=%q", repeat)
+	repeat := harness.mustRun(t, project, "chat", "seen", sent.Message.ID, unknownMessageID)
+	if !strings.Contains(repeat, sent.Message.ID+": seen at "+seen.Items[0].SeenAt) || !strings.Contains(repeat, unknownMessageID+": not found in your mailbox") {
+		t.Fatalf("repeat seen=%q", repeat)
 	}
 	remaining := decodeCLIInbox(t, harness.mustRun(t, project, "chat", "inbox", "--json"))
-	if remaining.UnreadTotal != 1 || len(remaining.Messages) != 1 || remaining.Messages[0].ID == sent.Message.ID {
-		t.Fatalf("inbox after acknowledge=%+v", remaining)
+	if remaining.UnseenTotal != 1 || len(remaining.Messages) != 1 || remaining.Messages[0].ID == sent.Message.ID {
+		t.Fatalf("inbox after seen=%+v", remaining)
 	}
 
 	// An exact replay with the same key and content returns the same message.
@@ -201,6 +200,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		{"chat", "clear-queue", "--recipient", human, "--yes", "--json"},
 		{"chat", "inbox", "--at-or-before", "1", "--json"},
 		{"chat", "acknowledge", "17", "--json"},
+		{"chat", "inbox", "--summary", "--json"},
 	} {
 		rejected := harness.command(project, nil, command...)
 		var rejectedStdout, rejectedStderr bytes.Buffer
@@ -212,8 +212,8 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		}
 	}
 
-	// A second member's mailbox: the CLI's send lands unread for an agent,
-	// whose own inbox lists it; its acknowledgment shows through chat show.
+	// A second member's mailbox: the CLI's send lands unseen for an agent,
+	// whose own inbox lists it; its Seen mark shows through chat show.
 	ensureOutput := harness.mustRun(t, project, "server", "ensure", "--json")
 	var runtimeStatus externalRuntimeStatus
 	if err := json.Unmarshal([]byte(ensureOutput), &runtimeStatus); err != nil || runtimeStatus.SocketPath == "" {
@@ -234,24 +234,24 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	agentSend := harness.mustRun(t, project, "chat", "send", "--channel", channel,
 		"--to", agent.Member.ID, "--text", "mail from CLI", "--priority", "urgent", "--json")
 	toAgent := decodeCLISend(t, agentSend)
-	if len(toAgent.Message.ReadState) != 1 || toAgent.Message.ReadState[0].MemberID != agent.Member.ID || toAgent.Message.ReadState[0].State != "unread" {
+	if len(toAgent.Message.ReadState) != 1 || toAgent.Message.ReadState[0].MemberID != agent.Member.ID || toAgent.Message.ReadState[0].SeenAt != nil {
 		t.Fatalf("agent send=%s", agentSend)
 	}
 	assertCLIOutputRedacted(t, agentSend)
 	code, agentInbox := client.request(t, http.MethodGet, "/v1/members/"+agent.Member.ID+"/inbox", "", agent.SessionHandle, nil)
-	if code != http.StatusOK || !bytes.Contains(agentInbox, []byte(toAgent.Message.ID)) || !bytes.Contains(agentInbox, []byte(`"unread_priority":1`)) {
+	if code != http.StatusOK || !bytes.Contains(agentInbox, []byte(toAgent.Message.ID)) || !bytes.Contains(agentInbox, []byte(`"unseen_urgent":1`)) {
 		t.Fatalf("agent inbox=%d %s", code, agentInbox)
 	}
-	if state := cliReadState(t, harness.mustRun(t, project, "chat", "show", toAgent.Message.ID, "--json"), agent.Member.ID); state.State != "unread" {
-		t.Fatalf("agent read state before acknowledge=%+v", state)
+	if state := cliReadState(t, harness.mustRun(t, project, "chat", "show", toAgent.Message.ID, "--json"), agent.Member.ID); state.SeenAt != nil {
+		t.Fatalf("agent read state before seen=%+v", state)
 	}
-	code, agentAck := client.request(t, http.MethodPost, "/v1/members/"+agent.Member.ID+"/inbox:acknowledge",
+	code, agentSeen := client.request(t, http.MethodPost, "/v1/members/"+agent.Member.ID+"/inbox:seen",
 		fmt.Sprintf(`{"ids":[%q]}`, toAgent.Message.ID), agent.SessionHandle, map[string]string{"Teamup-Intent": "passive"})
-	if code != http.StatusOK || !bytes.Contains(agentAck, []byte(`"state":"acknowledged"`)) {
-		t.Fatalf("agent acknowledge=%d %s", code, agentAck)
+	if code != http.StatusOK || !bytes.Contains(agentSeen, []byte(`"state":"seen"`)) {
+		t.Fatalf("agent seen=%d %s", code, agentSeen)
 	}
-	if state := cliReadState(t, harness.mustRun(t, project, "chat", "show", toAgent.Message.ID, "--json"), agent.Member.ID); state.State != "acknowledged" || state.AcknowledgedAt == "" {
-		t.Fatalf("agent read state after acknowledge=%+v", state)
+	if state := cliReadState(t, harness.mustRun(t, project, "chat", "show", toAgent.Message.ID, "--json"), agent.Member.ID); state.SeenAt == nil {
+		t.Fatalf("agent read state after seen=%+v", state)
 	}
 	code, _ = client.request(t, http.MethodDelete, "/v1/session", "", agent.SessionHandle, nil)
 	if code != http.StatusNoContent {
@@ -331,9 +331,10 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 }
 
 type cliReadStateEntry struct {
-	MemberID       string `json:"member_id"`
-	State          string `json:"state"`
-	AcknowledgedAt string `json:"acknowledged_at"`
+	MemberID   string  `json:"member_id"`
+	SeenAt     *string `json:"seen_at"`
+	ReplyState *string `json:"reply_state"`
+	RepliedAt  *string `json:"replied_at"`
 }
 
 type cliSendResult struct {
@@ -359,10 +360,9 @@ type cliInboxPage struct {
 	Messages []struct {
 		ID string `json:"id"`
 	} `json:"messages"`
-	Notices           []json.RawMessage `json:"notices"`
-	HasMore           bool              `json:"has_more"`
-	NextAfterSequence int64             `json:"next_after_sequence"`
-	UnreadTotal       int64             `json:"unread_total"`
+	HasMore           bool  `json:"has_more"`
+	NextAfterSequence int64 `json:"next_after_sequence"`
+	UnseenTotal       int64 `json:"unseen_total"`
 }
 
 func decodeCLIInbox(t *testing.T, output string) cliInboxPage {
