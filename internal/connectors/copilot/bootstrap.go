@@ -288,8 +288,21 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  stopBridge();\n")
 	output.WriteString("}, 5000);\n")
 	output.WriteString("startupTimer.unref();\n\n")
+	output.WriteString(`function cutText(value, maxBytes) {
+  const text = String(value).trim();
+  let result = "", bytes = 0;
+  for (const character of text) {
+    const width = Buffer.byteLength(character, "utf8");
+    if (bytes + width > maxBytes) break;
+    result += character;
+    bytes += width;
+  }
+  return result.trim();
+}
+
+`)
 	output.WriteString("function boundedText(value) {\n")
-	output.WriteString("  return String(value).replace(/[\\u0000-\\u001f\\u007f]+/g, \" \").trim().slice(0, maxLogBytes);\n")
+	output.WriteString("  return cutText(String(value).replace(/[\\u0000-\\u001f\\u007f]+/g, \" \"), maxLogBytes);\n")
 	output.WriteString("}\n\n")
 	output.WriteString("async function logError(message) {\n")
 	output.WriteString("  try {\n")
@@ -367,7 +380,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  return { textResultForLlm: typeof result === \"string\" ? result : JSON.stringify(result), resultType: \"success\" };\n")
 	output.WriteString("}\n\n")
 	output.WriteString("function initialContext(value) {\n")
-	output.WriteString("  return \"Teamup tools are available. New conversations must explicitly call teamup_join; existing enrollment reattaches automatically. Channel instructions accompany the first successful room-tool result. Recipients are explicit. A short Teamup unread summary announces new mail; read the inbox and acknowledge what you handled.\\n\" + JSON.stringify(value);\n")
+	output.WriteString("  return \"Teamup tools are available. New conversations must explicitly call teamup_join; existing enrollment reattaches automatically. Channel instructions accompany the first successful room-tool result. Recipients are explicit.\\n\" + JSON.stringify(value);\n")
 	output.WriteString("}\n\n")
 	output.WriteString("async function provideInitialTeamupContext(input) {\n")
 	output.WriteString("  if (input?.sessionId !== session?.sessionId) return;\n")
@@ -418,9 +431,8 @@ function queueLanding(payload) {
       outcome = "accepted";
     } catch (error) {
       outcome = "refused";
-      const text = typeof error?.message === "string" ? error.message : String(error);
-      reason = text.slice(0, 512);
-      while (Buffer.byteLength(reason, "utf8") > 512) reason = reason.slice(0, -1);
+      const message = typeof error?.message === "string" ? error.message.trim() : "";
+      reason = cutText(message || String(error).trim() || "Copilot gave no reason", 512);
     } finally { clearTimeout(timer); }
     if (closing) return;
     const result = { batch_id: payload.batch_id, outcome };

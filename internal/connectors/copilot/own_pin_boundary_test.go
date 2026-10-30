@@ -26,6 +26,10 @@ func TestOwnSignalStopBoundary(t *testing.T) {
 	testOwnPinModes(t, []string{"stop_signal_term", "stop_signal_empty", "stop_signal_int", "stop_signal_async", "stop_signal_hunglog"})
 }
 
+func TestOwnReasonBoundary(t *testing.T) {
+	testOwnPinModes(t, []string{"refuse_blank_message", "refuse_unicode", "refuse_cut_space"})
+}
+
 func testOwnPinModes(t *testing.T, modes []string) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -57,7 +61,7 @@ const state={calls:[],logs:[]};
 const save=()=>fs.writeFileSync(process.env.P4E_PIN_RESULT,JSON.stringify(state)); save();
 export async function joinSession(options){
  const id="SESSION";
- const session={sessionId:id,on:()=>()=>{},log:async(text,options)=>{if(process.env.P4E_PIN_MODE==="stop_signal_async")await new Promise(r=>setTimeout(r,40));state.logs.push({text,...options});save();if(process.env.P4E_PIN_MODE==="stop_signal_hunglog")await new Promise(()=>{});},send:async(input)=>{state.calls.push(input);save();}};
+ const session={sessionId:id,on:()=>()=>{},log:async(text,options)=>{if(process.env.P4E_PIN_MODE==="stop_signal_async")await new Promise(r=>setTimeout(r,40));state.logs.push({text,...options});save();if(process.env.P4E_PIN_MODE==="stop_signal_hunglog")await new Promise(()=>{});},send:async(input)=>{state.calls.push(input);save();const mode=process.env.P4E_PIN_MODE;if(mode==="refuse_blank_message")throw {message:"  ",toString:()=>"  fallback reason  "};if(mode==="refuse_unicode")throw new Error(" "+"a".repeat(511)+"😀 tail ");if(mode==="refuse_cut_space")throw new Error(" "+"a".repeat(510)+" 😀 tail ");}};
  if(process.env.P4E_PIN_MODE.startsWith("stop_signal_"))setTimeout(()=>process.kill(process.pid,process.env.P4E_PIN_MODE==="stop_signal_int"?"SIGINT":"SIGTERM"),100);
  if(!process.env.P4E_PIN_MODE.startsWith("stop_")) setTimeout(async()=>{
   try{
@@ -120,7 +124,7 @@ export async function joinSession(options){
 				return false
 			}
 			success := mode == "join_land" || mode == "same_pin" || mode == "changed_fresh"
-			if success {
+			if success || strings.HasPrefix(mode, "refuse_") {
 				if len(got.Calls) != 1 || len(got.Join) == 0 || got.JoinError != "" {
 					t.Fatalf("join→membership→land failed: %s", raw)
 				}
@@ -141,8 +145,18 @@ export async function joinSession(options){
 				if err := json.Unmarshal(b, &wire); err != nil {
 					t.Fatal(err)
 				}
-				if !wire.Joined || wire.Receipt.BatchID != "bat_pin" || wire.Receipt.Outcome != "accepted" {
+				expectedOutcome := "accepted"
+				if strings.HasPrefix(mode, "refuse_") {
+					expectedOutcome = "refused"
+				}
+				if !wire.Joined || wire.Receipt.BatchID != "bat_pin" || wire.Receipt.Outcome != expectedOutcome {
 					t.Fatalf("wire=%s", b)
+				}
+				if expectedOutcome == "refused" {
+					want := map[string]string{"refuse_blank_message": "fallback reason", "refuse_unicode": strings.Repeat("a", 511), "refuse_cut_space": strings.Repeat("a", 510)}[mode]
+					if wire.Receipt.Reason == nil || *wire.Receipt.Reason != want {
+						t.Fatalf("refusal=%s want=%q", b, want)
+					}
 				}
 				var pin map[string]any
 				json.Unmarshal(wire.Pin, &pin)

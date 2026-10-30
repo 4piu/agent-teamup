@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
@@ -569,7 +570,11 @@ func encodeBridgeResult(frame Frame, dispatch func(context.Context, string, json
 	if err != nil {
 		message := strings.TrimSpace(err.Error())
 		if len(message) > 512 {
-			message = message[:512]
+			end := 512
+			for end > 0 && !utf8.RuneStart(message[end]) {
+				end--
+			}
+			message = strings.TrimSpace(message[:end])
 		}
 		code := "request_failed"
 		if errors.Is(err, connectorchat.ErrUnsupportedToolMethod) {

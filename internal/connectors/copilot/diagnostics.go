@@ -37,12 +37,8 @@ type ProfileEvidence struct {
 	NativeRoutes     []NativeRoute `json:"native_routes"`
 }
 
-// Decision: identify the current enqueue route without promoting historical
-// delivery evidence to a live mailbox result. Serves: truthful diagnostics.
-// Evidence: the extension tests pass landings to session.send
-// in enqueue mode; the listed native version/date are historical evidence.
-// Alternative: retain "passing" and a native-message receipt claim for the
-// removed route. Cost: a live mailbox qualification remains outstanding.
+// Profile metadata retains its historical version/date; enqueue evidence is
+// identified separately by the recorded native probes C and E.
 var profileEvidence = ProfileEvidence{
 	AdapterID:        AdapterID,
 	AdapterVersion:   AdapterVersion,
@@ -50,8 +46,8 @@ var profileEvidence = ProfileEvidence{
 	Harness:          "GitHub Copilot CLI",
 	HarnessVersion:   "1.0.86",
 	Platform:         "linux/amd64",
-	Surface:          "foreground root sessions with content-free mailbox wake-ups",
-	EvidenceStatus:   "historical native profile only; mailbox wake-up not live-verified",
+	Surface:          "foreground root sessions; mail is queued with session.send",
+	EvidenceStatus:   "enqueue receipt verified on Copilot 1.0.105 (probes C and E)",
 	EvidenceDate:     "2026-09-21",
 	NativeRoutes: []NativeRoute{{
 		Route:           EnqueueRouteID,

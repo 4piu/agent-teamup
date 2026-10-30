@@ -10,7 +10,7 @@ func TestEvidenceReturnsExactIndependentProfile(t *testing.T) {
 	got := Evidence()
 	if got.AdapterID != AdapterID || got.AdapterVersion != AdapterVersion || got.SubjectNamespace != SubjectNamespace ||
 		got.Harness != "GitHub Copilot CLI" || got.HarnessVersion != "1.0.86" || got.Platform != "linux/amd64" ||
-		got.Surface != "foreground root sessions with content-free mailbox wake-ups" || got.EvidenceStatus != "historical native profile only; mailbox wake-up not live-verified" || got.EvidenceDate != "2026-09-21" {
+		got.Surface != "foreground root sessions; mail is queued with session.send" || got.EvidenceStatus != "enqueue receipt verified on Copilot 1.0.105 (probes C and E)" || got.EvidenceDate != "2026-09-21" {
 		t.Fatalf("unexpected evidence: %#v", got)
 	}
 	if len(got.NativeRoutes) != 1 || got.NativeRoutes[0].Route != "copilot/enqueue" ||

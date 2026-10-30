@@ -34,7 +34,7 @@ native_call:   # what the extension does for each mail.land, one at a time in ar
   call: "await session.send({ prompt: payload.prompt, source: \"agent-teamup\", mode: \"enqueue\" })"
   accepted_when: "the call resolves within 30 000 ms; its return value is not read (probe C: it is data.messageId, not the events.jsonl record ID)"
   refused_when:
-    - "the call rejects within 30 000 ms: reason = the rejection's message (String(error) when it has none), cut to 512 bytes"
+    - "the call rejects within 30 000 ms: reason = the rejection's `message` when it is a non-empty string after trimming, else String(error) trimmed, else `Copilot gave no reason`; cut to 512 bytes at a character boundary"
     - "session.send is not a function: reason = \"session.send is unavailable\""
   uncertain_when: "neither within 30 000 ms: the extension sends no land_result for that batch (a later resolution is ignored)"
 connector_port:   # localroom.DeliveryPort, lr/delivery.go:42-58, started with room.StartDelivery when the bridge is ready
@@ -51,6 +51,12 @@ connector_outcomes:   # Submit's result, in this order
   - {when: "land_result refused", outcome: "refused (DT-37)", diagnostic: "Copilot didn't accept the mail: <reason>."}
   - {when: "no land_result within 35 000 ms, or the bridge closes first", outcome: "uncertain"}
 capacity_diagnostic: "Copilot accepts at most 196608 bytes per batch; batches are split to fit."   # R-35, when land_batch_bytes > 196608
+error_text_cut:   # every text the Go bridge cuts to a byte bound (response errors, reasons)
+  rule: "trim spaces, cut to at most the bound at a UTF-8 character boundary, then trim again; never split a character"
+stale_text_removed:
+  - "profileEvidence.Surface → `foreground root sessions; mail is queued with session.send`"
+  - "profileEvidence.EvidenceStatus → `enqueue receipt verified on Copilot 1.0.105 (probes C and E)`"
+  - "the generated extension's initial context drops the sentence about a short unread summary and acknowledging; it says nothing about how mail arrives"
 diagnostics_route:
   route_id: "copilot/enqueue"          # replaces copilot/enqueue-wake
   boundary: "Mail is queued in Copilot with session.send; the extension reports when Copilot takes it."
