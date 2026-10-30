@@ -34,6 +34,10 @@ func TestOwnStopTextBoundary(t *testing.T) {
 	testOwnPinModes(t, []string{"stop_text_history", "stop_text_never_ready", "stop_text_chunked", "stop_text_partial", "stop_text_ready_empty"})
 }
 
+func TestOwnMembershipStopBoundary(t *testing.T) {
+	testOwnPinModes(t, []string{"stop_membership_reset", "stop_membership_repeat"})
+}
+
 func testOwnPinModes(t *testing.T, modes []string) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -186,7 +190,7 @@ export async function joinSession(options){
 				if !containsLog("Teamup connector sent an invalid frame") {
 					t.Fatalf("invalid frame log=%s", raw)
 				}
-			case "stop_empty", "stop_signal_empty", "stop_text_ready_empty":
+			case "stop_empty", "stop_signal_empty", "stop_text_ready_empty", "stop_membership_reset", "stop_membership_repeat":
 				if !containsLog("Teamup connector output closed unexpectedly") {
 					t.Fatalf("empty stop log=%s", raw)
 				}
@@ -239,6 +243,36 @@ func ownPinBridgeProcess() int {
 	}
 	if err := event("bridge.ready", map[string]any{"adapter_id": AdapterID, "adapter_version": AdapterVersion, "native_subject": testCopilotSession, "chat_enabled": true}); err != nil {
 		return 2
+	}
+	if strings.HasPrefix(mode, "stop_membership_") {
+		membership := map[string]any{"child_generation": 1, "pinned_member": connectorchat.PinnedMember{MemberID: "mem_00000000000000000000000000", AuthorityEpoch: 9}, "fresh_join": true}
+		if mode == "stop_membership_repeat" {
+			if err := event("bridge.membership", membership); err != nil {
+				return 2
+			}
+			membership["fresh_join"] = false
+		}
+		// The room-identity fragment invokes the existing early diagnostic log.
+		// Its fake-SDK record acknowledges consumption of the stderr line, so
+		// the following membership reset is ordered without a fixed delay.
+		fmt.Fprintln(os.Stderr, "this conversation has not joined the Teamup room; expected_room_id is invalid")
+		consumed := false
+		for until := time.Now().Add(2 * time.Second); time.Now().Before(until); {
+			b, _ := os.ReadFile(os.Getenv("P4E_PIN_RESULT"))
+			var state struct{ Logs []struct{ Text string } }
+			if json.Unmarshal(b, &state) == nil && len(state.Logs) > 0 {
+				consumed = true
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if !consumed {
+			return 2
+		}
+		if err := event("bridge.membership", membership); err != nil {
+			return 2
+		}
+		return 1
 	}
 	if strings.HasPrefix(mode, "stop_") {
 		if strings.HasPrefix(mode, "stop_signal_") {

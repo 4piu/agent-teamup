@@ -534,6 +534,8 @@ function queueLanding(payload) {
             typeof pin.member_id !== "string" || !/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(pin.member_id)) throw new Error("invalid membership evidence");
         if (membershipPin && membershipPin.member_id !== pin.member_id && !value.fresh_join) throw new Error("membership changed without a fresh explicit join");
         membershipPin = { ...pin };
+        bridgeDiagnostic = "";
+        stderrPending = "";
 `)
 	output.WriteString(`      } else if (ready && hasExactKeys(frame, ["version", "kind", "method", "payload"]) && frame.version === 2 && frame.kind === "event" && frame.method === "mail.land") {
         if (!hasExactKeys(frame.payload, ["batch_id", "prompt"]) || typeof frame.payload.batch_id !== "string" || frame.payload.batch_id.length === 0 || typeof frame.payload.prompt !== "string" || frame.payload.prompt.length === 0) throw new Error("invalid mail landing");
