@@ -582,6 +582,10 @@ func TestP63O6HostRestartRecovers(t *testing.T) {
 func (r *p63Room) waitTurnEnd(get func() string, before int, within time.Duration, what string) {
 	r.f.t.Helper()
 	r.f.waitFor(within, func() bool {
+		// The wait reads the event stream only, so nothing else renews the owner's
+		// session (90 s lease): without this a turn longer than the lease leaves the
+		// owner at 401 and the next member GET reads an empty worker state.
+		_ = r.f.heartbeat(r.owner)
 		ev := get()
 		if strings.Count(ev, "session.execution.failed") > 0 {
 			r.f.t.Fatalf("%s: the turn failed: session.execution.failed in the event stream", what)
