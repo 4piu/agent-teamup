@@ -1,6 +1,8 @@
 # P4e-own tester cases
 
-Changelog: 2026-10-30 — slice-level fail-first cases at redesign386e4fdb, task msg_2922may6m4d8ajcdymnm95bqvc. P6 acceptance preempted the initial checkpoint and later stopped under its context ruling; no native Copilot run.
+Changelog: 2026-10-30 — Alice msg_s8bhfaaazqj3c5wh05h93dccv4 corrects CapacityAndRoute to the fixed-window R-28/R-29/DT-37 oracle; original candidate failure retained as a tester oracle error.
+
+2026-10-30 — slice-level fail-first cases at redesign386e4fdb, task msg_2922may6m4d8ajcdymnm95bqvc. P6 acceptance preempted the initial checkpoint and later stopped under its context ruling; no native Copilot run.
 
 Oracle source: frozen dev-notes42938c9, `implementation/interfaces/p4e-own.yaml`, with the assigned C-1/C-3/C-7/C-8 shared-delivery scenarios. No source-code behavior is used as an oracle. Existing test harnesses provide setup only. Build tag `p4eown` keeps these tester-owned files out of ordinary root runs. No product or developer-test edits.
 
@@ -18,7 +20,7 @@ Run from a normal user with an owned short disk-backed HOME/TMPDIR/GOTMPDIR, exp
 | C8RestartInFlightNewID | process loss after mail.land/before result; unread persists, restart lookup is uncertain, re-rendered landing has new batchID and same message once; accepted then Seen/no duplicate |
 | Version1Refusal | valid old-version hello: exit1, no outbound frame, exact reinstall diagnostic on stderr |
 | RefusedOutcomeText | refused result with matching batch ID keeps mail unseen; exact `Copilot didn't accept the mail: fixture denied.` in file and stderr |
-| CapacityAndRoute | configured batch bound262144, aggregate message input over196608; each emitted prompt stays≤196608, split landings accepted, no missing/duplicate admitted IDs; exact capacity line, route `copilot/enqueue` and boundary text |
+| CapacityAndRoute | configured batch bound262144, aggregate message input over196608; one landing stays≤196608 UTF-8 bytes; whole shown IDs only get Seen, counted IDs stay unread, exact R-29/DT-30 overflow count and no backfill landing; exact capacity line on stderr and connector log, route `copilot/enqueue` and boundary text |
 | ExtensionOutcomes/resolve-unreadable-return | exact session.send prompt/source/mode; resolve to an object whose application fields throw if read; accepted with original batch ID, no reason |
 | /reject | rejected Error.message becomes refused reason |
 | /reject512 |600 ASCII bytes truncate to exactly512 bytes |

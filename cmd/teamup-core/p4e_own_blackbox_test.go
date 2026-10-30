@@ -388,24 +388,60 @@ func TestP4eOwnCapacityAndRoute(t *testing.T) {
 		}
 		ids = append(ids, r.send(fmt.Sprintf("p4e-cap-%02d ", i)+strings.Repeat("x", 24000), priority))
 	}
-	seen := map[string]bool{}
-	for len(seen) < len(ids) {
-		l := r.land(5 * time.Second)
-		if len(l.Prompt) > 196608 {
-			t.Fatalf("capacity exceeded: %d bytes", len(l.Prompt))
-		}
-		for _, id := range ids {
-			if strings.Contains(l.Prompt, id) {
-				if seen[id] {
-					t.Fatalf("duplicate message %s", id)
-				}
-				seen[id] = true
+	// R-28/R-29/DT-37, Alice msg_s8bhfaaazqj3c5wh05h93dccv4:
+	// accepted advances the fixed window; counted mail is not re-landed.
+	l := r.land(5 * time.Second)
+	// Copilot's interface defines EncodedSize as UTF-8 prompt bytes.
+	if len(l.Prompt) > 196608 {
+		t.Fatalf("capacity exceeded: %d bytes", len(l.Prompt))
+	}
+	shown := map[string]bool{}
+	for i, id := range ids {
+		if strings.Contains(l.Prompt, id) {
+			whole := fmt.Sprintf("p4e-cap-%02d ", i) + strings.Repeat("x", 24000)
+			if strings.Count(l.Prompt, id) != 1 || !strings.Contains(l.Prompt, whole) {
+				t.Fatalf("message %s is duplicated or not shown whole", id)
 			}
+			shown[id] = true
 		}
-		r.result(l, "accepted", "")
+		r.seen(id, false)
+	}
+	k := len(ids) - len(shown)
+	if len(shown) == 0 || k == 0 || !shown[ids[len(ids)-1]] {
+		t.Fatalf("expected newest urgent message shown and older overflow counted: shown=%v", shown)
+	}
+	wantCount := fmt.Sprintf("%d earlier messages are waiting. Read them with the inbox tool.", k)
+	if k == 1 {
+		wantCount = "1 earlier message is waiting. Read it with the inbox tool."
+	}
+	countLines := regexp.MustCompile(`(?m)^.*messages?(?: \([0-9]+ urgent\))? (?:is|are) waiting\. Read (?:it|them) with the inbox tool\.$`).FindAllString(l.Prompt, -1)
+	if len(countLines) != 1 || countLines[0] != wantCount {
+		t.Fatalf("R-29/DT-30 count line=%q want %q (shown=%d counted=%d)", countLines, wantCount, len(shown), k)
+	}
+	r.result(l, "accepted", "")
+	// Wait for the accepted handover before checking that counted IDs stay unread.
+	for _, id := range ids {
+		if shown[id] {
+			r.seen(id, true)
+		}
 	}
 	for _, id := range ids {
-		r.seen(id, true)
+		if !shown[id] {
+			r.seen(id, false)
+		}
+	}
+	r.quiet(2500 * time.Millisecond)
+	file := filepath.Join(r.path, ".teamup", "logs", "connectors", r.member+".log")
+	end := time.Now().Add(5 * time.Second)
+	for {
+		log, _ := os.ReadFile(file)
+		if strings.Contains(string(log), p4eCapacity) && strings.Contains(r.p.stderr.snapshot(), p4eCapacity) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("exact capacity diagnostic missing from file/stderr: file=%q stderr=%q", log, r.p.stderr.snapshot())
+		}
+		time.Sleep(30 * time.Millisecond)
 	}
 	status := r.p.call("chat.status", map[string]any{})
 	text := string(status.Payload)
