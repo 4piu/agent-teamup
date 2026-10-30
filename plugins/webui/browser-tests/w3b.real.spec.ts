@@ -137,7 +137,7 @@ test(`W3b-8 R-46: prefill ${value}, ${outcome}, stopped also offers limit`,async
  const dialog=await choose(page,name,"Change auto-compact limit");await expect(dialog).toHaveAccessibleName(`Change ${name}'s auto-compact limit`);
  await expect(dialog.getByText("Applies when the worker next starts.",{exact:true})).toBeVisible();
  const choice=select(dialog,"Auto-compact"),button=dialog.getByRole("button",{name:"Change limit",exact:true});
- if(value===null){await expect(choice.locator("option:checked")).toHaveText("Choose");await expect(choice.locator("option:checked")).toBeDisabled();await expect(button).toBeDisabled();}
+ if(value===null){await expect(choice.locator("option:checked")).toHaveText("Choose");await expect(choice.locator("option:checked")).toHaveJSProperty("disabled",true);await expect(button).toBeDisabled();}
  else if(value==="auto"){await defaultChoice(dialog);await expect(button).toBeEnabled();}
  else {await expect(choice.locator("option:checked")).toHaveText("At a set limit");await expect(field(dialog,"Limit (tokens)")).toHaveValue("300000");}
  await setLimit(dialog,"200000");const sent=await submit(page,dialog,"Change limit",member_id);
