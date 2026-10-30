@@ -89,7 +89,7 @@ func TestDeleteChannelWipesLocalHistoryAndConsumesCreateKey(t *testing.T) {
 	if after := queryCount(t, room.store.DB(), "SELECT coalesce(max(sequence), 0) FROM durable_events"); after <= before {
 		t.Fatalf("event high water did not advance: before=%d after=%d", before, after)
 	}
-	if _, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(before-1), 10); !errors.Is(err, ErrCursorExpired) {
+	if _, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, deleted.Message.AcceptedSequence-1, 10); !errors.Is(err, ErrCursorExpired) {
 		t.Fatalf("pre-deletion cursor error = %v", err)
 	}
 	floor := queryCount(t, room.store.DB(), "SELECT floor FROM project_sequence")
