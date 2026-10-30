@@ -292,7 +292,14 @@ func TestP6HostMailLandsAfterStart(t *testing.T) {
 // not offered is refused with its text.
 func TestP6HostModelChoices(t *testing.T) {
 	h := newP6RealHost(t)
-	res := h.f.do(http.MethodGet, "/v1/hosts", h.owner, nil)
+	// P6-2a: the host's first report can list no adapters while Codex's model
+	// list is still being read; the case reads the report once it lists the
+	// adapters (the interim empty report is recorded in the K-16 packet).
+	var res apiResult
+	h.f.waitFor(60*time.Second, func() bool {
+		res = h.f.do(http.MethodGet, "/v1/hosts", h.owner, nil)
+		return strings.Contains(string(res.Body), `"adapter":"claude-stream-json"`)
+	}, "the capability report to list the adapters")
 	if !strings.Contains(string(res.Body), `{"model":"sonnet","efforts":["low","medium","high"]}`) || !strings.Contains(string(res.Body), `{"model":"haiku","efforts":[]}`) {
 		t.Errorf("the capability report lists the app's models and levels from list_models: %s", res.Body)
 	}

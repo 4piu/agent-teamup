@@ -295,7 +295,7 @@ func TestP6I1WorkerObject(t *testing.T) {
 	if json.Unmarshal(after["worker"], &worker) != nil {
 		t.Fatalf("after the report the member has a worker object: %s", after["worker"])
 	}
-	want := []string{"adapter", "context", "effort", "host_id", "model", "quota", "reason", "reported_at", "state", "sub_state"}
+	want := []string{"adapter", "autocompact", "context", "effort", "host_id", "model", "quota", "reason", "reported_at", "state", "sub_state"}
 	var got []string
 	for k := range worker {
 		got = append(got, k)
@@ -309,7 +309,7 @@ func TestP6I1WorkerObject(t *testing.T) {
 	for _, ctx := range []map[string]any{{"used_tokens": 12000, "window_tokens": 200000}, {"used_tokens": 500, "window_tokens": nil}} {
 		rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 			"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
-			"context": ctx, "quota": []any{}, "recovering_since": nil,
+			"context": ctx, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 		})
 		if rep.Status != http.StatusNoContent {
 			t.Fatalf("worker report with context = %d %s", rep.Status, rep.Body)
