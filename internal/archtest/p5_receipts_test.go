@@ -63,8 +63,10 @@ func p5MutationViolations(path string, data []byte) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	overdueWrite := regexp.MustCompile(`(?is)(?:UPDATE|INSERT\s+INTO)\s+message_receipts\b.*reply_state`)
-	replyWrite := regexp.MustCompile(`(?is)(?:UPDATE|INSERT\s+INTO)\s+message_receipts\b.*(?:reply_state\s*=\s*'replied')`)
+	const conflict = `(?:\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?`
+	const write = `(?is)(?:UPDATE` + conflict + `|INSERT` + conflict + `\s+INTO)\s+message_receipts\b`
+	overdueWrite := regexp.MustCompile(write + `.*reply_state`)
+	replyWrite := regexp.MustCompile(write + `.*(?:reply_state\s*=\s*'replied')`)
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok {
@@ -99,6 +101,24 @@ func TestP5ReceiptMutationRulesRejectWrongOwners(t *testing.T) {
 	} {
 		if len(p5MutationViolations(tc.path, []byte("package chat\n"+tc.body))) == 0 {
 			t.Fatal(tc)
+		}
+	}
+}
+
+func TestP5ReceiptMutationRulesRejectConflictForms(t *testing.T) {
+	for _, conflict := range []string{"ROLLBACK", "ABORT", "REPLACE", "FAIL", "IGNORE"} {
+		for _, sql := range []string{
+			"UPDATE OR " + conflict + " message_receipts SET reply_state='notified' WHERE 0",
+			"INSERT OR " + conflict + " INTO message_receipts (reply_state) VALUES ('notified')",
+		} {
+			data := []byte("package chat\nfunc wrong(){_ = `" + sql + "`}")
+			if len(p5MutationViolations("messages.go", data)) == 0 {
+				t.Errorf("wrong owner accepted: %s", sql)
+			}
+		}
+		sql := "UPDATE OR " + conflict + " message_receipts SET reply_state='replied' WHERE 0"
+		if len(p5MutationViolations("reply_deadlines.go", []byte("package chat\nfunc wrong(){_ = `"+sql+"`}"))) == 0 {
+			t.Errorf("wrong reply owner accepted: %s", sql)
 		}
 	}
 }
