@@ -32,7 +32,6 @@ type RoomValues struct {
 	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
 	ServiceChangeBurst    int64 `json:"service_change_burst"`
 	EventBatchWindowMS    int64 `json:"event_batch_window_ms"`
-	ReplyGraceMS          int64 `json:"reply_grace_ms"`
 }
 
 // UnmarshalJSON rejects partial and null wire snapshots. Several valid fields
@@ -66,7 +65,7 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 	names := []string{
 		"idle_timeout_ms", "connection_timeout_ms", "max_message_bytes",
 		"max_tool_result_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
-		"low_delay_ms", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms", "reply_grace_ms",
+		"low_delay_ms", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms",
 		"fetch_interval_ms", "land_message_count", "land_message_bytes", "land_batch_bytes",
 	}
 	if len(fields) != len(names) {
@@ -102,7 +101,6 @@ func RoomValuesFrom(s Settings) RoomValues {
 		s.MaxMessageBytes, s.MaxToolResultBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
 		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.FetchIntervalMS, s.LandMessageCount, s.LandMessageBytes, s.LandBatchBytes,
 		s.ServiceChangeRatePerS, s.ServiceChangeBurst, s.EventBatchWindowMS,
-		s.ReplyGraceMS,
 	}
 }
 
@@ -117,7 +115,6 @@ func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 		FetchIntervalMS: v.FetchIntervalMS, LandMessageCount: v.LandMessageCount, LandMessageBytes: v.LandMessageBytes, LandBatchBytes: v.LandBatchBytes,
 		ServiceChangeRatePerS: v.ServiceChangeRatePerS,
 		ServiceChangeBurst:    v.ServiceChangeBurst, EventBatchWindowMS: v.EventBatchWindowMS,
-		ReplyGraceMS: v.ReplyGraceMS,
 	}
 }
 

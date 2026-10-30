@@ -17,7 +17,7 @@ func TestMinimumSendReceiptBytesMatchesDirectEncoding(t *testing.T) {
 			SenderMemberID: "mem_" + id, ChannelID: "chn_" + id,
 			RecipientMemberIDs: []string{"mem_" + id}, Content: Content{Format: "text/markdown", Text: strings.Repeat("x", 1000)},
 			Priority: "urgent", ReplyToMessageID: &reply, CreatedAt: "9999-12-31T23:59:59.999999999Z",
-			ReadState: []ReadState{{MemberID: "mem_" + id, State: "unread"}}, Attachments: []Attachment{},
+			ReadState: []ReadState{{MemberID: "mem_" + id}}, Attachments: []Attachment{},
 		}
 		for range count {
 			message.Attachments = append(message.Attachments, worstAttachment)
@@ -92,7 +92,7 @@ func TestReceiptBoundsCountAnEmptyReactionsObject(t *testing.T) {
 		SenderMemberID: "mem_" + id, ChannelID: "chn_" + id,
 		RecipientMemberIDs: []string{"mem_" + id}, Content: Content{Format: "text/markdown"},
 		Priority: "urgent", ReplyToMessageID: &reply, CreatedAt: "9999-12-31T23:59:59.999999999Z",
-		ReadState: []ReadState{{MemberID: "mem_" + id, State: "unread"}}, Attachments: []Attachment{},
+		ReadState: []ReadState{{MemberID: "mem_" + id}}, Attachments: []Attachment{},
 		Reactions: Reactions{Items: []ReactionSummary{}},
 	}, strings.Repeat("x", 128))
 	if err != nil || direct != minimum {

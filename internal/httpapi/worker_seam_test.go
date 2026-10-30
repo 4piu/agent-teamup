@@ -73,7 +73,7 @@ func TestWorkerDismissalDoesNotPublishLegacyKind(t *testing.T) {
 	if response.Code != 200 {
 		t.Fatalf("dismiss: %d %s", response.Code, response.Body)
 	}
-	if _, err := f.store.DB().Exec(`UPDATE member_dismissals SET kind='legacy',command_id=NULL,actor_scope=NULL,delete_native_session=NULL,epoch_before=NULL,epoch_after=NULL,delivery_disposition='not_recorded',notice_disposition='not_recorded' WHERE member_id=?`, created.MemberID); err != nil {
+	if _, err := f.store.DB().Exec(`UPDATE member_dismissals SET kind='legacy',command_id=NULL,actor_scope=NULL,delete_native_session=NULL,epoch_before=NULL,epoch_after=NULL WHERE member_id=?`, created.MemberID); err != nil {
 		t.Fatal(err)
 	}
 	response = f.request(http.MethodGet, "/v1/members/"+created.MemberID+"/dismissal", "", operator, nil)

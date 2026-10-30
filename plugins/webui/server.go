@@ -955,7 +955,7 @@ func passiveBrowserWrite(method, route string) bool {
 	if method == http.MethodPut && route == "/v1/session/human-status" {
 		return true
 	}
-	return method == http.MethodPost && strings.HasPrefix(route, "/v1/members/") && strings.HasSuffix(route, "/inbox:acknowledge") &&
+	return method == http.MethodPost && strings.HasPrefix(route, "/v1/members/") && strings.HasSuffix(route, "/inbox:seen") &&
 		strings.Count(route, "/") == 4
 }
 
@@ -1001,8 +1001,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			return len(segments) == 1, len(segments) == 1
 		case "members":
 			return false, len(segments) == 1 || len(segments) == 2 ||
-				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "dismissal" || segments[2] == "question-batches")) ||
-				(len(segments) == 4 && ((segments[2] == "inbox" && segments[3] == "summary") || (segments[2] == "notices" && segments[3] != "")))
+				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "dismissal" || segments[2] == "question-batches"))
 		case "hosts":
 			return false, len(segments) == 1
 		case "workers":
@@ -1045,7 +1044,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		if messageReactionsRoute(segments) || questionBatchActionRoute(segments) {
 			return false, true
 		}
-		if len(segments) == 3 && segments[0] == "members" && segments[2] == "inbox:acknowledge" {
+		if len(segments) == 3 && segments[0] == "members" && segments[2] == "inbox:seen" {
 			return false, true
 		}
 		if len(segments) == 2 {

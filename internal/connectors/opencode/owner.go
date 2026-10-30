@@ -521,7 +521,7 @@ func (o *byocOwner) runtime(ctx context.Context, payload json.RawMessage) (any, 
 	return map[string]any{"recorded": true}, nil
 }
 
-const mailboxHint = " Recipients are explicit. Channel instructions accompany the first successful Teamup tool result. A short Teamup unread summary announces new mail; read the inbox and acknowledge what you handled."
+const mailboxHint = " Recipients are explicit. Channel instructions accompany the first successful Teamup tool result. A short Teamup unread summary announces new mail; read the inbox for new messages."
 
 // managedOnboardHint also tells a managed worker how to reach the user:
 // questions go to the room's human member as Teamup messages, never through a

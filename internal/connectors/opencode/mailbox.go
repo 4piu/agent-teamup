@@ -147,8 +147,6 @@ func mailboxTool(ctx context.Context, room persistentRoom, policy settings.Setti
 	}
 	if query.Room {
 		// No snapshot/Ensure is needed for one explicit room-policy GET.
-	} else if tool == "acknowledge" {
-		err = room.EnsureConnected(ctx)
 	} else {
 		snapshot, err = room.Snapshot(ctx)
 	}

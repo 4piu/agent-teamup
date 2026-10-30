@@ -136,21 +136,6 @@ func (room *fakeRoom) Instruction(context.Context, string) (*connectorchat.Instr
 	return nil, nil
 }
 
-func (room *fakeRoom) Notice(context.Context, string) (map[string]any, error) {
-	return nil, errors.New("fake room has no notices")
-}
-
-func (room *fakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	room.acknowledged = append(room.acknowledged, ids...)
-	receipt := connectorchat.MailboxAcknowledgment{}
-	for _, id := range ids {
-		receipt.Items = append(receipt.Items, connectorchat.MailboxAcknowledgedItem{ID: id, State: "not_found"})
-	}
-	return receipt, nil
-}
-
 func (room *fakeRoom) PendingInstructionUpdates() []connectorchat.Instruction {
 	room.mu.Lock()
 	defer room.mu.Unlock()
@@ -243,7 +228,7 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 28 {
+	if listErr != nil || len(listed.Tools) != 27 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	connectortest.AssertToolSurface(t, listed.Tools, "attach", "session_check", "session_event", "read_instructions", "message")
@@ -427,7 +412,7 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 26 {
+	if listErr != nil || len(listed.Tools) != 25 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	connectortest.AssertToolSurface(t, listed.Tools, "attach", "read_instructions", "message")

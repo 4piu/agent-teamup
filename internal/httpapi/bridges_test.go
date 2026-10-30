@@ -132,8 +132,7 @@ func TestServiceRoomReadUsesExactRouteMatrix(t *testing.T) {
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodPost, "/v1/messages", `{}`},
 		{http.MethodGet, "/v1/members/" + humanID + "/inbox", ""},
-		{http.MethodGet, "/v1/members/" + humanID + "/inbox/summary", ""},
-		{http.MethodPost, "/v1/members/" + humanID + "/inbox:acknowledge", `{"ids":["msg_00000000000000000000000000"]}`},
+		{http.MethodPost, "/v1/members/" + humanID + "/inbox:seen", `{"ids":["msg_00000000000000000000000000"]}`},
 		{http.MethodGet, "/v1/plugins", ""},
 		{http.MethodGet, "/v1/services", ""},
 	} {

@@ -117,13 +117,13 @@ func TestOnlyWholePresentationReportsSeenAndExcerptsOrFetchesDoNot(t *testing.T)
 	assertSeen := func(id string, want bool) {
 		t.Helper()
 		message, err := repo.GetMessageFor(ctx, chat.EventViewer{}, id)
-		if err != nil || (message.ReadState[0].SeenAt != nil) != want || message.ReadState[0].State != chat.EntryUnread {
+		if err != nil || (message.ReadState[0].SeenAt != nil) != want {
 			t.Fatalf("seen=%#v %v", message, err)
 		}
 	}
 	assertSeen(ids[0], false)
 	assertSeen(ids[1], false)
-	if _, err := room.MailboxSummary(ctx); err != nil {
+	if _, err := room.Mailbox(ctx, connectorchat.MailboxRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	// A raw full-body read is still only a fetch, until its final presentation.
@@ -145,8 +145,8 @@ func TestOnlyWholePresentationReportsSeenAndExcerptsOrFetchesDoNot(t *testing.T)
 	assertSeen(ids[0], true)
 	assertSeen(ids[1], false)
 	page, err = room.Mailbox(ctx, connectorchat.MailboxRequest{})
-	if err != nil || page.UnreadTotal != 2 {
-		t.Fatalf("seen acknowledged mail: %#v %v", page, err)
+	if err != nil || page.UnseenTotal != 1 {
+		t.Fatalf("Seen did not remove the presented message from inbox: %#v %v", page, err)
 	}
 	// The report is a finalizer even once ordinary reads are unavailable.
 	repo.BeginDrain()

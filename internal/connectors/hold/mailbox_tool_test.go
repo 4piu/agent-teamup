@@ -20,7 +20,7 @@ func init() {
 // A mailbox entry tool returns its rendered text as one JSON string, which
 // plugins present verbatim; reading acknowledges nothing, and acknowledge
 // forwards exactly the submitted IDs.
-func TestHoldMailboxToolsReturnTextAndAcknowledgeExactIDs(t *testing.T) {
+func TestHoldMailboxToolsReturnTextAndReportSeen(t *testing.T) {
 	messageID, err := identity.Generate("msg")
 	if err != nil {
 		t.Fatal(err)
@@ -58,15 +58,7 @@ func TestHoldMailboxToolsReturnTextAndAcknowledgeExactIDs(t *testing.T) {
 	if read != 0 {
 		t.Fatal("reading the inbox acknowledged an entry")
 	}
-	if _, err := owner.mailboxTool(context.Background(), 8, "acknowledge", json.RawMessage(`{"ids":["`+messageID+`"]}`), nil); err != nil {
-		t.Fatal(err)
-	}
-	room.mu.Lock()
-	acknowledged := append([]string(nil), room.acknowledged...)
-	room.mu.Unlock()
-	if len(acknowledged) != 1 || acknowledged[0] != messageID {
-		t.Fatalf("acknowledged %v", acknowledged)
-	}
+
 }
 
 // Invalid mailbox input is refused before the hold attaches.
@@ -255,29 +247,3 @@ func TestHoldResultEnvelopeAndPolicyPrecedeEffects(t *testing.T) {
 
 // The acknowledge POST is passive, so the agent's explicit handling
 // registers foreground use before it, also on an already attached room.
-func TestHoldAcknowledgeRegistersForegroundUse(t *testing.T) {
-	owner, fixture := newHoldFixture(t, true, true)
-	var uses, others int
-	fixture.next = func() *holdFakeRoom {
-		room := newHoldFakeRoom()
-		room.ensureCtx = func(ctx context.Context) error {
-			if connectorchat.IntentOf(ctx) == connectorchat.IntentUse {
-				uses++
-			} else {
-				others++
-			}
-			return nil
-		}
-		return room
-	}
-	if _, err := owner.mailboxTool(context.Background(), 1, "inbox", json.RawMessage(`{}`), nil); err != nil {
-		t.Fatal(err)
-	}
-	before := uses
-	if _, err := owner.mailboxTool(context.Background(), 2, "acknowledge", json.RawMessage(`{"ids":["msg_00000000000000000000000040"]}`), nil); err != nil {
-		t.Fatal(err)
-	}
-	if uses != before+1 {
-		t.Fatalf("acknowledge on a cached attachment made %d foreground checks, want 1 (passive checks %d)", uses-before, others)
-	}
-}

@@ -111,11 +111,7 @@ func executeMailboxTool(ctx context.Context, room mailboxToolRoom, size func(str
 	// is passive, so the agent's explicit handling registers use first.
 	snapshot := map[string]any{}
 	var err error
-	if method == "acknowledge" {
-		err = room.EnsureConnected(ctx)
-	} else {
-		snapshot, err = room.Snapshot(ctx)
-	}
+	snapshot, err = room.Snapshot(ctx)
 	if err != nil {
 		return holdResult{}, err
 	}

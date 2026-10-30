@@ -97,16 +97,6 @@ func (room *fakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (co
 func (room *fakeRoom) Message(context.Context, string) (map[string]any, error) {
 	return nil, errors.New("not found")
 }
-func (room *fakeRoom) Notice(context.Context, string) (map[string]any, error) {
-	return nil, errors.New("not found")
-}
-func (room *fakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
-	result := connectorchat.MailboxAcknowledgment{}
-	for _, id := range ids {
-		result.Items = append(result.Items, connectorchat.MailboxAcknowledgedItem{ID: id, State: "acknowledged"})
-	}
-	return result, nil
-}
 func (room *fakeRoom) PendingInstructionUpdates() []Instruction {
 	room.mu.Lock()
 	defer room.mu.Unlock()
@@ -160,14 +150,14 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 26 {
+	if listErr != nil || len(listed.Tools) != 25 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	names := make(map[string]bool)
 	for _, tool := range listed.Tools {
 		names[tool.Name] = true
 	}
-	for _, name := range append([]string{"attach", "status", "room_snapshot", "read_instructions", "history", "inbox", "message", "send", "acknowledge", "leave"}, slices.Concat(connectorchat.RoomAdminTools, connectorchat.ReactionTools)...) {
+	for _, name := range append([]string{"attach", "status", "room_snapshot", "read_instructions", "history", "inbox", "message", "send", "leave"}, slices.Concat(connectorchat.RoomAdminTools, connectorchat.ReactionTools)...) {
 		if !names[name] {
 			t.Fatalf("missing mailbox tool %s", name)
 		}
@@ -189,7 +179,6 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 		"history":       {},
 		"inbox":         {},
 		"send":          {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello", "reply_to_message_id": "msg_test"},
-		"acknowledge":   {"ids": []string{"msg_00000000000000000000000000"}},
 		// Room administration needs the same bound thread as every chat tool.
 		"create_channel":  {"idempotency_key": "test-create", "name": "ops"},
 		"archive_channel": {"channel_id": "chn_ops", "expected_revision": 1},
@@ -313,8 +302,7 @@ func TestFirstModelToolLazilyAttachesWithTrustedThread(t *testing.T) {
 
 func TestFirstMutatingToolAttachesWithoutPriorRead(t *testing.T) {
 	for tool, arguments := range map[string]map[string]any{
-		"send":        {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello", "reply_to_message_id": "msg_test"},
-		"acknowledge": {"ids": []string{"msg_00000000000000000000000000"}},
+		"send": {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello", "reply_to_message_id": "msg_test"},
 	} {
 		t.Run(tool, func(t *testing.T) {
 			calls := 0

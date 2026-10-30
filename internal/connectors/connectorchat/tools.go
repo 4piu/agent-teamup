@@ -31,11 +31,7 @@ type ReadInstructionsRequest struct {
 }
 
 type MessageRequest struct {
-	ID string `json:"id" jsonschema:"full msg_ or private ntc_ ID; read this one item whole, including its read state"`
-}
-
-type AcknowledgeEntriesInput struct {
-	IDs []string `json:"ids" jsonschema:"1 to 100 msg_ or ntc_ IDs actually handled; never a page cursor or a sequence range"`
+	ID string `json:"id" jsonschema:"full msg_ ID; read this one item whole, including its read state"`
 }
 
 // MailboxToolHandlers is the mailbox tool surface. Adapters register this
@@ -48,7 +44,6 @@ type MailboxToolHandlers struct {
 	Inbox            func(context.Context, *mcp.CallToolRequest, MailboxRequest) (*mcp.CallToolResult, any, error)
 	Message          func(context.Context, *mcp.CallToolRequest, MessageRequest) (*mcp.CallToolResult, any, error)
 	Send             func(context.Context, *mcp.CallToolRequest, SendRequest) (*mcp.CallToolResult, any, error)
-	Acknowledge      func(context.Context, *mcp.CallToolRequest, AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error)
 	Leave            func(context.Context, *mcp.CallToolRequest, LeaveInput) (*mcp.CallToolResult, any, error)
 	ReactAdd         func(context.Context, *mcp.CallToolRequest, ReactInput) (*mcp.CallToolResult, any, error)
 	ReactRemove      func(context.Context, *mcp.CallToolRequest, ReactInput) (*mcp.CallToolResult, any, error)
@@ -65,11 +60,10 @@ func MailboxToolDescription(name string) string { return mailboxToolDescriptions
 var mailboxToolDescriptions = map[string]string{
 	"room_snapshot":     "List Teamup members then channels in ID order, with presence, cohorts and instruction revision references. A member's presence says whether it is connected; its activity is the last observed state, with observed_at when that was observed (not how long it has lasted) and historical marking an earlier session's observation; unknown without observed_at means nothing was reported yet. runtime summarizes an agent's model, context use, limit windows, branch, running subagents, compaction and title, each with its own observed_at and historical. Results page by the configured byte budget; follow the returned cursor. Pages can reflect room changes.",
 	"read_instructions": "Use room:true to read the whole current room policy only (no channel_id, revision or after_channel_id). Otherwise read assigned channel instructions. Follow after_channel_id for further pages, or use channel_id and its expected revision to read one whole instruction. A changed revision or removal is explicit; instructions are never silently excerpted.",
-	"history":           "Read filtered Teamup room history with explicit excerpts and full message IDs. Optional query searches words, quoted phrases and trailing-star prefixes; all terms must match (8192 UTF-8 bytes maximum). Matches appear as ⟦text⟧ in a search excerpt. Follow the returned continuation with the same query and filters; use message for whole content. Reading history never acknowledges an inbox entry.",
-	"inbox":             "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. An item with complete:true already contains its whole body: skip message for it and use message only for incomplete items. After replying or taking the action that handles one or more items, batch-acknowledge exactly those handled IDs in the same model response. Never acknowledge unhandled work.",
-	"message":           "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.",
-	"send":              "Send text, and optionally files by absolute path (text may then be empty), to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. priority defaults to normal; mail lands with the recipient's next batch. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice. Use acknowledge_ids when replying to items you handled; those IDs are acknowledged only if this send is accepted, atomically with the message. Optional question_batch asks one recipient questions to answer with question_batch_submit; its answers come back to you as an ordinary reply. When you address or refer to a member or channel by @name or #name, add it to mentions with its ID, so that member's Mentions tab finds the message; readers always see the current name.",
-	"acknowledge":       "Batch-acknowledge message or private-notice IDs after handling them, in the same model response as the reply or action that handled them. Never acknowledge unhandled work, a page cursor, skipped entry or sequence range. Reading never acknowledges. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.",
+	"history":           "Read filtered Teamup room history with explicit excerpts and full message IDs. Optional query searches words, quoted phrases and trailing-star prefixes; all terms must match (8192 UTF-8 bytes maximum). Matches appear as ⟦text⟧ in a search excerpt. Follow the returned continuation with the same query and filters; use message for whole content. Reading history never marks messages seen.",
+	"inbox":             "Read this member's unseen messages, oldest first. Follow after_sequence for entries withheld by the result budget. Whole bodies presented successfully are marked seen; excerpts stay unseen. An item with complete:true already contains its whole body: use message only for incomplete items.",
+	"message":           "Read one full message by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Successful presentation marks the recipient's message seen.",
+	"send":              "Send text, and optionally files by absolute path (text may then be empty), to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. priority defaults to normal; mail lands with the recipient's next batch. Reuse the exact idempotency_key and content after an uncertain response. Optional question_batch asks one recipient questions to answer with question_batch_submit; its answers come back to you as an ordinary reply. When you address or refer to a member or channel by @name or #name, add it to mentions with its ID, so that member's Mentions tab finds the message; readers always see the current name.",
 	"leave":             LeaveDescription,
 }
 
@@ -80,7 +74,6 @@ func AddMailboxTools(server *mcp.Server, handlers MailboxToolHandlers) {
 	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: mailboxToolDescriptions["inbox"]}, handlers.Inbox)
 	mcp.AddTool(server, &mcp.Tool{Name: "message", Description: mailboxToolDescriptions["message"]}, handlers.Message)
 	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: mailboxToolDescriptions["send"], InputSchema: SendToolSchema[SendRequest]()}, handlers.Send)
-	mcp.AddTool(server, &mcp.Tool{Name: "acknowledge", Description: mailboxToolDescriptions["acknowledge"]}, handlers.Acknowledge)
 	if handlers.Leave != nil {
 		mcp.AddTool(server, &mcp.Tool{Name: "leave", Description: mailboxToolDescriptions["leave"]}, handlers.Leave)
 	}

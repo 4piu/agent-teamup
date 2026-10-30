@@ -17,9 +17,9 @@ var chatHelp = map[string]helpCommand{
 	"delete-channel": {"teamup chat delete-channel CHANNEL [--yes] [--json]", "Permanently remove a non-global channel and its Teamup-local history. Without --yes, confirm by typing yes. Already delivered external messages cannot be recalled."},
 	"snapshot":       {"teamup chat snapshot [--json]", "Read a consistent room snapshot."},
 	"history":        {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --priority urgent|normal|low, --created-at-or-after, and --created-before."},
-	"inbox":          {"teamup chat inbox [--after N] [--channel ID] [--limit N] [--json] | teamup chat inbox --summary [--json]", "Read the current human member's unread messages and private notices, oldest first. Reading never acknowledges. When more remain, continue with the printed --after value. --summary shows only the unread counts and senders."},
-	"show":           {"teamup chat show msg_ID|ntc_ID [--json]", "Show one message with each recipient's read state (unread, acknowledged or closed), or one of the current human member's private notices."},
-	"acknowledge":    {"teamup chat acknowledge ID [ID...] [--json]", "Mark the current human member's unread messages or notices (1 to 100 msg_ or ntc_ IDs) as read, and print each item's outcome: acknowledged, closed or not found. A repeat keeps the first acknowledgment time."},
+	"inbox":          {"teamup chat inbox [--after N] [--channel ID] [--limit N] [--json]", "Read the current human member's unseen messages, oldest first. Reading never marks them seen. When more remain, continue with the printed --after value."},
+	"show":           {"teamup chat show msg_ID [--json]", "Show one message with each recipient's read state."},
+	"seen":           {"teamup chat seen ID [ID...] [--json]", "Mark the current human member's messages (1 to 100 msg_ IDs) as seen, and print each one's outcome: seen or not found. A repeat keeps the first time."},
 	"send": {"teamup chat send [--channel ID] [--to ID ...] [--text TEXT | --text-file PATH] [message options] [--json]", `Create one message with explicit recipients. In a terminal, missing channel, recipients, priority and text are guided with selectable choices. Otherwise provide channel, recipients and text explicitly. Use --text-file - to read text from stdin.
 
 Message options:
@@ -227,7 +227,7 @@ func commandOrder(group string) []string {
 	case "server":
 		return []string{"status", "ensure", "up", "down"}
 	case "chat":
-		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "dismiss", "status", "attachments", "remove-attachment", "mentions-backfill", "watch"}
+		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "seen", "send", "dismiss", "status", "attachments", "remove-attachment", "mentions-backfill", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":

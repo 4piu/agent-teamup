@@ -10,7 +10,6 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
-	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -68,12 +67,6 @@ func (r *reconnectingSettingsRoom) Leave(context.Context, connectorchat.LeaveInp
 	r.leaveCalls++
 	r.mu.Unlock()
 	return nil, errors.New("Teamup agent session is disconnected")
-}
-func (r *reconnectingSettingsRoom) AcknowledgeEntries(context.Context, []string) (connectorchat.MailboxAcknowledgment, error) {
-	r.mu.Lock()
-	r.ackCalls++
-	r.mu.Unlock()
-	return connectorchat.MailboxAcknowledgment{}, errors.New("Teamup agent session is disconnected")
 }
 
 func TestForegroundHistoryLetsTheOperationReconnectAndServeReplacementSettings(t *testing.T) {
@@ -153,18 +146,6 @@ func TestStrictReadinessAndNonReplayExceptionsStayDisconnected(t *testing.T) {
 		}
 		if room.readyCalls != 0 || room.leaveCalls != 1 {
 			t.Fatalf("leave calls: readiness=%d operation=%d", room.readyCalls, room.leaveCalls)
-		}
-	})
-	t.Run("acknowledge", func(t *testing.T) {
-		room := newRoom()
-		connector, _ := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
-		t.Cleanup(func() { _ = connector.Close(context.Background()) })
-		messageID, _ := identity.Generate("msg")
-		if _, _, err := connector.acknowledge(context.Background(), &mcp.CallToolRequest{}, connectorchat.AcknowledgeEntriesInput{IDs: []string{messageID}}); err == nil {
-			t.Fatal("acknowledge succeeded on disconnected session")
-		}
-		if room.readyCalls != 0 || room.ackCalls != 1 || room.snapshotCalls != 0 {
-			t.Fatalf("ack calls: readiness=%d operation=%d snapshot=%d", room.readyCalls, room.ackCalls, room.snapshotCalls)
 		}
 	})
 }

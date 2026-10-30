@@ -55,7 +55,7 @@ func TestSendReceiptSizeRefusalRollsBackMail(t *testing.T) {
 			if !errors.As(err, &limit) || limit.Setting != "max_tool_result_bytes" || limit.Size <= limit.Limit {
 				t.Fatalf("size refusal = %v", err)
 			}
-			for _, table := range []string{"messages", "mailbox_entries", "message_recipients", "idempotency_records"} {
+			for _, table := range []string{"messages", "message_receipts", "message_recipients", "idempotency_records"} {
 				if count := queryCount(t, room.store.DB(), "SELECT count(*) FROM "+table); count != 0 {
 					t.Fatalf("%s count = %d", table, count)
 				}
@@ -88,7 +88,7 @@ func TestSendReceiptCountsEveryRecipientReadState(t *testing.T) {
 	if !errors.As(err, &limit) || limit.Setting != "max_tool_result_bytes" {
 		t.Fatalf("recipient receipt refusal = %v", err)
 	}
-	if count := queryCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries"); count != 0 {
+	if count := queryCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts"); count != 0 {
 		t.Fatalf("entries = %d", count)
 	}
 }
@@ -130,7 +130,7 @@ func TestBridgeSendReceiptIncludesSelectorAndSourceBeforeCommit(t *testing.T) {
 	if !errors.As(err, &limit) || limit.Setting != "max_tool_result_bytes" {
 		t.Fatalf("bridge encoded refusal = %v", err)
 	}
-	for _, table := range []string{"messages", "mailbox_entries", "message_bridge_sources", "bridge_message_idempotency"} {
+	for _, table := range []string{"messages", "message_receipts", "message_bridge_sources", "bridge_message_idempotency"} {
 		if count := queryCount(t, room.store.DB(), "SELECT count(*) FROM "+table); count != 0 {
 			t.Fatalf("%s count=%d", table, count)
 		}

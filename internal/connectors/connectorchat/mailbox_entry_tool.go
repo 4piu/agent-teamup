@@ -15,8 +15,6 @@ import (
 type MailboxEntryRoom interface {
 	Mailbox(context.Context, MailboxRequest) (MailboxPage, error)
 	Message(context.Context, string) (map[string]any, error)
-	Notice(context.Context, string) (map[string]any, error)
-	AcknowledgeEntries(context.Context, []string) (MailboxAcknowledgment, error)
 }
 
 // ValidateMailboxEntryTool runs before acquiring a room, so invalid arguments
@@ -38,17 +36,10 @@ func ValidateMailboxEntryTool(method string, raw []byte) error {
 		if err := decodeOneCallInput(raw, &input); err != nil {
 			return err
 		}
-		if identity.Validate(input.ID, "msg") != nil && identity.Validate(input.ID, "ntc") != nil {
-			return errors.New("id must be a full message or private notice ID")
+		if identity.Validate(input.ID, "msg") != nil {
+			return errors.New("id must be a full message ID")
 		}
 		return nil
-	case "acknowledge":
-		var input AcknowledgeEntriesInput
-		if err := decodeOneCallInput(raw, &input); err != nil {
-			return err
-		}
-		_, err := EncodeMailboxAcknowledgment(input.IDs)
-		return err
 	default:
 		return ErrUnsupportedToolMethod
 	}
@@ -56,8 +47,7 @@ func ValidateMailboxEntryTool(method string, raw []byte) error {
 
 // ExecuteMailboxEntryTool uses the same selection and text for MCP, one-call
 // tools and bridges. The presentation encoder measures the adapter's actual
-// outer frame. Reading never acknowledges; only the explicit acknowledge case
-// changes entry state, and only for the submitted IDs.
+// outer frame. Whole messages are reported Seen after presentation.
 func ExecuteMailboxEntryTool(ctx context.Context, room MailboxEntryRoom, method string, raw []byte, presentation MailboxPresentation) (RenderedMailbox, error) {
 	if err := ValidateMailboxEntryTool(method, raw); err != nil {
 		return RenderedMailbox{}, err
@@ -80,26 +70,11 @@ func ExecuteMailboxEntryTool(ctx context.Context, room MailboxEntryRoom, method 
 	case "message":
 		var input MessageRequest
 		_ = decodeOneCallInput(raw, &input)
-		if strings.HasPrefix(input.ID, "ntc_") {
-			document, err := room.Notice(ctx, input.ID)
-			if err != nil {
-				return RenderedMailbox{}, err
-			}
-			return RenderFullNotice(document, presentation)
-		}
 		document, err := room.Message(ctx, input.ID)
 		if err != nil {
 			return RenderedMailbox{}, err
 		}
 		return RenderFullMessage(document, presentation)
-	case "acknowledge":
-		var input AcknowledgeEntriesInput
-		_ = decodeOneCallInput(raw, &input)
-		receipt, err := room.AcknowledgeEntries(ctx, input.IDs)
-		if err != nil {
-			return RenderedMailbox{}, err
-		}
-		return RenderMailboxReceipt(receipt, presentation)
 	default:
 		return RenderedMailbox{}, ErrUnsupportedToolMethod
 	}

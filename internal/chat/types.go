@@ -267,7 +267,6 @@ type SendMessageRequest struct {
 	ReplyToMessageID   string
 	ReplyBy            *string
 	ReplyWithinMS      *int64
-	AcknowledgeIDs     []string
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
 	// Attachments are the received files, in order. Their metadata is part
@@ -301,6 +300,7 @@ type BridgeSource struct {
 }
 
 type Message struct {
+	RegardingMessageID string
 	ID                 string
 	AcceptedSequence   int64
 	SenderMemberID     string
@@ -337,9 +337,8 @@ type Message struct {
 // entry per recipient at admission; an ordinary replay returns current state.
 // A send-plus-ack replay returns its complete original admission receipt.
 type SendMessageResult struct {
-	Message         Message
-	Replayed        bool
-	Acknowledgments []AckItem
+	Message  Message
+	Replayed bool
 }
 
 type MessageFilter struct {

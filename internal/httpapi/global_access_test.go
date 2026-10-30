@@ -90,7 +90,7 @@ func TestGlobalExplicitRecipientDoesNotBroadcast(t *testing.T) {
 			inbox := f.api.request(http.MethodGet, fmt.Sprintf("/v1/members/%s/inbox", member.id), "", member.handle, nil)
 			var page inboxPageDocument
 			decodeResponse(t, inbox, &page)
-			if inbox.Code != http.StatusOK || page.UnreadTotal != member.wantUnread || int64(len(page.Messages)) != member.wantUnread || len(page.Notices) != 0 || page.HasMore {
+			if inbox.Code != http.StatusOK || page.UnseenTotal != member.wantUnread || int64(len(page.Messages)) != member.wantUnread || page.HasMore {
 				t.Fatalf("inbox=%d %s; want %d message(s)", inbox.Code, inbox.Body.String(), member.wantUnread)
 			}
 			if member.wantUnread == 1 && page.Messages[0].ID != admitted.Message.ID {

@@ -44,14 +44,14 @@ func TestDrainGatesOrdinaryMutationsWithoutRenewalAndAllowsAcknowledge(t *testin
 
 	// Acknowledgment is a drain finalizer: content already read can still
 	// be acknowledged while the server drains (M1 wire §10).
-	items, err := room.repo.AcknowledgeInbox(room.ctx, ActorFromSession(agent.Issued.Session), agent.Member.ID, []string{sent.Message.ID})
-	if err != nil || len(items) != 1 || items[0].State != EntryAcknowledged {
+	items, err := room.repo.MarkInboxSeen(room.ctx, ActorFromSession(agent.Issued.Session), agent.Member.ID, []string{sent.Message.ID})
+	if err != nil || len(items) != 1 || items[0].State != "seen" {
 		t.Fatalf("acknowledge during drain = %#v, %v", items, err)
 	}
 	if err := room.repo.ShutdownSessions(room.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if state := entryState(t, room, sent.Message.ID, agent.Member.ID); state != EntryAcknowledged {
+	if state := entryState(t, room, sent.Message.ID, agent.Member.ID); state != "seen" {
 		t.Fatalf("shutdown changed the acknowledgment: %s", state)
 	}
 }

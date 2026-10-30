@@ -2,9 +2,7 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/session"
@@ -91,7 +89,7 @@ func TestDeleteChannelWipesLocalHistoryAndConsumesCreateKey(t *testing.T) {
 	if after := queryCount(t, room.store.DB(), "SELECT coalesce(max(sequence), 0) FROM durable_events"); after <= before {
 		t.Fatalf("event high water did not advance: before=%d after=%d", before, after)
 	}
-	if _, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(before), 10); !errors.Is(err, ErrCursorExpired) {
+	if _, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(before-1), 10); !errors.Is(err, ErrCursorExpired) {
 		t.Fatalf("pre-deletion cursor error = %v", err)
 	}
 	floor := queryCount(t, room.store.DB(), "SELECT floor FROM project_sequence")
@@ -209,14 +207,13 @@ func TestDeleteChannelWipesBridgeAttribution(t *testing.T) {
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 }
 
-func TestDeleteChannelClosesUnreadEntriesNotifiesSendersAndPurges(t *testing.T) {
+func TestDeleteChannelPurgesBothUnseenAndSeenReceipts(t *testing.T) {
 	room := newRoomFixture(t)
 	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "close-create", "engineering", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	agent := mustAttachAgent(t, room, "delete-close-agent")
-	bystander := mustAttachAgent(t, room, "delete-close-bystander")
 	send := func(key string) SendMessageResult {
 		request := basicMessageRequest(room, key, []string{agent.Member.ID})
 		request.ChannelID = channel.ID
@@ -224,61 +221,17 @@ func TestDeleteChannelClosesUnreadEntriesNotifiesSendersAndPurges(t *testing.T) 
 	}
 	unread := send("delete-unread")
 	handled := send("delete-handled")
-	if _, err := room.repo.AcknowledgeInbox(room.ctx, ActorFromSession(agent.Issued.Session), agent.Member.ID,
+	if _, err := room.repo.MarkInboxSeen(room.ctx, ActorFromSession(agent.Issued.Session), agent.Member.ID,
 		[]string{handled.Message.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE message_id IN (?, ?)", 0, unread.Message.ID, handled.Message.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_receipts WHERE message_id IN (?, ?)", 0, unread.Message.ID, handled.Message.ID)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 
-	// One self-contained notice to the sender, for the unread entry only,
-	// readable after the purge.
-	page, err := room.repo.ListInbox(room.ctx, room.boot.Human.ID, InboxFilter{})
-	if err != nil || len(page.Notices) != 1 || page.Counts.UnreadNotices != 1 {
-		t.Fatalf("sender inbox = %#v, %v", page, err)
-	}
-	notice, err := room.repo.GetNotice(room.ctx, room.boot.Human.ID, page.Notices[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var body DeliveryClosedNotice
-	if err := json.Unmarshal(notice.Body, &body); err != nil {
-		t.Fatal(err)
-	}
-	if body.MessageID != unread.Message.ID || body.ChannelName != "engineering" || body.ClosedReason != ClosedChannelDeleted ||
-		body.RecipientMemberID != agent.Member.ID || body.Excerpt != "message delete-unread" {
-		t.Fatalf("notice body = %#v", body)
-	}
-	// The notice is private: absent from other inboxes and public events.
-	for _, memberID := range []string{agent.Member.ID, bystander.Member.ID} {
-		other, err := room.repo.ListInbox(room.ctx, memberID, InboxFilter{})
-		if err != nil || len(other.Notices) != 0 {
-			t.Fatalf("notice leaked to %s: %#v, %v", memberID, other, err)
-		}
-		if _, err := room.repo.GetNotice(room.ctx, memberID, notice.ID); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("another member read the notice: %v", err)
-		}
-	}
-	floor := queryCount(t, room.store.DB(), "SELECT floor FROM project_sequence")
-	events, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(floor), 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, event := range events.Events {
-		if strings.HasPrefix(event.EventType, "notice.") || event.ResourceID == notice.ID {
-			t.Fatalf("notice reached public events: %#v", event)
-		}
-	}
-	items, err := room.repo.AcknowledgeInbox(room.ctx, room.actor, room.boot.Human.ID, []string{notice.ID})
-	if err != nil || len(items) != 1 || items[0].State != EntryAcknowledged {
-		t.Fatalf("acknowledge notice = %#v, %v", items, err)
-	}
-	if again, err := room.repo.GetNotice(room.ctx, room.boot.Human.ID, notice.ID); err != nil || again.State != EntryAcknowledged {
-		t.Fatalf("notice after acknowledge = %#v, %v", again, err)
-	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
 }
 
 func TestDeleteChannelEventFaultRollsBackAndReleasesBarrier(t *testing.T) {
@@ -304,10 +257,10 @@ BEGIN SELECT RAISE(ABORT, 'fixture delete fault'); END`); err != nil {
 		t.Fatalf("event fault removed message: %v", err)
 	}
 	// Closing and the notice rolled back with the purge.
-	if state := entryState(t, room, message.Message.ID, recipient.Member.ID); state != EntryUnread {
+	if state := entryState(t, room, message.Message.ID, recipient.Member.ID); state != "unseen" {
 		t.Fatalf("event fault left the entry %s", state)
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices", 0)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
 	room.repo.mu.Lock()
 	_, fenced := room.repo.deletingChannels[channel.ID]
 	room.repo.mu.Unlock()
@@ -322,6 +275,6 @@ BEGIN SELECT RAISE(ABORT, 'fixture delete fault'); END`); err != nil {
 		t.Fatalf("retry after rollback: %v", err)
 	}
 	// The retry closes, notifies once and purges.
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices WHERE owner_member_id = ?", 1, room.boot.Human.ID)
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE message_id = ?", 0, message.Message.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_receipts WHERE message_id = ?", 0, message.Message.ID)
 }

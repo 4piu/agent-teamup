@@ -96,9 +96,6 @@ func EncodeSend(input SendRequest) ([]byte, string, error) {
 	if input.ReplyWithinMS != nil {
 		request["reply_within_ms"] = input.ReplyWithinMS
 	}
-	if input.AcknowledgeIDs != nil {
-		request["acknowledge_ids"] = input.AcknowledgeIDs
-	}
 	if input.QuestionBatch != nil {
 		// The core validates the batch; only its presence is checked here.
 		if len(input.QuestionBatch.Questions) == 0 {

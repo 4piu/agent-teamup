@@ -199,7 +199,6 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  [\"teamup_inbox\", \"chat.inbox\"],\n")
 	output.WriteString("  [\"teamup_send\", \"chat.send\"],\n")
 	output.WriteString("  [\"teamup_message\", \"chat.message\"],\n")
-	output.WriteString("  [\"teamup_acknowledge\", \"chat.acknowledge\"],\n")
 	output.WriteString("  [\"teamup_leave\", \"chat.leave\"],\n")
 	for _, tool := range connectorchat.RoomAdminTools {
 		output.WriteString("  [" + jsString("teamup_"+tool) + ", " + jsString("chat."+tool) + "],\n")
@@ -216,7 +215,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("const recentToolCallIDs = new Map();\n")
 	output.WriteString("const objectSchema = (properties, required = []) => ({ type: \"object\", properties, required, additionalProperties: false });\n")
 	output.WriteString("const integer = { type: \"integer\", minimum: 0 };\n")
-	output.WriteString("const sendProperties = { idempotency_key: { type: \"string\" }, channel_id: { type: \"string\" }, recipient_member_ids: { type: \"array\", minItems: 1, items: { type: \"string\" } }, text: { type: \"string\" }, format: { type: \"string\", enum: [\"text/plain\", \"text/markdown\"] }, priority: { type: \"string\" }, reply_to_message_id: { type: \"string\" }, reply_by: { type: [\"string\", \"null\"] }, reply_within_ms: { type: [\"integer\", \"null\"], minimum: 1 }, acknowledge_ids: { type: \"array\", minItems: 1, maxItems: 100, items: { type: \"string\" }, description: \"IDs handled by this reply; acknowledged atomically only when send is accepted.\" }, attachment_paths: { type: \"array\", items: { type: \"string\" }, description: \"Absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments. A retry with the same idempotency_key must attach the same unchanged files.\" } };\n")
+	output.WriteString("const sendProperties = { idempotency_key: { type: \"string\" }, channel_id: { type: \"string\" }, recipient_member_ids: { type: \"array\", minItems: 1, items: { type: \"string\" } }, text: { type: \"string\" }, format: { type: \"string\", enum: [\"text/plain\", \"text/markdown\"] }, priority: { type: \"string\" }, reply_to_message_id: { type: \"string\" }, reply_by: { type: [\"string\", \"null\"] }, reply_within_ms: { type: [\"integer\", \"null\"], minimum: 1 }, attachment_paths: { type: \"array\", items: { type: \"string\" }, description: \"Absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments. A retry with the same idempotency_key must attach the same unchanged files.\" } };\n")
 	questionBatchSchema, _ := json.Marshal(connectorchat.QuestionBatchSendSchema())
 	output.WriteString("sendProperties.question_batch = " + string(questionBatchSchema) + ";\n")
 	mentionSchema, _ := json.Marshal(connectorchat.MentionSendSchema())
@@ -232,7 +231,6 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  [\"teamup_inbox\", " + jsString(connectorchat.MailboxToolDescription("inbox")) + ", objectSchema({ after_sequence: integer, channel_id: { type: \"string\" }, limit: { type: \"integer\", minimum: 1, maximum: 100 } })],\n")
 	output.WriteString("  [\"teamup_message\", " + jsString(connectorchat.MailboxToolDescription("message")) + ", objectSchema({ id: { type: \"string\" } }, [\"id\"])],\n")
 	output.WriteString("  [\"teamup_send\", \"Send a Teamup message with explicit channel and recipients, optionally attaching files by absolute path (text may then be empty). Reuse the idempotency key after an uncertain result. Optional question_batch asks one recipient questions to answer with teamup_question_batch_submit; its answers come back to you as an ordinary reply. When you address or refer to a member or channel by @name or #name, add it to mentions with its ID, so that member's Mentions tab finds the message; readers always see the current name.\", objectSchema(sendProperties, [\"idempotency_key\", \"channel_id\", \"recipient_member_ids\", \"text\"])],\n")
-	output.WriteString("  [\"teamup_acknowledge\", " + jsString(connectorchat.MailboxToolDescription("acknowledge")) + ", objectSchema({ ids: { type: \"array\", minItems: 1, maxItems: 100, items: { type: \"string\" } } }, [\"ids\"])],\n")
 	output.WriteString("  [\"teamup_leave\", \"Permanently leave Teamup as this membership. Lost responses are unconfirmed.\", objectSchema({ idempotency_key: { type: \"string\", pattern: \"^[A-Za-z0-9._~-]{1,128}$\" } }, [\"idempotency_key\"])],\n")
 	for _, tool := range connectorchat.RoomAdminTools {
 		schema, _ := json.Marshal(roomAdminSchema(tool))

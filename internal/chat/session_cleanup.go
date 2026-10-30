@@ -37,7 +37,6 @@ func (r *Repository) SweepEndedSessions(ctx context.Context) error {
 func deleteEndedSessionRows(ctx context.Context, tx *sql.Tx, cutoff *time.Time) error {
 	query := `DELETE FROM logical_sessions WHERE status <> 'active'
  AND NOT EXISTS (SELECT 1 FROM messages WHERE sender_session_id = logical_sessions.session_id)
- AND NOT EXISTS (SELECT 1 FROM mailbox_entries WHERE acknowledged_by_session_id = logical_sessions.session_id)
  AND NOT EXISTS (SELECT 1 FROM agent_members WHERE current_session_id = logical_sessions.session_id)`
 	var args []any
 	if cutoff != nil {

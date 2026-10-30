@@ -139,7 +139,7 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
 		ReplyBy: body.ReplyBy, ReplyWithinMS: replyWithin(body.ReplyWithinMS),
 		SelectorProvenance: body.SelectorProvenance, Attachments: staged, QuestionBatch: batch,
-		Mentions: mentions, AcknowledgeIDs: body.AcknowledgeIDs,
+		Mentions: mentions,
 	})
 	if err != nil {
 		writeError(writer, mapError(err))

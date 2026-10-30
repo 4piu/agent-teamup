@@ -101,11 +101,7 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 		return encoded.Len(), err
 	}
 	snapshot := map[string]any{}
-	if method == "acknowledge" {
-		if err := room.EnsureConnected(ctx); err != nil {
-			return err
-		}
-	} else if method == "inbox" || method == "message" || method == "history" {
+	if method == "inbox" || method == "message" || method == "history" {
 		if snapshot, err = room.Snapshot(ctx); err != nil {
 			return err
 		}

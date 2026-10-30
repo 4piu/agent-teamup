@@ -163,7 +163,7 @@ func TestAcknowledgeSendsPassiveIntent(t *testing.T) {
 	client := plainChatClient(socket, chatIntentUse)
 	// The fixture answers every request with a heartbeat document, which is
 	// no acknowledgment response; only the request's intent matters here.
-	_, _ = client.acknowledge(context.Background(), []string{"msg_x"}, chatSession{Handle: "h", MemberID: "mem_h"})
+	_, _ = client.seen(context.Background(), []string{"msg_x"}, chatSession{Handle: "h", MemberID: "mem_h"})
 	if got := <-seen; len(got) != 1 || got[0] != chatIntentPassive {
 		t.Fatalf("acknowledge intent = %v, want passive", got)
 	}

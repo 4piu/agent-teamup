@@ -78,13 +78,6 @@ func (*fakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (connect
 func (*fakeRoom) Message(context.Context, string) (map[string]any, error) {
 	return nil, errors.New("not found")
 }
-func (*fakeRoom) Notice(context.Context, string) (map[string]any, error) {
-	return nil, errors.New("not found")
-}
-func (room *fakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
-	room.acknowledged = append(room.acknowledged, ids...)
-	return connectorchat.MailboxAcknowledgment{Items: []connectorchat.MailboxAcknowledgedItem{}}, nil
-}
 func (room *fakeRoom) Close(context.Context) error {
 	room.closed++
 	return nil
@@ -170,15 +163,6 @@ func TestRunToolForwardsOptionalReplyTarget(t *testing.T) {
 				t.Fatalf("sent = %#v", callRoom.sent)
 			}
 		})
-	}
-}
-
-func TestRunToolAcknowledgesExplicitIDsAfterForegroundAcquisition(t *testing.T) {
-	callRoom := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004"}}
-	err := runTool(context.Background(), strings.NewReader(`{"ids":["msg_00000000000000000000000004"]}`), &bytes.Buffer{}, testSessionID, "acknowledge",
-		func(context.Context, string) (room, error) { return callRoom, nil })
-	if err != nil || callRoom.ensured != 1 || len(callRoom.acknowledged) != 1 || callRoom.acknowledged[0] != "msg_00000000000000000000000004" || callRoom.closed != 1 {
-		t.Fatalf("ack err=%v ensure=%d ids=%v close=%d", err, callRoom.ensured, callRoom.acknowledged, callRoom.closed)
 	}
 }
 

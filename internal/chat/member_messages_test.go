@@ -44,7 +44,7 @@ func TestMemberMessagesReceiptIndependenceAndViewer(t *testing.T) {
 		if _, err := room.repo.MarkInboxSeen(room.ctx, actor, actor.MemberID, ids); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := room.repo.AcknowledgeInbox(room.ctx, actor, actor.MemberID, ids); err != nil {
+		if _, err := room.repo.MarkInboxSeen(room.ctx, actor, actor.MemberID, ids); err != nil {
 			t.Fatal(err)
 		}
 	}

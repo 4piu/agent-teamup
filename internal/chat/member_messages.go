@@ -272,24 +272,21 @@ func loadMemberAttachments(ctx context.Context, db queryer, in string, args []an
 }
 
 func loadMemberReadStates(ctx context.Context, db queryer, in string, args []any, byID map[string]*Message) error {
-	rows, err := db.QueryContext(ctx, `SELECT message_id,recipient_member_id,state,acknowledged_at_us,closed_reason,closed_at_us,seen_at_us,replied_at_us,reply_state FROM mailbox_entries WHERE message_id IN (`+in+`) ORDER BY message_id,recipient_member_id`, args...)
+	rows, err := db.QueryContext(ctx, `SELECT message_id,member_id,seen_at_us,replied_at_us,reply_state FROM message_receipts WHERE message_id IN (`+in+`) ORDER BY message_id,member_id`, args...)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var id string
 		var state ReadState
-		var ack, closed, seen, replied sql.NullInt64
-		var reason, reply sql.NullString
-		if err = rows.Scan(&id, &state.MemberID, &state.State, &ack, &reason, &closed, &seen, &replied, &reply); err != nil {
+		var seen, replied sql.NullInt64
+		var reply sql.NullString
+		if err = rows.Scan(&id, &state.MemberID, &seen, &replied, &reply); err != nil {
 			rows.Close()
 			return err
 		}
-		state.AcknowledgedAt = optionalMicro(ack)
-		state.ClosedAt = optionalMicro(closed)
 		state.SeenAt = optionalMicro(seen)
 		state.RepliedAt = optionalMicro(replied)
-		state.ClosedReason = reason.String
 		state.ReplyState = reply.String
 		byID[id].ReadState = append(byID[id].ReadState, state)
 	}

@@ -188,7 +188,7 @@ func TestRoomConfigReloadAppliesLiveKeysAndRecordsOneEvent(t *testing.T) {
 	if got := count("SELECT count(*) FROM durable_events WHERE event_type = 'config.changed'"); got != 1 {
 		t.Fatalf("config.changed events = %d", got)
 	}
-	if got := count("SELECT count(*) FROM mailbox_entries") + count("SELECT count(*) FROM mailbox_notices"); got != 0 {
+	if got := count("SELECT count(*) FROM message_receipts"); got != 0 {
 		t.Fatalf("a reload created %d mailbox rows", got)
 	}
 	if again := room.Reload(context.Background()); again.Applied || len(again.Problems) != 0 {

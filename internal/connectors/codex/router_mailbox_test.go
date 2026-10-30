@@ -39,8 +39,7 @@ func TestRouterMailboxWireReadsWithoutAcknowledgingAndAcksExplicitIDs(t *testing
 	wire := newCodexWire()
 	wire.Set("room", "GET", "/v1/snapshot", codexMailboxReply(t, codexMailboxSnapshot()))
 	path := "/v1/members/" + codexFixtureMember + "/inbox"
-	wire.Set("room", "GET", path, codexMailboxReply(t, connectorchat.MailboxPage{Messages: []map[string]any{codexMailboxDocument("read me")}, UnreadTotal: 1, NextAfterSequence: 7}))
-	wire.Set("room", "POST", path+":acknowledge", codexMailboxReply(t, connectorchat.MailboxAcknowledgment{Items: []connectorchat.MailboxAcknowledgedItem{{ID: codexMailboxMessage, State: "acknowledged"}}}))
+	wire.Set("room", "GET", path, codexMailboxReply(t, connectorchat.MailboxPage{Messages: []map[string]any{codexMailboxDocument("read me")}, UnseenTotal: 1, NextAfterSequence: 7}))
 	room := testSharedCodexRoom(t, wire)
 	router := newBYOCRouter(context.Background(), nil, func(context.Context, context.Context, string) (pushRoom, error) { return room, nil }, nil)
 	routerTestCleanup(t, router)
@@ -55,27 +54,20 @@ func TestRouterMailboxWireReadsWithoutAcknowledgingAndAcksExplicitIDs(t *testing
 	if wire.Count("room", "POST", path+":seen") != 1 {
 		t.Fatal("selected read did not report seen")
 	}
-	ack := callCodexMailboxTool(t, client, "acknowledge", map[string]any{"ids": []string{codexMailboxMessage}})
-	if !strings.Contains(codexMailboxText(t, ack), `"state":"acknowledged"`) {
-		t.Fatal(ack)
-	}
-	foreground, passivePost := false, false
+	passivePost := false
 	for _, request := range wire.Requests() {
 		if request.Path == path+":seen" && (request.Intent != connectorchat.IntentPassive || request.Body != `{"ids":["`+codexMailboxMessage+`"]}`) {
 			t.Fatalf("seen report=%+v", request)
 		}
-		if request.Path == "/v1/project" && request.Intent == connectorchat.IntentUse {
-			foreground = true
-		}
-		if request.Path == path+":acknowledge" && request.Intent == connectorchat.IntentPassive && request.Body == `{"ids":["`+codexMailboxMessage+`"]}` {
+		if request.Path == path+":seen" && request.Intent == connectorchat.IntentPassive && request.Body == `{"ids":["`+codexMailboxMessage+`"]}` {
 			passivePost = true
 		}
 		if strings.Contains(request.Path, "inbox-cursor") {
 			t.Fatal("retired cursor route")
 		}
 	}
-	if !foreground || !passivePost {
-		t.Fatalf("foreground=%v passive ack=%v", foreground, passivePost)
+	if !passivePost {
+		t.Fatalf("passive Seen=%v", passivePost)
 	}
 }
 

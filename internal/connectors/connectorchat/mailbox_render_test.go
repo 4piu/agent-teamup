@@ -9,43 +9,12 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/4piu/agent-teamup/internal/chat"
 )
 
 func renderTestMessage(id string, sequence int64, channel, timestamp, body string) map[string]any {
 	return map[string]any{"id": id, "accepted_sequence": json.Number(strconv.FormatInt(sequence, 10)), "sender_member_id": "mem_sender", "channel_id": channel,
 		"recipient_member_ids": []string{"mem_other", "mem_self"}, "priority": "normal", "complete": len(body) <= 512, "created_at": timestamp,
-		"content": map[string]any{"format": "text/plain", "text": body}, "read_state": []any{map[string]any{"member_id": "mem_other", "state": "acknowledged"}, map[string]any{"member_id": "mem_self", "state": "unread"}}}
-}
-
-func renderTestNotice(id string, sequence int64, body string) map[string]any {
-	return map[string]any{"id": id, "sequence": sequence, "kind": "delivery_closed", "created_at": "2026-10-11T00:00:00Z", "state": "unread",
-		"body": map[string]any{"message_id": "msg_gone", "channel_id": "chn_gone", "channel_name": "old", "recipient_member_id": "mem_other", "recipient_label": "Other", "closed_reason": "channel_deleted", "excerpt": body, "excerpt_of_bytes": len(body)}}
-}
-
-func renderTestReplyNotice(id string, sequence int64, kind string) map[string]any {
-	body := map[string]any{"kind": kind, "message_id": "msg_reply", "channel_id": "chn_a", "channel_name": "alpha", "reply_by": "2026-10-25T09:00:00Z", "excerpt": "please reply", "text_bytes": 20}
-	if kind == "reply_requested" {
-		body["sender_member_id"] = "mem_sender"
-		body["sender_label"] = "Sender snapshot"
-	} else {
-		return renderTestCoreReplyOverdueNotice(id, sequence, &chat.Reason{Code: "working", Summary: "Working"})
-	}
-	return map[string]any{"id": id, "sequence": sequence, "kind": kind, "created_at": "2026-10-25T09:00:01Z", "state": "unread", "body": body}
-}
-
-func renderTestCoreReplyOverdueNotice(id string, sequence int64, reason *chat.Reason) map[string]any {
-	body := chat.ReplyOverdueNotice{Kind: "reply_overdue", MessageID: "msg_reply", ChannelID: "chn_a", ChannelName: "alpha", RecipientMemberID: "mem_other", RecipientLabel: "Other snapshot", ReplyBy: "2026-10-25T09:00:00Z", Excerpt: "please reply", TextBytes: 20, Reminded: true, ReadState: "read", Presence: "online", ActivityStatus: "idle", ActivityReason: reason}
-	data, err := json.Marshal(body)
-	if err != nil {
-		panic(err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		panic(err)
-	}
-	return map[string]any{"id": id, "sequence": sequence, "kind": "reply_overdue", "created_at": "2026-10-25T09:00:01Z", "state": "unread", "body": document}
+		"content": map[string]any{"format": "text/plain", "text": body}, "read_state": []any{map[string]any{"member_id": "mem_other", "seen_at": "2026-10-11T00:00:00Z"}, map[string]any{"member_id": "mem_self", "seen_at": nil}}}
 }
 
 func renderTestPresentation() MailboxPresentation {
@@ -69,18 +38,19 @@ func TestRenderMailboxPreservesMixedSequenceAndChannelDateSegments(t *testing.T)
 		renderTestMessage("msg_a", 10, "chn_a", "2026-10-10T23:59:00Z", "first"),
 		renderTestMessage("msg_b", 12, "chn_b", "2026-10-11T00:01:00Z", "third"),
 		renderTestMessage("msg_c", 13, "chn_a", "2026-10-11T00:02:00Z", "fourth"),
-	}, Notices: []map[string]any{renderTestNotice("ntc_a", 11, "second")}, NextAfterSequence: 13}
+
+		renderTestMessage("msg_a2", 11, "chn_a", "2026-10-11T00:00:00Z", "second")}, NextAfterSequence: 13}
 	page.Messages[1]["priority"] = "urgent"
 	page.Messages[1]["reply_to_message_id"] = "msg_a"
 	result, err := RenderMailboxPage(page, MailboxRequest{}, renderTestPresentation())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(result.PresentedIDs, []string{"msg_a", "ntc_a", "msg_b", "msg_c"}) {
+	if !reflect.DeepEqual(result.PresentedIDs, []string{"msg_a", "msg_a2", "msg_b", "msg_c"}) {
 		t.Fatal(result.PresentedIDs)
 	}
 	prior := -1
-	for _, marker := range []string{"2026-10-10 UTC", "#alpha chn_a", "[msg_a] 23:59 Sender → you, Other", "2026-10-11 UTC", "# Notices", "[ntc_a]", "#beta chn_b", "[msg_b] 00:01 Sender → you, Other · PRIORITY · re msg_a", "#alpha chn_a", "[msg_c]"} {
+	for _, marker := range []string{"2026-10-10 UTC", "#alpha chn_a", "[msg_a] 23:59 Sender → you, Other", "2026-10-11 UTC", "[msg_a2]", "#beta chn_b", "[msg_b] 00:01 Sender → you, Other · PRIORITY · re msg_a", "#alpha chn_a", "[msg_c]"} {
 		next := strings.Index(result.Text[prior+1:], marker)
 		if next < 0 {
 			t.Fatalf("missing or reordered %q:\n%s", marker, result.Text)
@@ -131,20 +101,20 @@ func TestRenderMailboxCompleteAccountsForContractedMentions(t *testing.T) {
 func TestRenderMailboxContinuationStopsAtLastPresentedMixedItem(t *testing.T) {
 	p := renderTestPresentation()
 	first := renderTestMessage("msg_first", 10, "chn_a", "2026-10-11T00:00:00Z", "first")
-	notice := renderTestNotice("ntc_middle", 11, "middle")
+	notice := renderTestMessage("msg_middle", 11, "chn_a", "2026-10-11T00:00:00Z", "middle")
 	last := renderTestMessage("msg_last", 12, "chn_a", "2026-10-11T00:00:00Z", strings.Repeat("large", 200))
 	p.ExcerptBytes = 2048
-	prefix, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{first}, Notices: []map[string]any{notice}, HasMore: true}, MailboxRequest{AfterSequence: 9}, p)
+	prefix, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{first, notice}, HasMore: true}, MailboxRequest{AfterSequence: 9}, p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.MaxBytes = prefix.EncodedBytes
-	page := MailboxPage{Messages: []map[string]any{first, last}, Notices: []map[string]any{notice}, NextAfterSequence: 12}
+	page := MailboxPage{Messages: []map[string]any{first, notice, last}, NextAfterSequence: 12}
 	result, err := RenderMailboxPage(page, MailboxRequest{AfterSequence: 9}, p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(result.PresentedIDs, []string{"msg_first", "ntc_middle"}) || result.NextAfterSequence != 11 || !result.HasMore {
+	if !reflect.DeepEqual(result.PresentedIDs, []string{"msg_first", "msg_middle"}) || result.NextAfterSequence != 11 || !result.HasMore {
 		t.Fatalf("result = %+v", result)
 	}
 	if !strings.Contains(result.Text, "after_sequence=11") || strings.Contains(result.Text, "msg_last") {
@@ -308,164 +278,10 @@ func TestRenderMailboxReadStateAndWholePrivateNotice(t *testing.T) {
 	message := renderTestMessage("msg_states", 1, "chn_a", "2026-10-11T00:00:00Z", "hi")
 	message["read_state"] = []any{
 		map[string]any{"member_id": "mem_other", "state": "closed", "closed_reason": "recipient_dismissed"},
-		map[string]any{"member_id": "mem_self", "state": "acknowledged"},
+		map[string]any{"member_id": "mem_self", "seen_at": "2026-10-11T00:00:00Z"},
 	}
 	result, err := RenderFullMessage(message, p)
-	if err != nil || !strings.Contains(result.Text, "Read: Me.") || !strings.Contains(result.Text, "Closed: Other (recipient_dismissed).") {
+	if err != nil || !strings.Contains(result.Text, "Seen: Me.") || strings.Contains(result.Text, "Closed:") {
 		t.Fatalf("read state: %s, %v", result.Text, err)
-	}
-	notice := renderTestNotice("ntc_whole", 2, "the stored notice excerpt")
-	notice["body"].(map[string]any)["excerpt_of_bytes"] = 500
-	p.MaxBytes, p.ExcerptBytes = 1, 1
-	result, err = RenderFullNotice(notice, p)
-	if err != nil || !result.Oversized || !strings.Contains(result.Text, "the stored notice excerpt") || !strings.Contains(result.Text, "original message msg_gone") {
-		t.Fatalf("whole notice: %+v, %v", result, err)
-	}
-	if !reflect.DeepEqual(result.PresentedIDs, []string{"ntc_whole"}) {
-		t.Fatal(result.PresentedIDs)
-	}
-}
-
-func TestRenderMailboxUnnamedChannelAndNoticeClosingWording(t *testing.T) {
-	p := renderTestPresentation()
-	message := renderTestMessage("msg_unnamed", 1, "chn_unknown", "2026-10-11T00:00:00Z", "hi")
-	notice := renderTestNotice("ntc_close", 2, "excerpt")
-	for _, reason := range []string{"recipient_dismissed", "channel_deleted"} {
-		notice["body"].(map[string]any)["closed_reason"] = reason
-		result, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{message}, Notices: []map[string]any{notice}}, MailboxRequest{}, p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := "before the recipient was dismissed."
-		if reason == "channel_deleted" {
-			want = "before the channel was deleted."
-		}
-		if !strings.Contains(result.Text, "\n#chn_unknown\n") || !strings.Contains(result.Text, want) {
-			t.Fatal(result.Text)
-		}
-	}
-}
-
-func TestRenderMailboxReplyNoticeBodies(t *testing.T) {
-	p := renderTestPresentation()
-	requested := renderTestReplyNotice("ntc_requested", 1, "reply_requested")
-	overdue := renderTestReplyNotice("ntc_overdue", 2, "reply_overdue")
-	result, err := RenderMailboxPage(MailboxPage{Notices: []map[string]any{requested, overdue}}, MailboxRequest{}, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"Sender asked for a reply by 09:00.\nplease reply",
-		"No reply from Other by 09:00. They read it and stopped without replying.\nplease reply",
-		"[excerpt: true, 20 bytes in full; original message msg_reply]",
-	} {
-		if !strings.Contains(result.Text, want) {
-			t.Fatalf("missing %q:\n%s", want, result.Text)
-		}
-	}
-}
-
-func TestRenderMailboxReplyOverdueStatePrecedence(t *testing.T) {
-	p := renderTestPresentation()
-	tests := []struct {
-		name string
-		set  map[string]any
-		want string
-	}{
-		{"offline", map[string]any{"presence": "offline", "paused": true, "activity_status": "unavailable", "activity_reason": map[string]any{"code": "away", "summary": "away"}, "read_state": "unread"}, "They're offline"},
-		{"paused", map[string]any{"presence": "online", "paused": true, "activity_status": "unavailable", "activity_reason": map[string]any{"code": "away", "summary": "away"}, "read_state": "unread"}, "They're paused"},
-		{"unavailable reason", map[string]any{"activity_status": "unavailable", "activity_reason": map[string]any{"code": "away", "summary": "away"}, "read_state": "unread"}, "They're unavailable: away"},
-		{"unavailable empty reason", map[string]any{"activity_status": "unavailable", "activity_reason": map[string]any{"code": "away", "summary": ""}, "read_state": "unread"}, "They're unavailable"},
-		{"unread", map[string]any{"activity_status": "idle", "read_state": "unread"}, "They haven't read it"},
-		{"unread before busy", map[string]any{"activity_status": "busy", "read_state": "unread"}, "They haven't read it"},
-		{"busy", map[string]any{"activity_status": "busy", "read_state": "read"}, "They read it and are still working"},
-		{"waiting", map[string]any{"activity_status": "waiting", "read_state": "read"}, "They read it and are still working"},
-		{"idle", map[string]any{"activity_status": "idle", "read_state": "read"}, "They read it and stopped without replying"},
-		{"unknown", map[string]any{"activity_status": "unknown", "read_state": "read"}, "Their state is unknown"},
-	}
-	for index, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			notice := renderTestReplyNotice("ntc_state_"+strconv.Itoa(index), int64(index+1), "reply_overdue")
-			body := notice["body"].(map[string]any)
-			for key, value := range test.set {
-				body[key] = value
-			}
-			result, err := RenderFullNotice(notice, p)
-			if err != nil || !strings.Contains(result.Text, test.want+".") {
-				t.Fatalf("text=%q err=%v", result.Text, err)
-			}
-		})
-	}
-}
-
-func TestRenderMailboxReplyOverdueStructuredActivityReason(t *testing.T) {
-	notice := renderTestCoreReplyOverdueNotice("ntc_reason", 1, &chat.Reason{Code: "away", Summary: "Back after lunch"})
-	notice["body"].(map[string]any)["activity_status"] = "unavailable"
-	result, err := RenderFullNotice(notice, renderTestPresentation())
-	if err != nil || !strings.Contains(result.Text, "They're unavailable: Back after lunch.") {
-		t.Fatalf("text=%q err=%v", result.Text, err)
-	}
-	notice = renderTestCoreReplyOverdueNotice("ntc_empty_reason", 2, &chat.Reason{Code: "away"})
-	notice["body"].(map[string]any)["activity_status"] = "unavailable"
-	result, err = RenderFullNotice(notice, renderTestPresentation())
-	if err != nil || !strings.Contains(result.Text, "They're unavailable.") {
-		t.Fatalf("text=%q err=%v", result.Text, err)
-	}
-}
-
-func TestRenderMailboxReplyNoticeDifferentDayAndRequiredFields(t *testing.T) {
-	p := renderTestPresentation()
-	notice := renderTestReplyNotice("ntc_date", 1, "reply_requested")
-	notice["body"].(map[string]any)["reply_by"] = "2026-10-26T09:00:00Z"
-	result, err := RenderFullNotice(notice, p)
-	if err != nil || !strings.Contains(result.Text, "asked for a reply by Oct 26, 09:00.") {
-		t.Fatalf("text=%q err=%v", result.Text, err)
-	}
-	for _, remove := range []string{"sender_member_id", "reply_by", "text_bytes"} {
-		broken := renderTestReplyNotice("ntc_broken", 2, "reply_requested")
-		delete(broken["body"].(map[string]any), remove)
-		if _, err := RenderFullNotice(broken, p); err == nil {
-			t.Fatalf("missing %s was accepted", remove)
-		}
-	}
-}
-
-func TestRenderMailboxReplyOverdueRejectsMalformedFields(t *testing.T) {
-	p := renderTestPresentation()
-	for _, tc := range []struct {
-		name   string
-		remove string
-		set    map[string]any
-	}{
-		{name: "kind", remove: "kind"},
-		{name: "kind mismatch", set: map[string]any{"kind": "reply_requested"}},
-		{name: "recipient label", remove: "recipient_label"},
-		{name: "reply by", remove: "reply_by"},
-		{name: "reminded", remove: "reminded"},
-		{name: "paused", remove: "paused"},
-		{name: "read state missing", remove: "read_state"},
-		{name: "read state", set: map[string]any{"read_state": "seen"}},
-		{name: "presence missing", remove: "presence"},
-		{name: "presence", set: map[string]any{"presence": "unknown"}},
-		{name: "activity status missing", remove: "activity_status"},
-		{name: "activity status", set: map[string]any{"activity_status": "done"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			notice := renderTestReplyNotice("ntc_malformed", 1, "reply_overdue")
-			body := notice["body"].(map[string]any)
-			delete(body, tc.remove)
-			for key, value := range tc.set {
-				body[key] = value
-			}
-			if _, err := RenderFullNotice(notice, p); err == nil {
-				t.Fatal("malformed reply_overdue was accepted")
-			}
-		})
-	}
-	unknown := renderTestReplyNotice("ntc_unknown", 2, "reply_overdue")
-	unknown["kind"] = "mystery"
-	unknown["body"].(map[string]any)["kind"] = "mystery"
-	if _, err := RenderFullNotice(unknown, p); err == nil {
-		t.Fatal("unknown notice kind was accepted")
 	}
 }

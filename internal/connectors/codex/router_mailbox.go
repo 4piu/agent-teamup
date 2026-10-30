@@ -93,11 +93,7 @@ func (router *byocRouter) mailboxEntry(ctx context.Context, request *mcp.CallToo
 			return nil, settingsErr
 		}
 		snapshot := map[string]any{}
-		if method == "acknowledge" {
-			if err := room.ensureConnected(ctx); err != nil {
-				return nil, err
-			}
-		} else if method != "room_snapshot" && method != "read_instructions" {
+		if method != "room_snapshot" && method != "read_instructions" {
 			if snapshot, err = room.Snapshot(ctx); err != nil {
 				return nil, err
 			}

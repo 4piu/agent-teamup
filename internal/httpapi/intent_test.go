@@ -221,7 +221,7 @@ func TestFinalizingRoutesCountWhileOpenAndFinishDuringDrain(t *testing.T) {
 		if started.Code != http.StatusServiceUnavailable || errorCode(t, started) != "not_admitted_draining" {
 			t.Fatalf("ordinary use during drain: %d %s", started.Code, started.Body)
 		}
-		ackPath := "/v1/members/" + f.agentMember + "/inbox:acknowledge"
+		ackPath := "/v1/members/" + f.agentMember + "/inbox:seen"
 		ack := `{"ids":["` + sent.Message.ID + `"]}`
 		malformed := f.api.request(http.MethodPost, ackPath, ack, f.agentHandle, map[string]string{activity.IntentHeader: "Use"})
 		if malformed.Code != http.StatusBadRequest {
@@ -229,10 +229,10 @@ func TestFinalizingRoutesCountWhileOpenAndFinishDuringDrain(t *testing.T) {
 		}
 		// The acknowledgment commits during repository drain (M1 wire §10).
 		acknowledged := f.api.request(http.MethodPost, ackPath, ack, f.agentHandle, header)
-		if acknowledged.Code != http.StatusOK || !strings.Contains(acknowledged.Body.String(), `"state":"acknowledged"`) {
+		if acknowledged.Code != http.StatusOK || !strings.Contains(acknowledged.Body.String(), `"state":"seen"`) {
 			t.Fatalf("header=%v: acknowledge during drain: %d %s", header, acknowledged.Code, acknowledged.Body)
 		}
-		if state := queryString(t, f.api.store, "SELECT state FROM mailbox_entries WHERE message_id = ?", sent.Message.ID); state != "acknowledged" {
+		if state := queryString(t, f.api.store, "SELECT CASE WHEN seen_at_us IS NULL THEN 'unseen' ELSE 'seen' END FROM message_receipts WHERE message_id = ?", sent.Message.ID); state != "seen" {
 			t.Fatalf("acknowledge did not commit: state=%s", state)
 		}
 		closed := f.api.request(http.MethodDelete, "/v1/session", "", f.agentHandle, header)

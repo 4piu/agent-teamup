@@ -37,7 +37,7 @@ func TestConfigChangedAddressesEachMemberWithItsOwnRevision(t *testing.T) {
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id=? AND json_extract(payload_json,'$.revision')='aaaaaaaaaaaa'", 1, memberTargetA)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id=? AND json_extract(payload_json,'$.revision')='bbbbbbbbbbbb'", 1, memberTargetB)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id IS NULL AND json_extract(payload_json,'$.revision')='folderrev001'", 1)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE target_member_id=? AND json_extract(payload_json,'$.sections[0]')='settings' AND json_extract(payload_json,'$.member_id') IS NULL", 1, memberTargetA)
 }
 

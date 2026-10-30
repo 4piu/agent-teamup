@@ -260,7 +260,7 @@ func (room *copilotRoom) resultPresentation(ctx context.Context) (connectorchat.
 // renderedBridgeMethods maps the bridge's rendered chat methods to the
 // shared tool names.
 var renderedBridgeMethods = map[string]string{
-	"chat.inbox": "inbox", "chat.message": "message", "chat.acknowledge": "acknowledge",
+	"chat.inbox": "inbox", "chat.message": "message",
 	"chat.history": "history", "chat.snapshot": "room_snapshot", "chat.instructions": "read_instructions",
 	"chat.react_add": connectorchat.ToolReactAdd, "chat.react_remove": connectorchat.ToolReactRemove, "chat.reactions": connectorchat.ToolReactions,
 	"chat." + connectorchat.ToolQuestionBatchSubmit:   connectorchat.ToolQuestionBatchSubmit,
@@ -285,7 +285,7 @@ func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload
 	if method == "read_instructions" {
 		_ = json.Unmarshal(payload, &query)
 	}
-	if method != "acknowledge" && !query.Room {
+	if !query.Room {
 		if snapshot, err = room.Snapshot(ctx); err != nil {
 			return connectorchat.RenderedMailbox{}, err
 		}

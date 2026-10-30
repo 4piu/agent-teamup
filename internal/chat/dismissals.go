@@ -59,8 +59,6 @@ type DismissalRecord struct {
 	DeleteNativeSession *bool
 	EpochBefore         *int64
 	EpochAfter          *int64
-	DeliveryDisposition string
-	NoticeDisposition   string
 	Cleanup             string
 }
 
@@ -296,8 +294,8 @@ func (r *Repository) cutoffTx(ctx context.Context, tx *sql.Tx, actor Actor, memb
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO member_dismissals(
 dismissal_id, member_id, kind, actor_scope, revision_confirmed, delete_native_session,
-epoch_before, epoch_after, created_at_us, command_id, delivery_disposition, notice_disposition
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'entries_closed', 'created')`,
+epoch_before, epoch_after, created_at_us, command_id
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dismissalID, member.ID, kind, scope, revisionConfirmed, deleteNative,
 		member.AuthorityEpoch, member.AuthorityEpoch+1, now, commandID); err != nil {
 		return DismissalOutcome{}, nil, fmt.Errorf("record dismissal: %w", err)
@@ -350,9 +348,6 @@ WHERE member_id = ?`, member.ID); err != nil {
 		return DismissalOutcome{}, nil, fmt.Errorf("remove dismissed member cohorts: %w", err)
 	}
 	if err := r.faultAfterCutoffStep("cohorts"); err != nil {
-		return DismissalOutcome{}, nil, err
-	}
-	if _, err := r.closeEntriesTx(ctx, tx, actor, ClosedRecipientDismissed, "e.recipient_member_id = ?", member.ID); err != nil {
 		return DismissalOutcome{}, nil, err
 	}
 	if err := r.faultAfterCutoffStep("deliveries"); err != nil {
@@ -440,9 +435,9 @@ func loadDismissalTx(ctx context.Context, tx *sql.Tx, memberID string) (Dismissa
 	var deleteNative, epochBefore, epochAfter sql.NullInt64
 	var commandID sql.NullString
 	err := tx.QueryRowContext(ctx, `SELECT dismissal_id, kind, created_at_us, delete_native_session, epoch_before, epoch_after,
-delivery_disposition, notice_disposition, command_id FROM member_dismissals WHERE member_id = ?`, memberID).Scan(
+command_id FROM member_dismissals WHERE member_id = ?`, memberID).Scan(
 		&record.DismissalID, &record.Kind, &createdAt, &deleteNative, &epochBefore, &epochAfter,
-		&record.DeliveryDisposition, &record.NoticeDisposition, &commandID)
+		&commandID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DismissalRecord{}, ErrNotDismissed
 	}

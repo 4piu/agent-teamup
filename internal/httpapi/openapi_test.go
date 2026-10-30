@@ -75,7 +75,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/members/{member_id}/messages:summary":    {"get"},
 		"/v1/room/instructions":                       {"get", "put"},
 		"/v1/sessions/operator":                       {"post"}, "/v1/sessions/agent": {"post"}, "/v1/sessions/agent:join": {"post"},
-		"/v1/session:heartbeat": {"post"}, "/v1/session": {"delete"}, "/v1/session:leave": {"post"}, "/v1/members/{member_id}/dismissal": {"get"}, "/v1/members/{member_id}/room-actions": {"get"},
+		"/v1/session:heartbeat": {"post"}, "/v1/session": {"delete"}, "/v1/session:leave": {"post"}, "/v1/members/{member_id}/dismissal": {"get"},
 		"/v1/members": {"get"}, "/v1/members/{member_id}": {"get", "patch"},
 		"/v1/members/{member_id}:dismiss":                {"post"},
 		"/v1/members/{member_id}:detach-current-session": {"post"}, "/v1/members/{member_id}/profile": {"put"},
@@ -91,11 +91,9 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/operator/mentions-backfill":                    {"post"},
 		"/v1/bridge/messages":                               {"post"},
 		"/v1/members/{member_id}/inbox":                     {"get"},
-		"/v1/members/{member_id}/inbox/summary":             {"get"},
-		"/v1/members/{member_id}/inbox:acknowledge":         {"post"},
-		"/v1/members/{member_id}/inbox:seen":                {"post"},
-		"/v1/members/{member_id}/notices/{notice_id}":       {"get"},
-		"/v1/project": {"get"}, "/v1/backup": {"post"}, "/v1/snapshot": {"get"},
+
+		"/v1/members/{member_id}/inbox:seen": {"post"},
+		"/v1/project":                        {"get"}, "/v1/backup": {"post"}, "/v1/snapshot": {"get"},
 		"/v1/attachments": {"get"}, "/v1/attachments/{attachment_id}": {"get", "delete"},
 		"/v1/config": {"get"}, "/v1/config:reload": {"post"}, "/v1/config/{section}": {"put"}, "/v1/config/plugins/{plugin_id}": {"put"},
 		"/v1/plugins": {"get"}, "/v1/plugins/{plugin_id}": {"get"},
@@ -155,14 +153,13 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	components := rootObject["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)
 	for _, name := range []string{
-		"ErrorDetails", "Reason", "Message", "ReadState", "Notice", "DeliveryClosedNotice", "InboxPage", "InboxSummary",
-		"AcknowledgeResponse", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
+		"ErrorDetails", "Reason", "Message", "ReadState", "InboxPage",
+		"SeenResponse", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
 		"PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceContext", "ServiceView",
 		"ServiceChange", "ServiceChangesRequest", "ServiceChangeResult", "ServiceChangesResponse",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
 		"ServiceCommandAdmissionResponse", "ServiceCommandPage",
-		"RoomActionSent", "RoomActionAcknowledged", "RoomActionsPage",
 	} {
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {

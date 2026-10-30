@@ -123,8 +123,8 @@ func TestRoomChatAndMailboxRequestsUsePinnedSession(t *testing.T) {
 			response = `{"messages":[]}`
 		case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":
 			response = `{"message":{"id":"msg_result"}}`
-		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/inbox:acknowledge"):
-			response = `{"items":[{"id":"msg_00000000000000000000000004","state":"acknowledged"}]}`
+		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/inbox:seen"):
+			response = `{"items":[{"id":"msg_00000000000000000000000004","state":"seen"}]}`
 		default:
 			response = `{}`
 		}
@@ -142,8 +142,8 @@ func TestRoomChatAndMailboxRequestsUsePinnedSession(t *testing.T) {
 	if err != nil || sent["idempotency_key"] != "test-key" {
 		t.Fatalf("send = %#v, %v", sent, err)
 	}
-	acknowledged, err := room.AcknowledgeEntries(context.Background(), []string{"msg_00000000000000000000000004"})
-	if err != nil || len(acknowledged.Items) != 1 || acknowledged.Items[0].State != "acknowledged" {
+	acknowledged, err := room.MarkSeen(context.Background(), []string{"msg_00000000000000000000000004"})
+	if err != nil || len(acknowledged.Items) != 1 || acknowledged.Items[0].State != "seen" {
 		t.Fatalf("acknowledge = %#v, %v", acknowledged, err)
 	}
 
@@ -154,7 +154,7 @@ func TestRoomChatAndMailboxRequestsUsePinnedSession(t *testing.T) {
 		"TeamupSession ses_test",
 		"GET /v1/messages?at_or_before_sequence=7&limit=10",
 		`POST /v1/messages`,
-		`POST /v1/members/mem_test/inbox:acknowledge`,
+		`POST /v1/members/mem_test/inbox:seen`,
 		`"ids":["msg_00000000000000000000000004"]`,
 	} {
 		if !strings.Contains(joined, wanted) {

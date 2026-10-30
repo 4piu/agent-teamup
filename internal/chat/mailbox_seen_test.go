@@ -3,82 +3,9 @@ package chat
 import (
 	"errors"
 	"testing"
-	"time"
 )
 
-func TestSeenKeepsUnreadEligibilityAndFirstTime(t *testing.T) {
-	room := newRoomFixture(t)
-	agent := mustAttachAgent(t, room, "seen-agent")
-	first := simplifiedSend(t, room, agent.Member.ID, "seen-first", "urgent", "")
-	actor := ActorFromSession(agent.Issued.Session)
-	for _, read := range []func() error{
-		func() error { _, err := room.repo.ListInbox(room.ctx, agent.Member.ID, InboxFilter{}); return err },
-		func() error { _, err := room.repo.InboxSummary(room.ctx, agent.Member.ID); return err },
-		func() error { _, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, first.Message.ID); return err },
-	} {
-		if err := read(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE seen_at_us IS NOT NULL", 0)
-	items, err := room.repo.MarkInboxSeen(room.ctx, actor, agent.Member.ID, []string{first.Message.ID, first.Message.ID})
-	if err != nil || len(items) != 1 || items[0].State != EntryUnread || items[0].SeenAt == nil {
-		t.Fatalf("seen=%#v, %v", items, err)
-	}
-	initial := *items[0].SeenAt
-	room.clock.Advance(time.Second)
-	items, err = room.repo.MarkInboxSeen(room.ctx, actor, agent.Member.ID, []string{first.Message.ID})
-	if err != nil || !items[0].SeenAt.Equal(initial) {
-		t.Fatalf("repeat=%#v, %v", items, err)
-	}
-	simplifiedSend(t, room, agent.Member.ID, "seen-second", "urgent", "")
-	summary, err := room.repo.InboxSummary(room.ctx, agent.Member.ID)
-	if err != nil || summary.Counts.UnreadTotal != 2 || summary.Counts.UnreadPriority != 2 {
-		t.Fatalf("summary=%#v, %v", summary, err)
-	}
-	page, err := room.repo.ListInbox(room.ctx, agent.Member.ID, InboxFilter{})
-	if err != nil || len(page.Messages) != 2 || page.Messages[0].ReadState[0].SeenAt == nil {
-		t.Fatalf("inbox=%#v, %v", page, err)
-	}
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'message.read_state.updated' AND affected_entity_id = ?", 1, first.Message.ID)
-	acks, err := room.repo.AcknowledgeInbox(room.ctx, actor, agent.Member.ID, []string{first.Message.ID})
-	if err != nil || !acks[0].SeenAt.Equal(initial) || !acks[0].AcknowledgedAt.After(initial) {
-		t.Fatalf("ack=%#v, %v", acks, err)
-	}
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'message.read_state.updated' AND affected_entity_id = ?", 2, first.Message.ID)
-}
-
-func TestAcknowledgmentSuppliesSeenOnceAndHistoricalFinalsStayUnknown(t *testing.T) {
-	room := newRoomFixture(t)
-	id := mustSend(t, room, basicMessageRequest(room, "human-seen", []string{room.boot.Human.ID})).Message.ID
-	items, err := room.repo.AcknowledgeInbox(room.ctx, room.actor, room.boot.Human.ID, []string{id})
-	if err != nil || items[0].SeenAt == nil || !items[0].SeenAt.Equal(*items[0].AcknowledgedAt) {
-		t.Fatalf("ack=%#v, %v", items, err)
-	}
-	room.clock.Advance(time.Second)
-	if _, err := room.repo.MarkInboxSeen(room.ctx, room.actor, room.boot.Human.ID, []string{id}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := room.repo.AcknowledgeInbox(room.ctx, room.actor, room.boot.Human.ID, []string{id}); err != nil {
-		t.Fatal(err)
-	}
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'message.read_state.updated' AND affected_entity_id = ?", 1, id)
-	// A final pre-upgrade entry had no seen column. Do not infer its date.
-	historical := mustSend(t, room, basicMessageRequest(room, "historical-seen", []string{room.boot.Human.ID})).Message.ID
-	if _, err := room.store.DB().Exec(`UPDATE mailbox_entries SET state='acknowledged', acknowledged_at_us=1 WHERE message_id=?`, historical); err != nil {
-		t.Fatal(err)
-	}
-	seen, err := room.repo.MarkInboxSeen(room.ctx, room.actor, room.boot.Human.ID, []string{historical})
-	if err != nil || seen[0].SeenAt != nil || seen[0].State != EntryAcknowledged {
-		t.Fatalf("historical seen=%#v, %v", seen, err)
-	}
-	items, err = room.repo.AcknowledgeInbox(room.ctx, room.actor, room.boot.Human.ID, []string{historical})
-	if err != nil || items[0].SeenAt != nil {
-		t.Fatalf("historical ack=%#v, %v", items, err)
-	}
-}
-
-func TestSeenClosePreservesTimeAndStillNotifiesSender(t *testing.T) {
+func TestSeenDismissalPreservesTime(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "seen-dismiss")
 	id := simplifiedSend(t, room, agent.Member.ID, "seen-before-close", "normal", "").Message.ID
@@ -90,10 +17,10 @@ func TestSeenClosePreservesTimeAndStillNotifiesSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	message, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, id)
-	if err != nil || message.ReadState[0].State != EntryClosed || !message.ReadState[0].SeenAt.Equal(*items[0].SeenAt) {
+	if err != nil || !message.ReadState[0].SeenAt.Equal(*items[0].SeenAt) {
 		t.Fatalf("closed=%#v, %v", message, err)
 	}
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices WHERE owner_member_id=?", 1, room.boot.Human.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
 }
 
 func TestSeenScopeValidationRetirementAndAtomicEvent(t *testing.T) {
@@ -110,7 +37,7 @@ func TestSeenScopeValidationRetirementAndAtomicEvent(t *testing.T) {
 		t.Fatalf("scope=%v", err)
 	}
 	items, err := room.repo.MarkInboxSeen(room.ctx, room.actor, room.boot.Human.ID, []string{id, "msg_00000000000000000000000000"})
-	if err != nil || len(items) != 2 || items[0].State != AckNotFound || items[1].State != AckNotFound {
+	if err != nil || len(items) != 2 || items[0].State != "not_found" || items[1].State != "not_found" {
 		t.Fatalf("non-recipient=%#v, %v", items, err)
 	}
 	if _, err := room.store.DB().Exec(`CREATE TRIGGER fail_seen_event BEFORE INSERT ON durable_events WHEN NEW.event_type='message.read_state.updated' BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
@@ -119,7 +46,7 @@ func TestSeenScopeValidationRetirementAndAtomicEvent(t *testing.T) {
 	if _, err := room.repo.MarkInboxSeen(room.ctx, actor, agent.Member.ID, []string{id}); err == nil {
 		t.Fatal("accepted without event")
 	}
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE seen_at_us IS NOT NULL", 0)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_receipts WHERE seen_at_us IS NOT NULL", 0)
 	if _, err := room.store.DB().Exec("DROP TRIGGER fail_seen_event"); err != nil {
 		t.Fatal(err)
 	}

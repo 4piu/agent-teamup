@@ -9,7 +9,7 @@ import (
 // Every rendered method has a validator and an executor; anything else fails
 // closed in both.
 func TestRenderedToolDispatchCoversEveryClassifiedMethod(t *testing.T) {
-	for _, method := range []string{"inbox", "message", "acknowledge", "history", "room_snapshot", "read_instructions"} {
+	for _, method := range []string{"inbox", "message", "history", "room_snapshot", "read_instructions"} {
 		if !RenderedToolMethod(method) {
 			t.Fatalf("%s is not classified as rendered", method)
 		}
@@ -41,12 +41,6 @@ func (failingRenderedRoom) Mailbox(context.Context, MailboxRequest) (MailboxPage
 }
 func (failingRenderedRoom) Message(context.Context, string) (map[string]any, error) {
 	return nil, errFakeRoom
-}
-func (failingRenderedRoom) Notice(context.Context, string) (map[string]any, error) {
-	return nil, errFakeRoom
-}
-func (failingRenderedRoom) AcknowledgeEntries(context.Context, []string) (MailboxAcknowledgment, error) {
-	return MailboxAcknowledgment{}, errFakeRoom
 }
 func (failingRenderedRoom) History(context.Context, HistoryRequest, bool) (map[string]any, error) {
 	return nil, errFakeRoom

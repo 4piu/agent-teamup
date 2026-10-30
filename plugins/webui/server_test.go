@@ -1114,8 +1114,8 @@ var browserRouteCases = []struct {
 	{http.MethodPost, "/v1/members/mem_1/question-batches", false},
 	{http.MethodPost, "/v1/operator/mentions-backfill", false},
 	{http.MethodGet, "/v1/members/mem_1/inbox", true},
-	{http.MethodGet, "/v1/members/mem_1/inbox/summary", true},
-	{http.MethodGet, "/v1/members/mem_1/notices/ntc_1", true},
+	{http.MethodGet, "/v1/members/mem_1/inbox/summary", false},
+	{http.MethodGet, "/v1/members/mem_1/notices/ntc_1", false},
 	{http.MethodGet, "/v1/members/mem_1/notices", false},
 	{http.MethodGet, "/v1/members/mem_1/room-actions", false},
 	{http.MethodPost, "/v1/members/mem_1/room-actions", false},
@@ -1125,7 +1125,7 @@ var browserRouteCases = []struct {
 	{http.MethodGet, "/v1/members/mem_1/room-action", false},
 	{http.MethodGet, "/v1/members/mem_1/profile", false},
 	{http.MethodGet, "/v1/members/mem_1/inbox/other", false},
-	{http.MethodPost, "/v1/members/mem_1/inbox:acknowledge", true},
+	{http.MethodPost, "/v1/members/mem_1/inbox:seen", true},
 	{http.MethodPost, "/v1/activity", false},
 	{http.MethodPost, "/v1/session:use", true},
 	{http.MethodGet, "/v1/session:use", false},
@@ -1259,7 +1259,7 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		{http.MethodGet, "/api/v1/members/mem_1/inbox", ""},
 		{http.MethodGet, "/api/v1/messages/msg_1", ""},
 		{http.MethodPost, "/api/v1/messages", `{"priority":"urgent"}`},
-		{http.MethodPost, "/api/v1/members/mem_1/inbox:acknowledge", `{"ids":["ntc_1"]}`},
+		{http.MethodPost, "/api/v1/members/mem_1/inbox:seen", `{"ids":["msg_1"]}`},
 		{http.MethodPost, "/api/v1/session:use", ""},
 		{http.MethodPut, "/api/v1/session/human-status", `{"state":"away","automatic":true}`},
 	} {
@@ -1279,13 +1279,13 @@ func TestProxyIntentAndNoSendBudget(t *testing.T) {
 		}
 	}
 	want := map[string]observed{
-		"GET /v1/snapshot":                         {intent: intentPassive, bodiless: true},
-		"GET /v1/members/mem_1/inbox":              {intent: intentPassive, bodiless: true},
-		"GET /v1/messages/msg_1":                   {intent: intentPassive, bodiless: true},
-		"POST /v1/messages":                        {intent: intentUse, body: `{"priority":"urgent"}`},
-		"POST /v1/members/mem_1/inbox:acknowledge": {intent: intentPassive, body: `{"ids":["ntc_1"]}`},
-		"POST /v1/activity":                        {intent: intentUse, bodiless: true},
-		"PUT /v1/session/human-status":             {intent: intentPassive, body: `{"state":"away","automatic":true}`},
+		"GET /v1/snapshot":                  {intent: intentPassive, bodiless: true},
+		"GET /v1/members/mem_1/inbox":       {intent: intentPassive, bodiless: true},
+		"GET /v1/messages/msg_1":            {intent: intentPassive, bodiless: true},
+		"POST /v1/messages":                 {intent: intentUse, body: `{"priority":"urgent"}`},
+		"POST /v1/members/mem_1/inbox:seen": {intent: intentPassive, body: `{"ids":["msg_1"]}`},
+		"POST /v1/activity":                 {intent: intentUse, bodiless: true},
+		"PUT /v1/session/human-status":      {intent: intentPassive, body: `{"state":"away","automatic":true}`},
 	}
 	for key, expected := range want {
 		if got, ok := seen[key]; !ok || got != expected {

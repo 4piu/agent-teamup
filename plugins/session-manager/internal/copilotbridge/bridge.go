@@ -163,11 +163,11 @@ type historyInput struct {
 }
 type inboxInput struct {
 	AfterSequence int64  `json:"after_sequence,omitempty" jsonschema:"read unread entries after this project sequence; omit to start at the oldest unread entry"`
-	ChannelID     string `json:"channel_id,omitempty" jsonschema:"optional full channel ID; excludes private notices"`
+	ChannelID     string `json:"channel_id,omitempty" jsonschema:"optional full channel ID"`
 	Limit         int    `json:"limit,omitempty" jsonschema:"maximum raw entries from 1 through 100; the result may contain fewer to fit its byte budget"`
 }
 type messageInput struct {
-	ID string `json:"id" jsonschema:"full msg_ or private ntc_ ID; read this one item whole, including its read state"`
+	ID string `json:"id" jsonschema:"full msg_ ID; read this one item whole, including its read state"`
 }
 type sendInput struct {
 	IdempotencyKey     string              `json:"idempotency_key"`
@@ -182,9 +182,6 @@ type sendInput struct {
 	AttachmentPaths    []string            `json:"attachment_paths,omitempty" jsonschema:"Absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments. A retry with the same idempotency_key must attach the same unchanged files."`
 	QuestionBatch      *questionBatchInput `json:"question_batch,omitempty" jsonschema:"optional questions for one recipient, answered all at once with question_batch_submit; the questions share max_message_bytes with the text"`
 	Mentions           mentionInputs       `json:"mentions,omitempty" jsonschema:"optional mentions: for each @member or #channel you address or refer to in text, the mention's exact text and the member_id or channel_id it names, plus occurrence when the same text appears more than once"`
-}
-type acknowledgeInput struct {
-	IDs []string `json:"ids" jsonschema:"1 to 100 msg_ or ntc_ IDs actually handled; never a page cursor or a sequence range"`
 }
 
 func Listen(parent context.Context, options Options) (*Bridge, error) {
@@ -814,11 +811,10 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 	addTool[emptyInput](bridge, server, "status", "Attach this exact managed "+bridge.displayName+" conversation and report its Teamup identity and context.")
 	addTool[readInstructionsInput](bridge, server, "read_instructions", "Read whole room instructions with room:true (exclusive with channel fields), or assigned channel instructions. Follow after_channel_id for channel pages. Instructions are never truncated.")
 	addTool[emptyInput](bridge, server, "room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor. A member's presence says whether it is connected; its activity is the last observed state, with observed_at when that was observed (not how long it has lasted) and historical marking an earlier session's observation; unknown without observed_at means nothing was reported yet. runtime summarizes an agent's model, context use, limit windows, branch, running subagents, compaction and title, each with its own observed_at and historical.")
-	addTool[historyInput](bridge, server, "history", "Read bounded Teamup room history. Reading history never acknowledges an inbox entry.")
-	addTool[inboxInput](bridge, server, "inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. An item with complete:true already contains its whole body: skip message for it and use message only for incomplete items. After replying or taking the action that handles one or more items, batch-acknowledge exactly those handled IDs in the same model response. Never acknowledge unhandled work.")
-	addTool[messageInput](bridge, server, "message", "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.")
-	addTool[sendInput](bridge, server, "send", "Send text, and optionally files by absolute path (text may then be empty), to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. priority defaults to normal; urgent requests a separate best-effort wake-up, while low waits for another wake/read or its due reminder. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice. Optional question_batch asks one recipient questions to answer with question_batch_submit; its answers come back to you as an ordinary reply. When you address or refer to a member or channel by @name or #name, add it to mentions with its ID, so that member's Mentions tab finds the message; readers always see the current name.")
-	addTool[acknowledgeInput](bridge, server, "acknowledge", "Batch-acknowledge message or private-notice IDs after handling them, in the same model response as the reply or action that handled them. Never acknowledge unhandled work, a page cursor, skipped entry or sequence range. Reading never acknowledges. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.")
+	addTool[historyInput](bridge, server, "history", "Read filtered Teamup room history with explicit excerpts and full message IDs. Optional query searches words, quoted phrases and trailing-star prefixes; all terms must match (8192 UTF-8 bytes maximum). Matches appear as ⟦text⟧ in a search excerpt. Follow the returned continuation with the same query and filters; use message for whole content. Reading history never marks messages seen.")
+	addTool[inboxInput](bridge, server, "inbox", "Read this member's unseen messages, oldest first. Follow after_sequence for entries withheld by the result budget. Whole bodies presented successfully are marked seen; excerpts stay unseen. An item with complete:true already contains its whole body: use message only for incomplete items.")
+	addTool[messageInput](bridge, server, "message", "Read one full message by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Successful presentation marks the recipient's message seen.")
+	addTool[sendInput](bridge, server, "send", "Send text, and optionally files by absolute path (text may then be empty), to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. priority defaults to normal; mail lands with the recipient's next batch. Reuse the exact idempotency_key and content after an uncertain response. Optional question_batch asks one recipient questions to answer with question_batch_submit; its answers come back to you as an ordinary reply. When you address or refer to a member or channel by @name or #name, add it to mentions with its ID, so that member's Mentions tab finds the message; readers always see the current name.")
 	addTool[leaveInput](bridge, server, "leave", leaveDescription)
 	bridge.registerRoomAdminTools(server)
 	bridge.registerReactionTools(server)

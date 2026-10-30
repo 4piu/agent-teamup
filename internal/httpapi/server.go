@@ -287,7 +287,6 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members", server.roomReadAuthenticatedNoQuery(server.listMembers))
 	mux.HandleFunc("GET /v1/members/{member_id}", server.roomReadAuthenticatedNoQuery(server.getMember))
 	mux.HandleFunc("GET /v1/members/{member_id}/dismissal", server.roomReadAuthenticatedNoQuery(server.getDismissal))
-	mux.HandleFunc("GET /v1/members/{member_id}/room-actions", server.authenticated(server.getRoomActions))
 	mux.HandleFunc("PATCH /v1/members/{member_id}", server.authenticatedNoQuery(server.updateMember))
 	// net/http wildcards must occupy a full path segment. The action routers
 	// preserve the public colon-action spelling while parsing that segment.
@@ -320,10 +319,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members/{member_id}/messages", server.authenticated(server.listOwnMessages))
 	mux.HandleFunc("GET /v1/members/{member_id}/messages:summary", server.authenticated(server.getOwnMessagesSummary))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
-	mux.HandleFunc("GET /v1/members/{member_id}/inbox/summary", server.authenticatedNoQuery(server.getInboxSummary))
-	mux.HandleFunc("POST /v1/members/{member_id}/inbox:acknowledge", server.authenticatedFinishNoQuery(server.acknowledgeInbox))
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen", server.authenticatedFinishNoQuery(server.markInboxSeen))
-	mux.HandleFunc("GET /v1/members/{member_id}/notices/{notice_id}", server.authenticatedNoQuery(server.getNotice))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
 	mux.HandleFunc("POST /v1/backup", server.authenticatedNoQuery(server.createBackup))
 	mux.HandleFunc("GET /v1/config", server.roomReadAuthenticatedNoQuery(server.getConfig))
@@ -356,7 +352,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	for _, pattern := range []string{
 		"/v1/room/instructions",
 		"/v1/sessions/operator", "/v1/sessions/agent", "/v1/session:heartbeat", "/v1/session/service-context", "/v1/session",
-		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile", "/v1/members/{member_id}/room-actions",
+		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile",
 		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
 		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",
 		"/v1/messages/{message_id}/reactions", "/v1/messages/{message_id}/question-batch:submit",
@@ -447,7 +443,7 @@ func (server *Server) intent(next http.Handler) http.Handler {
 
 // drainFinalizingRoute reports the routes that settle or maintain existing
 // work, which the repository still serves during drain: heartbeats, status
-// reports, mailbox acknowledgments and command result reports,
+// reports, mailbox presentation reports and command result reports,
 // and session close.
 // Active finalizers count while admission is open. During drain they may
 // finish without reopening the gate.
@@ -456,7 +452,7 @@ func drainFinalizingRoute(request *http.Request) bool {
 	switch request.Method {
 	case http.MethodPost:
 		return path == "/v1/session:heartbeat" ||
-			(strings.HasPrefix(path, "/v1/members/") && (strings.HasSuffix(path, "/inbox:acknowledge") || strings.HasSuffix(path, "/inbox:seen"))) ||
+			(strings.HasPrefix(path, "/v1/members/") && strings.HasSuffix(path, "/inbox:seen")) ||
 			(strings.HasPrefix(path, "/v1/service-commands/") && strings.HasSuffix(path, ":report-result"))
 	case http.MethodPut:
 		return path == "/v1/session/agent-status"

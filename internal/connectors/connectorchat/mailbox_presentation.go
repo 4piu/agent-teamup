@@ -23,6 +23,7 @@ func MailboxPresentationFromSnapshot(selfMemberID string, snapshot map[string]an
 		Channels       []struct {
 			ID   string `json:"id"`
 			Name string `json:"name"`
+			Kind string `json:"kind"`
 		} `json:"channels"`
 	}
 	if err := decodeRenderDocument(snapshot, &document); err != nil {
@@ -34,6 +35,9 @@ func MailboxPresentationFromSnapshot(selfMemberID string, snapshot map[string]an
 		AttachmentsDir: document.AttachmentsDir}
 	for _, channel := range document.Channels {
 		p.ChannelNames[channel.ID] = channel.Name
+		if channel.Kind == "private_mail" {
+			p.ChannelNames[channel.ID] = "private"
+		}
 	}
 	return p, nil
 }

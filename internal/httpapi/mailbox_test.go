@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/activity"
-	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -97,7 +96,7 @@ func admitMailboxMessage(t *testing.T, f mailboxAPIFixture, key string) messageA
 	assertContractSchema(t, "/components/schemas/MessageAdmissionResponse", r.Body.Bytes())
 	var d messageAdmissionDocument
 	decodeResponse(t, r, &d)
-	if len(d.Message.ReadState) != 1 || d.Message.ReadState[0].MemberID != f.agentMember || d.Message.ReadState[0].State != chat.EntryUnread {
+	if len(d.Message.ReadState) != 1 || d.Message.ReadState[0].MemberID != f.agentMember || d.Message.ReadState[0].SeenAt != nil {
 		t.Fatalf("admission=%#v", d)
 	}
 	return d
@@ -122,10 +121,9 @@ func TestReplyDeadlineHTTPDistinguishesEmptyInvalidAndOversized(t *testing.T) {
 
 type inboxPageDocument struct {
 	Messages          []messageDocument `json:"messages"`
-	Notices           []noticeDocument  `json:"notices"`
 	HasMore           bool              `json:"has_more"`
 	NextAfterSequence int64             `json:"next_after_sequence"`
-	UnreadTotal       int64             `json:"unread_total"`
+	UnseenTotal       int64             `json:"unseen_total"`
 	UnreadNotices     int64             `json:"unread_notices"`
 }
 
@@ -134,7 +132,7 @@ func TestInboxObserveFalseIsNeutralAndHasOrdinaryResponseShape(t *testing.T) {
 	message := admitMailboxMessage(t, f, "observe-false")
 	mailboxState := func() string {
 		var value string
-		if err := f.api.store.DB().QueryRow(`SELECT state FROM mailbox_entries WHERE message_id=? AND recipient_member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
+		if err := f.api.store.DB().QueryRow(`SELECT coalesce(seen_at_us,0) FROM message_receipts WHERE message_id=? AND member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
@@ -162,7 +160,7 @@ func TestInboxObserveValidationHasNoEffect(t *testing.T) {
 	message := admitMailboxMessage(t, f, "observe-invalid")
 	mailboxState := func() string {
 		var value string
-		if err := f.api.store.DB().QueryRow(`SELECT state FROM mailbox_entries WHERE message_id=? AND recipient_member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
+		if err := f.api.store.DB().QueryRow(`SELECT coalesce(seen_at_us,0) FROM message_receipts WHERE message_id=? AND member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
@@ -189,32 +187,24 @@ func TestMailboxHTTPAdmissionInboxSummaryAndAcknowledge(t *testing.T) {
 	assertContractSchema(t, "/components/schemas/InboxPage", r.Body.Bytes())
 	var page inboxPageDocument
 	decodeResponse(t, r, &page)
-	if len(page.Messages) != 1 || page.Messages[0].ID != first.Message.ID || !page.HasMore || page.UnreadTotal != 2 {
+	if len(page.Messages) != 1 || page.Messages[0].ID != first.Message.ID || !page.HasMore || page.UnseenTotal != 2 {
 		t.Fatalf("inbox page=%#v", page)
-	}
-	r = f.api.request(http.MethodGet, inboxPath+"/summary", "", f.agentHandle, nil)
-	if r.Code != http.StatusOK {
-		t.Fatalf("summary=%d %s", r.Code, r.Body.String())
-	}
-	assertContractSchema(t, "/components/schemas/InboxSummary", r.Body.Bytes())
-	if !strings.Contains(r.Body.String(), `"unread_total":2`) {
-		t.Fatalf("summary=%s", r.Body.String())
 	}
 
 	ack := `{"ids":["` + first.Message.ID + `","` + first.Message.ID + `"]}`
-	r = f.api.request(http.MethodPost, "/v1/members/"+f.agentMember+"/inbox:acknowledge", ack, f.agentHandle, nil)
+	r = f.api.request(http.MethodPost, "/v1/members/"+f.agentMember+"/inbox:seen", ack, f.agentHandle, nil)
 	if r.Code != http.StatusOK {
 		t.Fatalf("acknowledge=%d %s", r.Code, r.Body.String())
 	}
-	assertContractSchema(t, "/components/schemas/AcknowledgeResponse", r.Body.Bytes())
-	if strings.Count(r.Body.String(), `"state":"acknowledged"`) != 1 {
+	assertContractSchema(t, "/components/schemas/SeenResponse", r.Body.Bytes())
+	if strings.Count(r.Body.String(), `"state":"seen"`) != 1 {
 		t.Fatalf("duplicate IDs were not processed once: %s", r.Body.String())
 	}
 	r = f.api.request(http.MethodGet, "/v1/messages/"+first.Message.ID, "", f.operator, nil)
 	assertContractSchema(t, "/components/schemas/Message", r.Body.Bytes())
 	var message messageDocument
 	decodeResponse(t, r, &message)
-	if len(message.ReadState) != 1 || message.ReadState[0].State != chat.EntryAcknowledged || message.ReadState[0].AcknowledgedAt == nil {
+	if len(message.ReadState) != 1 || message.ReadState[0].SeenAt == nil {
 		t.Fatalf("read state visible to another member=%#v", message.ReadState)
 	}
 	r = f.api.request(http.MethodGet, inboxPath, "", f.agentHandle, nil)
@@ -226,61 +216,19 @@ func TestMailboxHTTPAdmissionInboxSummaryAndAcknowledge(t *testing.T) {
 	// The mailbox is the caller's own.
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodGet, inboxPath, ""},
-		{http.MethodGet, inboxPath + "/summary", ""},
-		{http.MethodPost, "/v1/members/" + f.agentMember + "/inbox:acknowledge", ack},
+		{http.MethodPost, "/v1/members/" + f.agentMember + "/inbox:seen", ack},
 	} {
 		if r := f.api.request(request.method, request.path, request.body, f.operator, nil); r.Code != http.StatusForbidden {
 			t.Fatalf("%s %s by another member=%d %s", request.method, request.path, r.Code, r.Body.String())
 		}
 	}
 	for _, body := range []string{`{"ids":[]}`, `{"ids":["chn_00000000000000000000000000"]}`, `{"ids":["` + first.Message.ID + `"],"through_sequence":3}`} {
-		if r := f.api.request(http.MethodPost, "/v1/members/"+f.agentMember+"/inbox:acknowledge", body, f.agentHandle, nil); r.Code != http.StatusBadRequest {
+		if r := f.api.request(http.MethodPost, "/v1/members/"+f.agentMember+"/inbox:seen", body, f.agentHandle, nil); r.Code != http.StatusBadRequest {
 			t.Fatalf("acknowledge %s=%d %s", body, r.Code, r.Body.String())
 		}
 	}
 	if r := f.api.request(http.MethodGet, inboxPath+"?at_or_before_sequence=5", "", f.agentHandle, nil); r.Code != http.StatusBadRequest {
 		t.Fatalf("backward inbox query=%d %s", r.Code, r.Body.String())
-	}
-}
-
-func TestMailboxHTTPNoticeIsOwnedAndSurvivesPurge(t *testing.T) {
-	f := newMailboxAPIFixture(t)
-	created := f.api.request(http.MethodPost, "/v1/channels", `{"name":"purge","description":""}`, f.operator,
-		map[string]string{"Idempotency-Key": "purge-channel"})
-	if created.Code != http.StatusCreated {
-		t.Fatalf("create channel=%d %s", created.Code, created.Body.String())
-	}
-	var channel channelDocument
-	decodeResponse(t, created, &channel)
-	f.channelID = channel.ID
-	sent := admitMailboxMessage(t, f, "purged-unread")
-	deleted := f.api.request(http.MethodPost, "/v1/channels/"+channel.ID+":delete",
-		fmt.Sprintf(`{"expected_revision":%d}`, channel.Revision), f.operator, nil)
-	if deleted.Code != http.StatusOK && deleted.Code != http.StatusNoContent {
-		t.Fatalf("delete channel=%d %s", deleted.Code, deleted.Body.String())
-	}
-	r := f.api.request(http.MethodGet, "/v1/members/"+f.humanID+"/inbox", "", f.operator, nil)
-	assertContractSchema(t, "/components/schemas/InboxPage", r.Body.Bytes())
-	var page inboxPageDocument
-	decodeResponse(t, r, &page)
-	if len(page.Notices) != 1 || page.UnreadNotices != 1 {
-		t.Fatalf("sender inbox=%#v", page)
-	}
-	notice := page.Notices[0]
-	path := "/v1/members/" + f.humanID + "/notices/" + notice.ID
-	r = f.api.request(http.MethodGet, path, "", f.operator, nil)
-	if r.Code != http.StatusOK {
-		t.Fatalf("notice=%d %s", r.Code, r.Body.String())
-	}
-	assertContractSchema(t, "/components/schemas/Notice", r.Body.Bytes())
-	if !strings.Contains(r.Body.String(), sent.Message.ID) || !strings.Contains(r.Body.String(), `"closed_reason":"channel_deleted"`) {
-		t.Fatalf("notice body=%s", r.Body.String())
-	}
-	if r := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/notices/"+notice.ID, "", f.agentHandle, nil); r.Code != http.StatusNotFound {
-		t.Fatalf("another member read the notice=%d %s", r.Code, r.Body.String())
-	}
-	if r := f.api.request(http.MethodGet, path, "", f.agentHandle, nil); r.Code != http.StatusForbidden {
-		t.Fatalf("notice through another member's path=%d %s", r.Code, r.Body.String())
 	}
 }
 
@@ -324,9 +272,8 @@ func TestMailboxPresentationReadsAndAcknowledgmentsArePassive(t *testing.T) {
 	before := gate.Snapshot().LastUse
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodGet, "/v1/members/" + f.agentMember + "/inbox", ""},
-		{http.MethodGet, "/v1/members/" + f.agentMember + "/inbox/summary", ""},
 		{http.MethodGet, "/v1/messages/" + sent.Message.ID, ""},
-		{http.MethodPost, "/v1/members/" + f.agentMember + "/inbox:acknowledge", `{"ids":["` + sent.Message.ID + `"]}`},
+		{http.MethodPost, "/v1/members/" + f.agentMember + "/inbox:seen", `{"ids":["` + sent.Message.ID + `"]}`},
 	} {
 		if r := f.api.request(request.method, request.path, request.body, f.agentHandle, passive); r.Code != http.StatusOK {
 			t.Fatalf("%s %s=%d %s", request.method, request.path, r.Code, r.Body.String())
@@ -337,11 +284,11 @@ func TestMailboxPresentationReadsAndAcknowledgmentsArePassive(t *testing.T) {
 	}
 	// An acknowledgment with a use header is active while the gate is open.
 	use := map[string]string{activity.IntentHeader: activity.IntentUse}
-	if r := f.api.request(http.MethodPost, "/v1/members/"+f.agentMember+"/inbox:acknowledge",
+	if r := f.api.request(http.MethodPost, "/v1/members/"+f.agentMember+"/inbox:seen",
 		`{"ids":["`+sent.Message.ID+`"]}`, f.agentHandle, use); r.Code != http.StatusOK {
 		t.Fatalf("acknowledge with use header=%d %s", r.Code, r.Body.String())
 	}
 	if got := gate.Snapshot().LastUse; !got.After(before) {
-		t.Fatal("an active acknowledgment did not count as a use")
+		t.Fatal("Seen with an explicit use intent did not count as a use")
 	}
 }

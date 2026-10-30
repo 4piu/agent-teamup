@@ -115,6 +115,7 @@ func TestStartupDefectiveDismissedMemberFileIsRemoved(t *testing.T) {
 
 func TestRemovedKeysKeepExactMessages(t *testing.T) {
 	reasons := map[string]string{
+		"reply_grace_ms":              "was removed; a deadline acts once, with no grace step; delete the key",
 		"wake_retry_min_ms":           "was removed; connectors land mail themselves now, so there is no wake to retry; delete the key",
 		"wake_retry_max_ms":           "was removed; connectors land mail themselves now, so there is no wake to retry; delete the key",
 		"wake_inbox_bytes":            "was removed; landed mail replaces the wake summary; delete the key",

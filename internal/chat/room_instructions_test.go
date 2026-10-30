@@ -49,7 +49,7 @@ func TestRoomInstructionsDefaultEditClearAndReopen(t *testing.T) {
 	if len(revisions) != 2 || revisions[0] != 2 || revisions[1] != 3 {
 		t.Fatalf("edit events=%v", revisions)
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
 }
 
 func TestRoomInstructionsCASValidationAuthorityAndAtomicity(t *testing.T) {

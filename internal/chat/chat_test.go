@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -531,13 +530,13 @@ func TestInstructionEmptyTextUsesOrdinaryRevisionedUpdate(t *testing.T) {
 WHERE event_type = 'channel.instructions.updated' AND affected_entity_id = ?`, 3, channel.ID)
 }
 
-func TestDismissalClosesUnreadEntriesAndNotifiesSenders(t *testing.T) {
+func TestDismissalPreservesReceiptsAndRevokesSession(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "delivery-dismissal")
 	unread := simplifiedSend(t, room, agent.Member.ID, "unread-before-dismissal", "normal", "")
 	handled := simplifiedSend(t, room, agent.Member.ID, "handled-before-dismissal", "normal", "")
 	agentActor := ActorFromSession(agent.Issued.Session)
-	if _, err := room.repo.AcknowledgeInbox(room.ctx, agentActor, agent.Member.ID, []string{handled.Message.ID}); err != nil {
+	if _, err := room.repo.MarkInboxSeen(room.ctx, agentActor, agent.Member.ID, []string{handled.Message.ID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -548,28 +547,11 @@ func TestDismissalClosesUnreadEntriesAndNotifiesSenders(t *testing.T) {
 	if dismissed.Result != DismissalDismissed {
 		t.Fatalf("dismissal = %#v", dismissed)
 	}
-	if state := entryState(t, room, unread.Message.ID, agent.Member.ID); state != EntryClosed {
+	if state := entryState(t, room, unread.Message.ID, agent.Member.ID); state != "unseen" {
 		t.Fatalf("unread entry = %s, want closed", state)
 	}
-	if state := entryState(t, room, handled.Message.ID, agent.Member.ID); state != EntryAcknowledged {
+	if state := entryState(t, room, handled.Message.ID, agent.Member.ID); state != "seen" {
 		t.Fatalf("acknowledged entry = %s, want acknowledged", state)
-	}
-	assertString(t, room.store.DB(), "SELECT closed_reason FROM mailbox_entries WHERE message_id = ?", ClosedRecipientDismissed, unread.Message.ID)
-	assertString(t, room.store.DB(), "SELECT delivery_disposition || '/' || notice_disposition FROM member_dismissals WHERE dismissal_id = ?",
-		"entries_closed/created", dismissed.DismissalID)
-	// One self-contained notice to the sender, about the unread entry only.
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices WHERE owner_member_id = ?", 1, room.boot.Human.ID)
-	page, err := room.repo.ListInbox(room.ctx, room.boot.Human.ID, InboxFilter{})
-	if err != nil || len(page.Notices) != 1 {
-		t.Fatalf("sender inbox = %#v, %v", page, err)
-	}
-	var body DeliveryClosedNotice
-	if err := json.Unmarshal(page.Notices[0].Body, &body); err != nil {
-		t.Fatal(err)
-	}
-	if body.MessageID != unread.Message.ID || body.RecipientMemberID != agent.Member.ID || body.ClosedReason != ClosedRecipientDismissed ||
-		body.ChannelName != "global" || body.Excerpt != "unread-before-dismissal" {
-		t.Fatalf("notice body = %#v", body)
 	}
 	// History is kept.
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE message_id IN (?, ?)", 2, unread.Message.ID, handled.Message.ID)
@@ -577,12 +559,12 @@ func TestDismissalClosesUnreadEntriesAndNotifiesSenders(t *testing.T) {
 		t.Fatalf("dismissed session authentication = %v", err)
 	}
 	// A late acknowledgment from the dismissed member is refused.
-	if _, err := room.repo.AcknowledgeInbox(room.ctx, agentActor, agent.Member.ID, []string{unread.Message.ID}); err == nil {
+	if _, err := room.repo.MarkInboxSeen(room.ctx, agentActor, agent.Member.ID, []string{unread.Message.ID}); err == nil {
 		t.Fatal("late acknowledgment after dismissal was accepted")
 	}
 	_, err = dismissMember(room, room.actor, agent.Member.ID)
 	requireWorkerError(t, err, "member_removed")
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices WHERE owner_member_id = ?", 1, room.boot.Human.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
 }
 
 func TestDurableAuthorizationRejectsExpiredOrWrongInstanceActor(t *testing.T) {

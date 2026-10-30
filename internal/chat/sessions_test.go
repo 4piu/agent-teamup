@@ -92,7 +92,7 @@ func TestFailedHumanReplacementLeavesPriorSessionLive(t *testing.T) {
 }
 
 func TestEndedSessionReferenceGuardsAndMemoryPurge(t *testing.T) {
-	for _, kind := range []string{"sender", "acknowledgment", "current-agent"} {
+	for _, kind := range []string{"sender", "current-agent"} {
 		t.Run(kind, func(t *testing.T) {
 			room := newRoomFixture(t)
 			target, err := room.repo.IssueOperatorSession(room.ctx, true)
@@ -102,9 +102,6 @@ func TestEndedSessionReferenceGuardsAndMemoryPurge(t *testing.T) {
 			switch kind {
 			case "sender":
 				_, err = room.repo.SendMessage(room.ctx, ActorFromSession(target.Session), basicMessageRequest(room, "retained-sender", []string{room.boot.Human.ID}))
-			case "acknowledgment":
-				incoming := mustSend(t, room, basicMessageRequest(room, "incoming-to-ack", []string{room.boot.Human.ID}))
-				_, err = room.repo.AcknowledgeInbox(room.ctx, ActorFromSession(target.Session), room.boot.Human.ID, []string{incoming.Message.ID})
 			case "current-agent":
 				attached := mustAttachAgent(t, room, "retained-agent")
 				target = attached.Issued

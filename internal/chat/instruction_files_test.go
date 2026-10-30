@@ -40,7 +40,7 @@ func TestSyncInstructionsBumpsRevisionOnlyWhenTheDigestChanges(t *testing.T) {
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='room.instructions.updated'"); got != events+1 {
 		t.Fatalf("events = %d, want %d", got, events+1)
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
 
 	// Reverting to older content is a new revision, not the old one.
 	room.files.Write(RoomInstructionFile, testDefaultRoomInstructions)
@@ -171,8 +171,8 @@ func TestConfigChangedIsADurableEventThatWakesNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed'", 1)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
 }
 
 // A change that touches a plugin's sections also gets one event addressed to
@@ -198,6 +198,6 @@ func TestConfigChangedIsAddressedToEachAffectedService(t *testing.T) {
 	if targets[""] != 1 || targets[first] != 1 || targets[second] != 1 || len(targets) != 3 {
 		t.Fatalf("config.changed targets = %v", targets)
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
 }

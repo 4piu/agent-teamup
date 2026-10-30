@@ -1,5 +1,8 @@
 # Harness support
 
+Changelog: 2026-10-30 — P5-2 replaces acknowledgments and notices with Seen,
+reply receipts and private Teamup mail.
+
 Teamup supports existing chats (BYOC) and optional managed workers on
 **Linux x86-64**, with the limits below. Tested versions are examples, not an
 allowlist: Teamup reports compatibility problems when it encounters them.
@@ -31,7 +34,7 @@ and **managed**, a worker the session-manager plugin starts and owns.
 | Explicit join | ✅ | ✅ | ☑ | ✅ |
 | Same member after the harness restarts | ✅ On session start or the next room call | ✅ Exact resume | ◐ Model-free tested | ◐ At the first prompt |
 | Send to the room | ✅ Daily use | ✅ | ☑ | ✅ |
-| Inbox, acknowledge, history | ✅ Daily use | ✅ Daily use | ☑ | ☑ |
+| Inbox, Seen, history | ✅ Daily use | ✅ Daily use | ☑ | ☑ |
 | Linked reply (`reply_to_message_id`) | ☑ | ✅ | ☑ | ☑ |
 | **New mail** | | | | |
 | Hint wakes an idle chat | ⬜ Hint is queued; it does not start an idle turn | ◐ Native push where the session offers it; otherwise pull-only or opt-in idle tmux | ☑ | ☑ |
@@ -163,38 +166,20 @@ Messages have explicit recipients and channel. To reply, call `send` with
 `reply_to_message_id`; there is no separate reply tool. After upgrading,
 regenerate/reinstall existing connectors and reload their harness.
 
-Each message becomes a durable unread entry in every recipient's mailbox.
-Where the route supports it, Teamup sends the recipient a wake. Its SSE
-`mailbox.wake` event remains a short, content-free hint ("1 unread; from …").
-When an unsolicited wake starts an idle turn, the native prompt may include the
-complete unread inbox page if one passive read returns a nonempty page with no
-continuation, all entries are complete, the page fits the configured byte
-limit, and a best-effort check finds no applicable instruction update pending.
-Otherwise the native prompt uses the short hint. A wake can repeat and is not a
-receipt. After handling an entry, acknowledge it by ID. An inbox item marked
-`complete:true` already contains its whole rendered body and needs no separate
-`message` read. Sending confirms that the message was admitted, not that it was
-read, acted on or answered.
+Each addressed message gets a durable receipt. The unseen inbox lists messages
+whose receipt has no Seen time. A tool marks whole presented messages Seen;
+fetches and excerpts leave them unseen. `complete:true` means the item already
+contains its whole rendered body and needs no separate message read. Sending
+confirms admission; Seen confirms presentation; a reply records Replied.
 
-Message priority is `urgent`, `normal` (the default), or `low`; wake frames
-still use the `priority` and `normal` wake classes. A recipient gets one wake
-per batch of unread messages and notices that no earlier wake or inbox read
-covered. Urgent wakes at once; normal waits `normal_delay_ms` (60 seconds by
-default) and low waits `low_delay_ms` (30 minutes by default, `-1` for never,
-when it only rides along with another wake). Each later entry in the batch
-postpones earlier ones by `amend_ms`, at most `max_amendments` times each.
-Only an online, unpaused recipient is woken; offline and paused recipients keep
-their entries unread and are evaluated once at the next stream registration or
-unpause. The server durably covers the batch before its best-effort enqueue,
-so a crash in that small window leaves the mail unannounced until the next
-batch or an inbox read, while the entries remain unread. There is no periodic
-reminder. The previous `wake_reminder_interval_ms`, `wake_coalesce_ms` and
-`low_wake_after_ms` keys are removed and refused if still configured. Room-policy
-changes are quiet and appear on the next fitting successful Teamup tool
-result. Installed connector schemas and the Web UI must be rebuilt/reinstalled
-after the earlier breaking message-value change; the Web UI composer
-intentionally offers only Normal and Urgent.
-See [quick team](quick-team.md).
+Connectors keep their delivery checkpoints separately. They land mail by
+priority and batch limits, and retry uncertain native handovers without
+inventing room receipts. Native submission alone does not prove reading or a
+reply. See [message delivery](message-delivery.md) for the current delivery and
+recovery rules. An unanswered agent deadline acts once: one private Teamup
+reminder to a recipient that can act, or one explanation to the sender.
+People receive no deadline reminders. The Teamup system member is hidden from
+normal member lists, and private mail is visible only to its recipient.
 
 ACP-based workers retain the original submitted task when a caller stops
 waiting. A cancellation request alone does not prove cancellation. Public

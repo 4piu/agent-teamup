@@ -33,7 +33,7 @@ func simplifiedSend(t *testing.T, room *roomFixture, memberID, key, priority, ch
 func entryState(t *testing.T, room *roomFixture, messageID, memberID string) string {
 	t.Helper()
 	var state string
-	if err := room.store.DB().QueryRow(`SELECT state FROM mailbox_entries WHERE message_id = ? AND recipient_member_id = ?`,
+	if err := room.store.DB().QueryRow(`SELECT CASE WHEN seen_at_us IS NULL THEN 'unseen' ELSE 'seen' END FROM message_receipts WHERE message_id = ? AND member_id = ?`,
 		messageID, memberID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}

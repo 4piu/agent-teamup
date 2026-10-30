@@ -188,7 +188,7 @@ func TestQuestionBatchSubmitAnswersAndReplies(t *testing.T) {
 		len(reply.RecipientIDs) != 1 || reply.RecipientIDs[0] != room.asker.Member.ID || reply.ContentFormat != "text/markdown" {
 		t.Fatalf("reply = %+v\ntext %q", reply, reply.ContentText)
 	}
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE message_id = ? AND recipient_member_id = ?", 1, reply.ID, room.asker.Member.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_receipts WHERE message_id = ? AND member_id = ?", 1, reply.ID, room.asker.Member.ID)
 	// The exact replay returns the same result and creates nothing.
 	replay, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, sent.Message.ID, "submit-1", completeAnswers())
 	if err != nil || !replay.Replayed || replay.ReplyMessageID != result.ReplyMessageID || replay.Sequence != result.Sequence {

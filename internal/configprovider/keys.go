@@ -56,7 +56,6 @@ var settingMeanings = map[string]string{
 	"service_change_rate_per_s": "Plugin resource changes accepted per second.",
 	"service_change_burst":      "Plugin resource changes accepted in one burst.",
 	"event_batch_window_ms":     "How long events are gathered into one batch.",
-	"reply_grace_ms":            "Extra time a reply deadline allows.",
 }
 
 var startOnlySettings = map[string]bool{"idle_timeout_ms": true, "event_batch_window_ms": true}
@@ -80,6 +79,7 @@ var OverrideKeys = []string{"normal_delay_ms", "low_delay_ms", "fetch_interval_m
 // unknown key. The first three predate this release; the nine after them were
 // loaded but never used by anything.
 var RemovedKeys = map[string]string{
+	"reply_grace_ms":              "was removed; a deadline acts once, with no grace step; delete the key",
 	"wake_retry_min_ms":           "was removed; connectors land mail themselves now, so there is no wake to retry; delete the key",
 	"wake_retry_max_ms":           "was removed; connectors land mail themselves now, so there is no wake to retry; delete the key",
 	"wake_inbox_bytes":            "was removed; landed mail replaces the wake summary; delete the key",

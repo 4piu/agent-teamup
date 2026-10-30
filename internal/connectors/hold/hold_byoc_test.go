@@ -183,19 +183,6 @@ func (r *holdFakeRoom) Message(context.Context, string) (map[string]any, error) 
 func (r *holdFakeRoom) Instruction(context.Context, string) (*connectorchat.Instruction, error) {
 	return nil, nil
 }
-func (r *holdFakeRoom) Notice(context.Context, string) (map[string]any, error) {
-	return nil, errors.New("fake room has no notices")
-}
-func (r *holdFakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.acknowledged = append(r.acknowledged, ids...)
-	receipt := connectorchat.MailboxAcknowledgment{}
-	for _, id := range ids {
-		receipt.Items = append(receipt.Items, connectorchat.MailboxAcknowledgedItem{ID: id, State: "not_found"})
-	}
-	return receipt, nil
-}
 
 type holdFixture struct {
 	mu       sync.Mutex

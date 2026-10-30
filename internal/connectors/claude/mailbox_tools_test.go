@@ -80,13 +80,6 @@ func TestClaudeMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T) {
 	if acknowledged != 0 {
 		t.Fatal("reading the inbox acknowledged an entry")
 	}
-	receipt := toolText(t, callTool(t, client, "acknowledge", map[string]any{"ids": []string{messageID}}))
-	room.mu.Lock()
-	got := append([]string(nil), room.acknowledged...)
-	room.mu.Unlock()
-	if len(got) != 1 || got[0] != messageID || !strings.Contains(receipt, "not_found") {
-		t.Fatalf("acknowledged %v, receipt %q", got, receipt)
-	}
 }
 
 // Invalid input to any rendered tool is refused before the room is acquired.
@@ -94,9 +87,8 @@ func TestClaudeMailboxToolsRefuseBeforeAcquisition(t *testing.T) {
 	connector, builds := mailboxTestConnector(t, byocRoom())
 	client := connectTestMCP(t, connector)
 	for name, arguments := range map[string]map[string]any{
-		"acknowledge": {"ids": []string{}},
-		"message":     {"id": "not-an-id"},
-		"inbox":       {"limit": 101},
+		"message": {"id": "not-an-id"},
+		"inbox":   {"limit": 101},
 	} {
 		if result := callTool(t, client, name, arguments); !result.IsError {
 			t.Fatalf("%s accepted invalid input: %+v", name, result)

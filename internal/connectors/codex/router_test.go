@@ -1197,7 +1197,7 @@ func TestRouterJoinRefusalNeverAttachesAndFirstAckHasContext(t *testing.T) {
 	if _, _, err := router.join(context.Background(), routerRequest(testThreadID), connectorchat.JoinRequest{IdempotencyKey: "join"}); err != nil {
 		t.Fatal(err)
 	}
-	value, _, err := router.acknowledge(context.Background(), routerRequest(testThreadID), connectorchat.AcknowledgeEntriesInput{IDs: []string{codexMailboxMessage}})
+	value, _, err := router.inbox(context.Background(), routerRequest(testThreadID), connectorchat.MailboxRequest{})
 	if err != nil || !reflect.DeepEqual(instructionUpdates(t, value), initial) {
 		t.Fatalf("first ack lost context: %+v %v", value, err)
 	}
@@ -1243,7 +1243,7 @@ func TestRouterJoinSchemaAndNullSubjectCrossCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"attach": true, "join": true, "status": true, "room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "acknowledge": true, "leave": true}
+	want := map[string]bool{"attach": true, "join": true, "status": true, "room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "leave": true}
 	for _, name := range slices.Concat(connectorchat.RoomAdminTools, connectorchat.ReactionTools, connectorchat.QuestionBatchTools) {
 		want[name] = true
 	}

@@ -69,11 +69,8 @@ func TestManagedCodexMailboxReadsAndExplicitPassiveAcknowledgment(t *testing.T) 
 	wire.Set("room", "GET", "/v1/snapshot", codexMailboxReply(t, codexMailboxSnapshot()))
 	path := "/v1/members/" + codexFixtureMember + "/inbox"
 	wire.Set("room", "GET", path, codexMailboxReply(t, connectorchat.MailboxPage{
-		Messages: []map[string]any{codexMailboxDocument("unread body")}, NextAfterSequence: 7, UnreadTotal: 1,
+		Messages: []map[string]any{codexMailboxDocument("unread body")}, NextAfterSequence: 7, UnseenTotal: 1,
 	}))
-	wire.Set("room", "POST", path+":acknowledge", codexMailboxReply(t, connectorchat.MailboxAcknowledgment{Items: []connectorchat.MailboxAcknowledgedItem{
-		{ID: codexMailboxMessage, State: "acknowledged"}, {ID: codexMailboxNotice, State: "closed", ClosedReason: "channel_deleted"},
-	}}))
 	room := testSharedCodexRoom(t, wire)
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	connector.managed = true
@@ -91,33 +88,13 @@ func TestManagedCodexMailboxReadsAndExplicitPassiveAcknowledgment(t *testing.T) 
 	if wire.Count("room", "POST", path+":seen") != 2 {
 		t.Fatal("selected reads did not report seen")
 	}
-	ids := []string{codexMailboxMessage, codexMailboxNotice, codexMailboxMessage}
-	text := codexMailboxText(t, callCodexMailboxTool(t, client, "acknowledge", map[string]any{"ids": ids}))
-	if !strings.Contains(text, `"state":"closed"`) || !strings.Contains(text, `"state":"acknowledged"`) {
-		t.Fatal(text)
-	}
-	projectUse := false
 	for _, request := range wire.Requests() {
 		if request.Method == "POST" && request.Path == path+":seen" && (request.Intent != connectorchat.IntentPassive || request.Body != `{"ids":["`+codexMailboxMessage+`"]}`) {
 			t.Fatalf("seen report=%+v", request)
 		}
-		if request.Method == "GET" && request.Path == "/v1/project" && request.Intent == connectorchat.IntentUse {
-			projectUse = true
-		}
-		if request.Method == "POST" && request.Path == path+":acknowledge" {
-			var body struct {
-				IDs []string `json:"ids"`
-			}
-			if err := json.Unmarshal([]byte(request.Body), &body); err != nil || !reflect.DeepEqual(body.IDs, ids) || request.Intent != connectorchat.IntentPassive {
-				t.Fatalf("ack was not an explicit passive finalizer: %+v", request)
-			}
-		}
 		if strings.Contains(request.Path, "inbox-cursor") || strings.Contains(request.Path, "delivery-input") {
 			t.Fatalf("retired wire: %+v", request)
 		}
-	}
-	if !projectUse || wire.Count("room", "POST", path+":acknowledge") != 1 {
-		t.Fatal("ack did not acquire foreground use separately from its passive POST")
 	}
 }
 

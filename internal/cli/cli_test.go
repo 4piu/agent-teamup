@@ -62,8 +62,8 @@ func TestChatOptionGrammar(t *testing.T) {
 	}
 	for _, arguments := range [][]string{
 		{"inbox", "--after", "7", "--channel", "chn_x", "--limit", "100", "--json"},
-		{"acknowledge", testMessageID, testNoticeID, "--json"},
-		{"show", testNoticeID},
+		{"seen", testMessageID, testOtherMessageID, "--json"},
+		{"show", testMessageID},
 		{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--priority", "urgent"},
 		{"send"},
 		{"delete-channel", "chn_x"},

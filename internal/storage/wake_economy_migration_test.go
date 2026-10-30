@@ -18,7 +18,11 @@ func TestWakeEconomyMigrationRenamesPriority(t *testing.T) {
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	current := openMigrationTestStore(t, testProjectA, path)
+	current, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, 41)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { current.Close() })
 	var messagePriority, entryPriority string
 	if err := current.DB().QueryRow(`SELECT m.priority,e.priority FROM messages m JOIN mailbox_entries e ON e.message_id=m.message_id WHERE m.message_id=?`, testMessageA).Scan(&messagePriority, &entryPriority); err != nil {
 		t.Fatal(err)
@@ -46,7 +50,11 @@ func TestNotificationBatchMigrationDropsTheLowMarker(t *testing.T) {
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	current := openMigrationTestStore(t, testProjectA, path)
+	current, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, 41)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { current.Close() })
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM mailbox_entries WHERE state='unread'", 1)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_table_info('mailbox_entries') WHERE name='low_woken'", 0)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_table_info('mailbox_notices') WHERE name='wake_covered_at_us'", 0)

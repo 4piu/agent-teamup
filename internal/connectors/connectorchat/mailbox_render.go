@@ -73,12 +73,12 @@ type renderedEntry struct {
 	sequence int64
 	created  time.Time
 	message  *renderMessage
-	notice   *renderNotice
 }
 
 type renderMessage struct {
 	ID           string    `json:"id"`
 	Sequence     int64     `json:"accepted_sequence"`
+	SenderLabel  string    `json:"sender_label"`
 	SenderID     string    `json:"sender_member_id"`
 	ChannelID    string    `json:"channel_id"`
 	RecipientIDs []string  `json:"recipient_member_ids"`
@@ -91,8 +91,6 @@ type renderMessage struct {
 	} `json:"content"`
 	ReadState []struct {
 		MemberID string     `json:"member_id"`
-		State    string     `json:"state"`
-		Reason   string     `json:"closed_reason"`
 		SeenAt   *time.Time `json:"seen_at"`
 	} `json:"read_state"`
 	SearchExcerpt *renderSearchExcerpt `json:"search_excerpt"`
@@ -116,41 +114,6 @@ type renderSearchExcerpt struct {
 	TextStart int     `json:"text_start"`
 	CutBefore bool    `json:"cut_before"`
 	CutAfter  bool    `json:"cut_after"`
-}
-
-type renderActivityReason struct {
-	Code    string     `json:"code"`
-	Summary string     `json:"summary"`
-	RetryAt *time.Time `json:"retry_at"`
-}
-
-type renderNotice struct {
-	ID       string    `json:"id"`
-	Sequence int64     `json:"sequence"`
-	Kind     string    `json:"kind"`
-	Created  time.Time `json:"created_at"`
-	Body     struct {
-		MessageID      string                `json:"message_id"`
-		ChannelID      string                `json:"channel_id"`
-		ChannelName    string                `json:"channel_name"`
-		RecipientID    string                `json:"recipient_member_id"`
-		RecipientLabel string                `json:"recipient_label"`
-		SenderID       string                `json:"sender_member_id"`
-		SenderLabel    string                `json:"sender_label"`
-		Reason         string                `json:"closed_reason"`
-		Excerpt        string                `json:"excerpt"`
-		FullBytes      int                   `json:"excerpt_of_bytes"`
-		ReplyBy        time.Time             `json:"reply_by"`
-		TextBytes      *int                  `json:"text_bytes"`
-		Reminded       *bool                 `json:"reminded"`
-		ReadState      string                `json:"read_state"`
-		Presence       string                `json:"presence"`
-		Paused         *bool                 `json:"paused"`
-		ActivityStatus string                `json:"activity_status"`
-		ActivityReason *renderActivityReason `json:"activity_reason"`
-		ActivityAt     *time.Time            `json:"activity_observed_at"`
-		Kind           string                `json:"kind"`
-	} `json:"body"`
 }
 
 // RenderMailboxPage selects an in-order prefix of the mixed HTTP page. Each
@@ -181,18 +144,6 @@ func RenderFullMessage(document map[string]any, presentation MailboxPresentation
 		return RenderedMailbox{}, err
 	}
 	return renderMailbox(MailboxPage{Messages: []map[string]any{document}}, MailboxRequest{}, presentation, true)
-}
-
-// RenderFullNotice presents the entire self-contained notice, including after
-// the original message was purged. Its stored excerpt is part of the notice,
-// not a substitute for the original message's full-content read.
-func RenderFullNotice(document map[string]any, presentation MailboxPresentation) (RenderedMailbox, error) {
-	var err error
-	presentation, err = presentation.resolved()
-	if err != nil {
-		return RenderedMailbox{}, err
-	}
-	return renderMailbox(MailboxPage{Notices: []map[string]any{document}}, MailboxRequest{}, presentation, true)
 }
 
 func renderMailbox(page MailboxPage, query MailboxRequest, p MailboxPresentation, full bool) (RenderedMailbox, error) {
@@ -237,7 +188,7 @@ func renderMailbox(page MailboxPage, query MailboxRequest, p MailboxPresentation
 }
 
 func decodeRenderEntries(page MailboxPage, after int64) ([]renderedEntry, error) {
-	entries := make([]renderedEntry, 0, len(page.Messages)+len(page.Notices))
+	entries := make([]renderedEntry, 0, len(page.Messages))
 	for _, document := range page.Messages {
 		var message renderMessage
 		if err := decodeRenderDocument(document, &message); err != nil {
@@ -247,43 +198,11 @@ func decodeRenderEntries(page MailboxPage, after int64) ([]renderedEntry, error)
 			return nil, errors.New("Teamup message omitted its presentation identity, timestamp or recipients")
 		}
 		for _, state := range message.ReadState {
-			if state.MemberID == "" || (state.State != "unread" && state.State != "acknowledged" && state.State != "closed") {
-				return nil, errors.New("Teamup message has invalid read state")
+			if state.MemberID == "" {
+				return nil, errors.New("Teamup read state omitted its member")
 			}
 		}
 		entries = append(entries, renderedEntry{id: message.ID, sequence: message.Sequence, created: message.Created.UTC(), message: &message})
-	}
-	for _, document := range page.Notices {
-		var notice renderNotice
-		if err := decodeRenderDocument(document, &notice); err != nil {
-			return nil, err
-		}
-		if notice.ID == "" || notice.Created.IsZero() || notice.Body.MessageID == "" || notice.Body.ChannelID == "" {
-			return nil, errors.New("Teamup notice omitted its presentation identity, timestamp or body")
-		}
-		switch notice.Kind {
-		case "delivery_closed":
-			if notice.Body.RecipientID == "" || notice.Body.FullBytes < len(notice.Body.Excerpt) {
-				return nil, errors.New("Teamup notice omitted its presentation identity, timestamp or body")
-			}
-			if notice.Body.Reason != "recipient_dismissed" && notice.Body.Reason != "channel_deleted" {
-				return nil, errors.New("Teamup notice has an unsupported closing reason")
-			}
-		case "reply_requested":
-			if notice.Body.Kind != notice.Kind || notice.Body.SenderID == "" || notice.Body.SenderLabel == "" || notice.Body.ReplyBy.IsZero() || notice.Body.TextBytes == nil || *notice.Body.TextBytes < len(notice.Body.Excerpt) {
-				return nil, errors.New("Teamup notice omitted its presentation identity, timestamp or body")
-			}
-		case "reply_overdue":
-			if notice.Body.Kind != notice.Kind || notice.Body.RecipientID == "" || notice.Body.RecipientLabel == "" || notice.Body.ReplyBy.IsZero() || notice.Body.TextBytes == nil || *notice.Body.TextBytes < len(notice.Body.Excerpt) || notice.Body.Reminded == nil || notice.Body.Paused == nil {
-				return nil, errors.New("Teamup notice omitted its presentation identity, timestamp or body")
-			}
-			if (notice.Body.ReadState != "unread" && notice.Body.ReadState != "read") || (notice.Body.Presence != "online" && notice.Body.Presence != "offline") || !containsString([]string{"idle", "busy", "waiting", "unavailable", "unknown"}, notice.Body.ActivityStatus) {
-				return nil, errors.New("Teamup reply overdue notice has invalid recipient state")
-			}
-		default:
-			return nil, errors.New("Teamup notice has an unsupported kind")
-		}
-		entries = append(entries, renderedEntry{id: notice.ID, sequence: notice.Sequence, created: notice.Created.UTC(), notice: &notice})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].sequence < entries[j].sequence })
 	seen := make(map[string]bool, len(entries))
@@ -412,35 +331,7 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			writeRenderedAttachments(&text, message, p.AttachmentsDir)
 			writeRenderedReactions(&text, message, reactions[message.ID], labels, p.Members)
 			writeRenderedReadState(&text, message, labels)
-		} else {
-			notice := entry.notice
-			if channel != "notices" {
-				text.WriteString("\n# Notices\n")
-				channel = "notices"
-			}
-			fmt.Fprintf(&text, "[%s] %s Notice · re %s\n", notice.ID, entry.created.Format("15:04"), notice.Body.MessageID)
-			switch notice.Kind {
-			case "delivery_closed":
-				reason := "the recipient was dismissed"
-				if notice.Body.Reason == "channel_deleted" {
-					reason = "the channel was deleted"
-				}
-				fmt.Fprintf(&text, "Your message in #%s %s to %s was not acknowledged before %s.\n", singleLine(notice.Body.ChannelName), notice.Body.ChannelID, labels[notice.Body.RecipientID], reason)
-			case "reply_requested":
-				fmt.Fprintf(&text, "%s asked for a reply by %s.\n", labels[notice.Body.SenderID], noticeReplyTime(notice))
-			case "reply_overdue":
-				fmt.Fprintf(&text, "No reply from %s by %s. %s.\n", labels[notice.Body.RecipientID], noticeReplyTime(notice), replyOverdueState(notice))
-			}
-			text.WriteString(notice.Body.Excerpt)
-			text.WriteString("\n")
-			fullBytes := notice.Body.FullBytes
-			if notice.Body.TextBytes != nil {
-				fullBytes = *notice.Body.TextBytes
-			}
-			if len(notice.Body.Excerpt) < fullBytes {
-				result.AllComplete = false
-				fmt.Fprintf(&text, "[excerpt: true, %d bytes in full; original message %s]\n", fullBytes, notice.Body.MessageID)
-			}
+
 		}
 		text.WriteString("\n")
 		result.NextAfterSequence = entry.sequence
@@ -478,7 +369,7 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			}
 			fmt.Fprintf(&text, "More history: call history with %s.\n", encoded)
 		}
-		text.WriteString("History reads never acknowledge inbox entries.")
+		text.WriteString("History reads never mark messages seen.")
 	} else if more {
 		fmt.Fprintf(&text, "More unread: call inbox with after_sequence=%d", result.NextAfterSequence)
 		if query.ChannelID != "" {
@@ -487,7 +378,7 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 		text.WriteString(".\n")
 	}
 	if history == nil && queue == nil {
-		text.WriteString("Acknowledge only the IDs you have handled.")
+		text.WriteString("Whole messages presented here are marked seen.")
 	}
 	result.Text = text.String()
 	var err error
@@ -510,20 +401,14 @@ func mailboxLabels(entries []renderedEntry, p MailboxPresentation) (map[string]s
 	for _, entry := range entries {
 		if entry.message != nil {
 			used[entry.message.SenderID] = true
+			if entry.message.SenderLabel != "" {
+				names[entry.message.SenderID] = singleLine(entry.message.SenderLabel)
+			}
 			for _, id := range entry.message.RecipientIDs {
 				used[id] = true
 			}
 			for _, state := range entry.message.ReadState {
 				used[state.MemberID] = true
-			}
-		} else {
-			id, label := entry.notice.Body.RecipientID, entry.notice.Body.RecipientLabel
-			if entry.notice.Kind == "reply_requested" {
-				id, label = entry.notice.Body.SenderID, entry.notice.Body.SenderLabel
-			}
-			used[id] = true
-			if names[id] == "" {
-				names[id] = singleLine(label)
 			}
 		}
 	}
@@ -569,15 +454,6 @@ func mailboxLabels(entries []renderedEntry, p MailboxPresentation) (map[string]s
 	return labels, ids
 }
 
-func noticeReplyTime(notice *renderNotice) string {
-	replyBy := notice.Body.ReplyBy.UTC()
-	created := notice.Created.UTC()
-	if replyBy.Year() == created.Year() && replyBy.YearDay() == created.YearDay() {
-		return replyBy.Format("15:04")
-	}
-	return replyBy.Format("Jan 2, 15:04")
-}
-
 // landingTimeLabel reuses the mailbox's UTC display convention without
 // introducing a clock dependency into the pure landing planner.
 func landingTimeLabel(value, created string) string {
@@ -590,32 +466,6 @@ func landingTimeLabel(value, created string) string {
 		return at.UTC().Format("15:04")
 	}
 	return at.UTC().Format("Jan 2, 15:04")
-}
-
-func replyOverdueState(notice *renderNotice) string {
-	body := notice.Body
-	if body.Presence == "offline" {
-		return "They're offline"
-	}
-	if *body.Paused {
-		return "They're paused"
-	}
-	if body.ActivityStatus == "unavailable" {
-		if body.ActivityReason != nil && singleLine(body.ActivityReason.Summary) != "" {
-			return "They're unavailable: " + singleLine(body.ActivityReason.Summary)
-		}
-		return "They're unavailable"
-	}
-	if body.ReadState == "unread" {
-		return "They haven't read it"
-	}
-	if body.ActivityStatus == "busy" || body.ActivityStatus == "waiting" {
-		return "They read it and are still working"
-	}
-	if body.ActivityStatus == "idle" {
-		return "They read it and stopped without replying"
-	}
-	return "Their state is unknown"
 }
 
 func uniqueSuffix(id string, group []string, width int) bool {
@@ -633,27 +483,14 @@ func writeRenderedReadState(text *strings.Builder, message *renderMessage, label
 		text.WriteString("[read state: not tracked]\n")
 		return
 	}
-	var readers, seen, closed []string
+	var seen []string
 	for _, state := range message.ReadState {
-		switch state.State {
-		case "unread":
-			if state.SeenAt != nil {
-				seen = append(seen, labels[state.MemberID])
-			}
-		case "acknowledged":
-			readers = append(readers, labels[state.MemberID])
-		case "closed":
-			closed = append(closed, labels[state.MemberID]+" ("+state.Reason+")")
+		if state.SeenAt != nil {
+			seen = append(seen, labels[state.MemberID])
 		}
-	}
-	if len(readers) > 0 {
-		fmt.Fprintf(text, "Read: %s.\n", strings.Join(readers, ", "))
 	}
 	if len(seen) > 0 {
 		fmt.Fprintf(text, "Seen: %s.\n", strings.Join(seen, ", "))
-	}
-	if len(closed) > 0 {
-		fmt.Fprintf(text, "Closed: %s.\n", strings.Join(closed, ", "))
 	}
 }
 

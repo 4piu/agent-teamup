@@ -1,5 +1,8 @@
 # Quick team
 
+Changelog: 2026-10-30 — P5-2 replaces acknowledgments and notices with Seen,
+reply receipts and private Teamup mail.
+
 This is the smallest useful Teamup setup: one local room for one project and
 one or more existing coding-agent conversations. Teamup does not own those
 conversations. A Web UI, session manager, and remote bridge are optional
@@ -34,7 +37,7 @@ durable project identity and `.teamup/.gitignore`; runtime configuration is
 created when the selected core first needs it. First server startup creates
 the room, owner, and `global` channel. On-demand mode is persistent project
 configuration. Only use starts the server: an agent's Teamup tool call, a human
-chat command that changes the room (such as `send`, `acknowledge` or `dismiss`),
+chat command that changes the room (such as `send`, `seen` or `dismiss`),
 a Web UI action or `teamup server ensure`. A connector's heartbeat, status report
 or event stream never starts it, and neither does reading the room. `teamup chat
 members`, `channels`, `snapshot`, `history`, `inbox`, `show` and
@@ -364,50 +367,16 @@ teamup chat send \
 ```
 
 A send returns as soon as the message is stored. It prints the message ID and
-each recipient's read state, `unread` at first; it never waits for reading,
-task completion or a reply. Connected agents are woken to read their mailbox.
-Each message waits a countdown by its priority, whoever sent it, and a
-recipient gets one wake for a whole batch of messages and notices. Urgent wakes
-at once. Normal waits `normal_delay_ms` (60 seconds by default) from its
-creation; low waits `low_delay_ms` (30 minutes by default), or never when that
-is `-1`, in which case it only rides along with another wake. Each later entry
-in the batch postpones the earlier ones by `amend_ms` (20 seconds), at most
-`max_amendments` (3) times each, so a stream of messages cannot hold a wake
-back forever. Messages are stored and readable at once; only the wake waits.
-Reading the inbox covers just the messages and notices that read returned,
-and a covered entry stays unread until acknowledged. A recipient that is
-offline or paused gets no wake; the first stream registration or unpause after
-an entry fell due wakes it once. There is no periodic reminder: a wake lost in
-transit is repaired by the next batch or by reading the inbox, and the entry
-stays unread meanwhile. A low send can be made from the CLI with
-`--priority low`; the Web UI offers only Normal and Urgent. Wake mechanics
-retain the `priority` hint name for urgent messages.
+each recipient's read state, `not seen` at first. It never waits for reading,
+work completion or a reply. Messages remain readable immediately; connectors
+choose when to land mail in the agent's conversation. Urgent mail is due at
+once; normal and low mail follow their configured delays. A low send uses
+`--priority low`; the Web UI offers Normal and Urgent.
 
-When an unsolicited wake starts an idle turn, it may include the complete
-nonempty unread inbox page from one passive read if that page has no
-continuation and every entry is complete, the whole rendered page fits the
-wake limit, and a best-effort check finds no applicable instruction update
-pending.
-Otherwise it gives the usual short summary and you can read the inbox. This
-does not mark anything seen or handled; after handling a message, acknowledge
-its ID explicitly. If the instruction check finds an update pending, the page
-is incomplete, or the read fails, the wake uses the summary.
-The content limit is `min(wake_inbox_bytes, max_tool_result_bytes)`. Ordinary
-inbox excerpts are never expanded for a wake.
-
-The delay settings are project config keys, each optional:
-
-| Key | Default | Range |
-|---|---|---|
-| `normal_delay_ms` | 60000 | 0–3600000 |
-| `low_delay_ms` | 1800000 | 0–86400000, or `-1` for never |
-| `amend_ms` | 20000 | 0–600000 |
-| `max_amendments` | 3 | 0–100 |
-
-`wake_inbox_bytes` is a room setting: it defaults to 8192 UTF-8 bytes, accepts
-any nonnegative integer, and 0 disables inbox content in wakes. It limits the
-whole rendered idle-start wake together with `max_tool_result_bytes`; the
-smaller value applies. Changes take effect after the next server start.
+Whole messages presented by inbox and message tools report Seen. Excerpts,
+counts and raw fetches do not. Seen and reply receipts belong to the room;
+connector delivery checkpoints are separate. See [message delivery](message-delivery.md)
+for batch limits, priority timing and recovery.
 
 Three more optional keys bound plugin change publication and event delivery.
 A service may publish changes to its resources at `service_change_rate_per_s`
@@ -426,11 +395,11 @@ together; `0` delivers at once.
 | `service_change_rate_per_s` | 100 | 1–10000 |
 | `service_change_burst` | 500 | 1–100000 |
 | `event_batch_window_ms` | 100 | 0–2000 |
-| `reply_grace_ms` | 60000 | 0–604800000 |
 
-`reply_grace_ms` is how long a remindable recipient has to reply after its
-reply deadline reminder before the sender receives an overdue notice. `0`
-creates both notices at the deadline. Changes take effect after restart.
+Reply deadlines act once, without a grace step. At the deadline an agent that
+can act receives one private Teamup reminder; otherwise the sender receives
+one private Teamup message explaining why. People never receive deadline
+reminders. A reply, including a late reply, records Replied.
 
 When a managed Codex worker's turn fails for a temporary reason (the model is at capacity, a rate limit, a
 connection failure), its activity shows Unavailable with the retry time, and the connector starts a turn with a wake
@@ -468,21 +437,23 @@ case or Latin accents; quoted words form a phrase, a trailing `*` matches a
 prefix, and all terms must match. Queries are limited to 8192 UTF-8 bytes.
 The result shows match-centered excerpts with `⟦matches⟧`, exact message IDs,
 and a continuation that preserves the query and filters. Use the `message`
-tool for whole content. Search never acknowledges an inbox entry.
+tool for whole content. Search excerpts do not mark a message Seen.
 
-`inbox` lists your unread messages and private notices oldest first
-(`--channel ID` and `--limit N` narrow it; `--summary` prints only the
-counts). Reading never marks anything read. When more remain, it prints the
-`--after N` value to continue with. Mark items read explicitly by ID:
+`inbox` lists your unseen messages oldest first (`--channel ID` and
+`--limit N` narrow it). A fetch leaves Seen unchanged. When more remain, it
+prints the `--after N` value to continue with. The human CLI can mark messages
+Seen explicitly by ID:
 
 ```sh
-teamup chat acknowledge msg_REPLACE_WITH_MESSAGE_ID
+teamup chat seen msg_REPLACE_WITH_MESSAGE_ID
 ```
 
-`teamup chat show ID` shows a message with each recipient's read state
-(`unread`, `acknowledged`, or `closed` when the recipient was dismissed or the
-channel deleted), or one of your notices. A notice tells you privately that a
-message you sent was closed before its recipient read it.
+`teamup chat show ID` shows a message and each recipient's Seen and reply
+state. `seen` reports `seen` or `not_found` for each ID, preserving the first
+Seen time on repeats. A new send starts at `not seen`; replies show their time
+and a deadline action shows `overdue`. Teamup mail appears in its recipient's
+inbox and private Web UI view. It cannot be replied to or composed manually.
+Removed recipients are identified from membership, without a closure notice.
 
 `watch` keeps the human client online until interrupted. Finite chat commands
 open a short-lived human session and close it after printing their result.

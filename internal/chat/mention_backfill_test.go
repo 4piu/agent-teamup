@@ -88,7 +88,7 @@ func TestMentionBackfillDryRunListsCandidatesUnmatchedAndSkipsCode(t *testing.T)
 func entryCount(t *testing.T, room *backfillRoom) int {
 	t.Helper()
 	var count int
-	if err := room.store.DB().QueryRow("SELECT count(*) FROM mailbox_entries").Scan(&count); err != nil {
+	if err := room.store.DB().QueryRow("SELECT count(*) FROM message_receipts").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	return count

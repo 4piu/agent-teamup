@@ -21,7 +21,7 @@ import (
 // readOnlyChat reports whether a command only reads the room. Reading is not
 // activity: it never starts the server and never extends its idle time, so a
 // polling loop cannot keep an unused room alive. Reading the inbox never
-// acknowledges anything either.
+// marks seen anything either.
 func readOnlyChat(options chatOptions) bool {
 	switch options.command {
 	case "members", "channels", "snapshot", "history", "inbox", "show", "attachments":
@@ -38,10 +38,8 @@ func readOnlyChat(options chatOptions) bool {
 // mailbox (inbox, acknowledge, a notice) or a message it sends.
 func attachedChat(options chatOptions) bool {
 	switch options.command {
-	case "inbox", "acknowledge", "send", "status":
+	case "inbox", "seen", "send", "status":
 		return true
-	case "show":
-		return strings.HasPrefix(options.args[0], "ntc_")
 	}
 	return false
 }
@@ -105,8 +103,8 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.inbox(ctx, options, session)
 	case "show":
 		output, err = client.show(ctx, options.args[0], session)
-	case "acknowledge":
-		output, err = client.acknowledge(ctx, options.args, session)
+	case "seen":
+		output, err = client.seen(ctx, options.args, session)
 	case "send":
 		output, err = client.send(ctx, options, session, stdin)
 	case "status":
@@ -220,14 +218,11 @@ func mailboxPath(session chatSession) (string, error) {
 }
 
 // inbox reads one forward page of unread messages and notices, or with
-// --summary only the counts. Reading never acknowledges.
+// --summary only the counts. Reading never marks seen.
 func (client *chatAPIClient) inbox(ctx context.Context, options chatOptions, session chatSession) (map[string]any, error) {
 	base, err := mailboxPath(session)
 	if err != nil {
 		return nil, err
-	}
-	if one(options, "summary") != "" {
-		return client.getObject(ctx, base+"/inbox/summary", session.Handle)
 	}
 	query := url.Values{}
 	for cliName, apiName := range map[string]string{"after": "after_sequence", "channel": "channel_id", "limit": "limit"} {
@@ -254,14 +249,7 @@ func (client *chatAPIClient) inbox(ctx context.Context, options chatOptions, ses
 // show reads a message, with each recipient's read state, or one of the
 // human's own notices.
 func (client *chatAPIClient) show(ctx context.Context, id string, session chatSession) (map[string]any, error) {
-	if !strings.HasPrefix(id, "ntc_") {
-		return client.getObject(ctx, "/v1/messages/"+url.PathEscape(id), session.Handle)
-	}
-	base, err := mailboxPath(session)
-	if err != nil {
-		return nil, err
-	}
-	return client.getObject(ctx, base+"/notices/"+url.PathEscape(id), session.Handle)
+	return client.getObject(ctx, "/v1/messages/"+url.PathEscape(id), session.Handle)
 }
 
 func numberInt64(value any) (int64, bool) {
@@ -293,22 +281,22 @@ func decodeJSONObject(data []byte, target *map[string]any) error {
 }
 
 // acknowledge marks the human's own unread items read. The command is a use,
-// recorded by its use-intent session bootstrap; the acknowledgment itself is
+// recorded by its use-intent session bootstrap; the presentation report itself is
 // a passive drain finalizer, so it is accepted while the server drains.
-func (client *chatAPIClient) acknowledge(ctx context.Context, ids []string, session chatSession) (map[string]any, error) {
+func (client *chatAPIClient) seen(ctx context.Context, ids []string, session chatSession) (map[string]any, error) {
 	base, err := mailboxPath(session)
 	if err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(map[string][]string{"ids": ids})
 	if err != nil {
-		return nil, errors.New("could not encode the acknowledgment request")
+		return nil, errors.New("could not encode the presentation report request")
 	}
-	// A repeated acknowledgment keeps the first time, so a lost response is
+	// A repeated presentation report keeps the first time, so a lost response is
 	// safely retried once.
 	var data []byte
 	for attempt := 0; attempt < 2; attempt++ {
-		data, _, err = client.request(ctx, http.MethodPost, base+"/inbox:acknowledge", body, session.Handle,
+		data, _, err = client.request(ctx, http.MethodPost, base+"/inbox:seen", body, session.Handle,
 			map[string]string{chatIntentHeader: chatIntentPassive})
 		if !errors.Is(err, errLocalAPITransport) {
 			break
@@ -319,10 +307,10 @@ func (client *chatAPIClient) acknowledge(ctx context.Context, ids []string, sess
 	}
 	result := make(map[string]any)
 	if err := decodeJSONObject(data, &result); err != nil {
-		return nil, errors.New("local API returned invalid acknowledgment JSON")
+		return nil, errors.New("local API returned invalid presentation report JSON")
 	}
 	if _, ok := result["items"].([]any); !ok {
-		return nil, errors.New("local API returned an invalid acknowledgment response")
+		return nil, errors.New("local API returned an invalid presentation report response")
 	}
 	return result, nil
 }

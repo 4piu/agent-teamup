@@ -134,9 +134,9 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if err := repository.seedLiveMembers(ctx); err != nil {
 		return nil, err
 	}
-	repository.mu.Lock()
-	repository.scheduleReplyDeadline()
-	repository.mu.Unlock()
+	if err := repository.ReconcileReplyDeadlines(ctx); err != nil {
+		repository.reportReplyDeadlineError(err)
+	}
 	return repository, nil
 }
 
@@ -309,7 +309,7 @@ func (r *Repository) appendEventSequence(
 	var serviceID any
 	if role == "" {
 		role = "system"
-	} else if actor.MemberID != "" {
+	} else if role != "system" && actor.MemberID != "" {
 		memberID = actor.MemberID
 	}
 	if role == string(session.RoleService) && actor.ServiceID != "" {
@@ -353,7 +353,7 @@ func (r *Repository) appendActivity(
 	var memberID any
 	if role == "" {
 		role = "system"
-	} else if actor.MemberID != "" {
+	} else if role != "system" && actor.MemberID != "" {
 		memberID = actor.MemberID
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO activity_records(
@@ -465,7 +465,7 @@ WHERE session_id = ? AND status = 'active'`, now, item.id); err != nil {
 				return fmt.Errorf("revoke stale session: %w", err)
 			}
 		}
-		return r.reconcileReplyDeadlinesTx(ctx, tx)
+		return nil
 	})
 	if err != nil {
 		return err

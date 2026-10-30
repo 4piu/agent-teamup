@@ -412,25 +412,3 @@ func TestSearchExcerptCarriesTextStart(t *testing.T) {
 }
 
 // A4: a delivery-closed notice keeps the text as it was at closure.
-func TestDeliveryClosedNoticeKeepsClosureText(t *testing.T) {
-	room := newQARoom(t)
-	human := room.boot.Human.ID
-	recipient := mustAttachAgent(t, room.roomFixture, "mention-notice")
-	text := "For @Owner"
-	request := basicMessageRequest(room.roomFixture, "notice", []string{recipient.Member.ID})
-	request.ContentText, request.Mentions = text, []MentionSpan{memberSpan(t, text, "@Owner", human)}
-	if _, err := room.repo.SendMessage(room.ctx, room.askerActor, request); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dismissMember(room.roomFixture, room.actor, recipient.Member.ID); err != nil {
-		t.Fatal(err)
-	}
-	renameMember(t, room, human, "Renamed")
-	var body string
-	if err := room.store.DB().QueryRow("SELECT body_json FROM mailbox_notices WHERE owner_member_id = ?", room.asker.Member.ID).Scan(&body); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(body, `"excerpt":"For @Owner"`) {
-		t.Fatalf("notice = %s", body)
-	}
-}

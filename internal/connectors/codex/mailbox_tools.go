@@ -123,7 +123,7 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 	if err := connectorchat.ValidateRenderedTool(method, raw); err != nil {
 		return nil, nil, err
 	}
-	room, err := connector.boundChatRoom(request, method != "acknowledge")
+	room, err := connector.boundChatRoom(request, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -141,13 +141,7 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 		return nil, nil, err
 	}
 	snapshot := map[string]any{}
-	if method == "acknowledge" {
-		// The POST is a passive finalizer. Foreground acquisition records use
-		// separately and may reattach, without fetching a full snapshot.
-		if err := room.ensureConnected(ctx); err != nil {
-			return nil, nil, err
-		}
-	} else if method != "room_snapshot" && method != "read_instructions" {
+	if method != "room_snapshot" && method != "read_instructions" {
 		if snapshot, err = mailbox.Snapshot(ctx); err != nil {
 			return nil, nil, err
 		}

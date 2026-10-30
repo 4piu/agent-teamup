@@ -14,9 +14,9 @@ func TestSeenHTTPMatchesWireAndGETsNeverReport(t *testing.T) {
 	first := admitMailboxMessage(t, f, "seen-http")
 	second := admitMailboxMessage(t, f, "seen-http-other")
 	base := "/v1/members/" + f.agentMember + "/inbox"
-	for _, path := range []string{base, base + "/summary", "/v1/messages/" + first.Message.ID, "/v1/messages"} {
+	for _, path := range []string{base, "/v1/messages/" + first.Message.ID, "/v1/messages"} {
 		r := f.api.request(http.MethodGet, path, "", f.agentHandle, nil)
-		if r.Code != http.StatusOK || strings.Contains(r.Body.String(), `"seen_at"`) {
+		if r.Code != http.StatusOK || strings.Contains(r.Body.String(), `"seen_at":"`) {
 			t.Fatalf("GET %s=%d %s", path, r.Code, r.Body.String())
 		}
 	}
@@ -30,18 +30,18 @@ func TestSeenHTTPMatchesWireAndGETsNeverReport(t *testing.T) {
 		Items []seenItemDocument `json:"items"`
 	}
 	decodeResponse(t, r, &result)
-	if len(result.Items) != 2 || result.Items[0].ID != first.Message.ID || result.Items[0].State != "unread" || result.Items[0].SeenAt == nil || result.Items[1].State != "not_found" {
+	if len(result.Items) != 2 || result.Items[0].ID != first.Message.ID || result.Items[0].State != "seen" || result.Items[0].SeenAt == nil || result.Items[1].State != "not_found" {
 		t.Fatalf("seen=%#v", result)
 	}
 	seen := *result.Items[0].SeenAt
 	r = f.api.request(http.MethodGet, base, "", f.agentHandle, nil)
 	var page inboxPageDocument
 	decodeResponse(t, r, &page)
-	if page.UnreadTotal != 2 || len(page.Messages) != 2 || page.Messages[0].ReadState[0].SeenAt == nil || page.Messages[1].ReadState[0].SeenAt != nil {
+	if page.UnseenTotal != 1 || len(page.Messages) != 1 || page.Messages[0].ID != second.Message.ID || page.Messages[0].ReadState[0].SeenAt != nil {
 		t.Fatalf("inbox=%#v", page)
 	}
-	r = f.api.request(http.MethodPost, base+":acknowledge", `{"ids":["`+first.Message.ID+`"]}`, f.agentHandle, nil)
-	assertContractSchema(t, "/components/schemas/AcknowledgeResponse", r.Body.Bytes())
+	r = f.api.request(http.MethodPost, base+":seen", `{"ids":["`+first.Message.ID+`"]}`, f.agentHandle, nil)
+	assertContractSchema(t, "/components/schemas/SeenResponse", r.Body.Bytes())
 	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"seen_at":"`+seen+`"`) {
 		t.Fatalf("ack=%d %s", r.Code, r.Body.String())
 	}

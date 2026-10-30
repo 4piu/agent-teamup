@@ -42,12 +42,12 @@ func TestMixedRecipientAdmissionIncludesOfflineAgentDelivery(t *testing.T) {
 	}
 	// Every recipient, human or agent, online or not, gets one unread entry.
 	for index, state := range result.Message.ReadState {
-		if state.MemberID != want[index] || state.State != EntryUnread || state.AcknowledgedAt != nil {
+		if state.MemberID != want[index] || state.SeenAt != nil {
 			t.Fatalf("read state %d = %#v", index, state)
 		}
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_recipients WHERE message_id=?", 3, result.Message.ID)
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE message_id=? AND state='unread'", 3, result.Message.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_receipts WHERE message_id=? AND seen_at_us IS NULL", 3, result.Message.ID)
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events"); got != beforeEvents+1 {
 		t.Fatalf("events=%d want=%d", got, beforeEvents+1)
 	}
@@ -66,16 +66,16 @@ func TestAdmissionIgnoresNativeSupportAndListsUnreadInbox(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(result.Message.ReadState) != 1 || result.Message.ReadState[0].State != EntryUnread {
+		if len(result.Message.ReadState) != 1 || result.Message.ReadState[0].SeenAt != nil {
 			t.Fatalf("without support=%#v", result)
 		}
 	}
 	inbox, err := room.repo.ListInbox(room.ctx, agent.Member.ID, InboxFilter{})
-	if err != nil || len(inbox.Messages) != 2 || inbox.Counts.UnreadTotal != 2 || inbox.Counts.UnreadPriority != 1 {
+	if err != nil || len(inbox.Messages) != 2 || inbox.Counts.UnseenTotal != 2 || inbox.Counts.UnseenUrgent != 1 {
 		t.Fatalf("agent inbox=%#v err=%v", inbox, err)
 	}
 	human := mustSend(t, room, basicMessageRequest(room, "human-inbox", []string{room.boot.Human.ID}))
-	if len(human.Message.ReadState) != 1 || human.Message.ReadState[0].State != EntryUnread {
+	if len(human.Message.ReadState) != 1 || human.Message.ReadState[0].SeenAt != nil {
 		t.Fatalf("human=%#v", human)
 	}
 }
@@ -90,11 +90,11 @@ func TestUnavailableAndBusyRecipientsRemainAdmissible(t *testing.T) {
 	simplifiedStatus(t, room, second, "busy", NativeSupport{Start: true, Steer: true})
 	result := mustSend(t, room, basicMessageRequest(room, "unavailable-batch", []string{second.Member.ID, first.Member.ID, room.boot.Human.ID}))
 	for _, state := range result.Message.ReadState {
-		if state.State != EntryUnread {
+		if state.SeenAt != nil {
 			t.Fatalf("condition=%#v", state)
 		}
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 3)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 3)
 }
 func TestInvalidMixedRecipientRejectsWholeAdmission(t *testing.T) {
 	room := newRoomFixture(t)
@@ -109,7 +109,7 @@ func TestInvalidMixedRecipientRejectsWholeAdmission(t *testing.T) {
 		t.Fatalf("inactive=%v", err)
 	}
 	assertMessageEventCounts(t, room, 0, before)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_recipients", 0)
 	for _, priority := range []string{"critical", "priority", "invalid"} {
 		request.RecipientIDs = []string{active.Member.ID, room.boot.Human.ID}
@@ -130,7 +130,7 @@ func TestAdmissionWriteFailureRollsBackWholeBatch(t *testing.T) {
 	ordered := []string{first.Member.ID, second.Member.ID}
 	sort.Strings(ordered)
 	if _, err := room.store.DB().Exec(`CREATE TRIGGER fail_second_entry
-BEFORE INSERT ON mailbox_entries WHEN NEW.recipient_member_id = '` + ordered[1] + `'
+BEFORE INSERT ON message_receipts WHEN NEW.member_id = '` + ordered[1] + `'
 BEGIN SELECT RAISE(ABORT, 'injected second-entry failure'); END;`); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ BEGIN SELECT RAISE(ABORT, 'injected second-entry failure'); END;`); err != nil {
 		t.Fatal("entry batch survived injected second-row failure")
 	}
 	assertMessageEventCounts(t, room, 0, beforeEvents)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM idempotency_records", 0)
 }
 
@@ -196,7 +196,7 @@ func TestExpiredUnreapedAgentIsOfflineForAdmission(t *testing.T) {
 	}
 	request := basicMessageRequest(room, "expired-unreaped", []string{recipient.Member.ID})
 	result, err := room.repo.SendMessage(room.ctx, ActorFromSession(operator.Session), request)
-	if err != nil || len(result.Message.ReadState) != 1 || result.Message.ReadState[0].State != EntryUnread {
+	if err != nil || len(result.Message.ReadState) != 1 || result.Message.ReadState[0].SeenAt != nil {
 		t.Fatalf("expired unreaped recipient=%#v err=%v", result, err)
 	}
 	if member, err := room.repo.GetMember(room.ctx, recipient.Member.ID); err != nil || member.Presence != "offline" {
@@ -480,27 +480,27 @@ func TestInboxListsUnreadAndAcknowledgesPerEntry(t *testing.T) {
 
 	page, err := room.repo.ListInbox(room.ctx, human, InboxFilter{Limit: 2})
 	if err != nil || len(page.Messages) != 2 || !page.HasMore || page.Messages[0].ID != first.Message.ID ||
-		page.NextAfterSequence != second.Message.AcceptedSequence || page.Counts.UnreadTotal != 3 || page.Counts.UnreadPriority != 1 {
+		page.NextAfterSequence != second.Message.AcceptedSequence || page.Counts.UnseenTotal != 3 || page.Counts.UnseenUrgent != 1 {
 		t.Fatalf("first page = %#v, %v", page, err)
 	}
 	// Reading never acknowledges.
-	if state := entryState(t, room, first.Message.ID, human); state != EntryUnread {
+	if state := entryState(t, room, first.Message.ID, human); state != "unseen" {
 		t.Fatalf("read entry = %s", state)
 	}
 	// Acknowledge out of order: a priority entry before an older normal one.
-	items, err := room.repo.AcknowledgeInbox(room.ctx, room.actor, human,
+	items, err := room.repo.MarkInboxSeen(room.ctx, room.actor, human,
 		[]string{second.Message.ID, second.Message.ID, "msg_00000000000000000000000000"})
-	if err != nil || len(items) != 2 || items[0].State != EntryAcknowledged || items[0].AcknowledgedAt == nil || items[1].State != AckNotFound {
+	if err != nil || len(items) != 2 || items[0].State != "seen" || items[0].SeenAt == nil || items[1].State != "not_found" {
 		t.Fatalf("acknowledge = %#v, %v", items, err)
 	}
-	firstAt := *items[0].AcknowledgedAt
+	firstAt := *items[0].SeenAt
 	room.clock.Advance(time.Second)
-	again, err := room.repo.AcknowledgeInbox(room.ctx, room.actor, human, []string{second.Message.ID})
-	if err != nil || len(again) != 1 || again[0].AcknowledgedAt == nil || !again[0].AcknowledgedAt.Equal(firstAt) {
+	again, err := room.repo.MarkInboxSeen(room.ctx, room.actor, human, []string{second.Message.ID})
+	if err != nil || len(again) != 1 || again[0].SeenAt == nil || !again[0].SeenAt.Equal(firstAt) {
 		t.Fatalf("repeated acknowledge = %#v, %v", again, err)
 	}
 	next, err := room.repo.ListInbox(room.ctx, human, InboxFilter{AfterSequence: page.NextAfterSequence})
-	if err != nil || len(next.Messages) != 1 || next.Messages[0].ID != third.Message.ID || next.HasMore || next.Counts.UnreadTotal != 2 {
+	if err != nil || len(next.Messages) != 1 || next.Messages[0].ID != third.Message.ID || next.HasMore || next.Counts.UnseenTotal != 2 {
 		t.Fatalf("next page = %#v, %v", next, err)
 	}
 	empty, err := room.repo.ListInbox(room.ctx, human, InboxFilter{AfterSequence: third.Message.AcceptedSequence})
@@ -508,14 +508,14 @@ func TestInboxListsUnreadAndAcknowledgesPerEntry(t *testing.T) {
 		t.Fatalf("empty page = %#v, %v", empty, err)
 	}
 	loaded, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, second.Message.ID)
-	if err != nil || len(loaded.ReadState) != 1 || loaded.ReadState[0].State != EntryAcknowledged {
+	if err != nil || len(loaded.ReadState) != 1 || loaded.ReadState[0].SeenAt == nil {
 		t.Fatalf("read state after acknowledge = %#v, %v", loaded, err)
 	}
-	if _, err := room.repo.AcknowledgeInbox(room.ctx, room.actor, "mem_00000000000000000000000000", []string{first.Message.ID}); !errors.Is(err, ErrForbidden) {
+	if _, err := room.repo.MarkInboxSeen(room.ctx, room.actor, "mem_00000000000000000000000000", []string{first.Message.ID}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("acknowledge for another member = %v", err)
 	}
 	for _, ids := range [][]string{nil, {"chn_00000000000000000000000000"}} {
-		if _, err := room.repo.AcknowledgeInbox(room.ctx, room.actor, human, ids); !errors.Is(err, ErrInvalidRequest) {
+		if _, err := room.repo.MarkInboxSeen(room.ctx, room.actor, human, ids); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("acknowledge %v = %v", ids, err)
 		}
 	}
@@ -526,7 +526,7 @@ func TestInboxListsUnreadAndAcknowledgesPerEntry(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			_, err := room.repo.AcknowledgeInbox(room.ctx, room.actor, human, []string{first.Message.ID, third.Message.ID})
+			_, err := room.repo.MarkInboxSeen(room.ctx, room.actor, human, []string{first.Message.ID, third.Message.ID})
 			errs <- err
 		}()
 	}
@@ -538,8 +538,8 @@ func TestInboxListsUnreadAndAcknowledgesPerEntry(t *testing.T) {
 		}
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'message.read_state.updated'", 3)
-	summary, err := room.repo.InboxSummary(room.ctx, human)
-	if err != nil || summary.Counts.UnreadTotal != 0 || len(summary.Senders) != 0 {
+	summary, err := room.repo.ListInbox(room.ctx, human, InboxFilter{})
+	if err != nil || summary.Counts.UnseenTotal != 0 || len(summary.Messages) != 0 {
 		t.Fatalf("summary = %#v, %v", summary, err)
 	}
 }
@@ -658,7 +658,7 @@ func TestBridgeAdmissionAttributesMessageEventToService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Message.ReadState) != 1 || result.Message.ReadState[0].State != EntryUnread {
+	if len(result.Message.ReadState) != 1 || result.Message.ReadState[0].SeenAt != nil {
 		t.Fatalf("bridge admission read state = %#v", result.Message.ReadState)
 	}
 	page, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, result.Message.AcceptedSequence-1, 10)

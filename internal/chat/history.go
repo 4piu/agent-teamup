@@ -259,7 +259,7 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 const messageSelect = `SELECT
 m.message_id, m.accepted_sequence, m.sender_member_id, m.channel_id,
 m.content_format, m.content_text, m.priority, m.reply_to_message_id,
-m.selector_provenance_json, m.correlation_id, m.created_at_us, m.reply_by_us,
+m.selector_provenance_json, m.correlation_id, m.created_at_us, m.reply_by_us,m.regarding_message_id,
 s.service_id, s.plugin_id, s.external_system, s.external_actor_ref,
 (SELECT CASE WHEN kind='system' THEN display_name ELSE '' END FROM members WHERE member_id=m.sender_member_id)
 FROM messages m
@@ -267,19 +267,20 @@ LEFT JOIN message_bridge_sources s ON s.message_id = m.message_id`
 
 func scanMessage(row rowScanner) (Message, error) {
 	var message Message
-	var reply, selector, correlation sql.NullString
+	var reply, selector, correlation, regarding sql.NullString
 	var sourceServiceID, sourcePluginID, externalSystem, externalActorRef sql.NullString
 	var createdAt int64
 	var replyBy sql.NullInt64
 	if err := row.Scan(
 		&message.ID, &message.AcceptedSequence, &message.SenderMemberID,
 		&message.ChannelID, &message.ContentFormat, &message.ContentText,
-		&message.Priority, &reply, &selector, &correlation, &createdAt, &replyBy,
+		&message.Priority, &reply, &selector, &correlation, &createdAt, &replyBy, &regarding,
 		&sourceServiceID, &sourcePluginID, &externalSystem, &externalActorRef, &message.SenderLabel,
 	); err != nil {
 		return Message{}, fmt.Errorf("scan message: %w", err)
 	}
 	message.ReplyToMessageID = reply.String
+	message.RegardingMessageID = regarding.String
 	if selector.Valid {
 		message.SelectorProvenance = []byte(selector.String)
 	}

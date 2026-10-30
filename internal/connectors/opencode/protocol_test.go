@@ -66,7 +66,7 @@ func (r *persistentFakeRoom) Close(ctx context.Context) error {
 func (r *persistentFakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (connectorchat.MailboxPage, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return connectorchat.MailboxPage{Messages: append([]map[string]any(nil), r.inbox...), Notices: []map[string]any{}}, nil
+	return connectorchat.MailboxPage{Messages: append([]map[string]any(nil), r.inbox...)}, nil
 }
 func (r *persistentFakeRoom) Message(_ context.Context, id string) (map[string]any, error) {
 	r.mu.Lock()
@@ -77,20 +77,6 @@ func (r *persistentFakeRoom) Message(_ context.Context, id string) (map[string]a
 		}
 	}
 	return nil, errors.New("not found")
-}
-func (*persistentFakeRoom) Notice(context.Context, string) (map[string]any, error) {
-	return nil, errors.New("not found")
-}
-func (r *persistentFakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.acknowledged = append(r.acknowledged, ids...)
-	now := time.Date(2026, 10, 11, 1, 1, 0, 0, time.UTC)
-	result := connectorchat.MailboxAcknowledgment{}
-	for _, id := range ids {
-		result.Items = append(result.Items, connectorchat.MailboxAcknowledgedItem{ID: id, State: "acknowledged", AcknowledgedAt: &now})
-	}
-	return result, nil
 }
 func (r *persistentFakeRoom) Instruction(_ context.Context, channelID string) (*connectorchat.Instruction, error) {
 	for _, value := range r.Attachment().Instructions {
@@ -328,33 +314,6 @@ func TestBridgeFrameCarriesTheLargestConfigurableResult(t *testing.T) {
 	var out bytes.Buffer
 	if err := newBridgeEncoder(&out).encode(bridgeFrame{Version: 1, Kind: "response", ID: "r", Payload: json.RawMessage(`"` + strings.Repeat("x", maximumFrameBytes) + `"`)}); !errors.Is(err, errFrameTooLarge) {
 		t.Fatalf("frame bound bypassed=%v", err)
-	}
-}
-
-// foregroundCountingRoom counts foreground connection checks.
-type foregroundCountingRoom struct {
-	*persistentFakeRoom
-	foreground int
-}
-
-func (room *foregroundCountingRoom) EnsureConnected(ctx context.Context) error {
-	if connectorchat.IntentOf(ctx) != connectorchat.IntentUse {
-		return errors.New("connection check was not foreground use")
-	}
-	room.foreground++
-	return nil
-}
-
-// The acknowledge POST is passive, so the agent's explicit handling
-// registers foreground use before it.
-func TestAcknowledgeRegistersForegroundUse(t *testing.T) {
-	room := &foregroundCountingRoom{persistentFakeRoom: newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", NativeSubject: testSessionID})}
-	bridge := &managedBridge{room: room}
-	if _, err := bridge.dispatch(context.Background(), "chat.acknowledge", json.RawMessage(`{"ids":["msg_00000000000000000000000040"]}`)); err != nil {
-		t.Fatal(err)
-	}
-	if room.foreground != 1 {
-		t.Fatalf("foreground checks = %d, want 1", room.foreground)
 	}
 }
 

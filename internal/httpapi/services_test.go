@@ -158,7 +158,7 @@ func TestServiceDirectorySeparatesRoomReadsFromServicePublication(t *testing.T) 
 		{http.MethodDelete, "/v1/session", "", nil},
 		{http.MethodGet, "/v1/plugins", "", nil},
 		{http.MethodGet, "/v1/services", "", nil},
-		{http.MethodPost, "/v1/members/mem_00000000000000000000000000/inbox:acknowledge", `{"ids":["msg_00000000000000000000000000"]}`, nil},
+		{http.MethodPost, "/v1/members/mem_00000000000000000000000000/inbox:seen", `{"ids":["msg_00000000000000000000000000"]}`, nil},
 		{http.MethodGet, "/v1/events?after_sequence=0", "", map[string]string{"Accept": "text/event-stream"}},
 	} {
 		response := fixture.request(request.method, request.path, request.body, serviceHandle, request.headers)

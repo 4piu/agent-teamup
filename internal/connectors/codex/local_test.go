@@ -175,8 +175,8 @@ func TestCodexBackgroundReattachUsesSharedPinAndPassiveIntent(t *testing.T) {
 	// Wait for the initial stream connected transition before losing authorization.
 	room := testSharedCodexRoom(t, wire)
 	awaitCodexInitialStream(t, room)
-	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox/summary", roomtest.Unauthorized())
-	if _, err := room.MailboxSummary(connectorchat.Passive(context.Background())); err == nil {
+	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox", roomtest.Unauthorized())
+	if _, err := room.Mailbox(connectorchat.Passive(context.Background()), connectorchat.MailboxRequest{}); err == nil {
 		t.Fatal("background authorization loss was ignored")
 	}
 	waitCodex(t, func() bool { return room.SessionGeneration() == 2 && room.isConnected() }, "passive reattach did not reopen its event stream")

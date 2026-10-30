@@ -213,10 +213,10 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 		return strings.Join(names, ",")
 	}
 	for tool, want := range map[string]string{
-		"inbox": "after_sequence,channel_id,limit", "message": "id", "acknowledge": "ids", "room_snapshot": "cursor",
+		"inbox": "after_sequence,channel_id,limit", "message": "id", "room_snapshot": "cursor",
 		"read_instructions": "after_channel_id,channel_id,revision,room", "status": "",
 		"history": "after_sequence,at_or_before_sequence,channel_id,limit,priority,query,recipient_member_id,reply_to_message_id,sender_member_id",
-		"send":    "acknowledge_ids,attachment_paths,channel_id,format,idempotency_key,mentions,priority,question_batch,recipient_member_ids,reply_by,reply_to_message_id,reply_within_ms,text", "join": "idempotency_key,session_id",
+		"send":    "attachment_paths,channel_id,format,idempotency_key,mentions,priority,question_batch,recipient_member_ids,reply_by,reply_to_message_id,reply_within_ms,text", "join": "idempotency_key,session_id",
 		"leave":                   "idempotency_key",
 		"create_channel":          "description,idempotency_key,name",
 		"update_channel":          "channel_id,description,expected_revision,name",
@@ -246,14 +246,13 @@ func TestGeneratedPluginExposesTheMailboxToolSurface(t *testing.T) {
 	if !strings.Contains(string(sendSchema), `"reply_by":{"type":["string","null"]}`) || !strings.Contains(string(sendSchema), `"reply_within_ms":{"minimum":1,"type":["integer","null"]}`) || property("send", "properties", "reply_within_ms", "minimum") != float64(1) {
 		t.Fatal("send reply deadline schema is not string/positive integer")
 	}
-	if len(result.Schemas) != 26 {
-		t.Errorf("tools = %d, want 26", len(result.Schemas))
+	if len(result.Schemas) != 25 {
+		t.Errorf("tools = %d, want 25", len(result.Schemas))
 	}
 	if property("set_instruction", "properties", "expected_revision", "minimum") != float64(0) || property("archive_channel", "properties", "expected_revision", "minimum") != float64(1) || property("set_channel_agents", "properties", "member_ids", "minItems") != nil {
 		t.Fatal("room administration must allow absent instructions and empty cohorts, with positive channel revisions")
 	}
-	if property("acknowledge", "properties", "ids", "minItems") != float64(1) || property("acknowledge", "properties", "ids", "maxItems") != float64(100) ||
-		property("send", "properties", "recipient_member_ids", "maxItems") != float64(128) ||
+	if property("send", "properties", "recipient_member_ids", "maxItems") != float64(128) ||
 		strings.Join(anyStrings(property("room_snapshot", "properties", "cursor", "required")), ",") != "kind,after_id,through_sequence" ||
 		strings.Join(anyStrings(property("message", "required")), ",") != "id" {
 		t.Fatalf("mailbox schema bounds = %#v", result.Schemas)

@@ -27,9 +27,6 @@ func TestChatToolListHasSingleSendWithOptionalReplyTarget(t *testing.T) {
 		Send: func(context.Context, *mcp.CallToolRequest, SendRequest) (*mcp.CallToolResult, any, error) {
 			return nil, nil, nil
 		},
-		Acknowledge: func(context.Context, *mcp.CallToolRequest, AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
-			return nil, nil, nil
-		},
 		Leave: func(context.Context, *mcp.CallToolRequest, LeaveInput) (*mcp.CallToolResult, any, error) {
 			return nil, nil, nil
 		},
@@ -51,7 +48,7 @@ func TestChatToolListHasSingleSendWithOptionalReplyTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]bool{"room_snapshot": true, "read_instructions": true, "message": true, "history": true, "inbox": true, "send": true, "acknowledge": true, "leave": true, "react_add": true, "react_remove": true, "reactions": true,
+	expected := map[string]bool{"room_snapshot": true, "read_instructions": true, "message": true, "history": true, "inbox": true, "send": true, "leave": true, "react_add": true, "react_remove": true, "reactions": true,
 		"question_batch_submit": true, "question_batch_withdraw": true, "question_batches": true}
 	if len(listed.Tools) != len(expected) {
 		t.Fatalf("tool count = %d", len(listed.Tools))
@@ -135,17 +132,13 @@ func TestRoomSnapshotDescriptionExplainsObservedAt(t *testing.T) {
 	}
 }
 
-func TestMailboxDescriptionsComposeReadsActionsAndBatchAcknowledgment(t *testing.T) {
-	inbox := MailboxToolDescription("inbox")
-	ack := MailboxToolDescription("acknowledge")
-	for _, required := range []string{"complete:true", "skip message", "same model response", "Never acknowledge unhandled work", "Reading never acknowledges"} {
-		if !strings.Contains(inbox, required) {
-			t.Fatalf("inbox description lacks %q: %s", required, inbox)
+func TestMailboxDescriptionsExplainSuccessfulWholeBodySeen(t *testing.T) {
+	for name, required := range map[string]string{"inbox": "Whole bodies presented successfully are marked seen", "message": "Successful presentation marks the recipient"} {
+		if got := MailboxToolDescription(name); !strings.Contains(got, required) {
+			t.Fatalf("%s: %s", name, got)
 		}
 	}
-	for _, required := range []string{"Batch-acknowledge", "same model response", "Never acknowledge unhandled work", "Reading never acknowledges", "closed and not_found"} {
-		if !strings.Contains(ack, required) {
-			t.Fatalf("acknowledge description lacks %q: %s", required, ack)
-		}
+	if MailboxToolDescription("acknowledge") != "" {
+		t.Fatal("removed tool description")
 	}
 }

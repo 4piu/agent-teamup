@@ -17,7 +17,7 @@ type SeenItem struct {
 }
 
 // MarkInboxSeen records recipient-client selection for presentation. It does
-// not acknowledge, settle wake state, or turn a fetch into presentation.
+// not turn a fetch into presentation.
 func (r *Repository) MarkInboxSeen(ctx context.Context, actor Actor, memberID string, ids []string) ([]SeenItem, error) {
 	if len(ids) == 0 || len(ids) > maxHistoryLimit {
 		return nil, fmt.Errorf("%w: report seen for between 1 and %d IDs", ErrInvalidRequest, maxHistoryLimit)
@@ -47,8 +47,14 @@ func (r *Repository) MarkInboxSeen(ctx context.Context, actor Actor, memberID st
 		}
 		now := r.now().UnixMicro()
 		for _, id := range distinct {
-			result, err := tx.ExecContext(ctx, `UPDATE mailbox_entries SET seen_at_us = ?
-WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread' AND seen_at_us IS NULL`, now, id, memberID)
+			item := SeenItem{ID: id, State: "not_found"}
+			if err := readableMessage(ctx, tx, viewerFromActor(actor), id); errors.Is(err, ErrNotFound) {
+				items = append(items, item)
+				continue
+			} else if err != nil {
+				return err
+			}
+			result, err := tx.ExecContext(ctx, `UPDATE message_receipts SET seen_at_us=? WHERE message_id=? AND member_id=? AND seen_at_us IS NULL`, now, id, memberID)
 			if err != nil {
 				return fmt.Errorf("record presentation: %w", err)
 			}
@@ -56,19 +62,16 @@ WHERE message_id = ? AND recipient_member_id = ? AND state = 'unread' AND seen_a
 			if err != nil {
 				return err
 			}
-			item := SeenItem{ID: id}
 			var seen sql.NullInt64
-			err = tx.QueryRowContext(ctx, `SELECT state, seen_at_us FROM mailbox_entries
-WHERE message_id = ? AND recipient_member_id = ?`, id, memberID).Scan(&item.State, &seen)
-			if errors.Is(err, sql.ErrNoRows) {
-				item.State = AckNotFound
-			} else if err != nil {
-				return fmt.Errorf("read presentation: %w", err)
+			err = tx.QueryRowContext(ctx, `SELECT seen_at_us FROM message_receipts WHERE message_id=? AND member_id=?`, id, memberID).Scan(&seen)
+			if err == nil {
+				item.State = "seen"
+				item.SeenAt = optionalMicro(seen)
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
 			}
-			item.SeenAt = optionalMicro(seen)
 			if changed == 1 {
-				if err := r.appendEvent(ctx, tx, actor, "message.read_state.updated", "message", id, nil,
-					readStateEventPayload(ReadState{MemberID: memberID, State: item.State, SeenAt: item.SeenAt})); err != nil {
+				if err := r.appendReadStateEventTx(ctx, tx, actor, id); err != nil {
 					return err
 				}
 			}

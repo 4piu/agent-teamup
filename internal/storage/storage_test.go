@@ -73,8 +73,8 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	if err := reopened.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 41 {
-		t.Fatalf("migration count = %d, want 41", count)
+	if count != 42 {
+		t.Fatalf("migration count = %d, want 42", count)
 	}
 }
 
@@ -624,7 +624,7 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 				t.Fatal(err)
 			}
 			defer current.Close()
-			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 41)
+			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 42)
 			assertSingleText(t, current.DB(), "PRAGMA integrity_check", "ok")
 			assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 			assertSingleText(t, current.DB(), "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "compatibility-worker")
@@ -964,26 +964,11 @@ VALUES(?, ?, 1)`, testMessageA, testMemberA)
 	expectConstraint(t, db, `INSERT INTO message_recipients(message_id, recipient_member_id, accepted_sequence)
 VALUES(?, ?, 1)`, testMessageA, testMemberA)
 
-	mustExec(t, db, `INSERT INTO mailbox_entries(
-message_id, recipient_member_id, channel_id, sequence, priority, state
-) VALUES(?, ?, ?, 1, 'normal', 'unread')`, testMessageA, testMemberA, testChannelA)
-	expectConstraint(t, db, `INSERT INTO mailbox_entries(
-message_id, recipient_member_id, channel_id, sequence, priority, state
-) VALUES(?, ?, ?, 1, 'normal', 'unread')`, testMessageA, testMemberA, testChannelA)
-	expectConstraint(t, db, `INSERT OR REPLACE INTO mailbox_entries(
-message_id, recipient_member_id, channel_id, sequence, priority, state
-) VALUES(?, ?, ?, 1, 'normal', 'unread')`, testMessageA, testMemberA, testChannelA)
-	// An entry needs a matching message recipient.
-	expectConstraint(t, db, `INSERT INTO mailbox_entries(
-message_id, recipient_member_id, channel_id, sequence, priority, state
-) VALUES(?, ?, ?, 1, 'normal', 'unread')`, testMessageA, humanA, testChannelA)
-	expectConstraint(t, db, `DELETE FROM mailbox_entries WHERE message_id = ?`, testMessageA)
-	expectConstraint(t, db, `UPDATE mailbox_entries SET sequence = 2 WHERE message_id = ?`, testMessageA)
-	expectConstraint(t, db, `UPDATE mailbox_entries SET state = 'acknowledged' WHERE message_id = ?`, testMessageA)
-	mustExec(t, db, `UPDATE mailbox_entries SET state = 'acknowledged', acknowledged_at_us = 2 WHERE message_id = ?`, testMessageA)
-	expectConstraint(t, db, `UPDATE mailbox_entries SET state = 'closed', acknowledged_at_us = NULL,
-closed_reason = 'channel_deleted', closed_at_us = 3 WHERE message_id = ?`, testMessageA)
-
+	mustExec(t, db, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence) VALUES(?,?,1)`, testMessageA, testMemberA)
+	expectConstraint(t, db, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence) VALUES(?,?,1)`, testMessageA, testMemberA)
+	expectConstraint(t, db, `UPDATE message_receipts SET reply_state='unknown'`)
+	expectConstraint(t, db, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence) VALUES(?,?,1)`, testMessageA, testMemberB)
+	assertSingleInt(t, db, `SELECT count(*) FROM pragma_foreign_key_check`, 0)
 	digest := make([]byte, 32)
 	mustExec(t, db, `INSERT INTO idempotency_records(
 project_id, actor_kind, actor_member_id, actor_scope, operation,
@@ -1318,7 +1303,7 @@ VALUES(?, ?, ?, 'acquisition', 1)`, owner.id, owner.mode, "binding-"+owner.id)
 		t.Fatal(err)
 	}
 	defer current.Close()
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 41)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 42)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM agent_members WHERE byoc_enrolled_at_us IS NOT NULL", 1)
 	// The backfilled value is a surrogate (the member's creation time).
 	assertSingleInt(t, current.DB(), "SELECT byoc_enrolled_at_us FROM agent_members WHERE member_id = '"+active+"'", 42)

@@ -18,9 +18,6 @@ func callInstructionTool(t *testing.T, client *mcp.ClientSession, name string) *
 	if name == "send" {
 		arguments = map[string]any{"idempotency_key": "initial-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"}
 	}
-	if name == "acknowledge" {
-		arguments["ids"] = []string{"msg_00000000000000000000000000"}
-	}
 	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Meta: mcp.Meta{"threadId": testThreadID}, Arguments: arguments})
 	if err != nil || result.IsError {
 		t.Fatalf("%s failed: %v %+v", name, err, result)
@@ -60,7 +57,7 @@ func instructionUpdates(t *testing.T, result *mcp.CallToolResult) []Instruction 
 
 func TestBYOCFirstResultPresentsInstructionsAfterSessionStart(t *testing.T) {
 	initial := []Instruction{{ChannelID: "chn_00000000000000000000000000", Text: "Use exact evidence.", Revision: 3}}
-	for _, first := range []string{"status", "send", "acknowledge"} {
+	for _, first := range []string{"status", "send"} {
 		t.Run(first, func(t *testing.T) {
 			room := &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID, Instructions: initial}, updates: append([]Instruction(nil), initial...)}
 			connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
@@ -109,12 +106,12 @@ func TestManagedConnectorRetainsReadBeforeMutation(t *testing.T) {
 	})
 	connector.managed = true
 	client := connectTestMCP(t, connector)
-	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"ids": []string{"msg_00000000000000000000000000"}}})
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "send", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"idempotency_key": "send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"}})
 	if err != nil || !result.IsError || calls != 0 {
 		t.Fatalf("managed mutation bypassed existing gate: %v %+v calls=%d", err, result, calls)
 	}
 	callInstructionTool(t, client, "status")
-	callInstructionTool(t, client, "acknowledge")
+	callInstructionTool(t, client, "send")
 	if calls != 1 {
 		t.Fatalf("managed calls=%d", calls)
 	}
@@ -127,7 +124,7 @@ func TestClosedConnectorCannotRebindOnFirstMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := connectTestMCP(t, connector)
-	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"ids": []string{"msg_00000000000000000000000000"}}})
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "send", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"idempotency_key": "send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"}})
 	if err != nil || !result.IsError || calls != 0 {
 		t.Fatalf("closed connector rebound: %v %+v calls=%d", err, result, calls)
 	}
@@ -147,7 +144,7 @@ func TestConcurrentBYOCToolResultsPresentOneInstructionBatch(t *testing.T) {
 		go func() {
 			defer group.Done()
 			<-start
-			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"ids": []string{"msg_00000000000000000000000000"}}})
+			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "send", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"idempotency_key": "send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"}})
 			results <- result
 			errors <- err
 		}()

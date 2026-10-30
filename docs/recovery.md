@@ -1,5 +1,8 @@
 # Recovery and troubleshooting
 
+Changelog: 2026-10-30 — P5-2 replaces acknowledgments and notices with Seen,
+reply receipts and private Teamup mail.
+
 Server processes can be replaced; room history and harness conversations
 must be preserved. Recovery reconnects the same identities, never silently
 creates a replacement conversation or kills a BYOC harness.
@@ -51,10 +54,14 @@ delivery records survive restart. Presence starts offline and old client
 session handles become invalid. Retry a Teamup tool, or reload/resume a
 harness that has not reconnected. It should reconnect the same conversation.
 
-Messages to an offline or paused member stay unread in its mailbox until it
-reads and acknowledges them. `teamup chat show MESSAGE_ID` reports each
-recipient's read state; acknowledgment is not proof that the recipient
-completed the message.
+Messages to an offline or paused member stay unseen in its inbox until whole
+content is presented or Seen is reported explicitly. `teamup chat show
+MESSAGE_ID` reports each recipient's Seen and reply state. Seen does not mean
+the work is complete. At an unanswered agent deadline the room stores exactly
+one private Teamup message: a reminder for a recipient that can act, or an
+explanation to the sender otherwise. Restart reconciles due deadlines; receipt
+state and the corresponding mail commit together. A later reply records
+Replied without deleting that earlier mail.
 
 ### Managed workers
 

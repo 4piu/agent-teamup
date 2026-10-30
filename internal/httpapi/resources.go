@@ -466,15 +466,14 @@ func (value *messagePriority) UnmarshalJSON(data []byte) error {
 }
 
 type messageCreateRequest struct {
-	AcknowledgeIDs     messagewire.AcknowledgmentIDs `json:"acknowledge_ids,omitempty"`
-	ChannelID          string                        `json:"channel_id"`
-	RecipientMemberIDs []string                      `json:"recipient_member_ids"`
-	SelectorProvenance json.RawMessage               `json:"selector_provenance,omitempty"`
-	Priority           messagePriority               `json:"priority"`
-	Content            contentRequest                `json:"content"`
-	ReplyToMessageID   string                        `json:"reply_to_message_id,omitempty"`
-	ReplyBy            *string                       `json:"reply_by,omitempty"`
-	ReplyWithinMS      *replyWithinMS                `json:"reply_within_ms,omitempty"`
+	ChannelID          string          `json:"channel_id"`
+	RecipientMemberIDs []string        `json:"recipient_member_ids"`
+	SelectorProvenance json.RawMessage `json:"selector_provenance,omitempty"`
+	Priority           messagePriority `json:"priority"`
+	Content            contentRequest  `json:"content"`
+	ReplyToMessageID   string          `json:"reply_to_message_id,omitempty"`
+	ReplyBy            *string         `json:"reply_by,omitempty"`
+	ReplyWithinMS      *replyWithinMS  `json:"reply_within_ms,omitempty"`
 	// QuestionBatch is decoded strictly by chat.ParseQuestionBatch.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
 	// Mentions is decoded strictly by chat.ParseMentions.
@@ -567,7 +566,6 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
 		ReplyBy: body.ReplyBy, ReplyWithinMS: replyWithin(body.ReplyWithinMS),
 		SelectorProvenance: body.SelectorProvenance, QuestionBatch: batch, Mentions: mentions,
-		AcknowledgeIDs: body.AcknowledgeIDs,
 	})
 	if err != nil {
 		writeError(writer, mapError(err))
@@ -582,9 +580,6 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 
 func sendMessageDocument(result chat.SendMessageResult) map[string]any {
 	document := map[string]any{"message": messageToDocument(result.Message), "idempotency_replayed": result.Replayed}
-	if result.Acknowledgments != nil {
-		document["acknowledgments"] = result.Acknowledgments
-	}
 	return document
 }
 

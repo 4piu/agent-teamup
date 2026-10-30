@@ -124,11 +124,7 @@ func (r *Repository) DeleteChannel(
 		if channel.Revision != expectedRevision {
 			return ErrStaleRevision
 		}
-		// Closing, each sender's notice and the purge commit together, so a
-		// crash leaves all of them or none.
-		if _, err := r.closeEntriesTx(ctx, tx, actor, ClosedChannelDeleted, "e.channel_id = ?", channelID); err != nil {
-			return err
-		}
+		// Receipt deletion, retained-mail redaction and the purge commit together.
 		if err := r.deleteChannelRowsTx(ctx, tx, channelID); err != nil {
 			return err
 		}
@@ -209,9 +205,9 @@ FROM idempotency_records WHERE operation = 'channel.create' AND result_channel_i
 		{`DELETE FROM bridge_event_attribution WHERE event_sequence IN (SELECT sequence FROM channel_delete_events)`, nil},
 		{`DELETE FROM bridge_activity_records WHERE target_id = ? OR target_id IN (SELECT id FROM channel_delete_messages)`, []any{channelID}},
 		{`DELETE FROM activity_records WHERE target_id = ? OR target_id IN (SELECT id FROM channel_delete_messages)`, []any{channelID}},
-		// Every entry is closed or acknowledged by now; unread ones were closed
-		// above, and the schema refuses to delete an unread entry.
-		{`DELETE FROM mailbox_entries WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		// Receipts belong to the purged messages.
+		{`DELETE FROM message_receipts WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
+		{`UPDATE messages SET content_text=CAST(substr(CAST(content_text AS BLOB),1,regarding_excerpt_at) || '(deleted)' AS TEXT) WHERE regarding_message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM message_recipients WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM message_attachments WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},
 		{`DELETE FROM message_reactions WHERE message_id IN (SELECT id FROM channel_delete_messages)`, nil},

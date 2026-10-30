@@ -99,7 +99,7 @@ func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Wr
 
 func parseChat(args []string) (chatOptions, error) {
 	if len(args) == 0 {
-		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|dismiss|watch")
+		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|seen|send|dismiss|watch")
 	}
 	result := chatOptions{command: args[0], values: make(map[string][]string)}
 	positional := make([]string, 0, 1)
@@ -117,7 +117,7 @@ func parseChat(args []string) (chatOptions, error) {
 			continue
 		}
 		name := strings.TrimPrefix(argument, "--")
-		if name == "yes" || name == "summary" || name == "dry-run" || name == "apply" {
+		if name == "yes" || name == "dry-run" || name == "apply" {
 			result.values[name] = append(result.values[name], "true")
 			continue
 		}
@@ -179,28 +179,22 @@ func validateChatOptions(options chatOptions) error {
 		if len(options.args) != 0 {
 			return errors.New("teamup chat inbox accepts no positional arguments")
 		}
-		if one(options, "summary") != "" {
-			if len(options.values) != 1 {
-				return errors.New("--summary accepts no other options")
-			}
-			return nil
-		}
 		if err := allowed("after", "channel", "limit"); err != nil {
 			return err
 		}
 		return validateCursorOptions(options)
 	case "show":
 		if len(options.args) != 1 || !validMailboxID(options.args[0]) {
-			return errors.New("usage: teamup chat show msg_ID|ntc_ID [--json]")
+			return errors.New("usage: teamup chat show msg_ID [--json]")
 		}
 		return allowed()
-	case "acknowledge":
-		if len(options.args) < 1 || len(options.args) > maxAcknowledgeIDs {
-			return fmt.Errorf("usage: teamup chat acknowledge ID [ID...] [--json] (1 to %d msg_ or ntc_ IDs)", maxAcknowledgeIDs)
+	case "seen":
+		if len(options.args) < 1 || len(options.args) > maxSeenIDs {
+			return fmt.Errorf("usage: teamup chat seen ID [ID...] [--json] (1 to %d msg_ IDs)", maxSeenIDs)
 		}
 		for _, id := range options.args {
 			if !validMailboxID(id) {
-				return fmt.Errorf("acknowledge accepts only msg_ or ntc_ IDs, not %q", id)
+				return fmt.Errorf("seen accepts only msg_ IDs, not %q", id)
 			}
 		}
 		return allowed()
@@ -311,16 +305,16 @@ func validateChatPriority(options chatOptions) error {
 	return nil
 }
 
-// maxAcknowledgeIDs is the API's pagination maximum, the most IDs one
+// maxSeenIDs is the API's pagination maximum, the most IDs one
 // acknowledgment accepts.
-const maxAcknowledgeIDs = 100
+const maxSeenIDs = 100
 
 // validMailboxID reports a well-formed message or notice ID: the two kinds a
 // mailbox holds. The server decides whether it exists and is the caller's;
 // checking the shape first keeps one malformed ID from failing the whole
 // acknowledgment after the request is sent.
 func validMailboxID(value string) bool {
-	return identity.Validate(value, "msg") == nil || identity.Validate(value, "ntc") == nil
+	return identity.Validate(value, "msg") == nil
 }
 
 func validateCursorOptions(options chatOptions) error {

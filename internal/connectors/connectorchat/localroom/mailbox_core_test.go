@@ -195,28 +195,28 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 	if err != nil || len(olderHistory.PresentedIDs) != 1 || olderHistory.PresentedIDs[0] != normal || olderHistory.HasMore {
 		t.Fatalf("history skipped its withheld message: %+v, %v", olderHistory, err)
 	}
-	unchanged, err := room.MailboxSummary(ctx)
-	if err != nil || unchanged.UnreadTotal != 2 || unchanged.UnreadPriority != 1 {
+	unchanged, err := room.Mailbox(ctx, connectorchat.MailboxRequest{})
+	if err != nil || unchanged.UnseenTotal != 2 || unchanged.UnseenUrgent != 1 {
 		t.Fatalf("history changed read state: %+v, %v", unchanged, err)
 	}
 	first, err := room.Mailbox(ctx, connectorchat.MailboxRequest{Limit: 1})
-	if err != nil || len(first.Messages) != 1 || first.Messages[0]["id"] != normal || !first.HasMore || first.UnreadTotal != 2 || first.UnreadPriority != 1 {
+	if err != nil || len(first.Messages) != 1 || first.Messages[0]["id"] != normal || !first.HasMore || first.UnseenTotal != 2 || first.UnseenUrgent != 1 {
 		t.Fatalf("first mailbox page = %+v, %v", first, err)
 	}
 	second, err := room.Mailbox(ctx, connectorchat.MailboxRequest{Limit: 1, AfterSequence: first.NextAfterSequence})
 	if err != nil || len(second.Messages) != 1 || second.Messages[0]["id"] != priority || second.HasMore {
 		t.Fatalf("second mailbox page = %+v, %v", second, err)
 	}
-	ack, err := room.AcknowledgeEntries(ctx, []string{priority, priority})
-	if err != nil || len(ack.Items) != 1 || ack.Items[0].State != "acknowledged" || ack.Items[0].AcknowledgedAt == nil {
+	ack, err := room.MarkSeen(ctx, []string{priority, priority})
+	if err != nil || len(ack.Items) != 1 || ack.Items[0].State != "seen" || ack.Items[0].SeenAt == nil {
 		t.Fatalf("priority acknowledgment = %+v, %v", ack, err)
 	}
-	replay, err := room.AcknowledgeEntries(ctx, []string{priority})
-	if err != nil || len(replay.Items) != 1 || replay.Items[0].AcknowledgedAt == nil || !replay.Items[0].AcknowledgedAt.Equal(*ack.Items[0].AcknowledgedAt) {
+	replay, err := room.MarkSeen(ctx, []string{priority})
+	if err != nil || len(replay.Items) != 1 || replay.Items[0].SeenAt == nil || !replay.Items[0].SeenAt.Equal(*ack.Items[0].SeenAt) {
 		t.Fatalf("ack replay changed its committed time: %+v, %v", replay, err)
 	}
-	summary, err := room.MailboxSummary(ctx)
-	if err != nil || summary.UnreadTotal != 1 || summary.UnreadPriority != 0 {
+	summary, err := room.Mailbox(ctx, connectorchat.MailboxRequest{})
+	if err != nil || summary.UnseenTotal != 1 || summary.UnseenUrgent != 0 {
 		t.Fatalf("ack skipped the older unread normal entry: %+v, %v", summary, err)
 	}
 	message, err := room.Message(ctx, priority)
@@ -224,20 +224,16 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 		t.Fatal(err)
 	}
 	states := message["read_state"].([]any)
-	if len(states) != 1 || states[0].(map[string]any)["state"] != "acknowledged" {
+	if len(states) != 1 || states[0].(map[string]any)["seen_at"] == nil {
 		t.Fatalf("full message read state = %+v", states)
 	}
 	if !repository.BeginDrain() {
 		t.Fatal("could not begin test-owned drain")
 	}
 	ready.Store(false)
-	raw, _ := json.Marshal(connectorchat.AcknowledgeEntriesInput{IDs: []string{normal}})
-	rendered, err = connectorchat.ExecuteMailboxEntryTool(ctx, room, "acknowledge", raw, presentation)
-	if err != nil {
-		t.Fatalf("passive tool ack refused while not ready and draining: %v", err)
-	}
-	if err := json.Unmarshal([]byte(rendered.Text), &ack); err != nil || len(ack.Items) != 1 || ack.Items[0].ID != normal || ack.Items[0].State != "acknowledged" {
-		t.Fatalf("passive tool ack receipt = %s, %v", rendered.Text, err)
+	ack, err = room.MarkSeen(ctx, []string{normal})
+	if err != nil || len(ack.Items) != 1 || ack.Items[0].ID != normal || ack.Items[0].State != "seen" {
+		t.Fatalf("passive Seen while draining = %#v, %v", ack, err)
 	}
 }
 

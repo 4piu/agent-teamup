@@ -393,7 +393,7 @@ func TestOwnerFenceStopsWakesAndOnlyJoinReattaches(t *testing.T) {
 
 // Mailbox tools return rendered text; reading acknowledges nothing;
 // acknowledge sends exactly the submitted IDs; invalid input never attaches.
-func TestOwnerMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T) {
+func TestOwnerMailboxToolsRenderTextAndReportSeen(t *testing.T) {
 	const messageID = "msg_00000000000000000000000040"
 	owner, fixture := newOwnerFixture(t, true)
 	for _, call := range []struct{ method, payload string }{
@@ -426,13 +426,13 @@ func TestOwnerMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T) {
 	if read != 0 {
 		t.Fatal("reading acknowledged an entry")
 	}
-	receipt, err := ownerText(t, owner, "chat.acknowledge", `{"ids":["`+messageID+`"]}`)
 	room.mu.Lock()
-	acknowledged := append([]string(nil), room.acknowledged...)
+	seen := append([]string(nil), room.seen...)
 	room.mu.Unlock()
-	if err != nil || len(acknowledged) != 1 || acknowledged[0] != messageID || !strings.Contains(receipt, "acknowledged") {
-		t.Fatalf("acknowledged %v, receipt %q, %v", acknowledged, receipt, err)
+	if len(seen) != 2 || seen[0] != messageID || seen[1] != messageID {
+		t.Fatalf("whole inbox and message presentations did not report Seen: %v", seen)
 	}
+
 }
 
 // Close cancels in-flight setup before it waits, and a room returned after
@@ -719,7 +719,7 @@ func TestInstructionPresentationConsumesOnlyWhatWasPresented(t *testing.T) {
 // instructions once; the next result does not repeat them.
 func TestOwnerFirstResultPresentsExactInstructions(t *testing.T) {
 	for _, call := range []struct{ method, payload string }{
-		{"chat.status", `{}`}, {"chat.send", sendPayload}, {"chat.acknowledge", `{"ids":["msg_00000000000000000000000040"]}`},
+		{"chat.status", `{}`}, {"chat.send", sendPayload},
 	} {
 		owner, _ := newOwnerFixture(t, true)
 		first, err := ownerText(t, owner, call.method, call.payload)

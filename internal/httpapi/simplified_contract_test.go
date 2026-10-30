@@ -102,12 +102,10 @@ func TestMailboxExamplesMatchOpenAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, pointer := range map[string]string{
-		"send_request":         "/components/requestBodies/MessageCreate/content/application~1json/schema",
-		"admission_response":   "/components/schemas/MessageAdmissionResponse",
-		"untracked_message":    "/components/schemas/Message",
-		"inbox_page":           "/components/schemas/InboxPage",
-		"inbox_summary":        "/components/schemas/InboxSummary",
-		"acknowledge_response": "/components/schemas/AcknowledgeResponse",
+		"send_request":       "/components/requestBodies/MessageCreate/content/application~1json/schema",
+		"admission_response": "/components/schemas/MessageAdmissionResponse",
+		"untracked_message":  "/components/schemas/Message",
+		"inbox_page":         "/components/schemas/InboxPage",
 	} {
 		t.Run(name, func(t *testing.T) { assertContractSchema(t, pointer, examples[name]) })
 	}
@@ -127,7 +125,7 @@ func TestHTTPRoomPauseWithoutHostAndCanonicalProjection(t *testing.T) {
 	}
 	// Pause gates wake-ups only: a message is still admitted unread.
 	queued := admitMailboxMessage(t, f, "paused-send")
-	if queued.Message.ReadState[0].State != chat.EntryUnread {
+	if queued.Message.ReadState[0].SeenAt != nil {
 		t.Fatalf("paused admission=%#v", queued)
 	}
 	r = f.api.request(http.MethodPost, path, pause, f.operator, nil)

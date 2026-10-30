@@ -69,9 +69,9 @@ func newValidatedConnector(ctx context.Context, validate subjectValidator, facto
 
 // NewServer constructs the profile's stdio-compatible MCP server.
 func (connector *Connector) NewServer() *mcp.Server {
-	instructions := "Teamup is a local chatroom. Send returns at durable admission. Reading never acknowledges: acknowledge explicit IDs after handling them. Any room tool safely attaches this Codex thread when the SessionStart hook has not already done so. Channel instruction changes arrive with successful room-tool results where they fit."
+	instructions := "Teamup is a local chatroom. Send returns at durable admission. Whole-message presentation marks Seen. Any room tool safely attaches this Codex thread when the SessionStart hook has not already done so. Channel instruction changes arrive with successful room-tool results where they fit."
 	if connector.managed {
-		instructions = "Teamup is a project chatroom. Send returns at durable admission. Reading never acknowledges: acknowledge explicit IDs after handling them. Call status or a read-only Teamup tool before mutating chat state. Channel instruction changes arrive with successful room-tool results where they fit."
+		instructions = "Teamup is a project chatroom. Send returns at durable admission. Whole-message presentation marks Seen. Call status or a read-only Teamup tool before mutating chat state. Channel instruction changes arrive with successful room-tool results where they fit."
 	}
 	implementation := codexMCPImplementation()
 	server := mcp.NewServer(&implementation, &mcp.ServerOptions{
@@ -95,7 +95,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{
 		RoomSnapshot: connector.roomSnapshot, ReadInstructions: connector.readInstructions,
 		History: connector.history, Inbox: connector.inbox, Message: connector.message,
-		Send: connector.send, Acknowledge: connector.acknowledge, Leave: connector.leave,
+		Send: connector.send, Leave: connector.leave,
 		ReactAdd: connector.reactAdd, ReactRemove: connector.reactRemove, Reactions: connector.reactions,
 		QuestionSubmit: connector.questionSubmit, QuestionWithdraw: connector.questionWithdraw, QuestionBatches: connector.questionBatches,
 	})
@@ -287,10 +287,6 @@ func (connector *Connector) roomAdmin(ctx context.Context, request *mcp.CallTool
 		return nil, nil, err
 	}
 	return connector.receiptResult(room, receipt, presentation)
-}
-
-func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
-	return connector.mailboxEntry(ctx, request, "acknowledge", input)
 }
 
 func (connector *Connector) reactAdd(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactInput) (*mcp.CallToolResult, any, error) {

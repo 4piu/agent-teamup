@@ -347,7 +347,7 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 	if reused.Code != http.StatusConflict {
 		t.Fatalf("reuse status=%d body=%s", reused.Code, reused.Body.String())
 	}
-	for _, path := range []string{"/v1/messages?limit=1", "/v1/members/" + humanID + "/inbox", "/v1/members/" + humanID + "/inbox/summary"} {
+	for _, path := range []string{"/v1/messages?limit=1", "/v1/members/" + humanID + "/inbox"} {
 		response := fixture.request(http.MethodGet, path, "", handle, nil)
 		if response.Code != http.StatusOK {
 			t.Fatalf("GET %s status=%d body=%s", path, response.Code, response.Body.String())
@@ -371,7 +371,7 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 	if invalid.Code != http.StatusBadRequest {
 		t.Fatalf("invalid message status=%d body=%s", invalid.Code, invalid.Body.String())
 	}
-	missingIDs := fixture.request(http.MethodPost, "/v1/members/"+humanID+"/inbox:acknowledge", `{}`, handle, nil)
+	missingIDs := fixture.request(http.MethodPost, "/v1/members/"+humanID+"/inbox:seen", `{}`, handle, nil)
 	if missingIDs.Code != http.StatusBadRequest {
 		t.Fatalf("missing acknowledge IDs status=%d body=%s", missingIDs.Code, missingIDs.Body.String())
 	}
@@ -629,7 +629,7 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	if response := fixture.request(http.MethodGet, "/v1/messages/"+message.Message.ID, "", operator, nil); response.Code != http.StatusOK {
 		t.Fatalf("message get status=%d body=%s", response.Code, response.Body.String())
 	}
-	acknowledged := fixture.request(http.MethodPost, "/v1/members/"+humanID+"/inbox:acknowledge",
+	acknowledged := fixture.request(http.MethodPost, "/v1/members/"+humanID+"/inbox:seen",
 		`{"ids":["`+message.Message.ID+`"]}`, operator, nil)
 	if acknowledged.Code != http.StatusOK {
 		t.Fatalf("acknowledge status=%d body=%s", acknowledged.Code, acknowledged.Body.String())

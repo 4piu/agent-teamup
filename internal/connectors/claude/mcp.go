@@ -233,7 +233,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	}
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{
 		RoomSnapshot: connector.roomSnapshot, ReadInstructions: connector.readInstructions, History: connector.history,
-		Inbox: connector.inbox, Message: connector.message, Send: connector.send, Acknowledge: connector.acknowledge,
+		Inbox: connector.inbox, Message: connector.message, Send: connector.send,
 		Leave: connector.leave, ReactAdd: connector.reactAdd, ReactRemove: connector.reactRemove, Reactions: connector.reactions,
 		QuestionSubmit: connector.questionSubmit, QuestionWithdraw: connector.questionWithdraw, QuestionBatches: connector.questionBatches,
 	})
@@ -663,10 +663,6 @@ func (connector *Connector) send(ctx context.Context, request *mcp.CallToolReque
 	return connector.receiptResultWithSettings(ctx, request, room, value, resolveSettings)
 }
 
-func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
-	return connector.mailboxEntry(ctx, request, "acknowledge", input)
-}
-
 func (connector *Connector) reactAdd(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReactInput) (*mcp.CallToolResult, any, error) {
 	return connector.mailboxEntry(ctx, request, connectorchat.ToolReactAdd, input)
 }
@@ -750,7 +746,7 @@ func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallT
 	// Acknowledging renders only its receipt: it needs no names, so it makes
 	// no snapshot read.
 	snapshot := map[string]any{}
-	if method != "acknowledge" {
+	if true {
 		if snapshot, err = room.Snapshot(ctx); err != nil {
 			return nil, nil, err
 		}

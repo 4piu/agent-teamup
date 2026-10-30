@@ -148,16 +148,16 @@ func TestProjectRootIsUsedForEveryDiscoveryAndDormantRead(t *testing.T) {
 	}
 }
 
-func TestMailboxSummaryIsSelfMemberOnlyAndPassive(t *testing.T) {
+func TestInboxIsSelfMemberOnlyAndFollowsCallerIntent(t *testing.T) {
 	room := testRoom(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-		if request.Method != http.MethodGet || request.URL.Path != "/v1/members/mem_test/inbox/summary" ||
+		if request.Method != http.MethodGet || request.URL.Path != "/v1/members/mem_test/inbox" ||
 			request.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentPassive {
 			t.Errorf("summary request: %s %s, intent=%q", request.Method, request.URL.Path, request.Header.Get(connectorchat.IntentHeader))
 		}
-		return responseWith(http.StatusOK, `{"unread_total":2,"unread_priority":1,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}`), nil
+		return responseWith(http.StatusOK, `{"unseen_total":2,"unseen_urgent":1,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}`), nil
 	})})
-	state, err := room.MailboxSummary(context.Background())
-	if err != nil || state.UnreadTotal != 2 || state.UnreadPriority != 1 {
+	state, err := room.Mailbox(connectorchat.Passive(context.Background()), connectorchat.MailboxRequest{})
+	if err != nil || state.UnseenTotal != 2 || state.UnseenUrgent != 1 {
 		t.Fatalf("state=%+v err=%v", state, err)
 	}
 	if err := room.StartWorker(nil); err == nil || !strings.Contains(err.Error(), "required") {

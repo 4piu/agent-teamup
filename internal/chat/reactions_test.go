@@ -468,7 +468,7 @@ func TestReactionIsAnEventWithoutMailboxChanges(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "reaction-agent")
 	sent := simplifiedSend(t, room, agent.Member.ID, "reaction-message", "urgent", "")
-	entries := queryCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries")
+	entries := queryCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts")
 	before, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, sent.Message.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -479,7 +479,7 @@ func TestReactionIsAnEventWithoutMailboxChanges(t *testing.T) {
 	if second.ReactionsSequence <= first.ReactionsSequence {
 		t.Fatalf("sequence not monotonic: %d then %d", first.ReactionsSequence, second.ReactionsSequence)
 	}
-	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries"); got != entries {
+	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts"); got != entries {
 		t.Fatalf("mailbox entries %d, want %d", got, entries)
 	}
 	after, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, sent.Message.ID)

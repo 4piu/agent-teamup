@@ -63,8 +63,7 @@ type canonicalMessageRequest struct {
 	// Absent for a send without a question batch, likewise.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
 	// Absent for a send without mentions, likewise.
-	Mentions       json.RawMessage `json:"mentions,omitempty"`
-	AcknowledgeIDs []string        `json:"acknowledge_ids,omitempty"`
+	Mentions json.RawMessage `json:"mentions,omitempty"`
 }
 
 type canonicalAttachment struct {
@@ -72,14 +71,6 @@ type canonicalAttachment struct {
 	MediaType string `json:"media_type"`
 	SizeBytes int64  `json:"size_bytes"`
 	SHA256    string `json:"sha256"`
-}
-
-// Store the complete repository projection, bypassing Message.MarshalJSON's
-// smaller historical log shape, so retries retain the original receipt.
-type storedSendMessage Message
-type sendAcknowledgmentReceipt struct {
-	Message         storedSendMessage
-	Acknowledgments []AckItem
 }
 
 type messageAdmission struct {
@@ -129,7 +120,7 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 		if _, deleting := r.deletingChannels[request.ChannelID]; deleting {
 			return ErrChannelBusy
 		}
-		replayed, found, err := r.findMessageReplay(ctx, tx, sender.ID, request.IdempotencyKey, prepared.digest, request.AcknowledgeIDs != nil)
+		replayed, found, err := r.findMessageReplay(ctx, tx, sender.ID, request.IdempotencyKey, prepared.digest)
 		if err != nil {
 			return err
 		}
@@ -216,11 +207,15 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	if request.QuestionBatch != nil && request.QuestionBatch.AnswererMemberID == admission.sender.ID {
 		return SendMessageResult{}, fmt.Errorf("%w: the question batch answerer cannot be its sender", ErrInvalidRequest)
 	}
-	channel, err := readableChannel(ctx, tx, viewerFromActor(admission.actor), request.ChannelID)
+	viewer := viewerFromActor(admission.actor)
+	if admission.actor.Role == "system" {
+		viewer.MemberID = prepared.recipients[0]
+	}
+	channel, err := readableChannel(ctx, tx, viewer, request.ChannelID)
 	if err != nil {
 		return SendMessageResult{}, err
 	}
-	if channel.Kind == "private_mail" {
+	if channel.Kind == "private_mail" && admission.actor.Role != "system" {
 		return SendMessageResult{}, ErrTeamupMail
 	}
 	var channelStatus string
@@ -261,7 +256,7 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 		if err != nil {
 			return SendMessageResult{}, fmt.Errorf("validate message recipient: %w", err)
 		}
-		if status != string(MemberActive) {
+		if status != string(MemberActive) && admission.actor.Role != "system" {
 			return SendMessageResult{}, ErrMemberDismissed
 		}
 	}
@@ -306,6 +301,9 @@ correlation_id, created_at_us, sender_session_id, reply_by_us) VALUES(?, ?, ?, ?
 		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro(), senderSession, replyByUS); err != nil {
 		return SendMessageResult{}, fmt.Errorf("insert message: %w", err)
 	}
+	if err := targetMessageEvent(ctx, tx, messageID, sequence); err != nil {
+		return SendMessageResult{}, err
+	}
 	for _, recipientID := range prepared.recipients {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO message_recipients(message_id, recipient_member_id, accepted_sequence) VALUES(?, ?, ?)", messageID, recipientID, sequence); err != nil {
 			return SendMessageResult{}, fmt.Errorf("insert message recipient: %w", err)
@@ -324,7 +322,7 @@ correlation_id, created_at_us, sender_session_id, reply_by_us) VALUES(?, ?, ?, ?
 	if err := insertMentionsTx(ctx, tx, messageID, request.Mentions, "author", nil, now.UnixMicro()); err != nil {
 		return SendMessageResult{}, err
 	}
-	if err := insertMailboxEntriesTx(ctx, tx, messageID, request.ChannelID, sequence, request.Priority, prepared.recipients); err != nil {
+	if err := insertMessageReceiptsTx(ctx, tx, messageID, sequence, prepared.recipients); err != nil {
 		return SendMessageResult{}, err
 	}
 	if request.ReplyToMessageID != "" {
@@ -348,17 +346,6 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 	if err != nil {
 		return SendMessageResult{}, err
 	}
-	if admission.bridge == nil && len(request.AcknowledgeIDs) > 0 {
-		result.Acknowledgments = make([]AckItem, 0, len(request.AcknowledgeIDs))
-		for _, id := range request.AcknowledgeIDs {
-			item, err := r.acknowledgeItemTx(ctx, tx, admission.actor, admission.sender.ID, id, now.UnixMicro())
-			if err != nil {
-				return SendMessageResult{}, err
-			}
-			result.Acknowledgments = append(result.Acknowledgments, item)
-		}
-
-	}
 	// A batch's receipt is measured with its largest fixed terminal metadata,
 	// so it still fits once the batch closes; answers are budgeted at submit.
 	// Mentions are measured with their current names, as loaded.
@@ -368,25 +355,12 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 		measured.QuestionBatch = &terminal
 	}
 	var encoded int64
-	if result.Acknowledgments != nil {
-		encoded, err = messagewire.SendReceiptBytes(measured, request.IdempotencyKey, result.Acknowledgments)
-	} else {
-		encoded, err = messagewire.SendReceiptBytes(measured, request.IdempotencyKey)
-	}
+	encoded, err = messagewire.SendReceiptBytes(measured, request.IdempotencyKey)
 	if err != nil {
 		return SendMessageResult{}, err
 	}
 	if encoded > r.settings.Get().MaxToolResultBytes {
 		return SendMessageResult{}, &ErrMessageTooLarge{Setting: "max_tool_result_bytes", Limit: r.settings.Get().MaxToolResultBytes, Size: encoded}
-	}
-	if result.Acknowledgments != nil {
-		body, err := json.Marshal(sendAcknowledgmentReceipt{storedSendMessage(result.Message), result.Acknowledgments})
-		if err != nil {
-			return SendMessageResult{}, fmt.Errorf("encode send acknowledgment receipt: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO message_send_receipts(message_id, result_json) VALUES(?, ?)`, messageID, string(body)); err != nil {
-			return SendMessageResult{}, fmt.Errorf("record send acknowledgment receipt: %w", err)
-		}
 	}
 	return result, nil
 }
@@ -449,13 +423,6 @@ event_sequence, service_id, represented_member_id) VALUES(?, ?, ?)`,
 }
 
 func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, error) {
-	if request.AcknowledgeIDs != nil {
-		ids, err := validateAcknowledgmentIDs(request.AcknowledgeIDs)
-		if err != nil {
-			return preparedMessageRequest{}, err
-		}
-		request.AcknowledgeIDs = ids
-	}
 	if err := identity.Validate(request.ChannelID, "chn"); err != nil {
 		return preparedMessageRequest{}, errors.New("invalid channel ID")
 	}
@@ -541,7 +508,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 		ContentFormat: request.ContentFormat, ContentText: request.ContentText,
 		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID, ReplyBy: request.ReplyBy, ReplyWithinMS: request.ReplyWithinMS,
 		Selector: selector, CorrelationID: request.CorrelationID, Attachments: attachments,
-		QuestionBatch: questionBatch, Mentions: mentions, AcknowledgeIDs: request.AcknowledgeIDs,
+		QuestionBatch: questionBatch, Mentions: mentions,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -722,7 +689,6 @@ func (r *Repository) findMessageReplay(
 	tx *sql.Tx,
 	senderID, key string,
 	digest [sha256.Size]byte,
-	withAcknowledgments bool,
 ) (SendMessageResult, bool, error) {
 	var storedDigest []byte
 	var messageID string
@@ -738,21 +704,6 @@ WHERE project_id = ? AND actor_scope = ? AND operation = 'message.create' AND id
 	}
 	if !bytes.Equal(storedDigest, digest[:]) {
 		return SendMessageResult{}, false, ErrIdempotencyConflict
-	}
-	if withAcknowledgments {
-		var body string
-		if err := tx.QueryRowContext(ctx, `SELECT result_json FROM message_send_receipts WHERE message_id = ?`, messageID).Scan(&body); err != nil {
-			return SendMessageResult{}, false, fmt.Errorf("read send acknowledgment receipt: %w", err)
-		}
-		var receipt sendAcknowledgmentReceipt
-		if err := json.Unmarshal([]byte(body), &receipt); err != nil {
-			return SendMessageResult{}, false, fmt.Errorf("decode send acknowledgment receipt: %w", err)
-		}
-		message := Message(receipt.Message)
-		if bytes.Equal(message.SelectorProvenance, []byte("null")) {
-			message.SelectorProvenance = nil
-		}
-		return SendMessageResult{Message: message, Acknowledgments: receipt.Acknowledgments}, true, nil
 	}
 	result, err := loadSendMessageResultTx(ctx, tx, senderID, messageID)
 	return result, true, err
@@ -889,11 +840,15 @@ func (r *Repository) appendMessageAcceptedEvent(
 	if err != nil {
 		return 0, err
 	}
+	var actorMember any = actor.MemberID
+	if actor.Role == "system" {
+		actorMember = nil
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(
 sequence, event_id, event_type, schema_version, committed_at_us, actor_role, actor_member_id,
 affected_entity_type, affected_entity_id, operation, idempotency_key, correlation_id, payload_json
 ) VALUES(?, ?, 'message.accepted', 1, ?, ?, ?, 'message', ?, 'message.create', ?, ?, ?)`,
-		sequence, eventID, committedAtUS, actor.Role, actor.MemberID, messageID,
+		sequence, eventID, committedAtUS, actor.Role, actorMember, messageID,
 		idempotencyKey, correlation, string(payload))
 	if err != nil {
 		return 0, fmt.Errorf("append message accepted event: %w", err)

@@ -44,7 +44,7 @@ func TestRawMailboxPageShrinksWithoutSkippingOrChangingFilters(t *testing.T) {
 		if limit > 2 {
 			return oversizedPageResponse(), nil
 		}
-		return responseWith(http.StatusOK, `{"messages":[{"id":"`+mailboxMessageID+`","accepted_sequence":43}],"notices":[],"has_more":true,"next_after_sequence":43,"unread_total":99}`), nil
+		return responseWith(http.StatusOK, `{"messages":[{"id":"`+mailboxMessageID+`","accepted_sequence":43}],"notices":[],"has_more":true,"next_after_sequence":43,"unseen_total":99}`), nil
 	})})
 	query := connectorchat.MailboxRequest{AfterSequence: 42, ChannelID: "chn_selected", Limit: 9}
 	page, err := room.Mailbox(connectorchat.Passive(context.Background()), query)

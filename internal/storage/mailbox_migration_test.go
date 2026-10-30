@@ -62,7 +62,7 @@ func TestMailboxMigrationDropsDeliveryStateAndKeepsHistory(t *testing.T) {
 	store := openMigrationTestStore(t, testProjectA, openPreMailboxFixture(t))
 	db := store.DB()
 
-	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 41)
+	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 42)
 	assertSingleInt(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
 	for _, table := range []string{"deliveries", "delivery_inputs", "delivery_input_deliveries",
 		"delivery_input_start_keys", "delivery_creation_sequences", "inbox_cursors", "dismissal_affected_deliveries"} {
@@ -72,16 +72,15 @@ func TestMailboxMigrationDropsDeliveryStateAndKeepsHistory(t *testing.T) {
 	// History stays; read tracking starts empty (P-2).
 	assertSingleInt(t, db, "SELECT count(*) FROM messages", 1)
 	assertSingleInt(t, db, "SELECT count(*) FROM message_recipients", 2)
-	assertSingleInt(t, db, "SELECT count(*) FROM mailbox_entries", 0)
-	assertSingleInt(t, db, "SELECT count(*) FROM mailbox_notices", 0)
+	assertSingleInt(t, db, "SELECT count(*) FROM message_receipts", 0)
+	assertSingleInt(t, db, "SELECT count(*) FROM sqlite_schema WHERE name IN ('mailbox_entries','mailbox_notices','message_send_receipts')", 0)
 
 	// Redelivery idempotency is gone; message idempotency survives.
 	assertSingleInt(t, db, "SELECT count(*) FROM idempotency_records", 1)
 	assertSingleText(t, db, "SELECT idempotency_key FROM idempotency_records", "send-1")
 
 	// The P1 dismissal keeps its recorded dispositions.
-	assertSingleText(t, db, "SELECT delivery_disposition || '/' || notice_disposition FROM member_dismissals WHERE dismissal_id = '"+
-		mailboxFixtureDismissal+"'", "p1_cancel_or_unknown/pending")
+	assertSingleText(t, db, "SELECT kind FROM member_dismissals WHERE dismissal_id = '"+mailboxFixtureDismissal+"'", "dismiss")
 }
 
 func TestMailboxMigrationMatchesFreshSchema(t *testing.T) {
@@ -91,26 +90,4 @@ func TestMailboxMigrationMatchesFreshSchema(t *testing.T) {
 	if want != got {
 		t.Fatalf("upgraded schema differs from fresh schema:\nfresh:\n%s\nupgraded:\n%s", want, got)
 	}
-}
-
-func TestMailboxNoticeSchemaIsIdempotentAndPermanent(t *testing.T) {
-	store := openTestStore(t, testProjectA, privateDBPath(t))
-	db := store.DB()
-	insertAgentMember(t, db, testMemberA, "notice-owner")
-	mustExec(t, db, `INSERT INTO durable_events(event_id, event_type, schema_version, committed_at_us, actor_role,
-affected_entity_type, affected_entity_id, payload_json)
-VALUES('evt_00000000000000000000000000', 'notice.created', 1, 1, 'system', 'notice', 'ntc_00000000000000000000000000', '{}'),
-      ('evt_00000000000000000000000004', 'notice.created', 1, 1, 'system', 'notice', 'ntc_00000000000000000000000004', '{}')`)
-	insert := `INSERT INTO mailbox_notices(notice_id, owner_member_id, sequence, kind, identity_key, body_json, state, created_at_us)
-VALUES(?, ?, ?, 'delivery_closed', ?, '{}', 'unread', 1)`
-	mustExec(t, db, insert, "ntc_00000000000000000000000000", testMemberA, 1, "delivery_closed:msg_a:mem_b")
-	// The identity key admits one notice, also through INSERT OR REPLACE.
-	expectConstraint(t, db, insert, "ntc_00000000000000000000000004", testMemberA, 2, "delivery_closed:msg_a:mem_b")
-	expectConstraint(t, db, `INSERT OR REPLACE INTO mailbox_notices(notice_id, owner_member_id, sequence, kind, identity_key,
-body_json, state, created_at_us) VALUES('ntc_00000000000000000000000004', ?, 2, 'delivery_closed', 'delivery_closed:msg_a:mem_b', '{}', 'unread', 1)`, testMemberA)
-	expectConstraint(t, db, `UPDATE mailbox_notices SET body_json = '{"x":1}'`)
-	expectConstraint(t, db, `UPDATE mailbox_notices SET state = 'acknowledged'`)
-	mustExec(t, db, `UPDATE mailbox_notices SET state = 'acknowledged', acknowledged_at_us = 2`)
-	expectConstraint(t, db, `UPDATE mailbox_notices SET state = 'unread', acknowledged_at_us = NULL`)
-	expectConstraint(t, db, `DELETE FROM mailbox_notices`)
 }

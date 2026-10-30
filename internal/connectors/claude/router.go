@@ -477,10 +477,6 @@ func addSessionRoomAdminTool[Input any](server *mcp.Server, router *Router, name
 		})
 }
 
-type sessionAcknowledgeInput struct {
-	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
-	connectorchat.AcknowledgeEntriesInput
-}
 type sessionReactInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
 	connectorchat.ReactInput
@@ -613,14 +609,7 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.send(ctx, request, input.SendRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "acknowledge", Description: connectorchat.MailboxToolDescription("acknowledge")},
-		func(ctx context.Context, request *mcp.CallToolRequest, input sessionAcknowledgeInput) (*mcp.CallToolResult, any, error) {
-			connector, err := router.resolve(input.SessionID)
-			if err != nil {
-				return nil, nil, err
-			}
-			return connector.acknowledge(ctx, request, input.AcknowledgeEntriesInput)
-		})
+
 	for _, name := range []string{connectorchat.ToolReactAdd, connectorchat.ToolReactRemove} {
 		mcp.AddTool(server, &mcp.Tool{Name: name, Description: connectorchat.ReactionToolDescription(name)},
 			func(ctx context.Context, request *mcp.CallToolRequest, input sessionReactInput) (*mcp.CallToolResult, any, error) {

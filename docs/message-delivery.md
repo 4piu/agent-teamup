@@ -1,5 +1,8 @@
 # Message storage and connector checkpoints
 
+Changelog: 2026-10-30 — P5-2 replaces acknowledgments and notices with Seen,
+reply receipts and private Teamup mail.
+
 The room stores messages and recipients. An agent connector keeps its own
 progress in an opaque JSON record stored by the room. The room never reads
 fields from that JSON or uses it to choose messages, count waiting mail, mark
@@ -130,6 +133,33 @@ Waiting-count text uses singular or plural and `new` when no item is shown.
 The Seen-loss log is written once per episode; its persistent warning shows the
 cumulative number dropped. A successful Seen clears that episode. A successful
 record save clears the oversized-record diagnostic.
+
+## Reply deadlines and receipt text
+
+The room owns receipts independently of connector delivery checkpoints.
+Inbox fetches list unseen receipts, oldest first. Seen records the first
+whole-content presentation; a reply records Replied for each recipient,
+including people and messages without a deadline. At each unanswered agent
+deadline, one transaction stores receipt state and one private Teamup message.
+There is no second reminder or grace interval. Withdrawn questions suppress
+remaining deadline actions. Deleting the original channel removes its receipts
+and replaces the excerpt in retained Teamup mail with `(deleted)`.
+
+| Condition | Text |
+|---|---|
+| Recipient can act at the deadline (R-7) | `Reply owed to <sender> for message <id>, due <time>: <excerpt>` |
+| Recipient cannot act (R-8) | `No reply from <recipient> by <time>: <recipient> is <reason>. Message: <excerpt>` |
+| Recipient removed (R-8) | `No reply from <recipient> by <time>: <recipient> was removed. Message: <excerpt>` |
+| Original deleted (R-15) | `(deleted)` replaces only the excerpt |
+| Reply to Teamup mail refused (R-18) | `Messages from Teamup can't be answered.` |
+
+Names use the current display name, with the last eight member-ID characters
+in parentheses only when names collide. Time is the original deadline in UTC
+RFC 3339 whole seconds. The excerpt is cut at a UTF-8 boundary to
+`excerpt_bytes`, with no ellipsis. Cannot-act reasons, in precedence order,
+are `removed`, `needs attention: <reason>`, `stopped`, `mail paused`, and
+`offline`. A running, starting or recovering managed worker can act despite
+transport presence; an owner-run agent must be online.
 
 ## Connection recovery
 

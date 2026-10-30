@@ -37,7 +37,7 @@ func TestRenderReactionsLine(t *testing.T) {
 	line := "Reactions: \U0001F44D 4 (Other, Sender, Me, +1) · ✅ 1 (unlisted member)\n"
 	attachment := strings.Index(result.Text, "[attachment att_1")
 	reactions := strings.Index(result.Text, line)
-	read := strings.Index(result.Text, "Read: Other.")
+	read := strings.Index(result.Text, "Seen: Other.")
 	if attachment < 0 || reactions < attachment || read < reactions {
 		t.Fatalf("reactions line missing or out of place:\n%s", result.Text)
 	}

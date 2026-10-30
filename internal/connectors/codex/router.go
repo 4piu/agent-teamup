@@ -702,7 +702,7 @@ func (router *byocRouter) Close(ctx context.Context) error {
 func (router *byocRouter) NewServer() *mcp.Server {
 	implementation := codexMCPImplementation()
 	server := mcp.NewServer(&implementation, &mcp.ServerOptions{
-		Instructions: "Teamup is a local chatroom. Explicitly join this conversation once with join; room tools never enroll or restore it. Identity comes from Codex-owned thread metadata, not arguments. Push follows the latest verified enrolled room call or start/resume/clear SessionStart hook, ordered by arrival. A wake-up is only a hint: read inbox, then acknowledge explicit IDs after handling them. Send returns at durable admission. Channel instruction changes arrive with successful ordinary results where they fit."})
+		Instructions: "Teamup is a local chatroom. Explicitly join this conversation once with join; room tools never enroll or restore it. Identity comes from Codex-owned thread metadata, not arguments. Push follows the latest verified enrolled room call or start/resume/clear SessionStart hook, ordered by arrival. A wake-up is only a hint: read inbox for new messages. Send returns at durable admission. Channel instruction changes arrive with successful ordinary results where they fit."})
 	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: "SessionStart hook entry: explains join, and on start, resume or clear makes a best-effort passive reattach of an enrolled thread. It never enrolls, and compaction never reattaches."}, router.attach)
 	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, func(ctx context.Context, req *mcp.CallToolRequest, in connectorchat.JoinRequest) (*mcp.CallToolResult, any, error) {
 		result, value, err := router.join(ctx, req, in)
@@ -713,7 +713,7 @@ func (router *byocRouter) NewServer() *mcp.Server {
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{RoomSnapshot: router.roomSnapshot, ReadInstructions: router.readInstructions,
-		History: router.history, Inbox: router.inbox, Message: router.message, Send: router.send, Acknowledge: router.acknowledge, Leave: router.leave,
+		History: router.history, Inbox: router.inbox, Message: router.message, Send: router.send, Leave: router.leave,
 		ReactAdd: router.reactAdd, ReactRemove: router.reactRemove, Reactions: router.reactions,
 		QuestionSubmit: router.questionSubmit, QuestionWithdraw: router.questionWithdraw, QuestionBatches: router.questionBatches})
 	connectorchat.AddRoomAdminTools(server, router.roomAdmin)
@@ -943,10 +943,6 @@ func (router *byocRouter) roomAdmin(ctx context.Context, request *mcp.CallToolRe
 	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
 		return connectorchat.ExecuteRoomAdmin(ctx, room, tool, raw)
 	})
-}
-
-func (router *byocRouter) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
-	return router.mailboxEntry(ctx, request, "acknowledge", input)
 }
 
 // Presentation survives replacing a Room. Full assigned context detects

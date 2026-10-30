@@ -54,10 +54,10 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	defer session.Close()
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil || len(listed.Tools) != 22 {
+	if err != nil || len(listed.Tools) != 21 {
 		t.Fatalf("listed tools=%+v err=%v", listed, err)
 	}
-	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave", "create_channel", "update_channel", "set_instruction", "set_channel_agents", "archive_channel", "worker_conversation", "worker_message",
+	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "leave", "create_channel", "update_channel", "set_instruction", "set_channel_agents", "archive_channel", "worker_conversation", "worker_message",
 		"react_add", "react_remove", "reactions", "question_batch_submit", "question_batch_withdraw", "question_batches")
 	for _, tool := range listed.Tools {
 		if tool.Name == "read_instructions" {
@@ -103,7 +103,7 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 			if within, _ := schema.Properties["reply_within_ms"].(map[string]any); within == nil || within["minimum"] != float64(1) {
 				t.Fatalf("send schema reply_within_ms minimum is not 1: %s", data)
 			}
-			if !strings.Contains(tool.Description, "urgent requests") || !strings.Contains(tool.Description, "low waits") {
+			if !strings.Contains(tool.Description, "Returns when the server durably admits it") || !strings.Contains(tool.Description, "mail lands with the recipient's next batch") {
 				t.Fatalf("send description is stale: %s", tool.Description)
 			}
 		}
