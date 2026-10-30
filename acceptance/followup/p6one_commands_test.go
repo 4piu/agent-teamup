@@ -88,7 +88,7 @@ func TestP6F9HostOffline(t *testing.T) {
 	r.completeCreate(c)
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
-		"context": nil, "quota": []any{}, "recovering_since": nil,
+		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
 		t.Fatalf("worker report = %d %s", rep.Status, rep.Body)
@@ -144,7 +144,7 @@ func (r *p6Room) reportRunning(h *fakeHost, member string) {
 	r.f.t.Helper()
 	rep := h.call(http.MethodPut, "/v1/hosts/self/workers/"+member, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
-		"context": nil, "quota": []any{}, "recovering_since": nil,
+		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
 		r.f.t.Fatalf("worker report from %s = %d %s, want 204", h.pluginID, rep.Status, rep.Body)

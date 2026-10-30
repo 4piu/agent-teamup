@@ -29,7 +29,7 @@ func (r *p6Room) rebindWorker(c p6Created, value string) {
 	r.f.t.Helper()
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 		"adapter": "claude-stream-json", "state": "starting", "sub_state": nil, "reason": nil, "model": p6Model, "effort": "medium",
-		"context": nil, "quota": []any{}, "recovering_since": nil,
+		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 		"rebind": map[string]any{"command_id": c.Command.CommandID, "subject": map[string]any{"namespace": p6Namespace, "value": value}},
 	})
 	if rep.Status != http.StatusNoContent {

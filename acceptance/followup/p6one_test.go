@@ -631,7 +631,7 @@ func TestP6I8WorkerAdapterField(t *testing.T) {
 	c := r.create("i8-worker")
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
-		"context": nil, "quota": []any{}, "recovering_since": nil,
+		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
 		t.Fatalf("worker report = %d %s, want 204", rep.Status, rep.Body)

@@ -20,7 +20,7 @@ const p6UnknownMember = "mem_00000000000000000000000000"
 func p6Report(state string, subState any, rebind map[string]any) map[string]any {
 	body := map[string]any{
 		"adapter": "claude-stream-json", "state": state, "sub_state": subState, "reason": nil, "model": p6Model, "effort": "medium",
-		"context": nil, "quota": []any{}, "recovering_since": nil,
+		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 	}
 	if rebind != nil {
 		body["rebind"] = rebind
