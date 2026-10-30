@@ -197,6 +197,63 @@ func (a *failingCatalogApp) Capabilities(context.Context) (adapter.Capabilities,
 	a.reads++
 	return adapter.Capabilities{}, errors.New("probe unavailable")
 }
+
+type staticControlApp struct {
+	failingCatalogApp
+	effects []string
+}
+
+func (*staticControlApp) Static() adapter.Capabilities {
+	return adapter.Capabilities{Compact: true, AbortTurn: true, ChangeModel: true, RemoveOptions: []string{"keep"}}
+}
+func (a *staticControlApp) Compact(context.Context, adapter.Subject) error {
+	a.effects = append(a.effects, "compact")
+	return nil
+}
+func (a *staticControlApp) AbortTurn(context.Context, adapter.Subject) error {
+	a.effects = append(a.effects, "stop_task")
+	return nil
+}
+func TestStaticControlsDoNotReadFailingModelCatalog(t *testing.T) {
+	for _, kind := range []string{"compact", "stop_task", "change_model"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := openActorStore(t)
+			w := sampleWorker()
+			w.State, w.RunSwitch = "running", "run"
+			w.SubState, w.Model = stringPtr("idle"), stringPtr("old")
+			if kind == "stop_task" {
+				w.SubState = stringPtr("busy")
+			}
+			if err := s.save(ctx, &w, nil); err != nil {
+				t.Fatal(err)
+			}
+			app := &staticControlApp{}
+			room := &actorRoom{}
+			a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "OpenCode"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			c := cmd(kind, kind)
+			if kind == "change_model" {
+				c.Args = json.RawMessage(`{"model":"new","effort":null}`)
+			}
+			mustEvent(t, a, ActorEvent{Command: &c})
+			room.mu.Lock()
+			defer room.mu.Unlock()
+			result := room.results[c.ID]
+			if kind == "change_model" {
+				if result.Outcome != "refused" || result.Text != "Couldn't read OpenCode's models right now. Try again." || app.reads != 1 || len(app.effects) != 0 || len(app.settings) != 0 {
+					t.Fatal(result, app.reads, app.effects, app.settings)
+				}
+			} else if result.Outcome != "done" || app.reads != 0 || len(app.effects) != 1 || app.effects[0] != kind {
+				t.Fatal(result, app.reads, app.effects)
+			}
+		})
+	}
+}
+
 func TestModelCatalogFailureHasExactRefusalAndNoEffect(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openActorStore(t)
@@ -269,7 +326,7 @@ func TestUnchangedModelPairCompletesWithoutNativeCallOrJournal(t *testing.T) {
 }
 
 func (*nativeActorApp) Static() adapter.Capabilities {
-	return adapter.Capabilities{RemoveOptions: []string{"keep"}}
+	return adapter.Capabilities{ChangeModel: true, RemoveOptions: []string{"keep"}}
 }
 func (*nativeActorApp) Candidates(context.Context) ([]adapter.Candidate, error) {
 	return []adapter.Candidate{}, nil

@@ -715,7 +715,6 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 				reason = "conversation_unavailable"
 			}
 		}
-		var capsErr error
 		refusal, err := admitCommand(a.worker.State, value(a.worker.SubState), reason, c.Kind, func(kind string) string {
 			if a.options.CapabilityRefusal != nil {
 				return a.options.CapabilityRefusal(kind)
@@ -732,21 +731,13 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 			if kind != "compact" && kind != "stop_task" && kind != "change_model" {
 				return ""
 			}
-			caps, e := a.capabilities(ctx)
-			capsErr = e
-			if e != nil {
-				return ""
-			}
-			return adapterCapabilityRefusal(caps, a.options.AppName, kind)
+			return adapterCapabilityRefusal(a.app.Static(), a.options.AppName, kind)
 		})
 		if err != nil {
 			return err
 		}
 		if refusal != "" {
 			return a.recordRefusal(ctx, c, refusal)
-		}
-		if capsErr != nil {
-			return a.recordRefusal(ctx, c, fmt.Sprintf("Couldn't read %s's models right now. Try again.", a.options.AppName))
 		}
 	}
 	if c.Kind == "remove" {
