@@ -54,29 +54,7 @@ func PlanBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error
 	return planBootstrap(projectRoot, executable, roomID)
 }
 
-// PlanManagedBootstrap installs the manager-owned plugin without a BYOC room
-// pin; manager admission independently binds its native conversation.
-func PlanManagedBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
-	if executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
-		executable = managedCoreExecutable
-	}
-	plan, err := planBootstrap(projectRoot, executable, "")
-	if err != nil {
-		return BootstrapPlan{}, err
-	}
-	// BYOC and managed OpenCode use the same project plugin. Its managed-mode
-	// branch does not need to remove a valid BYOC room pin, and the manager
-	// never writes into the owner's project: an existing copy is refreshed only
-	// by PlanRefresh, at install.
-	if plan.Changes[0].Existed {
-		plan.Changes[0].After = append([]byte(nil), plan.Changes[0].Before...)
-	}
-	return plan, nil
-}
 
-// PlanRefresh plans the install-time refresh of an existing Teamup-owned plugin to this bundle's source. The copy keeps
-// its own executable and room pin. It plans nothing (ok false) when the project has no owned plugin, so a project that
-// is not bootstrapped is never written; ApplyBootstrap writes only if the bytes differ, atomically.
 func PlanRefresh(projectRoot string) (BootstrapPlan, bool, error) {
 	if !filepath.IsAbs(projectRoot) {
 		return BootstrapPlan{}, false, errors.New("project root must be an absolute path")

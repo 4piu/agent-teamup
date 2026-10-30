@@ -41,7 +41,7 @@ type ExecutionEvent struct {
 // reports prompt and run events until ctx ends or the stream breaks. The
 // returned error is nil only when ctx ended; a stream that ended or broke is
 // an error, so the caller can tell a lost connection from a stopped watch.
-func (controller *Controller) WatchExecutions(ctx context.Context, handle func(ExecutionEvent)) error {
+func (controller *Controller) WatchExecutions(ctx context.Context, ready func(), handle func(ExecutionEvent)) error {
 	endpoint := *controller.baseURL
 	endpoint.Path = "/api/event"
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
@@ -63,12 +63,13 @@ func (controller *Controller) WatchExecutions(ctx context.Context, handle func(E
 	if response.StatusCode != http.StatusOK {
 		return &httpStatusError{status: response.StatusCode}
 	}
-	return readEvents(ctx, response.Body, handle)
+	return readEvents(ctx, response.Body, ready, handle)
 }
 
-func readEvents(ctx context.Context, body io.Reader, handle func(ExecutionEvent)) error {
+func readEvents(ctx context.Context, body io.Reader, ready func(), handle func(ExecutionEvent)) error {
 	reader := bufio.NewReaderSize(body, 64<<10)
 	var data bytes.Buffer
+	connected := false
 	for {
 		line, err := readBoundedLine(reader)
 		if err != nil {
@@ -83,8 +84,19 @@ func readEvents(ctx context.Context, body io.Reader, handle func(ExecutionEvent)
 		switch {
 		case line == "":
 			if data.Len() > 0 {
-				if event, ok := parseExecutionEvent(data.Bytes()); ok {
-					handle(event)
+				var frame struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(data.Bytes(), &frame) == nil && frame.Type == "server.connected" && !connected {
+					connected = true
+					if ready != nil {
+						ready()
+					}
+				}
+				if connected {
+					if event, ok := parseExecutionEvent(data.Bytes()); ok {
+						handle(event)
+					}
 				}
 				data.Reset()
 			}

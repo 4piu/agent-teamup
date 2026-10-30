@@ -26,6 +26,11 @@
       "adapter_id": "codex-app-server",
       "adapter_version": "1",
       "subject_namespace": "codex"
+    },
+    {
+      "adapter_id": "opencode-service",
+      "adapter_version": "1",
+      "subject_namespace": "opencode"
     }
   ],
   "operations": []

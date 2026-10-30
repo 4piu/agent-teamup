@@ -910,7 +910,7 @@ func TestInflightDuplicateIsDroppedBeforeQueueAdmission(t *testing.T) {
 }
 
 func (*actorApp) Static() adapter.Capabilities {
-	return adapter.Capabilities{RemoveOptions: []string{"keep"}}
+	return adapter.Capabilities{RemoveOptions: []string{"keep", "delete"}}
 }
 func (*actorApp) Candidates(context.Context) ([]adapter.Candidate, error) {
 	return []adapter.Candidate{}, nil

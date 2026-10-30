@@ -22,7 +22,6 @@ const join = { idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,1
 const snapshotCursor = object({ kind: { type: "string", enum: ["member", "channel"] }, after_id: { type: "string" }, through_sequence: integer, after_cohort_member_id: { type: "string" } }, ["kind", "after_id", "through_sequence"]);
 const instructions = { room: { type: "boolean" }, channel_id: { type: "string" }, revision: { type: "integer", minimum: 1 }, after_channel_id: { type: "string" } };
 const instructionsSchema = { ...object(instructions), not: { required: ["room"], properties: { room: { const: true } }, anyOf: [{ required: ["channel_id"] }, { required: ["revision"] }, { required: ["after_channel_id"] }] } };
-const managedMode = process.env.TEAMUP_OPENCODE_MANAGED === "1";
 
 function boundedError(value) {
   return String(value).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, maxErrorBytes);
@@ -48,8 +47,7 @@ export default {
 	// Host-owned state survives every ensureBridge child replacement.
 	const memberships = new Map();
 	const childGenerations = new Map();
-	const managedContexts = new Map();
-    const starting = new Map();
+	    const starting = new Map();
     const registrations = [];
     const eventAbort = new AbortController();
     let closing = false;
@@ -78,7 +76,7 @@ export default {
         void this.ready.catch(() => {});
         this.child = spawn(teamupExecutable, ["connector", "opencode", "bridge"], {
           cwd: projectRoot,
-		  env: managedMode ? { ...process.env, TEAMUP_MANAGED_CONTEXT: JSON.stringify(managedContexts.get(sessionID)) } : process.env,
+		  env: process.env,
           stdio: ["pipe", "pipe", "pipe"],
         });
         this.startupTimer = setTimeout(() => this.stop(new Error("Teamup connector did not become ready within 5 seconds")), 5000);
@@ -99,7 +97,7 @@ export default {
           version: 1,
           kind: "hello",
           payload: { session_id: sessionID, project_root: projectRoot, plugin_pid: process.pid, expected_room_id: expectedTeamupRoomID,
-			child_generation: this.generation, ...(managedMode ? {} : { pinned_member: memberships.get(sessionID) }) },
+			child_generation: this.generation, pinned_member: memberships.get(sessionID) },
         });
       }
 
@@ -175,10 +173,10 @@ export default {
             this.pingTimer.unref();
             // An attached bridge reads once when ready: a managed one always
             // is; a BYOC one only if this conversation already joined.
-            if (managedMode || memberships.has(this.sessionID)) wantRuntime(this);
+            if (memberships.has(this.sessionID)) wantRuntime(this);
             continue;
           }
-          if (this.readyState && !managedMode && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
+          if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
               frame.version === 1 && frame.kind === "event" && frame.method === "mail.land") {
             const land = frame.payload;
             if (!hasExactKeys(land, ["batch_id", "prompt", "delivery"]) ||
@@ -196,7 +194,7 @@ export default {
 				!Number.isSafeInteger(value.child_generation) || value.child_generation !== this.generation ||
 				typeof value.fresh_join !== "boolean" || !hasExactKeys(value.pinned_member, ["member_id", "authority_epoch"]) ||
 				!/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(value.pinned_member.member_id) ||
-				!Number.isSafeInteger(value.pinned_member.authority_epoch) || value.pinned_member.authority_epoch < 1 || managedMode) {
+				!Number.isSafeInteger(value.pinned_member.authority_epoch) || value.pinned_member.authority_epoch < 1) {
 			  this.stop(new Error("Teamup connector sent invalid membership evidence")); return;
 			}
 			// Old children cannot undo a fresh explicit join in the current child.
@@ -418,10 +416,6 @@ export default {
     }
 
     async function ensureBridge(sessionID, strict = true) {
-	  if (managedMode && !managedContexts.has(sessionID)) {
-		if (strict) throw new Error("The exact managed acquisition is not armed for room attachment");
-		return undefined;
-	  }
       if (!eventHealthy) throw new Error("Teamup OpenCode event observation is unavailable until the plugin reloads");
       const existing = bridges.get(sessionID);
       if (existing && !existing.stopping) {
@@ -468,7 +462,7 @@ export default {
           if (!validSessionID(sessionID)) continue;
           const bridge = bridges.get(sessionID);
           if (!bridge) continue;
-          if (!managedMode && event.type === "session.inbox.enqueued" && typeof event.data.inboxID === "string") {
+          if (event.type === "session.inbox.enqueued" && typeof event.data.inboxID === "string") {
             console.warn("Teamup: OpenCode inbox enqueued " + boundedError(event.data.inboxID) + " in " + sessionID);
           } else if (event.type === "session.execution.started") {
             bridge.signal("working");
@@ -497,56 +491,13 @@ export default {
       } catch {}
     }));
 
-    if (managedMode) {
-      registrations.push(await ctx.rpc.register({
-        id: "teamup",
-        methods: {
-          attach: {
-            input: object({ session_id: { type: "string" }, managed_context: { type: "object" } }, ["session_id", "managed_context"]),
-            output: object({ member_id: { type: "string" }, native_subject: { type: "string" }, error: object({ code: { type: "string" } }, ["code"]) }, []),
-          },
-          drain: {
-            input: object({ session_id: { type: "string" } }, ["session_id"]),
-            output: object({ drained: { type: "boolean" }, native_subject: { type: "string" } }, ["drained", "native_subject"]),
-          },
-        },
-        events: {},
-      }, {
-        attach: async (input) => {
-		  const managed = input.managed_context;
-		  if (!managed || managed.subject_namespace !== "opencode" || managed.subject_value !== input.session_id || typeof managed.session_handle !== "string" || !managed.session_handle || managed.owner?.control_mode !== "managed" || !managed.owner.binding_id || !managed.owner.acquisition_id || !Number.isSafeInteger(managed.owner.revision) || managed.owner.revision < 1) throw new Error("Invalid managed OpenCode bootstrap context");
-		  const old = managedContexts.get(input.session_id);
-		  if (old && ["control_mode", "service_id", "enablement_revision", "binding_id", "acquisition_id", "revision"].some((field) => old.owner[field] !== managed.owner[field])) throw new Error("The managed OpenCode acquisition changed");
-		  managedContexts.set(input.session_id, managed);
-          // A definite connect failure is a typed reply, not a thrown error: OpenCode turns a thrown error into an
-          // opaque HTTP 500, which the manager can only treat as an unknown outcome.
-          let identity;
-          try {
-            const bridge = await ensureBridge(input.session_id, true);
-            identity = await bridge.request("bridge.identity", {});
-          } catch {
-            return { error: { code: "connect_failed" } };
-          }
-          // The bridge's identity is exactly {member_id, native_subject, authority_epoch}; the epoch is only shape-checked
-          // here (core and the bridge fence it), and attach still returns the two declared keys to the manager. Contract
-          // tests run this plugin against the real bridge reply so the two cannot drift apart unnoticed.
-          if (!hasExactKeys(identity, ["member_id", "native_subject", "authority_epoch"]) || typeof identity.member_id !== "string" ||
-              identity.member_id.length === 0 || identity.native_subject !== input.session_id ||
-              !Number.isSafeInteger(identity.authority_epoch) || identity.authority_epoch < 1) {
-            return { error: { code: "identity_mismatch" } };
-          }
-          return { member_id: identity.member_id, native_subject: identity.native_subject };
-        },
-      }));
-    }
-
     registrations.push(await ctx.tool.transform((editor) => {
       editor.namespace({ name: "teamup", description: "Communicate through the project Teamup room. Recipients and delivery behavior are explicit." });
       const add = (name, description, input, method = name) => editor.add({
         name, description, input, options: { namespace: "teamup" },
         execute: (args, context) => invokeTeamup(method, args, context),
       });
-      if (!managedMode) add("join", "Join this OpenCode conversation to the Teamup room deliberately, once. Use a new idempotency_key, and reuse it only to retry the same join. session_id is optional and must equal this conversation's ID.", object(join, ["idempotency_key"]));
+      add("join", "Join this OpenCode conversation to the Teamup room deliberately, once. Use a new idempotency_key, and reuse it only to retry the same join. session_id is optional and must equal this conversation's ID.", object(join, ["idempotency_key"]));
       add("status", "Report this conversation's Teamup identity and presence. An unjoined conversation is told to join.", object({}));
       add("read_instructions", "Use room:true to read the whole current room policy only (no channel_id, revision or after_channel_id). Otherwise read assigned channel instructions. Follow after_channel_id for further pages, or use channel_id and its expected revision to read one whole instruction. A changed revision or removal is explicit; instructions are never silently excerpted.", instructionsSchema);
       add("room_snapshot", "List Teamup members then channels in ID order, with presence, cohorts and instruction revision references. A member's presence says whether it is connected; its activity is the last observed state, with observed_at when that was observed (not how long it has lasted) and historical marking an earlier session's observation; unknown without observed_at means nothing was reported yet. runtime summarizes an agent's model, context use, limit windows, branch, running subagents, compaction and title, each with its own observed_at and historical. Results page by the configured byte budget; follow the returned cursor. Pages can reflect room changes.", object({ cursor: snapshotCursor }));

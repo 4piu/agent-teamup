@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"syscall"
 
@@ -334,6 +335,22 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 }
 
 func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 2 && args[0] == "mcp" && args[1] == "--managed" {
+		launch, err := managedlink.FromEnvironment(os.Getenv, "opencode", func(s string) bool { return regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`).MatchString(s) })
+		if err == nil && launch == nil {
+			err = errors.New("Managed OpenCode needs the host's launch environment.")
+		}
+		if err == nil {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			err = teamupopencode.RunManagedMCP(ctx, stdin, stdout, *launch)
+		}
+		if err != nil && !errors.Is(err, context.Canceled) {
+			return commandError(stderr, "run managed OpenCode connector", err)
+		}
+		return ExitOK
+	}
+
 	if len(args) < 1 {
 		return connectorHarnessUsage(stderr, "opencode")
 	}

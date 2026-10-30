@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +27,7 @@ type persistentFakeRoom struct {
 	seen         []string
 	inbox        []map[string]any
 	generation   uint64
+	settingsErr  error
 }
 
 func newPersistentFakeRoom(attachment connectorchat.Attachment) *persistentFakeRoom {
@@ -35,8 +35,8 @@ func newPersistentFakeRoom(attachment connectorchat.Attachment) *persistentFakeR
 }
 
 func (*persistentFakeRoom) EnsureConnected(context.Context) error { return nil }
-func (*persistentFakeRoom) PresentationSettings(context.Context) (settings.Settings, error) {
-	return settings.Defaults(), nil
+func (r *persistentFakeRoom) PresentationSettings(context.Context) (settings.Settings, error) {
+	return settings.Defaults(), r.settingsErr
 }
 func (r *persistentFakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorchat.MailboxSeen, error) {
 	r.mu.Lock()
@@ -107,8 +107,8 @@ func inboxMessage(id string) map[string]any {
 }
 
 func TestRetiredReplyReturnsReinstallErrorWithoutRoomUse(t *testing.T) {
-	bridge := &managedBridge{}
-	response := handleBridgeRequest(context.Background(), bridge, bridgeFrame{Version: 1, Kind: "request", ID: "retired", Method: "chat.reply", Payload: json.RawMessage(`{}`)})
+	bridge := &presentedToolFixture{}
+	response := handlePresentedRequest(context.Background(), bridge, bridgeFrame{Version: 1, Kind: "request", ID: "retired", Method: "chat.reply", Payload: json.RawMessage(`{}`)})
 	if response.Error == nil || response.Error.Code != "unsupported_method" || !strings.Contains(response.Error.Message, "reinstall") || response.ID != "retired" {
 		t.Fatalf("retired method response = %+v", response)
 	}
@@ -116,9 +116,9 @@ func TestRetiredReplyReturnsReinstallErrorWithoutRoomUse(t *testing.T) {
 
 // The receipt-era private methods are gone: nothing reports a native outcome.
 func TestBridgeRefusesRetiredNativeReportMethods(t *testing.T) {
-	bridge := &managedBridge{}
+	bridge := &presentedToolFixture{}
 	for _, method := range []string{"delivery." + "claim", "delivery.effect_started", "delivery." + "finish", "chat.send_" + "budget"} {
-		response := handleBridgeRequest(context.Background(), bridge, bridgeFrame{Version: 1, Kind: "request", ID: "old", Method: method, Payload: json.RawMessage(`{}`)})
+		response := handlePresentedRequest(context.Background(), bridge, bridgeFrame{Version: 1, Kind: "request", ID: "old", Method: method, Payload: json.RawMessage(`{}`)})
 		if response.Error == nil || response.Error.Code != "unsupported_method" {
 			t.Fatalf("%s = %+v", method, response)
 		}
@@ -127,61 +127,6 @@ func TestBridgeRefusesRetiredNativeReportMethods(t *testing.T) {
 
 // runManaged drives runBridge with requests, then stops it once every
 // response (and the wanted number of events) arrived.
-func runManaged(t *testing.T, r *persistentFakeRoom, requests []string, wantedEvents int) (map[string]bridgeFrame, []bridgeFrame) {
-	t.Helper()
-	root, err := canonicalDirectory(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	inputReader, inputWriter := io.Pipe()
-	outputReader, outputWriter := io.Pipe()
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d,"child_generation":1}}`, testSessionID, root, os.Getppid())
-	done := make(chan error, 1)
-	go func() {
-		done <- runBridge(context.Background(), inputReader, outputWriter, func(_ context.Context, subject, _ string) (persistentRoom, error) {
-			if subject != testSessionID {
-				t.Errorf("subject=%s", subject)
-			}
-			return r, nil
-		}, false)
-		_ = outputWriter.Close()
-	}()
-	go func() {
-		_, _ = io.WriteString(inputWriter, hello+"\n")
-		for _, request := range requests {
-			_, _ = io.WriteString(inputWriter, request+"\n")
-		}
-	}()
-	decoder := newBridgeDecoder(outputReader)
-	var ready bridgeFrame
-	if err := decoder.decode(&ready); err != nil || ready.Method != "bridge.ready" {
-		t.Fatalf("ready=%+v err=%v", ready, err)
-	}
-	responses := map[string]bridgeFrame{}
-	var events []bridgeFrame
-	for len(responses) < len(requests) || len(events) < wantedEvents {
-		var frame bridgeFrame
-		if err := decoder.decode(&frame); err != nil {
-			t.Fatal(err)
-		}
-		if frame.Kind == "event" {
-			events = append(events, frame)
-			continue
-		}
-		responses[frame.ID] = frame
-	}
-	go func() { _, _ = io.WriteString(inputWriter, `{"version":1,"kind":"goodbye"}`+"\n") }()
-	go func() { _, _ = io.Copy(io.Discard, outputReader) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("managed bridge did not stop")
-	}
-	return responses, events
-}
 
 func request(id, method, payload string) string {
 	return fmt.Sprintf(`{"version":1,"kind":"request","id":%q,"method":%q,"payload":%s}`, id, method, payload)
@@ -199,39 +144,12 @@ func responseText(t *testing.T, frame bridgeFrame) string {
 	return text
 }
 
-func TestRunBridgeBindsExactPluginIdentityAndServesPersistentTools(t *testing.T) {
-	r := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 7, NativeSubject: testSessionID})
-	responses, _ := runManaged(t, r, []string{request("identity", "bridge.identity", `{}`), request("status", "chat.status", `{}`)}, 0)
-	var identity map[string]any
-	if err := json.Unmarshal(responses["identity"].Payload, &identity); err != nil {
-		t.Fatal(err)
-	}
-	if identity["native_subject"] != testSessionID || identity["authority_epoch"] != float64(7) || r.closed != 1 {
-		t.Fatalf("identity=%+v closed=%d", identity, r.closed)
-	}
-	status := responseText(t, responses["status"])
-	if !strings.Contains(status, `"member_id":"mem_00000000000000000000000004"`) || strings.Contains(status, "channel_ids") || strings.Contains(status, "delivery_methods") {
-		t.Fatalf("status = %s", status)
-	}
-}
-
 func TestManagedBridgePresentsInstructionsWithTheFirstToolResult(t *testing.T) {
 	instructions := []connectorchat.Instruction{{ChannelID: testChannelID, Text: "coordinate carefully", Revision: 1}}
 	r := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 1, NativeSubject: testSessionID, Instructions: instructions})
 	messageID := "msg_00000000000000000000000040"
 	r.inbox = []map[string]any{inboxMessage(messageID)}
-	responses, _ := runManaged(t, r, []string{request("onboard", "chat.onboard", `{}`)}, 0)
-	var onboard map[string]any
-	if err := json.Unmarshal(responses["onboard"].Payload, &onboard); err != nil || strings.Contains(string(responses["onboard"].Payload), "coordinate") {
-		t.Fatalf("onboard = %s", responses["onboard"].Payload)
-	}
-	if hint, _ := onboard["hint"].(string); !strings.Contains(hint, "send a Teamup message to the room's human member") || !strings.Contains(hint, "built-in ask-the-user tool") {
-		t.Fatalf("managed onboard hint omits the ask-the-user guidance: %q", hint)
-	}
-	bridge := &managedBridge{room: r}
-	if _, err := bridge.dispatch(context.Background(), "chat.onboard", json.RawMessage(`{}`)); err != nil {
-		t.Fatal(err)
-	}
+	bridge := &presentedToolFixture{room: r}
 	first, err := bridge.dispatch(context.Background(), "chat.inbox", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -249,37 +167,6 @@ func TestManagedBridgePresentsInstructionsWithTheFirstToolResult(t *testing.T) {
 	}
 	if len(r.seen) != 2 || r.seen[0] != messageID || r.seen[1] != messageID {
 		t.Fatalf("presented IDs not reported seen: %v", r.seen)
-	}
-}
-
-func TestRunBridgeRejectsWrongLauncher(t *testing.T) {
-	root, err := canonicalDirectory(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d,"child_generation":1}}`, testSessionID, root, os.Getppid()+1)
-	err = runBridge(context.Background(), strings.NewReader(hello+"\n"), io.Discard, func(context.Context, string, string) (persistentRoom, error) {
-		t.Fatal("factory called")
-		return nil, nil
-	}, false)
-	if err == nil || !strings.Contains(err.Error(), "launcher") {
-		t.Fatalf("error=%v", err)
-	}
-}
-
-func TestBridgeNativeStatusUsesEvidenceNotAttachment(t *testing.T) {
-	r := newPersistentFakeRoom(connectorchat.Attachment{})
-	bridge := &managedBridge{room: r}
-	for _, kind := range []string{"working", "idle", "unknown"} {
-		if _, err := bridge.dispatch(context.Background(), "session.signal", json.RawMessage(fmt.Sprintf(`{"kind":%q}`, kind))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := bridge.dispatch(context.Background(), "session.signal", json.RawMessage(`{"kind":"busy"}`)); err == nil {
-		t.Fatal("an invalid signal was accepted")
-	}
-	if len(r.statuses) != 3 || r.statuses[0].Status != "busy" || r.statuses[0].ObservedAt == nil || r.statuses[1].Status != "idle" || r.statuses[2].Status != "unknown" || r.statuses[2].ObservedAt != nil {
-		t.Fatalf("status=%+v", r.statuses)
 	}
 }
 
@@ -337,7 +224,8 @@ func TestPolicyFailurePrecedesSend(t *testing.T) {
 		return settings.Settings{}, errors.New("config unavailable")
 	}
 	room := &sendCountingRoom{persistentFakeRoom: newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", NativeSubject: testSessionID})}
-	bridge := &managedBridge{room: room}
+	room.settingsErr = errors.New("config unavailable")
+	bridge := &presentedToolFixture{room: room}
 	_, err := bridge.dispatch(context.Background(), "chat.send", json.RawMessage(`{"idempotency_key":"policy-first","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_00000000000000000000000004"],"text":"hello"}`))
 	if err == nil || room.sends != 0 {
 		t.Fatalf("err = %v, sends = %d; want a failure before any send", err, room.sends)
@@ -363,4 +251,22 @@ func (r *persistentFakeRoom) ReportWholeMessages(ctx context.Context, items []co
 
 func (r *persistentFakeRoom) OwnMember() connectorchat.Member {
 	return connectorchat.Member{Membership: "active"}
+}
+
+// presentedToolFixture drives the shared tool seam; it has no native bridge protocol or lifecycle.
+type presentedToolFixture struct {
+	room        persistentRoom
+	projectRoot string
+	state       toolPresentation
+}
+
+func (f *presentedToolFixture) dispatch(ctx context.Context, method string, payload json.RawMessage) (any, error) {
+	tool, ok := cutChatMethod(method)
+	if !ok {
+		return nil, connectorchat.ErrUnsupportedToolMethod
+	}
+	return runPresentedTool(ctx, f.room, f.projectRoot, &f.state, tool, payload)
+}
+func handlePresentedRequest(ctx context.Context, f *presentedToolFixture, frame bridgeFrame) bridgeFrame {
+	return encodeBridgeResult(frame, func() (any, error) { return f.dispatch(ctx, frame.Method, frame.Payload) })
 }

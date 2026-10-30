@@ -749,6 +749,27 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 			return a.recordRefusal(ctx, c, fmt.Sprintf("Couldn't read %s's models right now. Try again.", a.options.AppName))
 		}
 	}
+	if c.Kind == "remove" {
+		var args struct {
+			Conversation string `json:"conversation"`
+		}
+		if err := json.Unmarshal(c.Args, &args); err != nil {
+			return err
+		}
+		if args.Conversation == "" {
+			args.Conversation = "keep"
+		}
+		supported := false
+		for _, option := range a.app.Static().RemoveOptions {
+			if option == args.Conversation {
+				supported = true
+				break
+			}
+		}
+		if !supported {
+			return a.recordRefusal(ctx, c, fmt.Sprintf("%s can't %s a conversation from Teamup.", a.options.AppName, args.Conversation))
+		}
+	}
 	if c.Kind == "change_autocompact" {
 		return a.changeAutocompact(ctx, c)
 	}

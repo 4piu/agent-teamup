@@ -1,4 +1,4 @@
-// Package opencode owns the pinned OpenCode managed-service control surface.
+// Package opencode owns the OpenCode managed-service control surface.
 // Native conversation storage and authentication remain in OpenCode's normal
 // user-owned locations; this process owns only the controller it launches.
 package opencode
@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"io"
 	"net/http"
 	"net/url"
@@ -29,7 +28,6 @@ import (
 )
 
 const (
-	PinnedVersion       = "2.0.10"
 	AdapterID           = "opencode-service"
 	SubjectNamespace    = "opencode"
 	maximumStartupBytes = 4 << 10
@@ -108,18 +106,6 @@ type CreateOptions struct {
 	Model *ModelRef
 }
 
-type Attachment struct {
-	MemberID      string `json:"member_id"`
-	NativeSubject string `json:"native_subject"`
-}
-
-// AttachError is a definite failure the plugin reported as a typed reply: connect_failed (the bridge did not connect) or
-// identity_mismatch (it connected and returned an identity that is not this session's). Any other error, or an HTTP
-// failure without a typed reply, is an unknown outcome and is not an *AttachError.
-type AttachError struct{ Code string }
-
-func (e *AttachError) Error() string { return "OpenCode Teamup attach failed: " + e.Code }
-
 type Controller struct {
 	cmd        *exec.Cmd
 	stdin      io.WriteCloser
@@ -180,7 +166,6 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		"PWD", options.Directory,
 		"OPENCODE_PASSWORD", password,
 		"OPENCODE_SERVER_PASSWORD", "",
-		"TEAMUP_OPENCODE_MANAGED", "1",
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := cmd.StdinPipe()
@@ -453,76 +438,11 @@ func normalizeDefaultVariant(variant string) string {
 	return variant
 }
 
-func (controller *Controller) AttachManaged(ctx context.Context, sessionID string, managed teamup.ManagedContext) (Attachment, error) {
-	if managed.SubjectNamespace != SubjectNamespace || managed.SubjectValue != sessionID || managed.SessionHandle == "" || managed.Owner.ControlMode != "managed" || managed.Owner.Revision < 1 {
-		return Attachment{}, errors.New("invalid managed OpenCode bootstrap context")
-	}
-	if !sessionIDPattern.MatchString(sessionID) {
-		return Attachment{}, errors.New("exact OpenCode session ID is required")
-	}
-	body := map[string]any{"input": map[string]any{"session_id": sessionID, "managed_context": managed}}
-	var response struct {
-		Output struct {
-			Attachment
-			Error *struct {
-				Code string `json:"code"`
-			} `json:"error"`
-		} `json:"output"`
-	}
-	if err := controller.request(ctx, http.MethodPost, "/api/rpc/teamup/attach", controller.locationQuery(), body, &response); err != nil {
-		return Attachment{}, err
-	}
-	if response.Output.Error != nil {
-		// Only exactly {error:{code}} with a known code is a definite failure. A reply that also carries an identity, or an
-		// unknown code, is not a shape the plugin sends: it stays an unknown outcome.
-		if response.Output.MemberID != "" || response.Output.NativeSubject != "" {
-			return Attachment{}, errors.New("OpenCode Teamup attach returned both an identity and an error")
-		}
-		if response.Output.Error.Code == "connect_failed" || response.Output.Error.Code == "identity_mismatch" {
-			return Attachment{}, &AttachError{Code: response.Output.Error.Code}
-		}
-		return Attachment{}, errors.New("OpenCode Teamup attach returned an unknown error code")
-	}
-	if response.Output.MemberID == "" || response.Output.NativeSubject != sessionID {
-		return Attachment{}, errors.New("OpenCode Teamup attachment identity did not match the requested session")
-	}
-	return response.Output.Attachment, nil
-}
-
 func (controller *Controller) DeleteSession(ctx context.Context, sessionID string) error {
 	if !sessionIDPattern.MatchString(sessionID) {
 		return errors.New("exact OpenCode session ID is required")
 	}
 	return controller.request(ctx, http.MethodDelete, "/api/session/"+url.PathEscape(sessionID), controller.locationQuery(), nil, nil)
-}
-
-// DrainManaged fences the managed plugin's per-session delivery loop and
-// waits for its current native-input operation, without stopping native work.
-func (controller *Controller) DrainManaged(ctx context.Context, sessionID string) error {
-	if !sessionIDPattern.MatchString(sessionID) {
-		return errors.New("exact OpenCode session ID is required")
-	}
-	body := map[string]any{"input": map[string]any{"session_id": sessionID}}
-	var response struct {
-		Output struct {
-			Drained       bool   `json:"drained"`
-			NativeSubject string `json:"native_subject"`
-		} `json:"output"`
-	}
-	if err := controller.request(ctx, http.MethodPost, "/api/rpc/teamup/drain", controller.locationQuery(), body, &response); err != nil {
-		return err
-	}
-	if !response.Output.Drained || response.Output.NativeSubject != sessionID {
-		return errors.New("OpenCode did not confirm the exact managed session drain")
-	}
-	return nil
-}
-
-func (controller *Controller) WaitIdle(ctx context.Context, sessionID string) error {
-	if !sessionIDPattern.MatchString(sessionID) {
-		return errors.New("exact OpenCode session ID is required")
-	}
-	return controller.request(ctx, http.MethodPost, "/api/experimental/session/"+url.PathEscape(sessionID)+"/wait", controller.locationQuery(), nil, nil)
 }
 
 func (controller *Controller) Close(ctx context.Context) error {

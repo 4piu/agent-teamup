@@ -32,6 +32,7 @@ type Document struct {
 	Profiles             map[string]Profile
 	Templates            map[string]json.RawMessage
 	CodexBinary          string
+	OpenCodeBinary       string
 	ClaudeBinary         string
 	RecoveryWarningMs    *int
 	WorkerStartTimeoutMs *int
@@ -76,6 +77,14 @@ func (d Document) Validate() error {
 		}
 		if p.Adapter == CopilotAdapterID && p.Sandbox != "danger-full-access" {
 			return errors.New("Copilot requires danger-full-access")
+		}
+		if p.Adapter == OpenCodeAdapterID {
+			if p.Sandbox != "danger-full-access" {
+				return errors.New("OpenCode requires danger-full-access")
+			}
+			if p.BaseInstructions != "" {
+				return errors.New("OpenCode doesn't take base_instructions")
+			}
 		}
 	}
 	return nil

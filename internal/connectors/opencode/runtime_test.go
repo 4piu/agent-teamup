@@ -1,13 +1,10 @@
 package opencode
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 // sessionRuntime is the plugin's payload for the pinned OpenCode 2.0.22
@@ -54,22 +51,6 @@ func TestDecodeRuntimeShapeAndRefusals(t *testing.T) {
 }
 
 // The managed bridge passes the session's read to the room.
-func TestManagedBridgePublishesSessionRuntime(t *testing.T) {
-	room := newPersistentFakeRoom(connectorchat.Attachment{})
-	bridge := &managedBridge{room: room}
-	value, err := bridge.dispatch(context.Background(), "session.runtime", json.RawMessage(sessionRuntime))
-	if err != nil || value.(map[string]any)["recorded"] != true {
-		t.Fatalf("dispatch = %v, %v", value, err)
-	}
-	if _, err := bridge.dispatch(context.Background(), "session.runtime", json.RawMessage(`{"kind":"working"}`)); err == nil {
-		t.Fatal("a malformed runtime was accepted")
-	}
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	if len(room.runtimes) != 1 || room.runtimes[0].Model == nil || room.runtimes[0].SessionCost == nil {
-		t.Fatalf("runtimes = %+v", room.runtimes)
-	}
-}
 
 // BYOC records through the already-active, unfenced attachment only, and
 // never attaches for telemetry.

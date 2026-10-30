@@ -34,7 +34,7 @@ data: {"id":"evt_8","type":"session.inbox.enqueued","data":{"inboxID":"msg_x","s
 
 func TestEventStreamYieldsOnlyPromptAndRunEvents(t *testing.T) {
 	var got []ExecutionEvent
-	err := readEvents(context.Background(), strings.NewReader(eventStream), func(event ExecutionEvent) { got = append(got, event) })
+	err := readEvents(context.Background(), strings.NewReader("data: {\"type\":\"server.connected\"}\n\n"+eventStream), nil, func(event ExecutionEvent) { got = append(got, event) })
 	if err == nil || !strings.Contains(err.Error(), "ended") {
 		t.Fatalf("a stream that ends must say so: %v", err)
 	}
@@ -71,14 +71,23 @@ func TestWatchExecutionsAuthenticatesAndReportsALostStream(t *testing.T) {
 	base, _ := url.Parse(server.URL)
 	controller := &Controller{baseURL: base, password: "secret", client: &http.Client{Timeout: time.Second}}
 	var got []string
-	err := controller.WatchExecutions(context.Background(), func(event ExecutionEvent) { got = append(got, event.Kind) })
+	err := controller.WatchExecutions(context.Background(), nil, func(event ExecutionEvent) { got = append(got, event.Kind) })
 	if err == nil || !authorized || strings.Join(got, ",") != "enqueued,started" {
 		t.Fatalf("authorized=%v got=%v err=%v", authorized, got, err)
 	}
 	// A stopped watch is not an error.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := controller.WatchExecutions(ctx, func(ExecutionEvent) {}); err != nil {
+	if err := controller.WatchExecutions(ctx, nil, func(ExecutionEvent) {}); err != nil {
 		t.Fatalf("cancelled watch = %v", err)
 	}
+}
+
+func TestStreamReadinessPrecedesEventsAndIsOnce(t *testing.T){
+ ready:=0;handled:=0
+ err:=readEvents(context.Background(),strings.NewReader(eventStream+eventStream),func(){ready++},func(ExecutionEvent){if ready!=1{t.Fatalf("ready=%d before event",ready)};handled++})
+ if err==nil||ready!=1||handled!=10{t.Fatal(ready,handled,err)}
+ ready=0
+ err=readEvents(context.Background(),strings.NewReader("data: {\"type\":\"session.execution.started\",\"data\":{\"sessionID\":\"other\"}}\n\n"),func(){ready++},func(ExecutionEvent){t.Fatal("event before readiness")})
+ if err==nil||ready!=0{t.Fatal(ready,err)}
 }

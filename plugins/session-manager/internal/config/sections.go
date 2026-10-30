@@ -79,6 +79,7 @@ func (document Document) WithSections(templates, plugin json.RawMessage) (Docume
 	result.Profiles = make(map[string]Profile, len(entries))
 	result.ClaudeBinary = section.ClaudeBinary
 	result.CodexBinary = section.CodexBinary
+	result.OpenCodeBinary = section.OpenCodeBinary
 	result.Templates = map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(templates)) > 0 {
 		if err := json.Unmarshal(templates, &result.Templates); err != nil {

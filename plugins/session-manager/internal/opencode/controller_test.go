@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 func TestLaunchOwnsStdioLifetimeAndPinsEnvironment(t *testing.T) {
@@ -31,8 +29,7 @@ password=false
 legacy=false
 [ -n "${OPENCODE_PASSWORD-}" ] && password=true
 [ -n "${OPENCODE_SERVER_PASSWORD-}" ] && legacy=true
-managed="${TEAMUP_OPENCODE_MANAGED-}"
-printf '{"pwd":"%s","password":%s,"legacy":%s,"managed":"%s"}\n' "$PWD" "$password" "$legacy" "$managed" > "$TEAMUP_TEST_OBSERVED"
+printf '{"pwd":"%s","password":%s,"legacy":%s}\n' "$PWD" "$password" "$legacy" > "$TEAMUP_TEST_OBSERVED"
 printf '%s\n' '{"url":"http://127.0.0.1:43123"}'
 while IFS= read -r line; do :; done
 `
@@ -43,7 +40,7 @@ while IFS= read -r line; do :; done
 	defer cancel()
 	controller, err := Launch(ctx, LaunchOptions{
 		Executable: executable, Directory: root, Environment: append(os.Environ(),
-			"PWD=/wrong", "OPENCODE_PASSWORD=wrong", "OPENCODE_SERVER_PASSWORD=wrong", "TEAMUP_OPENCODE_MANAGED=wrong", "TEAMUP_TEST_OBSERVED="+observed),
+			"PWD=/wrong", "OPENCODE_PASSWORD=wrong", "OPENCODE_SERVER_PASSWORD=wrong", "TEAMUP_TEST_OBSERVED="+observed),
 		CloseGrace: time.Second,
 	})
 	if err != nil {
@@ -68,7 +65,7 @@ while IFS= read -r line; do :; done
 	if err := json.Unmarshal(data, &values); err != nil {
 		t.Fatal(err)
 	}
-	if values["pwd"] != root || values["password"] != true || values["legacy"] != false || values["managed"] != "1" {
+	if values["pwd"] != root || values["password"] != true || values["legacy"] != false {
 		t.Fatalf("environment evidence = %#v", values)
 	}
 	if err := controller.Close(context.Background()); err != nil {
@@ -114,20 +111,6 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 				t.Fatalf("move body=%#v err=%v", body, err)
 			}
 			writer.WriteHeader(http.StatusNoContent)
-		case request.Method == http.MethodPost && request.URL.Path == "/api/rpc/teamup/attach":
-			var body struct {
-				Input map[string]any `json:"input"`
-			}
-			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
-				t.Fatal(err)
-			}
-			managed, _ := body.Input["managed_context"].(map[string]any)
-			if body.Input["session_id"] != sessionID || managed["subject_value"] != sessionID || managed["session_handle"] != "private-service-handle" {
-				t.Fatalf("attach body = %#v", body)
-			}
-			_, _ = writer.Write([]byte(`{"output":{"member_id":"mem_open","native_subject":"` + sessionID + `"}}`))
-		case request.Method == http.MethodPost && request.URL.Path == "/api/experimental/session/"+sessionID+"/wait":
-			writer.WriteHeader(http.StatusNoContent)
 		case request.Method == http.MethodDelete && request.URL.Path == "/api/session/"+sessionID:
 			writer.WriteHeader(http.StatusNoContent)
 		default:
@@ -150,15 +133,6 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 	}
 	if err := controller.MoveSession(context.Background(), sessionID, "/tmp/opencode-moved"); err != nil {
 		t.Fatalf("move session: %v", err)
-	}
-	managed := teamup.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "opencode", SubjectValue: sessionID,
-		Owner: teamup.ManagedContextOwner{ControlOwner: teamup.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: "binding-one", AcquisitionID: "acquisition-one", Revision: 1}, EffectAuthority: teamup.EffectAuthority{CommandID: "cmd_0123456789abcdefghjkmnpqrs", Epoch: 1}}}
-	attachment, err := controller.AttachManaged(context.Background(), sessionID, managed)
-	if err != nil || attachment.MemberID != "mem_open" || attachment.NativeSubject != sessionID {
-		t.Fatalf("attachment=%#v err=%v", attachment, err)
-	}
-	if err := controller.WaitIdle(context.Background(), sessionID); err != nil {
-		t.Fatal(err)
 	}
 	if err := controller.DeleteSession(context.Background(), sessionID); err != nil {
 		t.Fatal(err)
@@ -419,41 +393,3 @@ func TestListModelsWaitsForTheCatalogToLoad(t *testing.T) {
 }
 
 // The plugin reports a definite attach failure as a typed reply; OpenCode turns anything it throws into an opaque 500.
-func TestAttachManagedTypedErrorIsDefiniteAndOpaqueFailureIsNot(t *testing.T) {
-	sessionID := "ses_0123456789abcdefghijklmnop"
-	for name, test := range map[string]struct {
-		status   int
-		body     string
-		wantCode string
-		typed    bool
-	}{
-		"connect_failed":     {200, `{"output":{"error":{"code":"connect_failed"}}}`, "connect_failed", true},
-		"identity_mismatch":  {200, `{"output":{"error":{"code":"identity_mismatch"}}}`, "identity_mismatch", true},
-		"unknown code":       {200, `{"output":{"error":{"code":"something_else"}}}`, "", false},
-		"identity and error": {200, `{"output":{"member_id":"mem_open","native_subject":"ses_0123456789abcdefghijklmnop","error":{"code":"connect_failed"}}}`, "", false},
-		"empty output":       {200, `{"output":{}}`, "", false},
-		"extra key":          {200, `{"output":{"member_id":"mem_open","native_subject":"ses_0123456789abcdefghijklmnop","authority_epoch":1}}`, "", false},
-		"error without code": {200, `{"output":{"error":{}}}`, "", false},
-		"opaque 500":         {500, `{"_tag":"RpcInternalError","type":"rpc.internal","message":"RPC call failed"}`, "", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-				writer.WriteHeader(test.status)
-				_, _ = writer.Write([]byte(test.body))
-			}))
-			defer server.Close()
-			parsed, err := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			controller := &Controller{workspace: "/work", baseURL: parsed, password: "secret", client: server.Client()}
-			managed := teamup.ManagedContext{SessionHandle: "handle", SubjectNamespace: "opencode", SubjectValue: sessionID,
-				Owner: teamup.ManagedContextOwner{ControlOwner: teamup.ControlOwner{ControlMode: "managed", Revision: 1}}}
-			_, err = controller.AttachManaged(context.Background(), sessionID, managed)
-			var attach *AttachError
-			if test.typed != errors.As(err, &attach) || err == nil || (test.typed && attach.Code != test.wantCode) {
-				t.Fatalf("err=%v typed=%v", err, attach)
-			}
-		})
-	}
-}

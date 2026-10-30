@@ -11,7 +11,6 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
-	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // C3: a BYOC bridge reports ready before any core session, joins explicitly,
@@ -72,7 +71,7 @@ type byocOwner struct {
 	retired      []*byocAttachment
 	refusal      error
 	refusalUntil time.Time
-	presentation instructionPresentation
+	presentation *toolPresentation
 	operations   sync.WaitGroup
 	drainOnce    sync.Once
 	drained      chan struct{}
@@ -87,6 +86,7 @@ func newBYOCOwner(parent context.Context, subject string, factory byocRoomFactor
 		backoff:  func(attempt int) time.Duration { return time.Duration(100<<attempt) * time.Millisecond },
 		gate:     make(chan struct{}, 1), drained: make(chan struct{})}
 	o.port = &ownLandPort{owner: o}
+	o.presentation = &toolPresentation{receipt: o.presentCleanup, byoc: true}
 	return o
 }
 
@@ -309,7 +309,10 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 	}
 	o.active, o.refusal = a, nil
 	o.nativeBusy = false
-	o.presentation.capture(room)
+	o.presentation.mu.Lock()
+	o.presentation.active = room
+	o.presentation.instructionPresentation.capture(room)
+	o.presentation.mu.Unlock()
 	a.operations.Add(1)
 	go func() {
 		defer close(a.watchDone)
@@ -332,7 +335,10 @@ func (o *byocOwner) retireLocked(a *byocAttachment) {
 		return
 	}
 	o.active = nil
-	o.presentation.capture(a.room)
+	o.presentation.mu.Lock()
+	o.presentation.instructionPresentation.capture(a.room)
+	o.presentation.active = nil
+	o.presentation.mu.Unlock()
 	if cause := a.room.TerminalCause(); cause != nil {
 		o.refusal, o.refusalUntil = joinHint(cause), time.Now().Add(byocRefusalTTL)
 		if errors.Is(cause, localroom.ErrMemberDismissed) {
@@ -420,7 +426,9 @@ func (o *byocOwner) join(ctx context.Context, payload json.RawMessage) (map[stri
 		if o.active != nil {
 			o.retireLocked(o.active)
 		}
-		o.presentation = instructionPresentation{}
+		o.presentation.mu.Lock()
+		o.presentation.instructionPresentation = instructionPresentation{}
+		o.presentation.mu.Unlock()
 	}
 	if !joined.Replayed {
 		o.refusal, o.refusalUntil = nil, time.Time{}
@@ -578,6 +586,8 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 		if err := presentBridgeOutput(ctx, value); err != nil {
 			return nil, err
 		}
+		o.presentation.mu.Lock()
+		defer o.presentation.mu.Unlock()
 		if policy, ok := value["room_instructions"].(*connectorchat.RoomInstructions); ok && policy != nil && o.active != nil {
 			if err := o.presentation.roomPolicy.capture(o.active.room); err != nil {
 				return nil, err
@@ -606,57 +616,10 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 		return nil, err
 	}
 	defer a.operations.Done()
-	policy, err := opencodeProjectSettings(requestCtx, o.projectRoot)
-	if source, ok := a.room.(interface {
-		PresentationSettings(context.Context) (settings.Settings, error)
-	}); ok {
-		policy, err = source.PresentationSettings(requestCtx)
-	}
-	if err != nil {
-		return nil, err
-	}
-	base, presentation, err := executeModelToolWithPolicy(requestCtx, a.room, tool, payload, o.presentCleanup, policy)
-	if err != nil {
-		return nil, err
-	}
-	// A concurrent event or replacement may be newer than this result. Add
-	// pending changes only where they fit, and clear only those presented.
-	// Selection and consumption share one critical section (decoration is
-	// pure measurement), so concurrent results never present one change twice.
 	o.mu.Lock()
-	if o.active == a {
-		o.presentation.capture(a.room)
-	}
-	if err := o.presentation.roomPolicy.capture(a.room); err != nil {
-		o.mu.Unlock()
-		return nil, err
-	}
-	result := base
-	if !base.RoomPolicyRead {
-		var withPolicy connectorchat.RenderedMailbox
-		withPolicy, err = connectorchat.DecorateRoomInstructions(base, o.presentation.roomPolicy.pending, presentation)
-		if err == nil {
-			result, err = connectorchat.DecorateMailboxInstructions(withPolicy, o.presentation.pendingList(), presentation)
-		}
-		if err == nil {
-			result, err = connectorchat.DecorateBuildNotice(result, a.room, presentation)
-		}
-	}
-
-	if err != nil {
-		o.mu.Unlock()
-		return nil, err
-	}
-	if err := presentBridgeOutput(ctx, result.Text); err != nil {
-		o.mu.Unlock()
-		return nil, err
-	}
-	o.presentation.roomPolicy.consume(a.room, result.PresentedRoomInstructions)
-	connectorchat.ConsumePresentedBuildNotice(a.room, result.PresentedBuildNotice)
-	o.presentation.consumePresented(result.PresentedInstructions)
+	state := o.presentation
 	o.mu.Unlock()
-	connectorchat.ReportMailboxSeen(requestCtx, a.room, result)
-	return result.Text, nil
+	return runPresentedTool(requestCtx, a.room, o.projectRoot, state, tool, payload)
 }
 
 func cutChatMethod(method string) (string, bool) {

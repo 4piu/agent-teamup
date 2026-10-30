@@ -266,10 +266,6 @@ func newPersistentRoom(parent context.Context, subject, expectedRoomID string) (
 	})
 }
 
-func newManagedPersistentRoom(parent context.Context, subject, _ string) (persistentRoom, error) {
-	return persistentRoomWithProfile(parent, subject, "", managedBootstrapProfile())
-}
-
 func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{
 		AdapterID: "opencode-service", AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
@@ -278,17 +274,7 @@ func managedBootstrapProfile() connectorchat.Profile {
 }
 
 func persistentRoomWithProfile(parent context.Context, subject, expectedRoomID string, profile connectorchat.Profile) (persistentRoom, error) {
-	managed, err := connectorchat.ManagedContextFromEnvironment(profile.SubjectNamespace, subject)
-	if err != nil {
-		return nil, err
-	}
-	if managed != nil {
-		parent = connectorchat.Passive(parent)
-	}
 	return localroom.New(parent, localroom.Options{
-		ManagedContext: managed,
-		// A managed worker's startup attachment is not a use: its manager
-		// runs inside the running server.
 		Profile:        profile,
 		ExpectedRoomID: expectedRoomID,
 		Subject:        subject, NativeSupport: connectorchat.NativeSupport{Queue: true, Steer: true},
@@ -303,12 +289,6 @@ var bridgeShutdownTimeout = bridgeRequestTimeout
 // Teamup room session. Project and native identity are supplied by the trusted
 // plugin hello, never by a model-facing tool argument.
 func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
-	if os.Getenv("TEAMUP_OPENCODE_MANAGED") == "1" {
-		// The project plugin and bridge inherit this managed-mode flag only
-		// from a manager-owned OpenCode controller. BYOC remains on its own
-		// adapter policy.
-		return runBridge(ctx, input, output, newManagedPersistentRoom, false)
-	}
 	return runBYOCBridge(ctx, input, output, true, func(parent context.Context, hello bridgeHello) *byocOwner {
 		return newBYOCOwner(parent, hello.SessionID, func(setup, lifetime context.Context) (ownedRoom, error) {
 			return newBYOCRoom(setup, lifetime, hello.SessionID, hello.ExpectedRoomID)
@@ -487,85 +467,6 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 	}
 }
 
-// runBridge serves a managed OpenCode session: its manager owns the room
-// attachment, so there is no join, pin or replacement here.
-func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory persistentRoomFactory, requireRoomPin bool) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	stopClose := make(chan struct{})
-	if closer, ok := input.(io.Closer); ok {
-		go func() {
-			select {
-			case <-ctx.Done():
-				_ = closer.Close()
-			case <-stopClose:
-			}
-		}()
-	}
-	defer close(stopClose)
-
-	decoder, encoder := newBridgeDecoder(input), newBridgeEncoder(output)
-	hello, projectRoot, err := acceptHello(ctx, decoder, requireRoomPin)
-	if err != nil {
-		return err
-	}
-	if hello.PinnedMember != nil {
-		return errors.New("managed OpenCode bridge cannot carry a BYOC membership pin")
-	}
-	bridgeCtx, cancelBridge := context.WithCancel(ctx)
-	defer cancelBridge()
-	room, err := factory(bridgeCtx, hello.SessionID, hello.ExpectedRoomID)
-	if err != nil {
-		return fmt.Errorf("attach OpenCode Teamup room: %w", err)
-	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), bridgeRequestTimeout)
-		defer cancel()
-		_ = room.Close(closeCtx)
-	}()
-	if err := encodeReady(encoder, hello.SessionID); err != nil {
-		return err
-	}
-
-	bridge := &managedBridge{room: room, projectRoot: projectRoot}
-	var handlers sync.WaitGroup
-	defer func() { cancelBridge(); handlers.Wait() }()
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var frame bridgeFrame
-		err := decoder.decode(&frame)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		switch frame.Kind {
-		case "goodbye":
-			return nil
-		case "request":
-			handlers.Add(1)
-			go func(request bridgeFrame) {
-				defer handlers.Done()
-				if err := writePolicyResponse(bridgeCtx, request, bridge.dispatch, encoder.encode); err != nil {
-					cancelBridge()
-					if closer, ok := input.(io.Closer); ok {
-						_ = closer.Close()
-					}
-				}
-			}(frame)
-		default:
-			return fmt.Errorf("unexpected OpenCode bridge %s frame", frame.Kind)
-		}
-	}
-}
-
 func verifyOpenCodeRoomIntent(ctx context.Context, workingRoot, expectedRoomID string) error {
 	selected, err := project.Discover(ctx, workingRoot)
 	if err != nil {
@@ -591,12 +492,6 @@ func canonicalDirectory(path string) (string, error) {
 		return "", errors.New("path is not an existing directory")
 	}
 	return filepath.Clean(resolved), nil
-}
-
-func handleBridgeRequest(ctx context.Context, bridge *managedBridge, frame bridgeFrame) bridgeFrame {
-	return encodeBridgeResult(frame, func() (any, error) {
-		return bridge.dispatch(ctx, frame.Method, frame.Payload)
-	})
 }
 
 func encodeBridgeResult(frame bridgeFrame, dispatch func() (any, error)) bridgeFrame {
@@ -627,154 +522,6 @@ func encodeBridgeResult(frame bridgeFrame, dispatch func() (any, error)) bridgeF
 	}
 	response.Payload = payload
 	return response
-}
-
-// managedBridge presents instruction changes for the one managed room. The
-// room's own pending list is captured into presentation, which every result
-// decorates and consumes exactly as far as it presented.
-type managedBridge struct {
-	room        persistentRoom
-	projectRoot string
-
-	mu           sync.Mutex
-	presentation instructionPresentation
-	nativeIdle   bool
-}
-
-// identityReply is the bridge.identity payload. The OpenCode plugin accepts exactly this shape (AT: managed attach);
-// the contract test in this package runs the real plugin against it.
-func identityReply(memberID string, authorityEpoch int64, nativeSubject string) map[string]any {
-	return map[string]any{"member_id": memberID, "authority_epoch": authorityEpoch, "native_subject": nativeSubject}
-}
-
-func (bridge *managedBridge) dispatch(ctx context.Context, method string, payload json.RawMessage) (any, error) {
-	requestCtx, cancel := context.WithTimeout(ctx, bridgeRequestTimeout)
-	defer cancel()
-	room := bridge.room
-	switch method {
-	case "bridge.ping":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		return map[string]any{"ok": true, "chat_enabled": true}, nil
-	case "bridge.identity":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		attachment := room.Attachment()
-		if attachment.MemberID == "" || attachment.NativeSubject == "" {
-			return nil, errors.New("OpenCode Teamup attachment identity is unavailable")
-		}
-		return identityReply(attachment.MemberID, attachment.AuthorityEpoch, attachment.NativeSubject), nil
-	case "chat.onboard":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		// Onboarding runs from the prompt hook: background work. It presents
-		// identity only and consumes no instruction change.
-		if err := room.EnsureConnected(connectorchat.Passive(requestCtx)); err != nil {
-			return nil, err
-		}
-		bridge.mu.Lock()
-		bridge.presentation.capture(room)
-		attachment := room.Attachment()
-		defer bridge.mu.Unlock()
-		if err := bridge.presentation.roomPolicy.capture(room); err != nil {
-			return nil, err
-		}
-		value := map[string]any{"attached": true, "hint": managedOnboardHint, "attachment": map[string]any{
-			"member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch}}
-		selected := bridge.presentation.roomPolicy.pending.Clone()
-		if selected != nil {
-			if err := joinRoomPolicy(value, &selected.Instructions); err != nil {
-				return nil, err
-			}
-		}
-		if err := presentBridgeOutput(ctx, value); err != nil {
-			return nil, err
-		}
-		bridge.presentation.roomPolicy.consume(room, selected)
-		return value, nil
-	case "chat.instruction_updates":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		bridge.mu.Lock()
-		defer bridge.mu.Unlock()
-		bridge.presentation.capture(room)
-		return map[string]any{"changed": bridge.presentation.takeChanged()}, nil
-	case "session.signal":
-		status, err := decodeSignal(payload)
-		if err != nil {
-			return nil, err
-		}
-		bridge.mu.Lock()
-		bridge.nativeIdle = false
-		bridge.mu.Unlock()
-		if err := room.UpdateStatus(connectorchat.Passive(requestCtx), status); err != nil {
-			return nil, err
-		}
-		bridge.mu.Lock()
-		bridge.nativeIdle = status.Status == "idle"
-		bridge.mu.Unlock()
-		return map[string]any{"recorded": true}, nil
-	case "session.runtime":
-		patch, err := decodeRuntime(payload)
-		if err != nil {
-			return nil, err
-		}
-		if !patch.Empty() {
-			if err := room.UpdateRuntime(connectorchat.Passive(requestCtx), patch); err != nil {
-				return nil, err
-			}
-		}
-		return map[string]any{"recorded": true}, nil
-	}
-	tool, ok := cutChatMethod(method)
-	if !ok {
-		return nil, connectorchat.ErrUnsupportedToolMethod
-	}
-	if err := validateModelTool(tool, payload); err != nil {
-		return nil, err
-	}
-	base, presentation, err := executeModelTool(requestCtx, room, bridge.projectRoot, tool, payload, nil)
-	if err != nil {
-		return nil, err
-	}
-	// Selection and consumption share one critical section; decoration is
-	// pure measurement, so concurrent results never present one change twice.
-	bridge.mu.Lock()
-	bridge.presentation.capture(room)
-	if err := bridge.presentation.roomPolicy.capture(room); err != nil {
-		bridge.mu.Unlock()
-		return nil, err
-	}
-	result := base
-	if !base.RoomPolicyRead {
-		var withPolicy connectorchat.RenderedMailbox
-		withPolicy, err = connectorchat.DecorateRoomInstructions(base, bridge.presentation.roomPolicy.pending, presentation)
-		if err == nil {
-			result, err = connectorchat.DecorateMailboxInstructions(withPolicy, bridge.presentation.pendingList(), presentation)
-		}
-		if err == nil {
-			result, err = connectorchat.DecorateBuildNotice(result, room, presentation)
-		}
-	}
-
-	if err != nil {
-		bridge.mu.Unlock()
-		return nil, err
-	}
-	if err := presentBridgeOutput(ctx, result.Text); err != nil {
-		bridge.mu.Unlock()
-		return nil, err
-	}
-	bridge.presentation.roomPolicy.consume(room, result.PresentedRoomInstructions)
-	connectorchat.ConsumePresentedBuildNotice(room, result.PresentedBuildNotice)
-	bridge.presentation.consumePresented(result.PresentedInstructions)
-	bridge.mu.Unlock()
-	connectorchat.ReportMailboxSeen(requestCtx, room, result)
-	return result.Text, nil
 }
 
 // decodeSignal maps a native session signal to the published status. Only a

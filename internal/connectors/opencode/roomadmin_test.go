@@ -26,7 +26,8 @@ func (room *adminCountingRoom) RoomAdmin(ctx context.Context, call connectorchat
 
 func TestOpenCodeRoomAdminPreflightAndFrame(t *testing.T) {
 	room := &adminCountingRoom{persistentFakeRoom: newPersistentFakeRoom(connectorchat.Attachment{})}
-	bridge := &managedBridge{room: room}
+	room.settingsErr = errors.New("policy unavailable")
+	bridge := &presentedToolFixture{room: room}
 	const input = `{"idempotency_key":"create-once","name":"Work <&>"}`
 	saved := opencodeProjectSettings
 	t.Cleanup(func() { opencodeProjectSettings = saved })
@@ -37,6 +38,7 @@ func TestOpenCodeRoomAdminPreflightAndFrame(t *testing.T) {
 		t.Fatalf("policy preflight: calls=%d err=%v", room.calls, err)
 	}
 	opencodeProjectSettings = func(context.Context, string) (settings.Settings, error) { return settings.Defaults(), nil }
+	room.settingsErr = nil
 	if _, err := bridge.dispatch(context.Background(), "chat.create_channel", json.RawMessage(`{"idempotency_key":"k","name":"x","instruction":"bad"}`)); err == nil || room.calls != 0 {
 		t.Fatalf("argument preflight: calls=%d err=%v", room.calls, err)
 	}

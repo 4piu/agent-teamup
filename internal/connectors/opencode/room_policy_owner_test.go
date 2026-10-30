@@ -48,18 +48,7 @@ func TestOpenCodeRoomPolicyOutputFailureReplacementAndManagedOnboard(t *testing.
 	if source.PendingRoomInstructions() == nil {
 		t.Fatal("concurrent update drained")
 	}
-	bridge := &managedBridge{room: room}
-	value, err := bridge.dispatch(context.Background(), "chat.onboard", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown := value.(map[string]any)
-	if shown["room_instructions"].(*connectorchat.RoomInstructions).Text != "newest policy" || shown["guidance"] == nil {
-		t.Fatal(shown)
-	}
-	if source.PendingRoomInstructions() != nil {
-		t.Fatal("managed initial output not consumed")
-	}
+
 }
 
 func TestOpenCodeJoinReturnedPolicyAndOtherOutcomes(t *testing.T) {

@@ -105,7 +105,7 @@ func p4dPluginFixture(t *testing.T, scenario string) map[string]any {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, driver)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "HOME="+root, "XDG_CONFIG_HOME="+filepath.Join(root, "config"), "P4D_ROOT="+root, "P4D_PLUGIN="+plugin, "P4D_FRAMES="+frames, "P4D_COMMANDS="+commands, "P4D_SCENARIO="+scenario, "TEAMUP_OPENCODE_MANAGED=0")
+	cmd.Env = append(os.Environ(), "HOME="+root, "XDG_CONFIG_HOME="+filepath.Join(root, "config"), "P4D_ROOT="+root, "P4D_PLUGIN="+plugin, "P4D_FRAMES="+frames, "P4D_COMMANDS="+commands, "P4D_SCENARIO="+scenario)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

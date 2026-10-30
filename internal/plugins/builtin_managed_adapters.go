@@ -12,6 +12,7 @@ var builtInManagedAdapters = [...]struct {
 }{
 	{"claude-stream-json", "claude-code-session-v1"},
 	{"codex-app-server", "codex"},
+	{"opencode-service", "opencode"},
 }
 
 func isBuiltInManagedAdapter(adapter ManagedAdapter) bool {

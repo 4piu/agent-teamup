@@ -21,6 +21,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/managedlink"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencodeadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/worker"
 )
@@ -81,6 +82,10 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			}
 			return &codexadapter.Adapter{Executable: binary, Project: d.Workspace}
 		}
+		factories[config.OpenCodeAdapterID] = func() adapter.Adapter {
+			d := current.Load()
+			return &opencodeadapter.Adapter{Executable: d.OpenCodeBinary, Project: d.Workspace}
+		}
 	}
 	s, err := worker.OpenHostStore(ctx, filepath.Join(base.Workspace, ".teamup", "data", "host", b.ServiceID+".sqlite3"), b.ProjectID, b.ServiceID)
 	if err != nil {
@@ -109,6 +114,9 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 				if a.Executable == "" {
 					a.Executable = "codex"
 				}
+			}
+			if a, ok := app.(*opencodeadapter.Adapter); ok {
+				a.Executable = current.Load().OpenCodeBinary
 			}
 			return append(os.Environ(), "TEAMUP_MANAGED_LINK="+socket, "TEAMUP_MANAGED_MEMBER="+member, "TEAMUP_MANAGED_NONCE="+nonce)
 		}}
@@ -454,6 +462,8 @@ func appName(id string) string {
 		return "Claude Code"
 	case config.CodexAdapterID:
 		return "Codex"
+	case config.OpenCodeAdapterID:
+		return "OpenCode"
 	}
 	return id
 }
