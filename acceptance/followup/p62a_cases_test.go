@@ -268,6 +268,10 @@ func TestP62aK10AddExisting(t *testing.T) {
 	r.threads[thread] = true
 	n.call("turn/start", map[string]any{"threadId": thread, "input": []map[string]any{{"type": "text", "text": "Reply with OK."}}})
 	n.waitMethod("turn/completed", 150*time.Second)
+	// The producing app-server holds the thread's writer while it runs; close it
+	// before the host adopts the thread (a second app-server would refuse with
+	// "already has an active writer").
+	n.close()
 	// Candidates are re-read on every heartbeat (dev-notes 7082b44, 9ddd613): a
 	// thread made after the host started appears within one heartbeat interval
 	// (the service default, 30 s) plus 1 s, with no restart.
