@@ -793,3 +793,58 @@ func TestP52PopulatedOlderStoreIsRefusedUntouched(t *testing.T) {
 		}
 	}
 }
+
+// R-19 (dev-notes 87a27b0): the room announces a member's private channel with a
+// targeted channel.created before the first Teamup mail's message.accepted;
+// another member's stream sees neither; a second mail writes no second
+// channel.created. Streams are opened before the mail so the person's page and
+// an agent's connector hear it live.
+func TestP52R19ChannelAnnouncedBeforeTheFirstMail(t *testing.T) {
+	t.Parallel()
+	r := newP52(t, map[string]string{"off": "offline", "x": "online"})
+	off, x := r.ag["off"], r.ag["x"]
+	person := r.f.openLedger(r.human, 0)
+	other := r.f.openLedger(x.handle, 0)
+	index := func(l *ledger, event, contains string, from int) int {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for i := from; i < len(l.frames); i++ {
+			if strings.Contains(l.frames[i].Data, event) && strings.Contains(l.frames[i].Data, contains) {
+				return i
+			}
+		}
+		return -1
+	}
+	count := func(l *ledger, event, contains string) int {
+		n, from := 0, 0
+		for {
+			i := index(l, event, contains, from)
+			if i < 0 {
+				return n
+			}
+			n, from = n+1, i+1
+		}
+	}
+	m := r.send(r.human, []string{off.id}, "p52 r19 request", 4*time.Second, nil)
+	r.waitState(r.human, m.ID, off.id, "notified", 4*time.Second+p52Gap)
+	mail := r.teamupMail(r.human)
+	if len(mail) != 1 {
+		t.Fatalf("the person gets one Teamup message, got %d", len(mail))
+	}
+	channel := mail[0].ChannelID
+	r.f.waitFor(10*time.Second, func() bool { return index(person, "message.accepted", mail[0].ID, 0) >= 0 }, "the person's stream to carry the Teamup mail")
+	created, accepted := index(person, "channel.created", channel, 0), index(person, "message.accepted", mail[0].ID, 0)
+	if created < 0 || created > accepted {
+		t.Errorf("R-19 the person's stream carries channel.created for %s before the first mail (created at frame %d, mail at frame %d)", channel, created, accepted)
+	}
+	time.Sleep(2 * time.Second)
+	if index(other, "channel.created", channel, 0) >= 0 || index(other, "message.accepted", mail[0].ID, 0) >= 0 {
+		t.Errorf("R-19/R-38 another member's stream sees neither the channel nor the mail")
+	}
+	r.send(r.human, []string{off.id}, "p52 r19 request two", 3*time.Second, nil)
+	r.f.waitFor(3*time.Second+p52Gap, func() bool { return len(r.teamupMail(r.human)) >= 2 }, "the second Teamup mail")
+	time.Sleep(time.Second)
+	if n := count(person, "channel.created", channel); n != 1 {
+		t.Errorf("R-19 a second mail writes no second channel.created: %d for %s", n, channel)
+	}
+}
