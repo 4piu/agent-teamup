@@ -48,6 +48,27 @@ func p5ChannelReadViolations(path string, data []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Only the named Channel projection may hydrate these unqualified fields.
+	// Do not exempt other constants or helpers merely because they share its file.
+	hydration := map[*ast.BasicLit]bool{}
+	if filepath.Base(path) == "channels.go" {
+		for _, decl := range f.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				value := spec.(*ast.ValueSpec)
+				if len(value.Names) == 1 && value.Names[0].Name == "channelSelect" && len(value.Values) == 1 {
+					if lit, ok := value.Values[0].(*ast.BasicLit); ok {
+						hydration[lit] = true
+					}
+				}
+			}
+		}
+	}
+	fromChannels := regexp.MustCompile(`(?i)\b(?:FROM|JOIN)\s+channels\b`)
+	unqualified := regexp.MustCompile(`(?i)(?:^|[^a-zA-Z_0-9.])(?:kind|private_member_id)\b`)
 	var bad []string
 	ast.Inspect(f, func(n ast.Node) bool {
 		lit, ok := n.(*ast.BasicLit)
@@ -58,7 +79,7 @@ func p5ChannelReadViolations(path string, data []byte) ([]string, error) {
 		if err != nil {
 			return true
 		} // parser already checked Go literal syntax.
-		if qualified.MatchString(value) {
+		if qualified.MatchString(value) || (!hydration[lit] && fromChannels.MatchString(value) && unqualified.MatchString(value)) {
 			bad = append(bad, path+" reads private channel fields outside visibility.go: "+value)
 		}
 		return true
