@@ -127,7 +127,7 @@ type inboxPageDocument struct {
 	UnreadNotices     int64             `json:"unread_notices"`
 }
 
-func TestInboxObserveFalseIsNeutralAndHasOrdinaryResponseShape(t *testing.T) {
+func TestInboxIsPassiveAndHasOrdinaryResponseShape(t *testing.T) {
 	f := newMailboxAPIFixture(t)
 	message := admitMailboxMessage(t, f, "observe-false")
 	mailboxState := func() string {
@@ -138,24 +138,24 @@ func TestInboxObserveFalseIsNeutralAndHasOrdinaryResponseShape(t *testing.T) {
 		return value
 	}
 	before := mailboxState()
-	response := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?limit=100&observe=false", "", f.agentHandle, nil)
+	response := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?limit=100", "", f.agentHandle, nil)
 	var raw map[string]json.RawMessage
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &raw) != nil {
-		t.Fatalf("observe=false=%d %s", response.Code, response.Body.String())
+		t.Fatalf("inbox=%d %s", response.Code, response.Body.String())
 	}
 	if _, present := raw["wake_budget"]; present {
 		t.Fatalf("retired wake_budget returned: %s", response.Body.String())
 	}
 	if mailboxState() != before {
-		t.Fatalf("non-observing read changed mailbox state: before=%+v after=%+v", before, mailboxState())
+		t.Fatalf("passive read changed receipt state: before=%+v after=%+v", before, mailboxState())
 	}
-	ordinary := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?observe=true", "", f.agentHandle, nil)
+	ordinary := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox", "", f.agentHandle, nil)
 	if ordinary.Code != http.StatusOK || mailboxState() != before {
 		t.Fatalf("ordinary observation changed: %d %s state=%+v", ordinary.Code, ordinary.Body.String(), mailboxState())
 	}
 }
 
-func TestInboxObserveValidationHasNoEffect(t *testing.T) {
+func TestInboxRejectsRetiredObserveWithoutEffect(t *testing.T) {
 	f := newMailboxAPIFixture(t)
 	message := admitMailboxMessage(t, f, "observe-invalid")
 	mailboxState := func() string {
@@ -166,7 +166,7 @@ func TestInboxObserveValidationHasNoEffect(t *testing.T) {
 		return value
 	}
 	before := mailboxState()
-	for _, value := range []string{"0", "TRUE", "false&observe=false"} {
+	for _, value := range []string{"true", "false", "0", "TRUE", "false&observe=false"} {
 		response := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?observe="+value, "", f.agentHandle, nil)
 		if response.Code != http.StatusBadRequest || mailboxState() != before {
 			t.Fatalf("observe=%q status=%d body=%s state=%+v", value, response.Code, response.Body.String(), mailboxState())
