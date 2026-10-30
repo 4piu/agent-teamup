@@ -1,3 +1,5 @@
+const sidebarOrderURL = (url: URL) => url.pathname.endsWith("/sidebar-order");
+const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
@@ -73,7 +75,7 @@ test("T-1 a failed read mark is visible and Try again saves that same mark", asy
 
 test("T-2 an inbox-count failure shows one stale warning and Refresh clears it", async ({page}) => {
   let reads = 0, failing = true;
-  await page.route("**/members/human_self/inbox*", route => {
+  await page.route(inboxURL, route => {
     reads++;
     return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw inbox cause"}}}) : route.continue();
   });
@@ -98,7 +100,7 @@ test("T-2 a reaction re-read failure shows one stale warning and Refresh clears 
 
 test("T-2 a sidebar-order failure keeps the default order, shows one warning and Refresh clears it", async ({page}) => {
   let reads = 0;
-  await page.route("**/sidebar-order", route => route.request().method() === "GET" && ++reads === 1
+  await page.route(sidebarOrderURL, route => route.request().method() === "GET" && ++reads === 1
     ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw order cause"}}}) : route.continue());
   await connected(page);
   const drawer = page.getByRole("button", {name: "Channels", exact: true});
@@ -255,7 +257,7 @@ test("T-7 an invalid stream document shows only the reconnecting sentence", asyn
 
 test("T-8 Disconnected hides an unresolved stale notice, and reconnect without a successful read reveals it again", async ({page, request}) => {
   let failInbox = true;
-  await page.route("**/members/human_self/inbox*", route => failInbox
+  await page.route(inboxURL, route => failInbox
     ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw inbox cause"}}}) : route.continue());
   await connected(page);
   await expect(staleNotice(page)).toBeVisible();

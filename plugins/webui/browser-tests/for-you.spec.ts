@@ -167,14 +167,15 @@ test("an empty view is explicit, and a failed read can be retried", async ({page
   await request.post(`${mock}/test/mailbox`, {data: {history: [message(3, {recipient_member_ids: ["mem_claude"]})],
     inbox: {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}});
   await load(page);
-  let fail = true;
+  let fail = true, intercepted = 0;
   await page.route(messagesURL, async (route) => {
     if (fail && new URL(route.request().url()).searchParams.has("involving_member_id")) {
-      fail = false;
+      fail = false; intercepted++;
       await route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: {code: "unavailable"}})});
     } else await route.continue();
   });
   await forYou(page);
+  await expect.poll(() => intercepted).toBe(1);
   await expect(page.getByRole("alert")).toContainText("The room had a problem with this. Try again; if it keeps happening, restart the room.");
   await expect(page.getByRole("alert")).not.toContainText("503");
   await page.getByRole("button", {name: "Retry", exact: true}).click();

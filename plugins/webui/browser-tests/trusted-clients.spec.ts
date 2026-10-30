@@ -1,3 +1,6 @@
+const trustedClientsURL = (url: URL) => url.pathname.endsWith("/trusted-clients");
+const trustedPolicyURL = (url: URL) => url.pathname.endsWith("/trusted-clients/policy");
+const pairingCodeURL = (url: URL) => url.pathname.endsWith("/pairing-code");
 import {expect, test, type Page} from "@playwright/test";
 const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix="/test-launch/";
 async function fixture(page:Page,p=prefix){return (await page.request.get(`${mock}/test/auth?prefix=${encodeURIComponent(p)}`)).json();}
@@ -99,7 +102,7 @@ test("rapid hidden returns coalesce into one activation and never remount the dr
 test("policy UI retains int64 days, explicit conflicts and the existing draft",async({page})=>{
  await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Policy keeps this draft");await settings(page);
  let submitted="";
- await page.route("**/trusted-clients/policy",async route=>{submitted=route.request().postData()??"";const state=await fixture(page);await route.fulfill({status:200,contentType:"application/json",body:`{"revision":${state.view.revision+1},"default_expire_after_days":9223372036854775807}`});});
+ await page.route(trustedPolicyURL,async route=>{submitted=route.request().postData()??"";const state=await fixture(page);await route.fulfill({status:200,contentType:"application/json",body:`{"revision":${state.view.revision+1},"default_expire_after_days":9223372036854775807}`});});
  // Choosing a preset saves at once. The stored value the server answers with (int64 max) is not a preset, so it shows as the current value, exactly.
  await page.getByRole("combobox",{name:"Default expiry for new browsers",exact:true}).selectOption("7");
  await expect.poll(()=>submitted).toContain('"default_expire_after_days":7');
@@ -157,8 +160,8 @@ test("Settings errors dismiss by origin and recover without discarding edits or 
  const captureErrors=async(state:string)=>{for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);await page.screenshot({path:info.outputPath(`settings-error-${state}-${colorScheme}.png`)});}await page.emulateMedia({colorScheme:"light"});};
  await page.setViewportSize({width:info.project.name==="phone"?320:1280,height:800});await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Retained Settings draft");
  let badList=true,badCode=true;
- await page.route("**/trusted-clients",route=>route.request().method()==="GET"&&badList?route.fulfill({json:{invalid:true}}):route.continue());
- await page.route("**/pairing-code",route=>badCode?route.fulfill({status:503,json:{error:{message:"Pairing code read failed"}}}):route.continue());
+ await page.route(trustedClientsURL,route=>route.request().method()==="GET"&&badList?route.fulfill({json:{invalid:true}}):route.continue());
+ await page.route(pairingCodeURL,route=>badCode?route.fulfill({status:503,json:{error:{message:"Pairing code read failed"}}}):route.continue());
  await settings(page);const region=page.getByRole("region",{name:"Trusted browsers",exact:true});
  const listError=region.getByRole("alert").filter({hasText:"The trusted browser list is invalid."});const codeError=region.getByRole("alert").filter({hasText:"Pairing code read failed"});await expect(listError).toBeVisible();await expect(codeError).toBeVisible();await captureErrors("list-code");
  badList=false;await listError.getByRole("button",{name:"Try again",exact:true}).click();await expect(listError).toHaveCount(0);await expect(codeError).toBeVisible();await expect(region.getByRole("textbox",{name:"Name for My browser",exact:true})).toBeVisible();
@@ -168,7 +171,7 @@ test("Settings errors dismiss by origin and recover without discarding edits or 
  // retry only that read; successful code recovery must clear its own notice.
  await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await settings(page);await expect(codeError).toBeVisible();badCode=false;await codeError.getByRole("button",{name:"Try again",exact:true}).click();await expect(codeError).toHaveCount(0);
  const input=region.getByRole("textbox",{name:"Name for My browser",exact:true});await input.fill("");await input.press("Enter");const rowError=region.getByRole("alert").filter({hasText:"Browser name must"});await expect(rowError).toBeVisible();await captureErrors("row");await rowError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(rowError).toHaveCount(0);await expect(input).toHaveValue("");await input.press("Enter");await expect(rowError).toBeVisible();const cancel=region.getByRole("button",{name:"Cancel",exact:true});const current=region.getByText("This browser",{exact:true});for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});const [cancelBox,currentBox]=await Promise.all([cancel.boundingBox(),current.boundingBox()]);expect(cancelBox).not.toBeNull();expect(currentBox).not.toBeNull();const xOverlap=Math.min(cancelBox!.x+cancelBox!.width,currentBox!.x+currentBox!.width)-Math.max(cancelBox!.x,currentBox!.x),yOverlap=Math.min(cancelBox!.y+cancelBox!.height,currentBox!.y+currentBox!.height)-Math.max(cancelBox!.y,currentBox!.y);expect(xOverlap>0&&yOverlap>0).toBe(false);await page.screenshot({path:info.outputPath(`settings-row-dirty-${colorScheme}.png`)});}await cancel.click();await expect(rowError).toHaveCount(0);
- await page.route("**/trusted-clients/policy",route=>route.fulfill({status:500,contentType:"application/json",body:'{"error":{"message":"Could not save the policy."}}'}));
+ await page.route(trustedPolicyURL,route=>route.fulfill({status:500,contentType:"application/json",body:'{"error":{"message":"Could not save the policy."}}'}));
  const expiry=region.getByRole("combobox",{name:"Default expiry for new browsers",exact:true});await expiry.selectOption("7");const policyError=region.getByRole("alert").filter({hasText:"The request may have reached Teamup, but its response was lost."});await expect(policyError).toBeVisible();await captureErrors("policy");await policyError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(policyError).toHaveCount(0);await expect(expiry).toHaveValue("never");
  for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);await page.screenshot({path:info.outputPath(`settings-errors-recovered-${colorScheme}.png`)});}
  await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expect(draft).toHaveValue("Retained Settings draft");

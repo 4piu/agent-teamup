@@ -64,10 +64,12 @@ for (const arm of ["snapshot", "history"] as const) {
     const old = await page.locator("#message-scroller li[data-message-id]").evaluateAll(nodes => nodes.map(n => ({id: n.getAttribute("data-message-id"), text: n.querySelector(".message-content")?.textContent ?? ""})));
     expect(old.length, "setup: populated history").toBeGreaterThan(0);
     let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
-    await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {await held; await route.continue();}, {times: 1});
+    let intercepted = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {intercepted++; await held; await route.continue();}, {times: 1});
     try {
       await drop(page, arm === "history");
       await expect.poll(() => log.attempts.length).toBe(1);
+    await expect.poll(() => intercepted).toBe(1);
       const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();
       for (let index = 1; index <= 2; index++) {
         const id = `msg_a26_${arm}_${index}`;
@@ -99,6 +101,7 @@ test("C-3 pre-open A26: eight serial attempts follow P3 backoff through its 10 s
     if (remaining-- > 0) {failures.push(Date.now()); await route.abort("failed");} else await route.continue();
   });
   const lost = await drop(page);
+  await expect.poll(() => failures.length, {timeout:45000}).toBe(7);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 45_000});
   await recovered(page); resumeOnly(log, 8, 7);
   const delays = [250, 500, 1000, 2000, 4000, 8000, 10000, 10000];
@@ -125,9 +128,11 @@ for (const repeated of [false, true]) {
     const rounds = repeated ? 3 : 1;
     for (let round = 0; round < rounds; round++) {
       let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
-      await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {await held; await route.continue();}, {times: 1});
+      let intercepted = 0;
+      await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {intercepted++; await held; await route.continue();}, {times: 1});
       try {
         await drop(page); await expect.poll(() => log.attempts.length).toBe(round + 1);
+        await expect.poll(() => intercepted).toBe(1);
         if (repeated) for (let n = 0; n < 3; n++) await page.request.post(`${mock}/test/recovery`, {data: {drop: true, quiet: true}});
         // Longer than the first two P3 delays: a pending attempt must not spawn another timer's request.
         await page.waitForTimeout(1100);
@@ -191,9 +196,11 @@ for (const limits of ["loading", "failed"] as const) {
 test("A26 pending recovery: one loss notice appears within 1 s, stays while pending and clears on open", async ({page}) => {
   const log = await recoveryPage(page);
   let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
-  await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {await held; await route.continue();}, {times: 1});
+  let intercepted = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {intercepted++; await held; await route.continue();}, {times: 1});
   try {
     await drop(page); await expect.poll(() => log.attempts.length).toBe(1);
+    await expect.poll(() => intercepted).toBe(1);
     await page.waitForTimeout(1100); await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
     expect(log.attempts).toHaveLength(1); release(); await recovered(page); resumeOnly(log, 1, 0);
   } finally {release();}
@@ -202,11 +209,12 @@ test("A26 pending recovery: one loss notice appears within 1 s, stays while pend
 // P7 R-41 keeps the attachment property but forbids sending during loss.
 test("R-41: attachment limits load during loss and the file sends after reconnecting", async ({page, request}) => {
   await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 16384, max_attachment_bytes: 5, max_message_attachments: 1}}});
-  let streamFailed = true;
-  await page.route(url => url.pathname.endsWith("/api/v1/events"), route => streamFailed ? route.abort("failed") : route.continue());
+  let streamFailed = true, intercepted = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/events"), route => {if(streamFailed){intercepted++;return route.abort("failed");}return route.continue();});
   const configRead = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/api/v1/config") && r.status() === 200);
   await openPaired(page);
   const config = await (await configRead).json();
+  await expect.poll(() => intercepted).toBeGreaterThan(0);
   expect(config.entries.find((entry: {key: string}) => entry.key === "max_attachment_bytes").running).toBe(5);
   expect(config.entries.find((entry: {key: string}) => entry.key === "max_message_attachments").running).toBe(1);
   await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();

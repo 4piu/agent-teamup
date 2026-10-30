@@ -1,3 +1,4 @@
+const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 import {togglePreference} from "./preference-controls";
@@ -110,7 +111,7 @@ test("the initial unread inbox is quiet; later growth in another channel chimes 
   await recordAudio(page);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/members/human_self/inbox*", async (route) => {
+  await page.route(inboxURL, async (route) => {
     if (route.request().method() === "GET") await gate;
     await route.continue();
   });

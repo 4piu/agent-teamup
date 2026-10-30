@@ -141,11 +141,14 @@ test("choosing a cross-channel match opens and focuses its exact message, preser
 test("a removed cross-channel result reports its absence and keeps the panel open", async ({page}) => {
   await open(page);
   await search(page);
+  let intercepted = 0;
   await page.route(messagesURL, async route => {
     if (new URL(route.request().url()).searchParams.has("q")) return route.continue();
+    intercepted++;
     await route.fulfill({json: {messages: [], has_more: false, next_at_or_before_sequence: null}});
   });
   await results(page).filter({hasText: "confirmed 24 "}).click();
+  await expect.poll(() => intercepted).toBeGreaterThan(0);
   await expect(panel(page).getByRole("alert")).toHaveText("That message is no longer in the room.");
   await expect(panel(page)).toBeVisible();
   // Survives the background debounce after the channel switch, too.
@@ -200,8 +203,10 @@ test("search's byte limit is checked before trimming and sends no oversized requ
 });
 
 test("a missing excerpt is explicit rather than a silently truncated body", async ({page}) => {
+  let intercepted = 0;
   await page.route(messagesURL, async route => {
     if (!new URL(route.request().url()).searchParams.has("q")) return route.continue();
+    intercepted++;
     const response = await route.fetch();
     const document = await response.json();
     for (const message of document.messages) delete message.search_excerpt;
@@ -209,6 +214,7 @@ test("a missing excerpt is explicit rather than a silently truncated body", asyn
   });
   await open(page);
   await search(page);
+  await expect.poll(() => intercepted).toBeGreaterThan(0);
   await expect(results(page).first()).toContainText("No excerpt for this result; open it to read the message.");
   await expect(results(page).first()).not.toContainText("irrelevant opening");
 });

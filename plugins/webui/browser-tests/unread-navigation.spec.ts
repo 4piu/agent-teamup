@@ -1,3 +1,4 @@
+const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {openPaired} from "./auth-helpers";
@@ -234,10 +235,10 @@ test("an arrival during held paging cannot erase the captured boundary even when
 
 test("an initial channel transport failure retries explicitly without reporting the target deleted", async ({page, request}) => {
   await seed(request, [3, 60], "chn_ops"); await page.reload();
-  let failed = true;
+  let failed = true, intercepted = 0;
   await page.route(messagesURL, route => {
     const query = new URL(route.request().url()).searchParams;
-    if (query.get("channel_id") === "chn_ops" && failed) return route.fulfill({status: 503, json: {error: {code: "unavailable"}}});
+    if (query.get("channel_id") === "chn_ops" && failed) {intercepted++;return route.fulfill({status: 503, json: {error: {code: "unavailable"}}});}
     return route.continue();
   });
   await (await badge(page, "ops")).click();
@@ -286,7 +287,7 @@ test("a purged target has a compact dismissible error without history crawling",
 test("initial delayed inbox still captures the older target before any presentation acknowledgment", async ({page}) => {
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   let acknowledgments = 0, scans = 0;
-  await page.route("**/inbox?*", async route => { scans++; if (scans === 1) await held; await route.continue(); });
+  await page.route(inboxURL, async route => { scans++; if (scans === 1) await held; await route.continue(); });
   await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), route => { acknowledgments++; return route.continue(); });
   await page.reload();
   await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(40);
@@ -325,15 +326,17 @@ for (const theme of ["light", "dark"]) {
   test(`history Retry stays operable while the in-flow unread bar stays put in ${theme}`, async ({page}, info) => {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    let fail = true;
+    let fail = true, intercepted = 0;
     await page.route(messagesURL, route => {
       const cursor = Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence"));
-      return cursor === 40 && fail ? route.fulfill({status: 503, json: {error: {code: "unavailable"}}}) : route.continue();
+      if(cursor === 40 && fail){intercepted++;return route.fulfill({status:503,json:{error:{code:"unavailable"}}});}
+      return route.continue();
     });
     const scroller = page.locator("#message-scroller");
     await scroller.evaluate(element => { element.scrollTop = 0; });
     await expect(banner(page)).toBeVisible();
     await page.getByRole("button", {name: "Load older messages", exact: true}).click();
+    await expect.poll(() => intercepted).toBe(1);
     const close = page.getByRole("button", {name: "Dismiss history error", exact: true});
     await expect(close).toBeVisible();
     const anchor = article(page, "unread_41");
@@ -402,11 +405,14 @@ for (const theme of ["light", "dark"]) {
   test(`unread Retry, the disconnected notice and the visible history controls stack without overlap in ${theme}`, async ({page, request}, info) => {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    let intercepted = 0;
     await page.route(messagesURL, route => {
       const cursor = Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence"));
-      return cursor === 40 ? route.fulfill({status: 503, json: {error: {code: "unavailable"}}}) : route.continue();
+      if(cursor === 40){intercepted++;return route.fulfill({status:503,json:{error:{code:"unavailable"}}});}
+      return route.continue();
     });
     await banner(page).click();
+    await expect.poll(() => intercepted).toBe(1);
     const unreadRetry = page.getByRole("button", {name: "Retry unread navigation", exact: true});
     await expect(unreadRetry).toBeVisible();
     await page.locator("#message-scroller").evaluate(element => { element.scrollTop = 0; });
@@ -445,7 +451,7 @@ for (const theme of ["light", "dark"]) {
     await setTheme(); await expect(banner(page)).toHaveCount(0);
     await page.screenshot({path: info.outputPath("no-unread.png"), animations: "disabled"});
     const many = Array.from({length: 1201}, (_, index) => message(index + 3, true));
-    await page.route("**/inbox?*", route => {
+    await page.route(inboxURL, route => {
       const after = Number(new URL(route.request().url()).searchParams.get("after_sequence"));
       const available = many.filter(item => item.accepted_sequence > after), messages = available.slice(0, 100);
       return route.fulfill({json: {messages, has_more: available.length > 100,
@@ -453,7 +459,7 @@ for (const theme of ["light", "dark"]) {
     });
     await page.reload(); await expect(banner(page)).toContainText("1201 unread messages");
     await setTheme(); await page.screenshot({path: info.outputPath("large-count.png"), animations: "disabled"});
-    await page.unroute("**/inbox?*");
+    await page.unroute(inboxURL);
     const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
     const name = "A channel with a very long name that must remain usable";
     snapshot.channels.find((item: {id: string}) => item.id === "chn_ops").name = name;

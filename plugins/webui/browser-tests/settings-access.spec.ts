@@ -1,3 +1,6 @@
+const trustedClientsURL = (url: URL) => url.pathname.endsWith("/trusted-clients");
+const trustedPolicyURL = (url: URL) => url.pathname.endsWith("/trusted-clients/policy");
+const pairingCodeURL = (url: URL) => url.pathname.endsWith("/pairing-code");
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
@@ -108,7 +111,7 @@ test("the pairing code counts down in a progress bar, with the time as its value
 test("at zero the code is loaded once, and a locked code counts down to reopening", async ({page, request}) => {
   await pair(page);
   const reads: number[] = [];
-  await page.route("**/pairing-code", async (route) => { reads.push(Date.now()); await route.continue(); });
+  await page.route(pairingCodeURL, async (route) => { reads.push(Date.now()); await route.continue(); });
   const panel = await openAccess(page);
   await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 2500}});
   await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
@@ -171,7 +174,7 @@ test("each trusted browser has its own expiry, saved on change, and the default 
 test("expiry presets save on select, keep a non-preset value, and show a failed save", async ({page}) => {
   await pair(page);
   const posts: string[] = [];
-  await page.route("**/trusted-clients/policy", async (route) => { posts.push(route.request().postData() ?? ""); await route.continue(); });
+  await page.route(trustedPolicyURL, async (route) => { posts.push(route.request().postData() ?? ""); await route.continue(); });
   const panel = await openAccess(page);
   const expiry = panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true});
   await expect(expiry.locator("option")).toHaveText(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
@@ -184,8 +187,8 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1]).toContain('"default_expire_after_days":null');
   // A stored value that is not a preset stays selectable as the current one.
-  await page.unroute("**/trusted-clients/policy");
-  await page.route("**/trusted-clients", async (route) => {
+  await page.unroute(trustedPolicyURL);
+  await page.route(trustedClientsURL, async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch(); const body = await response.json(); body.default_expire_after_days = "14";
     await route.fulfill({response, json: body});
@@ -194,7 +197,7 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   const again = await openAccess(page);
   await expect(again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
   // A refused save shows its notice and leaves the stored value selected.
-  await page.route("**/trusted-clients/policy", (route) => route.fulfill({status: 500, contentType: "application/json", body: '{"error":{"message":"Could not save the policy."}}'}));
+  await page.route(trustedPolicyURL, (route) => route.fulfill({status: 500, contentType: "application/json", body: '{"error":{"message":"Could not save the policy."}}'}));
   await again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).selectOption("30");
   // A 5xx answer to a mutation is not proof that nothing was saved, so the existing transport reports it as an uncertain mutation, not as the response body.
   await expect(again.getByRole("alert").filter({hasText: "The request may have reached Teamup, but its response was lost."})).toBeVisible();
