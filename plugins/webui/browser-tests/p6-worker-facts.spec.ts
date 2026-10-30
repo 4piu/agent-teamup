@@ -53,7 +53,7 @@ for (const adapter of ["claude-stream-json", "codex-app-server", "copilot-acp", 
 for (const kind of ["clear", "compact"] as const)
     test(`P6 R-28/R-36: ${kind} context changes only on a new member document`, async ({ page, request }) => {
         const record = await current(request), now = new Date().toISOString();
-        await request.post(`${mock}/test/worker`, { data: { member_id: member, runtime: { ...record.runtime, context: { used_tokens: 80000, window_tokens: 200000, historical: false, source: "fixture.report", observed_at: now } } } });
+        await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: {...record.worker, context:{used_tokens:80000,window_tokens:200000}}, runtime: { ...record.runtime, context: { used_tokens: 160000, window_tokens: 200000, historical: false, source: "fixture.report", observed_at: now } } } });
         await load(page);
         const row = personRow(page, name);
         let card = await openMemberCard(page, row);
@@ -71,7 +71,7 @@ for (const kind of ["clear", "compact"] as const)
         await expect(dialog).toHaveCount(0);
         card = await openMemberCard(page, row);
         await expect(fact(page, card, "Context")).toContainText("40%");
-        await request.post(`${mock}/test/worker`, { data: { member_id: member, runtime: { ...record.runtime, context: { used_tokens: 20000, window_tokens: 200000, historical: false, source: "fixture.report", observed_at: new Date().toISOString() } } } });
+        await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: {...record.worker, context:{used_tokens:20000,window_tokens:200000}}, runtime: { ...record.runtime, context: { used_tokens: 160000, window_tokens: 200000, historical: false, source: "fixture.report", observed_at: new Date().toISOString() } } } });
         await expect(fact(page, card, "Context")).toContainText("10%");
         expect((await current(request)).id).toBe(member);
     });
@@ -116,3 +116,12 @@ for (const option of ["keep", "archive", "delete"] as const)
         await expect(page.getByText(`Removing ${name}…`, { exact: true })).toHaveCount(0);
         expect(await current(request)).toMatchObject({ id: member, membership: "dismissed", control_mode: "managed" });
     });
+
+// R-36 at3327a0a: a managed host is the only context reporter.
+for (const context of [null, {used_tokens:5000,window_tokens:null}]) test(`P6 R-36: managed context ${context === null ? "absent" : "unknown window"} never falls back to connector context`, async({page,request})=>{
+ const record=await current(request);
+ await request.post(`${mock}/test/worker`,{data:{member_id:member,worker:{...record.worker,context},runtime:{...record.runtime,context:{used_tokens:160000,window_tokens:200000,historical:false,source:"fixture.report",observed_at:new Date().toISOString()}}}});
+ await load(page);const card=await openMemberCard(page,personRow(page,name));
+ if(context===null)await expect(fact(page,card,"Context")).toHaveCount(0);
+ else {await expect(fact(page,card,"Context")).toContainText("5000 tokens");await expect(fact(page,card,"Context")).not.toContainText("80%");}
+});

@@ -67,6 +67,7 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
     const worker = roster.members.find(member => member.id === "mem_worker1");
     assert.deepEqual((await api("workers/open-commands")).body, {items:[], has_more:false});
     assert.equal(worker.worker.adapter, "opencode-service");
+    assert.deepEqual(worker.worker.context,{used_tokens:40000,window_tokens:null});
     const pause = {kind:"pause", args:{}, idempotency_key:"fixture-pause"};
     assert.equal((await api(`workers/${worker.id}/commands`, pause, false)).status, 403);
     const paused = await api(`workers/${worker.id}/commands`, pause); assert.equal(paused.status, 201); assert.equal(paused.body.state, "done");

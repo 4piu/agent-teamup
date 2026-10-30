@@ -207,7 +207,8 @@ async function add(page: Page, mode: "create"|"add_existing", name: string) {
   const args={host:hostID,template:"claude-worker",display_name:name,description:"Real core browser acceptance",...(mode==="create"?{folder:project,model,effort:"medium"}:{adapter:"claude-stream-json",conversation})};
   expect(admitted.request().postDataJSON()).toEqual({kind:mode,args,idempotency_key:expect.any(String)});
   const result=await admitted.json();expect(result.command.state).toBe("pending");
-  await expect(dialog).toContainText(`Creating ${name}…`);
+  if(mode==="create") await expect(dialog).toContainText(`Creating ${name}…`);
+  await expect(dialog.getByRole("status").filter({hasText:"Waiting for the host"})).toBeVisible();
   await finish(result.command.command_id);
   await expect(dialog).toHaveCount(0);
   await reportWorker(result.member_id);
@@ -254,7 +255,7 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   await expect(page.getByText(`Removing ${name}…`,{exact:true})).toHaveCount(0);
   await page.reload();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
-  await expect(page.locator("#roster-panel .person").first()).toBeVisible();await expect(row).toHaveCount(0);
+  await expect(page.locator("#roster-panel")).toBeVisible();await expect(page.getByLabel("Your profile",{exact:true})).toBeVisible();await expect(row).toHaveCount(0);
   const document=await(await page.request.get(await browserAPI(page,`/members/${created.member_id}`))).json();
   expect(document).toMatchObject({id:created.member_id,membership:"dismissed",control_mode:"managed"});
   const dismissal=await page.request.get(await browserAPI(page,`/members/${created.member_id}/dismissal`));expect(dismissal.status()).toBe(200);expect(await dismissal.json()).toMatchObject({kind:"remove",command_id:removeCommand.command_id});
