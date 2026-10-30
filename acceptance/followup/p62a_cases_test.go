@@ -192,6 +192,8 @@ func TestP62aK7Compact(t *testing.T) {
 	r := newP62Room(t)
 	m := r.createCodex("k7-worker", "auto")
 	r.expectReply(m, "K7-READY", 150*time.Second)
+	// The reply is sent from inside the turn; compact needs the worker idle.
+	r.waitIdle(m, 60*time.Second)
 	if c := r.run(m, "compact", nil, 180*time.Second); c.State != "done" {
 		t.Fatalf("compact: %+v", c)
 	}
@@ -347,8 +349,10 @@ func TestP62aK10bOpenInAnotherWindow(t *testing.T) {
 	if cmd.State != "failed" || cmd.text() != "This conversation is open in another Codex window. Close it there, then add it again." {
 		t.Errorf("add_existing of a conversation open elsewhere fails with its text: %+v", cmd)
 	}
-	if after := r.f.member(r.owner, c.MemberID); after.Membership == "active" {
-		t.Errorf("a failed add_existing leaves no worker: member is %q", after.Membership)
+	for _, m := range r.f.members(r.owner) {
+		if m.ID == c.MemberID && m.Membership == "active" {
+			t.Errorf("a failed add_existing leaves no worker: member %s is still active", m.ID)
+		}
 	}
 }
 
