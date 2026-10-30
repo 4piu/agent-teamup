@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-30: 895b04b6 real acceptance blocked: canonical human snapshot omits mail_paused, but committed browser validation requires it for every member and rejects the whole room (state.ts:49–52,595; member_json.go:23–24,39). Desktop/phone evidence in logs/P6/browser-895b04b6; dependent worker/task-walk oracles remain unreached. Corrected new real fixture GET locators to the authenticated API address actually used by the tab, since pairing restores the public visible URL. No product fix and no acceptance retry. Full caller gate remains in progress.
+
 - 2026-10-30: real fixture-host install initially stopped on config-defaults directory permissions before any page assertion. Matched the existing Go fixture 0700 directory/0600 config setup; tightened new cases to published Creating text and the separate dismissal route before execution. First failure retained.
 
 - 2026-10-29: real-core execution then reached stale Verify pairing setup. Selected the existing W-1/W-2 Pair browser helper, preserving all real-room assertions; stopped the unchanged setup failure rather than repeating it across cases. Added real-core fixture-host browser cases for Create/Add existing, confirmed model/quota/context, Compact, and Keep/archive/delete completion/reload with dismissal provenance. No native or model calls. Execution pending.

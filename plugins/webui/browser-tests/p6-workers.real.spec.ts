@@ -29,6 +29,14 @@ function run(command: string, args: string[], cwd: string): string {
 }
 
 function teamup(...args: string[]): string { return run(manager, args, project); }
+// The visible address is the public project path after pairing. Use the actual
+// authenticated API locator already issued by this tab, including tab/load.
+async function browserAPI(page: Page, path: string) {
+  const snapshot=await page.evaluate(()=>performance.getEntriesByType("resource").map(r=>r.name).find(n=>new URL(n).pathname.endsWith("/api/v1/snapshot")));
+  if(!snapshot)throw new Error("No authenticated snapshot request was observed.");
+  const url=new URL(snapshot);url.pathname=url.pathname.replace(/\/snapshot$/,path);return url.href;
+}
+
 
 async function until<T>(probe: () => T | undefined, milliseconds = 10_000): Promise<T> {
   const deadline = Date.now() + milliseconds;
@@ -247,9 +255,9 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   await page.reload();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
   await expect(page.locator("#roster-panel .person").first()).toBeVisible();await expect(row).toHaveCount(0);
-  const document=await(await page.request.get(new URL(`api/v1/members/${created.member_id}`,page.url()).href)).json();
+  const document=await(await page.request.get(await browserAPI(page,`/members/${created.member_id}`))).json();
   expect(document).toMatchObject({id:created.member_id,membership:"dismissed",control_mode:"managed"});
-  const dismissal=await page.request.get(new URL(`api/v1/members/${created.member_id}/dismissal`,page.url()).href);expect(dismissal.status()).toBe(200);expect(await dismissal.json()).toMatchObject({kind:"remove",command_id:removeCommand.command_id});
+  const dismissal=await page.request.get(await browserAPI(page,`/members/${created.member_id}/dismissal`));expect(dismissal.status()).toBe(200);expect(await dismissal.json()).toMatchObject({kind:"remove",command_id:removeCommand.command_id});
 });
 test("P6 real managed Add existing follows the exact terminal command",async({page},info)=>{
   await load(page);const created=await add(page,"add_existing","Real adopted");

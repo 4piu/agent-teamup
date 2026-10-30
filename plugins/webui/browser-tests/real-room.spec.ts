@@ -29,6 +29,14 @@ function run(command: string, args: string[], cwd: string): string {
 }
 
 function teamup(...args: string[]): string { return run(manager, args, project); }
+// The visible address is the public project path after pairing. Use the actual
+// authenticated API locator already issued by this tab, including tab/load.
+async function browserAPI(page: Page, path: string) {
+  const snapshot=await page.evaluate(()=>performance.getEntriesByType("resource").map(r=>r.name).find(n=>new URL(n).pathname.endsWith("/api/v1/snapshot")));
+  if(!snapshot)throw new Error("No authenticated snapshot request was observed.");
+  const url=new URL(snapshot);url.pathname=url.pathname.replace(/\/snapshot$/,path);return url.href;
+}
+
 
 async function until<T>(probe: () => T | undefined, milliseconds = 10_000): Promise<T> {
   const deadline = Date.now() + milliseconds;
@@ -141,7 +149,7 @@ test("P6 R-30/R-35: real core BYOC Pause and Resume use worker commands and pres
     await expect(page.getByRole("status").filter({hasText:"Connected"})).toBeVisible();
     if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
     const person = page.locator("#roster-panel .person").filter({hasText:"Pause Probe"});
-    const memberURL = new URL(`api/v1/members/${memberID}`,page.url()).href;
+    const memberURL = await browserAPI(page,`/members/${memberID}`);
     const commands:Array<{kind:string;args:unknown;idempotency_key:string}>=[];
     for(const kind of ["pause","resume"]) {
       const label=kind==="pause"?"Pause room delivery":"Resume room delivery";
