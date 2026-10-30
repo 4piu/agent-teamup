@@ -140,7 +140,18 @@ const dialog=await add(page, "add_existing");await select(dialog,"Template").sel
 });
 
 test("P6 R-46a: a refused choices read retries after 5 seconds with its form intact",async({page,request})=>{
-let reads=0,refuse=true;await page.route(url=>url.pathname.endsWith("/api/v1/config"),route=>{reads++;return refuse?route.fulfill({status:403,json:{error:{code:"forbidden",message:"refused for the test"}}}):route.continue();});const dialog=await add(page);await expect(dialog.getByRole("status")).toHaveText("Couldn't load the agent choices. Trying again…");await page.waitForTimeout(800);expect(reads).toBe(1);refuse=false;await expect(select(dialog,"Template")).toHaveValue("claude",{timeout:7000});expect(reads).toBe(2);
+// R-46a dialog reads only; startup config consumers complete before injection.
+// Dave msg_fe9rzqtqdfjzdax6p02bhamaj8; original four-read failure retained.
+await loadDemo(page);
+await page.getByRole("button",{name:"Add agent",exact:true}).click();
+await expect(page.getByRole("menu")).toBeVisible();
+let reads=0,refuse=true;
+await page.route(url=>url.pathname.endsWith("/api/v1/config"),route=>{reads++;return refuse?route.fulfill({status:403,json:{error:{code:"forbidden",message:"refused for the test"}}}):route.continue();});
+await page.getByRole("menuitem",{name:"Create agent",exact:true}).click();
+const dialog=page.getByRole("dialog",{name:"Create agent",exact:true});
+await expect(dialog.getByRole("status")).toHaveText("Couldn't load the agent choices. Trying again…");
+await page.waitForTimeout(800);expect(reads).toBe(1);
+refuse=false;await expect(select(dialog,"Template")).toHaveValue("claude",{timeout:7000});expect(reads).toBe(2);
 });
 
 test("P6 R-11/R-46: a lost Create response keeps its error on screen",async({page,request})=>{
