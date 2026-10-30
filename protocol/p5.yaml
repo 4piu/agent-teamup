@@ -9,7 +9,7 @@ changelog:
 
 errors:   # {"error":{"code","message"}}; existing mapping in internal/httpapi/errors.go unless new
   unknown_field: "400 invalid_request (DisallowUnknownFields, as today). Covers `acknowledge_ids` on send (R-22)"
-  hidden: "404 not_found `resource was not found`, for another member's private_mail channel or message on every read and write path (R-20). Never 403, so existence isn't revealed"
+  hidden: "404 not_found `resource was not found`, for another member's private_mail channel or message on every read and write path (R-20), for a caller that route authenticates. Never 403, so existence isn't revealed. Authentication runs first and is unchanged: a caller the route doesn't authenticate (no session, or a service on a write route) gets today's 401"
   reply_to_teamup:   # new
     status: 409
     code: teamup_mail
