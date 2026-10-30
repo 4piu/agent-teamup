@@ -368,6 +368,22 @@ func TestP62aK11Autocompact(t *testing.T) {
 	if c := r.run(cc.MemberID, "change_autocompact", map[string]any{"autocompact": 5}, 60*time.Second); c.State != "refused" || c.text() != "The auto-compact limit for Claude Code must be between 100000 and 1000000 tokens." {
 		t.Errorf("Claude out of range is refused with the range text: %+v", c)
 	}
+	// The room's own store (Alice, dev-notes a8653cc, K-11): the command kind is
+	// admitted, never a 507 from the worker_commands kind CHECK, and the list
+	// returns it with that kind.
+	adm := r.f.do(http.MethodPost, "/v1/workers/"+cc.MemberID+"/commands", r.owner, map[string]any{"kind": "change_autocompact", "args": map[string]any{"autocompact": 200000}, "idempotency_key": "p62-k11-admit-" + randomHex32()[:10]})
+	if adm.Status != http.StatusCreated {
+		t.Errorf("K-11 change_autocompact {autocompact: 200000} is admitted (201), got %d %s", adm.Status, adm.Body)
+	}
+	var page struct {
+		Items []struct {
+			Kind string `json:"kind"`
+		} `json:"items"`
+	}
+	r.f.do(http.MethodGet, "/v1/workers/"+cc.MemberID+"/commands?limit=1", r.owner, nil).decode(t, &page)
+	if len(page.Items) != 1 || page.Items[0].Kind != "change_autocompact" {
+		t.Errorf("K-11 GET …/commands?limit=1 returns the admitted command with kind change_autocompact: %+v", page.Items)
+	}
 }
 
 // K-12: the capability report lists both adapters with exactly the values of
