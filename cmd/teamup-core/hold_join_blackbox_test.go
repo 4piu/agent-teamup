@@ -287,7 +287,7 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 				t.Errorf("mail waiting for the turn landed %s after it ended, want at once (urgent within 1 s)", time.Since(turnEnd))
 			}
 			text, _ := wake["text"].(string)
-			item := "— " + sent.Message.ID + " · #global · "
+			item := "— " + sent.Message.ID + " · #global (" + channelID + ") · "
 			if !header.MatchString(text) || !strings.Contains(text, item) || !strings.Contains(text, body) {
 				t.Fatalf("landing is not the FMT-31 prompt with item %q and the full body: %q", item, text)
 			}
