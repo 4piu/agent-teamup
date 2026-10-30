@@ -59,3 +59,13 @@ it("a disabled model form cannot send an invalid choice through submit", async (
     await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(fetchJSON).not.toHaveBeenCalled();
 });
+
+it.each(["remove", "start"] as const)("%s initial focus keeps the safe Remove target scoped", async (kind) => {
+    const controller = new RoomController({} as RoomTransport), element = document.createElement("div"), root = createRoot(element);
+    document.body.append(element);
+    cleanup = () => { act(() => root.unmount()); controller.stop(); element.remove(); };
+    await act(async () => root.render(<WorkerCommandForm memberID="mem_a" kind={kind} args={{}} controller={controller} onDone={() => { }} label="Confirm"><input aria-label="Existing form focus" autoFocus={kind !== "remove"}/></WorkerCommandForm>));
+    const cancel = Array.from(element.querySelectorAll("button")).find(button => button.textContent === "Cancel")!;
+    expect(cancel.autofocus).toBe(kind === "remove");
+    expect(document.activeElement).toBe(kind === "remove" ? cancel : element.querySelector("input"));
+});

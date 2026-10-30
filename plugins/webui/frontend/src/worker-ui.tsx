@@ -107,10 +107,12 @@ export function WorkerCommandForm({ memberID, kind, args, controller, onDone, la
         }
     }
     const locked = busy || uncertain || Boolean(command && !terminal);
+    // showModal needs the native attribute: React's autoFocus runs while the dialog is still closed.
     return <form className="compact-form" onSubmit={event => { event.preventDefault(); void submit(); }}><fieldset className="add-agent-entry" disabled={locked}>{children}</fieldset>
   {command && <WorkerCommandStatus command={command} removing={removing}/>}
   {error && <Alert tone="error" title={error}/>}
-  <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button>
+  <div className="dialog-actions"><Button variant="outline" type="button" autoFocus={kind === "remove"}
+    ref={kind === "remove" ? (button) => { if (button) button.autofocus = true; } : undefined} onClick={onDone}>Cancel</Button>
    <Button variant={kind === "remove" ? "destructive" : "default"} type="submit" disabled={busy || (!uncertain && (disabled || Boolean(command && !terminal)))}>{uncertain ? "Retry the same change" : label}</Button></div></form>;
 }
 export function WorkerModelFields({ adapter, model, effort, onModel, onEffort }: {
