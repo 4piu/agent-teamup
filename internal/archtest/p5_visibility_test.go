@@ -19,42 +19,54 @@ func TestP5ChannelKindReadsHaveOneOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	channelAlias := regexp.MustCompile(`(?i)\bchannels\s+(?:AS\s+)?([a-zA-Z_][a-zA-Z_0-9]*)`)
 	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") || filepath.Base(path) == "visibility.go" {
-			continue
-		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		aliases := []string{"channels"}
-		for _, match := range channelAlias.FindAllStringSubmatch(string(data), -1) {
-			aliases = append(aliases, regexp.QuoteMeta(match[1]))
-		}
-		qualified := regexp.MustCompile(`\b(?:` + strings.Join(aliases, "|") + `)\.(?:kind|private_member_id)\b`)
-		f, err := parser.ParseFile(token.NewFileSet(), path, data, 0)
+		bad, err := p5ChannelReadViolations(path, data)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			value, err := strconv.Unquote(lit.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if qualified.MatchString(value) {
-				t.Errorf("%s reads private channel fields outside visibility.go: %s", path, value)
-			}
-			return true
-		})
-		// Keep the field projection owned by the channel scanner rather than
-		// copying the private-member column into another reader's SQL.
-		if filepath.Base(path) != "channels.go" && strings.Contains(string(data), "private_member_id") {
-			t.Errorf("%s copies private channel storage outside visibility.go", path)
+		for _, violation := range bad {
+			t.Error(violation)
 		}
 	}
+}
+
+func p5ChannelReadViolations(path string, data []byte) ([]string, error) {
+	if strings.HasSuffix(path, "_test.go") || filepath.Base(path) == "visibility.go" {
+		return nil, nil
+	}
+	channelAlias := regexp.MustCompile(`(?i)\bchannels\s+(?:AS\s+)?([a-zA-Z_][a-zA-Z_0-9]*)`)
+	aliases := []string{"channels"}
+	for _, match := range channelAlias.FindAllStringSubmatch(string(data), -1) {
+		aliases = append(aliases, regexp.QuoteMeta(match[1]))
+	}
+	qualified := regexp.MustCompile(`\b(?:` + strings.Join(aliases, "|") + `)\.(?:kind|private_member_id)\b`)
+	f, err := parser.ParseFile(token.NewFileSet(), path, data, 0)
+	if err != nil {
+		return nil, err
+	}
+	var bad []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		value, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			return true
+		} // parser already checked Go literal syntax.
+		if qualified.MatchString(value) {
+			bad = append(bad, path+" reads private channel fields outside visibility.go: "+value)
+		}
+		return true
+	})
+	// Keep the field projection owned by the channel scanner rather than
+	// copying the private-member column into another reader's SQL.
+	if filepath.Base(path) != "channels.go" && strings.Contains(string(data), "private_member_id") {
+		bad = append(bad, path+" copies private channel storage outside visibility.go")
+	}
+	return bad, nil
 }
