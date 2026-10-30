@@ -361,10 +361,23 @@ func (r *p62Room) say(member, text string) {
 	r.f.post(r.person, r.channel, member, text, nil)
 }
 
-func (r *p62Room) sawText(token string) bool {
-	msgs, _, _ := r.f.listMessages(r.owner, 100)
-	for _, m := range msgs {
-		if strings.Contains(m.Text, token) {
+// sawReply reports whether the worker itself (sender_member_id) has posted a
+// message containing the token. The owner's own prompts name the token too, so
+// a search over every message text would see the prompt, not the reply.
+func (r *p62Room) sawReply(member, token string) bool {
+	res := r.f.do(http.MethodGet, "/v1/messages?limit=100&sender_member_id="+member, r.owner, nil)
+	var page struct {
+		Messages []struct {
+			Content struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if res.Status != http.StatusOK || json.Unmarshal(res.Body, &page) != nil {
+		return false
+	}
+	for _, m := range page.Messages {
+		if strings.Contains(m.Content.Text, token) {
 			return true
 		}
 	}
@@ -374,7 +387,7 @@ func (r *p62Room) sawText(token string) bool {
 func (r *p62Room) expectReply(member, token string, within time.Duration) {
 	r.f.t.Helper()
 	r.say(member, "Reply in the channel with exactly the word "+token+" and nothing else.")
-	r.f.waitFor(within, func() bool { return r.sawText(token) }, "the worker's reply "+token)
+	r.f.waitFor(within, func() bool { return r.sawReply(member, token) }, "the worker's reply "+token)
 }
 
 // ---- native evidence -------------------------------------------------------

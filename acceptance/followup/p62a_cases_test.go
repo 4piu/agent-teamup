@@ -49,7 +49,7 @@ func TestP62aK2MailLandsOnlyWhenIdle(t *testing.T) {
 	r.say(m, "Reply in the channel with exactly the word LANDED-THIRD and nothing else.")
 	for _, token := range []string{"LANDED-FIRST", "LANDED-SECOND", "LANDED-THIRD"} {
 		tok := token
-		r.f.waitFor(240*time.Second, func() bool { return r.sawText(tok) }, "the reply "+tok+": mail sent during a turn is held and lands after it, never lost")
+		r.f.waitFor(240*time.Second, func() bool { return r.sawReply(m, tok) }, "the reply "+tok+": mail sent during a turn is held and lands after it, never lost")
 	}
 	lines := r.rollout(r.thread(m))
 	for _, tok := range []string{"LANDED-SECOND", "LANDED-THIRD"} {
@@ -174,7 +174,7 @@ func TestP62aK6StopTask(t *testing.T) {
 	if countLines(r.rollout(r.thread(m)), `"turn_aborted"`) == 0 {
 		t.Errorf("the native turn ended interrupted (turn_aborted)")
 	}
-	if r.sawText("K6-NEVER") {
+	if r.sawReply(m, "K6-NEVER") {
 		t.Errorf("the interrupted turn did not finish its task")
 	}
 }
