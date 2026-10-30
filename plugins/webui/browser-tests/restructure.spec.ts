@@ -1,3 +1,4 @@
+import {seedDemoWorker} from "./worker-preconditions";
 // Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired, expectPageConnected} from "./auth-helpers";
@@ -222,10 +223,12 @@ test("saving an agent's details shows no warning on the way to closing", async (
 ;
 
 test("P6 R-30: mail controls stay available while a host read is held",async({page,request})=>{
+  await seedDemoWorker(page, "mem_worker2", "paused");
 let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});await page.route(url=>url.pathname.endsWith("/api/v1/hosts"),async route=>{await held;await route.continue();});try{await loadDemo(page);await openMenu(page,"claude-live 6b4ffc41");const resume=page.getByRole("menuitem",{name:"Resume room delivery",exact:true});await expect(resume).toHaveAttribute("aria-disabled","false");await resume.click();await page.getByRole("dialog",{name:"Resume room delivery for claude-live 6b4ffc41?"}).getByRole("button",{name:"Resume room delivery",exact:true}).click();expect((await commands(request))[0]).toMatchObject({member_id:"mem_worker2",kind:"resume",args:{}});}finally{release();}
 });
 
 test("P6 R-30/R-36: host loss keeps mail controls available",async({page,request})=>{
+  await seedDemoWorker(page, "mem_worker2", "paused");
 await loadDemo(page);await openMenu(page,"claude-live 6b4ffc41");await expect(page.getByRole("menuitem",{name:"Resume room delivery",exact:true})).toHaveAttribute("aria-disabled","false");await request.post(`${mock}/test/hosts`,{data:{hosts:[]}});await expect(page.getByRole("menuitem",{name:"Start",exact:true})).toHaveCount(0);await expect(page.getByRole("menuitem",{name:"Resume room delivery",exact:true})).toHaveAttribute("aria-disabled","false");await expect(page.getByRole("menuitem",{name:"Remove from room",exact:true})).toBeVisible();
 });
 
@@ -249,6 +252,7 @@ test("a byoc agent gets its delivery menu when no session manager is enabled", a
 });
 
 test("P6 R-30: a mail-paused managed worker resumes with its exact member ID",async({page,request})=>{
+  await seedDemoWorker(page, "mem_worker2", "paused");
 await loadDemo(page);await openMenu(page,"claude-live 6b4ffc41");const resume=page.getByRole("menuitem",{name:"Resume room delivery",exact:true});await expect(resume).toHaveAttribute("aria-disabled","false");await resume.click();await page.getByRole("dialog",{name:"Resume room delivery for claude-live 6b4ffc41?"}).getByRole("button",{name:"Resume room delivery",exact:true}).click();await expect.poll(async()=>(await commands(request)).length).toBe(1);expect((await commands(request))[0]).toMatchObject({member_id:"mem_worker2",kind:"resume",args:{}});
 });
 
@@ -257,10 +261,12 @@ await loadDemo(page);await openMenu(page,"opencode-worker a1b2c3");const pause=p
 });
 
 test("P6 R-27/R-46: Change model uses reported choices and closes on exact done",async({page,request})=>{
+  await seedDemoWorker(page, "mem_worker1", "idle");
 await loadDemo(page);await openMenu(page,"opencode-worker a1b2c3");await page.getByRole("menuitem",{name:"Change model"}).click();const dialog=page.getByRole("dialog",{name:"Change opencode-worker a1b2c3's model"});await page.waitForTimeout(500);await expect(dialog).toBeVisible();const model=select(dialog,"Model");await expect(model.locator('option[value="opencode/big-pickle"]')).toHaveText("opencode/big-pickle");await model.selectOption("opencode/big-pickle");await expect(model).toHaveValue("opencode/big-pickle");await expect(select(dialog,"Effort")).toBeDisabled();await expect(select(dialog,"Effort").locator("option")).toHaveText(["Not offered by this model"]);await dialog.getByRole("button",{name:"Change model",exact:true}).click();await expect(dialog).toContainText("Changing model…");const [command]=await commands(request);expect(command).toMatchObject({member_id:"mem_worker1",kind:"change_model",args:{model:"opencode/big-pickle",effort:null}});await request.post(`${mock}/test/finish-command`,{data:{command_id:command.command_id,state:"done"}});await expect(dialog).toHaveCount(0);
 });
 
 test("P6 R-30: Pause confirmation submits after its menu closes",async({page,request})=>{
+  await seedDemoWorker(page, "mem_worker2", "paused");
 await loadDemo(page);await openMenu(page,"claude-live 6b4ffc41");await page.getByRole("menuitem",{name:"Resume room delivery",exact:true}).click();await page.getByRole("dialog",{name:"Resume room delivery for claude-live 6b4ffc41?"}).getByRole("button",{name:"Resume room delivery",exact:true}).click();await expect.poll(async()=>(await commands(request)).some(c=>c.kind==="resume")).toBe(true);await openMenu(page,"claude-live 6b4ffc41");const pause=page.getByRole("menuitem",{name:"Pause room delivery",exact:true});await expect(pause).toHaveAttribute("aria-disabled","false");await pause.click();const confirm=page.getByRole("dialog",{name:"Pause room delivery for claude-live 6b4ffc41?"});await page.waitForTimeout(300);await expect(page.getByRole("menu")).toHaveCount(0);await confirm.getByRole("button",{name:"Pause room delivery",exact:true}).click();await expect.poll(async()=>(await commands(request)).some(c=>c.kind==="pause")).toBe(true);expect((await commands(request)).find(c=>c.kind==="pause")).toMatchObject({member_id:"mem_worker2",args:{}});
 });
 

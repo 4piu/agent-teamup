@@ -1,3 +1,4 @@
+import {seedDemoWorker} from "./worker-preconditions";
 import {openPaired} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -45,6 +46,7 @@ test("P6 R-30: Resume does not await an admitted host read",async({page,request}
  try{await menu(page);await expect.poll(()=>observed).toBe(true);await expect(page.getByRole("menuitem",{name:"Resume room delivery",exact:true})).toHaveAttribute("aria-disabled","false");expect(await posts(request)).toHaveLength(0);await resume(page);expect(await posts(request)).toHaveLength(1);await expect(row(page).getByRole("alert")).toHaveCount(0);}finally{release();}
 });
 test("P6 R-36: an open model dialog survives host disappearance without errors or commands",async({page,request})=>{
+  await seedDemoWorker(page, "mem_worker2", "idle");
  const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));await load(page);await menu(page);await page.getByRole("menuitem",{name:"Change model",exact:true}).click();const dialog=page.getByRole("dialog",{name:`Change ${worker}'s model`,exact:true});await expect(dialog.getByRole("combobox",{name:"Model",exact:true})).toBeVisible();await request.post(`${mock}/test/hosts`,{data:{hosts:[]}});await expect(dialog).toBeVisible();await expect(dialog.getByRole("combobox",{name:"Model",exact:true})).toBeVisible();await dialog.getByRole("button",{name:"Cancel",exact:true}).click();await expect(row(page)).toContainText("Host offline");expect(errors).toEqual([]);expect(await posts(request)).toHaveLength(0);
 });
 for(const operation of ["resume","remove"] as const)test(`P6 R-30/R-31: host refresh cannot resurrect state after external ${operation}`,async({page,request})=>{

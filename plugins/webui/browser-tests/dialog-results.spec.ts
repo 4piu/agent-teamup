@@ -1,3 +1,4 @@
+import {seedDemoWorker} from "./worker-preconditions";
 // Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired} from "./auth-helpers";
@@ -151,6 +152,7 @@ async function changeModel(page:Page) {
 // Explicit service-backed model-list refresh/retry/dismiss is retired. Its
 // surviving cache property is in applied-model; command error properties follow.
 test("P6 R-27/R-46: failed model command retries deliberately and cancelling sends nothing", async ({page,request}) => {
+  await seedDemoWorker(page, "mem_worker1", "idle");
   await script(request,[{kind:"change_model",state:"failed",result_text:"The app didn't confirm the change."},{kind:"change_model",state:"failed",result_text:"offline"}]);
   await load(page); const dialog = await changeModel(page);
   await dialog.getByRole("button", {name:"Change model",exact:true}).click();
@@ -164,6 +166,7 @@ test("P6 R-27/R-46: failed model command retries deliberately and cancelling sen
 });
 
 test("P6 R-46: repeated model failures retain exact text and narrow error geometry", async ({page,request}, info) => {
+  await seedDemoWorker(page, "mem_worker1", "idle");
   test.skip(info.project.name !== "desktop", "one project captures both narrow widths");
   await script(request,[{kind:"change_model",state:"failed",result_text:"catalog unavailable"},{kind:"change_model",state:"failed",result_text:"catalog unavailable"}]);
   await load(page); const dialog = await changeModel(page); await dialog.getByRole("button", {name:"Change model",exact:true}).click();
@@ -186,6 +189,7 @@ test("P6 R-46: repeated model failures retain exact text and narrow error geomet
 });
 
 test("P6 R-46: model command actions stay on one row at 390 and 320px without clipping reason", async ({page,request}) => {
+  await seedDemoWorker(page, "mem_worker1", "idle");
   await script(request,[{kind:"change_model",state:"failed",result_text:"this worker's app cannot change models"}]);
   await page.setViewportSize({width:390,height:760}); await load(page); const dialog = await changeModel(page);
   await dialog.getByRole("button", {name:"Change model",exact:true}).click(); await expect(dialog.getByRole("alert")).toContainText("this worker's app cannot change models");
@@ -201,6 +205,7 @@ test("P6 R-46: model command actions stay on one row at 390 and 320px without cl
 
 for (const colorScheme of ["light","dark"] as const) for (const width of [undefined,320] as const) {
   test(`P6 R-46: result states in ${colorScheme}${width ? ` at ${width}px` : ""} pass axe and are captured`, async ({page,request},info) => {
+  await seedDemoWorker(page, "mem_worker1", "idle");
     test.skip(width===320 && info.project.name!=="phone", "320px captured once in phone project");
     await page.emulateMedia({colorScheme}); if(width) await page.setViewportSize({width,height:760});
     const shoot = async (dialog:Locator, name:string) => {

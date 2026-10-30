@@ -1,3 +1,4 @@
+import {seedDemoWorker} from "./worker-preconditions";
 import {closeMemberCard, openMemberCard} from "./member-card-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -34,6 +35,7 @@ test("P6 R-46a: capability loading keeps the model control disabled", async ({pa
 });
 
 test("P6 R-34/R-46: known model choices reopen without a model-list command and survive a failed host refresh", async ({page, request}) => {
+  await seedDemoWorker(page, "mem_worker1", "idle");
   let reads = 0, fail = false;
   await page.route(url => url.pathname.endsWith("/api/v1/hosts"), async route => {reads++; if (fail) await route.fulfill({status:500,json:{error:{code:"internal",message:"catalog refresh failed"}}}); else await route.continue();});
   await load(page);
@@ -56,6 +58,7 @@ test("P6 R-34/R-46: known model choices reopen without a model-list command and 
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`P6 R-27/R-46: confirmed model is honest and visible in ${colorScheme}`, async ({page, request}, testInfo) => {
+  await seedDemoWorker(page, "mem_worker1", "idle");
     await page.emulateMedia({colorScheme});
     await load(page);
     const dialog = await changeModel(page);
