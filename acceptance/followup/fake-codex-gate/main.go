@@ -49,10 +49,16 @@ func main() {
 	}
 	args := append([]string(nil), os.Args[1:]...)
 	var front string
+	// The real app-server listens on a socket outside the front socket's
+	// directory: the host removes only that directory's own socket and then the
+	// directory, so a second socket inside it would make the removal fail.
+	var rawName [6]byte
+	_, _ = rand.Read(rawName[:])
+	realPath := filepath.Join(os.TempDir(), "gate-"+base64.RawURLEncoding.EncodeToString(rawName[:])+".sock")
 	for i, a := range args {
 		if a == "--listen" && i+1 < len(args) && strings.HasPrefix(args[i+1], "unix://") {
 			front = strings.TrimPrefix(args[i+1], "unix://")
-			args[i+1] = "unix://" + front + ".real"
+			args[i+1] = "unix://" + realPath
 		}
 	}
 	if front == "" {
@@ -67,7 +73,7 @@ func main() {
 		os.Exit(99)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := os.Stat(front + ".real"); err == nil {
+		if _, err := os.Stat(realPath); err == nil {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -77,7 +83,7 @@ func main() {
 		os.Exit(96)
 	}
 	_ = os.Chmod(front, 0o600)
-	go func() { _ = cmd.Wait(); os.Exit(0) }()
+	go func() { _ = cmd.Wait(); _ = os.Remove(realPath); os.Exit(0) }()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
@@ -85,7 +91,7 @@ func main() {
 		_ = ln.Close()
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = os.Remove(front)
-		_ = os.Remove(front + ".real")
+		_ = os.Remove(realPath)
 		os.Exit(0)
 	}()
 	state := &gateState{path: recordPath}
@@ -94,7 +100,7 @@ func main() {
 		if err != nil {
 			return
 		}
-		go relay(c, front+".real", state)
+		go relay(c, realPath, state)
 	}
 }
 
