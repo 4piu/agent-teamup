@@ -44,8 +44,12 @@ rl.on("line", line => {
   else if (process.env.P4E_MODE === "policy_hint") event("room.instructions.changed",{prompt:"obsolete"});
   else event("mail.land",first);
   if (process.env.P4E_MODE === "serial") event("mail.land",{batch_id:"bat_second",prompt:"second body"});
-  setTimeout(()=>event("mail.land",{}),150);
- } else if (frame.kind === "event" && frame.method === "mail.land_result") receipts.push(frame.payload);
+  if (process.env.P4E_MODE !== "serial") setTimeout(()=>event("mail.land",{}),150);
+ } else if (frame.kind === "event" && frame.method === "mail.land_result") {
+  receipts.push(frame.payload);
+  // Serialization finishes on evidence, never an elapsed-time guess.
+  if (process.env.P4E_MODE === "serial" && receipts.length === 2) event("mail.land",{});
+ }
  else if (frame.kind === "request") process.stdout.write(JSON.stringify({version:2,kind:"response",id:frame.id,payload:{}})+"\n");
  else if (frame.kind === "goodbye") { fs.writeFileSync(process.env.P4E_RECEIPTS,JSON.stringify(receipts)); process.exit(0); }
 });
@@ -75,7 +79,8 @@ export async function joinSession() {
   if (mode === "string_error") throw "plain rejection";
   if (mode === "long_error") throw new Error("é".repeat(400));
   if (mode === "timeout") return new Promise(()=>{});
-  await new Promise(resolve=>setTimeout(resolve,mode === "late" ? 70 : 10));
+  if (mode === "serial") await new Promise(resolve=>setImmediate(resolve));
+  else await new Promise(resolve=>setTimeout(resolve,mode === "late" ? 70 : 10));
   active--;
   return {get messageId(){throw new Error("native return must not be read");}};
  };
@@ -93,8 +98,8 @@ export async function joinSession() {
 	if err := ApplyBootstrap(root, plan); err != nil {
 		t.Fatal(err)
 	}
-	// Accelerate only the native receipt timer for deterministic model-free
-	// unit cases. The generated production source remains at exactly 30000 ms.
+	// Serialization keeps the production deadline and shuts down after both
+	// receipts. Other outcome cases retain their accelerated native timer.
 	source, err := os.ReadFile(plan.Changes[0].Path)
 	if err != nil {
 		t.Fatal(err)
@@ -102,9 +107,11 @@ export async function joinSession() {
 	if !bytes.Contains(source, []byte("setTimeout(() => resolve(expired), 30000)")) {
 		t.Fatal("native timeout not frozen at 30000 ms")
 	}
-	source = bytes.Replace(source, []byte("setTimeout(() => resolve(expired), 30000)"), []byte("setTimeout(() => resolve(expired), 25)"), 1)
-	if err := os.WriteFile(plan.Changes[0].Path, source, 0644); err != nil {
-		t.Fatal(err)
+	if mode != "serial" {
+		source = bytes.Replace(source, []byte("setTimeout(() => resolve(expired), 30000)"), []byte("setTimeout(() => resolve(expired), 25)"), 1)
+		if err := os.WriteFile(plan.Changes[0].Path, source, 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
