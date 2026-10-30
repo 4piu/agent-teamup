@@ -28,7 +28,7 @@ test("SH-2 S1-2: named landmarks contain each list and its separator", async ({p
   await expect.soft(channels.getByRole("separator", {name: "Resize channels", exact: true})).toHaveCount(1);
   await expect.soft(members.getByRole("separator", {name: "Resize members", exact: true})).toHaveCount(1);
   await expect(channels.getByRole("list", {name: "Channels", exact: true})).toHaveCount(1);
-  await expect(members.locator("#roster-panel > ul")).toHaveCount(1);
+  await expect(members.getByRole("list")).toHaveCount(1);
 });
 
 test("SH-3 S1-3: phone drawer dialogs are panel divs and lose their roles when closed", async ({page, room, agent}, info) => {
