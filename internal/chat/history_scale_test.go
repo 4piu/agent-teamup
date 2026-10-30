@@ -60,7 +60,11 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 		}
 		requests = append(requests, request)
 		if index == 600 {
+			oldHandle := room.operator.Handle
 			restartR8Room(t, room, config, "instance-r8-restart")
+			if _, err := room.repo.LookupSession(room.ctx, oldHandle); !errors.Is(err, session.ErrUnauthenticated) {
+				t.Fatalf("pre-restart handle: %v", err)
+			}
 		}
 		result, sendErr := room.repo.SendMessage(room.ctx, room.actor, request)
 		if sendErr != nil {
@@ -147,7 +151,9 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	// Retained messages each have one idempotency row, alongside the two
 	// channel-create rows; message creation adds no activity-ledger copy.
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM activity_records", 2)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM logical_sessions", 2)
+	if got := len(room.sessions.Snapshots()); got != 1 {
+		t.Fatalf("session count %d", got)
+	}
 	assertR8SQLiteIntegrity(t, room.store)
 	if _, err := room.store.DB().Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		t.Fatal(err)

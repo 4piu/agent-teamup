@@ -207,7 +207,7 @@ func TestServiceEventStreamDoesNotRenewOrCreateMemberPresence(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, auth := installHTTPBridgeFixture(t, fixture)
 	fixture.server.sseKeepalive = 10 * time.Millisecond
-	beforeSessions := queryHTTPCount(t, fixture, "SELECT count(*) FROM logical_sessions")
+	beforeSessions := len(fixture.sessions.Snapshots())
 
 	httpServer := httptest.NewServer(fixture.handler)
 	defer httpServer.Close()
@@ -240,7 +240,7 @@ func TestServiceEventStreamDoesNotRenewOrCreateMemberPresence(t *testing.T) {
 	if !afterBytes.LastRenewedAt.Equal(afterInitial.LastRenewedAt) || !afterBytes.ExpiresAt.Equal(afterInitial.ExpiresAt) {
 		t.Fatalf("SSE renewed service: initial=%#v after=%#v", afterInitial, afterBytes)
 	}
-	if got := queryHTTPCount(t, fixture, "SELECT count(*) FROM logical_sessions"); got != beforeSessions {
+	if got := len(fixture.sessions.Snapshots()); got != beforeSessions {
 		t.Fatalf("service SSE changed room session count from %d to %d", beforeSessions, got)
 	}
 }
@@ -293,10 +293,8 @@ func TestRoomReadSessionCurrencyErrorIsNotMaskedByServiceFallback(t *testing.T) 
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	_, _ = installHTTPBridgeFixture(t, fixture)
 	agentHandle, agentID := bootstrapTestAgent(t, fixture, "room-read-fence")
-	if _, err := fixture.store.DB().Exec(
-		"UPDATE agent_members SET current_session_id = NULL WHERE member_id = ?", agentID,
-	); err != nil {
-		t.Fatal(err)
+	if !fixture.sessions.ClaimAgent(agentID, "ses_00000000000000000000000000", fixture.sessions.CurrentAgent(agentID)) {
+		t.Fatal("change current fence")
 	}
 
 	response := fixture.request(http.MethodGet, "/v1/members", "", agentHandle, nil)

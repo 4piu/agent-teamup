@@ -18,6 +18,7 @@ import (
 const projectRepositoryPluginID = "fixture.service"
 
 type projectRepositoryFixture struct {
+	sessions       *session.Manager
 	store          *storage.Store
 	registry       *Registry
 	repository     *ProjectRepository
@@ -179,9 +180,7 @@ func TestProjectRepositoryRequiresCurrentOperatorAndHonorsDrain(t *testing.T) {
 	if _, err := fixture.repository.Enable(context.Background(), wrongRole, projectRepositoryPluginID, EnableRequest{}); !errors.Is(err, ErrEnablementForbidden) {
 		t.Fatalf("wrong-role error = %v", err)
 	}
-	if _, err := fixture.store.DB().Exec(`UPDATE logical_sessions
-SET status = 'revoked', closed_at_us = ?, close_code = 'test-revoked'
-WHERE session_id = ?`, fixture.now.UnixMicro(), fixture.actor.ID); err != nil {
+	if _, err := fixture.sessions.RevokeID(fixture.actor.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{}); !errors.Is(err, ErrEnablementForbidden) {
@@ -323,22 +322,19 @@ func newProjectRepositoryFixture(t *testing.T) *projectRepositoryFixture {
 	manifest, _ := writeRegistryTestManifest(t, testManagedBundleDirectory(registry.root, projectRepositoryPluginID, "1.0.0"), projectRepositoryPluginID, "1.0.0", "")
 	selectTestBundle(t, registry, manifest)
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
-	sessionID := generatePluginTestID(t, "ses", 0x32)
 	const serverInstanceID = "server-test-instance"
-	if _, err := store.DB().Exec(`INSERT INTO logical_sessions(
-session_id, server_instance_id, role, acting_member_id, adapter_id, adapter_version,
-status, issued_at_us, last_renewed_at_us, expires_at_us, closed_at_us, close_code
-) VALUES(?, ?, 'operator', NULL, NULL, NULL, 'active', ?, ?, ?, NULL, NULL)`,
-		sessionID, serverInstanceID, now.Add(-time.Minute).UnixMicro(), now.UnixMicro(), now.Add(time.Hour).UnixMicro()); err != nil {
-		t.Fatal(err)
-	}
 	fixture := &projectRepositoryFixture{
 		store: store, registry: registry, manifest: manifest, now: now,
-		actor: session.Session{
-			ID: sessionID, ServerInstanceID: serverInstanceID, Role: session.RoleOperator,
-			Status: session.StatusActive, ExpiresAt: now.Add(time.Hour),
-		},
 	}
+	fixture.sessions, err = session.NewManager(serverInstanceID, session.Config{Clock: projectRepositoryClock(func() time.Time { return fixture.now }), LeaseDuration: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := fixture.sessions.Issue(session.IssueRequest{Role: session.RoleOperator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.actor = operator.Session
 	serviceEntropy := make([]byte, 4096)
 	for index := range serviceEntropy {
 		serviceEntropy[index] = byte(index)
@@ -355,7 +351,7 @@ status, issued_at_us, last_renewed_at_us, expires_at_us, closed_at_us, close_cod
 		entropy[index] = byte(index)
 	}
 	fixture.repository, err = NewProjectRepository(store, registry, serverInstanceID, ProjectRepositoryConfig{
-		Now: func() time.Time { return fixture.now }, Entropy: bytes.NewReader(entropy), ServiceSessionManager: serviceManager,
+		Sessions: fixture.sessions, Now: func() time.Time { return fixture.now }, Entropy: bytes.NewReader(entropy), ServiceSessionManager: serviceManager,
 		OnDurableEventCommitted: func() { fixture.durableChanges++ },
 		PluginConfig: func(pluginID string) PluginConfig {
 			if fixture.pluginConfig == nil {

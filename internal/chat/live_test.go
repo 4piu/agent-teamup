@@ -81,16 +81,16 @@ func TestLookupSessionDoesNotRenewAndPersistsDiscoveredExpiry(t *testing.T) {
 	if err != nil || !lookedUp.ExpiresAt.Equal(originalExpiry) {
 		t.Fatalf("nonrenewing lookup = %#v, %v", lookedUp, err)
 	}
-	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "active", agent.Issued.Session.ID)
+	assertSessionStatus(t, room.sessions, agent.Issued.Session.ID, session.StatusActive)
 
 	room.clock.Advance(80 * time.Second)
 	expired, err := room.repo.LookupSession(room.ctx, agent.Issued.Handle)
 	if !errors.Is(err, session.ErrSessionExpired) || expired.Status != session.StatusExpired {
 		t.Fatalf("expired lookup = %#v, %v", expired, err)
 	}
-	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "expired", agent.Issued.Session.ID)
+	assertSessionStatus(t, room.sessions, agent.Issued.Session.ID, session.StatusExpired)
 	member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
-	if err != nil || member.Online || member.CurrentSessionID != "" {
+	if err != nil || member.Online || room.sessions.CurrentAgent(member.ID) != "" {
 		t.Fatalf("expired lookup did not clear presence/fence: %#v, %v", member, err)
 	}
 }
@@ -634,8 +634,8 @@ func TestLiveTerminalCancellationDismissalAndStatusCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.store.DB().Exec("UPDATE agent_members SET current_session_id = NULL WHERE member_id = ?", fenced.Member.ID); err != nil {
-		t.Fatal(err)
+	if !room.sessions.ClaimAgent(fenced.Member.ID, "ses_00000000000000000000000000", fenced.Issued.Session.ID) {
+		t.Fatal("change current fence")
 	}
 	if _, err := room.repo.LookupSession(room.ctx, fenced.Issued.Handle); !errors.Is(err, ErrSessionFence) {
 		t.Fatalf("fence replacement lookup = %v", err)

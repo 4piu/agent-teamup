@@ -31,9 +31,16 @@ var (
 
 const MaxProjectEnablements = 256
 
-// ProjectRepositoryConfig supplies deterministic dependencies for tests. Zero
-// fields select cryptographic entropy and the process wall clock.
+// SessionChecker reads the process-local chat sessions.
+type SessionChecker interface {
+	Active(id string, now time.Time) (session.Session, bool)
+	CurrentAgent(memberID string) string
+}
+
+// ProjectRepositoryConfig supplies the chat session checker and deterministic
+// dependencies for tests. Zero Now and Entropy select the process defaults.
 type ProjectRepositoryConfig struct {
+	Sessions                SessionChecker
 	Now                     func() time.Time
 	Entropy                 io.Reader
 	OnDurableEventCommitted func()
@@ -70,6 +77,7 @@ type EnablementResult struct {
 // write mutex is also the drain boundary: after BeginDrain returns, no plugin
 // enablement transaction can commit.
 type ProjectRepository struct {
+	sessions                SessionChecker
 	store                   *storage.Store
 	registry                *Registry
 	serverInstanceID        string
@@ -143,7 +151,8 @@ func NewProjectRepository(
 	}
 	repository := &ProjectRepository{
 		store: store, registry: registry, serverInstanceID: serverInstanceID,
-		now: config.Now, entropy: config.Entropy, onDurableEventCommitted: config.OnDurableEventCommitted,
+		sessions: config.Sessions,
+		now:      config.Now, entropy: config.Entropy, onDurableEventCommitted: config.OnDurableEventCommitted,
 		onHostSessionEnded: config.OnHostSessionEnded,
 		serviceSessions:    config.ServiceSessionManager, serviceTerminals: make(map[string]struct{}),
 		serviceTerminalCodes: make(map[string]string),
@@ -697,25 +706,14 @@ func (repository *ProjectRepository) authorizeOperator(
 		actor.Role != session.RoleOperator || actor.Status != session.StatusActive {
 		return ErrEnablementForbidden
 	}
-	var role, status string
-	var memberID sql.NullString
-	err := querier.QueryRowContext(ctx, `SELECT role, acting_member_id, status
-FROM logical_sessions
-WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
-		actor.ID, repository.serverInstanceID, now.UnixMicro()).Scan(&role, &memberID, &status)
-	if errors.Is(err, sql.ErrNoRows) {
+	if repository.sessions == nil {
 		return ErrEnablementForbidden
 	}
-	if err != nil {
-		return fmt.Errorf("authorize plugin operator session: %w", err)
-	}
-	storedMemberID := ""
-	if memberID.Valid {
-		storedMemberID = memberID.String
-	}
-	if role != string(session.RoleOperator) || status != string(session.StatusActive) || storedMemberID != actor.ActingMemberID {
+	current, ok := repository.sessions.Active(actor.ID, now)
+	if !ok || current.ServerInstanceID != repository.serverInstanceID || current.Role != actor.Role || current.ActingMemberID != actor.ActingMemberID {
 		return ErrEnablementForbidden
 	}
+
 	return nil
 }
 

@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
@@ -13,41 +12,27 @@ import (
 
 func (r *Repository) onlineMemberIDsLocked(ctx context.Context, database queryer) (map[string]bool, error) {
 	now := r.clock.Now().UTC()
-	memory := make(map[string]session.Session)
-	for _, snapshot := range r.sessions.Snapshots() {
-		if snapshot.Status == session.StatusActive && now.Before(snapshot.ExpiresAt) &&
-			snapshot.ServerInstanceID == r.sessions.ServerInstanceID() {
-			memory[snapshot.ID] = snapshot
-		}
-	}
-	rows, err := database.QueryContext(ctx, `SELECT s.session_id, s.role, s.acting_member_id
-FROM logical_sessions s
-JOIN members m ON m.member_id = s.acting_member_id
-LEFT JOIN agent_members a ON a.member_id = m.member_id
-WHERE s.server_instance_id = ? AND s.status = 'active' AND s.expires_at_us > ?
-  AND m.status = 'active' AND s.acting_member_id IS NOT NULL
-  AND ((s.role = 'operator') OR (s.role = 'agent' AND a.current_session_id = s.session_id
-       AND s.member_epoch = m.authority_epoch))`,
-		r.sessions.ServerInstanceID(), now.UnixMicro())
-	if err != nil {
-		return nil, fmt.Errorf("read live member sessions: %w", err)
-	}
-	defer rows.Close()
 	online := make(map[string]bool)
-	for rows.Next() {
-		var sessionID string
-		var role session.Role
-		var memberID string
-		if err := rows.Scan(&sessionID, &role, &memberID); err != nil {
-			return nil, fmt.Errorf("scan live member session: %w", err)
+	for _, snapshot := range r.sessions.Snapshots() {
+		if snapshot.Status != session.StatusActive || !now.Before(snapshot.ExpiresAt) || snapshot.ServerInstanceID != r.sessions.ServerInstanceID() || snapshot.ActingMemberID == "" {
+			continue
 		}
-		snapshot, ok := memory[sessionID]
-		if ok && snapshot.Role == role && snapshot.ActingMemberID == memberID {
-			online[memberID] = true
+		var status string
+		var epoch int64
+		if err := database.QueryRowContext(ctx, "SELECT status, authority_epoch FROM members WHERE member_id = ?", snapshot.ActingMemberID).Scan(&status, &epoch); err != nil {
+			return nil, fmt.Errorf("read online member: %w", err)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate live member sessions: %w", err)
+		if status != string(MemberActive) {
+			continue
+		}
+		if snapshot.Role == session.RoleAgent {
+			if epoch != snapshot.MemberEpoch || r.sessions.CurrentAgent(snapshot.ActingMemberID) != snapshot.ID {
+				continue
+			}
+		} else if snapshot.Role != session.RoleOperator {
+			continue
+		}
+		online[snapshot.ActingMemberID] = true
 	}
 	return online, nil
 }
@@ -63,16 +48,16 @@ func (r *Repository) seedLiveMembers(ctx context.Context) error {
 	defer r.live.mu.Unlock()
 	for _, member := range members {
 		r.live.members[member.ID] = liveMemberState{
-			online: member.Online, sessionID: validAgentSession(member), active: member.Membership == MemberActive,
+			online: member.Online, sessionID: r.validAgentSession(member), active: member.Membership == MemberActive,
 			member: member,
 		}
 	}
 	return nil
 }
 
-func validAgentSession(member Member) string {
+func (r *Repository) validAgentSession(member Member) string {
 	if member.Kind == MemberAgent && member.Online {
-		return member.CurrentSessionID
+		return r.sessions.CurrentAgent(member.ID)
 	}
 	return ""
 }
@@ -90,7 +75,7 @@ func (r *Repository) syncLiveMemberLocked(ctx context.Context, memberID string, 
 	if err := r.projectMemberLocked(ctx, r.store.DB(), &member); err != nil {
 		return err
 	}
-	r.live.replaceMemberWithPublication(member.ID, member.Online, validAgentSession(member), member.Membership == MemberActive, len(publish) > 0 && publish[0], member)
+	r.live.replaceMemberWithPublication(member.ID, member.Online, r.validAgentSession(member), member.Membership == MemberActive, len(publish) > 0 && publish[0], member)
 	return nil
 }
 
@@ -112,7 +97,7 @@ func (r *Repository) applyOnlineAfterCommitLocked(ctx context.Context, member *M
 		member.Online = online[member.ID]
 	}
 	_ = r.projectMemberLocked(ctx, r.store.DB(), member)
-	r.live.replaceMember(member.ID, member.Online, validAgentSession(*member), member.Membership == MemberActive, *member)
+	r.live.replaceMember(member.ID, member.Online, r.validAgentSession(*member), member.Membership == MemberActive, *member)
 }
 
 // SetServerBuild names the build connector reports are compared with. It
@@ -129,7 +114,7 @@ func (r *Repository) syncAllLiveMembersLocked(ctx context.Context) error {
 		return err
 	}
 	for _, member := range members {
-		r.live.replaceMember(member.ID, member.Online, validAgentSession(member), member.Membership == MemberActive, member)
+		r.live.replaceMember(member.ID, member.Online, r.validAgentSession(member), member.Membership == MemberActive, member)
 	}
 	return nil
 }
@@ -188,38 +173,15 @@ func (r *Repository) lookupSessionLocked(ctx context.Context, credential session
 }
 
 func (r *Repository) validateDurableSessionLocked(ctx context.Context, snapshot session.Session) error {
-	var role session.Role
-	var memberID sql.NullString
-	var status string
-	var expiresAt int64
-	err := r.store.DB().QueryRowContext(ctx, `SELECT role, acting_member_id, status, expires_at_us
-FROM logical_sessions WHERE session_id = ? AND server_instance_id = ?`,
-		snapshot.ID, r.sessions.ServerInstanceID()).Scan(&role, &memberID, &status, &expiresAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrSessionFence
-	}
+	facts, ok, err := r.checkSessionLocked(ctx, r.store.DB(), ActorFromSession(snapshot))
 	if err != nil {
-		return fmt.Errorf("validate durable session: %w", err)
+		return err
 	}
-	if role != snapshot.Role || memberID.String != snapshot.ActingMemberID || status != "active" ||
-		expiresAt <= r.clock.Now().UTC().UnixMicro() {
+	if !ok {
 		return ErrSessionFence
 	}
-	if snapshot.Role != session.RoleAgent {
-		return nil
-	}
-	var current sql.NullString
-	var memberStatus string
-	var epochCurrent bool
-	err = r.store.DB().QueryRowContext(ctx, `SELECT a.current_session_id, m.status,
-  coalesce(m.authority_epoch = (SELECT member_epoch FROM logical_sessions WHERE session_id = ?), 0)
-FROM agent_members a JOIN members m ON m.member_id = a.member_id WHERE a.member_id = ?`,
-		snapshot.ID, snapshot.ActingMemberID).Scan(&current, &memberStatus, &epochCurrent)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (memberStatus != string(MemberActive) || current.String != snapshot.ID || !epochCurrent) {
+	if snapshot.Role == session.RoleAgent && (facts.Member == nil || facts.Member.Membership != MemberActive || !facts.Current || !facts.EpochCurrent) {
 		return ErrSessionFence
-	}
-	if err != nil {
-		return fmt.Errorf("validate durable agent fence: %w", err)
 	}
 	return nil
 }

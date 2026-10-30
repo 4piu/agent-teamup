@@ -30,14 +30,16 @@ func TestPinnedReconnectNeverAttachesTheReplacement(t *testing.T) {
 	if replacement.Member.ID == first.Member.ID {
 		t.Fatal("rejoin revived M1")
 	}
-	sessionsBefore := queryCount(t, room.store.DB(), "SELECT count(*) FROM logical_sessions")
+	sessionsBefore := len(room.sessions.Snapshots())
 
 	delayed := testAgentRequest("barrier")
 	delayed.PinnedMember = pin
 	if _, err := room.repo.ReattachAgentSession(room.ctx, delayed); !errors.Is(err, ErrMemberDismissed) {
 		t.Fatalf("M1's delayed reconnect = %v", err)
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM logical_sessions", sessionsBefore)
+	if got := len(room.sessions.Snapshots()); got != sessionsBefore {
+		t.Fatalf("session count %d, want %d", got, sessionsBefore)
+	}
 
 	// J1 replay names M1, never M2.
 	if replay := mustEnroll(t, room, testJoin("barrier", "fixture-join")); replay.Outcome != JoinDismissed || replay.Member.ID != first.Member.ID {
@@ -76,11 +78,13 @@ func TestPinnedReconnectValidatesTheExactIncarnation(t *testing.T) {
 			request := testAgentRequest("pinned")
 			pin := tc.pin
 			request.PinnedMember = &pin
-			before := queryCount(t, room.store.DB(), "SELECT count(*) FROM logical_sessions")
+			before := len(room.sessions.Snapshots())
 			if _, err := room.repo.ReattachAgentSession(room.ctx, request); !errors.Is(err, tc.want) {
 				t.Fatalf("reattach = %v, want %v", err, tc.want)
 			}
-			assertCount(t, room.store.DB(), "SELECT count(*) FROM logical_sessions", before)
+			if got := len(room.sessions.Snapshots()); got != before {
+				t.Fatalf("session count %d, want %d", got, before)
+			}
 		})
 	}
 	request := testAgentRequest("pinned")

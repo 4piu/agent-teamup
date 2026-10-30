@@ -6,23 +6,23 @@ import (
 	"fmt"
 )
 
-func (hub *liveHub) memberRuntimeLocked(member Member) json.RawMessage {
+func (hub *liveHub) memberRuntimeLocked(member Member, currentSessionID string) json.RawMessage {
 	if member.Kind != MemberAgent || member.Membership != MemberActive {
 		return nil
 	}
 	if record := hub.statuses[member.ID]; record != nil {
-		return runtimeDocument(record.runtime, member.Online, member.CurrentSessionID)
+		return runtimeDocument(record.runtime, member.Online, currentSessionID)
 	}
 	return nil
 }
 
-func (hub *liveHub) memberActivity(member Member) *MemberActivity {
+func (hub *liveHub) memberActivity(member Member, currentSessionID string) *MemberActivity {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
-	return hub.memberActivityLocked(member)
+	return hub.memberActivityLocked(member, currentSessionID)
 }
 
-func (hub *liveHub) memberActivityLocked(member Member) *MemberActivity {
+func (hub *liveHub) memberActivityLocked(member Member, currentSessionID string) *MemberActivity {
 	if member.Kind != MemberAgent || member.Membership != MemberActive {
 		return nil
 	}
@@ -35,7 +35,7 @@ func (hub *liveHub) memberActivityLocked(member Member) *MemberActivity {
 	}
 	status := cloneCurrentAgentStatus(record.current)
 	return &MemberActivity{Status: status.Status, Reason: status.Reason, ObservedAt: status.ObservedAt,
-		Historical: !member.Online || record.sessionID != member.CurrentSessionID}
+		Historical: !member.Online || record.sessionID != currentSessionID}
 }
 
 func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, member *Member) error {
@@ -43,10 +43,11 @@ func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, 
 	if member.Online {
 		member.Presence = "online"
 	}
+	currentSessionID := r.sessions.CurrentAgent(member.ID)
 	r.live.mu.Lock()
-	member.Activity = r.live.memberActivityLocked(*member)
-	member.Runtime = r.live.memberRuntimeLocked(*member)
-	member.ConnectorBuildState = r.live.connectorBuildStateLocked(*member)
+	member.Activity = r.live.memberActivityLocked(*member, currentSessionID)
+	member.Runtime = r.live.memberRuntimeLocked(*member, currentSessionID)
+	member.ConnectorBuildState = r.live.connectorBuildStateLocked(*member, currentSessionID)
 	r.live.mu.Unlock()
 	if member.Kind == MemberHuman {
 		return nil

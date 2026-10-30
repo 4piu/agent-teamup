@@ -131,6 +131,7 @@ type Manager struct {
 	byHandle                map[Credential]*record
 	byID                    map[string]Credential
 	byHumanKey              map[HumanKey]string
+	current                 map[string]string
 }
 
 func NewManager(serverInstanceID string, config Config) (*Manager, error) {
@@ -171,6 +172,7 @@ func NewManager(serverInstanceID string, config Config) (*Manager, error) {
 		byHandle:                make(map[Credential]*record),
 		byID:                    make(map[string]Credential),
 		byHumanKey:              make(map[HumanKey]string),
+		current:                 make(map[string]string),
 	}, nil
 }
 
@@ -339,7 +341,7 @@ func (m *Manager) lookup(credential Credential, renew bool) (Session, error) {
 	}
 	now := m.clock.Now().UTC()
 	if rec.session.Status == StatusActive && !now.Before(rec.session.ExpiresAt) {
-		terminalize(&rec.session, StatusExpired, now)
+		m.terminalize(&rec.session, StatusExpired, now)
 	}
 	if err := statusError(rec.session.Status); err != nil {
 		return rec.session, err
@@ -412,10 +414,10 @@ func (m *Manager) transition(credential Credential, target Status) (Session, err
 func (m *Manager) transitionRecord(rec *record, target Status) Session {
 	now := m.clock.Now().UTC()
 	if rec.session.Status == StatusActive && !now.Before(rec.session.ExpiresAt) {
-		terminalize(&rec.session, StatusExpired, now)
+		m.terminalize(&rec.session, StatusExpired, now)
 	}
 	if rec.session.Status == StatusActive {
-		terminalize(&rec.session, target, now)
+		m.terminalize(&rec.session, target, now)
 	}
 	return rec.session
 }
@@ -429,14 +431,17 @@ func (m *Manager) ReapExpired() []Session {
 	var expired []Session
 	for _, rec := range m.byHandle {
 		if rec.session.Status == StatusActive && !now.Before(rec.session.ExpiresAt) {
-			terminalize(&rec.session, StatusExpired, now)
+			m.terminalize(&rec.session, StatusExpired, now)
 			expired = append(expired, rec.session)
 		}
 	}
 	return expired
 }
 
-func terminalize(session *Session, status Status, now time.Time) {
+func (m *Manager) terminalize(session *Session, status Status, now time.Time) {
+	if m.current[session.ActingMemberID] == session.ID {
+		delete(m.current, session.ActingMemberID)
+	}
 	if now.Before(session.LastRenewedAt) {
 		now = session.LastRenewedAt
 	}
@@ -551,4 +556,44 @@ func (m *Manager) PurgeEnded() {
 			delete(m.byHumanKey, *s.HumanKey)
 		}
 	}
+}
+
+// Active reads a session without renewing it or changing its lease.
+func (m *Manager) Active(id string, now time.Time) (Session, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	handle, ok := m.byID[id]
+	if !ok {
+		return Session{}, false
+	}
+	s := m.byHandle[handle].session
+	return s, s.Status == StatusActive && s.ServerInstanceID == m.serverInstanceID && now.Before(s.ExpiresAt)
+}
+
+// ClaimAgent publishes the current agent only after the issuing transaction commits.
+func (m *Manager) ClaimAgent(memberID, sessionID, replacedID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current := m.current[memberID]
+	if current != "" && (replacedID == "" || current != replacedID) {
+		return false
+	}
+	m.current[memberID] = sessionID
+	return true
+}
+func (m *Manager) CurrentAgent(memberID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.current[memberID]
+}
+func (m *Manager) ForMember(memberID string) []Session {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var result []Session
+	for _, rec := range m.byHandle {
+		if rec.session.ActingMemberID == memberID && rec.session.Status == StatusActive {
+			result = append(result, rec.session)
+		}
+	}
+	return result
 }

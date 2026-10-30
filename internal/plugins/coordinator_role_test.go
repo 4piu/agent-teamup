@@ -135,15 +135,12 @@ func TestStaleOrDismissedCoordinatorIsForbiddenNotDowngraded(t *testing.T) {
 		damage func(t *testing.T, fixture *projectRepositoryFixture, agent session.Session)
 	}{
 		{"stale session", func(t *testing.T, fixture *projectRepositoryFixture, agent session.Session) {
-			newer := addServiceCommandAgent(t, fixture, 0x61)
-			if _, err := fixture.store.DB().Exec(`UPDATE agent_members SET current_session_id=NULL WHERE member_id=?`, newer.ActingMemberID); err != nil {
+			newer, err := fixture.sessions.Issue(session.IssueRequest{Role: session.RoleAgent, ActingMemberID: agent.ActingMemberID, MemberEpoch: 1})
+			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := fixture.store.DB().Exec(`UPDATE logical_sessions SET acting_member_id=? WHERE session_id=?`, agent.ActingMemberID, newer.ID); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := fixture.store.DB().Exec(`UPDATE agent_members SET current_session_id=? WHERE member_id=?`, newer.ID, agent.ActingMemberID); err != nil {
-				t.Fatal(err)
+			if !fixture.sessions.ClaimAgent(agent.ActingMemberID, newer.Session.ID, agent.ID) {
+				t.Fatal("replace agent")
 			}
 		}},
 		{"dismissed member", func(t *testing.T, fixture *projectRepositoryFixture, agent session.Session) {

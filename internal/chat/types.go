@@ -150,7 +150,6 @@ type Member struct {
 	Profile               AgentProfile
 	ConnectorNamespace    string
 	ConnectorSubjectValue string
-	CurrentSessionID      string
 	// ConnectorBuildState is how the current session's connector build
 	// relates to this server's: "same", "different" or "unknown". Empty for a
 	// human and for an agent that isn't online.

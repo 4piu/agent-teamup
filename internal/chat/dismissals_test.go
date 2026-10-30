@@ -3,6 +3,7 @@ package chat
 import (
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/session"
 	"testing"
 )
 
@@ -29,8 +30,11 @@ func TestDismissalCutoffIsAtomic(t *testing.T) {
 			}
 			db := room.store.DB()
 			assertCountArgs(t, db, "SELECT count(*) FROM members WHERE member_id = ? AND status = 'active' AND authority_epoch = 1", 1, agent.Member.ID)
-			assertCountArgs(t, db, "SELECT count(*) FROM agent_members WHERE member_id = ? AND retired_at_us IS NULL AND current_session_id = ?", 1, agent.Member.ID, agent.Issued.Session.ID)
-			assertCountArgs(t, db, "SELECT count(*) FROM logical_sessions WHERE session_id = ? AND status = 'active'", 1, agent.Issued.Session.ID)
+			assertCountArgs(t, db, "SELECT count(*) FROM agent_members WHERE member_id = ? AND retired_at_us IS NULL", 1, agent.Member.ID)
+			assertSessionStatus(t, room.sessions, agent.Issued.Session.ID, session.StatusActive)
+			if room.sessions.CurrentAgent(agent.Member.ID) != agent.Issued.Session.ID {
+				t.Fatal("rollback lost current agent")
+			}
 			assertCountArgs(t, db, "SELECT count(*) FROM channel_cohort_members WHERE member_id = ?", 1, agent.Member.ID)
 			assertString(t, db, "SELECT CASE WHEN seen_at_us IS NULL THEN 'unseen' ELSE 'seen' END FROM message_receipts WHERE message_id = ?", "unseen", unread.Message.ID)
 			for _, table := range []string{"member_dismissals", "member_control_requests"} {

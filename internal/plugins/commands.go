@@ -459,33 +459,22 @@ func (repository *ProjectRepository) authorizeServiceCommandCaller(
 		actor.Status != session.StatusActive || role == "" {
 		return "", "", "", ErrServiceCommandForbidden
 	}
-	var storedRole, status string
-	var storedMemberID sql.NullString
-	err := querier.QueryRowContext(ctx, `SELECT role, acting_member_id, status
-FROM logical_sessions
-WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
-		actor.ID, repository.serverInstanceID, now.UnixMicro()).Scan(&storedRole, &storedMemberID, &status)
-	if errors.Is(err, sql.ErrNoRows) {
+	if repository.sessions == nil {
 		return "", "", "", ErrServiceCommandForbidden
 	}
-	if err != nil {
-		return "", "", "", fmt.Errorf("authorize service command caller: %w", err)
-	}
-	memberID := ""
-	if storedMemberID.Valid {
-		memberID = storedMemberID.String
-	}
-	if storedRole != string(actor.Role) || status != string(session.StatusActive) || memberID != actor.ActingMemberID {
+	current, ok := repository.sessions.Active(actor.ID, now)
+	if !ok || current.ServerInstanceID != repository.serverInstanceID || current.Role != actor.Role || current.ActingMemberID != actor.ActingMemberID {
 		return "", "", "", ErrServiceCommandForbidden
 	}
+	memberID := current.ActingMemberID
 	if role == CallerOperator {
 		return role, memberID, "operator", nil
 	}
-	var memberStatus, currentSessionID string
-	err = querier.QueryRowContext(ctx, `SELECT m.status, a.current_session_id
+	var memberStatus string
+	err := querier.QueryRowContext(ctx, `SELECT m.status
 FROM members m JOIN agent_members a ON a.member_id = m.member_id
-WHERE m.member_id = ?`, memberID).Scan(&memberStatus, &currentSessionID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (memberStatus != "active" || currentSessionID != actor.ID) {
+WHERE m.member_id = ?`, memberID).Scan(&memberStatus)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (memberStatus != "active" || repository.sessions.CurrentAgent(memberID) != actor.ID) {
 		return "", "", "", ErrServiceCommandForbidden
 	}
 	if err != nil {

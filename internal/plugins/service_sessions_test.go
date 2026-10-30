@@ -41,7 +41,7 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	if err != nil || restarted.ServiceID != bootstrap.ServiceID || restarted.Issued.Session.ID == bootstrap.Issued.Session.ID {
 		t.Fatalf("restarted service = %#v, %v", restarted, err)
 	}
-	if got := queryPluginCount(t, fixture.store, "SELECT count(*) FROM logical_sessions WHERE role IN ('operator', 'agent')"); got != 1 {
+	if got := len(fixture.sessions.Snapshots()); got != 1 {
 		t.Fatalf("room logical session count = %d, want operator only", got)
 	}
 }

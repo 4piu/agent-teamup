@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 
@@ -38,19 +39,6 @@ func (r *Repository) IssueOperatorSession(ctx context.Context, attachHuman bool,
 	}
 	issued, err := r.sessions.Issue(session.IssueRequest{Role: session.RoleOperator, ActingMemberID: humanID, HumanKey: key})
 	if err != nil {
-		return session.Issued{}, err
-	}
-	err = r.withWrite(ctx, func(tx *sql.Tx) error {
-		if err := insertLogicalSession(ctx, tx, issued.Session, "", ""); err != nil {
-			return err
-		}
-		if prior.ID != "" {
-			return terminalizeDurableSessionByID(ctx, tx, prior.ID, r.now().UnixMicro(), "replaced")
-		}
-		return nil
-	})
-	if err != nil {
-		_, _ = r.sessions.Revoke(issued.Handle)
 		return session.Issued{}, err
 	}
 	if prior.ID != "" {
@@ -88,7 +76,7 @@ func (r *Repository) issueAgentSession(ctx context.Context, request AgentSession
 		if member.Membership == MemberDismissed {
 			return ErrMemberDismissed
 		}
-		replacedSessionID = member.CurrentSessionID
+		replacedSessionID = r.sessions.CurrentAgent(member.ID)
 		epoch, err := memberEpochForSessionTx(ctx, tx, member.ID)
 		if err != nil {
 			return err
@@ -96,26 +84,6 @@ func (r *Repository) issueAgentSession(ctx context.Context, request AgentSession
 		issued, err = r.sessions.Issue(session.IssueRequest{Role: session.RoleAgent, ActingMemberID: member.ID, MemberEpoch: epoch})
 		if err != nil {
 			return err
-		}
-		if err := insertLogicalSession(ctx, tx, issued.Session, request.AdapterID, request.AdapterVersion); err != nil {
-			return err
-		}
-		updated, err := tx.ExecContext(ctx, `UPDATE agent_members SET current_session_id = ?
-WHERE member_id = ? AND (current_session_id IS NULL OR current_session_id = ?)`, issued.Session.ID, member.ID, nullableText(replacedSessionID))
-		if err != nil {
-			return fmt.Errorf("attach current agent session: %w", err)
-		}
-		count, err := updated.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if count != 1 {
-			return ErrMemberAlreadyOnline
-		}
-		if replacedSessionID != "" {
-			if err := terminalizeDurableSessionByID(ctx, tx, replacedSessionID, r.now().UnixMicro(), "replaced"); err != nil {
-				return err
-			}
 		}
 		attachment.Member, err = getMemberTx(ctx, tx, member.ID, "")
 		if err != nil {
@@ -134,6 +102,10 @@ WHERE member_id = ? AND (current_session_id IS NULL OR current_session_id = ?)`,
 		}
 		return AgentAttachment{}, err
 	}
+	if !r.sessions.ClaimAgent(attachment.Member.ID, issued.Session.ID, replacedSessionID) {
+		_, _ = r.sessions.Revoke(issued.Handle)
+		return AgentAttachment{}, ErrMemberAlreadyOnline
+	}
 	if replacedSessionID != "" {
 		_, _ = r.sessions.ReplaceID(replacedSessionID)
 		r.live.replaceSession(replacedSessionID)
@@ -145,40 +117,13 @@ WHERE member_id = ? AND (current_session_id IS NULL OR current_session_id = ?)`,
 }
 
 // memberEpochForSessionTx reads the epoch an agent session records when it is
-// issued. P0 only records it; P1 adds the authorization checks.
+// issued for membership authorization.
 func memberEpochForSessionTx(ctx context.Context, tx *sql.Tx, memberID string) (int64, error) {
 	var epoch int64
 	if err := tx.QueryRowContext(ctx, "SELECT authority_epoch FROM members WHERE member_id = ?", memberID).Scan(&epoch); err != nil {
 		return 0, fmt.Errorf("read member authority epoch: %w", err)
 	}
 	return epoch, nil
-}
-
-func insertLogicalSession(ctx context.Context, tx *sql.Tx, snapshot session.Session, adapterID, adapterVersion string) error {
-	var memberID any
-	if snapshot.ActingMemberID != "" {
-		memberID = snapshot.ActingMemberID
-	}
-	var memberEpoch any
-	if snapshot.MemberEpoch != 0 {
-		memberEpoch = snapshot.MemberEpoch
-	}
-	var adapterIDValue, adapterVersionValue any
-	if adapterID != "" {
-		adapterIDValue, adapterVersionValue = adapterID, adapterVersion
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO logical_sessions(
-session_id, server_instance_id, role, acting_member_id, adapter_id, adapter_version,
-status, issued_at_us, last_renewed_at_us, expires_at_us, member_epoch
-) VALUES(?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
-		snapshot.ID, snapshot.ServerInstanceID, snapshot.Role, memberID,
-		adapterIDValue, adapterVersionValue, snapshot.IssuedAt.UnixMicro(),
-		snapshot.LastRenewedAt.UnixMicro(), snapshot.ExpiresAt.UnixMicro(), memberEpoch,
-	)
-	if err != nil {
-		return fmt.Errorf("insert logical session: %w", err)
-	}
-	return nil
 }
 
 func (r *Repository) Heartbeat(ctx context.Context, credential session.Credential) (session.Session, error) {
@@ -206,25 +151,11 @@ func (r *Repository) Heartbeat(ctx context.Context, credential session.Credentia
 		return session.Session{}, err
 	}
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
-		query := `UPDATE logical_sessions SET last_renewed_at_us = ?, expires_at_us = ?
-WHERE session_id = ? AND server_instance_id = ? AND status = 'active'`
-		args := []any{snapshot.LastRenewedAt.UnixMicro(), snapshot.ExpiresAt.UnixMicro(), snapshot.ID, r.sessions.ServerInstanceID()}
-		if snapshot.Role == session.RoleAgent {
-			query += ` AND EXISTS (
-SELECT 1 FROM agent_members a JOIN members m ON m.member_id = a.member_id
-WHERE a.member_id = ? AND a.current_session_id = logical_sessions.session_id AND m.status = 'active'
-  AND m.authority_epoch = logical_sessions.member_epoch)`
-			args = append(args, snapshot.ActingMemberID)
-		}
-		updated, err := tx.ExecContext(ctx, query, args...)
-		if err != nil {
-			return fmt.Errorf("persist session heartbeat: %w", err)
-		}
-		count, err := updated.RowsAffected()
+		facts, ok, err := r.checkSessionLocked(ctx, tx, ActorFromSession(snapshot))
 		if err != nil {
 			return err
 		}
-		if count != 1 {
+		if !ok || snapshot.Role == session.RoleAgent && (facts.Member == nil || facts.Member.Membership != MemberActive || !facts.Current || !facts.EpochCurrent) {
 			return ErrSessionFence
 		}
 		return nil
@@ -243,6 +174,12 @@ WHERE a.member_id = ? AND a.current_session_id = logical_sessions.session_id AND
 			}
 		}
 		return session.Session{}, err
+	}
+	if snapshot.ActingMemberID != "" {
+		now := r.clock.Now().UTC()
+		if _, err := r.store.DB().ExecContext(ctx, `UPDATE members SET last_online_at_us = ? WHERE member_id = ? AND (last_online_at_us IS NULL OR last_online_at_us < ?)`, now.UnixMicro(), snapshot.ActingMemberID, now.Add(-r.sessions.HeartbeatRecommendation()).UnixMicro()); err != nil {
+			log.Printf("teamup: record renewed member last-seen: %v", err)
+		}
 	}
 	if snapshot.ActingMemberID != "" {
 		r.syncLiveMemberAfterCommitLocked(ctx, snapshot.ActingMemberID, true)
@@ -278,6 +215,7 @@ func (r *Repository) ReapExpiredSessions(ctx context.Context) ([]session.Session
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	expired := r.sessions.ReapExpired()
+	defer r.sessions.PurgeEnded()
 	for _, snapshot := range expired {
 		r.pendingTerminals[snapshot.ID] = snapshot
 	}
@@ -302,61 +240,20 @@ func (r *Repository) ReapExpiredSessions(ctx context.Context) ([]session.Session
 	return expired, nil
 }
 
-// ShutdownSessions durably revokes every active logical session owned by this
-// server instance. The process-local bearer state disappears with the process;
-// this transaction makes durable presence and current-agent fences agree
-// before a clean shutdown completes.
+// ShutdownSessions ends the process-local sessions and records last-seen.
 func (r *Repository) ShutdownSessions(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
-		now := r.now().UnixMicro()
-		rows, err := tx.QueryContext(ctx, `SELECT session_id, role, acting_member_id
-FROM logical_sessions WHERE server_instance_id = ? AND status = 'active'
-ORDER BY session_id`,
-			r.sessions.ServerInstanceID())
-		if err != nil {
-			return fmt.Errorf("list shutdown sessions: %w", err)
-		}
-		type activeSession struct {
-			id, role string
-			memberID sql.NullString
-		}
-		var active []activeSession
-		for rows.Next() {
-			var item activeSession
-			if err := rows.Scan(&item.id, &item.role, &item.memberID); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan shutdown session: %w", err)
+	for _, snapshot := range r.sessions.Snapshots() {
+		if snapshot.Status == session.StatusActive {
+			ended, err := r.sessions.RevokeID(snapshot.ID)
+			if err != nil {
+				return err
 			}
-			active = append(active, item)
+			r.pendingTerminals[ended.ID] = ended
 		}
-		if err := rows.Close(); err != nil {
-			return fmt.Errorf("close shutdown session rows: %w", err)
-		}
-		for _, item := range active {
-			if item.role == string(session.RoleAgent) && item.memberID.Valid {
-				if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET current_session_id = NULL
-WHERE member_id = ? AND current_session_id = ?`, item.memberID.String, item.id); err != nil {
-					return fmt.Errorf("clear shutdown session fence: %w", err)
-				}
-			}
-			if item.memberID.Valid {
-				if _, err := tx.ExecContext(ctx, `UPDATE members SET
-last_online_at_us = max(?, created_at_us, coalesce(last_online_at_us, 0))
-WHERE member_id = ?`, now, item.memberID.String); err != nil {
-					return fmt.Errorf("record shutdown offline presence: %w", err)
-				}
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE logical_sessions SET
-status = 'revoked', closed_at_us = max(?, last_renewed_at_us), close_code = 'server_shutdown'
-WHERE session_id = ? AND status = 'active'`, now, item.id); err != nil {
-				return fmt.Errorf("revoke shutdown session: %w", err)
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	}
+	if err := r.flushPendingTerminals(ctx); err != nil {
 		return err
 	}
 	r.live.allOffline()
@@ -384,7 +281,7 @@ func (r *Repository) flushPendingTerminals(ctx context.Context) error {
 	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		for _, id := range ids {
 			snapshot := r.pendingTerminals[id]
-			if _, _, err := r.persistTerminalSessionTx(ctx, tx, snapshot, terminalCode(snapshot.Status)); err != nil {
+			if _, _, err := r.persistTerminalSessionTx(ctx, tx, snapshot); err != nil {
 				return err
 			}
 		}
@@ -403,60 +300,27 @@ func (r *Repository) persistTerminalSessionTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	snapshot session.Session,
-	code string,
 ) (int64, bool, error) {
-	updated, err := tx.ExecContext(ctx, `UPDATE logical_sessions SET
-status = ?, closed_at_us = max(?, last_renewed_at_us), close_code = ?
-WHERE session_id = ? AND status = 'active'`, snapshot.Status,
-		snapshot.ClosedAt.UnixMicro(), code, snapshot.ID)
-	if err != nil {
-		return 0, false, fmt.Errorf("persist terminal session: %w", err)
-	}
-	count, err := updated.RowsAffected()
-	if err != nil {
-		return 0, false, err
-	}
-	if count == 0 {
-		return 0, false, nil
-	}
-	var terminalAt int64
-	if err := tx.QueryRowContext(ctx, "SELECT closed_at_us FROM logical_sessions WHERE session_id = ?", snapshot.ID).Scan(&terminalAt); err != nil {
-		return 0, false, fmt.Errorf("read terminal session timestamp: %w", err)
+	terminalAt := snapshot.ClosedAt.UnixMicro()
+	if snapshot.ActingMemberID == "" {
+		return terminalAt, true, nil
 	}
 	if snapshot.Role == session.RoleAgent {
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET current_session_id = NULL
-WHERE member_id = ? AND current_session_id = ?`, snapshot.ActingMemberID, snapshot.ID); err != nil {
-			return 0, false, fmt.Errorf("clear terminal session fence: %w", err)
+		if current := r.sessions.CurrentAgent(snapshot.ActingMemberID); current != "" && current != snapshot.ID {
+			return terminalAt, false, nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE members SET
-last_online_at_us = max(?, created_at_us, coalesce(last_online_at_us, 0)) WHERE member_id = ?`,
-			terminalAt, snapshot.ActingMemberID); err != nil {
-			return 0, false, fmt.Errorf("record agent offline presence: %w", err)
+	} else {
+		for _, other := range r.sessions.ForMember(snapshot.ActingMemberID) {
+			if other.ID != snapshot.ID && other.Role == session.RoleOperator && r.now().Before(other.ExpiresAt) {
+				return terminalAt, false, nil
+			}
 		}
-	} else if snapshot.ActingMemberID != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE members SET
-last_online_at_us = max(?, created_at_us, coalesce(last_online_at_us, 0))
-WHERE member_id = ? AND NOT EXISTS (
-  SELECT 1 FROM logical_sessions s
-  WHERE s.role = 'operator' AND s.acting_member_id = ? AND s.status = 'active'
-		)`, terminalAt, snapshot.ActingMemberID, snapshot.ActingMemberID); err != nil {
-			return 0, false, fmt.Errorf("record human offline presence: %w", err)
-		}
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE members SET last_online_at_us = max(?, created_at_us, coalesce(last_online_at_us, 0)) WHERE member_id = ?`, terminalAt, snapshot.ActingMemberID)
+	if err != nil {
+		return 0, false, fmt.Errorf("record offline presence: %w", err)
 	}
 	return terminalAt, true, nil
-}
-
-func terminalCode(status session.Status) string {
-	switch status {
-	case session.StatusClosed:
-		return "client_closed"
-	case session.StatusExpired:
-		return "lease_expired"
-	case session.StatusRevoked:
-		return "session_revoked"
-	default:
-		return "session_revoked"
-	}
 }
 
 func (r *Repository) onboardingStateTx(ctx context.Context, tx *sql.Tx, memberID string) ([]string, []Instruction, error) {

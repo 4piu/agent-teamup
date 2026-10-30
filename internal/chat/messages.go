@@ -287,18 +287,12 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	if replyBy != nil {
 		replyByUS = replyBy.UnixMicro()
 	}
-	// The authenticated session that sent it, for exact per-turn room-action
-	// attribution. A bridge admission has no logical session and stays null.
-	var senderSession any
-	if admission.actor.SessionID != "" {
-		senderSession = admission.actor.SessionID
-	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO messages(
 message_id, accepted_sequence, sender_member_id, channel_id, content_format,
 content_text, priority, reply_to_message_id, selector_provenance_json,
-correlation_id, created_at_us, sender_session_id, reply_by_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+correlation_id, created_at_us, reply_by_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		messageID, sequence, admission.sender.ID, request.ChannelID, request.ContentFormat,
-		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro(), senderSession, replyByUS); err != nil {
+		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro(), replyByUS); err != nil {
 		return SendMessageResult{}, fmt.Errorf("insert message: %w", err)
 	}
 	if err := targetMessageEvent(ctx, tx, messageID, sequence); err != nil {
@@ -644,44 +638,30 @@ func validateIdempotencyKey(key string) error {
 }
 
 func (r *Repository) authorizeMessageSender(ctx context.Context, tx *sql.Tx, actor Actor) (Member, error) {
-	if actor.SessionID == "" || actor.MemberID == "" {
-		return Member{}, ErrForbidden
-	}
-	if _, terminal := r.pendingTerminals[actor.SessionID]; terminal {
-		return Member{}, ErrForbidden
-	}
-	var role, memberID, status string
-	var sessionEpoch sql.NullInt64
-	err := tx.QueryRowContext(ctx, `SELECT role, acting_member_id, status, member_epoch
-FROM logical_sessions
-WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
-		actor.SessionID, r.sessions.ServerInstanceID(), r.now().UnixMicro()).Scan(&role, &memberID, &status, &sessionEpoch)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && status != "active" {
-		return Member{}, ErrForbidden
-	}
+	facts, ok, err := r.checkSessionLocked(ctx, tx, actor)
 	if err != nil {
-		return Member{}, fmt.Errorf("authorize message sender: %w", err)
+		return Member{}, err
 	}
-	if role != string(actor.Role) || memberID != actor.MemberID {
+	if !ok || actor.MemberID == "" {
 		return Member{}, ErrForbidden
 	}
-	member, err := getMemberTx(ctx, tx, actor.MemberID, "")
-	if err != nil || member.Membership != MemberActive {
+	member := facts.Member
+	if member == nil || member.Membership != MemberActive {
 		return Member{}, ErrForbidden
 	}
 	if actor.Role == session.RoleOperator {
 		if member.Kind != MemberHuman {
 			return Member{}, ErrForbidden
 		}
-		return member, nil
+		return *member, nil
 	}
-	if actor.Role != session.RoleAgent || member.Kind != MemberAgent || member.CurrentSessionID != actor.SessionID {
+	if actor.Role != session.RoleAgent || member.Kind != MemberAgent || !facts.Current {
 		return Member{}, ErrSessionFence
 	}
-	if !sessionEpoch.Valid || sessionEpoch.Int64 != member.AuthorityEpoch {
+	if !facts.EpochCurrent {
 		return Member{}, ErrMemberDismissed
 	}
-	return member, nil
+	return *member, nil
 }
 
 func (r *Repository) findMessageReplay(

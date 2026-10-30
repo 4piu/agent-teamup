@@ -255,18 +255,13 @@ func TestFixtureHoldAndNoDatabaseRead(t *testing.T) {
 }
 
 func TestCompleteDomainDrainRevokesSessionsWithinSharedDeadline(t *testing.T) {
-	server, store, _, operator := newDrainTestServer(t)
+	server, _, _, operator := newDrainTestServer(t)
 	server.beginDrain()
 	if err := server.completeDomainDrain(); err != nil {
 		t.Fatal(err)
 	}
-	var status, code string
-	if err := store.DB().QueryRow(`SELECT status, close_code FROM logical_sessions WHERE session_id = ?`,
-		operator.Session.ID).Scan(&status, &code); err != nil {
-		t.Fatal(err)
-	}
-	if status != "revoked" || code != "server_shutdown" {
-		t.Fatalf("shutdown session status=%q code=%q", status, code)
+	if _, err := server.repository.LookupSession(context.Background(), operator.Handle); !errors.Is(err, session.ErrSessionRevoked) {
+		t.Fatalf("shutdown session = %v", err)
 	}
 	if time.Now().After(server.shutdownDeadline()) {
 		t.Fatal("domain drain exceeded the child shutdown deadline")

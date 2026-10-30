@@ -236,7 +236,7 @@ func TestLogicalSessionCurrencyHeartbeatDetachCloseAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !attached.Member.Online || attached.Member.CurrentSessionID != attached.Issued.Session.ID {
+	if !attached.Member.Online || room.sessions.CurrentAgent(attached.Member.ID) != attached.Issued.Session.ID {
 		t.Fatalf("agent not fenced online: %#v", attached.Member)
 	}
 	if len(attached.ChannelIDs) != 1 || attached.ChannelIDs[0] != room.boot.Global.ID {
@@ -256,19 +256,23 @@ func TestLogicalSessionCurrencyHeartbeatDetachCloseAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var durableExpiry int64
-	if err := room.store.DB().QueryRow("SELECT expires_at_us FROM logical_sessions WHERE session_id = ?", heartbeat.ID).Scan(&durableExpiry); err != nil {
+	current, ok := room.sessions.Active(heartbeat.ID, room.clock.Now())
+	if !ok || !current.ExpiresAt.Equal(heartbeat.ExpiresAt) {
+		t.Fatalf("renewed expiry = %#v", current)
+	}
+	var lastSeen int64
+	if err := room.store.DB().QueryRow("SELECT last_online_at_us FROM members WHERE member_id=?", attached.Member.ID).Scan(&lastSeen); err != nil {
 		t.Fatal(err)
 	}
-	if durableExpiry != heartbeat.ExpiresAt.UnixMicro() {
-		t.Fatalf("durable expiry = %d, memory = %d", durableExpiry, heartbeat.ExpiresAt.UnixMicro())
+	if lastSeen != room.clock.Now().UnixMicro() {
+		t.Fatalf("renewal last-seen %d", lastSeen)
 	}
 
 	detached, err := room.repo.DetachCurrentSession(room.ctx, room.actor, attached.Member.ID, attached.Member.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detached.Online || detached.CurrentSessionID != "" || detached.Revision != attached.Member.Revision+1 {
+	if detached.Online || room.sessions.CurrentAgent(detached.ID) != "" || detached.Revision != attached.Member.Revision+1 {
 		t.Fatalf("detached member = %#v", detached)
 	}
 	if _, err := room.sessions.Authenticate(attached.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
@@ -304,7 +308,7 @@ func TestLogicalSessionCurrencyHeartbeatDetachCloseAndExpiry(t *testing.T) {
 	if err != nil || afterExpiry.Online {
 		t.Fatalf("presence after expiry = %#v, %v", afterExpiry, err)
 	}
-	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "expired", third.Issued.Session.ID)
+	assertSessionStatus(t, room.sessions, third.Issued.Session.ID, session.StatusExpired)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type LIKE 'session.%'", 0)
 }
 
@@ -318,12 +322,12 @@ func TestExpiredHeartbeatPersistsTerminalRevocationWithoutReaper(t *testing.T) {
 	if _, err := room.repo.Heartbeat(room.ctx, attached.Issued.Handle); !errors.Is(err, session.ErrSessionExpired) {
 		t.Fatalf("expired heartbeat = %v", err)
 	}
-	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "expired", attached.Issued.Session.ID)
+	assertSessionStatus(t, room.sessions, attached.Issued.Session.ID, session.StatusExpired)
 	member, err := room.repo.GetMember(room.ctx, attached.Member.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if member.Online || member.CurrentSessionID != "" || member.LastOnlineAt.IsZero() {
+	if member.Online || room.sessions.CurrentAgent(member.ID) != "" || member.LastOnlineAt.IsZero() {
 		t.Fatalf("expired heartbeat left durable presence/fence: %#v", member)
 	}
 }
@@ -365,8 +369,9 @@ func TestConcurrentAgentAttachHasOneCurrentSession(t *testing.T) {
 	for err := range errs {
 		t.Errorf("attach = %v", err)
 	}
-	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM logical_sessions
-WHERE acting_member_id = ? AND status = 'active'`, 1, memberID)
+	if got := len(room.sessions.ForMember(memberID)); got != 1 {
+		t.Fatalf("active agent sessions = %d", got)
+	}
 }
 
 func TestHumanPresenceTracksMultipleOperatorSessions(t *testing.T) {
@@ -574,9 +579,15 @@ func TestDurableAuthorizationRejectsExpiredOrWrongInstanceActor(t *testing.T) {
 		t.Fatalf("expired operator authorized: %v", err)
 	}
 	room.clock.Advance(-90 * time.Second)
-	if _, err := room.store.DB().Exec("UPDATE logical_sessions SET server_instance_id = 'other' WHERE session_id = ?", room.actor.SessionID); err != nil {
+	other, err := session.NewManager("other", session.Config{Clock: room.clock})
+	if err != nil {
 		t.Fatal(err)
 	}
+	issued, err := other.Issue(session.IssueRequest{Role: session.RoleOperator, ActingMemberID: room.boot.Human.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room.actor = ActorFromSession(issued.Session)
 	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "wrong-instance-key", "wrong-instance", ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("wrong-instance operator authorized: %v", err)
 	}
@@ -590,8 +601,8 @@ func TestTerminalPersistenceRetriesAfterTransientDatabaseFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := room.store.DB().Exec(`CREATE TRIGGER fail_session_terminal
-BEFORE UPDATE OF status ON logical_sessions
-WHEN OLD.session_id = '` + agent.Issued.Session.ID + `' AND OLD.status = 'active'
+BEFORE UPDATE OF last_online_at_us ON members
+WHEN OLD.member_id = '` + agent.Member.ID + `'
 BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;`); err != nil {
 		t.Fatal(err)
 	}
@@ -603,14 +614,14 @@ BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;`); err != nil {
 	default:
 		t.Fatal("in-memory close did not terminate live registration after durable failure")
 	}
-	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "active", agent.Issued.Session.ID)
+	assertSessionStatus(t, room.sessions, agent.Issued.Session.ID, session.StatusClosed)
 	if _, err := room.store.DB().Exec("DROP TRIGGER fail_session_terminal"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := room.repo.ReapExpiredSessions(room.ctx); err != nil {
 		t.Fatalf("retry pending terminal: %v", err)
 	}
-	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "closed", agent.Issued.Session.ID)
+	assertSessionStatus(t, room.sessions, agent.Issued.Session.ID, session.StatusClosed)
 	member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
 	if err != nil || member.Online {
 		t.Fatalf("pending retry did not clear fence: %#v, %v", member, err)
@@ -730,6 +741,13 @@ func TestRestartReconciliationClearsDurablePresenceAndFences(t *testing.T) {
 	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, validAgentStatus(room.clock.Now())); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := room.repo.Heartbeat(room.ctx, agent.Issued.Handle); err != nil {
+		t.Fatal(err)
+	}
+	before, err := room.repo.GetMember(room.ctx, agent.Member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := room.store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -748,41 +766,13 @@ func TestRestartReconciliationClearsDurablePresenceAndFences(t *testing.T) {
 		t.Fatal(err)
 	}
 	member, err := restarted.GetMember(room.ctx, agent.Member.ID)
-	if err != nil || member.Online || member.CurrentSessionID != "" || member.LastOnlineAt.IsZero() || member.Presence != "offline" || member.Activity != nil {
+	if err != nil || member.Online || newSessions.CurrentAgent(member.ID) != "" || !member.LastOnlineAt.Equal(before.LastOnlineAt) || member.Presence != "offline" || member.Activity != nil {
 		t.Fatalf("restart member = %#v, %v", member, err)
 	}
-	assertString(t, store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "revoked", agent.Issued.Session.ID)
-	assertString(t, store.DB(), "SELECT close_code FROM logical_sessions WHERE session_id = ?", "server_restart", agent.Issued.Session.ID)
+	if _, err := restarted.LookupSession(room.ctx, agent.Issued.Handle); !errors.Is(err, session.ErrUnauthenticated) {
+		t.Fatalf("old process handle = %v", err)
+	}
 	assertCount(t, store.DB(), "SELECT count(*) FROM durable_events WHERE event_type LIKE 'session.%'", 0)
-}
-
-func TestRestartReconciliationClampsClockRegression(t *testing.T) {
-	room := newRoomFixture(t)
-	agent := mustAttachAgent(t, room, "clock-regression")
-	issuedAt := agent.Issued.Session.IssuedAt
-	room.clock.Advance(-time.Hour)
-	if err := room.store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := storage.OpenWithOptions(testProjectID, room.path, storage.Options{Now: room.clock.Now})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	newSessions, err := session.NewManager("instance-b", session.Config{Clock: room.clock})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := New(room.ctx, store, newSessions, Config{Clock: room.clock}); err != nil {
-		t.Fatalf("restart under regressed clock: %v", err)
-	}
-	var closedAt int64
-	if err := store.DB().QueryRow("SELECT closed_at_us FROM logical_sessions WHERE session_id = ?", agent.Issued.Session.ID).Scan(&closedAt); err != nil {
-		t.Fatal(err)
-	}
-	if closedAt < issuedAt.UnixMicro() {
-		t.Fatalf("terminal timestamp regressed: %d < %d", closedAt, issuedAt.UnixMicro())
-	}
 }
 
 func testAgentRequest(subject string) AgentSessionRequest {
@@ -910,4 +900,17 @@ func dismissMember(room *roomFixture, actor Actor, memberID string) (DismissalOu
 		MemberID: memberID, ExpectedRevision: member.Revision, Confirm: true,
 		IdempotencyKey: fmt.Sprintf("test-dismiss-%d", dismissKeys),
 	})
+}
+
+func assertSessionStatus(t *testing.T, manager *session.Manager, id string, expected session.Status) {
+	t.Helper()
+	for _, s := range manager.Snapshots() {
+		if s.ID == id {
+			if s.Status != expected {
+				t.Fatalf("session %s status %s, want %s", id, s.Status, expected)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing session %s", id)
 }

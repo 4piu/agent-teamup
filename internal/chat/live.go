@@ -132,12 +132,12 @@ func (hub *liveHub) setConnectorBuild(memberID, sessionID string, build *buildin
 // connectorBuildStateLocked is "same", "different" or "unknown" for an online
 // agent's current session, and empty for anyone else: the state describes a
 // live connector, not a past one.
-func (hub *liveHub) connectorBuildStateLocked(member Member) string {
-	if member.Kind != MemberAgent || member.Membership != MemberActive || !member.Online || member.CurrentSessionID == "" {
+func (hub *liveHub) connectorBuildStateLocked(member Member, currentSessionID string) string {
+	if member.Kind != MemberAgent || member.Membership != MemberActive || !member.Online || currentSessionID == "" {
 		return ""
 	}
 	record, found := hub.connectorBuilds[member.ID]
-	if !found || record.sessionID != member.CurrentSessionID {
+	if !found || record.sessionID != currentSessionID {
 		return buildinfo.CompareIdentity(hub.serverBuild, nil)
 	}
 	return buildinfo.CompareIdentity(hub.serverBuild, &record.build)
@@ -293,14 +293,13 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 	canonical := state.member
 	canonical.ID = memberID
 	canonical.Online = state.online && state.active
-	canonical.CurrentSessionID = state.sessionID
 	canonical.Presence = "offline"
 	if canonical.Online {
 		canonical.Presence = "online"
 	}
-	canonical.Activity = hub.memberActivityLocked(canonical)
-	canonical.Runtime = hub.memberRuntimeLocked(canonical)
-	canonical.ConnectorBuildState = hub.connectorBuildStateLocked(canonical)
+	canonical.Activity = hub.memberActivityLocked(canonical, state.sessionID)
+	canonical.Runtime = hub.memberRuntimeLocked(canonical, state.sessionID)
+	canonical.ConnectorBuildState = hub.connectorBuildStateLocked(canonical, state.sessionID)
 	member := LiveMember{MemberID: memberID, Online: canonical.Online, Member: canonical}
 	if record := hub.statuses[memberID]; record != nil && member.Online && !record.historical(state) {
 		status := hub.statusProjectionLocked(memberID)

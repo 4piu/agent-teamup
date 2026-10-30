@@ -10,8 +10,12 @@ func TestAgentSessionRecordsMemberAuthorityEpoch(t *testing.T) {
 	if first.Issued.Session.MemberEpoch != 1 {
 		t.Fatalf("issued member epoch = %d, want 1", first.Issued.Session.MemberEpoch)
 	}
-	assertCountArgs(t, db, "SELECT count(*) FROM logical_sessions WHERE session_id = ? AND member_epoch = 1", 1, first.Issued.Session.ID)
-	assertCountArgs(t, db, "SELECT count(*) FROM logical_sessions WHERE session_id = ? AND member_epoch IS NULL", 1, room.operator.Session.ID)
+	if s, ok := room.sessions.Active(first.Issued.Session.ID, room.clock.Now()); !ok || s.MemberEpoch != 1 {
+		t.Fatalf("active epoch %#v", s)
+	}
+	if s, ok := room.sessions.Active(room.operator.Session.ID, room.clock.Now()); !ok || s.MemberEpoch != 0 {
+		t.Fatalf("operator epoch %#v", s)
+	}
 
 	if _, err := room.repo.CloseSession(room.ctx, first.Issued.Handle); err != nil {
 		t.Fatal(err)
@@ -26,5 +30,7 @@ func TestAgentSessionRecordsMemberAuthorityEpoch(t *testing.T) {
 	if second.Issued.Session.MemberEpoch != 4 {
 		t.Fatalf("issued member epoch = %d, want 4", second.Issued.Session.MemberEpoch)
 	}
-	assertCountArgs(t, db, "SELECT count(*) FROM logical_sessions WHERE session_id = ? AND member_epoch = 4", 1, second.Issued.Session.ID)
+	if s, ok := room.sessions.Active(second.Issued.Session.ID, room.clock.Now()); !ok || s.MemberEpoch != 4 {
+		t.Fatalf("active epoch %#v", s)
+	}
 }

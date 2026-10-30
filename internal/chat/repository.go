@@ -87,8 +87,7 @@ func (r *Repository) SettingsHolder() *settings.Holder { return r.settings }
 // repository has atomically committed a row to the shared durable event log.
 func (r *Repository) NotifyDurableEventCommitted() { r.live.notifyDurable() }
 
-// New constructs the one repository for a server process and reconciles every
-// active durable session left by a prior in-memory authentication domain.
+// New constructs the one repository for a server process.
 func New(ctx context.Context, store *storage.Store, sessions *session.Manager, config Config) (*Repository, error) {
 	if store == nil || sessions == nil {
 		return nil, errors.New("chat store and session manager are required")
@@ -124,9 +123,6 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		onMemberDismissed:        config.OnMemberDismissed,
 		replyDeadlineAfter:       live.config.AfterFunc,
 		reportReplyDeadlineError: func(err error) { log.Printf("teamup: reply deadline scheduler: %v", err) },
-	}
-	if err := repository.reconcileStartup(ctx); err != nil {
-		return nil, err
 	}
 	if repository.missingAttachmentFiles, err = repository.sweepAttachments(ctx); err != nil {
 		return nil, err
@@ -369,26 +365,11 @@ target_type, target_id, outcome, summary_json
 }
 
 func (r *Repository) authorizeRoomAdmin(ctx context.Context, tx *sql.Tx, actor Actor, operatorOnly bool) error {
-	if actor.SessionID == "" {
-		return ErrForbidden
-	}
-	if _, terminal := r.pendingTerminals[actor.SessionID]; terminal {
-		return ErrForbidden
-	}
-	var role string
-	var memberID sql.NullString
-	var status string
-	err := tx.QueryRowContext(ctx, `SELECT role, acting_member_id, status
-FROM logical_sessions
-WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
-		actor.SessionID, r.sessions.ServerInstanceID(), r.now().UnixMicro()).Scan(&role, &memberID, &status)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && status != "active" {
-		return ErrForbidden
-	}
+	facts, ok, err := r.checkSessionLocked(ctx, tx, actor)
 	if err != nil {
-		return fmt.Errorf("authorize session: %w", err)
+		return err
 	}
-	if role != string(actor.Role) || memberID.String != actor.MemberID {
+	if !ok {
 		return ErrForbidden
 	}
 	if actor.Role == session.RoleOperator {
@@ -397,78 +378,12 @@ WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
 	if operatorOnly || actor.Role != session.RoleAgent || actor.MemberID == "" {
 		return ErrForbidden
 	}
-	var profile, memberStatus string
-	var currentSession sql.NullString
-	var epochCurrent bool
-	err = tx.QueryRowContext(ctx, `SELECT a.profile, a.current_session_id, m.status,
-  coalesce(m.authority_epoch = (SELECT member_epoch FROM logical_sessions WHERE session_id = ?), 0)
-FROM agent_members a JOIN members m ON m.member_id = a.member_id
-WHERE a.member_id = ?`, actor.SessionID, actor.MemberID).Scan(&profile, &currentSession, &memberStatus, &epochCurrent)
-	if errors.Is(err, sql.ErrNoRows) {
+	member := facts.Member
+	if member == nil || member.Profile != ProfileCoordinator || member.Membership != MemberActive || !facts.Current {
 		return ErrForbidden
 	}
-	if err != nil {
-		return fmt.Errorf("authorize coordinator: %w", err)
-	}
-	if profile != string(ProfileCoordinator) || memberStatus != string(MemberActive) || currentSession.String != actor.SessionID {
-		return ErrForbidden
-	}
-	if !epochCurrent {
+	if !facts.EpochCurrent {
 		return ErrMemberDismissed
-	}
-	return nil
-}
-
-func (r *Repository) reconcileStartup(ctx context.Context) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
-		now := r.now().UnixMicro()
-		rows, err := tx.QueryContext(ctx, `SELECT session_id, role, acting_member_id
-FROM logical_sessions WHERE status = 'active' ORDER BY session_id`)
-		if err != nil {
-			return fmt.Errorf("list stale sessions: %w", err)
-		}
-		type staleSession struct {
-			id, role string
-			memberID sql.NullString
-		}
-		var stale []staleSession
-		for rows.Next() {
-			var item staleSession
-			if err := rows.Scan(&item.id, &item.role, &item.memberID); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan stale session: %w", err)
-			}
-			stale = append(stale, item)
-		}
-		if err := rows.Close(); err != nil {
-			return fmt.Errorf("close stale session rows: %w", err)
-		}
-		for _, item := range stale {
-			if item.role == "agent" && item.memberID.Valid {
-				if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET current_session_id = NULL
-WHERE member_id = ? AND current_session_id = ?`, item.memberID.String, item.id); err != nil {
-					return fmt.Errorf("clear stale session fence: %w", err)
-				}
-			}
-			if item.memberID.Valid {
-				if _, err := tx.ExecContext(ctx, `UPDATE members SET
-last_online_at_us = max(?, created_at_us, coalesce(last_online_at_us, 0))
-WHERE member_id = ?`, now, item.memberID.String); err != nil {
-					return fmt.Errorf("record stale offline presence: %w", err)
-				}
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE logical_sessions SET
-status = 'revoked', closed_at_us = max(?, last_renewed_at_us), close_code = 'server_restart'
-WHERE session_id = ? AND status = 'active'`, now, item.id); err != nil {
-				return fmt.Errorf("revoke stale session: %w", err)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	return nil
 }

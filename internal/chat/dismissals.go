@@ -310,7 +310,7 @@ dismissed_at_us = max(?, created_at_us),
 last_online_at_us = CASE WHEN ? = '' THEN last_online_at_us
   ELSE max(?, created_at_us, coalesce(last_online_at_us, 0)) END
 WHERE member_id = ? AND status = 'active' AND authority_epoch = ?`,
-		now, now, member.CurrentSessionID, now, member.ID, member.AuthorityEpoch)
+		now, now, r.sessions.CurrentAgent(member.ID), now, member.ID, member.AuthorityEpoch)
 	if err != nil {
 		return DismissalOutcome{}, nil, fmt.Errorf("dismiss member: %w", err)
 	}
@@ -320,7 +320,7 @@ WHERE member_id = ? AND status = 'active' AND authority_epoch = ?`,
 	if err := r.faultAfterCutoffStep("member"); err != nil {
 		return DismissalOutcome{}, nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET current_session_id = NULL,
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET
 byoc_enrollment_revision = byoc_enrollment_revision + 1,
 retired_at_us = (SELECT dismissed_at_us FROM members WHERE members.member_id = agent_members.member_id)
 WHERE member_id = ?`, member.ID); err != nil {
@@ -332,14 +332,9 @@ WHERE member_id = ?`, member.ID); err != nil {
 	if err := r.faultAfterCutoffStep("retire"); err != nil {
 		return DismissalOutcome{}, nil, err
 	}
-	revoked, err := activeSessionIDsTx(ctx, tx, member.ID)
-	if err != nil {
-		return DismissalOutcome{}, nil, err
-	}
-	for _, sessionID := range revoked {
-		if err := terminalizeDurableSessionByID(ctx, tx, sessionID, now, "member_dismissed"); err != nil {
-			return DismissalOutcome{}, nil, err
-		}
+	var revoked []string
+	for _, snapshot := range r.sessions.ForMember(member.ID) {
+		revoked = append(revoked, snapshot.ID)
 	}
 	if err := r.faultAfterCutoffStep("sessions"); err != nil {
 		return DismissalOutcome{}, nil, err
@@ -383,24 +378,6 @@ func (r *Repository) faultAfterCutoffStep(step string) error {
 		return nil
 	}
 	return r.cutoffFault(step)
-}
-
-func activeSessionIDsTx(ctx context.Context, tx *sql.Tx, memberID string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT session_id FROM logical_sessions
-WHERE acting_member_id = ? AND status = 'active' ORDER BY session_id`, memberID)
-	if err != nil {
-		return nil, fmt.Errorf("list member sessions: %w", err)
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan member session: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 func (r *Repository) afterCutoffLocked(ctx context.Context, outcome DismissalOutcome, revoked []string) {

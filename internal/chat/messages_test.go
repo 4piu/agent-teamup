@@ -377,8 +377,8 @@ func TestSenderSessionCurrencyRecipientAndChannelValidation(t *testing.T) {
 	room := newRoomFixture(t)
 	sender := mustAttachAgent(t, room, "stale-sender")
 	request := basicMessageRequest(room, "stale-fence", []string{room.boot.Human.ID})
-	if _, err := room.store.DB().Exec("UPDATE agent_members SET current_session_id = NULL WHERE member_id = ?", sender.Member.ID); err != nil {
-		t.Fatal(err)
+	if !room.sessions.ClaimAgent(sender.Member.ID, "ses_00000000000000000000000000", sender.Issued.Session.ID) {
+		t.Fatal("change current fence")
 	}
 	if _, err := room.repo.SendMessage(room.ctx, ActorFromSession(sender.Issued.Session), request); !errors.Is(err, ErrSessionFence) {
 		t.Fatalf("stale sender fence = %v", err)

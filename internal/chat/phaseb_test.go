@@ -3,6 +3,7 @@ package chat
 import (
 	"database/sql"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/session"
 	"reflect"
 	"strings"
 	"testing"
@@ -143,7 +144,7 @@ WHERE event_type = 'member.session.detached' ORDER BY sequence DESC LIMIT 1`).Sc
 	if err := room.repo.ShutdownSessions(room.ctx); err != nil {
 		t.Fatal(err)
 	}
-	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "revoked", reattached.Issued.Session.ID)
+	assertSessionStatus(t, room.sessions, reattached.Issued.Session.ID, session.StatusRevoked)
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type LIKE 'session.%'"); got != 0 {
 		t.Fatalf("session event count after shutdown = %d", got)
 	}

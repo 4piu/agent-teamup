@@ -73,8 +73,8 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	if err := reopened.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 42 {
-		t.Fatalf("migration count = %d, want 42", count)
+	if count != 43 {
+		t.Fatalf("migration count = %d, want 43", count)
 	}
 }
 
@@ -624,7 +624,7 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 				t.Fatal(err)
 			}
 			defer current.Close()
-			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 42)
+			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 43)
 			assertSingleText(t, current.DB(), "PRAGMA integrity_check", "ok")
 			assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 			assertSingleText(t, current.DB(), "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "compatibility-worker")
@@ -877,7 +877,7 @@ member_id, connector_namespace, connector_subject_value
 	}
 }
 
-func TestSchemaEnforcesSubjectUniquenessAndSessionOwnership(t *testing.T) {
+func TestSchemaEnforcesSubjectUniqueness(t *testing.T) {
 	store := openTestStore(t, testProjectA, privateDBPath(t))
 	db := store.DB()
 	insertAgentMember(t, db, testMemberA, "subject-a")
@@ -892,20 +892,6 @@ member_id, kind, display_name, status, created_at_us, updated_at_us
 member_id, connector_namespace, connector_subject_value
 ) VALUES(?, 'fixture', 'subject-a')`, testMemberC); err == nil {
 		t.Fatal("duplicate connector subject was accepted")
-	}
-
-	_, err := db.Exec(`INSERT INTO logical_sessions(
-session_id, server_instance_id, role, acting_member_id, adapter_id,
-adapter_version, status, issued_at_us, last_renewed_at_us, expires_at_us
-) VALUES(?, 'instance', 'agent', ?, 'fixture', '1', 'active', 1, 1, 100)`, testSessionA, testMemberA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("UPDATE agent_members SET current_session_id = ? WHERE member_id = ?", testSessionA, testMemberB); err == nil {
-		t.Fatal("session owned by another member was accepted")
-	}
-	if _, err := db.Exec("UPDATE agent_members SET current_session_id = ? WHERE member_id = ?", testSessionA, testMemberA); err != nil {
-		t.Fatalf("owner could not attach session: %v", err)
 	}
 }
 
@@ -1303,7 +1289,7 @@ VALUES(?, ?, ?, 'acquisition', 1)`, owner.id, owner.mode, "binding-"+owner.id)
 		t.Fatal(err)
 	}
 	defer current.Close()
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 42)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 43)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM agent_members WHERE byoc_enrolled_at_us IS NOT NULL", 1)
 	// The backfilled value is a surrogate (the member's creation time).
 	assertSingleInt(t, current.DB(), "SELECT byoc_enrolled_at_us FROM agent_members WHERE member_id = '"+active+"'", 42)
@@ -1342,6 +1328,6 @@ status, issued_at_us, last_renewed_at_us, expires_at_us) VALUES('ses_00000000000
 	defer current.Close()
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM members WHERE authority_epoch <> 1", 0)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM members WHERE authority_epoch = 1 AND kind <> 'system'", 1)
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM logical_sessions WHERE member_epoch IS NOT NULL", 0)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM sqlite_schema WHERE name = 'logical_sessions'", 0)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM sqlite_schema WHERE name = 'report_grants'", 0)
 }

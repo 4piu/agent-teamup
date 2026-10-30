@@ -459,30 +459,25 @@ func TestServiceCommandReportFenceRaceAndDrain(t *testing.T) {
 func addServiceCommandAgent(t *testing.T, fixture *projectRepositoryFixture, value byte) session.Session {
 	t.Helper()
 	memberID := generatePluginTestID(t, "mem", value)
-	sessionID := generatePluginTestID(t, "ses", value+16)
 	now := fixture.now.UTC()
 	if _, err := fixture.store.DB().Exec(`INSERT INTO members(
 member_id, kind, display_name, status, revision, created_at_us, updated_at_us
 ) VALUES(?, 'agent', ?, 'active', 1, ?, ?)`, memberID, "agent-"+memberID[4:8], now.UnixMicro(), now.UnixMicro()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.store.DB().Exec(`INSERT INTO logical_sessions(
-session_id, server_instance_id, role, acting_member_id, adapter_id, adapter_version,
-status, issued_at_us, last_renewed_at_us, expires_at_us
-) VALUES(?, ?, 'agent', ?, 'fixture', '1', 'active', ?, ?, ?)`,
-		sessionID, fixture.actor.ServerInstanceID, memberID, now.UnixMicro(), now.UnixMicro(), now.Add(time.Hour).UnixMicro()); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := fixture.store.DB().Exec(`INSERT INTO agent_members(
-member_id, connector_namespace, connector_subject_value, profile, current_session_id
-) VALUES(?, 'fixture', ?, 'worker', ?)`, memberID, memberID, sessionID); err != nil {
+member_id, connector_namespace, connector_subject_value, profile
+) VALUES(?, 'fixture', ?, 'worker')`, memberID, memberID); err != nil {
 		t.Fatal(err)
 	}
-	return session.Session{
-		ID: sessionID, ServerInstanceID: fixture.actor.ServerInstanceID,
-		Role: session.RoleAgent, ActingMemberID: memberID, Status: session.StatusActive,
-		IssuedAt: now, LastRenewedAt: now, ExpiresAt: now.Add(time.Hour),
+	issued, err := fixture.sessions.Issue(session.IssueRequest{Role: session.RoleAgent, ActingMemberID: memberID, MemberEpoch: 1})
+	if err != nil {
+		t.Fatal(err)
 	}
+	if !fixture.sessions.ClaimAgent(memberID, issued.Session.ID, "") {
+		t.Fatal("claim agent")
+	}
+	return issued.Session
 }
 
 func newServiceCommandFixture(t *testing.T) (*projectRepositoryFixture, *Host, ServiceBootstrap) {

@@ -363,14 +363,7 @@ const memberSelect = `SELECT
 m.member_id, m.kind, m.display_name, m.description, m.status, m.revision, m.authority_epoch,
 m.created_at_us, m.updated_at_us, m.dismissed_at_us, m.last_online_at_us,
 m.human_status, m.human_status_automatic, m.human_status_updated_at_us, m.avatar_seed,
-a.profile, a.connector_namespace, a.connector_subject_value, a.current_session_id, coalesce(a.mail_paused,0),
-CASE
-  WHEN m.kind = 'agent' THEN CASE WHEN a.current_session_id IS NULL THEN 0 ELSE 1 END
-  ELSE CASE WHEN EXISTS (
-    SELECT 1 FROM logical_sessions s
-    WHERE s.role = 'operator' AND s.acting_member_id = m.member_id AND s.status = 'active'
-  ) THEN 1 ELSE 0 END
-END AS online
+a.profile, a.connector_namespace, a.connector_subject_value, coalesce(a.mail_paused,0)
 FROM members m LEFT JOIN agent_members a ON a.member_id = m.member_id`
 
 type rowScanner interface {
@@ -379,16 +372,15 @@ type rowScanner interface {
 
 func scanMember(row rowScanner) (Member, error) {
 	var member Member
-	var description, profile, namespace, subject, currentSession, avatarSeed sql.NullString
+	var description, profile, namespace, subject, avatarSeed sql.NullString
 	var dismissedAt, lastOnline, statusUpdated sql.NullInt64
 	var createdAt, updatedAt int64
-	var online int
 	var status HumanStatus
 	if err := row.Scan(
 		&member.ID, &member.Kind, &member.DisplayName, &description, &member.Membership,
 		&member.Revision, &member.AuthorityEpoch, &createdAt, &updatedAt, &dismissedAt, &lastOnline,
 		&status.State, &status.Automatic, &statusUpdated, &avatarSeed,
-		&profile, &namespace, &subject, &currentSession, &member.MailPaused, &online,
+		&profile, &namespace, &subject, &member.MailPaused,
 	); err != nil {
 		return Member{}, fmt.Errorf("scan member: %w", err)
 	}
@@ -397,8 +389,6 @@ func scanMember(row rowScanner) (Member, error) {
 	member.Profile = AgentProfile(profile.String)
 	member.ConnectorNamespace = namespace.String
 	member.ConnectorSubjectValue = subject.String
-	member.CurrentSessionID = currentSession.String
-	member.Online = online == 1
 	member.CreatedAt = fromUnixMicro(createdAt)
 	member.UpdatedAt = fromUnixMicro(updatedAt)
 	member.DismissedAt = nullableTime(dismissedAt)
