@@ -90,7 +90,8 @@ export function demoRuntime() {
         candidates:[{conversation:"claude-existing-1", title:"Release review", folder:"/project/release"}]},
       {adapter:"codex-app-server", available:true, capabilities:{compact:true, stop_task:true, change_model:true}, autocompact:{min:100000,max:1000000}, default_model:"gpt-5.6", default_effort:"medium", models:[{model:"gpt-5.6", efforts:["low", "medium", "high"]}], remove_options:["keep", "archive"],
         candidates:[{conversation:"codex-existing-1", title:"Fix the flaky attachment test", folder:"/project/attachments"}]},
-      {adapter:"opencode-service", available:true, default_model:"opencode/big-pickle", default_effort:null, models:[{model:"opencode/big-pickle", efforts:[]}, {model:"opencode/canonical", efforts:["low", "high"]}], remove_options:["keep", "delete"], candidates:[]}
+      // Synthetic browser offer: frozen p6-3.yaml capability values; no native-app claim.
+      {adapter:"opencode-service", available:true, capabilities:{compact:true, stop_task:true, change_model:true}, default_model:"opencode/big-pickle", default_effort:null, models:[{model:"opencode/big-pickle", efforts:[]}, {model:"opencode/canonical", efforts:["low", "high"]}], remove_options:["keep", "delete"], candidates:[]}
     ]}}],
     templates:{
       claude:{adapter:"claude-stream-json", model:"claude-opus-5-5", reasoning_effort:"high"},
