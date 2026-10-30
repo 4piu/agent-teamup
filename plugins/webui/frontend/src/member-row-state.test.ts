@@ -1,8 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { cardChipText, hostOffline, isManaged, memberBadge, rowStatus } from "./member-row-state";
+import { cardChipText, hostOffline, isManaged, memberBadge, rowStatus, workerActions } from "./member-row-state";
 import type { Member, Worker, WorkerHost } from "./types";
 const worker: Worker = { adapter: "claude-stream-json", state: "running", sub_state: "busy", reason: null, host_id: "svc_host", model: "m", effort: "high", context: null, quota: [], reported_at: "2026-10-29T14:00:00Z" };
 const agent = { id: "mem_a", kind: "agent", control_mode: "managed", presence: "offline", mail_paused: false, worker, runtime: null } as Member;
+describe("W3 D-R21 worker action table", () => {
+    it.each([
+        [null, false, []],
+        [worker, true, []],
+        [{...worker, state: "starting", sub_state: null}, false, ["stop"]],
+        [{...worker, sub_state: "idle"}, false, ["stop", "clear", "change_model"]],
+        [worker, false, ["stop"]],
+        [{...worker, state: "recovering", sub_state: null}, false, ["stop"]],
+        [{...worker, state: "stopped", sub_state: null}, false, ["start"]],
+        [{...worker, state: "needs_you", sub_state: null}, false, ["start", "stop", "clear"]],
+    ] as const)("report %j offline=%s", (report, offline, actions) => {
+        expect(workerActions({...agent, worker: report}, offline)).toEqual(actions);
+    });
+    it("treats null sub_state as idle and excludes BYOC", () => {
+        expect(workerActions({...agent, worker: {...worker, sub_state: null}}, false)).toEqual(["stop", "clear", "change_model"]);
+        expect(workerActions({...agent, control_mode: "byoc"}, false)).toEqual([]);
+    });
+});
 describe("P6 report-based roster state", () => {
     it.each([["starting", null, "Starting"], ["running", "busy", "Working"], ["running", "idle", "Idle"], ["recovering", null, "Recovering"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]] as const)("%s/%s reads %s regardless of room presence", (state, sub_state, label) => { expect(memberBadge({ ...agent, worker: { ...worker, state, sub_state } }).label).toBe(label); });
     it("null report waits for an admission, and mail pause does not change the app state", () => { expect(memberBadge({ ...agent, worker: null }).label).toBe("Not reported yet"); expect(memberBadge({ ...agent, mail_paused: true }).label).toBe("Working · mail paused"); });
