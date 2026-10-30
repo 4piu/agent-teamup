@@ -4,9 +4,11 @@ package followup
 
 import (
 	"bufio"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 // P6-2a cases K-1 to K-16 (contract implementation/2026-10-30-p6-2a-codex-
@@ -289,18 +293,51 @@ func (r *p62Room) autocompact(member string) string {
 
 var p62ThreadRE = regexp.MustCompile(`codex[^0-9a-f]{1,24}(` + p62UUID + `)`)
 
+// threadOf is the native thread a member joined under (codex:<thread>). The
+// member document no longer carries the connector subject (P6-1/P4), so the
+// room's own record is read from a consistent VACUUM INTO copy: agent_members
+// holds the namespace and the subject value.
+func (r *p62Room) threadOf(member string) (string, bool) {
+	if m := p62ThreadRE.FindStringSubmatch(r.memberDoc(member)); m != nil {
+		return m[1], true
+	}
+	live, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(r.f.teamup(), "data", "room.sqlite3"), RawQuery: "mode=ro"}).String())
+	if err != nil {
+		return "", false
+	}
+	defer live.Close()
+	copyPath := filepath.Join(r.f.root, fmt.Sprintf("p62-copy-%d.sqlite3", time.Now().UnixNano()))
+	if _, err := live.Exec("VACUUM INTO ?", copyPath); err != nil {
+		return "", false
+	}
+	defer os.Remove(copyPath)
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: copyPath, RawQuery: "mode=ro"}).String())
+	if err != nil {
+		return "", false
+	}
+	defer db.Close()
+	var namespace, subject string
+	if db.QueryRow("SELECT connector_namespace, connector_subject_value FROM agent_members WHERE member_id = ?", member).Scan(&namespace, &subject) != nil {
+		return "", false
+	}
+	if namespace != "codex" || !regexp.MustCompile("^"+p62UUID+"$").MatchString(subject) {
+		return "", false
+	}
+	return subject, true
+}
+
 func (r *p62Room) thread(member string) string {
 	r.f.t.Helper()
-	m := p62ThreadRE.FindStringSubmatch(r.memberDoc(member))
-	if m == nil {
+	thread, ok := r.threadOf(member)
+	if !ok {
 		r.f.t.Fatalf("the member joins under codex:<thread>: %s", r.memberDoc(member))
 	}
-	return m[1]
+	return thread
 }
 
 func (r *p62Room) noteThread(member string) {
-	if m := p62ThreadRE.FindStringSubmatch(r.memberDoc(member)); m != nil {
-		r.threads[m[1]] = true
+	if thread, ok := r.threadOf(member); ok {
+		r.threads[thread] = true
 	}
 }
 
