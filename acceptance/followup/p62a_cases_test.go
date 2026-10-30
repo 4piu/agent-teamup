@@ -260,7 +260,10 @@ func TestP62aK10AddExisting(t *testing.T) {
 	r.threads[thread] = true
 	n.call("turn/start", map[string]any{"threadId": thread, "input": []map[string]any{{"type": "text", "text": "Reply with OK."}}})
 	n.waitMethod("turn/completed", 150*time.Second)
-	r.f.waitFor(120*time.Second, func() bool {
+	// Candidates are re-read on every heartbeat (dev-notes 7082b44, 9ddd613): a
+	// thread made after the host started appears within one heartbeat interval
+	// (the service default, 30 s) plus 1 s, with no restart.
+	r.f.waitFor(31*time.Second, func() bool {
 		for _, c := range r.adapters()["codex-app-server"].Candidates {
 			if c.Conversation == thread {
 				return true
