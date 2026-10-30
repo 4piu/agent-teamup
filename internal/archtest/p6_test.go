@@ -71,6 +71,24 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 		// WorkerReport.State and WorkerCommand.State are separate authorities.
 		worker := map[string]bool{}
 		state := map[string]bool{}
+		predicate := map[string]bool{}
+		var isPredicate func(ast.Expr) bool
+		isPredicate = func(e ast.Expr) bool {
+			switch x := e.(type) {
+			case *ast.Ident:
+				return predicate[x.Name]
+			case *ast.ParenExpr:
+				return isPredicate(x.X)
+			case *ast.UnaryExpr:
+				return x.Op == token.NOT
+			case *ast.BinaryExpr:
+				switch x.Op {
+				case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ, token.LAND, token.LOR:
+					return true
+				}
+			}
+			return false
+		}
 		var fromWorker func(ast.Expr) bool
 		fromWorker = func(e ast.Expr) bool {
 			switch x := e.(type) {
@@ -132,6 +150,10 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 							state[id.Name] = true
 							changed = true
 						}
+						if hasState(values[j]) && isPredicate(values[j]) && !predicate[id.Name] {
+							predicate[id.Name] = true
+							changed = true
+						}
 					}
 				}
 				ast.Inspect(fn, func(n ast.Node) bool {
@@ -181,10 +203,8 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 				sql := strings.Join(strings.FieldsFunc(strings.ToLower(value), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }), " ")
 				words := " " + sql + " "
 				if filepath.ToSlash(filepath.Clean(path)) != "../chat/worker_commands.go" {
-					for _, write := range []string{"insert into worker_commands", "insert or replace into worker_commands", "replace into worker_commands", "update worker_commands", "delete from worker_commands"} {
-						if strings.Contains(words, " "+write+" ") {
-							bad = append(bad, "worker_commands write outside worker_commands.go")
-						}
+					if p6SQLWritesWorkerCommands(sql) {
+						bad = append(bad, "worker_commands write outside worker_commands.go")
 					}
 				}
 				if filepath.Base(path) != "reply_deadlines.go" && strings.Contains(words, " worker_reports ") && strings.Contains(words, " select ") {
@@ -209,6 +229,14 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 							bad = append(bad, "worker state controls a case")
 						}
 					}
+				case *ast.ReturnStmt:
+					// Returning a state-derived predicate moves the decision into a
+					// helper; plain state returns remain valid display projections.
+					for _, expr := range x.Results {
+						if isPredicate(expr) && hasState(expr) {
+							bad = append(bad, "worker state controls a returned decision")
+						}
+					}
 				}
 				if decision != nil && hasState(decision) {
 					bad = append(bad, "worker state controls a decision")
@@ -218,6 +246,36 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 		})
 	}
 	return bad, nil
+}
+
+func p6SQLWritesWorkerCommands(sql string) bool {
+	words := strings.Fields(sql)
+	for i, word := range words {
+		j := i + 1
+		switch word {
+		case "insert", "update":
+			// SQLite accepts all five conflict algorithms on INSERT and UPDATE.
+			if j+1 < len(words) && words[j] == "or" {
+				switch words[j+1] {
+				case "rollback", "abort", "fail", "ignore", "replace":
+					j += 2
+				}
+			}
+			if word == "insert" && j < len(words) && words[j] == "into" {
+				j++
+			}
+		case "replace", "delete":
+			if j < len(words) && (words[j] == "into" || words[j] == "from") {
+				j++
+			}
+		default:
+			continue
+		}
+		if j < len(words) && words[j] == "worker_commands" {
+			return true
+		}
+	}
+	return false
 }
 
 func TestP6RoomStructuralRules(t *testing.T) {
