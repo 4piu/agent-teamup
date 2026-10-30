@@ -694,7 +694,10 @@ func TestP63O12AddExisting(t *testing.T) {
 	r.sessions[ses] = true
 	// The producing server is closed first: the host's own server must be able to open it.
 	s.close()
-	r.f.waitFor(31*time.Second, func() bool {
+	// Alice (1cae916, 4a295c9): within one heartbeat interval (30 s) plus 16 s: one
+	// bounded 15 s read plus 1 s, the adapters read concurrently off the host loop.
+	// The room keeps the owner's real Claude history (realistic volume).
+	r.f.waitFor(46*time.Second, func() bool {
 		for _, c := range r.adapters()["opencode-service"].Candidates {
 			if c.Conversation == ses {
 				return true
