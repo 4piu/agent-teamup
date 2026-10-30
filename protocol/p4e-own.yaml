@@ -17,7 +17,7 @@ pin:   # the P3 pin wire (connectorchat.PinnedMember: member_id only; the epoch 
     continuity: "if a pin is already held and member_id differs and fresh_join is false: log `membership changed without a fresh explicit join` and stop the bridge; otherwise hold the new pin. No epoch is read or compared"
   evidence: "Theo's real-Copilot run at 2d507f17, logs/P4e-own/native-2d507f17/RECORD.md: the connector's frame carries pinned_member {member_id} only"
 bridge_stop_text:   # what Copilot's session log shows when the connector stops (session.log, level error)
-  rule: "when the bridge's output closes or it exits, the extension logs `Teamup connector stopped: <text>` where <text> is the bridge's collected stderr (boundedText) when non-empty; with empty stderr it logs today's `Teamup connector output closed unexpectedly`"
+  rule: "when the bridge's output closes or it exits, the extension logs `Teamup connector stopped: <text>`, where <text> is the **last** non-empty stderr line the bridge wrote after `bridge.ready` (or, if ready never came, its last line at all), with its leading RFC 3339 time and the space after it removed, bounded by boundedText; with no such line it logs today's `Teamup connector output closed unexpectedly`. The connector writes its own error once: the CLI's `teamup: run Copilot connector:` prefix appears at most once in a line"
   version_1_extensions: "an installed version-1 extension can't be changed; its user sees Copilot's own message and the connector writes the version diagnostic to its log. `teamup-core connector copilot install` (and P8's install refresh) replaces it"
 bridge_frames:   # on the existing extension ↔ connector stdio bridge (newline-delimited Frame {version, kind, id, method, payload, error})
   land:

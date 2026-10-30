@@ -30,6 +30,10 @@ func TestOwnReasonBoundary(t *testing.T) {
 	testOwnPinModes(t, []string{"refuse_blank_message", "refuse_unicode", "refuse_cut_space"})
 }
 
+func TestOwnStopTextBoundary(t *testing.T) {
+	testOwnPinModes(t, []string{"stop_text_history", "stop_text_never_ready", "stop_text_chunked", "stop_text_partial", "stop_text_ready_empty"})
+}
+
 func testOwnPinModes(t *testing.T, modes []string) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -170,6 +174,10 @@ export async function joinSession(options){
 				t.Fatalf("invalid/stopped bridge delivered: %s", raw)
 			}
 			switch mode {
+			case "stop_text_history", "stop_text_never_ready", "stop_text_chunked", "stop_text_partial":
+				if !containsLog("Teamup connector stopped: teamup: run Copilot connector: terminal error é") {
+					t.Fatalf("last-line stop log=%s", raw)
+				}
 			case "changed_stale":
 				if !containsLog("membership changed without a fresh explicit join") {
 					t.Fatalf("continuity log=%s", raw)
@@ -178,7 +186,7 @@ export async function joinSession(options){
 				if !containsLog("Teamup connector sent an invalid frame") {
 					t.Fatalf("invalid frame log=%s", raw)
 				}
-			case "stop_empty", "stop_signal_empty":
+			case "stop_empty", "stop_signal_empty", "stop_text_ready_empty":
 				if !containsLog("Teamup connector output closed unexpectedly") {
 					t.Fatalf("empty stop log=%s", raw)
 				}
@@ -217,6 +225,18 @@ func ownPinBridgeProcess() int {
 		}
 		return encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: method, Payload: b})
 	}
+	if mode == "stop_text_history" || mode == "stop_text_ready_empty" {
+		fmt.Fprintln(os.Stderr, "2026-10-30T03:00:00Z stale pre-join diagnostic")
+		// Let the extension observe the pre-ready line before ready on the
+		// separate stdout pipe. This is setup separation, not a receipt deadline.
+		time.Sleep(40 * time.Millisecond)
+	}
+	final := "2026-10-30T03:00:01.123+00:00 teamup: run Copilot connector: terminal error é"
+	if mode == "stop_text_never_ready" {
+		fmt.Fprintln(os.Stderr, "stale before startup")
+		fmt.Fprintln(os.Stderr, final)
+		return 1
+	}
 	if err := event("bridge.ready", map[string]any{"adapter_id": AdapterID, "adapter_version": AdapterVersion, "native_subject": testCopilotSession, "chat_enabled": true}); err != nil {
 		return 2
 	}
@@ -226,6 +246,22 @@ func ownPinBridgeProcess() int {
 			if err := decoder.Decode(&goodbye); err != nil || goodbye.Kind != "goodbye" {
 				return 2
 			}
+		}
+		if strings.HasPrefix(mode, "stop_text_") {
+			switch mode {
+			case "stop_text_history":
+				fmt.Fprintln(os.Stderr, "earlier post-ready error")
+				fmt.Fprintln(os.Stderr, final)
+				fmt.Fprintln(os.Stderr, "  ")
+			case "stop_text_chunked":
+				b := []byte(final + "\n")
+				os.Stderr.Write(b[:len(b)-2])
+				time.Sleep(10 * time.Millisecond)
+				os.Stderr.Write(b[len(b)-2:])
+			case "stop_text_partial":
+				fmt.Fprint(os.Stderr, final)
+			}
+			return 1
 		}
 		if mode == "stop_late_stderr" {
 			os.Stdout.Close()

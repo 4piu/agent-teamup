@@ -262,7 +262,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("let requestSequence = 0;\n")
 	output.WriteString("const pendingRequests = new Map();\n")
 	output.WriteString("let requestTail = Promise.resolve();\n")
-	output.WriteString("let bridgeDiagnostic = \"\";\n")
+	output.WriteString("let bridgeDiagnostic = \"\";\nlet stderrPending = \"\";\n")
 	output.WriteString("let roomIntentLogged = false;\n")
 	output.WriteString("let resolveBridgeReady;\n")
 	output.WriteString("let rejectBridgeReady;\n")
@@ -475,6 +475,7 @@ function queueLanding(payload) {
 	output.WriteString("}\n\n")
 	output.WriteString("let bridgeStopLog;\n")
 	output.WriteString("function reportBridgeStop() {\n")
+	output.WriteString("  finishDiagnosticLine();\n")
 	output.WriteString("  if (!bridgeStopLog) bridgeStopLog = logError(bridgeDiagnostic ? \"Teamup connector stopped: \" + bridgeDiagnostic : \"Teamup connector output closed unexpectedly\");\n")
 	output.WriteString("  return bridgeStopLog;\n")
 	output.WriteString("}\n\n")
@@ -522,7 +523,7 @@ function queueLanding(payload) {
 	output.WriteString("          hasExactKeys(frame.payload, [\"adapter_id\", \"adapter_version\", \"native_subject\", \"chat_enabled\"]) &&\n")
 	output.WriteString("          frame.payload.adapter_id === \"teamup.copilot\" && frame.payload.adapter_version === \"1\" &&\n")
 	output.WriteString("          frame.payload.chat_enabled === true && frame.payload.native_subject === session.sessionId) {\n")
-	output.WriteString("        ready = true;\n")
+	output.WriteString("        ready = true;\n        bridgeDiagnostic = \"\";\n        stderrPending = \"\";\n")
 	output.WriteString("        clearTimeout(startupTimer);\n")
 	output.WriteString("        resolveBridgeReady();\n")
 	output.WriteString("        startHeartbeat();\n")
@@ -567,13 +568,29 @@ function queueLanding(payload) {
 	output.WriteString("    }\n")
 	output.WriteString("  }\n")
 	output.WriteString("});\n\n")
-	output.WriteString("bridge.stderr.on(\"data\", (chunk) => {\n")
-	output.WriteString("  bridgeDiagnostic = boundedText(bridgeDiagnostic + chunk.toString(\"utf8\"));\n")
-	output.WriteString("  if (!roomIntentLogged && (bridgeDiagnostic.includes(\"connector belongs to Teamup room\") || bridgeDiagnostic.includes(\"expected_room_id is invalid\"))) {\n")
-	output.WriteString("    roomIntentLogged = true;\n")
-	output.WriteString("    void logError(bridgeDiagnostic);\n")
-	output.WriteString("  }\n")
-	output.WriteString("});\n")
+	output.WriteString(`function finishDiagnosticLine() {
+  const line = stderrPending;
+  stderrPending = "";
+  const text = boundedText(line.replace(/^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2}) /, ""));
+  if (!text) return;
+  bridgeDiagnostic = text;
+  if (!roomIntentLogged && (text.includes("connector belongs to Teamup room") || text.includes("expected_room_id is invalid"))) {
+    roomIntentLogged = true;
+    void logError(text);
+  }
+}
+// Node preserves UTF-8 characters across stderr chunks. Keep only a bounded
+// prefix of the current line (including room for its native RFC3339 prefix).
+bridge.stderr.setEncoding("utf8");
+bridge.stderr.on("data", (chunk) => {
+  const lines = chunk.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    stderrPending = (stderrPending + lines[i]).slice(0, maxLogBytes + 64);
+    if (i < lines.length - 1) finishDiagnosticLine();
+  }
+});
+`)
+
 	output.WriteString("bridge.stdin.on(\"error\", () => {}); // Child exit is reported below.\n")
 	output.WriteString("function handleBridgeOutputClosed() {\n")
 	output.WriteString("  if (closing) return;\n")
