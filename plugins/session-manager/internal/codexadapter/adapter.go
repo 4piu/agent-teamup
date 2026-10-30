@@ -239,7 +239,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		o.ReasoningEffort = value(l.Effort)
 	}
 	if _, err = n.Resume(ctx, o); err != nil {
-		return nil, nativeMessage(err)
+		err = nativeMessage(err)
+		if strings.Contains(err.Error(), "already has an active writer") {
+			return nil, &adapter.UserActionError{Text: "This conversation is open in another Codex window. Close it there, then add it again.", Err: err}
+		}
+		return nil, err
 	}
 	thread, err := n.Read(ctx, l.Subject.Value, true)
 	if err != nil {

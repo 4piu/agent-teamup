@@ -915,3 +915,70 @@ func (*actorApp) Static() adapter.Capabilities {
 func (*actorApp) Candidates(context.Context) ([]adapter.Candidate, error) {
 	return []adapter.Candidate{}, nil
 }
+
+func TestAddExistingUserActionFailureRollsBackAcrossRestart(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprint(restart), func(t *testing.T) {
+			ctx := context.Background()
+			s, path := openActorStore(t)
+			w := sampleWorker()
+			room := &actorRoom{}
+			app := &actorApp{}
+			text := "This conversation is open in another Codex window. Close it there, then add it again."
+			opts := ActorOptions{AppName: "Codex", StartApp: func(context.Context, WorkerRecord) (string, error) {
+				return "", fmt.Errorf("wrapped: %w", &adapter.UserActionError{Text: text, Err: errors.New("already has an active writer")})
+			}}
+			if restart {
+				if _, err := s.db.Exec(`CREATE TRIGGER crash_undo BEFORE UPDATE ON operation WHEN OLD.phase = 'undo' BEGIN SELECT RAISE(ABORT,'crash'); END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a, err := NewReservedActor(ctx, s, w, app, room, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := cmd("add-open", "add_existing")
+			c.Args = []byte(`{"conversation":"existing"}`)
+			_, err = a.Handle(ctx, ActorEvent{Command: &c})
+			if restart {
+				if err == nil {
+					t.Fatal("restart point not reached")
+				}
+				op, e := s.loadOperation(ctx, w.MemberID)
+				if e != nil || op.Phase != "undo" || value(op.FailureText) != text {
+					t.Fatalf("journal: %+v %v", op, e)
+				}
+				a.Close()
+				if _, e = s.db.Exec(`DROP TRIGGER crash_undo`); e != nil {
+					t.Fatal(e)
+				}
+				if e = s.Close(); e != nil {
+					t.Fatal(e)
+				}
+				s, e = OpenHostStore(ctx, path, "room", "host")
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer s.Close()
+				a, e = NewActor(ctx, s, w.MemberID, app, room, opts)
+				if e != nil {
+					t.Fatal(e)
+				}
+				mustEvent(t, a, ActorEvent{Connected: true})
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			o, e := s.loadOutcome(ctx, c.ID)
+			if e != nil || o.Outcome != "failed" || o.Text != text {
+				t.Fatalf("outcome: %+v %v", o, e)
+			}
+			if _, e = s.loadWorker(ctx, w.MemberID); !errors.Is(e, sql.ErrNoRows) {
+				t.Fatal("worker retained", e)
+			}
+			if _, e = s.loadOperation(ctx, w.MemberID); !errors.Is(e, sql.ErrNoRows) {
+				t.Fatal("operation retained", e)
+			}
+		})
+	}
+}

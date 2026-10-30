@@ -74,6 +74,7 @@ components:
     codex_busy_land: "Codex is busy."
     adapter_unavailable_room: "409 adapter_unavailable `<App> isn't available on <host>: Couldn't read <App>'s models.` (latest report marks the template's adapter unavailable)"
     adapter_unavailable_host: "<App> isn't available: Couldn't read <App>'s models."   # command result_text, state refused, when the host's read fails while reserving   # land_result reason when a turn is active (method step L-2)
+    codex_open_elsewhere: "This conversation is open in another Codex window. Close it there, then add it again."   # add_existing result_text, state failed (after undo), when the first resume fails with `already has an active writer`
     codex_create_timeout: "Codex didn't finish setting up the conversation."
     codex_conversation_missing: "The conversation can't be opened. Clear it to start a new one, or remove the worker."   # existing R-23 text
   done_texts:

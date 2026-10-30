@@ -82,3 +82,13 @@ type Adapter interface {
 }
 
 var ErrUnsupported = errors.New("unsupported")
+
+// UserActionError is a step failure the person can resolve; Text is shown
+// as the command's failure text instead of the generic one.
+type UserActionError struct {
+	Text string
+	Err  error
+}
+
+func (e *UserActionError) Error() string { return e.Err.Error() }
+func (e *UserActionError) Unwrap() error { return e.Err }

@@ -23,6 +23,7 @@ type fakeNative struct {
 	start                               codex.StartOptions
 	resume                              codex.ResumeOptions
 	startErr, turnErr, waitErr, readErr error
+	resumeErr                           error
 	thread                              codex.Thread
 	requestID, prompt                   string
 	models                              []codex.ModelOption
@@ -40,7 +41,7 @@ func (n *fakeNative) Start(_ context.Context, o codex.StartOptions) (codex.Contr
 }
 func (n *fakeNative) Resume(_ context.Context, o codex.ResumeOptions) (codex.ControllerObservation, error) {
 	n.resume = o
-	return codex.ControllerObservation{}, nil
+	return codex.ControllerObservation{}, n.resumeErr
 }
 func (n *fakeNative) StartTurn(_ context.Context, id, request, prompt string) (codex.Turn, error) {
 	n.calls = append(n.calls, "turn")
@@ -317,5 +318,43 @@ func TestCandidatesUseShortLivedController(t *testing.T) {
 	s := a.Static()
 	if s.Models != nil || s.DefaultModel != nil || s.DefaultEffort != nil || s.Candidates != nil || !s.Compact || !s.AbortTurn || !s.ChangeModel || s.Autocompact == nil || s.Autocompact.Min != 100000 || s.Autocompact.Max != 1000000 || !reflect.DeepEqual(s.RemoveOptions, []string{"keep", "archive", "delete"}) {
 		t.Fatal(s)
+	}
+}
+
+func TestStartMapsOnlyActiveWriterResumeError(t *testing.T) {
+	for _, message := range []string{"thread " + threadID + " already has an active writer", "another resume failure"} {
+		t.Run(message, func(t *testing.T) {
+			n := fake()
+			cause := &codex.ControllerError{Code: -32600, Message: message}
+			n.resumeErr = cause
+			a := testAdapter(n)
+			events, err := a.Start(context.Background(), adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/worker"})
+			var action *adapter.UserActionError
+			mapped := errors.As(err, &action)
+			if mapped != strings.Contains(message, "already has an active writer") {
+				t.Fatalf("mapping: %v", err)
+			}
+			if mapped && action.Text != "This conversation is open in another Codex window. Close it there, then add it again." {
+				t.Fatal(action.Text)
+			}
+			if !errors.Is(err, cause) || err.Error() != message || events != nil || a.native != nil {
+				t.Fatalf("lost cause or retained native: %v", err)
+			}
+			select {
+			case <-n.done:
+			default:
+				t.Fatal("failed native not closed")
+			}
+		})
+	}
+}
+func TestActiveWriterRemainsRecoverable(t *testing.T) {
+	cause := &codex.ControllerError{Code: -32600, Message: "thread " + threadID + " already has an active writer"}
+	err := &adapter.UserActionError{Text: "Close it there, then add it again.", Err: nativeMessage(cause)}
+	if got := (&Adapter{}).Classify(err); got != adapter.Recoverable {
+		t.Fatal(got)
+	}
+	if !errors.Is(err, cause) {
+		t.Fatal("native cause lost")
 	}
 }

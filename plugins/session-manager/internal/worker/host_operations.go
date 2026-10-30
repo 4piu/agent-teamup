@@ -232,7 +232,12 @@ func (a *Actor) remoteStep(ctx context.Context, index int) (bool, error) {
 		if err == nil {
 			err = errors.New("The host restarted during this command.")
 		}
-		return false, a.beginUndo(ctx, err.Error())
+		text := err.Error()
+		var userActionErr *adapter.UserActionError
+		if errors.As(err, &userActionErr) {
+			text = userActionErr.Text
+		}
+		return false, a.beginUndo(ctx, text)
 	case roomCommitFinish:
 		return false, nil
 	default:
@@ -278,6 +283,10 @@ func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 	text := err.Error()
 	if errors.Is(err, adapter.ErrUnsupported) {
 		text = a.capabilityText(op.Kind)
+	}
+	var userActionErr *adapter.UserActionError
+	if errors.As(err, &userActionErr) {
+		text = userActionErr.Text
 	}
 	return false, a.beginUndo(ctx, text)
 }

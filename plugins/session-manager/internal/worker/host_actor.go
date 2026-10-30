@@ -629,7 +629,12 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 				err = errors.New("The host restarted during this command.")
 			}
 			if a.operation.Commit.State != "committed" {
-				return a.beginUndo(ctx, err.Error())
+				text := err.Error()
+				var userActionErr *adapter.UserActionError
+				if errors.As(err, &userActionErr) {
+					text = userActionErr.Text
+				}
+				return a.beginUndo(ctx, text)
 			}
 			if err := a.app.Stop(ctx, a.subject()); err != nil {
 				return err
