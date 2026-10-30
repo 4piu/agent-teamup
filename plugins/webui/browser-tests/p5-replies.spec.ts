@@ -50,7 +50,9 @@ async function seed(request: APIRequestContext, history: FixtureMessage[], priva
 }
 
 async function load(page: Page, channelID = "chn_global", expectedIDs: string[] = []) {
-  await page.clock.install({time: new Date(now)});
+  // Pause before navigation, so auth/page startup cannot consume a short deadline.
+  await page.clock.install({time: new Date("2026-10-30T11:59:00Z")});
+  await page.clock.pauseAt(new Date(now));
   await openPaired(page);
   await expectPageConnected(page);
   const cookie = (await page.context().cookies()).find(item => item.name === "teamup_fixture" && /^\/test-launch\/c\/[^/]+\/$/.test(item.path));
@@ -180,6 +182,7 @@ test("P5 C-3 R-40: passing reply_by locally cannot turn an open receipt Overdue"
   const item = message("msg_p5_clock", "2026-10-30T12:00:02Z");
   await seed(request, [item]);
   await load(page, "chn_global", [item.id]);
+  expect(await page.evaluate(() => Date.now())).toBe(Date.parse(now));
   const row = page.locator(`[data-message-id="${item.id}"]`);
   const list = await receiptList(page, row);
   await expect(list).not.toContainText("Overdue");
