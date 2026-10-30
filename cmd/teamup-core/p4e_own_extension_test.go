@@ -21,7 +21,7 @@ import (
 // peers. The native peer is model-free. All values below are interface fields
 // at dev-notes42938c9, never production constants under test.
 func TestP4eOwnExtensionOutcomes(t *testing.T) {
-	for _, scenario := range []string{"resolve-unreadable-return", "reject", "reject512", "reject-no-message", "missing-send", "uncertain-late-resolution", "arrival-order"} {
+	for _, scenario := range []string{"resolve-unreadable-return", "reject", "reject512", "reject-no-message", "reject-empty-reason", "missing-send", "uncertain-late-resolution", "arrival-order"} {
 		t.Run(scenario, func(t *testing.T) {
 			node, err := exec.LookPath("node")
 			if err != nil {
@@ -75,6 +75,8 @@ export async function joinSession(){
     if(scenario==='reject')throw new Error('fixture refused');
     if(scenario==='reject512')throw new Error('x'.repeat(600));
     if(scenario==='reject-no-message')throw 'fixture string rejection';
+    // A blank message and a blank String(error): the reason falls back (p4e-own.yaml refused_when, c6cd7f8).
+    if(scenario==='reject-empty-reason')throw {message:'   ',toString(){return ' \t '}};
     // A property read on this resolved value is forbidden by accepted_when.
     return new Proxy({}, {get(_target,key){if(key==='then')return undefined;throw new Error('return value was read')}});
    }finally{active--;save();}
@@ -182,6 +184,8 @@ export async function joinSession(){
 					reason = strings.Repeat("x", 512)
 				case "reject-no-message":
 					reason = "fixture string rejection"
+				case "reject-empty-reason":
+					reason = "Copilot gave no reason"
 				case "missing-send":
 					reason = "session.send is unavailable"
 				}
