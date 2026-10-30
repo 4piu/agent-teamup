@@ -1090,6 +1090,7 @@ var browserRouteCases = []struct {
 	path   string
 	want   bool
 }{
+	{http.MethodGet, "/v1/workers/open-commands", true},
 	{http.MethodGet, "/v1/messages", true},
 	{http.MethodGet, "/v1/messages/msg_1", true},
 	{http.MethodGet, "/v1/deliveries", false},
