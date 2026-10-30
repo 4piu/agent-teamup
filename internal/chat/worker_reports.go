@@ -66,15 +66,16 @@ type WorkerReport struct {
 
 // Worker is the display-only projection of the latest accepted report.
 type Worker struct {
-	Adapter    string        `json:"adapter"`
-	State      string        `json:"state"`
-	SubState   *string       `json:"sub_state"`
-	Reason     *string       `json:"reason"`
-	HostID     string        `json:"host_id"`
-	Model      *string       `json:"model"`
-	Effort     *string       `json:"effort"`
-	Quota      []WorkerQuota `json:"quota"`
-	ReportedAt time.Time     `json:"reported_at"`
+	Adapter    string         `json:"adapter"`
+	State      string         `json:"state"`
+	SubState   *string        `json:"sub_state"`
+	Reason     *string        `json:"reason"`
+	HostID     string         `json:"host_id"`
+	Model      *string        `json:"model"`
+	Effort     *string        `json:"effort"`
+	Context    *WorkerContext `json:"context"`
+	Quota      []WorkerQuota  `json:"quota"`
+	ReportedAt time.Time      `json:"reported_at"`
 }
 
 type workerReportDetail struct {
@@ -293,6 +294,7 @@ func projectWorker(ctx context.Context, database queryer, memberID string) (*Wor
 		return nil, fmt.Errorf("decode worker report: %w", err)
 	}
 	worker.Model, worker.Effort, worker.Quota = detail.Model, detail.Effort, detail.Quota
+	worker.Context = detail.Context
 	worker.ReportedAt = time.UnixMicro(reported).UTC()
 	return &worker, nil
 }

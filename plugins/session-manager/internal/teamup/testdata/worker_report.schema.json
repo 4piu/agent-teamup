@@ -849,6 +849,7 @@
         "host_id",
         "model",
         "effort",
+        "context",
         "quota",
         "reported_at"
       ],
@@ -898,6 +899,35 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "context": {
+          "description": "the latest report's context (R-36); the card's Context fact for a managed member",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "used_tokens",
+                "window_tokens"
+              ],
+              "properties": {
+                "used_tokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "window_tokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "quota": {

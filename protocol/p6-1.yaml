@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Teamup P6-1 worker management interface
-  version: "2026-10-29"
+  version: "2026-10-30"
   description: >
     Normative interface for contract P6 (implementation/2026-10-27-p6-worker-management-contract-claude.md),
     slice P6-1. Written by the design PM. The developer copies these paths and schemas verbatim into
@@ -584,7 +584,7 @@ components:
       description: The member document's and live.member's `worker` field (R-36); null until the first report.
       type: [object, "null"]
       additionalProperties: false
-      required: [adapter, state, sub_state, reason, host_id, model, effort, quota, reported_at]
+      required: [adapter, state, sub_state, reason, host_id, model, effort, context, quota, reported_at]
       properties:
         adapter: {$ref: '#/components/schemas/AdapterID', description: the worker's manifest adapter, as its host reports it}
         state: {type: string, enum: [starting, running, recovering, stopped, needs_you]}
@@ -593,6 +593,16 @@ components:
         host_id: {$ref: '#/components/schemas/HostID'}
         model: {type: [string, "null"]}
         effort: {type: [string, "null"]}
+        context:
+          description: the latest report's context (R-36); the card's Context fact for a managed member
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [used_tokens, window_tokens]
+              properties:
+                used_tokens: {type: integer, minimum: 0}
+                window_tokens: {type: [integer, "null"], minimum: 1}
+            - {type: "null"}
         quota: {type: array, items: {type: object}}
         reported_at: {$ref: '#/components/schemas/Time'}
 
