@@ -78,7 +78,7 @@ it("Create requires Name, uses the host folder and nested response, then follows
     expect(submit.disabled).toBe(false);
     await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     const post = fetchJSON.mock.calls.find(([path]) => path === "/api/v1/workers")!;
-    expect(JSON.parse(String(post[1]!.body))).toEqual({ kind: "create", args: { host: "svc_h", template: "second", folder: "/project", model: "listed", effort: "high", display_name: "Ada", description: "" }, idempotency_key: expect.any(String) });
+    expect(JSON.parse(String(post[1]!.body))).toEqual({ kind: "create", args: { host: "svc_h", template: "second", folder: "/project", model: "listed", effort: "high", autocompact: "auto", display_name: "Ada", description: "" }, idempotency_key: expect.any(String) });
     expect(element.textContent).toContain("Waiting for the host");
     expect(done).not.toHaveBeenCalled();
     fetchJSON.mockResolvedValue({ ...command, state: "done" });
@@ -172,7 +172,7 @@ it("Add existing requires a reported conversation and sends the template's manif
     await act(async () => { const select = label(element, "Conversation").querySelector("select")!; select.value = "native_1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     const post = fetchJSON.mock.calls.find(([path]) => path === "/api/v1/workers")!;
-    expect(JSON.parse(String(post[1]!.body))).toEqual({ kind: "add_existing", args: { host: "svc_h", template: "second", adapter: "claude-stream-json", conversation: "native_1", display_name: "Ada", description: "" }, idempotency_key: expect.any(String) });
+    expect(JSON.parse(String(post[1]!.body))).toEqual({ kind: "add_existing", args: { host: "svc_h", template: "second", adapter: "claude-stream-json", conversation: "native_1", autocompact: "auto", display_name: "Ada", description: "" }, idempotency_key: expect.any(String) });
 });
 it("host loss after admission keeps the original pending command and frozen entry", async () => {
     const { element, fetchJSON, controller } = await mount();
@@ -258,4 +258,12 @@ it.each(["create", "add_existing"] as const)("R-46 %s reserves both validation l
     await input(element, "Description", "");
     expect(Array.from(element.querySelectorAll('[role="alert"]'))).toEqual(lines);
     expect(lines.map(line => line.textContent)).toEqual(["", ""]);
+});
+
+it("lists templates only for adapters whose current report is available true", () => {
+ const codex:HostAdapter={...adapter,adapter:"codex-app-server",available:false,unavailable_reason:"Couldn't read Codex's models."};
+ const current={...host,report:{...host.report!,adapters:[adapter,codex]}};
+ expect(availableTemplates(templates,current).map(t=>t.key)).toEqual(["second"]);
+ current.report.adapters=[{...adapter,available:false},{...codex,available:true}];
+ expect(availableTemplates(templates,current).map(t=>t.key)).toEqual(["first"]);
 });
