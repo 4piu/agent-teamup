@@ -384,6 +384,7 @@ test("real core preserves exact browser admission and shows live read state", as
     expect(published.status).toBe(200);
     await page.getByRole("button",{name:"Add recipient",exact:true}).click();
     await expect(page.getByRole("dialog",{name:"Add recipient",exact:true}).getByRole("button",{name:"Protocol Worker",exact:true})).toHaveCount(1);await page.keyboard.press("Escape");
+    if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Members", exact: true}).click();
     const person = page.locator("#roster-panel .person").filter({hasText: "Protocol Worker"});
     await expect(person.getByText("Working", {exact: true})).toBeVisible();
     const memberResponse = await page.request.get(await browserAPI(page, `/members/${memberID}`));
@@ -398,6 +399,7 @@ test("real core preserves exact browser admission and shows live read state", as
       activity: {status: "busy", reason: null, historical: false}});
     for (const field of ["status", "reason", "observed_at", "online", "work_state", "agent_status", "delivery_methods", "native_support"]) expect(member).not.toHaveProperty(field);
 
+    if (page.viewportSize()!.width < 640) await page.locator("#roster-panel").getByRole("button", {name: "Close", exact: true}).click();
     await clearDefaultRecipients(page);
     await chooseRecipient(page, {label: "Protocol Worker"});
     const readText = "Read state updates live after the agent acknowledges";
@@ -408,7 +410,7 @@ test("real core preserves exact browser admission and shows live read state", as
     expect(admittedResponse.status()).toBe(201);
     const admitted = await admittedResponse.json() as MessageAdmissionResponse;
     expect(admitted).not.toHaveProperty("recipient_results");
-    expect(admitted.message.read_state).toEqual([{member_id: memberID, state: "unread"}]);
+    expect(admitted.message.read_state).toEqual([{member_id: memberID, state: "unread", reply_state: null, replied_at: null}]);
     const readArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: readText});
     await expect(readArticle).toBeVisible();
     await expect(readArticle.getByLabel("Read by Protocol Worker")).toHaveCount(0);
@@ -426,6 +428,7 @@ test("real core preserves exact browser admission and shows live read state", as
     const ended = await coreCall(roomID, "DELETE", "/v1/session", undefined, handle);
     expect(ended.status).toBe(204);
     closed = true;
+    if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Members", exact: true}).click();
     const offline = page.locator(".person").filter({hasText: "Protocol Worker"});
     await expect(offline.locator(".person-presence-dot")).toHaveCount(1);
     await expect(offline.locator(".member-presence")).toHaveText(/^Offline · last seen .+/);
