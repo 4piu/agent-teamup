@@ -59,11 +59,13 @@ export function demoRoom() {
     return {id: `msg_${String(i).padStart(3, "0")}`, accepted_sequence: i + 1, sender_member_id: sender, channel_id: "chn_global",
       recipient_member_ids: recipients, content: {format: "text/markdown", text}, priority: i % 17 === 0 ? "urgent" : "normal",
       reply_to_message_id: i % 5 === 0 && i ? `msg_${String(i - 1).padStart(3, "0")}` : null, created_at: at(i),
-      read_state: recipients.map((member_id, index) => i === 78 && index === 1
-        ? {member_id, state: "closed", closed_reason: "recipient_dismissed", closed_at: now}
-        : {member_id, state: i > 70 ? "unread" : "acknowledged"})};
+      read_state: recipients.map((member_id) => ({member_id,
+        seen_at: i > 70 ? null : new Date(Date.parse(at(i)) + 60_000).toISOString(),
+        reply_state: null, replied_at: null}))};
   });
-  const inbox = {messages: history.slice(-6), notices: [], has_more: false, next_after_sequence: 80, unread_total: 6, unread_priority: 1, unread_notices: 0};
+  const inboxMessages = history.slice(-6);
+  const inbox = {messages: inboxMessages, has_more: false, next_after_sequence: 80,
+    unseen_total: inboxMessages.length, unseen_urgent: inboxMessages.filter((message) => message.priority === "urgent").length};
   return {snapshot, history, inbox, runtime: demoRuntime()};
 }
 
@@ -138,7 +140,7 @@ export function realRoom() {
     sequence++;
     const recipients = extraFields.recipient_member_ids ?? others(sender, 2);
     return {id, accepted_sequence: sequence, sender_member_id: sender, channel_id: channelID, recipient_member_ids: recipients, content: {format: "text/markdown", text}, priority: "normal",
-      reply_to_message_id: null, created_at: at2(sequence - 80), read_state: recipients.map((member_id) => ({member_id, state: "unread"})), attachments: [], ...extraFields};
+      reply_to_message_id: null, created_at: at2(sequence - 80), read_state: recipients.map((member_id) => ({member_id, seen_at: null, reply_state: null, replied_at: null})), attachments: [], ...extraFields};
   };
   const table = "| Gate | Result | Duration | Notes |\n|---|---|---|---|\n" + Array.from({length: 6}, (_, i) => `| gate-${i + 1}-with-a-fairly-long-name | ${i % 3 ? "passed" : "failed"} | ${i + 2}m ${i * 7}s | see browser-tests/catalog.spec.ts for details |`).join("\n");
   const longMarkdown = "## Release readiness\n\n" + "The release readiness review covers the manager, the Web UI and the connectors. ".repeat(12) + "\n\n" + table + "\n\n```go\nfunc readiness(ctx context.Context, room *Room) (report Report, err error) {\n\tfor _, gate := range room.Gates() {\n\t\tif err := gate.Check(ctx); err != nil { return report, fmt.Errorf(\"gate %s: %w\", gate.Name(), err) }\n\t}\n\treturn report, nil\n}\n```\n\nSee [the full release notes](https://example.com/a/very/long/url/that/goes/on/and/on/and/on/and/on/for/a/while/without/any/break) for the details.";
@@ -173,6 +175,8 @@ export function realRoom() {
   ];
   room.history.push(...messages);
   snapshot.through_sequence = sequence + 120;
-  room.inbox = {messages: [...messages.slice(-4)], notices: [], has_more: false, next_after_sequence: sequence, unread_total: 4, unread_priority: 1, unread_notices: 0};
+  const inboxMessages = messages.slice(-4);
+  room.inbox = {messages: inboxMessages, has_more: false, next_after_sequence: sequence,
+    unseen_total: inboxMessages.length, unseen_urgent: inboxMessages.filter((message) => message.priority === "urgent").length};
   return {...room, attachments: [{...image, message_id: "msg_real_image", channel_id: "chn_global", sender_member_id: "mem_codex", created_at: at2(sequence - 80), accepted_sequence: sequence, base64: png.toString("base64")}]};
 }
