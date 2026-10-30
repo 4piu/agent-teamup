@@ -84,7 +84,7 @@ codex_native:   # Codex 0.165 app-server, exact methods used (RECORD, RECORD-2, 
   encoding: "the kept S/codex controller as it is: effort as config.model_reasoning_effort, approvalPolicy fixed never, settings and interrupt confirmed by its own notification and read"
   create_thread: "thread/start via codex.StartOptions {CWD, Model, ReasoningEffort, Sandbox (template), BaseInstructions, Ephemeral:false}"
   onboarding_turn: "turn/start {threadId, input:[{type:text, text:\"Teamup created this conversation. Reply with OK.\"}]}; wait for turn/completed (any status) ≤ 120 s"
-  resume: "thread/resume via codex.ResumeOptions {ThreadID, CWD, Sandbox (template), Model and ReasoningEffort when set, Config:{mcp_servers:{teamup:{command:<project>/.teamup/programs/core/teamup-core, args:[connector, codex, mcp, --managed], env:{the four TEAMUP_MANAGED_* from Launch.Env}}}}"
+  resume: "thread/resume via codex.ResumeOptions {ThreadID, CWD, Sandbox (template), Model and ReasoningEffort when set, Config:{mcp_servers:{teamup:{command:<project>/.teamup/programs/core/teamup-core, args:[connector, codex, mcp, --managed], cwd:<project>, env:{the four TEAMUP_MANAGED_* from Launch.Env}}}}"
   busy_idle: "turn/started → busy, turn/completed → idle (threadId, turn.id, turn.status); after attach, thread/read {threadId, includeTurns:true}: thread.status.type active → busy with the inProgress turn's id, else idle"
   land: "turn/start {threadId, input text} only when idle (a turn/start during an active turn is admitted but its text is lost: RECORD-3 items 3, 8)"
   stop_task: "turn/interrupt {threadId, turnId} → {}; then turn/completed status interrupted"

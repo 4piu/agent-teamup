@@ -189,11 +189,11 @@ func TestStartBuildsResumeConfigAndInitialBusy(t *testing.T) {
 	if !reflect.DeepEqual(launch.Args, []string{"app-server", "-c", "model_auto_compact_token_limit=150000"}) || launch.Directory != l.Folder {
 		t.Fatal(launch)
 	}
-	if n.resume.Model != "model" || n.resume.ReasoningEffort != "medium" || n.resume.Sandbox != "read-only" {
+	if n.resume.Model != "model" || n.resume.ReasoningEffort != "medium" || n.resume.Sandbox != "read-only" || n.resume.CWD != l.Folder {
 		t.Fatal(n.resume)
 	}
 	raw, _ := json.Marshal(n.resume.Config)
-	expected := `{"mcp_servers":{"teamup":{"args":["connector","codex","mcp","--managed"],"command":"/project/.teamup/programs/core/teamup-core","env":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"codex:` + threadID + `"}}}}`
+	expected := `{"mcp_servers":{"teamup":{"args":["connector","codex","mcp","--managed"],"command":"/project/.teamup/programs/core/teamup-core","cwd":"/project","env":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"codex:` + threadID + `"}}}}`
 	if string(raw) != expected {
 		t.Fatalf("%s", raw)
 	}

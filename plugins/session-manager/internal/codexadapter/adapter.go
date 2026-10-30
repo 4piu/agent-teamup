@@ -210,7 +210,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			env[key] = v
 		}
 	}
-	o := codex.ResumeOptions{ThreadID: l.Subject.Value, CWD: l.Folder, Sandbox: sandbox(l.Template), Config: map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), "args": []string{"connector", "codex", "mcp", "--managed"}, "env": env}}}}
+	o := codex.ResumeOptions{ThreadID: l.Subject.Value, CWD: l.Folder, Sandbox: sandbox(l.Template), Config: map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), "args": []string{"connector", "codex", "mcp", "--managed"}, "cwd": a.Project, "env": env}}}}
 	if l.Model != "" {
 		o.Model = l.Model
 		o.ReasoningEffort = value(l.Effort)
