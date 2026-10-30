@@ -250,15 +250,13 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await page.keyboard.press("Escape"); await expect(details).toBeFocused();
 });
 
-test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a separate command",async({page,request},testInfo)=>{
-  test.skip(true,"integration P6-2: Stop current task requires the per-adapter capability report; all original oracles retained.");
-  test.skip(testInfo.project.name!=="desktop","one run is enough; a narrow viewport keeps Members closed");
-  await page.setViewportSize({width:390,height:844});
+test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a separate command",async({page,request})=>{
   const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT??4179}`;
   await request.post(`${mock}/test/seed-demo`);
   const snapshot=await(await request.get(`${mock}/test/snapshot`)).json();
   const worker=snapshot.members.find((member:{id:string})=>member.id==="mem_worker1");
   worker.display_name="Worker";
+  worker.worker={...worker.worker,adapter:"codex-app-server",state:"running",sub_state:"busy"};
   for(const members of [snapshot.members,snapshot.live.members])Object.assign(members.find((member:{id:string})=>member.id===worker.id),worker);
   await request.post(`${mock}/test/snapshot`,{data:snapshot});
   let refuse=true;const posts:Array<{kind:string;args:unknown;idempotency_key:string}>=[];
@@ -277,7 +275,7 @@ test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a 
   await expect(panel.getByRole("button",{name:"Inspect binding"})).toHaveCount(0);
   await expect(panel.getByText("Secondary controls")).toHaveCount(0);
   await panel.getByRole("button",{name:"Close",exact:true}).click();
-  await page.getByRole("button",{name:"Members",exact:true}).click();
+  if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
   const person=page.locator("#roster-panel .person").filter({hasText:"Worker"});
   const opener=person.getByRole("button",{name:"Actions for Worker",exact:true});
   await opener.click();await page.getByRole("menuitem",{name:"Pause room delivery",exact:true}).click();
@@ -296,6 +294,7 @@ test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a 
   await expect(person.locator(".person-badge")).toHaveText("Working · mail paused");
   await opener.click();await page.getByRole("menuitem",{name:"Stop current task",exact:true}).click();
   const stop=page.getByRole("dialog",{name:"Stop current task for Worker?",exact:true});
+  await expect(stop).toContainText("Codex stops what it's doing now. The conversation is kept.");
   await expect(stop.getByRole("button",{name:"Cancel",exact:true})).toBeFocused();
   await stop.getByRole("button",{name:"Stop current task",exact:true}).click();
   expect(posts[1]).toEqual({kind:"stop_task",args:{},idempotency_key:expect.any(String)});

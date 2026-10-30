@@ -160,7 +160,7 @@ async function installHost() {
   for(const dir of [bundle,hostState,join(bundle,"schemas"),join(bundle,"config-defaults")])mkdirSync(dir,{recursive:true,mode:0o700});
   run("go",["build","-tags","acceptance","-o",join(bundle,"teamup-fu-fixture-service"),"./acceptance/followup/fixture-service"],repositoryRoot);
   const manifest=JSON.parse(readFileSync(join(repositoryRoot,"acceptance/followup/fixture-service/manifest.json"),"utf8"));
-  Object.assign(manifest,{plugin_id:"fu.host",display_name:"Fixture Host",managed_adapters:[{adapter_id:"claude-stream-json",adapter_version:"1",subject_namespace:"claude-code-session-v1"}],config_schemas:{"templates.json":"schemas/templates.schema.json"}});
+  Object.assign(manifest,{plugin_id:"fu.host",display_name:"Fixture Host",managed_adapters:[{adapter_id:"claude-stream-json",adapter_version:"1",subject_namespace:"claude-code-session-v1"},{adapter_id:"codex-app-server",adapter_version:"1",subject_namespace:"codex-thread-v1"}],config_schemas:{"templates.json":"schemas/templates.schema.json"}});
   manifest.entrypoint.arguments=[hostState];
   writeFileSync(join(bundle,"manifest.json"),JSON.stringify(manifest));
   writeFileSync(join(bundle,"THIRD_PARTY_NOTICES.txt"),"Tester fixture; no third party dependencies.\n");
@@ -169,9 +169,9 @@ async function installHost() {
   teamup("install",bundle);teamup("plugin","enable","fu.host","--json");
   await until(()=>existsSync(join(hostState,"ready"))?true:undefined);
   hostID=readFileSync(join(hostState,"service_id"),"utf8");
-  writeFileSync(join(project,".teamup/config/templates.json"),JSON.stringify({"claude-worker":{adapter:"claude-stream-json",model,reasoning_effort:"medium"}}),{mode:0o600});
+  writeFileSync(join(project,".teamup/config/templates.json"),JSON.stringify({"claude-worker":{adapter:"claude-stream-json",model,reasoning_effort:"medium"},"codex-worker":{adapter:"codex-app-server",model:"gpt-5.6",reasoning_effort:"medium"}}),{mode:0o600});
   teamup("config","reload");
-  const report=await hostCall("PUT","/v1/hosts/self",{default_folder:project,adapters:[{adapter:"claude-stream-json",available:true,capabilities:{compact:false,stop_task:false,change_model:true},autocompact:{min:100000,max:1000000},default_model:model,default_effort:"medium",models:[{model,efforts:["low","medium","high"]}],remove_options:["keep","archive","delete"],candidates:[{conversation,title:"Previous work",folder:project}]}]});
+  const report=await hostCall("PUT","/v1/hosts/self",{default_folder:project,adapters:[{adapter:"claude-stream-json",available:true,capabilities:{compact:false,stop_task:false,change_model:true},autocompact:{min:100000,max:1000000},default_model:model,default_effort:"medium",models:[{model,efforts:["low","medium","high"]}],remove_options:["keep","archive","delete"],candidates:[{conversation,title:"Previous work",folder:project}]},{adapter:"codex-app-server",available:true,capabilities:{compact:true,stop_task:true,change_model:true},autocompact:{min:100000,max:1000000},default_model:"gpt-5.6",default_effort:"medium",models:[{model:"gpt-5.6",efforts:["low","medium","high"]}],remove_options:["keep","archive","delete"],candidates:[{conversation,title:"Previous work",folder:project}]}]});
   expect(report.status).toBe(204);
 }
 async function load(page: Page) {
@@ -187,15 +187,17 @@ async function reportWorker(id: string, patch: Record<string,unknown>={}) {
   const reply=await hostCall("PUT",`/v1/hosts/self/workers/${id}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model,effort:"medium",autocompact:"auto",context:{used_tokens:80000,window_tokens:200000},quota:[{account:"Primary account",figure:"37% used",as_of:new Date().toISOString()}],recovering_since:null,...patch});
   expect(reply.status).toBe(204);
 }
-async function add(page: Page, mode: "create"|"add_existing", name: string) {
+async function add(page: Page, mode: "create"|"add_existing", name: string, adapter="claude-stream-json") {
+  const template=adapter==="codex-app-server"?"codex-worker":"claude-worker", selectedModel=adapter==="codex-app-server"?"gpt-5.6":model;
   await page.getByRole("button",{name:"Add agent",exact:true}).click();await page.getByRole("menuitem", {name:mode === "create" ? "Create agent" : "Add existing conversation", exact:true}).click();
   const dialog=page.getByRole("dialog",{name:mode === "create" ? "Create agent" : "Add existing conversation",exact:true});
   await expect(dialog.getByRole("combobox",{name:"Template",exact:true})).toHaveValue("claude-worker");
+  if(template!=="claude-worker")await dialog.getByRole("combobox",{name:"Template",exact:true}).selectOption(template);
   if(mode==="add_existing"){
     await dialog.getByRole("combobox",{name:"Conversation",exact:true}).selectOption(conversation);
   } else {
     await expect(dialog.getByRole("textbox",{name:"Folder",exact:true})).toHaveValue(project);
-    await expect(dialog.getByRole("combobox",{name:"Model",exact:true})).toHaveValue(model);
+    await expect(dialog.getByRole("combobox",{name:"Model",exact:true})).toHaveValue(selectedModel);
     await expect(dialog.getByRole("combobox",{name:"Effort",exact:true})).toHaveValue("medium");
   }
   await dialog.getByRole("textbox",{name:"Name",exact:true}).fill(name);
@@ -203,14 +205,14 @@ async function add(page: Page, mode: "create"|"add_existing", name: string) {
   const response=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname.endsWith("/api/v1/workers"));
   await dialog.getByRole("button",{name:mode==="create"?"Create":"Add",exact:true}).click();
   const admitted=await response;expect(admitted.status()).toBe(201);
-  const args={autocompact:"auto",host:hostID,template:"claude-worker",display_name:name,description:"Real core browser acceptance",...(mode==="create"?{folder:project,model,effort:"medium"}:{adapter:"claude-stream-json",conversation})};
+  const args={autocompact:"auto",host:hostID,template,display_name:name,description:"Real core browser acceptance",...(mode==="create"?{folder:project,model:selectedModel,effort:"medium"}:{adapter,conversation})};
   expect(admitted.request().postDataJSON()).toEqual({kind:mode,args,idempotency_key:expect.any(String)});
   const result=await admitted.json();expect(result.command.state).toBe("pending");
   if(mode==="create") await expect(dialog).toContainText(`Creating ${name}…`);
   await expect(dialog.getByRole("status").filter({hasText:"Waiting for the host"})).toBeVisible();
   await finish(result.command.command_id);
   await expect(dialog).toHaveCount(0);
-  await reportWorker(result.member_id);
+  await reportWorker(result.member_id,{adapter,model:selectedModel});
   return result;
 }
 for(const option of ["keep","archive","delete"] as const) test(`P6 real managed ${option}: create, confirmed facts, context, remove and reload`,async({page},info)=>{
@@ -263,22 +265,21 @@ test("P6 real managed Add existing follows the exact terminal command",async({pa
 });
 
 // Extracted unchanged Compact assertions from the keep/archive/delete walks.
-// W-3 removes this entry; P6-2 restores it only with a capability report.
+// W-3b restores this entry on the Codex capability report (R-42).
 for(const option of ["keep","archive","delete"] as const) test(`P6-2 integration: managed ${option} Compact context follows only host report`,async({page})=>{
-  test.skip(true,"integration P6-2: Compact requires per-adapter capabilities; original oracle retained.");
-  await load(page);const name=`Real ${option}`;const created=await add(page,"create",name);
+  await load(page);const name=`Real ${option}`;const created=await add(page,"create",name,"codex-app-server");
   const row=page.locator("#roster-panel .person").filter({has:page.locator(".person-name",{hasText:name})});
   const fact=(card: ReturnType<Page["locator"]>,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});
   let card=await openMemberCard(page,row);await expect(fact(card,"Context")).toContainText("40%");await closeMemberCard(page);
   await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
   await page.getByRole("menuitem",{name:"Compact",exact:true}).click();
-  const compact=page.getByRole("dialog",{name:`Compact for ${name}?`,exact:true});
+  const compact=page.getByRole("dialog",{name:`Compact ${name}'s conversation?`,exact:true});
   const admitted=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`));
   await compact.getByRole("button",{name:"Compact",exact:true}).click();
   const response=await admitted;expect(response.status()).toBe(201);const command=await response.json();
   await finish(command.command_id);await expect(compact).toHaveCount(0);
   card=await openMemberCard(page,row);await expect(fact(card,"Context")).toContainText("40%");
-  await reportWorker(created.member_id,{context:{used_tokens:20000,window_tokens:200000}});
+  await reportWorker(created.member_id,{adapter:"codex-app-server",model:"gpt-5.6",context:{used_tokens:20000,window_tokens:200000}});
   await expect(fact(card,"Context")).toContainText("10%");await closeMemberCard(page);
 
 });

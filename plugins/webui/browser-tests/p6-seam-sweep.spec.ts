@@ -126,12 +126,11 @@ for (const [kind, action, submit] of [
   ["change_model", "Change model", "Change model"], ["remove", "Remove from room", "Remove from room"]
 ] as const)
 test(`P6 sweep R-35: ${kind} unknown is verbatim result_text`, async ({page, request}) => {
-  test.skip(kind === "compact" || kind === "stop_task", "integration P6-2: capability-gated menu entry; original oracle retained.");
   await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
   const text = `Host receipt for ${kind}: uncertain · café 😀`;
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const reported = snapshot.members.find((member:{id:string}) => member.id === "mem_worker1").worker;
-  const worker = {...reported, state:kind === "start" ? "stopped" : "running", sub_state:kind === "stop_task" ? "busy" : kind === "start" ? null : "idle"};
+  const worker = {...reported, ...(["compact","stop_task"].includes(kind)?{adapter:"codex-app-server"}:{}), state:kind === "start" ? "stopped" : "running", sub_state:kind === "stop_task" ? "busy" : kind === "start" ? null : "idle"};
   await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", control_mode:"managed", worker}});
   await request.post(`${mock}/test/worker-script`, {data:[{kind, state:"unknown", result_text:text}]});
   await people(page);

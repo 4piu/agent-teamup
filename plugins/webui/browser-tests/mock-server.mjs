@@ -399,6 +399,7 @@ createServer(async (request, response) => {
     if (!command) return json(response, {error:"unknown command"}, 404);
     if (!["pending", "done", "refused", "failed", "unknown"].includes(state)) return json(response, {error:"invalid command state"}, 400);
     Object.assign(command, {state, result_text:result_text ?? null, finished_at:state === "pending" ? null : new Date().toISOString(), ...(result === undefined ? {} : {result})});
+    storeAutocompact(command);
     if (["create","add_existing"].includes(command.kind) && ["failed","refused"].includes(state)) patchWorkerMember(command.member_id,{membership:"dismissed",presence:"offline",dismissed_at:new Date().toISOString()});
     workerHint("worker.command", "member", command.member_id, command.command_id);
     return json(response, {command});
@@ -895,6 +896,24 @@ function patchWorkerMember(memberID, patch) {
   const member = value.live.members.find(member => member.id === memberID);
   if (member) for (const stream of roomStreams) stream.write(`event: live.member\ndata: ${JSON.stringify(member)}\n\n`);
 }
+// P6-2a host oracle (worker/autocompact.go); a successful change has no native effect.
+function autocompactProblem(value, offer, adapter) {
+  if (value === "auto") return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0)
+    return "autocompact must be auto or a positive integer";
+  const app = {"claude-stream-json":"Claude Code", "codex-app-server":"Codex", "opencode-service":"OpenCode", "copilot-acp":"Copilot"}[adapter];
+  if (!offer?.autocompact) return `${app} doesn't let Teamup set when it compacts.`;
+  const {min,max} = offer.autocompact;
+  return value < min || value > max ? `The auto-compact limit for ${app} must be between ${min} and ${max} tokens.` : null;
+}
+function storeAutocompact(command) {
+  if (command.state !== "done" || command.kind !== "change_autocompact") return;
+  const member = snapshot.members.find(member => member.id === command.member_id);
+  if (command.kind === "change_autocompact" && member?.worker) {
+    patchWorkerMember(command.member_id, {worker:{...member.worker,autocompact:command.args.autocompact}});
+    workerHint("worker.state", "member", command.member_id);
+  }
+}
 async function admitWorkerCommand(request, response, memberID) {
   const input = await body(request);
   const {kind, args, idempotency_key} = input;
@@ -925,6 +944,10 @@ async function admitWorkerCommand(request, response, memberID) {
   const scriptIndex = workerScript.findIndex(step => step.kind === kind);
   const step = scriptIndex < 0 ? {} : workerScript.splice(scriptIndex, 1)[0];
   if (step.hold) await new Promise(resolve => heldCommands.push(resolve));
+  const adapter = creating ? workerRoom.templates[args.template].adapter : member.worker?.adapter;
+  const offer = host?.report?.adapters.find(item => item.adapter === adapter);
+  const problem = creating || kind === "change_autocompact" ? autocompactProblem(args.autocompact, offer, adapter) : null;
+  if (problem) Object.assign(step, {state:"refused",result_text:problem});
   const index = workerRoom.commands.length + 1;
   const command = {command_id:`cmd_${String(index).padStart(26, "0")}`, member_id:memberID ?? `mem_${String(index).padStart(26, "0")}`, kind, args,
     sender:{kind:"operator", member_id:null}, state:step.state ?? (["pause", "resume"].includes(kind) ? "done" : "pending"), result_text:step.result_text ?? null,
@@ -936,6 +959,7 @@ async function admitWorkerCommand(request, response, memberID) {
     publishSnapshot({...snapshot, through_sequence:snapshot.through_sequence + 1, members:[...snapshot.members, created], live:{...snapshot.live, members:[...snapshot.live.members, created]}});
   } else if (["pause", "resume"].includes(kind) && command.state === "done") patchWorkerMember(memberID, {mail_paused:kind === "pause"});
   else if (kind === "remove") patchWorkerMember(memberID, {membership:"dismissed", presence:"offline", dismissed_at:command.created_at});
+  storeAutocompact(command);
   workerRoom.commands.push(command);
   const admitted = creating ? {member_id:command.member_id, command:structuredClone(command)} : structuredClone(command);
   workerRoom.replays.set(key, {input, command, body:admitted});

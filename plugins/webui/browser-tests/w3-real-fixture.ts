@@ -10,6 +10,25 @@ import {openMemberCard, personRow} from "./member-card-helpers";
 export class W3Room extends W6RealRoom {
   operator = ""; hostID = ""; hostState = ""; serial = 0;
   readonly model = "claude-sonnet-5-5";
+  offers: Array<Record<string, any>> = [];
+  templates(codexOnly=false) {
+    const entries = {w3codex:{adapter:"codex-app-server",model:"gpt-5.6",reasoning_effort:"medium"},
+      ...(!codexOnly ? {w3:{adapter:"claude-stream-json",model:this.model,reasoning_effort:"medium"}} : {})};
+    writeFileSync(join(this.project,".teamup/config/templates.json"),JSON.stringify(entries),{mode:0o600});
+    this.teamup("config","reload");
+  }
+  async setOffers(offers=this.offers) {
+    this.offers=offers;
+    expect((await this.host("PUT","/v1/hosts/self",{default_folder:this.project,adapters:offers})).status).toBe(204);
+  }
+  async resetOffers() {
+    this.templates();
+    await this.setOffers(["claude-stream-json","codex-app-server"].map(adapter=>({adapter,available:true,
+      capabilities:{compact:adapter==="codex-app-server",stop_task:adapter==="codex-app-server",change_model:true},
+      autocompact:{min:100000,max:1000000},default_model:adapter==="codex-app-server"?"gpt-5.6":this.model,default_effort:"medium",
+      models:[{model:adapter==="codex-app-server"?"gpt-5.6":this.model,efforts:["medium","high"]},{model:"next-model",efforts:["low"]}],
+      remove_options:["keep"],candidates:[{conversation:`existing-${adapter}`,title:`Previous ${adapter}`,folder:this.project}]})));
+  }
   async setup(plugin: string) {
     await this.start(plugin);
     const op = await this.coreCall<any>("POST", "/v1/sessions/operator", {connector_protocol:1, attach_human:false});
@@ -19,7 +38,7 @@ export class W3Room extends W6RealRoom {
     copyFileSync(process.env.TEAMUP_W3_HOST_BIN!,join(bundle,"teamup-fu-fixture-service"));
     const repo = resolve(plugin,"../..");
     const manifest = JSON.parse(readFileSync(join(repo,"acceptance/followup/fixture-service/manifest.json"),"utf8"));
-    Object.assign(manifest,{plugin_id:"fu.host",display_name:"W3 protocol host",managed_adapters:[{adapter_id:"claude-stream-json",adapter_version:"1",subject_namespace:"claude-code-session-v1"}],config_schemas:{"templates.json":"schemas/templates.schema.json"}});
+    Object.assign(manifest,{plugin_id:"fu.host",display_name:"W3 protocol host",managed_adapters:[{adapter_id:"claude-stream-json",adapter_version:"1",subject_namespace:"claude-code-session-v1"},{adapter_id:"codex-app-server",adapter_version:"1",subject_namespace:"codex-thread-v1"}],config_schemas:{"templates.json":"schemas/templates.schema.json"}});
     manifest.entrypoint.arguments=[this.hostState];
     writeFileSync(join(bundle,"manifest.json"),JSON.stringify(manifest));
     writeFileSync(join(bundle,"THIRD_PARTY_NOTICES.txt"),"Tester fixture; no third party dependencies.\n");
@@ -28,9 +47,7 @@ export class W3Room extends W6RealRoom {
     this.teamup("install",bundle); this.teamup("plugin","enable","fu.host","--json");
     await this.until(()=>existsSync(join(this.hostState,"ready"))?true:undefined);
     this.hostID=readFileSync(join(this.hostState,"service_id"),"utf8");
-    writeFileSync(join(this.project,".teamup/config/templates.json"),JSON.stringify({w3:{adapter:"claude-stream-json",model:this.model,reasoning_effort:"medium"}}),{mode:0o600});
-    this.teamup("config","reload");
-    expect((await this.host("PUT","/v1/hosts/self",{default_folder:this.project,adapters:[{adapter:"claude-stream-json",default_model:this.model,default_effort:"medium",models:[{model:this.model,efforts:["medium","high"]},{model:"next-model",efforts:["low"]}],remove_options:["keep"],candidates:[]}]})).status).toBe(204);
+    await this.resetOffers();
   }
   async host(method: string,path: string,body?: unknown) {
     const name=`w3-${++this.serial}`, file=join(this.hostState,"cmd",name);
@@ -40,14 +57,14 @@ export class W3Room extends W6RealRoom {
     if(reply.error) throw new Error(reply.error);
     return {status:reply.status as number,body:reply.body?JSON.parse(reply.body):null};
   }
-  async create(name: string, pending=false) {
-    const result=await this.coreCall<any>("POST","/v1/workers",{kind:"create",args:{host:this.hostID,template:"w3",folder:this.project,model:this.model,effort:"medium",display_name:name,description:"W3 real core fixture"},idempotency_key:`create-${++this.serial}`},this.operator);
+  async create(name: string, pending=false, adapter="claude-stream-json") {
+    const result=await this.coreCall<any>("POST","/v1/workers",{kind:"create",args:{host:this.hostID,template:adapter==="codex-app-server"?"w3codex":"w3",folder:this.project,model:adapter==="codex-app-server"?"gpt-5.6":this.model,effort:"medium",autocompact:"auto",display_name:name,description:"W3 real core fixture"},idempotency_key:`create-${++this.serial}`},this.operator);
     expect(result.status,JSON.stringify(result.body)).toBe(201);
     if(!pending) await this.finish(result.body.command.command_id);
     return result.body as {member_id:string;command:any};
   }
   async report(member: string, patch: Record<string,unknown>={}) {
-    expect((await this.host("PUT",`/v1/hosts/self/workers/${member}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model:this.model,effort:"medium",context:null,quota:[],recovering_since:null,...patch})).status).toBe(204);
+    expect((await this.host("PUT",`/v1/hosts/self/workers/${member}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model:this.model,effort:"medium",autocompact:"auto",context:null,quota:[],recovering_since:null,...patch})).status).toBe(204);
     return (await this.coreCall<any>("GET",`/v1/members/${member}`,undefined,this.operator)).body;
   }
   async command(member: string,kind="start",args: Record<string,unknown>={},handle=this.operator) {
