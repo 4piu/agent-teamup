@@ -1,3 +1,4 @@
+const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -137,7 +138,7 @@ test("failed automatic search page stops and explicit retry keeps its query and 
   let fail = true;
   let attempts = 0;
   let continuation: string | null = null;
-  await page.route("**/api/v1/messages?*", async (route) => {
+  await page.route(messagesURL, async (route) => {
     const url = new URL(route.request().url());
     if (!url.searchParams.has("q")) return route.continue();
     attempts++;
@@ -190,7 +191,7 @@ test("file auto-paging stops on failure and retries explicitly without losing ro
     created_at: "2026-10-13T20:00:00Z", accepted_sequence: 100 + index, base64: "bG9n"}));
   await request.post(`${mock}/test/attachments`, {data: {entries}});
   let fail = true, continuations = 0;
-  await page.route("**/api/v1/attachments?*", async (route) => {
+  await page.route(url => url.pathname.endsWith("/api/v1/attachments"), async (route) => {
     if (new URL(route.request().url()).searchParams.has("cursor")) {
       continuations++;
       if (fail) return route.fulfill({status: 503, json: {error: {message: "Files unavailable"}}});

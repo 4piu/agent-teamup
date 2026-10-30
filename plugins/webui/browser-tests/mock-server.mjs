@@ -56,7 +56,7 @@ let history = [];
 let inbox = emptyInbox();
 let mailboxCalls = [];
 let searchCalls = [];
-function emptyInbox() { return {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}; }
+function emptyInbox() { return {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}; }
 let loseNextMessageResponse = false;
 let holdNextMessageResponse = false; let heldMessageReleases = [];
 let messageAdmissions = 0;
@@ -115,10 +115,11 @@ function events(request, response, event, value, quiet = false) {
 }
 // Like the real core, a member whose live state changed is sent on the open
 // streams as a live.member event, besides the durable invalidation.
-function publishSnapshot(value) {
+function publishSnapshot(value, notify = true) {
   for(const list of [value.members,value.live?.members])for(const member of list??[])if(member.avatar_seed===undefined)member.avatar_seed=null;
   const before = new Map((snapshot.live?.members ?? []).map((member) => [member.id, JSON.stringify(member)]));
   snapshot = value;
+  if (!notify) return;
   const changed = (snapshot.live?.members ?? []).filter((member) => before.get(member.id) !== JSON.stringify(member));
   for (const response of roomStreams) {
     if (response.destroyed || response.writableEnded) { roomStreams.delete(response); continue; }
@@ -310,7 +311,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/mailbox" && request.method === "POST") { ({history, inbox} = await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/mailbox-calls") return json(response, mailboxCalls);
   if (url.pathname === "/test/search-calls") return json(response, searchCalls);
-  if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
+  if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request), url.searchParams.get("notify") !== "0"); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
     roomInstructionCalls = [];recovery={quiet:false,duplicate:false,recording:false,events:[]};
     attachmentFiles = new Map(); attachmentLimits = {...defaultAttachmentLimits};

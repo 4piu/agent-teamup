@@ -32,7 +32,7 @@ test("manual status records one use, persists, and is separate from presence", a
 });
 test("manual status works when a browser filter blocks the activity URL", async ({page, request}) => {
   const blocked: string[] = [];
-  await page.route("**/api/v1/activity", (route) => {
+  await page.route(url => url.pathname.endsWith("/api/v1/activity"), (route) => {
     blocked.push(route.request().url());
     return route.abort("blockedbyclient");
   });
@@ -66,8 +66,10 @@ test("auto-away uses no activity call, restores on input, and honors Off", async
   await expect(afterReload.getByRole("combobox", {name: "Set me away after", exact: true})).toHaveValue("0");
 });
 test("a failed manual activity request never sends status", async ({page, request}) => {
-  await page.route("**/api/v1/session:use", (route) => route.fulfill({status: 503, body: "{}", contentType: "application/json"}));
+  let intercepted = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/session:use"), route => {if(route.request().method()!=="POST")return route.continue();intercepted++;return route.fulfill({status:503,body:"{}",contentType:"application/json"});});
   const picker = await profile(page); await picker.click(); await page.getByRole("dialog", {name: "Choose your status", exact: true}).getByRole("button", {name: "Away", exact: true}).click();
+  await expect.poll(() => intercepted).toBe(1);
   await expect(page.getByRole("alert").filter({hasText: "Couldn’t update status."})).toBeVisible();
   await expect(picker).toHaveAttribute("data-status", "available");
   expect((await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string}) => call.path.endsWith("human-status"))).toHaveLength(0);
@@ -92,7 +94,7 @@ test("another tab's input postpones this tab's idle timer", async ({page, contex
 
 test("an automatic failure is silent and never becomes a retry loop", async ({page}) => {
   const attempts: unknown[] = [];
-  await page.route("**/api/v1/session/human-status", (route) => { attempts.push(route.request().postDataJSON()); return route.fulfill({status: 503, body: "{}", contentType: "application/json"}); });
+  await page.route(url => url.pathname.endsWith("/api/v1/session/human-status"), (route) => { if(route.request().method()!=="PUT")return route.continue(); attempts.push(route.request().postDataJSON()); return route.fulfill({status: 503, body: "{}", contentType: "application/json"}); });
   await page.clock.fastForward(10 * 60000); await expect.poll(() => attempts.length).toBe(1);
   await expect(page.getByRole("alert").filter({hasText: "Couldn’t update status."})).toHaveCount(0);
   await page.clock.fastForward(10 * 60000); expect(attempts).toHaveLength(1);

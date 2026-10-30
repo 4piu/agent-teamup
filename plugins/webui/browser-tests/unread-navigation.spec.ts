@@ -1,3 +1,4 @@
+const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -89,7 +90,7 @@ test("duplicate activation without refresh reads the exact target and older page
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   let exact = 0, older = 0;
   await page.route(targetMessageURL, async route => { exact++; await held; await route.continue(); });
-  await page.route("**/api/v1/messages?*", route => {
+  await page.route(messagesURL, route => {
     if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) === 40) older++;
     return route.continue();
   });
@@ -188,50 +189,53 @@ test("a rapid ordinary channel switch retires an old unread jump and preserves t
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Draft survives navigation");
 });
 
-test("an arrival during held paging cannot erase the captured boundary even when ack clears its badge", async ({page, request}) => {
+// Alice dev-notes 32d9175: AT-134 reads only the named arrival; held history applies once.
+test("an arrival during held paging cannot erase the captured boundary even when Seen clears its badge", async ({page, request}) => {
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
-  let releaseCurrent!: () => void; const currentHeld = new Promise<void>(done => { releaseCurrent = done; });
-  let retiredReleased = false;
   const cursors: number[] = [];
-  let pages = 0;
-  await page.route("**/api/v1/messages?*", async route => {
+  let pages = 0, arrivalReads = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/messages/refresh_during_page"), route => {
+    if (route.request().method() !== "GET") return route.continue();
+    arrivalReads++; return route.continue();
+  });
+  await page.route(messagesURL, async route => {
     const query = new URL(route.request().url()).searchParams;
-    if (query.get("channel_id") === "chn_global") {
+    if (route.request().method() === "GET" && query.get("channel_id") === "chn_global") {
       const cursor = Number(query.get("at_or_before_sequence"));
       cursors.push(cursor);
-      if (cursor === 40) {
-        pages++;
-        if (pages === 1) { await held; retiredReleased = true; }
-        else { expect(retiredReleased).toBe(true); await currentHeld; }
-      }
+      if (cursor === 40) { pages++; await held; }
     }
     await route.continue();
   });
-  await banner(page).click(); await expect.poll(() => pages).toBe(1);
-  await request.post(`${mock}/test/append-message`, {data: {...message(81), id: "refresh_during_page"}});
-  await expect(row(page, "refresh_during_page")).toHaveCount(1);
-  await expect(banner(page)).toContainText("2 unread messages");
-  expect(pages).toBe(1);
-  expect(cursors).toEqual([40, 201, 41]);
-  await expect(row(page)).toHaveCount(0);
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(41);
-  release();
-  await expect.poll(() => pages).toBe(2);
-  await expect(row(page)).toHaveCount(0);
-  await expect(banner(page)).toContainText("2 unread messages");
-  releaseCurrent();
-  await expect(article(page)).toBeFocused();
-  await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
-  await channels(page);
-  await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
-  expect(pages).toBe(2);
-  expect(cursors).toEqual([40, 201, 41, 40]);
+  const exactRows = async (first: number) => {
+    const ids = await page.locator("#message-scroller li[data-message-id]").evaluateAll(rows => rows.map(row => row.getAttribute("data-message-id")!));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.sort()).toEqual([...Array.from({length:81-first}, (_,index)=>`unread_${first+index}`), "refresh_during_page"].sort());
+  };
+  try {
+    await banner(page).click(); await expect.poll(() => pages).toBe(1);
+    await request.post(`${mock}/test/append-message`, {data: {...message(81), id: "refresh_during_page"}});
+    await expect.poll(() => arrivalReads).toBe(1);
+    await expect(row(page, "refresh_during_page")).toHaveCount(1);
+    await expect(banner(page)).toContainText("2 unread messages");
+    expect(pages).toBe(1); expect(cursors).toEqual([40]);
+    await expect(row(page)).toHaveCount(0);
+    await exactRows(41);
+    release();
+    await expect(article(page)).toBeFocused();
+    await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
+    await expect(row(page, "refresh_during_page")).toHaveCount(1);
+    await exactRows(1);
+    await channels(page);
+    await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
+    expect(pages).toBe(1); expect(cursors).toEqual([40]); expect(arrivalReads).toBe(1);
+  } finally { release(); }
 });
 
 test("an initial channel transport failure retries explicitly without reporting the target deleted", async ({page, request}) => {
   await seed(request, [3, 60], "chn_ops"); await page.reload();
   let failed = true;
-  await page.route("**/api/v1/messages?*", route => {
+  await page.route(messagesURL, route => {
     const query = new URL(route.request().url()).searchParams;
     if (query.get("channel_id") === "chn_ops" && failed) return route.fulfill({status: 503, json: {error: {code: "unavailable"}}});
     return route.continue();
@@ -246,7 +250,7 @@ test("an initial channel transport failure retries explicitly without reporting 
 
 test("paging failure retains an explicit retry without automatic loops and succeeds at the same target", async ({page}) => {
   let fail = true, pages = 0;
-  await page.route("**/api/v1/messages?*", async route => {
+  await page.route(messagesURL, async route => {
     const query = new URL(route.request().url()).searchParams;
     if (query.get("channel_id") === "chn_global" && Number(query.get("at_or_before_sequence")) <= 40) {
       pages++;
@@ -270,7 +274,7 @@ test("paging failure retains an explicit retry without automatic loops and succe
 test("a purged target has a compact dismissible error without history crawling", async ({page}, info) => {
   let pages = 0;
   await page.route(targetMessageURL, route => route.fulfill({status: 404, json: {error: {code: "not_found", message: "Gone"}}}));
-  await page.route("**/api/v1/messages?*", route => { pages++; return route.continue(); });
+  await page.route(messagesURL, route => { pages++; return route.continue(); });
   await banner(page).click();
   await expect(page.getByRole("alert").filter({hasText: "Unread message is gone."})).toBeVisible();
   await page.screenshot({path: info.outputPath("deleted-target.png"), animations: "disabled"});
@@ -322,7 +326,7 @@ for (const theme of ["light", "dark"]) {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     let fail = true;
-    await page.route("**/api/v1/messages?*", route => {
+    await page.route(messagesURL, route => {
       const cursor = Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence"));
       return cursor === 40 && fail ? route.fulfill({status: 503, json: {error: {code: "unavailable"}}}) : route.continue();
     });
@@ -359,7 +363,7 @@ for (const theme of ["light", "dark"]) {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     let failed = true, attempts = 0;
-    await page.route("**/api/v1/messages?*", route => {
+    await page.route(messagesURL, route => {
       if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) !== 40) return route.continue();
       attempts++;
       return failed ? route.fulfill({status: 503, json: {error: {code: "unavailable"}}}) : route.continue();
@@ -398,7 +402,7 @@ for (const theme of ["light", "dark"]) {
   test(`unread Retry, the disconnected notice and the visible history controls stack without overlap in ${theme}`, async ({page, request}, info) => {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await page.route("**/api/v1/messages?*", route => {
+    await page.route(messagesURL, route => {
       const cursor = Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence"));
       return cursor === 40 ? route.fulfill({status: 503, json: {error: {code: "unavailable"}}}) : route.continue();
     });

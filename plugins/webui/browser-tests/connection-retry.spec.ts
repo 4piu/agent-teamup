@@ -64,7 +64,7 @@ for (const arm of ["snapshot", "history"] as const) {
     const old = await page.locator("#message-scroller li[data-message-id]").evaluateAll(nodes => nodes.map(n => ({id: n.getAttribute("data-message-id"), text: n.querySelector(".message-content")?.textContent ?? ""})));
     expect(old.length, "setup: populated history").toBeGreaterThan(0);
     let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
-    await page.route("**/api/v1/events?*", async route => {await held; await route.continue();}, {times: 1});
+    await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {await held; await route.continue();}, {times: 1});
     try {
       await drop(page, arm === "history");
       await expect.poll(() => log.attempts.length).toBe(1);
@@ -95,7 +95,7 @@ test("C-3 pre-open A26: eight serial attempts follow P3 backoff through its 10 s
   const log = await recoveryPage(page);
   const failures: number[] = [];
   let remaining = 7;
-  await page.route("**/api/v1/events?*", async route => {
+  await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {
     if (remaining-- > 0) {failures.push(Date.now()); await route.abort("failed");} else await route.continue();
   });
   const lost = await drop(page);
@@ -125,7 +125,7 @@ for (const repeated of [false, true]) {
     const rounds = repeated ? 3 : 1;
     for (let round = 0; round < rounds; round++) {
       let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
-      await page.route("**/api/v1/events?*", async route => {await held; await route.continue();}, {times: 1});
+      await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {await held; await route.continue();}, {times: 1});
       try {
         await drop(page); await expect.poll(() => log.attempts.length).toBe(round + 1);
         if (repeated) for (let n = 0; n < 3; n++) await page.request.post(`${mock}/test/recovery`, {data: {drop: true, quiet: true}});
@@ -191,7 +191,7 @@ for (const limits of ["loading", "failed"] as const) {
 test("A26 pending recovery: one loss notice appears within 1 s, stays while pending and clears on open", async ({page}) => {
   const log = await recoveryPage(page);
   let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
-  await page.route("**/api/v1/events?*", async route => {await held; await route.continue();}, {times: 1});
+  await page.route(url => url.pathname.endsWith("/api/v1/events"), async route => {await held; await route.continue();}, {times: 1});
   try {
     await drop(page); await expect.poll(() => log.attempts.length).toBe(1);
     await page.waitForTimeout(1100); await expect(page.getByText(streamLossText, {exact: true})).toBeVisible();
@@ -203,7 +203,7 @@ test("A26 pending recovery: one loss notice appears within 1 s, stays while pend
 test("R-41: attachment limits load during loss and the file sends after reconnecting", async ({page, request}) => {
   await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 16384, max_attachment_bytes: 5, max_message_attachments: 1}}});
   let streamFailed = true;
-  await page.route("**/api/v1/events?*", route => streamFailed ? route.abort("failed") : route.continue());
+  await page.route(url => url.pathname.endsWith("/api/v1/events"), route => streamFailed ? route.abort("failed") : route.continue());
   const configRead = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/api/v1/config") && r.status() === 200);
   await openPaired(page);
   const config = await (await configRead).json();

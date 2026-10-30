@@ -46,7 +46,7 @@ test("AT219-03 slice: absent restart policy is explicitly Not set",async({page},
 });
 test("AT219-04 slice: config 500 keeps restart read-error and recovers on Try again",async({page},info)=>{
  await setPolicy(undefined,info);let fail=true,hits=0;
- await page.route("**/api/v1/config",async route=>{if(fail){hits++;await route.fulfill({status:500,contentType:"application/json",body:JSON.stringify({error:{code:"internal",message:"Injected config read failure",details:{}}})});}else await route.continue();});
+ await page.route(url => url.pathname.endsWith("/api/v1/config"),async route=>{if(fail){hits++;await route.fulfill({status:500,contentType:"application/json",body:JSON.stringify({error:{code:"internal",message:"Injected config read failure",details:{}}})});}else await route.continue();});
  const panel=await settings(page);
  try{
   const error=panel.getByRole("alert").filter({hasText:"Couldn't load restart behavior"});await expect(error).toBeVisible({timeout:5000});

@@ -243,13 +243,16 @@ test("P6 R-30: a BYOC agent gets its mail menu without binding inspection", asyn
 });
 
 test("a byoc agent gets its delivery menu when no session manager is enabled", async ({page}) => {
-  await page.route("**/api/v1/plugins", async (route) => {
+  let intercepted = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/plugins"), async (route) => {
+    intercepted++;
     const response = await route.fetch();
     const body = await response.json() as {plugins: Array<{plugin_id: string; enabled: boolean}>};
     return route.fulfill({response, json: {...body, plugins: body.plugins.map((plugin) => plugin.plugin_id === "teamup.session-manager" ? {...plugin, enabled: false} : plugin)}});
   });
   await loadDemo(page);
   const menu = await openMenu(page, "Codex 01a0b89d");
+  await expect.poll(() => intercepted).toBeGreaterThan(0);
   await expect(page.getByRole("menuitem", {name: "Pause room delivery"})).toHaveAttribute("aria-disabled", "false");
 });
 

@@ -68,9 +68,11 @@ test("the draft quote fetches an unloaded original and returns to its channel wi
   await input.fill("Still a global reply");
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(`**/api/v1/messages/${target}`, async (route) => { await gate; await route.continue(); });
+  let intercepted = 0;
+  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${target}`), async route => { intercepted++; await gate; await route.continue(); });
   try {
     await webui(page);
+    await expect.poll(() => intercepted).toBe(1);
     await expect(quote(page)).toContainText("Loading the original message");
     await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
     release();
@@ -117,8 +119,10 @@ test("a missing original has an honest non-link placeholder and can be cancelled
   await load(page);
   await reply(page);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Keep this even if the original is gone");
-  await page.route(`**/api/v1/messages/${target}`, (route) => route.fulfill({status: 404, contentType: "application/json", body: JSON.stringify({error: {code: "not_found"}})}));
+  let intercepted = 0;
+  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${target}`), route => {intercepted++;return route.fulfill({status: 404, contentType: "application/json", body: JSON.stringify({error: {code: "not_found"}})});});
   await webui(page);
+  await expect.poll(() => intercepted).toBe(1);
   await expect(quote(page)).toContainText("The original message no longer exists.");
   await expect(quote(page).getByRole("button")).toHaveCount(0);
   await expect(quote(page)).not.toContainText("msg_");

@@ -1,3 +1,4 @@
+const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
@@ -102,7 +103,7 @@ test("a stale older page cannot replace a fresh live result", async ({page, requ
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let captured!: () => void;
   const sent = new Promise<void>((resolve) => { captured = resolve; });
-  await page.route("**/api/v1/messages?*", async (route) => {
+  await page.route(messagesURL, async (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.has("involving_member_id") && url.searchParams.get("at_or_before_sequence") === "139") {
       const response = await route.fetch(); captured(); await gate; await route.fulfill({response});
@@ -141,7 +142,7 @@ test("a delayed open cannot undo a newer For-you navigation", async ({page}) => 
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let captured!: () => void;
   const sent = new Promise<void>((resolve) => { captured = resolve; });
-  await page.route("**/api/v1/messages?*", async (route) => {
+  await page.route(messagesURL, async (route) => {
     if (new URL(route.request().url()).searchParams.get("channel_id") === "chn_ops") {
       const response = await route.fetch(); captured(); await gate; await route.fulfill({response});
     } else await route.continue();
@@ -167,7 +168,7 @@ test("an empty view is explicit, and a failed read can be retried", async ({page
     inbox: {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}});
   await load(page);
   let fail = true;
-  await page.route("**/api/v1/messages?*", async (route) => {
+  await page.route(messagesURL, async (route) => {
     if (fail && new URL(route.request().url()).searchParams.has("involving_member_id")) {
       fail = false;
       await route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: {code: "unavailable"}})});

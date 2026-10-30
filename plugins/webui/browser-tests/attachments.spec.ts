@@ -195,8 +195,10 @@ test("a missing image opens an honest unavailable state, not an inline broken im
   await load(page);
   await picker(page).setInputFiles({name: "screen.png", mimeType: "image/png", buffer: png});
   await send(page);
-  await page.route("**/api/v1/attachments/*", (route) => route.fulfill({status: 404, contentType: "application/json", body: JSON.stringify({error: {code: "attachment_file_missing"}})}));
+  let intercepted = 0;
+  await page.route(url => /\/api\/v1\/attachments\/[^/]+$/.test(url.pathname), route => {intercepted++;return route.fulfill({status:404,contentType:"application/json",body:JSON.stringify({error:{code:"attachment_file_missing"}})});});
   await page.locator('[data-message-id="msg_upload_1"] .attachment-item').getByRole("button", {name: "screen.png", exact: true}).click();
+  await expect.poll(() => intercepted).toBe(1);
   await expect(page.getByRole("dialog", {name: "screen.png", exact: true})).toContainText("File unavailable.");
 });
 
@@ -239,7 +241,7 @@ test("a stale file page cannot replace a different sort", async ({page, request}
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let captured!: () => void;
   const sent = new Promise<void>((resolve) => { captured = resolve; });
-  await page.route("**/api/v1/attachments?*", async (route) => {
+  await page.route(url => url.pathname.endsWith("/api/v1/attachments"), async (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.get("order") === "size" && url.searchParams.has("cursor")) { const response = await route.fetch(); captured(); await gate; await route.fulfill({response}); }
     else await route.continue();

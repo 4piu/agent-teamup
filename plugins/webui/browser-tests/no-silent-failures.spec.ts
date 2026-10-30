@@ -1,3 +1,4 @@
+const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {p5Receipt} from "./p5-receipt-fixture";
@@ -124,7 +125,7 @@ test("T-2 a question re-read after an already-answered result shows one warning 
     reads++;
     return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw question cause"}}}) : route.continue();
   });
-  await page.route("**/api/v1/messages?*", async route => {
+  await page.route(messagesURL, async route => {
     historyReads++;
     if (failing) await heldHistory;
     return route.continue();

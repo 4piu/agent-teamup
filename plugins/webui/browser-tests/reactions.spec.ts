@@ -77,12 +77,13 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   // the mock commit it and lose the reply. Retry must reuse the exact key.
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
-  let hold = true;
-  await page.route("**/api/v1/messages/msg_reactions/reactions", async (route) => {
-    if (route.request().method() === "POST" && hold) { hold = false; await held; }
+  let hold = true, heldAdds = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_reactions/reactions"), async (route) => {
+    if (route.request().method() === "POST" && hold) { heldAdds++; hold = false; await held; }
     return route.continue();
   });
   const pendingClick = chip(page).click();
+  await expect.poll(() => heldAdds).toBe(1);
   await expect(chip(page)).toBeDisabled();
   await capture("pending", message, '[data-message-id="msg_reactions"]');
   release();
@@ -142,9 +143,13 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await expect(chip(page)).toContainText("5");
 
   // A local failure may predate archival; its exact-request Retry locks too.
-  await page.route("**/api/v1/messages/msg_reactions/reactions", (route) => route.fulfill({status: 503, contentType: "application/json",
-    headers: {"X-Teamup-Proxy-Admission": "not-sent"}, body: JSON.stringify({error: {code: "upstream_unavailable", message: "offline"}})}), {times: 1});
+  let refusedRemovals = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_reactions/reactions"), route => {
+    if(route.request().method()!=="POST")return route.continue();
+    refusedRemovals++;return route.fulfill({status:503,contentType:"application/json",headers:{"X-Teamup-Proxy-Admission":"not-sent"},body:JSON.stringify({error:{code:"upstream_unavailable",message:"offline"}})});
+  }, {times:1});
   await chip(page).click();
+  await expect.poll(() => refusedRemovals).toBe(1);
   await expect(message.getByRole("alert")).toContainText("Couldn't remove 👍");
 
   // Archived channels expose detail, but no add/remove or retained Retry mutation.

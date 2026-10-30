@@ -1,3 +1,4 @@
+const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -46,7 +47,7 @@ test("default on loads one bounded page from actual scrolling and preserves anch
   let release!: () => void;
   const held = new Promise<void>(done => { release = done; });
   let calls = 0;
-  await page.route("**/api/v1/messages?*", async route => {
+  await page.route(messagesURL, async route => {
     if (older(route.request().url())) { calls++; await held; }
     await route.continue();
   });
@@ -91,7 +92,7 @@ test("persisted off keeps keyboard/manual paging and can be changed back on", as
 
 test("a native keyboard Home pages while programmatic reposition after scrollend does not", async ({page}) => {
   let calls = 0;
-  await page.route("**/api/v1/messages?*", route => { if (older(route.request().url())) calls++; return route.continue(); });
+  await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
   await paint(page);
   await page.evaluate(() => { (window as unknown as {historyEvents: unknown[]}).historyEvents.length = 0; });
   await scroller(page).hover(); await page.mouse.wheel(0, -300); await paint(page);
@@ -109,7 +110,7 @@ test("a native keyboard Home pages while programmatic reposition after scrollend
 test("native touch scrolling reaches the history boundary", async ({page}, info) => {
   test.skip(info.project.name !== "phone", "native touch project");
   let calls = 0;
-  await page.route("**/api/v1/messages?*", route => { if (older(route.request().url())) calls++; return route.continue(); });
+  await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
   await scroller(page).evaluate(element => { element.scrollTop = 200; }); await paint(page);
   expect(calls).toBe(0);
   const box = (await scroller(page).boundingBox())!;
@@ -128,7 +129,7 @@ test("native touch scrolling reaches the history boundary", async ({page}, info)
 
 test("multiple real wheel inputs toward the boundary issue only one page", async ({page}) => {
   let calls = 0;
-  await page.route("**/api/v1/messages?*", route => { if (older(route.request().url())) calls++; return route.continue(); });
+  await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
   await scroller(page).evaluate(element => { element.scrollTop = 450; }); await paint(page);
   await scroller(page).hover();
   for (let step = 0; step < 4; step++) { await page.mouse.wheel(0, -200); await paint(page); }
@@ -156,7 +157,7 @@ test("storage unavailable keeps the choice working within this tab", async ({pag
 test("a failed page stops scroll/layout attempts until explicit Retry succeeds", async ({page}, info) => {
   if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
   let failed = true, calls = 0;
-  await page.route("**/api/v1/messages?*", async route => {
+  await page.route(messagesURL, async route => {
     if (!older(route.request().url())) return route.continue();
     calls++;
     if (failed) return route.fulfill({status: 503, json: {error: {code: "unavailable", message: "Page unavailable"}}});
@@ -180,7 +181,7 @@ test("a failed page stops scroll/layout attempts until explicit Retry succeeds",
 
 test("a short fresh page does not crawl and an old-channel response cannot replace a new channel", async ({page}) => {
   let calls = 0;
-  await page.route("**/api/v1/messages?*", async route => {
+  await page.route(messagesURL, async route => {
     if (older(route.request().url())) calls++;
     const response = await route.fetch();
     const body = await response.json();
@@ -191,9 +192,9 @@ test("a short fresh page does not crawl and an old-channel response cannot repla
   await expect(rows(page)).toHaveCount(1); await paint(page);
   await up(page); await paint(page);
   expect(calls).toBe(0);
-  await page.unroute("**/api/v1/messages?*"); await page.reload(); await expect(rows(page)).toHaveCount(40);
+  await page.unroute(messagesURL); await page.reload(); await expect(rows(page)).toHaveCount(40);
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
-  await page.route("**/api/v1/messages?*", async route => {
+  await page.route(messagesURL, async route => {
     if (older(route.request().url())) { calls++; await held; }
     await route.continue();
   });
@@ -206,7 +207,7 @@ test("a short fresh page does not crawl and an old-channel response cannot repla
 
 test("For you remount, resize and reconnect preserve browsing position without paging", async ({page, request}) => {
   let calls = 0;
-  await page.route("**/api/v1/messages?*", route => { if (older(route.request().url())) calls++; return route.continue(); });
+  await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
   await scroller(page).hover(); await page.mouse.wheel(0, -300); await paint(page);
   const anchor = await scroller(page).evaluate(element => {
     const top = element.getBoundingClientRect().top;
@@ -232,7 +233,7 @@ for (const theme of ["light", "dark"]) {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     let failed = true, calls = 0;
-    await page.route("**/api/v1/messages?*", async route => {
+    await page.route(messagesURL, async route => {
       if (!older(route.request().url())) return route.continue();
       calls++;
       if (failed) return route.fulfill({status: 503, json: {error: {code: "unavailable", message: "Page unavailable"}}});

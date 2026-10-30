@@ -97,11 +97,12 @@ test("lost channel creation retries its exact request after refresh and navigati
       created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
     if (attempts.length === 1) {
       admissions++;
-      await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, through_sequence: 1, channels: [...original.channels, channel]}});
+      await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot?notify=0`, {data: {...original, through_sequence: 1, channels: [...original.channels, channel]}});
+      await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.created",resource_type:"channel",resource_id:channel.id}});
       return route.fulfill({status: 502, headers: {"Content-Type": "application/json", "X-Teamup-Proxy-Admission": "unknown"}, body: JSON.stringify({error: {code: "upstream_unavailable"}})});
     }
     expect(attempts[1]).toEqual(attempts[0]);
-    return route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify({channel, idempotency_replayed: true})});
+    return route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(channel)});
   });
   await loadRoom(page);
   // Channel creation lives in New channel, beside the channel list.

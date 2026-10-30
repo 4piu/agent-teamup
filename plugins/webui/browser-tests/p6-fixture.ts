@@ -46,7 +46,7 @@ export async function p6Fixture(page: Page) {
       expect(response.ok()).toBe(true);
     }
   };
-  await page.route("**/api/v1/**", async route => {
+  await page.route(url => url.pathname.includes("/api/v1/"), async route => {
     const request = route.request(), path = new URL(request.url()).pathname.replace(/^.*\/api\/v1/, "");
     if (request.method() === "GET" && path === "/hosts") return route.fulfill({json:{hosts:fixture.hosts}});
     if (request.method() === "GET" && path === "/config") return route.fulfill({json:{revision:"browser-p6", entries:[], templates:fixture.templates, plugins:{}}});

@@ -1,3 +1,4 @@
+const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -100,7 +101,7 @@ test("an old response during the debounce cannot publish old results", async ({p
   let received!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   const requested = new Promise<void>(resolve => { received = resolve; });
-  await page.route("**/api/v1/messages?**", async route => {
+  await page.route(messagesURL, async route => {
     const q = new URL(route.request().url()).searchParams.get("q");
     if (q !== query) return route.continue();
     const response = await route.fetch();
@@ -140,7 +141,7 @@ test("choosing a cross-channel match opens and focuses its exact message, preser
 test("a removed cross-channel result reports its absence and keeps the panel open", async ({page}) => {
   await open(page);
   await search(page);
-  await page.route("**/api/v1/messages?**", async route => {
+  await page.route(messagesURL, async route => {
     if (new URL(route.request().url()).searchParams.has("q")) return route.continue();
     await route.fulfill({json: {messages: [], has_more: false, next_at_or_before_sequence: null}});
   });
@@ -199,7 +200,7 @@ test("search's byte limit is checked before trimming and sends no oversized requ
 });
 
 test("a missing excerpt is explicit rather than a silently truncated body", async ({page}) => {
-  await page.route("**/api/v1/messages?**", async route => {
+  await page.route(messagesURL, async route => {
     if (!new URL(route.request().url()).searchParams.has("q")) return route.continue();
     const response = await route.fetch();
     const document = await response.json();

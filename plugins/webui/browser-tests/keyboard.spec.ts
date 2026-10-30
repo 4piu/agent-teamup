@@ -1,3 +1,4 @@
+const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {touchDevice} from "./message-actions";
@@ -63,7 +64,7 @@ test("native Tab focus leaves the in-flow unread bar in place, before deferred s
   await scroller.focus();
   expect(await scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
   let olderReads = 0;
-  await page.route("**/api/v1/messages?*", route => {
+  await page.route(messagesURL, route => {
     if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) <= 40) olderReads++;
     return route.continue();
   });
@@ -127,8 +128,10 @@ test("landscape focus keeps the captured unread action in place even after the l
   await expect(target.locator("article")).not.toBeInViewport();
   const divider = target.getByText("New messages", {exact: true});
   await expect(divider).toHaveCount(1);
-  // A separate passive refresh clears the live projection, not the entry episode.
-  await page.route("**/inbox?*", route => route.fulfill({json: {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}));
+  // Another viewer sends Seen: the mock lowers its inbox totals and emits read-state events.
+  const seen = await request.post(`${mock}/test/room/api/v1/members/human_self/inbox:seen`, {data:{ids:inbox.messages.map((message:{id:string})=>message.id)}});
+  expect(seen.ok()).toBe(true);
+  expect((await seen.json()).items.every((item:{state:string})=>item.state==="seen")).toBe(true);
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   await request.post(`${mock}/test/append-message`, {data: {id: "focus_badge_zero", accepted_sequence: snapshot.through_sequence + 1,
     sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: [], content: {format: "text/plain", text: "Passive refresh completed"},
@@ -230,7 +233,8 @@ test("remote removal of focused channel content restores the captured unread act
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   snapshot.channels = snapshot.channels.filter(channel => channel.id !== "chn_ops");
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox}});
-  await request.post(`${mock}/test/snapshot`, {data: snapshot});
+  await request.post(`${mock}/test/snapshot?notify=0`, {data: snapshot});
+  await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.deleted",resource_type:"channel",resource_id:"chn_ops"}});
   await request.post(`${mock}/test/append-message`, {data: {...history[0], id: "remote_channel_removed", accepted_sequence: 201,
     recipient_member_ids: [], read_state: [], reply_to_message_id: null, content: {format: "text/plain", text: "Ops channel was removed"}}});
   await expect(page.locator("#messages-heading")).toHaveText("# global");

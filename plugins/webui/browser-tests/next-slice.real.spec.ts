@@ -69,7 +69,7 @@ for(const code of ["teamup_updated","replaced","room_too_old"] as const){
    await open(page,fault.launchURL,fault.output);const {text,form}=await draft(page);
    if(code==="replaced"){
     // Inject only the real room's final wire event. S5 lifecycle production is integration coverage, not fabricated here.
-    await page.route("**/api/v1/events?*",route=>route.fulfill({status:200,contentType:"text/event-stream",body:'event: connection.closed\ndata: {"type":"connection.closed","reason":"replaced"}\n\n'}));
+    await page.route(url => url.pathname.endsWith("/api/v1/events"),route=>route.fulfill({status:200,contentType:"text/event-stream",body:'event: connection.closed\ndata: {"type":"connection.closed","reason":"replaced"}\n\n'}));
     fault.dropEvents();
    }else{if(code==="teamup_updated")fault.refuseProtocol();else fault.refuseRoomProtocol();room.stopRoom();room.startRoom();}
    const banner=code==="teamup_updated"?"Teamup was updated. Reload this page.":code==="replaced"?"This tab was replaced by a newer one.":"This app needs a newer Teamup room. Update Teamup in this project to continue.";
