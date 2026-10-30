@@ -413,15 +413,15 @@ test("real core preserves exact browser admission and shows live read state", as
     expect(admitted.message.read_state).toEqual([{member_id: memberID, state: "unread", reply_state: null, replied_at: null}]);
     const readArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: readText});
     await expect(readArticle).toBeVisible();
-    await expect(readArticle.getByLabel("Read by Protocol Worker")).toHaveCount(0);
+    await expect(readArticle.getByRole("button", {name: "Seen by Protocol Worker; show who", exact: true})).toHaveCount(0);
     const acknowledged = await coreCall<AcknowledgeResponse>(roomID, "POST", `/v1/members/${memberID}/inbox:acknowledge`, {ids: [admitted.message.id]}, handle);
     expect(acknowledged.status).toBe(200);
     expect(acknowledged.body.items).toMatchObject([{id: admitted.message.id, state: "acknowledged"}]);
     // The envelope-only durable event makes the view re-read the message.
-    await expect(readArticle.getByLabel("Read by Protocol Worker")).toBeVisible();
+    await expect(readArticle.getByRole("button", {name: "Seen by Protocol Worker; show who", exact: true})).toBeVisible();
     await page.reload();
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-    await expect(page.getByRole("article", {name: /Message from/}).filter({hasText: readText}).getByLabel("Read by Protocol Worker")).toBeVisible();
+    await expect(page.getByRole("article", {name: /Message from/}).filter({hasText: readText}).getByRole("button", {name: "Seen by Protocol Worker; show who", exact: true})).toBeVisible();
     for (const removed of ["Queued in Teamup", "Steered", "Redeliver", "Clear pending queue"]) await expect(page.getByText(removed)).toHaveCount(0);
     // P7 P-5 / R-15 (57cdc265): offline rows use a dot and last-seen
     // detail; historical activity remains an exact member-document fact.
