@@ -15,6 +15,8 @@ import (
 const ownDeliveryCapacity = 196608
 
 type landPayload struct {
+	// Lifetime of this local write request; never serialized on the wire.
+	ctx     context.Context
 	BatchID string `json:"batch_id"`
 	Prompt  string `json:"prompt"`
 }
@@ -66,7 +68,7 @@ func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Pr
 		}
 		p.mu.Unlock()
 	}()
-	if err := p.send(landPayload{BatchID: prompt.BatchID, Prompt: prompt.Text}); err != nil {
+	if err := p.send(landPayload{ctx: ctx, BatchID: prompt.BatchID, Prompt: prompt.Text}); err != nil {
 		return uncertain
 	}
 	select {

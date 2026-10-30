@@ -20,6 +20,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -230,18 +231,27 @@ func (decoder *Decoder) readLine() ([]byte, error) {
 	}
 }
 
-// Encoder serializes complete frames under one lock so concurrent bridge
-// requests cannot interleave bytes on stdout.
+// Encoder serializes whole frames. A failed/abandoned write permanently
+// fences the stream: a partial JSON line must never precede another frame.
 type Encoder struct {
-	writer io.Writer
-	mu     sync.Mutex
+	writer    io.Writer
+	gate      chan struct{}
+	failed    error // protected by gate
+	onFailure func()
 }
 
 func NewEncoder(writer io.Writer) *Encoder {
-	return &Encoder{writer: writer}
+	return &Encoder{writer: writer, gate: make(chan struct{}, 1)}
 }
 
 func (encoder *Encoder) Encode(frame Frame) error {
+	return encoder.EncodeContext(context.Background(), frame)
+}
+
+func (encoder *Encoder) EncodeContext(ctx context.Context, frame Frame) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := frame.Validate(); err != nil {
 		return err
 	}
@@ -253,19 +263,102 @@ func (encoder *Encoder) Encode(frame Frame) error {
 		return ErrFrameTooLarge
 	}
 	encoded = append(encoded, '\n')
-	encoder.mu.Lock()
-	defer encoder.mu.Unlock()
+	select {
+	case encoder.gate <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-encoder.gate }()
+	// Check again after acquisition: a canceled waiter must never write later.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if encoder.failed != nil {
+		return encoder.failed
+	}
+	if ctx.Done() != nil {
+		writer, ok := encoder.writer.(interface{ SetWriteDeadline(time.Time) error })
+		if !ok {
+			return errors.New("Copilot bridge writer does not support cancellation")
+		}
+		deadline, _ := ctx.Deadline()
+		if err := writer.SetWriteDeadline(deadline); err != nil {
+			return err
+		}
+		interrupted := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			_ = writer.SetWriteDeadline(time.Now())
+			close(interrupted)
+		})
+		defer func() {
+			// Join the interrupt before releasing the gate/resetting its deadline.
+			// Otherwise a late callback could interrupt the next frame's write.
+			if !stop() {
+				<-interrupted
+			}
+			_ = writer.SetWriteDeadline(time.Time{})
+		}()
+	}
 	for len(encoded) > 0 {
 		written, err := encoder.writer.Write(encoded)
-		if err != nil {
-			return fmt.Errorf("write Copilot bridge frame: %w", err)
+		if err == nil && (written <= 0 || written > len(encoded)) {
+			err = io.ErrShortWrite
 		}
-		if written <= 0 || written > len(encoded) {
-			return io.ErrShortWrite
+		if err != nil {
+			encoder.failed = fmt.Errorf("write Copilot bridge frame: %w", err)
+			if encoder.onFailure != nil {
+				encoder.onFailure()
+			}
+			if closer, ok := encoder.writer.(io.Closer); ok {
+				_ = closer.Close()
+			}
+			return encoder.failed
 		}
 		encoded = encoded[written:]
 	}
 	return nil
+}
+
+func (encoder *Encoder) land(land landPayload) error {
+	payload, err := json.Marshal(land)
+	if err != nil {
+		return err
+	}
+	return encoder.EncodeContext(land.ctx, Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "mail.land", Payload: payload})
+}
+
+// The inherited stdout File is normally in blocking mode and is not in Go's
+// poller. Duplicate it into a pollable, nonblocking File before the first
+// bridge write, so cancellation deadlines interrupt an actual OS pipe Write.
+func bridgeOutput(output io.Writer) (io.Writer, func(), error) {
+	file, ok := output.(*os.File)
+	if !ok {
+		return output, func() {}, nil
+	}
+	raw, err := file.SyscallConn()
+	if err != nil {
+		return nil, nil, err
+	}
+	var fd int
+	var dupErr error
+	if err = raw.Control(func(original uintptr) {
+		fd, dupErr = unix.FcntlInt(original, unix.F_DUPFD_CLOEXEC, 0)
+	}); err != nil {
+		return nil, nil, err
+	}
+	if dupErr != nil {
+		return nil, nil, dupErr
+	}
+	if err = unix.SetNonblock(fd, true); err != nil {
+		_ = unix.Close(fd)
+		return nil, nil, err
+	}
+	pollable := os.NewFile(uintptr(fd), file.Name())
+	if err = pollable.SetWriteDeadline(time.Time{}); err != nil {
+		_ = pollable.Close()
+		return nil, nil, err
+	}
+	return pollable, func() { _ = pollable.Close() }, nil
 }
 
 func DecodePayload(raw json.RawMessage, target any) error {
@@ -316,7 +409,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 	}
 	defer close(stopClose)
 
-	decoder, encoder := NewDecoder(input), NewEncoder(output)
+	decoder := NewDecoder(input)
 	var first Frame
 	if err := decoder.Decode(&first); err != nil {
 		if ctx.Err() != nil {
@@ -366,19 +459,26 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 	}
 	bridgeCtx = connectorchat.WithPinOwner(bridgeCtx, pins)
 	owner := newBridgeOwner(bridgeCtx, hello)
-	owner.onLand = func(land landPayload) error {
-		payload, err := json.Marshal(land)
-		if err != nil {
-			return err
-		}
-		return encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "mail.land", Payload: payload})
+	output, closeOutput, err := bridgeOutput(output)
+	if err != nil {
+		return err
 	}
+	defer closeOutput()
+	encoder := NewEncoder(output)
+	encoder.onFailure = func() {
+		cancelBridge()
+		if closer, ok := input.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}
+	encode := func(frame Frame) error { return encoder.EncodeContext(bridgeCtx, frame) }
+	owner.onLand = encoder.land
 	owner.onPin = func(pin connectorchat.PinnedMember, fresh bool) error {
 		payload, err := json.Marshal(map[string]any{"child_generation": hello.ChildGeneration, "pinned_member": pin, "fresh_join": fresh})
 		if err != nil {
 			return err
 		}
-		return encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "bridge.membership", Payload: payload})
+		return encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "bridge.membership", Payload: payload})
 	}
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
@@ -389,7 +489,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 		"adapter_id": AdapterID, "adapter_version": AdapterVersion,
 		"native_subject": hello.SessionID, "chat_enabled": true,
 	})
-	if err := encoder.Encode(Frame{
+	if err := encode(Frame{
 		Version: BridgeProtocolVersion, Kind: "event", Method: "bridge.ready", Payload: ready,
 	}); err != nil {
 		return err
@@ -429,7 +529,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 			requests.Add(1)
 			go func(frame Frame) {
 				defer requests.Done()
-				if writePolicyResponse(bridgeCtx, frame, owner.dispatch, encoder.Encode) != nil {
+				if writePolicyResponse(bridgeCtx, frame, owner.dispatch, encode) != nil {
 					cancelBridge()
 					if closer, ok := input.(io.Closer); ok {
 						_ = closer.Close()
