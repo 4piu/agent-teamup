@@ -1,12 +1,16 @@
 package opencode
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,7 +66,7 @@ func TestP63ManagedDeliveryWaitsForCatalog(t *testing.T) {
 	started := make(chan struct{}, 1)
 	deliveryDone := make(chan error, 1)
 	go func() {
-		deliveryDone <- waitManagedCatalog(ctx, catalogued, make(chan time.Time), io.Discard, func() error { started <- struct{}{}; return nil })
+		deliveryDone <- waitManagedCatalog(ctx, catalogued, make(chan time.Time), func(string) {}, func() error { started <- struct{}{}; return nil })
 	}()
 	select {
 	case <-started:
@@ -85,13 +89,35 @@ func TestP63ManagedDeliveryWaitsForCatalog(t *testing.T) {
 func TestP63ManagedCatalogFallback(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	root := t.TempDir()
+	if _, err := project.Init(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	room := new(localroom.Room)
 	expired := make(chan time.Time, 1)
 	expired <- time.Now()
-	var warning bytes.Buffer
 	calls := 0
-	err := waitManagedCatalog(ctx, make(chan struct{}), expired, &warning, func() error { calls++; return nil })
-	if err != nil || calls != 1 || warning.String() != "Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.\n" {
-		t.Fatalf("calls=%d warning=%q err=%v", calls, warning.String(), err)
+	err := waitManagedCatalog(ctx, make(chan struct{}), expired, room.LogDiagnostic, func() error { calls++; return nil })
+	if err != nil || calls != 1 {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+	path := filepath.Join(root, ".teamup/logs/connectors", fmt.Sprintf("unattached-%d.log", os.Getpid()))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("expected one diagnostic, got %s", raw)
+	}
+	_, text, ok := strings.Cut(lines[0], " ")
+	const want = "Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway."
+	if !ok || text != want {
+		t.Fatalf("diagnostic=%q", raw)
+	}
+	if got := room.RecentProblems(); len(got) != 1 || !strings.HasSuffix(got[0], want) {
+		t.Fatalf("recent=%q", got)
 	}
 }
 

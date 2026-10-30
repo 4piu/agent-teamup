@@ -35,7 +35,7 @@ opencode_native:   # OpenCode 2.0.32, exact calls used
     OPENCODE_DISABLE_PROJECT_CONFIG: "1"
     OPENCODE_CONFIG_CONTENT: '{"mcp":{"teamup":{"type":"local","command":["<project>/.teamup/programs/core/teamup-core","connector","opencode","mcp","--managed"],"cwd":"<project>","environment":{"TEAMUP_MANAGED_LINK":"…","TEAMUP_MANAGED_MEMBER":"…","TEAMUP_MANAGED_NONCE":"…","TEAMUP_MANAGED_SUBJECT":"opencode:<ses>"},"disabled":false}},"permission":{"*":"allow"}}'
   launch_env_temporary: {OPENCODE_DISABLE_PROJECT_CONFIG: "1"}
-  tools_ready: "connector side: delivery starts after the first successful tools/list response, or 10 s after the room join (stderr: Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.)"
+  tools_ready: "connector side: delivery starts after the first successful tools/list response, or 10 s after the room join (room.LogDiagnostic → <project>/.teamup/logs/connectors/<member_id>.log and status Recent problems: Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.)"
   models: "GET /api/model → data[] {id, providerID, variants[].id, enabled}; model = providerID/id, efforts = variant ids"
   create: "POST /api/session {model:{id, providerID, variant}}"
   get: "GET /api/session/{id} → model {id, providerID, variant}; 404 → conversation unavailable"

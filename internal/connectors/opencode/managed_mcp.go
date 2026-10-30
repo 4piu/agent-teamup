@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
@@ -175,7 +174,7 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 		if err == nil {
 			timer := time.NewTimer(10 * time.Second)
 			defer timer.Stop()
-			err = waitManagedCatalog(ctx, catalogued, timer.C, os.Stderr, func() error {
+			err = waitManagedCatalog(ctx, catalogued, timer.C, room.LogDiagnostic, func() error {
 				return room.StartDelivery(link.Port(room, "opencode-service", "OpenCode"))
 			})
 		}
@@ -208,7 +207,7 @@ func managedCatalogued(server *mcp.Server) <-chan struct{} {
 	return catalogued
 }
 
-func waitManagedCatalog(ctx context.Context, catalogued <-chan struct{}, expired <-chan time.Time, stderr io.Writer, start func() error) error {
+func waitManagedCatalog(ctx context.Context, catalogued <-chan struct{}, expired <-chan time.Time, diagnostic func(string), start func() error) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -218,7 +217,7 @@ func waitManagedCatalog(ctx context.Context, catalogued <-chan struct{}, expired
 		select {
 		case <-catalogued:
 		default:
-			fmt.Fprintln(stderr, "Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.")
+			diagnostic("Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.")
 		}
 	}
 	if err := ctx.Err(); err != nil {
