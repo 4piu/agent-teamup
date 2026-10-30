@@ -20,6 +20,8 @@ func TestAutocompactValidation(t *testing.T) {
 		{`100000`, rangeCaps, int64ptr(100000), ""},
 		{`1000000`, rangeCaps, int64ptr(1000000), ""},
 		{`150000`, rangeCaps, int64ptr(150000), ""},
+		{`1e5`, rangeCaps, int64ptr(100000), ""},
+		{`100000.0`, rangeCaps, int64ptr(100000), ""},
 		{`150000`, adapter.Capabilities{}, nil, "Codex doesn't let Teamup set when it compacts."},
 		{`99999`, rangeCaps, nil, "The auto-compact limit for Codex must be between 100000 and 1000000 tokens."},
 		{`1000001`, rangeCaps, nil, "The auto-compact limit for Codex must be between 100000 and 1000000 tokens."},

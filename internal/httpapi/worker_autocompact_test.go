@@ -31,6 +31,10 @@ func TestHTTPWorkerAutocompactRoundTripAndCommandShape(t *testing.T) {
 	if r.Code != 201 || !strings.Contains(r.Body.String(), `"kind":"change_autocompact"`) {
 		t.Fatalf("command: %d %s", r.Code, r.Body)
 	}
+	r = f.request(http.MethodGet, "/v1/workers/"+created.MemberID+"/commands?limit=1", "", operator, nil)
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"kind":"change_autocompact"`) {
+		t.Fatalf("history: %d %s", r.Code, r.Body)
+	}
 	r = f.request(http.MethodGet, "/v1/hosts/self/commands?state=pending", "", host, nil)
 	if r.Code != 200 || !strings.Contains(r.Body.String(), `"autocompact":200000`) {
 		t.Fatalf("relay: %d %s", r.Code, r.Body)

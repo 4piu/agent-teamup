@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -17,16 +18,24 @@ func ValidateAutocompact(c adapter.Capabilities, app string, raw json.RawMessage
 	if bytes.Equal(bytes.TrimSpace(raw), []byte(`"auto"`)) {
 		return nil, nil
 	}
-	var count int64
-	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &count) != nil || count <= 0 {
+	var number json.Number
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var input any
+	if err := decoder.Decode(&input); err == nil {
+		number, _ = input.(json.Number)
+	}
+	integer, ok := new(big.Rat).SetString(number.String())
+	if !json.Valid(raw) || !ok || integer.Sign() <= 0 || !integer.IsInt() {
 		return nil, errors.New("autocompact must be auto or a positive integer")
 	}
 	if c.Autocompact == nil {
 		return nil, fmt.Errorf("%s doesn't let Teamup set when it compacts.", app)
 	}
-	if count < c.Autocompact.Min || count > c.Autocompact.Max {
+	if !integer.Num().IsInt64() || integer.Num().Int64() < c.Autocompact.Min || integer.Num().Int64() > c.Autocompact.Max {
 		return nil, fmt.Errorf("The auto-compact limit for %s must be between %d and %d tokens.", app, c.Autocompact.Min, c.Autocompact.Max)
 	}
+	count := integer.Num().Int64()
 	return &count, nil
 }
 
