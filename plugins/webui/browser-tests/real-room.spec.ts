@@ -14,6 +14,12 @@ import type {AcknowledgeResponse, Member, MessageAdmissionResponse, RoomSnapshot
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(pluginRoot, "../..");
+const apiMatchers = new Map<string, (url: URL) => boolean>();
+function apiPath(path: string) {
+  if (!apiMatchers.has(path)) apiMatchers.set(path, url => url.pathname.endsWith(path));
+  return apiMatchers.get(path)!;
+}
+
 test.skip(process.platform !== "linux", "the real-room gate uses a Linux abstract Unix socket");
 let artifacts = "";
 let project = "";
@@ -188,14 +194,14 @@ test("real core manual status remains usable with native browser timers", async 
 
 test("real core manual status works through session:use with activity URLs blocked", async ({page}) => {
   const blocked: string[] = [];
-  await page.route("**/api/v1/activity", (route) => {
+  await page.route(apiPath("/api/v1/activity"), (route) => {
     blocked.push(route.request().url());
     return route.abort("blockedbyclient");
   });
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   const picker = page.getByRole("button", {name: "Your status", exact: true});
-  const used = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/session:use"));
+  const used = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/api/v1/session:use"));
   await chooseStatus(page, picker, "busy");
   expect((await used).status()).toBe(204);
   expect(blocked).toEqual([]);
@@ -238,8 +244,9 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   const attempts: Array<{key: string | undefined; message: string; files: Array<{name: string; type: string; hash: string}>}> = [];
   let admitted: MessageAdmissionResponse | undefined;
   let csrfToken = "";
-  await page.route("**/api/v1/messages", async (route) => {
+  await page.route(apiPath("/api/v1/messages"), async (route) => {
     const request = route.request();
+    if (request.method() !== "POST") return route.continue();
     csrfToken = request.headers()["x-teamup-csrf"];
     const form = await new Request(request.url(), {method: "POST", headers: {"Content-Type": request.headers()["content-type"]}, body: request.postDataBuffer()!}).formData();
     const declarations: Array<{name: string; type: string; hash: string}> = [];
@@ -259,7 +266,7 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
   await page.getByRole("button", {name: "Retry exact request"}).click();
   await expect(page.getByRole("button", {name: "Retry exact request"})).toHaveCount(0);
-  await page.unroute("**/api/v1/messages");
+  await page.unroute(apiPath("/api/v1/messages"));
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
   const message = admitted!.message;
@@ -269,7 +276,7 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   await expect(article).toBeVisible();
   await expect(article.locator(".message-attachments img")).toHaveCount(0);
   for (const [index, attachment] of message.attachments!.entries()) {
-    const response = await page.request.get(new URL(`api/v1/attachments/${attachment.id}`, page.url()).href);
+    const response = await page.request.get(await browserAPI(page, `/attachments/${attachment.id}`));
     expect(response.status()).toBe(200);
     expect(await response.body()).toEqual(files[index].buffer);
     expect(attachment.sha256).toBe(createHash("sha256").update(files[index].buffer).digest("hex"));
@@ -289,7 +296,7 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   await expect(list).toContainText("real server.log");
   // Another admission while the list stays open must refresh from the real
   // durable message.accepted envelope, not a mock-only event name or reopen.
-  const other = await page.request.post(new URL("api/v1/messages", page.url()).href, {
+  const other = await page.request.post(await browserAPI(page, "/messages"), {
     headers: {"X-Teamup-CSRF": csrfToken, "Origin": new URL(page.url()).origin, "Idempotency-Key": `real-open-list-${Date.now()}`},
     multipart: {message: {name: "blob", mimeType: "application/json", buffer: Buffer.from(attempts[0].message)},
       file: {name: "arrived while open.log", mimeType: "text/plain", buffer: Buffer.from("new while open\n")}}
@@ -301,18 +308,18 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   await page.getByRole("dialog", {name: "Remove real server.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
   await expect(list).toContainText("3 files");
   expect(existsSync(join(project, ".teamup", "data", "attachments", message.attachments![1].id))).toBe(false);
-  const stored = await page.request.get(new URL(`api/v1/messages/${message.id}`, page.url()).href);
+  const stored = await page.request.get(await browserAPI(page, `/messages/${message.id}`));
   expect((await stored.json()).attachments.map((item: {removed: boolean}) => item.removed)).toEqual([false, true, false]);
-  const removed = await page.request.get(new URL(`api/v1/attachments/${message.attachments![1].id}`, page.url()).href);
+  const removed = await page.request.get(await browserAPI(page, `/attachments/${message.attachments![1].id}`));
   expect(removed.status()).toBe(410);
 });
 
 test("AT220-01 integration: configured project name survives second-tab reload without changing identity", async ({page,context},info)=>{
  info.annotations.push({type:"stage",description:"integration: legacy real-room harness and full redesign gate; new slice coverage is next-slice.real.spec.ts"});
  teamup("config","set","display_name","Disposable 协作 🚀");teamup("config","reload");
- await pairFromTerminal(page,launchURL,()=>browserOutput);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");const before=await (await page.request.get(new URL("api/v1/snapshot",page.url()).href)).json();
+ await pairFromTerminal(page,launchURL,()=>browserOutput);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");const before=await (await page.request.get(await browserAPI(page, "/snapshot"))).json();
  const panel=await openProjectRename(page);await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(page).toHaveTitle("Disposable 协作 🚀 · Teamup");const other=await context.newPage();
- try{await pairFromTerminal(other,launchURL,()=>browserOutput);await other.reload();await expect(other).toHaveTitle("Disposable 协作 🚀 · Teamup");const config=await (await other.request.get(new URL("api/v1/config",other.url()).href)).json();expect(config.entries.find((e:{key:string})=>e.key==="display_name").running).toBe("Disposable 协作 🚀");const after=await (await other.request.get(new URL("api/v1/snapshot",other.url()).href)).json();expect(after.project).toEqual(before.project);}finally{await other.close();}
+ try{await pairFromTerminal(other,launchURL,()=>browserOutput);await other.reload();await expect(other).toHaveTitle("Disposable 协作 🚀 · Teamup");const config=await (await other.request.get(await browserAPI(other, "/config"))).json();expect(config.entries.find((e:{key:string})=>e.key==="display_name").running).toBe("Disposable 协作 🚀");const after=await (await other.request.get(await browserAPI(other, "/snapshot"))).json();expect(after.project).toEqual(before.project);}finally{await other.close();}
 });
 
 test("real core preserves exact browser admission and shows live read state", async ({page}) => {
@@ -323,7 +330,8 @@ test("real core preserves exact browser admission and shows live read state", as
   const text = `real-core-retry-${Date.now()}`;
   await page.getByRole("textbox", {name: "Message"}).fill(text);
   const attempts: Array<{key: string | undefined; body: string | null}> = [];
-  await page.route("**/api/v1/messages", async (route) => {
+  await page.route(apiPath("/api/v1/messages"), async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
     attempts.push({key: route.request().headers()["idempotency-key"], body: route.request().postData()});
     if (attempts.length === 1) {
       const committed = await route.fetch();
@@ -333,7 +341,7 @@ test("real core preserves exact browser admission and shows live read state", as
       await route.continue();
     }
   });
-  const refresh = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
+  const refresh = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/api/v1/snapshot") && response.status() === 200);
   await page.getByRole("button", {name: "Send message"}).click();
   await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
   await refresh;
@@ -352,7 +360,7 @@ test("real core preserves exact browser admission and shows live read state", as
   const originalArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: text});
   // The recipient has not acknowledged it: unread shows nothing.
   await expect(originalArticle.locator(".read-state")).toHaveCount(0);
-  await page.unroute("**/api/v1/messages");
+  await page.unroute(apiPath("/api/v1/messages"));
 
   // This is a protocol fixture for an agent's acknowledgment, not evidence of native harness support.
   const created = await joinAgent(roomID, "real-webui-priority", "Protocol Worker");
@@ -389,7 +397,7 @@ test("real core preserves exact browser admission and shows live read state", as
     await chooseRecipient(page, {label: "Protocol Worker"});
     const readText = "Read state updates live after the agent acknowledges";
     await page.getByRole("textbox", {name: "Message"}).fill(readText);
-    const sendResponse = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/api/v1/messages"));
+    const sendResponse = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/api/v1/messages"));
     await page.getByRole("button", {name: "Send message"}).click();
     const admittedResponse = await sendResponse;
     expect(admittedResponse.status()).toBe(201);
@@ -441,7 +449,7 @@ async function sendAT134Message(page: Page, text: string): Promise<MessageAdmiss
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: "Disposable Worker"});
   await page.getByRole("textbox", {name: "Message", exact: true}).fill(text);
-  const response = page.waitForResponse((value) => value.request().method() === "POST" && value.url().endsWith("/api/v1/messages"));
+  const response = page.waitForResponse((value) => value.request().method() === "POST" && new URL(value.url()).pathname.endsWith("/api/v1/messages"));
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   const admitted = await response;
   expect(admitted.status()).toBe(201);
@@ -455,14 +463,21 @@ async function sendAT134Mention(page: Page, text: string): Promise<MessageAdmiss
   await box.fill(`${text} @own`);
   await expect(page.getByRole("listbox", {name: "Members to mention"})).toBeVisible();
   await box.press("Enter");
-  const response = page.waitForResponse((value) => value.request().method() === "POST" && value.url().endsWith("/api/v1/messages"));
+  const response = page.waitForResponse((value) => value.request().method() === "POST" && new URL(value.url()).pathname.endsWith("/api/v1/messages"));
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   const admitted = await response;
   expect(admitted.status()).toBe(201);
   return await admitted.json() as MessageAdmissionResponse;
 }
 
+async function showChannelNavigation(page: Page) {
+  if (await page.getByRole("button", {name: "Channels", exact: true}).isVisible()
+      && !await page.locator(".channel-button").first().isVisible())
+    await page.getByRole("button", {name: "Channels", exact: true}).click();
+}
+
 async function createAT134Channel(page: Page, name: string) {
+  await showChannelNavigation(page);
   await page.getByRole("button", {name: "New channel", exact: true}).click();
   const dialog = page.getByRole("dialog", {name: "New channel", exact: true});
   await dialog.getByRole("textbox", {name: "Name", exact: true}).fill(name);
@@ -485,8 +500,8 @@ test("AT-134: another open tab applies one accepted message without rereading th
     const admitted = await sendAT134Message(page, `AT-134 two-tab local apply ${Date.now()}`);
     await expect(other.locator(`[data-message-id="${admitted.message.id}"]`)).toHaveCount(1);
     await testInfo.attach("reader-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
-    expect.soft(reads.filter((path) => path.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
-    expect.soft(reads.filter((path) => path.endsWith("/api/v1/snapshot"))).toEqual([]);
+    expect.soft(reads.filter((path) => new URL(path, "http://fixture.test").pathname.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
+    expect.soft(reads.filter((path) => new URL(path, "http://fixture.test").pathname.endsWith("/api/v1/snapshot"))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("/api/v1/messages?"))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
   } finally { await other.close(); }
@@ -501,6 +516,7 @@ test("AT-134: an open For you view rereads once from a local message revision wi
     await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
     const channel = `at134-other-${Date.now()}`;
     await createAT134Channel(page, channel);
+    await showChannelNavigation(other);
     await expect(other.locator(".channel-button").filter({hasText: `# ${channel}`})).toBeVisible();
     await other.getByRole("button", {name: "For you", exact: true}).click();
     await expect(other.getByRole("region", {name: "Messages for you"})).not.toHaveAttribute("aria-busy", "true");
@@ -509,9 +525,9 @@ test("AT-134: an open For you view rereads once from a local message revision wi
     const admitted = await sendAT134Message(page, `AT-134 open-view revision ${Date.now()}`);
     await expect(other.locator(`[data-for-you-id="${admitted.message.id}"]`)).toHaveCount(1);
     await testInfo.attach("open-view-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
-    expect.soft(reads.filter((path) => path.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
+    expect.soft(reads.filter((path) => new URL(path, "http://fixture.test").pathname.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
     expect.soft(reads.filter((path) => path.includes("involving_member_id="))).toHaveLength(1);
-    expect.soft(reads.filter((path) => path.endsWith("/api/v1/snapshot"))).toEqual([]);
+    expect.soft(reads.filter((path) => new URL(path, "http://fixture.test").pathname.endsWith("/api/v1/snapshot"))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("channel_id="))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
   } finally { await other.close(); }
@@ -526,6 +542,7 @@ test("AT-134: an open Mentions view rereads through the locally applied message 
     await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
     const channel = `at134-mention-${Date.now()}`;
     await createAT134Channel(page, channel);
+    await showChannelNavigation(other);
     await expect(other.locator(".channel-button").filter({hasText: `# ${channel}`})).toBeVisible();
     await other.getByRole("button", {name: "Mentions", exact: true}).click();
     const view = other.getByRole("region", {name: "Mentions", exact: true});
@@ -536,9 +553,9 @@ test("AT-134: an open Mentions view rereads through the locally applied message 
     const admitted = await sendAT134Mention(page, text);
     await expect(view.locator("li").filter({hasText: text})).toHaveCount(1);
     await testInfo.attach("open-mentions-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
-    expect.soft(reads.filter((path) => path.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
+    expect.soft(reads.filter((path) => new URL(path, "http://fixture.test").pathname.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
     expect.soft(reads.filter((path) => path.includes("mentions_member_id="))).toHaveLength(1);
-    expect.soft(reads.filter((path) => path.endsWith("/api/v1/snapshot"))).toEqual([]);
+    expect.soft(reads.filter((path) => new URL(path, "http://fixture.test").pathname.endsWith("/api/v1/snapshot"))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("channel_id="))).toEqual([]);
     expect.soft(reads.filter((path) => path.includes("/inbox?"))).toEqual([]);
   } finally { await other.close(); }
@@ -581,8 +598,8 @@ test("AT-134 exploratory: one failed message read warns while one room fallback 
     await testInfo.attach("exploratory-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
     expect.soft(failedMessageReads).toBe(1);
     expect.soft(fallbackSnapshots).toBe(1);
-    expect.soft(reads.filter((path) => path.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
-    expect.soft(reads.filter((path) => path.endsWith("/api/v1/snapshot"))).toHaveLength(1);
+    expect.soft(reads.filter((path) => new URL(path, "http://fixture.test").pathname.endsWith(`/api/v1/messages/${admitted.message.id}`))).toHaveLength(1);
+    expect.soft(reads.filter((path) => new URL(path, "http://fixture.test").pathname.endsWith("/api/v1/snapshot"))).toHaveLength(1);
     expect.soft(reads.filter((path) => path.includes("/api/v1/messages?"))).toHaveLength(1);
   } finally {
     releaseFallback();

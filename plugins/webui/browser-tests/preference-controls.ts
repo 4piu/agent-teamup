@@ -27,6 +27,9 @@ export async function cycleTheme(page: Page) {
 }
 
 export async function chooseStatus(page: Page, control: Locator, choice: "available" | "busy" | "away") {
+  // The profile is inside the Channels drawer on phone.
+  if (!await control.isVisible() && await page.getByRole("button", {name: "Channels", exact: true}).isVisible())
+    await page.getByRole("button", {name: "Channels", exact: true}).click();
   await control.click();
   const label = choice[0].toUpperCase() + choice.slice(1);
   await page.getByRole("dialog", {name: "Choose your status", exact: true}).getByRole("button", {name: label, exact: true}).click();

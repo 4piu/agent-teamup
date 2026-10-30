@@ -27,14 +27,16 @@ for (const mode of ["create", "add_existing"] as const)
             const name = dialog.getByRole("textbox", { name: "Name", exact: true }), primary = dialog.getByRole("button", { name: mode === "create" ? "Create" : "Add", exact: true });
             await name.fill(entry.value);
             await expect(name).toBeEditable();
-            await expect(name).toHaveAttribute("aria-invalid", String(!entry.valid));
             if (entry.valid) {
+                // Alice msg_cssx9pe9da8tmwqrr3dsq0hn44: absent and false mean not invalid.
+                await expect(name).not.toHaveAttribute("aria-invalid", "true");
                 await expect(primary).toBeEnabled();
                 await primary.click();
                 await expect.poll(() => fixture.posts.length).toBe(1);
                 expect(fixture.posts[0].args.display_name).toBe(entry.value);
             }
             else {
+                await expect(name).toHaveAttribute("aria-invalid", "true");
                 await expect(primary).toBeDisabled();
                 await expect(name).toHaveAttribute("title", refusal);
                 await expect(dialog.locator(".disabled-reason", { has: primary })).toHaveAttribute("title", refusal);

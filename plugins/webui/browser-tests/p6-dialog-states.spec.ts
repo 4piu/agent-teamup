@@ -189,6 +189,9 @@ test("P6 R-46a: Add existing with no candidates keeps a disabled Conversation ro
 });
 test("P6 R-46a: a closed dialog's late choices cannot replace a reopened form", async ({ page }) => {
     const fixture = await p6Fixture(page);
+    // Complete the page's initial reads before isolating this dialog read.
+    const initial = await openP6Add(page);
+    await initial.getByRole("button", { name: "Cancel", exact: true }).click();
     let release!: () => void, delivered!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; }), delivery = new Promise<void>(resolve => { delivered = resolve; });
     let reads = 0;
@@ -205,7 +208,8 @@ test("P6 R-46a: a closed dialog's late choices cannot replace a reopened form", 
         return route.fallback();
     });
     try {
-        let dialog = await openP6Add(page);
+        await page.getByRole("button", { name: "Add agent", exact: true }).click();
+        let dialog = page.getByRole("dialog", { name: "Add agent", exact: true });
         await expect(select(dialog, "Template").locator("option")).toHaveText(["Loading…"]);
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
         await expect(dialog).toHaveCount(0);

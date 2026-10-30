@@ -207,7 +207,7 @@ for (const colorScheme of ["light","dark"] as const) for (const width of [undefi
       await page.screenshot({path:info.outputPath(`${name}-${colorScheme}-${width??info.project.name}-full.png`)});
     };
     await script(request,[{kind:"create",state:"failed",result_text:failure},{kind:"create",state:"unknown",result_text:unknown},{kind:"create"},{kind:"change_model",state:"failed",result_text:"this worker's app cannot change models"}]);
-    await load(page); let dialog = await addAgent(page); await start(dialog,"A long agent name that needs to fit inside the dialog without overflowing");
+    await load(page); let dialog = await addAgent(page); await start(dialog,"A long agent name that needs to fit inside the dialog without ov");
     await expect(dialog.getByRole("alert")).toHaveText(failure); await shoot(dialog,"create-failed");
     await dialog.getByRole("button", {name:"Create",exact:true}).click(); await expect(dialog.getByRole("alert")).toHaveText(unknown); await shoot(dialog,"create-unknown");
     await dialog.getByRole("button", {name:"Cancel",exact:true}).click(); dialog = await addAgent(page); await start(dialog,"Reviewer");
