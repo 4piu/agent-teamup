@@ -438,6 +438,7 @@ button.danger:disabled { opacity: .6; }
 /* A long option never widens a dialog past the screen (owner, 2026-10-14). */
 /* Add agent keeps one width as its fields appear (rule 13). */
 .ui-dialog.add-agent { width: min(28rem, calc(100vw - 2rem)); }
+.ui-dialog.add-agent .dialog-actions { align-items: center; }
 .ui-dialog.add-agent > p { font-size: var(--text-sm); white-space: nowrap; }
 .ui-dialog .compact-form, .ui-dialog .compact-form label { grid-template-columns: minmax(0, 1fr); }
 .ui-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }

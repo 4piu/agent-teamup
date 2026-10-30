@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createElement, act } from "react";
+import {readFileSync} from "node:fs";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { AddAgentForm, availableTemplates, initialModel, memberDetailsProblem } from "./add-agent";
@@ -219,4 +220,24 @@ it("seam add_existing pending dialog uses Creating name",async()=>{
  await act(async()=>{const select=label(element,"Conversation").querySelector("select")!;select.value="native_1";select.dispatchEvent(new Event("change",{bubbles:true}));});
  await act(async()=>element.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
  expect(element.textContent).toContain("Creating Ada…");
+});
+
+// The native-browser case checks pixels; this checks the layout cause in both forms.
+it.each(["create", "add_existing"] as const)("R-46 %s footer does not stretch Cancel around the refusal wrapper", async mode => {
+ const {element} = await mount([host], {}, mode);
+ element.className = "ui-dialog add-agent";
+ const sheet = document.createElement("style");
+ const moduleURL = import.meta.url;
+ sheet.textContent = readFileSync(new URL("./styles.css", moduleURL), "utf8");
+ document.head.append(sheet);
+ try {
+  const actions = element.querySelector<HTMLElement>(".dialog-actions")!;
+  expect(getComputedStyle(actions).display).toBe("flex");
+  expect(getComputedStyle(actions).alignItems).toBe("center");
+  await input(element, "Name", "a".repeat(65));
+  expect(getComputedStyle(actions).alignItems).toBe("center");
+  expect(actions.querySelector(".disabled-reason")?.getAttribute("title")).toBe("Names must be 1–64 characters with no control characters.");
+  const outside = document.createElement("div"); outside.className = "dialog-actions"; document.body.append(outside);
+  try {expect(getComputedStyle(outside).alignItems).not.toBe("center");} finally {outside.remove();}
+ } finally {sheet.remove();}
 });
