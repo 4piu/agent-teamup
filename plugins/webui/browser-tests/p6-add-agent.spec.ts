@@ -50,8 +50,7 @@ test("P6 I9: model without effort keeps a disabled Effort row and sends null", a
 });
 
 test("P6 I9: Add existing requires a candidate and sends its template adapter", async ({page}) => {
-  const fixture = await p6Fixture(page), dialog = await openP6Add(page);
-  await dialog.getByRole("combobox", {name:"Add", exact:true}).selectOption("add_existing");
+  const fixture = await p6Fixture(page), dialog = await openP6Add(page, "add_existing");
   const conversation = dialog.getByRole("combobox", {name:"Conversation", exact:true});
   await expect(conversation).toHaveValue("");
   await expect(conversation.locator('option[value="existing-1"]')).toHaveText("Previous work · /project/previous");

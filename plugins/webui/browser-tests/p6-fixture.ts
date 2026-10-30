@@ -73,10 +73,10 @@ export async function p6Fixture(page: Page) {
 export function p6Worker(state = "stopped", sub_state: string|null = null) {
   return {adapter:"claude-stream-json", state, sub_state, reason:null, host_id:"svc_00000000000000000000000001", model:"model-a", effort:"high", context:null, quota:[], reported_at:new Date().toISOString()};
 }
-export async function openP6Add(page: Page) {
+export async function openP6Add(page: Page, mode: "create"|"add_existing" = "create") {
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
-  await page.getByRole("button", {name:"Add agent", exact:true}).click();
-  return page.getByRole("dialog", {name:"Add agent", exact:true});
+  await page.getByRole("button", {name:"Add agent", exact:true}).click();await page.getByRole("menuitem", {name:mode === "create" ? "Create agent" : "Add existing conversation", exact:true}).click();
+  return page.getByRole("dialog", {name:mode === "create" ? "Create agent" : "Add existing conversation", exact:true});
 }

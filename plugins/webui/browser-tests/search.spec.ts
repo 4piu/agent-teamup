@@ -35,7 +35,7 @@ test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], notices: [], has_more: false, unread_total: 0, unread_priority: 0, unread_notices: 0, next_after_sequence: 0}}});
   await request.post(`${mock}/test/snapshot`, {data: {...snapshot, through_sequence: 26}});
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 

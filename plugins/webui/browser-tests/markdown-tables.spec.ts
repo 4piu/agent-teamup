@@ -23,7 +23,7 @@ async function append(request: APIRequestContext, id: string, text: string, form
 
 async function load(page: Page, id: string) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const message = page.locator(`#message-scroller [data-message-id="${id}"]`);
   await message.scrollIntoViewIfNeeded();
   return message;

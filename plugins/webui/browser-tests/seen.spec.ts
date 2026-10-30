@@ -21,7 +21,7 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 test("a seen message shows Seen by, then Read by once acknowledged, live", async ({page, request}) => {
   await request.post(`${mock}/test/append-message`, {data: message([{member_id: "mem_codex", state: "unread"}])});
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const row = page.locator('#message-scroller li[data-message-id="msg_seen"]');
   await expect(row).toBeVisible();
   await expect(receiptsTrigger(row)).toHaveCount(0);

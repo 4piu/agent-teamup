@@ -1,6 +1,6 @@
 import {expect, test, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
-import {mock, openP6Add, p6Command, p6Fixture, p6Worker} from "./p6-fixture";
+import {mock, openP6Add, p6Command, p6Fixture} from "./p6-fixture";
 import {personRow} from "./member-card-helpers";
 
 // Alice c6cd7f8/bf9c095: R-35, R-46, D-R8 and D-R36.
@@ -12,8 +12,7 @@ async function people(page: Page) {
   if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
 }
 async function entry(page: Page, mode: "create"|"add_existing") {
-  const dialog = await openP6Add(page);
-  if (mode === "add_existing") await dialog.getByRole("combobox", {name:"Add", exact:true}).selectOption(mode);
+  const dialog = await openP6Add(page, mode);
   return dialog;
 }
 
@@ -23,11 +22,11 @@ test("P6 sweep R-46: Add agent menu opens two separate, correctly titled dialogs
     await page.getByRole("button", {name:"Add agent", exact:true}).click();
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem")).toHaveText(["Create agent", "Add existing conversation"]);
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.locator("dialog")).toHaveCount(0);
     await menu.getByRole("menuitem", {name:title, exact:true}).click();
     const dialog = page.getByRole("dialog", {name:title, exact:true});
     await expect(dialog).toBeVisible();
-    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(page.locator("dialog")).toHaveCount(1);
     await expect(dialog.getByRole("combobox", {name:"Add", exact:true})).toHaveCount(0);
     for (const name of ["Name", "Description"]) await expect(dialog.getByRole("textbox", {name, exact:true})).toBeVisible();
     await expect(dialog.getByRole("combobox", {name:"Template", exact:true})).toBeVisible();
@@ -111,7 +110,7 @@ test(`P6 sweep R-35/R-46: ${mode} unknown is verbatim result_text`, async ({page
   const text = `Host receipt for ${mode}: uncertain · café 😀`;
   fixture.readState = "unknown"; fixture.readText = text;
   await fixture.hint(command.command_id);
-  await expect(dialog.getByRole("alert")).toHaveText(text);
+  await expect(dialog.getByText(text, {exact:true})).toBeVisible();
   await expect(dialog).toBeVisible();
   expect(fixture.posts).toHaveLength(1);
 });
@@ -126,16 +125,17 @@ for (const [kind, action, submit] of [
 test(`P6 sweep R-35: ${kind} unknown is verbatim result_text`, async ({page, request}) => {
   await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
   const text = `Host receipt for ${kind}: uncertain · café 😀`;
-  const worker = p6Worker(kind === "start" ? "stopped" : "running", kind === "stop_task" ? "busy" : kind === "start" ? null : "idle");
-  worker.adapter = "opencode-service";
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const reported = snapshot.members.find((member:{id:string}) => member.id === "mem_worker1").worker;
+  const worker = {...reported, state:kind === "start" ? "stopped" : "running", sub_state:kind === "stop_task" ? "busy" : kind === "start" ? null : "idle"};
   await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", control_mode:"managed", worker}});
   await request.post(`${mock}/test/worker-script`, {data:[{kind, state:"unknown", result_text:text}]});
   await people(page);
   await personRow(page, "opencode-worker a1b2c3").getByRole("button", {name:"Actions for opencode-worker a1b2c3", exact:true}).click();
   await page.getByRole("menuitem", {name:action, exact:true}).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.locator("dialog[open]");
   await dialog.getByRole("button", {name:submit, exact:true}).click();
-  await expect(dialog.getByRole("alert")).toHaveText(text);
+  await expect(dialog.getByText(text, {exact:true})).toBeVisible();
   await expect(dialog).toBeVisible();
   const ledger = await (await request.get(`${mock}/test/worker-posts`)).json();
   expect(ledger.posts).toHaveLength(1);

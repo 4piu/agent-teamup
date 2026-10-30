@@ -19,8 +19,8 @@ async function commands(request:APIRequestContext) {
   return pages.flat().filter((command:{kind:string}) => command.kind === "create");
 }
 async function addAgent(page:Page) {
-  await page.getByRole("button", {name:"Add agent", exact:true}).click();
-  const dialog = page.getByRole("dialog", {name:"Add agent", exact:true});
+  await page.getByRole("button", {name:"Add agent", exact:true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+  const dialog = page.getByRole("dialog", {name:"Create agent", exact:true});
   await expect(dialog.getByRole("combobox", {name:"Template", exact:true})).toHaveValue("claude");
   return dialog;
 }
@@ -28,7 +28,7 @@ async function start(dialog:Locator, name:string) {
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill(name);
   await dialog.getByRole("button", {name:"Create", exact:true}).click();
 }
-const entry = (dialog:Locator) => ["Template", "Add", "Model", "Effort"].map(name => dialog.getByRole("combobox", {name,exact:true})).concat(["Folder", "Name", "Description"].map(name => dialog.getByRole("textbox", {name,exact:true})));
+const entry = (dialog:Locator) => ["Template", "Model", "Effort"].map(name => dialog.getByRole("combobox", {name,exact:true})).concat(["Folder", "Name", "Description"].map(name => dialog.getByRole("textbox", {name,exact:true})));
 async function expectFrozen(dialog:Locator) {
   for (const control of entry(dialog)) await expect(control).toBeDisabled();
   await expect(dialog.getByRole("button", {name:"Cancel", exact:true})).toBeEnabled();
@@ -45,7 +45,7 @@ async function tryToChange(page:Page, dialog:Locator, request:APIRequestContext,
   // R-11: an explicit submit after a lost reply is the permitted same-key retry.
   if (!uncertain) await dialog.locator("form").evaluate((form:HTMLFormElement) => form.requestSubmit());
   await page.waitForTimeout(300);
-  expect(await values()).toEqual(before); expect(before[1]).toBe("create"); expect({posts:await posts(request),commands:await commands(request)}).toEqual(sentBefore);
+  expect(await values()).toEqual(before); expect({posts:await posts(request),commands:await commands(request)}).toEqual(sentBefore);
 }
 async function closeWithEnter(page:Page, dialog:Locator, request:APIRequestContext, count:number, admitted=count) {
   const before = await posts(request);
@@ -78,7 +78,7 @@ test("P6 R-46: success closes and reopening starts a fresh entry without sending
   dialog = await addAgent(page);
   const name = dialog.getByRole("textbox", {name:"Name",exact:true}); await expect(name).toHaveValue("");
   await expect(dialog.getByRole("combobox", {name:"Template",exact:true})).toHaveValue("claude");
-  for (const control of [dialog.getByRole("combobox", {name:"Template",exact:true}),name,dialog.getByRole("combobox", {name:"Add",exact:true})]) await expect(control).toBeEnabled();
+  for (const control of [dialog.getByRole("combobox", {name:"Template",exact:true}),name]) await expect(control).toBeEnabled();
   await page.waitForTimeout(500); expect(await posts(request)).toHaveLength(1); await expect(dialog.getByRole("button", {name:"Cancel",exact:true})).toBeVisible();
   await start(dialog,"two"); await expect(dialog).toHaveCount(0);
   expect((await posts(request)).map(post => post.args.display_name)).toEqual(["one","two"]);
@@ -89,7 +89,7 @@ test("P6 R-46: failure shows its exact reason, unlocks kept fields and deliberat
   const dialog = await addAgent(page); await dialog.getByRole("textbox", {name:"Description",exact:true}).fill("kept description"); await start(dialog,"first");
   await expect(dialog.getByRole("alert")).toHaveText(failure);
   await expect(dialog.getByRole("alert")).toHaveAttribute("data-tone","error");
-  for (const control of [dialog.getByRole("combobox", {name:"Template",exact:true}),dialog.getByRole("textbox", {name:"Name",exact:true}),dialog.getByRole("combobox", {name:"Add",exact:true})]) await expect(control).toBeEnabled();
+  for (const control of [dialog.getByRole("combobox", {name:"Template",exact:true}),dialog.getByRole("textbox", {name:"Name",exact:true})]) await expect(control).toBeEnabled();
   await expect(dialog.getByRole("button", {name:"Cancel",exact:true})).toBeVisible();
   await expect(dialog.getByRole("textbox", {name:"Name",exact:true})).toHaveValue("first");
   await expect(dialog.getByRole("textbox", {name:"Description",exact:true})).toHaveValue("kept description");

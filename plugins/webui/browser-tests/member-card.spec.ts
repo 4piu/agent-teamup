@@ -9,7 +9,7 @@ const claude = "Claude 98d7fe32";
 
 async function load(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
 }
 const touch = (page: Page) => page.viewportSize()!.width < 600;

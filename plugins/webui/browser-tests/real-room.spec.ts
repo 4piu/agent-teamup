@@ -153,7 +153,7 @@ test("P6 R-30/R-35: real core BYOC Pause and Resume use worker commands and pres
   const memberID = attached.body.member.id;
   try {
     await pairFromTerminal(page, launchURL, () => browserOutput);
-    await expect(page.getByRole("status").filter({hasText:"Connected"})).toBeVisible();
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
     const person = page.locator("#roster-panel .person").filter({hasText:"Pause Probe"});
     const memberURL = await browserAPI(page,`/members/${memberID}`);
@@ -184,7 +184,7 @@ test("P6 R-30/R-35: real core BYOC Pause and Resume use worker commands and pres
 test("real core manual status remains usable with native browser timers", async ({page}) => {
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const picker = page.getByRole("button", {name: "Your status", exact: true});
   await chooseStatus(page, picker, "busy");
   await chooseStatus(page, picker, "available");
@@ -200,7 +200,7 @@ test("real core manual status works through session:use with activity URLs block
     return route.abort("blockedbyclient");
   });
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const picker = page.getByRole("button", {name: "Your status", exact: true});
   const used = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/api/v1/session:use"));
   await chooseStatus(page, picker, "busy");
@@ -214,7 +214,7 @@ test("real core manual status works through session:use with activity URLs block
 
 test("real core publishes manual status and browser automatic away independently of presence", async ({page}) => {
   await page.clock.install(); await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const picker = page.getByRole("button", {name: "Your status", exact: true});
   await chooseStatus(page, picker, "busy");
   await expect(picker).toHaveAttribute("title", /Online/);
@@ -233,7 +233,7 @@ test("real core publishes manual status and browser automatic away independently
 
 test("real core admits browser files once, serves exact bytes, and removes only the selected file", async ({page}) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: "Disposable Worker"});
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4R8AAAAASUVORK5CYII=", "base64");
@@ -329,7 +329,7 @@ test("AT220-01 integration: configured project name survives second-tab reload w
 
 test("real core preserves exact browser admission and shows live read state", async ({page}) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: "Disposable Worker"});
   const text = `real-core-retry-${Date.now()}`;
@@ -419,7 +419,7 @@ test("real core preserves exact browser admission and shows live read state", as
     // The envelope-only durable event makes the view re-read the message.
     await expect(readArticle.getByLabel("Read by Protocol Worker")).toBeVisible();
     await page.reload();
-    await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     await expect(page.getByRole("article", {name: /Message from/}).filter({hasText: readText}).getByLabel("Read by Protocol Worker")).toBeVisible();
     for (const removed of ["Queued in Teamup", "Steered", "Redeliver", "Clear pending queue"]) await expect(page.getByText(removed)).toHaveCount(0);
     // When the agent's session ends, the roster keeps its last activity as
@@ -510,11 +510,11 @@ function readsAfterMessagePost(sender: Page, reader: Page): string[] {
 
 test("AT-134: another open tab applies one accepted message without rereading the room", async ({page, context}, testInfo) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const other = await context.newPage();
   try {
     await pairFromTerminal(other, launchURL, () => browserOutput);
-    await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
     const reads = readsAfterMessagePost(page, other);
     const admitted = await sendAT134Message(page, `AT-134 two-tab local apply ${Date.now()}`);
     await expect(other.locator(`[data-message-id="${admitted.message.id}"]`)).toHaveCount(1);
@@ -528,11 +528,11 @@ test("AT-134: another open tab applies one accepted message without rereading th
 
 test("AT-134: an open For you view rereads once from a local message revision without a room refresh", async ({page, context}, testInfo) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const other = await context.newPage();
   try {
     await pairFromTerminal(other, launchURL, () => browserOutput);
-    await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
     const channel = `at134-other-${Date.now()}`;
     await createAT134Channel(page, channel);
     await showChannelNavigation(other);
@@ -553,11 +553,11 @@ test("AT-134: an open For you view rereads once from a local message revision wi
 
 test("AT-134: an open Mentions view rereads through the locally applied message without a room refresh", async ({page, context}, testInfo) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const other = await context.newPage();
   try {
     await pairFromTerminal(other, launchURL, () => browserOutput);
-    await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
     const channel = `at134-mention-${Date.now()}`;
     await createAT134Channel(page, channel);
     await showChannelNavigation(other);
@@ -580,12 +580,12 @@ test("AT-134: an open Mentions view rereads through the locally applied message 
 
 test("AT-134 exploratory: one failed message read warns while one room fallback recovers", async ({page, context}, testInfo) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const other = await context.newPage();
   let releaseFallback = () => {};
   try {
     await pairFromTerminal(other, launchURL, () => browserOutput);
-    await expect(other.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
     const reads = readsAfterMessagePost(page, other);
     let failedMessageReads = 0;
     await other.route("**/api/v1/messages/*", async (route) => {

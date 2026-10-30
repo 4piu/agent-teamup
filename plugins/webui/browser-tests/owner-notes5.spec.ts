@@ -282,8 +282,8 @@ test("Add agent stays unavailable during later host capability refreshes", async
   await page.clock.install();
   await load(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
-  await page.getByRole("button", {name: "Add agent", exact: true}).click();
-  const dialog = page.getByRole("dialog", {name: "Add agent", exact: true});
+  await page.getByRole("button", {name: "Add agent", exact: true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+  const dialog = page.getByRole("dialog", {name: "Create agent", exact: true});
   const unavailable = "Managed agents are starting or not running. Check them in Settings.";
   await expect(dialog).toContainText(unavailable);
   // Sample every render, including each intentionally slow host refresh.

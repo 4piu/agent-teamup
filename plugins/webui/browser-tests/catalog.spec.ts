@@ -98,7 +98,7 @@ export const surfaces: Surface[] = [
   {id: "dialog-remove-worker", scope: actionDialogScope, open: workerDialog("Remove from room")},
   {id: "dialog-dismiss-member", scope: actionDialogScope, open: workerDialog("Remove from room")},
   {id: "dialog-change-model", scope: actionDialogScope, open: workerDialog("Change model")},
-  {id: "dialog-add-agent", scope: actionDialogScope, open: async (page) => { await members(page); await page.getByRole("button", {name: "Add agent"}).click(); await expect(dialog(page, /Add agent/)).toBeVisible(); await page.waitForTimeout(500); }},
+  {id: "dialog-add-agent", scope: actionDialogScope, open: async (page) => { await members(page); await page.getByRole("button", {name: "Add agent"}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click(); await expect(dialog(page, /Create agent/)).toBeVisible(); await page.waitForTimeout(500); }},
   {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "Edit # global"}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-archive-channel", scope: actionDialogScope, open: channelDestructiveDialog("Archive channel")},
   {id: "dialog-delete-channel", scope: actionDialogScope, open: channelDestructiveDialog("Delete channel")},

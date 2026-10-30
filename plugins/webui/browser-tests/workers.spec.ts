@@ -128,8 +128,8 @@ for (const size of [{width:1440,height:900}, {width:850,height:900}, {width:833,
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await panel.getByRole("button", {name:"Close", exact:true}).click();
     if (!await personRow(page, name).isVisible()) await page.getByRole("button", {name:"Members", exact:true}).click();
-    await page.getByRole("button", {name:"Add agent", exact:true}).click();
-    const add = page.getByRole("dialog", {name:"Add agent", exact:true});
+    await page.getByRole("button", {name:"Add agent", exact:true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+    const add = page.getByRole("dialog", {name:"Create agent", exact:true});
     expect(await add.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
@@ -146,8 +146,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect((await new AxeBuilder({page}).include(".details-panel").withTags(tags).analyze()).violations).toEqual([]);
     await panel.getByRole("button", {name:"Close", exact:true}).click();
     if (!await personRow(page, name).isVisible()) await page.getByRole("button", {name:"Members", exact:true}).click();
-    await page.getByRole("button", {name:"Add agent", exact:true}).click();
-    await expect(page.getByRole("dialog", {name:"Add agent", exact:true})).toBeVisible();
+    await page.getByRole("button", {name:"Add agent", exact:true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+    await expect(page.getByRole("dialog", {name:"Create agent", exact:true})).toBeVisible();
     expect((await new AxeBuilder({page}).include('[role="dialog"]').withTags(tags).analyze()).violations).toEqual([]);
   });
 }

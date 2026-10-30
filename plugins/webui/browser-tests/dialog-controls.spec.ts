@@ -25,7 +25,7 @@ for (const theme of ["light","dark"] as const) {
     await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
     await page.request.post(`${mock}/test/worker-script`, {data:[{kind:"create",state:"failed",result_text:"The configured app is temporarily unavailable; try the existing action again."}]});
     if (info.project.name==="phone") await page.getByRole("button",{name:"Members",exact:true}).click();
-    await page.getByRole("button",{name:"Add agent",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Add agent",exact:true});
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();const dialog=page.getByRole("dialog",{name:"Create agent",exact:true});
     await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("geometry");
     await dialog.getByRole("button",{name:"Create",exact:true}).click();
     await expect(dialog.getByRole("alert")).toContainText("The configured app is temporarily unavailable; try the existing action again.");

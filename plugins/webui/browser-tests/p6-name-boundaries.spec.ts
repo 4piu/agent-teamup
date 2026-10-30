@@ -17,9 +17,8 @@ const cases = [
 for (const mode of ["create", "add_existing"] as const)
     for (const entry of cases)
         test(`P6 D-R8: ${mode} ${entry.label}`, async ({ page }) => {
-            const fixture = await p6Fixture(page), dialog = await openP6Add(page);
+            const fixture = await p6Fixture(page), dialog = await openP6Add(page, mode);
             if (mode === "add_existing") {
-                await dialog.getByRole("combobox", { name: "Add", exact: true }).selectOption(mode);
                 await dialog.getByRole("combobox", { name: "Conversation", exact: true }).selectOption("existing-1");
             }
             else
@@ -39,7 +38,7 @@ for (const mode of ["create", "add_existing"] as const)
                 await expect(name).toHaveAttribute("aria-invalid", "true");
                 await expect(primary).toBeDisabled();
                 await expect(name).toHaveAttribute("title", refusal);
-                await expect(dialog.locator(".disabled-reason", { has: primary })).toHaveAttribute("title", refusal);
+                await expect(dialog.locator(".disabled-reason", { has: page.getByRole("button", { name: mode === "create" ? "Create" : "Add", exact: true }) })).toHaveAttribute("title", refusal);
                 expect(fixture.posts).toEqual([]);
             }
         });

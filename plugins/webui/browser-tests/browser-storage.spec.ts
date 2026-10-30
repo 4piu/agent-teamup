@@ -8,7 +8,7 @@ test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`);
 
 test("a failed preference write stays tab-local and shows one accessible notice", async ({page}, testInfo) => {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText:"Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await page.evaluate(() => {
     const original = Storage.prototype.setItem;
     Object.defineProperty(window, "restoreStorageWrite", {value: () => { Storage.prototype.setItem = original; }});
@@ -30,7 +30,7 @@ test("a failed preference write stays tab-local and shows one accessible notice"
 
 test("a later quota failure keeps an already loaded dark theme",async({page})=>{
   await page.addInitScript(key=>localStorage.setItem(key,'"dark"'),scoped("theme"));
-  await openPaired(page);await expect(page.getByRole("status").filter({hasText:"Connected"})).toBeVisible();await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+  await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
   await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw new DOMException("quota","QuotaExceededError");};});
   await page.getByRole("button",{name:"Settings",exact:true}).click();
   await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("radio",{name:"Enter",exact:true}).check();

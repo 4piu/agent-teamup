@@ -26,7 +26,7 @@ async function stand(page: Page, permission: NotificationPermission, preference?
     if (stored) window.localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","notifications"]', String(stored === "on"));
   }, [permission, preference ?? ""] as const);
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 }
 const bell = (page: Page) => page.getByRole("button", {name: "Notifications", exact: true, includeHidden: true});
 const status = (page: Page) => page.locator("#notifications-state");

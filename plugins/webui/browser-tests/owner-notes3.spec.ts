@@ -187,8 +187,8 @@ test("without the session manager, Add agent says it is not installed, in one st
     return true;
   });
   expect(opened).toBe(true);
-  await page.getByRole("button", {name: "Add agent"}).click();
-  const dialog = page.getByRole("dialog", {name: "Add agent"});
+  await page.getByRole("button", {name: "Add agent"}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+  const dialog = page.getByRole("dialog", {name: "Create agent"});
   await expect(dialog).toContainText("not installed in this project");
   await expect(dialog).not.toContainText("Turn them on in Settings.");
   await page.waitForTimeout(500);

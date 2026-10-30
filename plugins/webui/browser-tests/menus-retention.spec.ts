@@ -17,7 +17,7 @@ test("the member menu and status popover retain no nodes or listeners after 50 c
   // cut the run short before it compared the counters.
   test.setTimeout(300_000);
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const cdp = await page.context().newCDPSession(page);
   const counters = async () => { await cdp.send("HeapProfiler.collectGarbage"); await cdp.send("HeapProfiler.collectGarbage"); return cdp.send("Memory.getDOMCounters"); };
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
@@ -53,7 +53,7 @@ test("opening the member menu, channel details and status popover raises no CSP 
     document.addEventListener("securitypolicyviolation", (event) => (window as unknown as {__csp: string[]}).__csp.push(`${event.violatedDirective} ${event.blockedURI}`));
   });
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   // On a phone the lists are drawers; open each before using its menu.
   const phone = page.viewportSize()!.width < 600;
   if (phone) await page.getByRole("button", {name: "Members", exact: true}).click();

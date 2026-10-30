@@ -66,7 +66,7 @@ for (const mode of ["create", "add_existing"] as const) {
             });
             await captureFirstFrame(page);
             try {
-                const dialog = await openP6Add(page);
+                const dialog = await openP6Add(page, mode);
                 const first = await page.evaluate(() => (window as unknown as {
                     p6First: FirstFrame;
                 }).p6First);
@@ -74,8 +74,6 @@ for (const mode of ["create", "add_existing"] as const) {
                 expect(first.controls.length).toBeGreaterThan(0);
                 // Both reads must be sent even when neither has answered.
                 await expect.poll(() => new Set(reads).size).toBe(2);
-                if (mode === "add_existing")
-                    await select(dialog, "Add").selectOption(mode);
                 const names = mode === "create" ? ["Template", "Model", "Effort"] : ["Template", "Conversation"];
                 await placeholder(dialog, names, "Loading…");
                 await expect(dialog.getByText("App: Loading…", { exact: true })).toBeVisible();
@@ -136,9 +134,7 @@ for (const mode of ["create", "add_existing"] as const) {
             else
                 await route.fallback();
         });
-        const dialog = await openP6Add(page);
-        if (mode === "add_existing")
-            await select(dialog, "Add").selectOption(mode);
+        const dialog = await openP6Add(page, mode);
         await expect(dialog.getByRole("status")).toHaveText(status.failed);
         await field(dialog, "Name").fill("Retained retry name");
         const before = { ...counts };
@@ -179,8 +175,7 @@ for (const state of ["many_hosts", "no_template"] as const)
 test("P6 R-46a: Add existing with no candidates keeps a disabled Conversation row", async ({ page }) => {
     const fixture = await p6Fixture(page);
     fixture.hosts[0].report.adapters[0].candidates = [];
-    const dialog = await openP6Add(page);
-    await select(dialog, "Add").selectOption("add_existing");
+    const dialog = await openP6Add(page, "add_existing");
     await expect(select(dialog, "Template")).toHaveValue("first");
     await placeholder(dialog, ["Conversation"], "No conversations to add");
     await field(dialog, "Name").fill("No conversation");
@@ -208,13 +203,13 @@ test("P6 R-46a: a closed dialog's late choices cannot replace a reopened form", 
         return route.fallback();
     });
     try {
-        await page.getByRole("button", { name: "Add agent", exact: true }).click();
-        let dialog = page.getByRole("dialog", { name: "Add agent", exact: true });
+        await page.getByRole("button", { name: "Add agent", exact: true }).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+        let dialog = page.getByRole("dialog", { name: "Create agent", exact: true });
         await expect(select(dialog, "Template").locator("option")).toHaveText(["Loading…"]);
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
         await expect(dialog).toHaveCount(0);
-        await page.getByRole("button", { name: "Add agent", exact: true }).click();
-        dialog = page.getByRole("dialog", { name: "Add agent", exact: true });
+        await page.getByRole("button", { name: "Add agent", exact: true }).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+        dialog = page.getByRole("dialog", { name: "Create agent", exact: true });
         await expect(select(dialog, "Template")).toHaveValue("first");
         await field(dialog, "Name").fill("Replacement draft");
         release();

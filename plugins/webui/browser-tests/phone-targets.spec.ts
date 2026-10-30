@@ -13,7 +13,7 @@ test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/seed-demo`);
   await page.setViewportSize({width: 390, height: 844});
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 

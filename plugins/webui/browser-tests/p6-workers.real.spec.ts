@@ -188,11 +188,10 @@ async function reportWorker(id: string, patch: Record<string,unknown>={}) {
   expect(reply.status).toBe(204);
 }
 async function add(page: Page, mode: "create"|"add_existing", name: string) {
-  await page.getByRole("button",{name:"Add agent",exact:true}).click();
-  const dialog=page.getByRole("dialog",{name:"Add agent",exact:true});
+  await page.getByRole("button",{name:"Add agent",exact:true}).click();await page.getByRole("menuitem", {name:mode === "create" ? "Create agent" : "Add existing conversation", exact:true}).click();
+  const dialog=page.getByRole("dialog",{name:mode === "create" ? "Create agent" : "Add existing conversation",exact:true});
   await expect(dialog.getByRole("combobox",{name:"Template",exact:true})).toHaveValue("claude-worker");
   if(mode==="add_existing"){
-    await dialog.getByRole("combobox",{name:"Add",exact:true}).selectOption(mode);
     await dialog.getByRole("combobox",{name:"Conversation",exact:true}).selectOption(conversation);
   } else {
     await expect(dialog.getByRole("textbox",{name:"Folder",exact:true})).toHaveValue(project);

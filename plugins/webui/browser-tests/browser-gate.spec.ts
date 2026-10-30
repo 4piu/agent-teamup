@@ -69,14 +69,14 @@ test("self-test: the watcher catches an overlay or an inert attribute that appea
 test("C-1: a slow first activation shows no overlay and leaves the app interactive", async ({page}) => {
   await page.route("**/browser-session:activate", async (route) => { await new Promise((resolve) => setTimeout(resolve, 3000)); await route.continue(); });
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible({timeout: 15_000});
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 15_000});
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toBeVisible();
   expect(await flashed(page)).toEqual({overlay: false, inert: false});
 });
 
 test("C-6: returning to a visible tab re-activates without the overlay or an inert app", async ({page}) => {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   let activations = 0;
   await page.route("**/browser-session:activate", async (route) => { activations++; await new Promise((resolve) => setTimeout(resolve, 2000)); await route.continue(); });
   await visibility(page, "hidden");
@@ -95,7 +95,7 @@ test("C-7: one failed activation followed by a successful retry never shows the 
     return route.continue();
   });
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible({timeout: 15_000});
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 15_000});
   expect(attempts).toBe(2);
   expect(await flashed(page)).toEqual({overlay: false, inert: false});
 });
@@ -116,19 +116,19 @@ test("a failed retry shows Can't reach the room. with Try again and no project-a
   failing = false;
   await dialog.getByRole("button", {name: "Try again", exact: true}).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   expect(attempts).toBe(3);
 });
 
 test("C-13: after the server restarts and forgets the activation, the open tab re-activates silently and keeps working", async ({page, request}) => {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   let activations = 0;
   await page.route("**/browser-session:activate", async (route) => { activations++; await route.continue(); });
   // The mock forgets every activation and ends the streams, as a restarted launcher does; the trust cookie stays valid.
   await request.post(`${mock}/test/auth`, {data: {restart: true}});
   await expect.poll(() => activations, {timeout: 20_000}).toBe(1);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible({timeout: 20_000});
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 20_000});
   const composer = page.getByRole("textbox", {name: "Message", exact: true});
   await composer.fill("sent after the restart");
   await page.getByRole("button", {name: "Send message", exact: true}).click();

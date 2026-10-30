@@ -20,8 +20,8 @@ test("P6 R-46a: capability loading keeps the model control disabled", async ({pa
   let release!:()=>void; const held = new Promise<void>(resolve => {release = resolve;});
   await page.route(url => url.pathname.endsWith("/api/v1/hosts"), async route => {await held; await route.continue();});
   await load(page);
-  await page.getByRole("button", {name:"Add agent", exact:true}).click();
-  const dialog = page.getByRole("dialog", {name:"Add agent", exact:true});
+  await page.getByRole("button", {name:"Add agent", exact:true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+  const dialog = page.getByRole("dialog", {name:"Create agent", exact:true});
   await expect(dialog.getByRole("combobox", {name:"Template", exact:true}).locator("option")).toHaveText(["Loading…"]);
   await expect(dialog.getByRole("textbox", {name:"Model", exact:true})).toHaveCount(0);
   await expect(dialog.getByRole("combobox", {name:"Model", exact:true})).toBeVisible();

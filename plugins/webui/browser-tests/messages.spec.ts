@@ -9,7 +9,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadDemo(page: Page) {
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 }
 const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);

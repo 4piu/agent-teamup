@@ -59,7 +59,7 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 test("foreground arrivals chime with notifications off; sound off, own and unaddressed messages do not", async ({page, request}) => {
   await recordAudio(page);
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const text = page.getByRole("textbox", {name: "Message", exact: true});
   // A real user gesture arms audio; initial history itself must remain quiet.
   await text.click();
@@ -78,7 +78,7 @@ test("foreground arrivals chime with notifications off; sound off, own and unadd
 test("notifications remain background-only and sound is independently enabled", async ({page, request}) => {
   await recordAudio(page);
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const bell = page.getByRole("button", {name: "Notifications", exact: true, includeHidden: true});
   await togglePreference(page, "notifications");
   await expect(bell).toHaveAttribute("aria-pressed", "true");
@@ -116,7 +116,7 @@ test("the initial unread inbox is quiet; later growth in another channel chimes 
   });
   try {
     await openPaired(page);
-    await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     await page.getByRole("textbox", {name: "Message", exact: true}).click();
     const initial = page.waitForResponse((response) => response.url().includes("/members/human_self/inbox") && response.request().method() === "GET");
     release(); await initial;

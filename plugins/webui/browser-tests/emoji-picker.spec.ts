@@ -21,7 +21,7 @@ test.beforeEach(async ({request, page}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/reactions-seed`, {data: {history}});
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 

@@ -34,7 +34,7 @@ async function seed(request: APIRequestContext, history: Array<{id: string}>) {
 async function load(page: Page, expectedIDs: string[]) {
   await page.clock.install({time: new Date(now)});
   await openPaired(page);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const pairedCookie = (await page.context().cookies()).find((cookie) =>
     cookie.name === "teamup_fixture" && /^\/test-launch\/c\/[^/]+\/$/.test(cookie.path));
   expect(pairedCookie).toBeDefined();

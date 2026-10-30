@@ -378,8 +378,8 @@ test("P6 R-46a: Add agent keeps its first-frame form and geometry while capabili
   });
   try {
     await members(page);
-    await page.getByRole("button", {name: "Add agent", exact: true}).click();
-    const dialog = page.getByRole("dialog", {name: "Add agent", exact: true});
+    await page.getByRole("button", {name: "Add agent", exact: true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+    const dialog = page.getByRole("dialog", {name: "Create agent", exact: true});
     await expect(dialog.getByRole("combobox", {name:"Template", exact:true}).locator("option")).toHaveText(["Loading…"]);
     const first = await page.evaluate(() => (window as unknown as {firstAgentFrame: {height: number; hasForm: boolean}}).firstAgentFrame);
     expect(first.hasForm).toBe(true);
@@ -440,10 +440,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
     await page.keyboard.press("Escape");
     await members(page);
-    await page.getByRole("button", {name: "Add agent", exact: true}).click();
-    await expect(page.getByRole("dialog", {name: "Add agent", exact: true}).getByRole("combobox", {name: "Template", exact: true})).toHaveValue("claude");
+    await page.getByRole("button", {name: "Add agent", exact: true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
+    await expect(page.getByRole("dialog", {name: "Create agent", exact: true}).getByRole("combobox", {name: "Template", exact: true})).toHaveValue("claude");
     expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
-    await page.getByRole("dialog", {name: "Add agent", exact: true}).getByRole("button", {name: "Cancel", exact: true}).click();
+    await page.getByRole("dialog", {name: "Create agent", exact: true}).getByRole("button", {name: "Cancel", exact: true}).click();
     const details = await editCodex(page);
     await expect(details.getByRole("group", {name: "Picture", exact: true})).toBeVisible();
     expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
