@@ -79,12 +79,10 @@ func (fixture *fixture) handle(command controlCommand) error {
 		result, err = subject.sendMessage(command)
 	case "read_inbox":
 		result, err = subject.readInbox(command.AfterSequence, command.ChannelID, command.Limit)
-	case "read_summary":
-		result, err = subject.readSummary()
 	case "read_message":
 		result, err = subject.readMessage(command.ID)
-	case "acknowledge":
-		result, err = subject.acknowledge(command.IDs, command.LoseResponse != nil && *command.LoseResponse)
+	case "seen":
+		result, err = subject.markSeen(command.IDs, command.LoseResponse != nil && *command.LoseResponse)
 	case "close":
 		err = subject.stop(true)
 		fixture.removeSubject(command.Subject, subject)

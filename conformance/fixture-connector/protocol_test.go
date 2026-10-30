@@ -28,11 +28,9 @@ func TestControlProtocolStrictCommandShapes(t *testing.T) {
 		`{"request_id":"r8c","subject":"alpha","command":"send_message","channel_id":"` + chn + `","recipient_member_id":"` + mem + `","text":"hello","priority":"priority"}`,
 		`{"request_id":"r9","subject":"alpha","command":"read_inbox"}`,
 		`{"request_id":"r9b","subject":"alpha","command":"read_inbox","after_sequence":0,"channel_id":"` + chn + `","limit":2}`,
-		`{"request_id":"r10","subject":"alpha","command":"read_summary"}`,
 		`{"request_id":"r11","subject":"alpha","command":"read_message","id":"` + msg + `"}`,
-		`{"request_id":"r11b","subject":"alpha","command":"read_message","id":"` + ntc + `"}`,
-		`{"request_id":"r12","subject":"alpha","command":"acknowledge","ids":["` + msg + `","` + ntc + `"]}`,
-		`{"request_id":"r12b","subject":"alpha","command":"acknowledge","ids":["` + msg + `"],"lose_response":true}`,
+		`{"request_id":"r12","subject":"alpha","command":"seen","ids":["` + msg + `"]}`,
+		`{"request_id":"r12b","subject":"alpha","command":"seen","ids":["` + msg + `"],"lose_response":true}`,
 	}
 	for _, input := range valid {
 		if _, err := decodeControlLine([]byte(input)); err != nil {
@@ -73,14 +71,17 @@ func TestControlProtocolStrictCommandShapes(t *testing.T) {
 		`{"request_id":"r1","subject":"alpha","command":"read_inbox","limit":0}`,
 		`{"request_id":"r1","subject":"alpha","command":"read_inbox","channel_id":"` + mem + `"}`,
 		`{"request_id":"r1","subject":"alpha","command":"read_inbox","after_sequence":null}`,
-		`{"request_id":"r1","subject":"alpha","command":"read_summary","id":"` + msg + `"}`,
+		`{"request_id":"r1","subject":"alpha","command":"read_summary"}`,
+		`{"request_id":"r1","subject":"alpha","command":"acknowledge","ids":["` + msg + `"]}`,
+		`{"request_id":"r1","subject":"alpha","command":"read_message","id":"` + ntc + `"}`,
+		`{"request_id":"r1","subject":"alpha","command":"seen","ids":["` + ntc + `"]}`,
 		`{"request_id":"r1","subject":"alpha","command":"read_message"}`,
 		`{"request_id":"r1","subject":"alpha","command":"read_message","id":"` + mem + `"}`,
-		`{"request_id":"r1","subject":"alpha","command":"acknowledge"}`,
-		`{"request_id":"r1","subject":"alpha","command":"acknowledge","ids":[]}`,
-		`{"request_id":"r1","subject":"alpha","command":"acknowledge","ids":null}`,
-		`{"request_id":"r1","subject":"alpha","command":"acknowledge","ids":["` + chn + `"]}`,
-		`{"request_id":"r1","subject":"alpha","command":"acknowledge","after_sequence":5}`,
+		`{"request_id":"r1","subject":"alpha","command":"seen"}`,
+		`{"request_id":"r1","subject":"alpha","command":"seen","ids":[]}`,
+		`{"request_id":"r1","subject":"alpha","command":"seen","ids":null}`,
+		`{"request_id":"r1","subject":"alpha","command":"seen","ids":["` + chn + `"]}`,
+		`{"request_id":"r1","subject":"alpha","command":"seen","after_sequence":5}`,
 	}
 	for _, input := range invalid {
 		if _, err := decodeControlLine([]byte(input)); err == nil {
@@ -89,13 +90,13 @@ func TestControlProtocolStrictCommandShapes(t *testing.T) {
 	}
 	oversizedText, _ := json.Marshal(map[string]any{"request_id": "r9", "subject": "alpha", "command": "send_message",
 		"channel_id": chn, "recipient_member_id": mem, "text": strings.Repeat("x", 4097)})
-	tooMany := make([]string, maxAcknowledgeIDs+1)
+	tooMany := make([]string, maxSeenIDs+1)
 	for index := range tooMany {
 		tooMany[index] = msg
 	}
-	oversizedAck, _ := json.Marshal(map[string]any{"request_id": "r10", "subject": "alpha", "command": "acknowledge", "ids": tooMany})
+	oversizedAck, _ := json.Marshal(map[string]any{"request_id": "r10", "subject": "alpha", "command": "seen", "ids": tooMany})
 	if _, err := decodeControlLine(oversizedAck); err == nil {
-		t.Fatal("acknowledge accepted more IDs than one request may carry")
+		t.Fatal("seen accepted more IDs than one request may carry")
 	}
 	if _, err := decodeControlLine(oversizedText); err == nil {
 		t.Fatal("oversized send_message text was accepted")

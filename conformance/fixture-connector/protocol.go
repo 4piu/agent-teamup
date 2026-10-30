@@ -117,8 +117,8 @@ func decodeControlLine(line []byte) (controlCommand, error) {
 // published native support (start, else queue, else pull-only).
 var validWakeModes = map[string]bool{"wakes_idle": true, "queued_only": true, "pull_only": true}
 
-// maxAcknowledgeIDs mirrors the public pagination maximum for one request.
-const maxAcknowledgeIDs = 100
+// maxSeenIDs mirrors the public pagination maximum for one request.
+const maxSeenIDs = 100
 
 func validateCommandFields(line []byte, command controlCommand) error {
 	var fields map[string]json.RawMessage
@@ -160,10 +160,10 @@ func validateCommandFields(line []byte, command controlCommand) error {
 		optional("after_sequence", "channel_id", "limit")
 	case "read_message":
 		allowed["id"], required["id"] = true, true
-	case "acknowledge":
+	case "seen":
 		allowed["ids"], required["ids"] = true, true
 		optional("lose_response")
-	case "read_summary", "close", "crash", "ledger", "terminate":
+	case "close", "crash", "ledger", "terminate":
 	default:
 		return fmt.Errorf("unknown control command %q", command.Command)
 	}
@@ -224,15 +224,15 @@ func validateCommandFields(line []byte, command controlCommand) error {
 		}
 	case "read_message":
 		if !mailboxItemID(command.ID) {
-			return errors.New("read_message id must be a message or notice ID")
+			return errors.New("read_message id must be a message ID")
 		}
-	case "acknowledge":
-		if len(command.IDs) == 0 || len(command.IDs) > maxAcknowledgeIDs {
-			return errors.New("acknowledge requires 1 to 100 explicit IDs")
+	case "seen":
+		if len(command.IDs) == 0 || len(command.IDs) > maxSeenIDs {
+			return errors.New("seen requires 1 to 100 explicit IDs")
 		}
 		for _, id := range command.IDs {
 			if !mailboxItemID(id) {
-				return errors.New("acknowledge accepts only message or notice IDs")
+				return errors.New("seen accepts only message IDs")
 			}
 		}
 	}
@@ -240,7 +240,7 @@ func validateCommandFields(line []byte, command controlCommand) error {
 }
 
 func mailboxItemID(value string) bool {
-	return publicFixtureID("msg", value) || publicFixtureID("ntc", value)
+	return publicFixtureID("msg", value)
 }
 
 func publicFixtureID(prefix, value string) bool {

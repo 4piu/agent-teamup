@@ -358,7 +358,7 @@ func (subject *fixtureSubject) readEvents() error {
 }
 
 // The agent-side commands below play the model: reading the mailbox and
-// acknowledging explicit IDs. Reading never acknowledges.
+// marking explicit IDs Seen. Reading never marks Seen.
 
 func (subject *fixtureSubject) readInbox(afterSequence *int64, channelID string, limit *int) (any, error) {
 	query := url.Values{}
@@ -378,14 +378,7 @@ func (subject *fixtureSubject) readInbox(afterSequence *int64, channelID string,
 	return subject.readJSON(path)
 }
 
-func (subject *fixtureSubject) readSummary() (any, error) {
-	return subject.readJSON("/v1/members/" + url.PathEscape(subject.memberID) + "/inbox/summary")
-}
-
 func (subject *fixtureSubject) readMessage(id string) (any, error) {
-	if strings.HasPrefix(id, "ntc_") {
-		return subject.readJSON("/v1/members/" + url.PathEscape(subject.memberID) + "/notices/" + url.PathEscape(id))
-	}
 	return subject.readJSON("/v1/messages/" + url.PathEscape(id))
 }
 
@@ -397,9 +390,10 @@ func (subject *fixtureSubject) readJSON(path string) (any, error) {
 	return response, nil
 }
 
-func (subject *fixtureSubject) acknowledge(ids []string, loseResponse bool) (any, error) {
+// markSeen plays the client marking whole messages Seen (inbox:seen, P5).
+func (subject *fixtureSubject) markSeen(ids []string, loseResponse bool) (any, error) {
 	body, _ := json.Marshal(map[string]any{"ids": ids})
-	path := "/v1/members/" + url.PathEscape(subject.memberID) + "/inbox:acknowledge"
+	path := "/v1/members/" + url.PathEscape(subject.memberID) + "/inbox:seen"
 	if loseResponse {
 		if err := subject.client.requestDiscardingResponse(subject.ctx, http.MethodPost, path, body, subject.handle, nil); err != nil {
 			return nil, err

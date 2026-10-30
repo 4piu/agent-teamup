@@ -619,18 +619,18 @@ func (process *fixtureProcess) try(subject, name string, fields map[string]any) 
 }
 
 // readInbox plays the agent reading its own inbox (unread only; never an
-// acknowledgment).
+// Seen mark).
 func (process *fixtureProcess) readInbox(subject string) map[string]any {
 	process.t.Helper()
 	return decodeObject(process.t, process.do(subject, "read_inbox", nil).Result)
 }
 
-func (process *fixtureProcess) acknowledge(subject string, ids ...string) []any {
+func (process *fixtureProcess) seen(subject string, ids ...string) []any {
 	process.t.Helper()
-	result := decodeObject(process.t, process.do(subject, "acknowledge", map[string]any{"ids": ids}).Result)
+	result := decodeObject(process.t, process.do(subject, "seen", map[string]any{"ids": ids}).Result)
 	items, ok := result["items"].([]any)
 	if !ok || len(items) != len(ids) {
-		process.t.Fatalf("acknowledge items=%#v", result)
+		process.t.Fatalf("seen items=%#v", result)
 	}
 	return items
 }

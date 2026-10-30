@@ -126,10 +126,8 @@ func TestAgentCommandsUseMailboxRoutes(t *testing.T) {
 	steps := []func() (any, error){
 		func() (any, error) { return subject.readInbox(nil, "", nil) },
 		func() (any, error) { return subject.readInbox(&after, "chn_00000000000000000000000000", &limit) },
-		subject.readSummary,
 		func() (any, error) { return subject.readMessage("msg_00000000000000000000000003") },
-		func() (any, error) { return subject.readMessage("ntc_00000000000000000000000004") },
-		func() (any, error) { return subject.acknowledge([]string{"msg_00000000000000000000000003"}, false) },
+		func() (any, error) { return subject.markSeen([]string{"msg_00000000000000000000000003"}, false) },
 	}
 	for index, step := range steps {
 		result, err := step()
@@ -143,10 +141,8 @@ func TestAgentCommandsUseMailboxRoutes(t *testing.T) {
 	want := []string{
 		"GET /v1/members/" + testMember + "/inbox  use",
 		"GET /v1/members/" + testMember + "/inbox?after_sequence=7&channel_id=chn_00000000000000000000000000&limit=2  use",
-		"GET /v1/members/" + testMember + "/inbox/summary  use",
 		"GET /v1/messages/msg_00000000000000000000000003  use",
-		"GET /v1/members/" + testMember + "/notices/ntc_00000000000000000000000004  use",
-		"POST /v1/members/" + testMember + `/inbox:acknowledge {"ids":["msg_00000000000000000000000003"]} passive`,
+		"POST /v1/members/" + testMember + `/inbox:seen {"ids":["msg_00000000000000000000000003"]} passive`,
 	}
 	mu.Lock()
 	defer mu.Unlock()
