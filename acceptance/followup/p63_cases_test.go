@@ -43,32 +43,16 @@ const p63Opencode = "/usr/bin/opencode"
 type p63Room struct {
 	*p62Room
 	sessions map[string]bool // sessions this run created, deleted at cleanup
-	ocWrap   string          // directory of the opencode_binary stand-in (O-17)
 }
-
-var p63UseGate bool
 
 // newP63Room builds the room: the OpenCode binary (or, for O-17, the gate
 // stand-in) and an opencode-worker template are added to the P6-2a room.
-func newP63Room(t *testing.T, gate bool) *p63Room {
+func newP63Room(t *testing.T) *p63Room {
 	t.Helper()
 	if _, err := os.Stat(p63Opencode); err != nil {
 		t.Fatalf("fixture precondition: the owner's installed opencode: %v", err)
 	}
-	var wrap string
 	p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
-		bin := p63Opencode
-		if gate {
-			wrap = filepath.Join(f.root, "ocwrap")
-			if err := os.MkdirAll(wrap, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			f.goBuildTagged(".", filepath.Join(wrap, "opencode"), "./acceptance/followup/fake-opencode-gate", "acceptance")
-			if err := os.WriteFile(filepath.Join(wrap, "real-opencode"), []byte(p63Opencode), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			bin = filepath.Join(wrap, "opencode")
-		}
 		// The fixture gives the room empty HOME/XDG roots; OpenCode must see the
 		// owner's signed-in install (AGENTS §7: scratch folder, own sessions only,
 		// sign-in untouched). Only O-16 swaps in an empty home.
@@ -85,12 +69,12 @@ func newP63Room(t *testing.T, gate bool) *p63Room {
 			}
 		}
 		f.env = env
-		section["opencode_binary"] = bin
+		section["opencode_binary"] = p63Opencode
 		templates["opencode-worker"] = map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access"}
 	}
 	defer func() { p62RoomHook = nil }()
 	base := newP62Room(t)
-	r := &p63Room{p62Room: base, sessions: map[string]bool{}, ocWrap: wrap}
+	r := &p63Room{p62Room: base, sessions: map[string]bool{}}
 	// The project's own BYOC plugin (O-3): installed before any worker starts.
 	base.f.must("connector", "opencode", "install")
 	t.Cleanup(r.deleteSessions)
@@ -409,7 +393,7 @@ func readlink(pid, name string) string {
 
 // O-1: create an OpenCode worker.
 func TestP63O1CreateOpenCodeWorker(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, ses := r.createOC("o1-worker")
 	if !p63SessionRE.MatchString(ses) {
 		t.Fatalf("the member joins under opencode:<ses>: %q", ses)
@@ -429,7 +413,7 @@ func TestP63O1CreateOpenCodeWorker(t *testing.T) {
 
 // O-2: Teamup's tools work without asking; the MCP child runs in the project.
 func TestP63O2ToolsWorkWithoutAsking(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, ses := r.createOC("o2-worker")
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
@@ -456,7 +440,7 @@ func TestP63O2ToolsWorkWithoutAsking(t *testing.T) {
 
 // O-3: the project's BYOC plugin stays out of a managed worker.
 func TestP63O3ProjectPluginStaysOut(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	plugin := filepath.Join(r.f.project, ".opencode", "plugins", "teamup.js")
 	if _, err := os.Stat(plugin); err != nil {
 		t.Fatalf("fixture precondition: the project has its BYOC plugin: %v", err)
@@ -482,7 +466,7 @@ func TestP63O3ProjectPluginStaysOut(t *testing.T) {
 
 // O-4: mail lands only when OpenCode is idle (K-2's oracle).
 func TestP63O4MailLandsOnlyWhenIdle(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, _ := r.createOC("o4-worker")
 	r.expectReply(m, "O4-IDLE", 240*time.Second)
 	r.say(m, "Write the integers from 1 to 600, one per line, then reply in the channel with exactly the word O4-FIRST.")
@@ -497,7 +481,7 @@ func TestP63O4MailLandsOnlyWhenIdle(t *testing.T) {
 
 // O-5: Stop and Start resume the same session under a new nonce.
 func TestP63O5StopStartResumes(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, ses := r.createOC("o5-worker")
 	r.expectReply(m, "O5-BEFORE", 240*time.Second)
 	_, before := r.mcpChildOf(ses)
@@ -540,7 +524,7 @@ func TestP63O5StopStartResumes(t *testing.T) {
 
 // O-6: killing the host recovers the worker on the same session.
 func TestP63O6HostRestartRecovers(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, ses := r.createOC("o6-worker")
 	hosts := p62Processes(r.f.root, "teamup-session-manager")
 	if len(hosts) == 0 {
@@ -565,7 +549,7 @@ func TestP63O6HostRestartRecovers(t *testing.T) {
 
 // O-7: model change.
 func TestP63O7ChangeModel(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, ses := r.createOC("o7-worker")
 	r.expectReply(m, "O7-BEFORE", 240*time.Second)
 	next := r.freeModels()[1]
@@ -590,7 +574,7 @@ func TestP63O7ChangeModel(t *testing.T) {
 
 // O-8: stop task interrupts a running turn.
 func TestP63O8StopTask(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, ses := r.createOC("o8-worker")
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
@@ -611,7 +595,7 @@ func TestP63O8StopTask(t *testing.T) {
 
 // O-9: compact on an idle worker.
 func TestP63O9Compact(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, ses := r.createOC("o9-worker")
 	r.expectReply(m, "O9-READY", 240*time.Second)
 	r.waitIdle(m, 60*time.Second)
@@ -642,7 +626,7 @@ func TestP63O9Compact(t *testing.T) {
 
 // O-10: clear starts a new session through Create; the old one stays.
 func TestP63O10Clear(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, old := r.createOC("o10-worker")
 	if c := r.run(m, "clear", nil, 180*time.Second); c.State != "done" {
 		t.Fatalf("clear: %+v", c)
@@ -663,7 +647,7 @@ func TestP63O10Clear(t *testing.T) {
 
 // O-11: remove with keep and delete; archive is refused.
 func TestP63O11Remove(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	for _, option := range []string{"keep", "delete"} {
 		m, ses := r.createOC("o11-" + option)
 		if c := r.run(m, "remove", map[string]any{"conversation": option}, 120*time.Second); c.State != "done" {
@@ -692,7 +676,7 @@ func TestP63O11Remove(t *testing.T) {
 
 // O-12: add existing; the candidate appears within one heartbeat plus 1 s.
 func TestP63O12AddExisting(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	model := r.freeModels()[0]
 	r.f.waitFor(30*time.Second, func() bool { _, ok := r.adapters()["opencode-service"]; return ok }, "the OpenCode adapter in the report")
 	s := r.ocStart(r.f.project)
@@ -737,7 +721,7 @@ func TestP63O12AddExisting(t *testing.T) {
 
 // O-13: OpenCode has no auto-compact limit.
 func TestP63O13NoAutocompactLimit(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	a := r.adapters()["opencode-service"]
 	if a.Adapter == "" {
 		t.Fatalf("P63_PRODUCT_FAILURE: no opencode-service adapter in the report")
@@ -771,7 +755,7 @@ func TestP63O13NoAutocompactLimit(t *testing.T) {
 
 // O-14: the capability report lists all three adapters with p6-3.yaml's values.
 func TestP63O14CapabilityReport(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	got := r.adapters()
 	if len(got) != 3 {
 		t.Fatalf("GET /v1/hosts lists claude-stream-json, codex-app-server and opencode-service: %+v", got)
@@ -812,7 +796,7 @@ func TestP63O14CapabilityReport(t *testing.T) {
 
 // O-15: a session deleted natively while stopped needs you.
 func TestP63O15ConversationLost(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, ses := r.createOC("o15-worker")
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
@@ -831,7 +815,7 @@ func TestP63O15ConversationLost(t *testing.T) {
 // O-16: no sign-in. A disposable home (a user-scope case, AGENTS §7) with an
 // empty credential store. Model-free: nothing is ever prompted.
 func TestP63O16NoSignIn(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	m, _ := r.createOC("o16-worker")
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
@@ -859,42 +843,38 @@ func TestP63O16NoSignIn(t *testing.T) {
 	}
 }
 
-// O-17: tools not ready. The gate answers GET /api/mcp with data: [] throughout.
-func TestP63O17ToolsNotReady(t *testing.T) {
-	r := newP63Room(t, true)
-	m, _ := r.createOC("o17-worker")
-	r.run(m, "stop", nil, 60*time.Second)
-	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
-	if err := os.WriteFile(filepath.Join(r.ocWrap, "gate-on"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Remove(filepath.Join(r.ocWrap, "gate-on")) })
-	res := r.f.do(http.MethodPost, "/v1/workers/"+m+"/commands", r.owner, map[string]any{"kind": "start", "args": map[string]any{}, "idempotency_key": "p63-o17-start"})
-	var cmd p62Cmd
-	res.decode(t, &cmd)
-	if res.Status != http.StatusCreated {
-		t.Fatalf("start = %d %s", res.Status, res.Body)
-	}
+// O-17: Teamup's tools are ready for the first message (dev-notes a55883f,
+// replacing the tools-not-ready arm). A message sent as soon as create is done
+// lands, and the worker replies through Teamup's send on its first attempt:
+// no `Unknown tool` result in the session, and no `delivering anyway` line in
+// OpenCode's log of the MCP server's stderr.
+func TestP63O17ToolsReadyOnTheFirstMessage(t *testing.T) {
+	r := newP63Room(t)
 	began := time.Now()
-	r.f.waitFor(60*time.Second, func() bool { return r.hostOperation(cmd.CommandID) }, "an operation record for the start")
-	final := r.waitCmd(m, cmd.CommandID, 60*time.Second)
-	took := time.Since(began)
-	if final.State != "failed" || final.text() != "OpenCode didn't start Teamup's tools." {
-		t.Errorf("Start fails with the tools-not-ready text: %+v", final)
+	m, ses := r.createOC("o17-worker")
+	r.say(m, "Reply in the channel with exactly the word O17-FIRST and nothing else.")
+	r.f.waitFor(240*time.Second, func() bool { return r.sawReply(m, "O17-FIRST") }, "the first message's reply through Teamup's send")
+	s := r.mustWorkerServer(ses)
+	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
+	if code != http.StatusOK || strings.Contains(string(body), "Unknown tool") {
+		t.Errorf("the session has no `Unknown tool` result: %d", code)
 	}
-	if took < 9*time.Second || took > 12*time.Second {
-		t.Errorf("Start gives up after 10 s (±1 s), took %s", took)
+	logs, _ := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".local", "share", "opencode", "log", "*"))
+	for _, path := range logs {
+		info, err := os.Stat(path)
+		if err != nil || info.ModTime().Before(began) {
+			continue
+		}
+		data, _ := os.ReadFile(path)
+		if bytes.Contains(data, []byte("delivering anyway")) {
+			t.Errorf("%s holds a `delivering anyway` line: the connector didn't see tools/list in time", path)
+		}
 	}
-	// Recovery retries: a second launch of the gated server follows.
-	r.f.waitFor(90*time.Second, func() bool {
-		raw, _ := os.ReadFile(filepath.Join(r.ocWrap, "gate-record.jsonl"))
-		return strings.Count(string(raw), `"event":"launch"`) >= 2
-	}, "recovery to launch the server again")
 }
 
 // O-18: template rules, refused with their exact texts.
 func TestP63O18TemplateRules(t *testing.T) {
-	r := newP63Room(t, false)
+	r := newP63Room(t)
 	for _, c := range []struct {
 		name     string
 		template map[string]any
