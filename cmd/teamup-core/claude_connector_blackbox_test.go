@@ -289,7 +289,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 		t.Fatalf("pull-only inbox = %s, %v", inboxText, err)
 	}
 	// A whole-body inbox read marks the message Seen (P4 R-42, P5 R-35).
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "seen" {
+	if state := waitBlackboxReadState(t, harness, projectPath, sent.Message.ID, memberID, "seen"); state != "seen" {
 		t.Fatalf("pull-only read state after inbox read = %q", state)
 	}
 
@@ -412,6 +412,21 @@ func decodeBlackboxAdmission(t *testing.T, output, recipientID string) blackboxA
 		t.Fatalf("admission = %s, %v", output, err)
 	}
 	return admission
+}
+
+// waitBlackboxReadState polls the recipient's state until it is want (the Seen
+// mark follows the tool read asynchronously) or ten seconds pass, and returns
+// the last state seen.
+func waitBlackboxReadState(t *testing.T, harness *runtimeHarness, projectPath, messageID, memberID, want string) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		state := blackboxReadState(t, harness, projectPath, messageID, memberID)
+		if state == want || time.Now().After(deadline) {
+			return state
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // blackboxReadState returns one recipient's mailbox state for a message.

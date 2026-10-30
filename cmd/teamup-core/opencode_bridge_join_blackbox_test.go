@@ -335,7 +335,7 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if message != "" || !strings.Contains(inbox, sent.Message.ID) || !strings.Contains(inbox, "Run the OpenCode mailbox fixture.") {
 		t.Fatalf("inbox = %q %q", inbox, message)
 	}
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "seen" {
+	if state := waitBlackboxReadState(t, harness, projectPath, sent.Message.ID, memberID, "seen"); state != "seen" {
 		t.Fatalf("a whole-body inbox read left the read state at %q, want seen", state)
 	}
 	// R-22: the acknowledge tool is gone.
