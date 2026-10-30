@@ -398,8 +398,11 @@ func TestP52C7NoticeStoreGoneRemovedFromMembership(t *testing.T) {
 	if _, ok := got.state(b.id); !ok {
 		t.Errorf("R-14 the receipt of a removed recipient stays, so the message still shows who it went to: %+v", got.ReadState)
 	}
-	if after := r.f.member(r.human, b.id); after.Membership != "dismissed" {
-		t.Errorf("R-14 Removed is worked out from membership: member b is %q", after.Membership)
+	// A dismissed member keeps its row (status dismissed) and leaves the member list.
+	db := (&p5Room{t: t, f: r.f}).copyDB()
+	var status string
+	if err := db.QueryRow("SELECT status FROM members WHERE member_id = ?", b.id).Scan(&status); err != nil || status != "dismissed" {
+		t.Errorf("R-14 Removed is worked out from membership: member b's row is %q (%v)", status, err)
 	}
 }
 
@@ -445,6 +448,7 @@ func TestP52C10RecipientRemovedBeforeDeadline(t *testing.T) {
 	b := r.ag["b"]
 	const text = "p52 c10 request"
 	m := r.send(r.human, []string{b.id}, text, 8*time.Second, nil)
+	who := r.label(b.id) // the display name, read before the member leaves the list
 	mem := r.f.member(r.human, b.id)
 	res := r.f.p4JSON("POST", "/v1/members/"+b.id+":dismiss", r.operator, map[string]any{"expected_revision": mem.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "p52-c10-dismiss"})
 	if res.status != 200 && res.status != 202 {
@@ -455,7 +459,6 @@ func TestP52C10RecipientRemovedBeforeDeadline(t *testing.T) {
 	if len(mail) != 1 {
 		t.Fatalf("R-5 the sender gets exactly one Teamup message, got %d", len(mail))
 	}
-	who := r.label(b.id)
 	r.wantExact("R-8/G-2 removed", mail[0], fmt.Sprintf("No reply from %s by %s: %s was removed. Message: %s", who, p52Time(r.deadline(got)), who, excerpt(text)))
 }
 
