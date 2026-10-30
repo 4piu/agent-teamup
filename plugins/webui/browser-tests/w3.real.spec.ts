@@ -38,7 +38,7 @@ async function lastsTenSeconds(page:Page,alert:Locator) {
   // Both sides of the ±1 s boundary; a toast that vanishes immediately fails.
   await page.waitForTimeout(8900);await expect(alert).toBeVisible();
   await expect(alert).toHaveCount(0,{timeout:2100});
-  expect(Date.now()-shown).toBeGreaterThanOrEqual(9000);expect(Date.now()-shown).toBeLessThanOrEqual(11200);
+  expect(Date.now()-shown).toBeGreaterThanOrEqual(9000);expect(Date.now()-shown).toBeLessThanOrEqual(11000);
 }
 
 test("W3-1 R-18: Creating row, card and pending age",async({page})=>{
@@ -136,11 +136,11 @@ test("W3-14 R-21: live History retains second page and resolves removed and oper
  await assertHistory(card,all,{[removed.command_id]:"by a removed member"});await expect(card.getByRole("button",{name:"Show more",exact:true})).toHaveCount(0);
 });
 test("W3-15 R-21: empty History and failed read retain its button",async({page})=>{
- // A BYOC agent is not a worker and has no commands. The UI currently offers
- // worker history only for managed members, so a real unknown worker has a
- // create command. Inject only the empty read (plus the specified 500 fault)
- // while retaining the real room for all other traffic.
+ // Alice msg_02fwsca3j3wyknvqnn0gmdq664, contract 6c8d6b2: both
+ // empty and 500 arms are fault-injected on an otherwise real-core session.
+ // P8 migration smoke separately covers a real worker with no history.
  const name="W3 Empty history",created=await reported(page,name);
+ await test.info().attach("W3-15-method.json",{body:JSON.stringify({empty:"fault-injected",error:"fault-injected 500",authority:"6c8d6b2",route:`GET /v1/workers/${created.member_id}/commands?limit=20`}),contentType:"application/json"});
  let fail=false;
  await page.route(url=>url.pathname.endsWith(`/workers/${created.member_id}/commands`)&&url.searchParams.get("limit")==="20",route=>fail?route.fulfill({status:500,json:{error:{code:"internal_error",message:"fixture read failure"}}}):route.fulfill({json:{items:[],has_more:false}}));
  const card=await openedHistory(page,name);await expect(card.getByText("No commands yet.",{exact:true})).toBeVisible();
