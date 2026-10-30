@@ -119,6 +119,11 @@ func (server *Server) createWorkerCommand(writer http.ResponseWriter, request *h
 	var args map[string]json.RawMessage
 	_ = json.Unmarshal(body.Args, &args)
 	switch body.Kind {
+	case "change_autocompact":
+		if len(args) != 1 || args["autocompact"] == nil {
+			workerBodyError(writer, &workerFieldError{field: "args"})
+			return
+		}
 	case "change_model":
 		if len(args) != 2 || args["model"] == nil || args["effort"] == nil {
 			workerBodyError(writer, &workerFieldError{field: "args"})

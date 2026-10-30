@@ -64,7 +64,7 @@ const (
 type Adapter interface {
 	ID() string
 	Capabilities(ctx context.Context) (Capabilities, error)
-	Create(ctx context.Context, folder string, template map[string]json.RawMessage) (Subject, error)
+	Create(ctx context.Context, folder string, template map[string]json.RawMessage, model string, effort Effort) (Subject, error)
 	Adopt(ctx context.Context, conversation string) (s Subject, folder string, err error)
 	Start(ctx context.Context, l Launch) (<-chan Event, error)
 	Attach(ctx context.Context, l Launch) (<-chan Event, error)
@@ -75,6 +75,7 @@ type Adapter interface {
 	Compact(ctx context.Context, s Subject) error
 	SetModel(ctx context.Context, s Subject, model string, effort Effort) error
 	ReadModel(ctx context.Context, s Subject) (model string, effort Effort, err error)
+	Land(ctx context.Context, requestID, prompt string) error
 	Classify(err error) Class
 }
 

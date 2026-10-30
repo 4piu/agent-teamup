@@ -2,11 +2,13 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 // ValidateAutocompact checks the desired value against this adapter's latest
@@ -26,4 +28,53 @@ func ValidateAutocompact(c adapter.Capabilities, app string, raw json.RawMessage
 		return nil, fmt.Errorf("The auto-compact limit for %s must be between %d and %d tokens.", app, c.Autocompact.Min, c.Autocompact.Max)
 	}
 	return &count, nil
+}
+
+func cloneInt64(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	n := *p
+	return &n
+}
+
+func (a *Actor) changeAutocompact(ctx context.Context, c teamup.HostCommand) error {
+	var args struct {
+		Autocompact json.RawMessage `json:"autocompact"`
+	}
+	if err := json.Unmarshal(c.Args, &args); err != nil {
+		return err
+	}
+	caps, err := a.app.Capabilities(ctx)
+	if err != nil {
+		return err
+	}
+	limit, err := ValidateAutocompact(caps, a.options.AppName, args.Autocompact)
+	if err != nil {
+		return a.recordRefusal(ctx, c, err.Error())
+	}
+	w := cloneWorker(a.worker)
+	w.Autocompact = limit
+	w.UpdatedAtUS = a.options.Now().UTC().UnixMicro()
+	o := outcomeRecord{CommandID: c.ID, MemberID: c.MemberID, Outcome: "done", Text: "Applies when the worker next starts.", RecordedAtUS: w.UpdatedAtUS}
+	// This command has no native effect. The setting and durable reply commit
+	// together; a replay cannot apply the change again after a later command.
+	if err := a.store.finish(ctx, &w, operationRecord{MemberID: c.MemberID, CommandID: c.ID}, o, false); err != nil {
+		return err
+	}
+	a.worker = w
+	a.reportOutcome(ctx, o)
+	return nil
+}
+
+func adapterCapabilityRefusal(c adapter.Capabilities, app, kind string) string {
+	switch {
+	case kind == "compact" && !c.Compact:
+		return app + " can't compact a conversation from Teamup."
+	case kind == "stop_task" && !c.AbortTurn:
+		return app + " can't stop a running task from Teamup."
+	case kind == "change_model" && !c.ChangeModel:
+		return app + " doesn't let Teamup change its model."
+	}
+	return ""
 }

@@ -19,6 +19,7 @@ import (
 	teamupamp "github.com/4piu/agent-teamup/internal/connectors/amp"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	"github.com/4piu/agent-teamup/internal/connectors/managedacp"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
@@ -26,6 +27,7 @@ import (
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 	"github.com/4piu/agent-teamup/opencodebootstrap"
+	"github.com/google/uuid"
 )
 
 // Stable process exit codes.
@@ -229,14 +231,17 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 	if len(args) != 2 || args[0] != "mcp" || args[1] != "--managed" {
 		return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]")
 	}
-	launch, err := claude.ManagedLaunchFromEnvironment(os.Getenv)
+	launch, err := managedlink.FromEnvironment(os.Getenv, "claude-code-session-v1", func(s string) bool { id, e := uuid.Parse(s); return e == nil && id.String() == s })
+	if err == nil && launch == nil {
+		err = errors.New("Managed start is missing TEAMUP_MANAGED_LINK.")
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return ExitUsage
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := claude.RunManagedMCP(ctx, stdin, stdout, launch); err != nil && !errors.Is(err, context.Canceled) {
+	if err := claude.RunManagedMCP(ctx, stdin, stdout, *launch); err != nil && !errors.Is(err, context.Canceled) {
 		return commandError(stderr, "run managed Claude connector", err)
 	}
 	return ExitOK

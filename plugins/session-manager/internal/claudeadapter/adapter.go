@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,7 +74,7 @@ func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error
 	if err != nil {
 		return adapter.Capabilities{}, err
 	}
-	result := adapter.Capabilities{Models: []adapter.ModelChoice{}, DefaultModel: settings.Model, DefaultEffort: settings.Effort, RemoveOptions: []string{"keep"}, Candidates: candidates}
+	result := adapter.Capabilities{ChangeModel: true, Autocompact: &adapter.AutocompactRange{Min: 100000, Max: 1000000}, Models: []adapter.ModelChoice{}, DefaultModel: settings.Model, DefaultEffort: settings.Effort, RemoveOptions: []string{"keep"}, Candidates: candidates}
 	for _, m := range models {
 		efforts := append([]string{}, m.Efforts...)
 		result.Models = append(result.Models, adapter.ModelChoice{Model: m.Value, Efforts: efforts})
@@ -135,7 +136,7 @@ func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	}
 	return result, nil
 }
-func (a *Adapter) Create(ctx context.Context, _ string, _ map[string]json.RawMessage) (adapter.Subject, error) {
+func (a *Adapter) Create(ctx context.Context, _ string, _ map[string]json.RawMessage, _ string, _ adapter.Effort) (adapter.Subject, error) {
 	if err := ctx.Err(); err != nil {
 		return adapter.Subject{}, err
 	}
@@ -233,6 +234,9 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}{"teamup": {Command: filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), Args: []string{"connector", "claude", "mcp", "--managed"}}}})
 	if err != nil {
 		return nil, err
+	}
+	if l.Autocompact != nil {
+		args = append(args, "--autocompact", strconv.FormatInt(*l.Autocompact, 10))
 	}
 	args = append(args, "--mcp-config", string(mcpConfig), "--strict-mcp-config", "--allowedTools", "mcp__teamup__*")
 	mode := "--session-id"

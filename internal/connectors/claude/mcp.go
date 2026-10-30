@@ -15,6 +15,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -104,7 +105,7 @@ type Connector struct {
 	managedReady        chan struct{}
 	managedStartError   error // published before managedReady closes
 	managedDeliveryRoom Room
-	managedLink         *managedLink
+	managedLink         *managedlink.Link
 	ownPort             *ownDeliveryPort
 	deliver             context.CancelFunc
 	deliverWG           sync.WaitGroup
@@ -602,7 +603,7 @@ func (connector *Connector) startDeliveries(room Room) error {
 		if !ok {
 			return errors.New("Claude room cannot run managed delivery")
 		}
-		if err := native.StartDelivery(&managedDeliveryPort{link: connector.managedLink, room: native}); err != nil {
+		if err := native.StartDelivery(connector.managedLink.Port(native, ManagedAdapterID, "Claude")); err != nil {
 			return err
 		}
 		connector.managedDeliveryRoom = room
@@ -1249,10 +1250,10 @@ func (connector *Connector) Run(ctx context.Context, input io.Reader, output io.
 }
 
 // RunManagedMCP attaches at process start, independently of model tool calls.
-func RunManagedMCP(parent context.Context, input io.Reader, output io.Writer, launch ManagedLaunch) error {
+func RunManagedMCP(parent context.Context, input io.Reader, output io.Writer, launch managedlink.Launch) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	link, err := openManagedLink(ctx, launch)
+	link, err := managedlink.Open(ctx, launch)
 	if err != nil {
 		return err
 	}

@@ -1,4 +1,4 @@
-package claude
+package managedlink
 
 import (
 	"bufio"
@@ -22,34 +22,32 @@ import (
 	"github.com/google/uuid"
 )
 
-const managedSubjectNamespace = "claude-code-session-v1"
 const managedLinkMaximumFrame = 524288
 const managedLinkTimeout = 30 * time.Second
 
 var managedNoncePattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// ManagedLaunch is the host's environment, never room bootstrap authority.
-type ManagedLaunch struct{ Socket, Member, Nonce, Subject string }
+// Launch is the host's environment, never room bootstrap authority.
+type Launch struct{ Socket, Member, Nonce, Namespace, Subject string }
 
-// ManagedLaunchFromEnvironment validates the complete launch before doing I/O.
-func ManagedLaunchFromEnvironment(getenv func(string) string) (ManagedLaunch, error) {
+// FromEnvironment validates the complete launch before doing I/O.
+func FromEnvironment(getenv func(string) string, namespace string, validSubject func(string) bool) (*Launch, error) {
+	if getenv("TEAMUP_MANAGED_LINK") == "" {
+		return nil, nil
+	}
 	variables := []string{"TEAMUP_MANAGED_LINK", "TEAMUP_MANAGED_MEMBER", "TEAMUP_MANAGED_NONCE", "TEAMUP_MANAGED_SUBJECT"}
 	values := make([]string, len(variables))
 	for i, variable := range variables {
 		values[i] = getenv(variable)
 		if values[i] == "" {
-			return ManagedLaunch{}, fmt.Errorf("Managed start is missing %s.", variable)
+			return nil, fmt.Errorf("Managed start is missing %s.", variable)
 		}
 	}
-	launch := ManagedLaunch{Socket: values[0], Member: values[1], Nonce: values[2]}
-	namespace, subject, ok := strings.Cut(values[3], ":")
-	canonical, err := canonicalSubject(subject)
-	if !ok || namespace != managedSubjectNamespace || err != nil || canonical != subject ||
-		identity.Validate(launch.Member, "mem") != nil || !managedNoncePattern.MatchString(launch.Nonce) ||
-		!filepath.IsAbs(launch.Socket) || filepath.Clean(launch.Socket) != launch.Socket {
-		return ManagedLaunch{}, errors.New("Managed start has invalid launch variables.")
+	ns, subject, ok := strings.Cut(values[3], ":")
+	launch := &Launch{Socket: values[0], Member: values[1], Nonce: values[2], Namespace: ns, Subject: subject}
+	if !ok || ns != namespace || validSubject == nil || !validSubject(subject) || identity.Validate(launch.Member, "mem") != nil || !managedNoncePattern.MatchString(launch.Nonce) || !filepath.IsAbs(launch.Socket) || filepath.Clean(launch.Socket) != launch.Socket {
+		return nil, errors.New("Managed start has invalid launch variables.")
 	}
-	launch.Subject = subject
 	return launch, nil
 }
 
@@ -74,7 +72,7 @@ type pendingLanding struct {
 
 // managedLink has one reader and serializes writes. A single in-flight landing
 // belongs to the shared delivery actor; this transport keeps no delivery ledger.
-type managedLink struct {
+type Link struct {
 	conn             *net.UnixConn
 	writeMu          sync.Mutex
 	mu               sync.Mutex
@@ -85,7 +83,7 @@ type managedLink struct {
 	stopCancellation func() bool
 }
 
-func openManagedLink(ctx context.Context, launch ManagedLaunch) (*managedLink, error) {
+func Open(ctx context.Context, launch Launch) (*Link, error) {
 	if err := validateDriverSocket(launch.Socket); err != nil {
 		return nil, err
 	}
@@ -94,7 +92,7 @@ func openManagedLink(ctx context.Context, launch ManagedLaunch) (*managedLink, e
 		return nil, err
 	}
 	conn := connection.(*net.UnixConn)
-	link := &managedLink{conn: conn, done: make(chan struct{}), readerDone: make(chan struct{})}
+	link := &Link{conn: conn, done: make(chan struct{}), readerDone: make(chan struct{})}
 	link.stopCancellation = context.AfterFunc(ctx, link.close)
 	failed := true
 	defer func() {
@@ -152,7 +150,7 @@ func readManagedLinkFrame(reader *bufio.Reader) (managedLinkFrame, error) {
 	return frame, nil
 }
 
-func (link *managedLink) read(reader *bufio.Reader) {
+func (link *Link) read(reader *bufio.Reader) {
 	defer close(link.readerDone)
 	defer link.close()
 	for {
@@ -176,16 +174,17 @@ func (link *managedLink) read(reader *bufio.Reader) {
 	}
 }
 
-func (link *managedLink) close() {
+func (link *Link) close() {
 	link.closeOnce.Do(func() { close(link.done); _ = link.conn.Close() })
 }
-func (link *managedLink) Close() {
+func (link *Link) Close() error {
 	link.close()
 	link.stopCancellation()
 	<-link.readerDone
+	return nil
 }
 
-func (link *managedLink) write(ctx context.Context, frame managedLinkFrame) (bool, error) {
+func (link *Link) write(ctx context.Context, frame managedLinkFrame) (bool, error) {
 	encoded, err := json.Marshal(frame)
 	if err != nil || len(encoded) > managedLinkMaximumFrame {
 		return false, errors.New("Managed link frame is too large.")
@@ -233,16 +232,12 @@ func (link *managedLink) write(ctx context.Context, frame managedLinkFrame) (boo
 	return true, nil
 }
 
-func (link *managedLink) joined(ctx context.Context) error {
+func (link *Link) Joined(ctx context.Context) error {
 	_, err := link.write(ctx, managedLinkFrame{Type: "joined"})
 	return err
 }
-func (link *managedLink) connection(ctx context.Context, connected bool) error {
-	state := "lost"
-	if connected {
-		state = "connected"
-	}
-	_, err := link.write(ctx, managedLinkFrame{Type: "status", Room: state})
+func (link *Link) Status(ctx context.Context, room string) error {
+	_, err := link.write(ctx, managedLinkFrame{Type: "status", Room: room})
 	return err
 }
 
@@ -254,7 +249,7 @@ func managedLandFrame(prompt connectorchat.Prompt, urgent bool, request string) 
 	return managedLinkFrame{Type: "land", RequestID: request, BatchID: prompt.BatchID, Priority: priority, Prompt: prompt.Text}
 }
 
-func (link *managedLink) land(ctx context.Context, prompt connectorchat.Prompt, urgent bool) localroom.DeliveryResult {
+func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent bool, appName string) localroom.DeliveryResult {
 	ctx, cancel := context.WithTimeout(ctx, managedLinkTimeout)
 	defer cancel()
 	pending := &pendingLanding{id: uuid.NewString(), result: make(chan managedLinkFrame, 1)}
@@ -284,7 +279,7 @@ func (link *managedLink) land(ctx context.Context, prompt connectorchat.Prompt, 
 		if frame.ReceiptState == "queued" {
 			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
 		}
-		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: fmt.Errorf("Claude didn't accept the mail: %s", frame.Reason)}
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: fmt.Errorf("%s didn't accept the mail: %s", appName, frame.Reason)}
 	}
 	select {
 	case frame := <-pending.result:
@@ -304,12 +299,13 @@ func (link *managedLink) land(ctx context.Context, prompt connectorchat.Prompt, 
 }
 
 type managedDeliveryPort struct {
-	link *managedLink
-	room interface{ OwnMember() connectorchat.Member }
+	link          *Link
+	room          interface{ OwnMember() connectorchat.Member }
+	name, appName string
 }
 
 func (*managedDeliveryPort) ReplayMode() localroom.ReplayMode { return localroom.ReplayNewID }
-func (*managedDeliveryPort) Name() string                     { return "claude-stream-json" }
+func (port *managedDeliveryPort) Name() string                { return port.name }
 func (*managedDeliveryPort) Capacity() int64                  { return managedLinkMaximumFrame }
 func (*managedDeliveryPort) EncodedSize(prompt connectorchat.Prompt) int {
 	encoded, _ := json.Marshal(managedLandFrame(prompt, false, "00000000-0000-4000-8000-000000000000"))
@@ -320,8 +316,12 @@ func (port *managedDeliveryPort) State() localroom.DeliveryAppState {
 	return localroom.DeliveryAppState{Busy: worker == nil || worker.State != "running" || worker.SubState == nil || *worker.SubState != "idle", CanSteer: false}
 }
 func (port *managedDeliveryPort) Submit(ctx context.Context, prompt connectorchat.Prompt, urgent bool) localroom.DeliveryResult {
-	return port.link.land(ctx, prompt, urgent)
+	return port.link.land(ctx, prompt, urgent, port.appName)
 }
 func (*managedDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused}
+}
+
+func (link *Link) Port(room interface{ OwnMember() connectorchat.Member }, name, appName string) localroom.DeliveryPort {
+	return &managedDeliveryPort{link: link, room: room, name: name, appName: appName}
 }

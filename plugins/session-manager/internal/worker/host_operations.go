@@ -80,7 +80,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		if err := json.Unmarshal(w.TemplateJSON, &template); err != nil {
 			return true, err
 		}
-		subject, err := a.app.Create(ctx, w.Folder, template)
+		subject, err := a.app.Create(ctx, w.Folder, template, value(w.Model), w.Effort)
 		effectErr = err
 		if err == nil {
 			w.SubjectNamespace = &subject.Namespace

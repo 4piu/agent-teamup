@@ -35,7 +35,7 @@ func (*serviceApp) ID() string { return "claude-stream-json" }
 func (*serviceApp) Capabilities(context.Context) (adapter.Capabilities, error) {
 	return adapter.Capabilities{Models: []adapter.ModelChoice{{Model: "requested"}}, RemoveOptions: []string{"keep"}}, nil
 }
-func (*serviceApp) Create(context.Context, string, map[string]json.RawMessage) (adapter.Subject, error) {
+func (*serviceApp) Create(context.Context, string, map[string]json.RawMessage, string, adapter.Effort) (adapter.Subject, error) {
 	return adapter.Subject{Namespace: claudeadapter.Namespace, Value: uuid.NewString()}, nil
 }
 func (*serviceApp) Adopt(context.Context, string) (adapter.Subject, string, error) {

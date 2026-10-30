@@ -20,6 +20,12 @@ type HostRoom interface {
 func (a *Actor) workerReport() teamup.WorkerReport {
 	w := a.worker
 	r := teamup.WorkerReport{Adapter: w.Adapter, State: w.State, SubState: w.SubState, Reason: w.Reason, Model: w.Model, Effort: w.Effort, Context: a.observedContext, Quota: a.quota}
+	if w.LaunchNonce != nil {
+		r.Autocompact = "auto"
+		if w.LaunchAutocompact != nil {
+			r.Autocompact = *w.LaunchAutocompact
+		}
+	}
 	if r.Quota == nil {
 		r.Quota = []teamup.WorkerQuota{}
 	}

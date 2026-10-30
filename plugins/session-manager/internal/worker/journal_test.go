@@ -57,7 +57,7 @@ func (room *fakeRebindRoom) send(_ context.Context, route string, body json.RawM
 	return nil
 }
 
-var testRebindBody = json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null,"reason":null,"model":null,"effort":null,"context":null,"quota":[],"recovering_since":null,"rebind":{"command_id":"cmd_0123456789abcdefghjkmnpqrs","subject":{"namespace":"claude","value":"new"}} }`)
+var testRebindBody = json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"quota":[],"recovering_since":null,"rebind":{"command_id":"cmd_0123456789abcdefghjkmnpqrs","subject":{"namespace":"claude","value":"new"}} }`)
 
 func TestRoomCommitCrashAndLostAnswerOracle(t *testing.T) {
 	// Use the real pinned report shape for the fake-room crash oracle.

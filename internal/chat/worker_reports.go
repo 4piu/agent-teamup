@@ -52,6 +52,7 @@ type WorkerQuota struct {
 }
 
 type WorkerReport struct {
+	Autocompact     any            `json:"autocompact"`
 	Adapter         string         `json:"adapter"`
 	State           string         `json:"state"`
 	SubState        *string        `json:"sub_state"`
@@ -66,19 +67,21 @@ type WorkerReport struct {
 
 // Worker is the display-only projection of the latest accepted report.
 type Worker struct {
-	Adapter    string         `json:"adapter"`
-	State      string         `json:"state"`
-	SubState   *string        `json:"sub_state"`
-	Reason     *string        `json:"reason"`
-	HostID     string         `json:"host_id"`
-	Model      *string        `json:"model"`
-	Effort     *string        `json:"effort"`
-	Context    *WorkerContext `json:"context"`
-	Quota      []WorkerQuota  `json:"quota"`
-	ReportedAt time.Time      `json:"reported_at"`
+	Autocompact any            `json:"autocompact"`
+	Adapter     string         `json:"adapter"`
+	State       string         `json:"state"`
+	SubState    *string        `json:"sub_state"`
+	Reason      *string        `json:"reason"`
+	HostID      string         `json:"host_id"`
+	Model       *string        `json:"model"`
+	Effort      *string        `json:"effort"`
+	Context     *WorkerContext `json:"context"`
+	Quota       []WorkerQuota  `json:"quota"`
+	ReportedAt  time.Time      `json:"reported_at"`
 }
 
 type workerReportDetail struct {
+	Autocompact     any            `json:"autocompact"`
 	Model           *string        `json:"model"`
 	Effort          *string        `json:"effort"`
 	Context         *WorkerContext `json:"context"`
@@ -97,13 +100,24 @@ type WorkerCandidate struct {
 	Folder       string `json:"folder"`
 }
 
+type AdapterActionCapabilities struct {
+	Compact     bool `json:"compact"`
+	StopTask    bool `json:"stop_task"`
+	ChangeModel bool `json:"change_model"`
+}
+type AutocompactRange struct {
+	Min int64 `json:"min"`
+	Max int64 `json:"max"`
+}
 type AdapterCapabilities struct {
-	Adapter       string              `json:"adapter"`
-	Models        []WorkerModelChoice `json:"models"`
-	DefaultModel  *string             `json:"default_model"`
-	DefaultEffort *string             `json:"default_effort"`
-	RemoveOptions []string            `json:"remove_options"`
-	Candidates    []WorkerCandidate   `json:"candidates"`
+	Capabilities  AdapterActionCapabilities `json:"capabilities"`
+	Autocompact   *AutocompactRange         `json:"autocompact,omitempty"`
+	Adapter       string                    `json:"adapter"`
+	Models        []WorkerModelChoice       `json:"models"`
+	DefaultModel  *string                   `json:"default_model"`
+	DefaultEffort *string                   `json:"default_effort"`
+	RemoveOptions []string                  `json:"remove_options"`
+	Candidates    []WorkerCandidate         `json:"candidates"`
 }
 
 type CapabilityReport struct {
@@ -210,7 +224,7 @@ func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host Host
 				return err
 			}
 		}
-		detail, err := json.Marshal(workerReportDetail{report.Model, report.Effort, report.Context, report.Quota, report.RecoveringSince})
+		detail, err := json.Marshal(workerReportDetail{report.Autocompact, report.Model, report.Effort, report.Context, report.Quota, report.RecoveringSince})
 		if err != nil {
 			return err
 		}
@@ -295,6 +309,7 @@ func projectWorker(ctx context.Context, database queryer, memberID string) (*Wor
 	}
 	worker.Model, worker.Effort, worker.Quota = detail.Model, detail.Effort, detail.Quota
 	worker.Context = detail.Context
+	worker.Autocompact = detail.Autocompact
 	worker.ReportedAt = time.UnixMicro(reported).UTC()
 	return &worker, nil
 }

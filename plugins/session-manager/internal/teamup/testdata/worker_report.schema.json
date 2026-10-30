@@ -74,7 +74,7 @@
             },
             "message": {
               "type": "string",
-              "description": "Exact texts. no_host `No worker host is connected.` · host_not_connected `The host <name> isn't connected.` · name_taken `A member called <name> already exists.` · input_invalid: the D-R8 text for the failing input · unknown_value `Unknown <host|template>: <value>.` · member_removed `The worker was removed.` · byoc_worker `This agent runs outside Teamup. Start or stop it in its own app.` · host_offline `The worker's host is offline.` · conversation_in_room `This conversation is already in the room as <name>.` · adapter_unavailable `The host <name> can't run <App> workers.` · input_invalid for a template/adapter mismatch `The template <template> is for <App>, not <App2>.` · subject_conflict `This worker is already on another conversation.` · rebind_invalid `That command can't change this worker's conversation.` · result_conflict `This command already has a different result.` · not_this_host `This command was sent to another host.`\n"
+              "description": "Exact texts. no_host `No worker host is connected.` \u00b7 host_not_connected `The host <name> isn't connected.` \u00b7 name_taken `A member called <name> already exists.` \u00b7 input_invalid: the D-R8 text for the failing input \u00b7 unknown_value `Unknown <host|template>: <value>.` \u00b7 member_removed `The worker was removed.` \u00b7 byoc_worker `This agent runs outside Teamup. Start or stop it in its own app.` \u00b7 host_offline `The worker's host is offline.` \u00b7 conversation_in_room `This conversation is already in the room as <name>.` \u00b7 adapter_unavailable `The host <name> can't run <App> workers.` \u00b7 input_invalid for a template/adapter mismatch `The template <template> is for <App>, not <App2>.` \u00b7 subject_conflict `This worker is already on another conversation.` \u00b7 rebind_invalid `That command can't change this worker's conversation.` \u00b7 result_conflict `This command already has a different result.` \u00b7 not_this_host `This command was sent to another host.`\n"
             }
           }
         }
@@ -122,7 +122,8 @@
         "model",
         "effort",
         "display_name",
-        "description"
+        "description",
+        "autocompact"
       ],
       "properties": {
         "host": {
@@ -160,6 +161,9 @@
         "description": {
           "type": "string",
           "maxLength": 4096
+        },
+        "autocompact": {
+          "$ref": "#/$defs/Autocompact"
         }
       }
     },
@@ -173,7 +177,8 @@
         "adapter",
         "conversation",
         "display_name",
-        "description"
+        "description",
+        "autocompact"
       ],
       "properties": {
         "host": {
@@ -199,6 +204,9 @@
         "description": {
           "type": "string",
           "maxLength": 4096
+        },
+        "autocompact": {
+          "$ref": "#/$defs/Autocompact"
         }
       }
     },
@@ -241,11 +249,12 @@
             "compact",
             "change_model",
             "stop_task",
-            "remove"
+            "remove",
+            "change_autocompact"
           ]
         },
         "args": {
-          "description": "change_model {model, effort}; remove {conversation}; every other kind {} (an empty object).\n",
+          "description": "change_model {model, effort}; change_autocompact {autocompact}; remove {conversation}; every other kind {}.",
           "oneOf": [
             {
               "type": "object",
@@ -290,6 +299,18 @@
                   ]
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "autocompact"
+              ],
+              "properties": {
+                "autocompact": {
+                  "$ref": "#/$defs/Autocompact"
+                }
+              }
             }
           ]
         }
@@ -330,7 +351,8 @@
             "compact",
             "change_model",
             "stop_task",
-            "remove"
+            "remove",
+            "change_autocompact"
           ]
         },
         "args": {
@@ -459,7 +481,8 @@
             "compact",
             "change_model",
             "stop_task",
-            "remove"
+            "remove",
+            "change_autocompact"
           ]
         },
         "args": {
@@ -701,7 +724,8 @@
         "effort",
         "context",
         "quota",
-        "recovering_since"
+        "recovering_since",
+        "autocompact"
       ],
       "allOf": [
         {
@@ -859,6 +883,16 @@
               "$ref": "#/$defs/Subject"
             }
           }
+        },
+        "autocompact": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Autocompact"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -879,7 +913,8 @@
         "effort",
         "context",
         "quota",
-        "reported_at"
+        "reported_at",
+        "autocompact"
       ],
       "properties": {
         "adapter": {
@@ -986,6 +1021,16 @@
         },
         "reported_at": {
           "$ref": "#/$defs/Time"
+        },
+        "autocompact": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Autocompact"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -1015,7 +1060,8 @@
               "default_model",
               "default_effort",
               "remove_options",
-              "candidates"
+              "candidates",
+              "capabilities"
             ],
             "properties": {
               "adapter": {
@@ -1097,6 +1143,29 @@
                     }
                   }
                 }
+              },
+              "capabilities": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "compact",
+                  "stop_task",
+                  "change_model"
+                ],
+                "properties": {
+                  "compact": {
+                    "type": "boolean"
+                  },
+                  "stop_task": {
+                    "type": "boolean"
+                  },
+                  "change_model": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "autocompact": {
+                "$ref": "#/$defs/AutocompactRange"
               }
             }
           }
@@ -1145,6 +1214,35 @@
     "Events": {
       "description": "Stream events (D-R34), all payload-free hints. worker.state {resource_type member, resource_id <member_id>}; worker.command {resource_type member, resource_id <member_id>, correlation_id <command_id>}; host.updated {resource_type host, resource_id <host_id>}.\n",
       "type": "object"
+    },
+    "Autocompact": {
+      "oneOf": [
+        {
+          "const": "auto"
+        },
+        {
+          "type": "integer",
+          "minimum": 1
+        }
+      ]
+    },
+    "AutocompactRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     }
   }
 }

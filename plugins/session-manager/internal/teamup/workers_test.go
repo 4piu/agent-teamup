@@ -30,7 +30,7 @@ func workerClient(t *testing.T, transport roundTripFunc) *Client {
 // R-26: replay uses the persisted bytes, including whitespace and field order.
 // The transport does not re-encode a report or generate an idempotency key.
 func TestPutWorkerReportExactReplay(t *testing.T) {
-	body := json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null, "reason":null, "model":null, "effort":null, "context":null, "quota":[], "recovering_since":null, "rebind":{"command_id":"` + workerTestCommand + `","subject":{"namespace":"claude","value":"new"}} }`)
+	body := json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null, "reason":null, "model":null, "effort":null, "context":null, "autocompact":null, "quota":[], "recovering_since":null, "rebind":{"command_id":"` + workerTestCommand + `","subject":{"namespace":"claude","value":"new"}} }`)
 	validateWorkerWire(t, "WorkerReport", body)
 	count := 0
 	client := workerClient(t, func(req *http.Request) (*http.Response, error) {
@@ -176,7 +176,7 @@ func TestWorkerReportWireSchema(t *testing.T) {
 		if err := json.Unmarshal(data, &fields); err != nil {
 			t.Fatal(err)
 		}
-		keys := []string{"adapter", "state", "sub_state", "reason", "model", "effort", "context", "quota", "recovering_since"}
+		keys := []string{"adapter", "state", "sub_state", "reason", "model", "effort", "context", "autocompact", "quota", "recovering_since"}
 		if len(fields) != len(keys) {
 			t.Fatalf("fields=%v", fields)
 		}

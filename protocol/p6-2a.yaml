@@ -1,0 +1,96 @@
+# Interface for slice P6-2a (shared managed link, adapter capabilities, auto-compact limit, managed Codex).
+# Normative; method and rules in implementation/2026-10-30-p6-2a-codex-contract-claude.md.
+# Frozen at redesign 057c4955 (2026-10-30). Changes relative to interfaces/p6-1.yaml; everything not named is unchanged.
+# Evidence: logs/P6/native/p6-probes-20261030/RECORD.md (f6d1db02…), RECORD-2.md (29ba4841…), RECORD-3.md (59513aae…).
+version: "2026-10-30"
+openapi: 3.1.0
+components:
+  schemas:
+    Autocompact:
+      description: "R-45: `auto` (the app's own default) or a token count inside the adapter's reported range."
+      oneOf:
+        - {const: auto}
+        - {type: integer, minimum: 1}
+    AutocompactRange:
+      type: object
+      additionalProperties: false
+      required: [min, max]
+      properties:
+        min: {type: integer, minimum: 1}
+        max: {type: integer, minimum: 1}
+    AdapterCapabilities:   # CapabilityReport.adapters[] item; adds `capabilities` (required) and `autocompact` (optional)
+      changes_from: "p6-1.yaml CapabilityReport.adapters.items"
+      adds:
+        capabilities:
+          type: object
+          additionalProperties: false
+          required: [compact, stop_task, change_model]
+          properties:
+            compact: {type: boolean}
+            stop_task: {type: boolean}
+            change_model: {type: boolean}
+        autocompact: {$ref: '#/components/schemas/AutocompactRange', description: "omitted when the app has no such setting"}
+      values_this_slice:
+        claude-stream-json: {capabilities: {compact: false, stop_task: false, change_model: true}, autocompact: {min: 100000, max: 1000000}}
+        codex-app-server: {capabilities: {compact: true, stop_task: true, change_model: true}, autocompact: {min: 100000, max: 1000000}}
+    CreateArgs:
+      changes_from: "p6-1.yaml CreateArgs"
+      adds_required: {autocompact: {$ref: '#/components/schemas/Autocompact'}}
+    AddExistingArgs:
+      changes_from: "p6-1.yaml AddExistingArgs"
+      adds_required: {autocompact: {$ref: '#/components/schemas/Autocompact'}}
+    WorkerCommandRequest:
+      changes_from: "p6-1.yaml WorkerCommandRequest"
+      kind_enum_adds: [change_autocompact]
+      args_oneOf_adds:
+        - type: object
+          additionalProperties: false
+          required: [autocompact]
+          properties:
+            autocompact: {$ref: '#/components/schemas/Autocompact'}
+    WorkerCommand:
+      changes_from: "p6-1.yaml WorkerCommand"
+      kind_enum_adds: [change_autocompact]
+    HostCommand:
+      changes_from: "p6-1.yaml HostCommand"
+      kind_enum_adds: [change_autocompact]
+    WorkerReport:
+      changes_from: "p6-1.yaml WorkerReport"
+      adds_required:
+        autocompact:
+          description: "the value the running app was launched with; null when no app process runs"
+          oneOf:
+            - {$ref: '#/components/schemas/Autocompact'}
+            - {type: "null"}
+    Worker:
+      changes_from: "p6-1.yaml Worker (member document and live.member `worker`)"
+      adds_required:
+        autocompact: {description: "the latest report's `autocompact`, unchanged", oneOf: [{$ref: '#/components/schemas/Autocompact'}, {type: "null"}]}
+  refusals:   # host command results (state refused), exact text; <App> = Claude Code | Codex
+    autocompact_unsupported: "<App> doesn't let Teamup set when it compacts."
+    autocompact_range: "The auto-compact limit for <App> must be between <min> and <max> tokens."
+    codex_busy_land: "Codex is busy."   # land_result reason when a turn is active (method step L-2)
+    codex_create_timeout: "Codex didn't finish setting up the conversation."
+    codex_conversation_missing: "The conversation can't be opened. Clear it to start a new one, or remove the worker."   # existing R-23 text
+  done_texts:
+    change_autocompact: "Applies when the worker next starts."
+managed_link:   # host S/managedlink (renamed from S/claudedriver), frames UNCHANGED (protocol 1)
+  environment: [TEAMUP_MANAGED_LINK, TEAMUP_MANAGED_MEMBER, TEAMUP_MANAGED_NONCE, TEAMUP_MANAGED_SUBJECT]
+  subject_forms:
+    claude-stream-json: "claude-code-session-v1:<uuid>"
+    codex-app-server: "codex:<thread uuid>"
+codex_native:   # Codex 0.165 app-server, exact methods used (RECORD, RECORD-2, RECORD-3)
+  launch: "codex app-server [-c model_auto_compact_token_limit=<N>] --listen unix://<private socket>"
+  encoding: "the kept S/codex controller as it is: effort as config.model_reasoning_effort, approvalPolicy fixed never, settings and interrupt confirmed by its own notification and read"
+  create_thread: "thread/start via codex.StartOptions {CWD, Model, ReasoningEffort, Sandbox (template), BaseInstructions, Ephemeral:false}"
+  onboarding_turn: "turn/start {threadId, input:[{type:text, text:\"Teamup created this conversation. Reply with OK.\"}]}; wait for turn/completed (any status) ≤ 120 s"
+  resume: "thread/resume via codex.ResumeOptions {ThreadID, CWD, Sandbox (template), Model and ReasoningEffort when set, Config:{mcp_servers:{teamup:{command:<project>/.teamup/programs/core/teamup-core, args:[connector, codex, mcp, --managed], env:{the four TEAMUP_MANAGED_* from Launch.Env}}}}"
+  busy_idle: "turn/started → busy, turn/completed → idle (threadId, turn.id, turn.status); after attach, thread/read {threadId, includeTurns:true}: thread.status.type active → busy with the inProgress turn's id, else idle"
+  land: "turn/start {threadId, input text} only when idle (a turn/start during an active turn is admitted but its text is lost: RECORD-3 items 3, 8)"
+  stop_task: "turn/interrupt {threadId, turnId} → {}; then turn/completed status interrupted"
+  compact: "thread/compact/start {threadId} → {}"
+  model: "thread/settings/update {threadId, model, reasoningEffort} → {}; read back with thread/read"
+  archive: "thread/archive {threadId} → {}"
+  delete: "thread/delete {threadId} → {}"
+  candidates: "thread/list {cwd} paged, threads with a rollout only"
+  conversation_missing: "-32600 `no rollout found for thread id …` on thread/resume"

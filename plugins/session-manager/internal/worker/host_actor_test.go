@@ -28,7 +28,7 @@ type actorApp struct {
 
 func (a *actorApp) ID() string { return "claude-stream-json" }
 func (a *actorApp) Capabilities(context.Context) (adapter.Capabilities, error) {
-	return adapter.Capabilities{Compact: true, AbortTurn: true, RemoveOptions: []string{"keep", "delete"}}, nil
+	return adapter.Capabilities{ChangeModel: true, Compact: true, AbortTurn: true, RemoveOptions: []string{"keep", "delete"}}, nil
 }
 func (a *actorApp) Stop(context.Context, adapter.Subject) error {
 	if a.blockStop != nil {
@@ -46,7 +46,7 @@ func (a *actorApp) Compact(context.Context, adapter.Subject) error {
 	return a.err
 }
 func (a *actorApp) AbortTurn(context.Context, adapter.Subject) error { return a.err }
-func (a *actorApp) Create(context.Context, string, map[string]json.RawMessage) (adapter.Subject, error) {
+func (a *actorApp) Create(context.Context, string, map[string]json.RawMessage, string, adapter.Effort) (adapter.Subject, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.creates++

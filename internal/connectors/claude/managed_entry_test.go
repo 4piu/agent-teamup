@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 	"io"
 	"net"
 	"net/http"
@@ -141,12 +142,12 @@ func TestManagedEntryAttachesBeforeAnyToolCall(t *testing.T) {
 func TestManagedLaunchRequiresHostSubjectNamespace(t *testing.T) {
 	values := map[string]string{"TEAMUP_MANAGED_LINK": "/tmp/host-link.sock", "TEAMUP_MANAGED_MEMBER": testManagedMember, "TEAMUP_MANAGED_NONCE": strings.Repeat("a", 64), "TEAMUP_MANAGED_SUBJECT": managedSubjectNamespace + ":" + testSessionID}
 	get := func(key string) string { return values[key] }
-	if launch, err := ManagedLaunchFromEnvironment(get); err != nil || launch.Subject != testSessionID {
+	if launch, err := managedlink.FromEnvironment(get, managedSubjectNamespace, func(s string) bool { v, e := canonicalSubject(s); return e == nil && v == s }); err != nil || launch.Subject != testSessionID {
 		t.Fatalf("launch=%+v err=%v", launch, err)
 	}
 	for _, subject := range []string{"claude:" + testSessionID, "claude-code-session-v1:invalid"} {
 		values["TEAMUP_MANAGED_SUBJECT"] = subject
-		if _, err := ManagedLaunchFromEnvironment(get); err == nil {
+		if _, err := managedlink.FromEnvironment(get, managedSubjectNamespace, func(s string) bool { v, e := canonicalSubject(s); return e == nil && v == s }); err == nil {
 			t.Fatal(fmt.Sprintf("accepted %s", subject))
 		}
 	}

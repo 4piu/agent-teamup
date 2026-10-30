@@ -68,7 +68,7 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 		natives = append(natives, n)
 		return n, nil
 	}}
-	s, err := a.Create(context.Background(), dir, nil)
+	s, err := a.Create(context.Background(), dir, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

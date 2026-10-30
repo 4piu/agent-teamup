@@ -20,7 +20,7 @@ func admitCommand(state, subState, reason, kind string, capabilityRefusal func(s
 // Errors here identify invalid internal inputs, not a native refusal.
 func commandRefusal(state, subState, reason, kind string) (string, error) {
 	switch kind {
-	case "start", "stop", "clear", "compact", "change_model", "stop_task", "remove":
+	case "start", "stop", "clear", "compact", "change_model", "change_autocompact", "stop_task", "remove":
 	default:
 		return "", fmt.Errorf("command %q has no worker state decision", kind)
 	}
@@ -48,7 +48,7 @@ func commandRefusal(state, subState, reason, kind string) (string, error) {
 	if state == "removed" {
 		return "The worker was removed.", nil
 	}
-	if kind == "remove" {
+	if kind == "remove" || kind == "change_autocompact" {
 		return "", nil
 	}
 	switch kind {

@@ -41,6 +41,7 @@ type WorkerQuota struct {
 // Nullable fields are required on the wire; only rebind may be omitted. Reason
 // is the R-23/R-25 display text, rather than an adapter classification code.
 type WorkerReport struct {
+	Autocompact     any            `json:"autocompact"`
 	Adapter         string         `json:"adapter"`
 	State           string         `json:"state"`
 	SubState        *string        `json:"sub_state"`
@@ -64,7 +65,18 @@ type WorkerCandidate struct {
 	Folder       string `json:"folder"`
 }
 
+type ActionCapabilities struct {
+	Compact     bool `json:"compact"`
+	StopTask    bool `json:"stop_task"`
+	ChangeModel bool `json:"change_model"`
+}
+type AutocompactRange struct {
+	Min int64 `json:"min"`
+	Max int64 `json:"max"`
+}
 type AdapterCapabilities struct {
+	Capabilities  ActionCapabilities  `json:"capabilities"`
+	Autocompact   *AutocompactRange   `json:"autocompact,omitempty"`
 	Adapter       string              `json:"adapter"`
 	Models        []WorkerModelChoice `json:"models"`
 	DefaultModel  *string             `json:"default_model"`

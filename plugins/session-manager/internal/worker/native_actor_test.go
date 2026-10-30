@@ -49,7 +49,7 @@ func (n *nativeActorApp) SetModel(_ context.Context, _ adapter.Subject, model st
 func (n *nativeActorApp) Capabilities(context.Context) (adapter.Capabilities, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return adapter.Capabilities{Models: append([]adapter.ModelChoice(nil), n.models...)}, nil
+	return adapter.Capabilities{ChangeModel: true, Models: append([]adapter.ModelChoice(nil), n.models...)}, nil
 }
 
 func TestClaudePendingModelRestartWaitsForJoinedOldPair(t *testing.T) {

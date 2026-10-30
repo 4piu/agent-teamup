@@ -166,9 +166,6 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 	if options.AppName == "" {
 		return nil, errors.New("adapter display name is required")
 	}
-	if options.CapabilityRefusal == nil && app.ID() == "claude-stream-json" {
-		options.CapabilityRefusal = claudeCapabilityRefusal
-	}
 	op, err := s.loadOperation(ctx, w.MemberID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -317,13 +314,7 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		if e.Landing.Nonce == "" || e.Landing.Nonce != value(a.worker.LaunchNonce) {
 			return errors.New("Managed link refused: stale launch.")
 		}
-		lander, ok := a.app.(interface {
-			Land(context.Context, string, string) error
-		})
-		if !ok {
-			return adapter.ErrUnsupported
-		}
-		return lander.Land(ctx, e.Landing.RequestID, e.Landing.Prompt)
+		return a.app.Land(ctx, e.Landing.RequestID, e.Landing.Prompt)
 	}
 	if e.Startup != nil && a.operation == nil {
 		w := cloneWorker(a.worker)
@@ -501,6 +492,11 @@ func (a *Actor) signalInput() {
 }
 func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) error {
 	w.UpdatedAtUS = a.options.Now().UTC().UnixMicro()
+	if w.LaunchNonce == nil {
+		w.LaunchAutocompact = nil
+	} else if !reflect.DeepEqual(w.LaunchNonce, a.worker.LaunchNonce) {
+		w.LaunchAutocompact = cloneInt64(w.Autocompact)
+	}
 	if err := a.store.save(ctx, &w, op); err != nil {
 		return err
 	}
@@ -513,7 +509,7 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	return nil
 }
 func reportStateChanged(old, next WorkerRecord) bool {
-	return old.State != next.State || !reflect.DeepEqual(old.SubState, next.SubState) || !reflect.DeepEqual(old.Reason, next.Reason) || !reflect.DeepEqual(old.Model, next.Model) || !reflect.DeepEqual(old.Effort, next.Effort) || !reflect.DeepEqual(old.RecoveringSinceUS, next.RecoveringSinceUS)
+	return !reflect.DeepEqual(old.LaunchNonce, next.LaunchNonce) || !reflect.DeepEqual(old.LaunchAutocompact, next.LaunchAutocompact) || old.State != next.State || !reflect.DeepEqual(old.SubState, next.SubState) || !reflect.DeepEqual(old.Reason, next.Reason) || !reflect.DeepEqual(old.Model, next.Model) || !reflect.DeepEqual(old.Effort, next.Effort) || !reflect.DeepEqual(old.RecoveringSinceUS, next.RecoveringSinceUS)
 }
 func cloneWorker(w WorkerRecord) WorkerRecord {
 	clone := func(p *string) *string {
@@ -534,6 +530,8 @@ func cloneWorker(w WorkerRecord) WorkerRecord {
 		x := *w.RecoveringSinceUS
 		w.RecoveringSinceUS = &x
 	}
+	w.Autocompact = cloneInt64(w.Autocompact)
+	w.LaunchAutocompact = cloneInt64(w.LaunchAutocompact)
 	w.TemplateJSON = append(json.RawMessage(nil), w.TemplateJSON...)
 	return w
 }
@@ -698,7 +696,7 @@ var operationSteps = map[string][]string{
 }
 
 func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
-	if _, ok := operationSteps[c.Kind]; !ok {
+	if _, ok := operationSteps[c.Kind]; !ok && c.Kind != "change_autocompact" {
 		return fmt.Errorf("unknown host command %q", c.Kind)
 	}
 	if c.ID == "" || !json.Valid(c.Args) {
@@ -712,11 +710,29 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 				reason = "conversation_unavailable"
 			}
 		}
+		var capsErr error
 		refusal, err := admitCommand(a.worker.State, value(a.worker.SubState), reason, c.Kind, func(kind string) string {
 			if a.options.CapabilityRefusal != nil {
 				return a.options.CapabilityRefusal(kind)
 			}
-			return ""
+			if kind == "change_model" {
+				var requested struct {
+					Model  string
+					Effort *string
+				}
+				if json.Unmarshal(c.Args, &requested) == nil && a.worker.Model != nil && *a.worker.Model == requested.Model && equalEffort(a.worker.Effort, requested.Effort) {
+					return ""
+				}
+			}
+			if kind != "compact" && kind != "stop_task" && kind != "change_model" {
+				return ""
+			}
+			caps, e := a.app.Capabilities(ctx)
+			capsErr = e
+			if e != nil {
+				return ""
+			}
+			return adapterCapabilityRefusal(caps, a.options.AppName, kind)
 		})
 		if err != nil {
 			return err
@@ -724,6 +740,12 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 		if refusal != "" {
 			return a.recordRefusal(ctx, c, refusal)
 		}
+		if capsErr != nil {
+			return a.recordRefusal(ctx, c, fmt.Sprintf("Couldn't read %s's models right now. Try again.", a.options.AppName))
+		}
+	}
+	if c.Kind == "change_autocompact" {
+		return a.changeAutocompact(ctx, c)
 	}
 	if c.Kind == "change_model" {
 		var args struct {
