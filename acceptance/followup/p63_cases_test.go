@@ -156,6 +156,31 @@ func (r *p63Room) sessionOf(member string) (string, bool) {
 	return subject, true
 }
 
+// hostRenewedAt is the host's last heartbeat renewal (microseconds since the
+// epoch) from a consistent VACUUM INTO copy of the room database.
+func (r *p63Room) hostRenewedAt() (int64, bool) {
+	live, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(r.f.teamup(), "data", "room.sqlite3"), RawQuery: "mode=ro"}).String())
+	if err != nil {
+		return 0, false
+	}
+	defer live.Close()
+	copyPath := filepath.Join(r.f.root, fmt.Sprintf("p63-hb-%d.sqlite3", time.Now().UnixNano()))
+	if _, err := live.Exec("VACUUM INTO ?", copyPath); err != nil {
+		return 0, false
+	}
+	defer os.Remove(copyPath)
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: copyPath, RawQuery: "mode=ro"}).String())
+	if err != nil {
+		return 0, false
+	}
+	defer db.Close()
+	var at int64
+	if db.QueryRow("SELECT last_renewed_at_us FROM plugin_service_sessions WHERE service_id = ? AND status = 'active'", r.hostID).Scan(&at) != nil {
+		return 0, false
+	}
+	return at, true
+}
+
 func (r *p63Room) session(member string) string {
 	r.f.t.Helper()
 	ses, ok := r.sessionOf(member)
@@ -709,14 +734,44 @@ func TestP63O12AddExisting(t *testing.T) {
 	// Alice (1cae916, 4a295c9): within one heartbeat interval (30 s) plus 16 s: one
 	// bounded 15 s read plus 1 s, the adapters read concurrently off the host loop.
 	// The room keeps the owner's real Claude history (realistic volume).
-	r.f.waitFor(46*time.Second, func() bool {
+	// Second oracle (Alice, 15:48): throughout the window the host's heartbeat keeps
+	// its interval. The room-side field the heartbeat writes is
+	// plugin_service_sessions.last_renewed_at_us of the host's active service session;
+	// every sample must be at most one heartbeat interval (30 s) + 2 s old, and it
+	// must advance during the window. The window is sampled for at least 35 s.
+	const heartbeat = 30 * time.Second
+	began := time.Now()
+	var first, last int64
+	for {
+		at, ok := r.hostRenewedAt()
+		if !ok {
+			t.Fatalf("fixture precondition: no active plugin_service_sessions row for the host %s", r.hostID)
+		}
+		if first == 0 {
+			first = at
+		}
+		last = at
+		if age := time.Since(time.UnixMicro(at)); age > heartbeat+2*time.Second {
+			t.Fatalf("P63_PRODUCT_FAILURE: heartbeat stalled: plugin_service_sessions.last_renewed_at_us is %s old (limit %s) %s into the window", age, heartbeat+2*time.Second, time.Since(began))
+		}
+		seen := false
 		for _, c := range r.adapters()["opencode-service"].Candidates {
 			if c.Conversation == ses {
-				return true
+				seen = true
 			}
 		}
-		return false
-	}, "the session in the OpenCode adapter's candidates")
+		if seen && time.Since(began) >= 35*time.Second {
+			break
+		}
+		if time.Since(began) > 46*time.Second {
+			t.Fatalf("timed out waiting for the session in the OpenCode adapter's candidates (seen=%v)", seen)
+		}
+		time.Sleep(time.Second)
+	}
+	if last <= first {
+		t.Fatalf("P63_PRODUCT_FAILURE: heartbeat never advanced in %s: last_renewed_at_us %d -> %d", time.Since(began), first, last)
+	}
+	t.Logf("O-12 heartbeat evidence: plugin_service_sessions.last_renewed_at_us advanced %d -> %d over %s, never older than %s", first, last, time.Since(began).Round(time.Second), heartbeat+2*time.Second)
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p63-o12", "args": map[string]any{
 		"host": r.hostID, "template": "opencode-worker", "adapter": "opencode-service", "conversation": ses, "display_name": "o12-worker", "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
