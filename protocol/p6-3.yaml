@@ -2,6 +2,7 @@
 # implementation/2026-10-30-p6-3-opencode-contract-claude.md. Frozen at redesign bf73e6be (2026-10-30).
 # Changes relative to interfaces/p6-2a.yaml; everything not named is unchanged. No route, event or stored record changes.
 # Change 2026-10-30: opencode_native states each call's response envelope (O-7 fixture read data.model at the top level, Bob msg_t5e14r2ay399apnmr2hxcscnw0; the first wording said every response was wrapped, but interrupt is flat, Rex msg_mjpd4z29j14avgy602pcgct094).
+# Change 2026-10-30: the MCP tool count is 24, because P5-2 (landed at 6add2d78) removed acknowledge from AddMailboxTools (Bob msg_fjr2z4pcphnznwm2qz6qp1k45w).
 # Evidence: logs/P6/native/p6-probes-20261030/RECORD.md §3-5; logs/P6-3/native/RECORD.md items 1-8; logs/P6-3/native-cwd/RECORD.md (d4a3f592…).
 version: "2026-10-30"
 components:
@@ -29,7 +30,7 @@ managed_link:
     opencode-service: "opencode:<ses id matching ^ses_[A-Za-z0-9]{16,128}$>"
 cli:
   managed_route: "teamup connector opencode mcp --managed"
-  mcp_server: {name: teamup-opencode, version: "1", tools: "status + connectorchat.AddMailboxTools (14, Leave included) + connectorchat.AddRoomAdminTools (10) = 25"}
+  mcp_server: {name: teamup-opencode, version: "1", tools: "status + connectorchat.AddMailboxTools (13 at redesign 6add2d78, Leave included; P5-2 removed acknowledge) + connectorchat.AddRoomAdminTools (10) = 24"}
 opencode_native:   # OpenCode 2.0.32, exact calls used
   launch: "opencode serve --stdio --hostname 127.0.0.1 --port 0 (cwd = worker folder); one JSON line {url}; Basic auth user opencode, password OPENCODE_PASSWORD"
   launch_env_worker:
