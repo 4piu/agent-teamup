@@ -672,7 +672,7 @@ func TestCopilotBridgeExitsWhenOutputReaderClosesBlackBox(t *testing.T) {
 	if err := peer.stdout.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = io.WriteString(peer.stdin, `{"version":1,"kind":"request","id":"ping-output-close","method":"bridge.ping"}`+"\n")
+	_, _ = io.WriteString(peer.stdin, `{"version":2,"kind":"request","id":"ping-output-close","method":"bridge.ping"}`+"\n")
 	_ = peer.stdin.Close()
 	done := make(chan error, 1)
 	go func() { done <- peer.command.Wait() }()
@@ -755,7 +755,7 @@ func assertCopilotBridgeRejected(t *testing.T, binary, projectPath, subject, wan
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q,"child_generation":1}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
+	hello := fmt.Sprintf(`{"version":2,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q,"child_generation":1}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
 	if _, err := io.WriteString(stdin, hello); err != nil {
 		t.Fatal(err)
 	}
@@ -786,7 +786,7 @@ func startCopilotBridgePeer(t *testing.T, binary, projectPath, subject string) *
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q,"child_generation":1}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
+	hello := fmt.Sprintf(`{"version":2,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q,"child_generation":1}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
 	if _, err := io.WriteString(stdin, hello); err != nil {
 		t.Fatal(err)
 	}
@@ -829,7 +829,7 @@ func (peer *copilotBridgePeer) request(t *testing.T, method string, payload any)
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := fmt.Sprintf(`{"version":1,"kind":"request","id":%q,"method":%q,"payload":%s}`+"\n", id, method, encodedPayload)
+	line := fmt.Sprintf(`{"version":2,"kind":"request","id":%q,"method":%q,"payload":%s}`+"\n", id, method, encodedPayload)
 	if _, err := io.WriteString(peer.stdin, line); err != nil {
 		t.Fatal(err)
 	}
@@ -933,7 +933,7 @@ func (peer *copilotBridgePeer) closeWithCleanupError(t *testing.T, want string) 
 	if peer.command == nil {
 		return
 	}
-	_, _ = io.WriteString(peer.stdin, `{"version":1,"kind":"goodbye"}`+"\n")
+	_, _ = io.WriteString(peer.stdin, `{"version":2,"kind":"goodbye"}`+"\n")
 	_ = peer.stdin.Close()
 	done := make(chan error, 1)
 	go func() { done <- peer.command.Wait() }()
