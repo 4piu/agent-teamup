@@ -304,7 +304,11 @@ test("Add agent stays unavailable during later host capability refreshes", async
   }
   const states = await page.evaluate(() => (window as unknown as {agentPollStates: string[]}).agentPollStates);
   expect(states.every((text) => text.includes(unavailable) && !text.includes("Loading…"))).toBe(true);
-  await expect(dialog.getByRole("combobox", {name: "Template", exact: true})).toHaveCount(0);
+  // R-46a fixed form at dev-notes c6cd7f8; Alice msg_20mgwacebxjmbq12th04r6mktc.
+  const template = dialog.getByRole("combobox", {name: "Template", exact: true});
+  await expect(template).toBeVisible();
+  await expect(template).toBeDisabled();
+  await expect(template.locator("option")).toHaveText(["Unavailable"]);
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

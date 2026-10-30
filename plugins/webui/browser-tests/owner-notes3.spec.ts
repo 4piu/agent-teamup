@@ -175,7 +175,8 @@ test("Message from the menu names the channel it goes to", async ({page}) => {
   await expect(page.getByRole("menuitem", {name: "Message Codex 01a0b89d in # global"})).toBeVisible();
 });
 
-test("without the session manager, Add agent says it is not installed, in one steady dialog", async ({page, request}) => {
+// R-46a at dev-notes c6cd7f8; Alice msg_20mgwacebxjmbq12th04r6mktc.
+test("without a connected host, Add agent shows its unavailable state in one steady dialog", async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await openPaired(page);
   await expectPageConnected(page);
@@ -189,7 +190,7 @@ test("without the session manager, Add agent says it is not installed, in one st
   expect(opened).toBe(true);
   await page.getByRole("button", {name: "Add agent"}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
   const dialog = page.getByRole("dialog", {name: "Create agent"});
-  await expect(dialog).toContainText("not installed in this project");
+  await expect(dialog.getByRole("status")).toHaveText("Managed agents are starting or not running. Check them in Settings.");
   await expect(dialog).not.toContainText("Turn them on in Settings.");
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => (window as unknown as {dialogOpens: number}).dialogOpens)).toBe(1);
