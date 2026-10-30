@@ -1,0 +1,39 @@
+{
+  "base": "057c49558ef11e835a6d5eff0ec115af0585489e",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "boxes": {
+    "channels": {
+      "x": 0,
+      "y": 45,
+      "width": 256,
+      "height": 755
+    },
+    "members": {
+      "x": 900,
+      "y": 45,
+      "width": 380,
+      "height": 755
+    },
+    "main": {
+      "x": 261.59375,
+      "y": 45,
+      "width": 632.8125,
+      "height": 755
+    },
+    "channelsSeparator": {
+      "x": 246.796875,
+      "y": 45,
+      "width": 24,
+      "height": 755
+    },
+    "membersSeparator": {
+      "x": 885.203125,
+      "y": 45,
+      "width": 24,
+      "height": 755
+    }
+  }
+}
