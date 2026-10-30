@@ -3,7 +3,6 @@ package hostservice
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
@@ -50,7 +49,7 @@ func TestReserveCapabilityReaderExpires(t *testing.T) {
 	c := teamup.HostCommand{Kind: "add_existing", Args: json.RawMessage(`{"host":"host","template":"template","adapter":"codex-app-server","conversation":"thread","autocompact":"auto"}`)}
 	started := time.Now()
 	_, err := reserveWorker(context.Background(), c, d, map[string]Factory{config.CodexAdapterID: func() adapter.Adapter { return a }}, "host")
-	if !errors.Is(err, context.DeadlineExceeded) {
+	if err == nil || err.Error() != "Codex isn't available: Couldn't read Codex's models." {
 		t.Fatalf("stalled reader: %v", err)
 	}
 	if elapsed := time.Since(started); elapsed > 17*time.Second {

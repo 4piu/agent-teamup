@@ -146,7 +146,7 @@ func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 func TestHTTPCapabilityReportValidatesShapeWithoutAppCatalog(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := installHTTPWorkerHost(t, fixture)
-	valid := `{"default_folder":"/fixture","adapters":[{"adapter":"claude-stream-json","models":[{"model":"unlisted-model","efforts":["custom"]}],"default_model":null,"default_effort":null,"remove_options":["keep"],"capabilities":{"compact":false,"stop_task":false,"change_model":true},"candidates":[{"conversation":"conv","title":"Title","folder":"/remote"}]}]}`
+	valid := `{"default_folder":"/fixture","adapters":[{"adapter":"claude-stream-json","available":true,"models":[{"model":"unlisted-model","efforts":["custom"]}],"default_model":null,"default_effort":null,"remove_options":["keep"],"capabilities":{"compact":false,"stop_task":false,"change_model":true},"candidates":[{"conversation":"conv","title":"Title","folder":"/remote"}]}]}`
 	if response := fixture.request(http.MethodPut, "/v1/hosts/self", valid, handle, nil); response.Code != 204 {
 		t.Fatalf("shape-valid report: %d %s", response.Code, response.Body)
 	}

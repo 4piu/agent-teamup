@@ -75,14 +75,16 @@ type AutocompactRange struct {
 	Max int64 `json:"max"`
 }
 type AdapterCapabilities struct {
-	Capabilities  ActionCapabilities  `json:"capabilities"`
-	Autocompact   *AutocompactRange   `json:"autocompact,omitempty"`
-	Adapter       string              `json:"adapter"`
-	Models        []WorkerModelChoice `json:"models"`
-	DefaultModel  *string             `json:"default_model"`
-	DefaultEffort *string             `json:"default_effort"`
-	RemoveOptions []string            `json:"remove_options"`
-	Candidates    []WorkerCandidate   `json:"candidates"`
+	Available         bool                `json:"available"`
+	UnavailableReason string              `json:"unavailable_reason,omitempty"`
+	Capabilities      ActionCapabilities  `json:"capabilities"`
+	Autocompact       *AutocompactRange   `json:"autocompact,omitempty"`
+	Adapter           string              `json:"adapter"`
+	Models            []WorkerModelChoice `json:"models"`
+	DefaultModel      *string             `json:"default_model"`
+	DefaultEffort     *string             `json:"default_effort"`
+	RemoveOptions     []string            `json:"remove_options"`
+	Candidates        []WorkerCandidate   `json:"candidates"`
 }
 
 type HostCapabilityReport struct {

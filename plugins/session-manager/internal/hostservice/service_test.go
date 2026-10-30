@@ -284,7 +284,7 @@ func TestCreateModelDisappearedFailsBeforeReserveOrLaunch(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
 	result := receive(t, room.results)
-	if result.Outcome != "failed" || result.Text != "Claude Code doesn't offer the model vanished. Choose one of the models it lists." {
+	if result.Outcome != "refused" || result.Text != "Claude Code doesn't offer the model vanished. Choose one of the models it lists." {
 		t.Fatal(result)
 	}
 	select {
@@ -403,7 +403,7 @@ func nextCaps(t *testing.T, r *refreshRoom, done <-chan error) teamup.HostCapabi
 func TestCapabilityFailureAtStartupIsNonfatalAndRetriesHeartbeat(t *testing.T) {
 	r, p, done, _, logs := startRefreshService(t, context.DeadlineExceeded)
 	first := nextCaps(t, r, done)
-	if len(first.Adapters) != 0 {
+	if len(first.Adapters) != 1 || len(first.Adapters[0].Models) != 0 {
 		t.Fatal("failed adapter advertised without previous success", first)
 	}
 	_ = receive(t, r.watch)
@@ -414,7 +414,7 @@ func TestCapabilityFailureAtStartupIsNonfatalAndRetriesHeartbeat(t *testing.T) {
 	if len(recovered.Adapters) != 1 || recovered.Adapters[0].Models[0].Model != "initial" {
 		t.Fatal(recovered)
 	}
-	if !strings.Contains(logs.String(), "Couldn't read Claude Code's models: context deadline exceeded. Creating Claude Code workers is unavailable until it works.") {
+	if !strings.Contains(logs.String(), "Couldn't read Claude Code's models: context deadline exceeded") {
 		t.Fatal(logs.String())
 	}
 }
@@ -441,7 +441,7 @@ func TestConfigurationWakeFailuresKeepHostAndRetry(t *testing.T) {
 			// Observe the injected refresh failure before restoring the dependency.
 			deadline := time.NewTimer(3 * time.Second)
 			defer deadline.Stop()
-			for !strings.Contains(logs.String(), map[string]string{"probe": "Keeping the previous list.", "context": "context unavailable", "apply": "Host configuration"}[failure]) {
+			for !strings.Contains(logs.String(), map[string]string{"probe": "Couldn't read Claude Code's models:", "context": "context unavailable", "apply": "Host configuration"}[failure]) {
 				select {
 				case e := <-done:
 					t.Fatalf("host exited: %v", e)
@@ -450,11 +450,13 @@ func TestConfigurationWakeFailuresKeepHostAndRetry(t *testing.T) {
 				case <-time.After(time.Millisecond):
 				}
 			}
-			// A failed probe retains the old catalog instead of publishing an empty one.
+			// A failed probe publishes an unavailable entry, without stale models.
 			if failure == "probe" {
 				select {
 				case c := <-r.caps:
-					t.Fatal("failed probe replaced previous catalog", c)
+					if len(c.Adapters) != 1 || len(c.Adapters[0].Models) != 0 {
+						t.Fatal("stale model report", c)
+					}
 				default:
 				}
 			}
@@ -631,7 +633,7 @@ func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
 	if stops != 0 {
 		t.Fatal("refresh stopped the running app", stops)
 	}
-	if !strings.Contains(logs.String(), "Keeping the previous list.") {
+	if !strings.Contains(logs.String(), "Couldn't read Claude Code's models:") {
 		t.Fatal(logs.String())
 	}
 	p.probeMu.Lock()
@@ -648,7 +650,7 @@ func TestUnopenableAdoptFailsWithConversationText(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
 	result := receive(t, room.results)
-	if result.Outcome != "failed" || result.Text != "The conversation unopenable can't be opened." {
+	if result.Outcome != "refused" || result.Text != "The conversation unopenable can't be opened." {
 		t.Errorf("result=%+v", result)
 	}
 	select {
@@ -661,4 +663,11 @@ func TestUnopenableAdoptFailsWithConversationText(t *testing.T) {
 	if err := receive(t, done); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (*serviceApp) Static() adapter.Capabilities {
+	return adapter.Capabilities{RemoveOptions: []string{"keep"}}
+}
+func (*serviceApp) Candidates(context.Context) ([]adapter.Candidate, error) {
+	return []adapter.Candidate{}, nil
 }

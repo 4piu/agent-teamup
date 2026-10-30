@@ -8,7 +8,7 @@ import { RoomController } from "./state";
 import type { RoomTransport } from "./transport";
 import { TransportResponseLostError } from "./transport";
 import type { HostAdapter, WorkerCommand, WorkerHost } from "./types";
-const adapter: HostAdapter = { adapter: "claude-stream-json", models: [{ model: "listed", efforts: ["high", "low"] }], default_model: "listed", default_effort: "high", remove_options: ["keep"], candidates: [{ conversation: "native_1", title: "Existing work", folder: "/native" }] };
+const adapter: HostAdapter = { adapter: "claude-stream-json", available: true, models: [{ model: "listed", efforts: ["high", "low"] }], default_model: "listed", default_effort: "high", remove_options: ["keep"], candidates: [{ conversation: "native_1", title: "Existing work", folder: "/native" }] };
 const host: WorkerHost = { host_id: "svc_h", display_name: "Local", report: { default_folder: "/project", adapters: [adapter] }, reported_at: "2026-10-29T14:00:00Z" };
 const templates = { second: { adapter: "claude-stream-json", model: "listed", reasoning_effort: "high" }, first: { adapter: "codex-app-server", model: "other" } };
 const command: WorkerCommand = { command_id: "wcmd_a", member_id: "mem_a", kind: "create", args: {}, sender: { kind: "operator", member_id: null }, state: "pending", result_text: null, created_at: "2026-10-29T14:00:00Z", finished_at: null };

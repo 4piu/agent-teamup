@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -145,45 +146,14 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		return err
 	}
 	defer link.Close()
-	failedCapabilityApp := ""
-	capability := func() (teamup.HostCapabilityReport, error) {
-		report := teamup.HostCapabilityReport{DefaultFolder: base.Workspace, Adapters: []teamup.AdapterCapabilities{}}
-		ids := make([]string, 0, len(factories))
-		for id := range factories {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			probe, cancel := context.WithTimeout(ctx, 15*time.Second)
-			caps, err := factories[id]().Capabilities(probe)
-			if err == nil {
-				err = probe.Err()
-			}
-			cancel()
-			if err != nil {
-				failedCapabilityApp = appName(id)
-				return teamup.HostCapabilityReport{}, fmt.Errorf("Couldn't read %s's models: %w", appName(id), err)
-			}
-			report.Adapters = append(report.Adapters, capabilityReport(id, caps))
-		}
-		return report, nil
-	}
 	caps := teamup.HostCapabilityReport{DefaultFolder: base.Workspace, Adapters: []teamup.AdapterCapabilities{}}
-	haveCaps, capabilityPending := false, false
+	capabilityPending := false
 	readCapabilities := func() bool {
-		next, e := capability()
-		capabilityPending = e != nil
-		if e != nil {
-			suffix := fmt.Sprintf("Creating %s workers is unavailable until it works.", failedCapabilityApp)
-			if haveCaps {
-				suffix = "Keeping the previous list."
-			}
-			log.Printf("%v. %s", e, suffix)
-			return false
-		}
-		caps, haveCaps = next, true
+		caps, capabilityPending = readAdapterCapabilities(ctx, base.Workspace, factories)
 		return true
 	}
+	refreshCandidates := func() bool { return readAdapterCandidates(ctx, &caps, factories) }
+
 	readCapabilities()
 	if err = host.Connect(ctx, caps); err != nil {
 		return err
@@ -310,7 +280,8 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 				if readCapabilities() {
 					publishCapabilities()
 				}
-			} else if capabilityReportPending {
+			}
+			if refreshCandidates() || capabilityReportPending {
 				publishCapabilities()
 			}
 			if err = room.Publish(ctx, true, nil); err != nil {
@@ -388,7 +359,8 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 	}
 	cancel()
 	if err != nil {
-		return worker.WorkerRecord{}, err
+		log.Printf("Couldn't read %s's models: %v", appName(p.Adapter), err)
+		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("%s isn't available: Couldn't read %s's models.", appName(p.Adapter), appName(p.Adapter)))
 	}
 	limit, err := worker.ValidateAutocompact(caps, appName(p.Adapter), args.Autocompact)
 	if err != nil {
@@ -437,7 +409,7 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 	return worker.WorkerRecord{MemberID: c.MemberID, Adapter: p.Adapter, Folder: args.Folder, Autocompact: limit, TemplateID: args.Template, TemplateJSON: append(json.RawMessage(nil), d.Templates[args.Template]...), Model: model, Effort: args.Effort, RunSwitch: "run", State: "starting", CreatedAtUS: now, UpdatedAtUS: now}, nil
 }
 func capabilityReport(id string, c adapter.Capabilities) teamup.AdapterCapabilities {
-	a := teamup.AdapterCapabilities{Adapter: id, Capabilities: teamup.ActionCapabilities{Compact: c.Compact, StopTask: c.AbortTurn, ChangeModel: c.ChangeModel}, Models: []teamup.WorkerModelChoice{}, DefaultModel: c.DefaultModel, DefaultEffort: c.DefaultEffort, RemoveOptions: c.RemoveOptions, Candidates: []teamup.WorkerCandidate{}}
+	a := teamup.AdapterCapabilities{Available: true, Adapter: id, Capabilities: teamup.ActionCapabilities{Compact: c.Compact, StopTask: c.AbortTurn, ChangeModel: c.ChangeModel}, Models: []teamup.WorkerModelChoice{}, DefaultModel: c.DefaultModel, DefaultEffort: c.DefaultEffort, RemoveOptions: c.RemoveOptions, Candidates: []teamup.WorkerCandidate{}}
 	for _, m := range c.Models {
 		a.Models = append(a.Models, teamup.WorkerModelChoice{Model: m.Model, Efforts: append([]string{}, m.Efforts...)})
 	}
@@ -484,4 +456,60 @@ func appName(id string) string {
 		return "Codex"
 	}
 	return id
+}
+
+// readAdapterCapabilities builds a fresh report; a native failure is local to its adapter.
+func readAdapterCapabilities(ctx context.Context, folder string, factories map[string]Factory) (teamup.HostCapabilityReport, bool) {
+	report := teamup.HostCapabilityReport{DefaultFolder: folder, Adapters: []teamup.AdapterCapabilities{}}
+	ids := make([]string, 0, len(factories))
+	for id := range factories {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	pending := false
+	for _, id := range ids {
+		app := factories[id]()
+		probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+		caps, err := app.Capabilities(probe)
+		if err == nil {
+			err = probe.Err()
+		}
+		cancel()
+		if err != nil {
+			pending = true
+			log.Printf("Couldn't read %s's models: %v", appName(id), err)
+			item := capabilityReport(id, app.Static())
+			item.Available = false
+			item.UnavailableReason = fmt.Sprintf("Couldn't read %s's models.", appName(id))
+			report.Adapters = append(report.Adapters, item)
+		} else {
+			report.Adapters = append(report.Adapters, capabilityReport(id, caps))
+		}
+	}
+	return report, pending
+}
+func readAdapterCandidates(ctx context.Context, report *teamup.HostCapabilityReport, factories map[string]Factory) bool {
+	changed := false
+	for i := range report.Adapters {
+		item := &report.Adapters[i]
+		if !item.Available {
+			continue
+		}
+		probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+		candidates, err := factories[item.Adapter]().Candidates(probe)
+		if err == nil {
+			err = probe.Err()
+		}
+		cancel()
+		if err != nil {
+			log.Printf("Couldn't read %s's conversations: %v", appName(item.Adapter), err)
+			continue
+		}
+		next := capabilityReport(item.Adapter, adapter.Capabilities{Candidates: candidates}).Candidates
+		if !reflect.DeepEqual(item.Candidates, next) {
+			item.Candidates = next
+			changed = true
+		}
+	}
+	return changed
 }

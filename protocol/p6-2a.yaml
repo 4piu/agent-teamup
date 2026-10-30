@@ -30,6 +30,8 @@ components:
             stop_task: {type: boolean}
             change_model: {type: boolean}
         autocompact: {$ref: '#/components/schemas/AutocompactRange', description: "omitted when the app has no such setting"}
+        available: {type: boolean, description: "required; false when this adapter's latest capability read failed"}
+        unavailable_reason: {type: string, const_text: "Couldn't read <App>'s models.", description: "present exactly when available is false; models is then []"}
       values_this_slice:
         claude-stream-json: {capabilities: {compact: false, stop_task: false, change_model: true}, autocompact: {min: 100000, max: 1000000}}
         codex-app-server: {capabilities: {compact: true, stop_task: true, change_model: true}, autocompact: {min: 100000, max: 1000000}}
@@ -69,7 +71,9 @@ components:
   refusals:   # host command results (state refused), exact text; <App> = Claude Code | Codex
     autocompact_unsupported: "<App> doesn't let Teamup set when it compacts."
     autocompact_range: "The auto-compact limit for <App> must be between <min> and <max> tokens."
-    codex_busy_land: "Codex is busy."   # land_result reason when a turn is active (method step L-2)
+    codex_busy_land: "Codex is busy."
+    adapter_unavailable_room: "409 adapter_unavailable `<App> isn't available on <host>: Couldn't read <App>'s models.` (latest report marks the template's adapter unavailable)"
+    adapter_unavailable_host: "<App> isn't available: Couldn't read <App>'s models."   # command result_text, state refused, when the host's read fails while reserving   # land_result reason when a turn is active (method step L-2)
     codex_create_timeout: "Codex didn't finish setting up the conversation."
     codex_conversation_missing: "The conversation can't be opened. Clear it to start a new one, or remove the worker."   # existing R-23 text
   done_texts:
@@ -84,7 +88,7 @@ codex_native:   # Codex 0.165 app-server, exact methods used (RECORD, RECORD-2, 
   encoding: "the kept S/codex controller as it is: effort as config.model_reasoning_effort, approvalPolicy fixed never, settings and interrupt confirmed by its own notification and read"
   create_thread: "thread/start via codex.StartOptions {CWD, Model, ReasoningEffort, Sandbox (template), BaseInstructions, Ephemeral:false}"
   onboarding_turn: "turn/start {threadId, input:[{type:text, text:\"Teamup created this conversation. Reply with OK.\"}]}; wait for turn/completed (any status) ≤ 120 s"
-  resume: "thread/resume via codex.ResumeOptions {ThreadID, CWD, Sandbox (template), Model and ReasoningEffort when set, Config:{mcp_servers:{teamup:{command:<project>/.teamup/programs/core/teamup-core, args:[connector, codex, mcp, --managed], cwd:<project>, env:{the four TEAMUP_MANAGED_* from Launch.Env}}}}"
+  resume: "thread/resume via codex.ResumeOptions {ThreadID, CWD, Sandbox (template), Model and ReasoningEffort when set, Config:{mcp_servers:{teamup:{command:<project>/.teamup/programs/core/teamup-core, args:[connector, codex, mcp, --managed], cwd:<project>, default_tools_approval_mode:approve, env:{the four TEAMUP_MANAGED_* from Launch.Env}}}}"
   busy_idle: "turn/started → busy, turn/completed → idle (threadId, turn.id, turn.status); after attach, thread/read {threadId, includeTurns:true}: thread.status.type active → busy with the inProgress turn's id, else idle"
   land: "turn/start {threadId, input text} only when idle (a turn/start during an active turn is admitted but its text is lost: RECORD-3 items 3, 8)"
   stop_task: "turn/interrupt {threadId, turnId} → {}; then turn/completed status interrupted"

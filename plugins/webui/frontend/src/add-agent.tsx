@@ -23,7 +23,7 @@ export function availableTemplates(templates: unknown, host: WorkerHost): Array<
     return Object.entries(templates).filter((entry): entry is [
         string,
         WorkerTemplate
-    ] => Boolean(entry[1] && typeof entry[1] === "object" && host.report?.adapters.some(adapter => adapter.adapter === (entry[1] as WorkerTemplate).adapter))).map(([key, value]) => ({ key, value }));
+    ] => Boolean(entry[1] && typeof entry[1] === "object" && host.report?.adapters.some(adapter => adapter.available === true && adapter.adapter === (entry[1] as WorkerTemplate).adapter))).map(([key, value]) => ({ key, value }));
 }
 export function initialModel(template: WorkerTemplate, adapter: HostAdapter) { const model = adapter.models.find(item => item.model === template.model); return { model: model?.model ?? "", effort: model?.efforts.includes(template.reasoning_effort ?? "") ? template.reasoning_effort! : "" }; }
 export function AddAgentDialog({ controller, onClose, mode }: {

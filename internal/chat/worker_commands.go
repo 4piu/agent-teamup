@@ -312,6 +312,24 @@ func (r *Repository) CreateWorker(ctx context.Context, actor Actor, request Crea
 		if !ok {
 			return workerError(409, "adapter_unavailable", "The host "+admission.HostName+" can't run "+appNames[admission.TemplateAdapter]+" workers.")
 		}
+		// The latest report is read at the same write serialization point as admission.
+		var reportData []byte
+		reportErr := tx.QueryRowContext(ctx, `SELECT adapters_json FROM host_reports WHERE host_id=?`, args.Host).Scan(&reportData)
+		if reportErr != nil && !errors.Is(reportErr, sql.ErrNoRows) {
+			return reportErr
+		}
+		if reportErr == nil {
+			var adapters []AdapterCapabilities
+			if err := json.Unmarshal(reportData, &adapters); err != nil {
+				return err
+			}
+			for _, item := range adapters {
+				if item.Adapter == admission.TemplateAdapter && !item.Available {
+					app := appNames[admission.TemplateAdapter]
+					return workerError(409, "adapter_unavailable", app+" isn't available on "+admission.HostName+": Couldn't read "+app+"'s models.")
+				}
+			}
+		}
 		if request.Kind == "add_existing" {
 			if args.Adapter != admission.TemplateAdapter {
 				return workerError(422, "input_invalid", "The template "+args.Template+" is for "+appNames[admission.TemplateAdapter]+", not "+appNames[args.Adapter]+".")

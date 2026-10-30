@@ -267,3 +267,10 @@ func TestUnchangedModelPairCompletesWithoutNativeCallOrJournal(t *testing.T) {
 		})
 	}
 }
+
+func (*nativeActorApp) Static() adapter.Capabilities {
+	return adapter.Capabilities{RemoveOptions: []string{"keep"}}
+}
+func (*nativeActorApp) Candidates(context.Context) ([]adapter.Candidate, error) {
+	return []adapter.Candidate{}, nil
+}

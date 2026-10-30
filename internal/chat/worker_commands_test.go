@@ -415,3 +415,34 @@ func TestOpenWorkerCommandsPagingAndRemovalVisibility(t *testing.T) {
 		t.Fatalf("coordinator=%+v,%v", allowed, err)
 	}
 }
+
+func TestUnavailableAdapterRefusesCreateAndAdoptAtLatestReport(t *testing.T) {
+	for _, kind := range []string{"create", "add_existing"} {
+		t.Run(kind, func(t *testing.T) {
+			room := newRoomFixture(t)
+			host, actor := installWorkerHost(t, room)
+			host.Adapters = map[string]string{"codex-app-server": "codex"}
+			admission := WorkerAdmission{Host: host, HostName: "Fixture", ConnectedHosts: []HostRef{host}, TemplateAdapter: "codex-app-server"}
+			report := CapabilityReport{DefaultFolder: "/fixture", Adapters: []AdapterCapabilities{{Adapter: "codex-app-server", Available: false, UnavailableReason: "Couldn't read Codex's models."}}}
+			if err := room.repo.PutHostReport(room.ctx, actor, host, report); err != nil {
+				t.Fatal(err)
+			}
+			args := json.RawMessage(`{"host":"` + host.HostID + `","template":"worker","adapter":"codex-app-server","conversation":"existing","folder":"/fixture","model":"model","display_name":"New worker"}`)
+			req := CreateWorkerRequest{Kind: kind, Args: args, IdempotencyKey: kind}
+			_, err := room.repo.CreateWorker(room.ctx, room.actor, req, admission)
+			var refusal *WorkerError
+			if !errors.As(err, &refusal) || refusal.Status != 409 || refusal.Code != "adapter_unavailable" || refusal.Message != "Codex isn't available on Fixture: Couldn't read Codex's models." {
+				t.Fatal(err)
+			}
+			assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM worker_commands`, 0)
+			report.Adapters[0].Available = true
+			report.Adapters[0].UnavailableReason = ""
+			if err := room.repo.PutHostReport(room.ctx, actor, host, report); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = room.repo.CreateWorker(room.ctx, room.actor, req, admission); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

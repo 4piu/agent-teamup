@@ -185,6 +185,7 @@ export interface Worker {
   quota: Array<{account: string; figure: string; as_of: string}>; reported_at: string;
 }
 export interface HostAdapter {
+  available: boolean; unavailable_reason?: string;
   adapter: "claude-stream-json" | "codex-app-server" | "copilot-acp" | "opencode-service";
   models: Array<{model: string; efforts: string[]}>;
   default_model: string | null; default_effort: string | null;

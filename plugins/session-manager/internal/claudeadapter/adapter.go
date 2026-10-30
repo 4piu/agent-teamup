@@ -87,6 +87,12 @@ func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error
 	}
 	return result, nil
 }
+func (a *Adapter) Static() adapter.Capabilities {
+	return adapter.Capabilities{RemoveOptions: []string{"keep"}, ChangeModel: true, Autocompact: &adapter.AutocompactRange{Min: 100000, Max: 1000000}}
+}
+func (a *Adapter) Candidates(ctx context.Context) ([]adapter.Candidate, error) {
+	return a.candidates(ctx)
+}
 func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	files, err := filepath.Glob(filepath.Join(a.ConfigDir, "projects", "*", "*.jsonl"))
 	if err != nil {

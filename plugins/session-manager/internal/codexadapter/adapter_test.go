@@ -26,6 +26,7 @@ type fakeNative struct {
 	thread                              codex.Thread
 	requestID, prompt                   string
 	models                              []codex.ModelOption
+	modelReads                          int
 	pages                               []codex.ThreadListPage
 }
 
@@ -75,7 +76,10 @@ func (n *fakeNative) WaitNotificationAfter(ctx context.Context, _ uint64) (codex
 	<-ctx.Done()
 	return codex.Notification{}, ctx.Err()
 }
-func (n *fakeNative) ListModels(context.Context) ([]codex.ModelOption, error) { return n.models, nil }
+func (n *fakeNative) ListModels(context.Context) ([]codex.ModelOption, error) {
+	n.modelReads++
+	return n.models, nil
+}
 func (n *fakeNative) ListThreads(_ context.Context, _ string, _ *string) (codex.ThreadListPage, error) {
 	p := n.pages[0]
 	n.pages = n.pages[1:]
@@ -193,7 +197,7 @@ func TestStartBuildsResumeConfigAndInitialBusy(t *testing.T) {
 		t.Fatal(n.resume)
 	}
 	raw, _ := json.Marshal(n.resume.Config)
-	expected := `{"mcp_servers":{"teamup":{"args":["connector","codex","mcp","--managed"],"command":"/project/.teamup/programs/core/teamup-core","cwd":"/project","env":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"codex:` + threadID + `"}}}}`
+	expected := `{"mcp_servers":{"teamup":{"args":["connector","codex","mcp","--managed"],"command":"/project/.teamup/programs/core/teamup-core","cwd":"/project","default_tools_approval_mode":"approve","env":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"codex:` + threadID + `"}}}}`
 	if string(raw) != expected {
 		t.Fatalf("%s", raw)
 	}
@@ -296,5 +300,22 @@ func TestNotificationsDriveBusyIdleAndProcessExit(t *testing.T) {
 	take(adapter.Exited)
 	if _, err := a.Attach(context.Background(), l); err == nil {
 		t.Fatal("attached dead process")
+	}
+}
+
+func TestCandidatesUseShortLivedController(t *testing.T) {
+	n := fake()
+	n.pages = []codex.ThreadListPage{{Threads: []codex.ThreadSummary{{ID: threadID, SessionID: threadID, CWD: "/project", Source: json.RawMessage(`"vscode"`)}}}}
+	a := testAdapter(n)
+	got, err := a.Candidates(context.Background())
+	if err != nil || len(got) != 1 || got[0].Conversation != threadID {
+		t.Fatal(got, err)
+	}
+	if n.modelReads != 0 || !reflect.DeepEqual(n.calls, []string{"close"}) {
+		t.Fatal(n.calls)
+	}
+	s := a.Static()
+	if s.Models != nil || s.DefaultModel != nil || s.DefaultEffort != nil || s.Candidates != nil || !s.Compact || !s.AbortTurn || !s.ChangeModel || s.Autocompact == nil || s.Autocompact.Min != 100000 || s.Autocompact.Max != 1000000 || !reflect.DeepEqual(s.RemoveOptions, []string{"keep", "archive", "delete"}) {
+		t.Fatal(s)
 	}
 }

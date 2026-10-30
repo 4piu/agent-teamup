@@ -91,6 +91,29 @@ func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error
 	}
 	return c, nil
 }
+func (a *Adapter) Static() adapter.Capabilities {
+	return adapter.Capabilities{RemoveOptions: []string{"keep", "archive", "delete"}, Compact: true, AbortTurn: true, ChangeModel: true, Autocompact: &adapter.AutocompactRange{Min: 100000, Max: 1000000}}
+}
+func (a *Adapter) Candidates(ctx context.Context) ([]adapter.Candidate, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	n, err := a.launch(ctx, a.Project, []string{"app-server"})
+	if err != nil {
+		return nil, nativeMessage(err)
+	}
+	defer n.Close(context.Background())
+	result, err := a.candidates(ctx, n)
+	if err != nil {
+		return nil, nativeMessage(err)
+	}
+	if err = n.Close(ctx); err != nil {
+		return nil, nativeMessage(err)
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
 func (a *Adapter) candidates(ctx context.Context, n Native) ([]adapter.Candidate, error) {
 	result := []adapter.Candidate{}
 	var cursor *string
@@ -210,7 +233,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			env[key] = v
 		}
 	}
-	o := codex.ResumeOptions{ThreadID: l.Subject.Value, CWD: l.Folder, Sandbox: sandbox(l.Template), Config: map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), "args": []string{"connector", "codex", "mcp", "--managed"}, "cwd": a.Project, "env": env}}}}
+	o := codex.ResumeOptions{ThreadID: l.Subject.Value, CWD: l.Folder, Sandbox: sandbox(l.Template), Config: map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), "args": []string{"connector", "codex", "mcp", "--managed"}, "cwd": a.Project, "default_tools_approval_mode": "approve", "env": env}}}}
 	if l.Model != "" {
 		o.Model = l.Model
 		o.ReasoningEffort = value(l.Effort)

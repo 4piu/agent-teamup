@@ -281,7 +281,7 @@ func TestCreateFailureBeforeReserveIsDurableWithoutActor(t *testing.T) {
 		t.Fatal(err)
 	}
 	o, err := s.loadOutcome(ctx, c.ID)
-	if err != nil || o.Outcome != "failed" || o.AckedAtUS == nil {
+	if err != nil || o.Outcome != "refused" || o.AckedAtUS == nil {
 		t.Fatal(o, err)
 	}
 	if _, err = s.loadWorker(ctx, c.MemberID); !errors.Is(err, sql.ErrNoRows) {
@@ -389,9 +389,36 @@ func TestHostBadCommandNeverStopsPendingList(t *testing.T) {
 					t.Fatal(o, err)
 				}
 			case "create":
-				if !errors.Is(err, sql.ErrNoRows) {
-					t.Fatal("unclassified error invented an outcome", o, err)
+				if err != nil || o.Outcome != "refused" || o.Text != "probe unavailable" || o.AckedAtUS == nil {
+					t.Fatal("reservation error was not durably refused", o, err)
 				}
+			}
+		})
+	}
+}
+
+func TestReservationErrorsAreDurableRefusals(t *testing.T) {
+	for _, err := range []error{errors.New("native read broke"), Fail("conversation unavailable"), Refuse("invalid choice")} {
+		t.Run(err.Error(), func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := openActorStore(t)
+			room := &hostRoom{}
+			calls := 0
+			h, e := NewHost(ctx, s, room, func(context.Context, WorkerRecord) (*Actor, error) { t.Fatal("unexpected actor"); return nil, nil }, func(context.Context, teamup.HostCommand) (WorkerRecord, error) { calls++; return WorkerRecord{}, err }, time.Now)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer h.Close()
+			c := cmd("reservation", "create")
+			if e = h.Dispatch(ctx, c); e != nil {
+				t.Fatal(e)
+			}
+			o, e := s.loadOutcome(ctx, c.ID)
+			if e != nil || o.Outcome != "refused" || o.Text != err.Error() {
+				t.Fatal(o, e)
+			}
+			if e = h.Dispatch(ctx, c); e != nil || calls != 1 {
+				t.Fatal(e, calls)
 			}
 		})
 	}

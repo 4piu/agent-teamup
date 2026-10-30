@@ -64,6 +64,8 @@ const (
 type Adapter interface {
 	ID() string
 	Capabilities(ctx context.Context) (Capabilities, error)
+	Candidates(ctx context.Context) ([]Candidate, error)
+	Static() Capabilities
 	Create(ctx context.Context, folder string, template map[string]json.RawMessage, model string, effort Effort) (Subject, error)
 	Adopt(ctx context.Context, conversation string) (s Subject, folder string, err error)
 	Start(ctx context.Context, l Launch) (<-chan Event, error)
