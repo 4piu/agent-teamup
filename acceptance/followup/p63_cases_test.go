@@ -552,6 +552,8 @@ func TestP63O7ChangeModel(t *testing.T) {
 	r := newP63Room(t)
 	m, ses := r.createOC("o7-worker")
 	r.expectReply(m, "O7-BEFORE", 240*time.Second)
+	// The reply is sent from inside the turn; change_model needs the worker idle.
+	r.waitIdle(m, 60*time.Second)
 	next := r.freeModels()[1]
 	if next == r.freeModels()[0] {
 		t.Fatalf("fixture precondition: a second listed free model")
