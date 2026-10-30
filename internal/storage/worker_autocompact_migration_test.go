@@ -29,8 +29,25 @@ func TestWorkerAutocompactMigrationPreservesCommands(t *testing.T) {
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	current := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 40))
+	// Exercise the landed P5-1 rebuild and reopen it before applying P6-2a.
+	middle := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 40))
+	assertSingleInt(t, middle.DB(), "SELECT count(*) FROM schema_migrations", 40)
+	if rows := p4fRows(t, middle.DB(), `SELECT * FROM worker_commands ORDER BY command_id`); rows != before {
+		t.Fatalf("P5-1 changed command rows: %s", rows)
+	}
+	assertSingleInt(t, middle.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
+	if err := middle.Close(); err != nil {
+		t.Fatal(err)
+	}
+	middle = openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 40))
+	assertSingleInt(t, middle.DB(), "SELECT count(*) FROM schema_migrations", 40)
+	assertSingleInt(t, middle.DB(), "SELECT count(*) FROM members WHERE kind='system'", 1)
+	if err := middle.Close(); err != nil {
+		t.Fatal(err)
+	}
+	current := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 41))
 	db = current.DB()
+	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 41)
 	if after := p4fRows(t, db, `SELECT * FROM worker_commands ORDER BY command_id`); after != before {
 		t.Fatalf("rows changed: %s -> %s", before, after)
 	}
@@ -50,4 +67,13 @@ func TestWorkerAutocompactMigrationPreservesCommands(t *testing.T) {
 		t.Fatalf("foreign keys: %s", got)
 	}
 	mustExec(t, db, `INSERT INTO worker_commands(command_id,member_id,kind,args_json,sender_kind,idempotency_key,state,created_at_us,updated_at_us) VALUES('cmd_00000000000000000000000100',?,'change_autocompact','{"autocompact":200000}','operator','new-limit','pending',3,3)`, testMemberA)
+	if err := current.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 41))
+	assertSingleInt(t, reopened.DB(), "SELECT count(*) FROM schema_migrations", 41)
+	assertSingleInt(t, reopened.DB(), "SELECT count(*) FROM worker_commands WHERE kind='change_autocompact'", 1)
+	assertSingleInt(t, reopened.DB(), "SELECT count(*) FROM members WHERE kind='system'", 1)
+	assertSingleInt(t, reopened.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
+
 }
