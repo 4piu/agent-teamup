@@ -1,0 +1,180 @@
+import {expect, test, type Page, type Locator} from "@playwright/test";
+import {dirname, resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {W3Room} from "./w3-real-fixture";
+import {personRow, closeMemberCard} from "./member-card-helpers";
+import {failure} from "./w1w2-helpers";
+
+const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
+let room: W3Room;
+test.beforeAll(async({},info)=>{test.setTimeout(180000);room=new W3Room(`w3-${info.project.name}-${info.workerIndex}`,plugin);await room.setup(plugin);});
+test.afterAll(async()=>{if(room)await room.cleanup();});
+const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:card.page().locator("dt",{hasText:new RegExp(`^${label}$`)})});
+const chips=(card:Locator)=>card.locator(".member-card-chips");
+const workerLabels=["Start","Stop","Clear conversation","Change model","Compact","Stop current task"];
+async function menu(page:Page,name:string,expected:string[]) {
+  await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
+  const actual=await page.getByRole("menuitem").allTextContents();
+  expect(actual.filter(label=>workerLabels.includes(label.trim())).map(x=>x.trim())).toEqual(expected);
+  await page.keyboard.press("Escape");
+}
+async function reported(page:Page,name:string,patch:Record<string,unknown>={}) {
+  const created=await room.create(name);await room.report(created.member_id,patch);await room.load(page);return created;
+}
+async function openedHistory(page:Page,name:string) {
+  const card=await room.card(page,name), button=card.getByRole("button",{name:"History",exact:true});
+  await expect(button).toHaveAttribute("aria-expanded","false");await button.click();await expect(button).toHaveAttribute("aria-expanded","true");return card;
+}
+async function resultHint(page:Page,member:string,outcome:string,text:string,result?:unknown) {
+  // Observe the real pending read before making the terminal hint: the page
+  // must have a previous value, rather than mistaking initial load for a result.
+  const read=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(`/workers/${member}/commands`)&&new URL(r.url()).searchParams.get("limit")==="1");
+  const command=await room.command(member);const response=await read;
+  expect((await response.json()).items[0]).toMatchObject({command_id:command.command_id,state:"pending"});
+  await room.finish(command.command_id,outcome,text,result);return command;
+}
+async function lastsTenSeconds(page:Page,alert:Locator) {
+  const shown=Date.now();await expect(alert).toBeVisible();
+  // Both sides of the ±1 s boundary; a toast that vanishes immediately fails.
+  await page.waitForTimeout(8900);await expect(alert).toBeVisible();
+  await expect(alert).toHaveCount(0,{timeout:2100});
+  expect(Date.now()-shown).toBeGreaterThanOrEqual(9000);expect(Date.now()-shown).toBeLessThanOrEqual(11200);
+}
+
+test("W3-1 R-18: Creating row, card and pending age",async({page})=>{
+ const name="W3 Creating",created=await room.create(name,true);await room.load(page);
+ expect((await room.coreCall<any>("GET",`/v1/members/${created.member_id}`,undefined,room.operator)).body.worker).toBeNull();
+ await expect(personRow(page,name).locator(".person-badge")).toHaveText("Creating…");
+ const card=await room.card(page,name);await expect(chips(card).getByText("Creating…",{exact:true})).toBeVisible();
+ await expect(card).toContainText(`Creating ${name}…`);await expect(card).toContainText(/Waiting for the host · .+/);
+});
+test("W3-2 R-18/D-R21: Not reported yet has no worker actions",async({page})=>{
+ const name="W3 Unreported";await room.create(name);await room.load(page);
+ await expect(personRow(page,name).locator(".person-badge")).toHaveText("Not reported yet");
+ const card=await room.card(page,name);await expect(chips(card).getByText("Not reported yet",{exact:true})).toBeVisible();await closeMemberCard(page);await menu(page,name,[]);
+});
+for(const [id,state,sub,badge,actions] of [
+ [3,"starting",null,"Starting",["Stop"]],
+ [4,"running","idle","Idle",["Stop","Clear conversation","Change model"]],
+ [5,"running","busy","Working",["Stop"]],
+ [7,"stopped",null,"Stopped",["Start"]],
+] as const)test(`W3-${id} R-18/D-R21: ${badge} row, card and exact actions`,async({page})=>{
+ const name=`W3 ${badge}`;await reported(page,name,{state,sub_state:sub});
+ await expect(personRow(page,name).locator(".person-badge")).toHaveText(badge);
+ const card=await room.card(page,name);await expect(chips(card).getByText(badge,{exact:true})).toBeVisible();
+ await closeMemberCard(page);await menu(page,name,[...actions]);
+});
+test("W3-6 R-18: recovering warning follows worker.state and clears",async({page})=>{
+ const name="W3 Recovering",created=await reported(page,name,{state:"recovering",sub_state:null,recovering_since:new Date().toISOString()});
+ const card=await room.card(page,name);await expect(chips(card).getByText("Recovering",{exact:true})).toBeVisible();
+ const reason="Can't reach Claude Code. Still trying.";
+ await room.report(created.member_id,{state:"recovering",sub_state:null,recovering_since:new Date().toISOString(),reason});
+ await expect(chips(card).getByText(`Recovering · ${reason}`,{exact:true})).toBeVisible();await expect(fact(card,"Reason")).toHaveCount(0);
+ await room.report(created.member_id,{state:"recovering",sub_state:null,recovering_since:new Date().toISOString(),reason:null});
+ await expect(chips(card).getByText("Recovering",{exact:true})).toBeVisible();await expect(card).not.toContainText(reason);
+ await closeMemberCard(page);await menu(page,name,["Stop"]);
+});
+test("W3-8 R-18/D-R21: needs-you reason, no Reason fact and exact actions",async({page})=>{
+ const name="W3 Needs you",reason="Sign in to Codex on this machine, then press Start.";
+ await reported(page,name,{state:"needs_you",sub_state:null,reason});const card=await room.card(page,name);
+ await expect(chips(card).getByText(`Needs you · ${reason}`,{exact:true})).toBeVisible();await expect(fact(card,"Reason")).toHaveCount(0);
+ await closeMemberCard(page);await menu(page,name,["Start","Stop","Clear conversation"]);
+});
+test("W3-10 R-20: pending model retains reported pair until host report and done",async({page})=>{
+ const name="W3 Model",created=await reported(page,name);const card=await room.card(page,name);
+ const command=await room.command(created.member_id,"change_model",{model:"next-model",effort:"low"});
+ await expect(card.getByText("Changing model…",{exact:true})).toBeVisible();await expect(fact(card,"Model")).toHaveText(`Model${room.model} · medium`);
+ await room.report(created.member_id,{model:"next-model",effort:"low"});await room.finish(command.command_id);
+ await expect(fact(card,"Model")).toHaveText("Modelnext-model · low");await expect(card.getByText("Changing model…",{exact:true})).toHaveCount(0);
+});
+test("W3-11 R-21/R-23: refused hint alert lasts 10 seconds and never replays on reload",async({page})=>{
+ const name="W3 Refusal",created=await reported(page,name);const card=await room.card(page,name);
+ const text="The worker is already running.",title=`Start · Refused: ${text}`,alert=card.getByRole("alert").filter({hasText:title});
+ await resultHint(page,created.member_id,"refused",text);await expect(alert).toHaveAttribute("data-tone","error");await expect(alert).toHaveText(title);
+ await lastsTenSeconds(page,alert);
+ await resultHint(page,created.member_id,"refused",text);await expect(alert).toBeVisible();await page.reload();
+ await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+ if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
+ const reloaded=await room.card(page,name);await expect(reloaded.getByRole("alert").filter({hasText:title})).toHaveCount(0);
+});
+test("W3-12 R-21: unknown result is a warning for 10 seconds",async({page})=>{
+ const name="W3 Unknown",created=await reported(page,name);const card=await room.card(page,name);
+ const title="Start · Result unknown: The host receipt is uncertain.";await resultHint(page,created.member_id,"unknown","The host receipt is uncertain.");
+ const alert=card.getByRole("alert").filter({hasText:title});await expect(alert).toHaveAttribute("data-tone","warning");await expect(alert).toHaveText(title);await lastsTenSeconds(page,alert);
+});
+async function seed25(name:string) {
+ const created=await room.create(name);await room.report(created.member_id);
+ for(let i=0;i<24;i++){const cmd=await room.command(created.member_id);await room.finish(cmd.command_id,"done",`History result ${i}`);}
+ const first=await room.history(created.member_id);expect(first.items).toHaveLength(20);expect(first.has_more).toBe(true);
+ const last=await room.history(created.member_id,20,first.items.at(-1).command_id);expect(last.items).toHaveLength(5);expect(last.has_more).toBe(false);
+ return {...created,first,last};
+}
+async function assertHistory(card:Locator,items:any[],senders:Record<string,string>={}) {
+ // Locate by the first exact line, then its immediate item container; no CSS
+ // class owned by the future implementation is assumed.
+ const lines=card.getByText(/^(Create|Start) · Done$/);await expect(lines).toHaveCount(items.length);
+ await expect(lines).toHaveText(items.map(c=>`${c.kind==="create"?"Create":"Start"} · Done`));
+ for(let i=0;i<items.length;i++){
+  const item=lines.nth(i).locator("..");
+  await expect(item.locator("time")).toHaveAttribute("datetime",new Date(items[i].created_at).toISOString());
+  await expect(item).toContainText(` · ${senders[items[i].command_id]??"by the command line"}`);
+  if(items[i].result_text!==null)await expect(item.getByText(items[i].result_text,{exact:true})).toBeVisible();
+ }
+}
+test("W3-13 R-21: 25 commands page newest-first, 20 then 5 with exact lines",async({page})=>{
+ const name="W3 Pages",created=await seed25(name);await room.load(page);const card=await openedHistory(page,name);
+ await assertHistory(card,created.first.items);const more=card.getByRole("button",{name:"Show more",exact:true});await expect(more).toBeVisible();
+ const read=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`)&&new URL(r.url()).searchParams.get("before")===created.first.items.at(-1).command_id);
+ await more.click();expect((await read).status()).toBe(200);await assertHistory(card,[...created.first.items,...created.last.items]);await expect(more).toHaveCount(0);
+});
+test("W3-14 R-21: live History retains second page and resolves removed and operator senders",async({page})=>{
+ const name="W3 Live history",created=await seed25(name);const removed=await room.removedSender(created.member_id);
+ await room.load(page);const card=await openedHistory(page,name);await card.getByRole("button",{name:"Show more",exact:true}).click();
+ const old=(await room.history(created.member_id,100)).items;await assertHistory(card,old,{[removed.command_id]:"by a removed member"});
+ const command=await room.command(created.member_id);await room.finish(command.command_id,"done","New live result");
+ const all=(await room.history(created.member_id,100)).items;
+ await assertHistory(card,all,{[removed.command_id]:"by a removed member"});await expect(card.getByRole("button",{name:"Show more",exact:true})).toHaveCount(0);
+});
+test("W3-15 R-21: empty History and failed read retain its button",async({page})=>{
+ // A BYOC agent is not a worker and has no commands. The UI currently offers
+ // worker history only for managed members, so a real unknown worker has a
+ // create command. Inject only the empty read (plus the specified 500 fault)
+ // while retaining the real room for all other traffic.
+ const name="W3 Empty history",created=await reported(page,name);
+ let fail=false;
+ await page.route(url=>url.pathname.endsWith(`/workers/${created.member_id}/commands`)&&url.searchParams.get("limit")==="20",route=>fail?route.fulfill({status:500,json:{error:{code:"internal_error",message:"fixture read failure"}}}):route.fulfill({json:{items:[],has_more:false}}));
+ const card=await openedHistory(page,name);await expect(card.getByText("No commands yet.",{exact:true})).toBeVisible();
+ const button=card.getByRole("button",{name:"History",exact:true});await button.click();fail=true;await button.click();
+ await expect(card.getByText(`Couldn't load the history. ${failure}`,{exact:true})).toBeVisible();await expect(button).toBeEnabled();
+ await button.click();await expect(button).toHaveAttribute("aria-expanded","false");
+});
+test("W3-16 R-22: partial undo appears in alert and History, internal detail stays hidden",async({page})=>{
+ const name="W3 Rollback",created=await reported(page,name);const card=await room.card(page,name);
+ const read=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`)&&new URL(r.url()).searchParams.get("limit")==="1");
+ const command=await room.command(created.member_id,"clear");expect((await(await read).json()).items[0].state).toBe("pending");
+ await room.finish(command.command_id,"failed","The clear failed.",{type:"undo",undone:["diagnostic undone step"],not_undone:[{step:"retire old conversation",reason:"app refused",detail:"diagnostic detail secret"}]});
+ const line="Couldn't undo: retire old conversation (app refused).";
+ const alert=card.getByRole("alert").filter({hasText:"Clear conversation · Failed: The clear failed."});await expect(alert).toContainText(line);
+ await expect(alert).not.toContainText("diagnostic");await card.getByRole("button",{name:"History",exact:true}).click();
+ const item=card.getByText("Clear conversation · Failed",{exact:true}).locator("..");await expect(item).toContainText(line);await expect(item).not.toContainText("diagnostic");
+});
+test("W3-17 R-24: clear confirmation exact text, Cancel sends nothing, Clear sends clear",async({page})=>{
+ const name="W3 Clear",created=await reported(page,name);const commands:string[]=[];
+ page.on("request",r=>{if(r.method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`))commands.push(r.postDataJSON().kind);});
+ async function open(){await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();return page.getByRole("dialog",{name:`Clear ${name}?`,exact:true});}
+ let dialog=await open();await expect(dialog.getByText(`${name} starts a new conversation. The old conversation is kept by Claude Code.`,{exact:true})).toBeVisible();
+ await dialog.getByRole("button",{name:"Cancel",exact:true}).click();await expect(dialog).toHaveCount(0);expect(commands).toEqual([]);
+ dialog=await open();const response=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`));
+ await dialog.getByRole("button",{name:"Clear",exact:true}).click();const admitted=await response;expect(admitted.status()).toBe(201);expect(admitted.request().postDataJSON()).toMatchObject({kind:"clear",args:{}});expect(commands).toEqual(["clear"]);
+});
+// Last: disconnecting the shared protocol host is an intentional state change.
+test("W3-9 R-19/D-R21: host offline shows last reported time and keeps only room controls",async({page})=>{
+ const name="W3 Offline",created=await reported(page,name);const doc=(await room.coreCall<any>("GET",`/v1/members/${created.member_id}`,undefined,room.operator)).body;
+ room.teamup("plugin","disable","fu.host","--json");
+ const row=personRow(page,name);await expect(row.getByText("Host offline",{exact:true})).toBeVisible();const card=await room.card(page,name);
+ const offline=chips(card).locator(".ui-badge").filter({hasText:"Host offline · last reported"});await expect(offline).toHaveCount(1);
+ await expect(offline.locator("time")).toHaveAttribute("datetime",new Date(doc.worker.reported_at).toISOString());
+ await expect(chips(card).locator("[data-historical]")).toContainText("Idle");await closeMemberCard(page);await menu(page,name,[]);
+ await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
+ await expect(page.getByRole("menuitem",{name:"Pause room delivery",exact:true})).toBeVisible();await expect(page.getByRole("menuitem",{name:"Remove from room",exact:true})).toBeVisible();
+});

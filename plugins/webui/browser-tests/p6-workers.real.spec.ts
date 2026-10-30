@@ -227,16 +227,6 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   await page.screenshot({path:info.outputPath("confirmed-worker.png")});
   await closeMemberCard(page);
   await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
-  await page.getByRole("menuitem",{name:"Compact",exact:true}).click();
-  const compact=page.getByRole("dialog",{name:`Compact for ${name}?`,exact:true});
-  const admitted=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`));
-  await compact.getByRole("button",{name:"Compact",exact:true}).click();
-  const response=await admitted;expect(response.status()).toBe(201);const command=await response.json();
-  await finish(command.command_id);await expect(compact).toHaveCount(0);
-  card=await openMemberCard(page,row);await expect(fact(card,"Context")).toContainText("40%");
-  await reportWorker(created.member_id,{context:{used_tokens:20000,window_tokens:200000}});
-  await expect(fact(card,"Context")).toContainText("10%");await closeMemberCard(page);
-  await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
   await page.getByRole("menuitem",{name:"Remove from room",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:`Remove ${name} from the room?`,exact:true});
   await expect(dialog.getByRole("combobox",{name:"Conversation",exact:true})).toHaveValue("keep");
@@ -270,4 +260,25 @@ test("P6 real managed Add existing follows the exact terminal command",async({pa
   await load(page);const created=await add(page,"add_existing","Real adopted");
   const row=page.locator("#roster-panel .person").filter({hasText:"Real adopted"});await expect(row).toBeVisible();
   await page.screenshot({path:info.outputPath("adopted.png")});
+});
+
+// Extracted unchanged Compact assertions from the keep/archive/delete walks.
+// W-3 removes this entry; P6-2 restores it only with a capability report.
+for(const option of ["keep","archive","delete"] as const) test(`P6-2 integration: managed ${option} Compact context follows only host report`,async({page})=>{
+  test.skip(true,"integration P6-2: Compact requires per-adapter capabilities; original oracle retained.");
+  await load(page);const name=`Real ${option}`;const created=await add(page,"create",name);
+  const row=page.locator("#roster-panel .person").filter({has:page.locator(".person-name",{hasText:name})});
+  const fact=(card: ReturnType<Page["locator"]>,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});
+  let card=await openMemberCard(page,row);await expect(fact(card,"Context")).toContainText("40%");await closeMemberCard(page);
+  await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
+  await page.getByRole("menuitem",{name:"Compact",exact:true}).click();
+  const compact=page.getByRole("dialog",{name:`Compact for ${name}?`,exact:true});
+  const admitted=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`));
+  await compact.getByRole("button",{name:"Compact",exact:true}).click();
+  const response=await admitted;expect(response.status()).toBe(201);const command=await response.json();
+  await finish(command.command_id);await expect(compact).toHaveCount(0);
+  card=await openMemberCard(page,row);await expect(fact(card,"Context")).toContainText("40%");
+  await reportWorker(created.member_id,{context:{used_tokens:20000,window_tokens:200000}});
+  await expect(fact(card,"Context")).toContainText("10%");await closeMemberCard(page);
+
 });
