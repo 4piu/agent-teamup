@@ -20,7 +20,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -696,4 +698,98 @@ func execRetry(t *testing.T, db *sql.DB, stmt string) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	t.Fatalf("P5_SETUP_FAILURE: %v", err)
+}
+
+// Migration 0042 and a populated older store (not the live room). The product
+// has no upgrade code: a store at the previous schema is refused, untouched,
+// and the live data is mapped by hand at install (R-31, P8; memory "dev DB
+// upgrades are manual"). The cases: the candidate core refuses a populated
+// store built by the previous core (FU_BINARY, redesign bf73e6be) with the
+// product's own text and leaves every database file byte-identical; the
+// by-hand mapping itself is C-9, at release acceptance on the migrated copy.
+func TestP52PopulatedOlderStoreIsRefusedUntouched(t *testing.T) {
+	next, nextSHA := os.Getenv("FU_BINARY_NEXT"), os.Getenv("FU_EXPECTED_SHA256_NEXT")
+	if next == "" || nextSHA == "" {
+		t.Skip("FU_BINARY_NEXT and FU_EXPECTED_SHA256_NEXT name the candidate core")
+	}
+	f := newFixture(t)
+	f.up()
+	human := f.sender()
+	ch := f.channelID(human)
+	a := f.p4Actor("mig-a")
+	f.enroll("mig-b", "mig-b")
+	var bMember string
+	for _, m := range f.members(human) {
+		if m.Name == "mig-b" {
+			bMember = m.ID
+		}
+	}
+	send := func(to, text string, within int) string {
+		body := map[string]any{"channel_id": ch, "recipient_member_ids": []string{to}, "priority": "normal", "content": map[string]any{"format": "text/plain", "text": text}}
+		if within > 0 {
+			body["reply_within_ms"] = within
+		}
+		r := f.p4JSON("POST", "/v1/messages", human, body)
+		p4SetupCheck(t, r, 201, "")
+		var d struct {
+			Message struct {
+				ID string `json:"id"`
+			} `json:"message"`
+		}
+		_ = json.Unmarshal(r.body, &d)
+		return d.Message.ID
+	}
+	mSeen := send(a.id, "mig seen", 0)
+	mAck := send(a.id, "mig acknowledged", 0)
+	mReplied := send(a.id, "mig replied", 600000)
+	send(a.id, "mig open deadline", 3600000)
+	send(bMember, "mig told", 3000)
+	if r := f.p4JSON("POST", "/v1/members/"+a.id+"/inbox:seen", a.handle, map[string]any{"ids": []string{mSeen}}); r.status != 200 {
+		t.Fatalf("P5_SETUP_FAILURE: inbox:seen at the base: %d %s", r.status, r.body)
+	}
+	if r := f.p4JSON("POST", "/v1/members/"+a.id+"/inbox:acknowledge", a.handle, map[string]any{"ids": []string{mAck}}); r.status != 200 {
+		t.Fatalf("P5_SETUP_FAILURE: inbox:acknowledge at the base: %d %s", r.status, r.body)
+	}
+	if r := f.p4JSON("POST", "/v1/messages", a.handle, map[string]any{"channel_id": ch, "recipient_member_ids": []string{f.humanID(human)}, "priority": "normal", "reply_to_message_id": mReplied, "content": map[string]any{"format": "text/plain", "text": "mig answer"}}); r.status != 201 {
+		t.Fatalf("P5_SETUP_FAILURE: reply at the base: %d %s", r.status, r.body)
+	}
+	time.Sleep(5 * time.Second) // the 3 s deadline passes
+	f.down()
+	dataDir := filepath.Join(f.teamup(), "data")
+	sums := func() map[string]string {
+		out := map[string]string{}
+		entries, _ := os.ReadDir(dataDir)
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "room.sqlite3") {
+				raw, err := os.ReadFile(filepath.Join(dataDir, e.Name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				out[e.Name()] = sha256Bytes(raw)
+			}
+		}
+		return out
+	}
+	before := sums()
+	if len(before) == 0 {
+		t.Fatalf("P5_SETUP_FAILURE: no room database under %s", dataDir)
+	}
+	// Swap in the candidate core over the same data and try to start it.
+	binary = next
+	t.Setenv("FU_EXPECTED_SHA256", nextSHA)
+	f.installSelectedCore()
+	f.sockOnce = sync.Once{}
+	stdout, stderr, code := f.run("server", "up", "-d")
+	if code == 0 {
+		t.Fatalf("the candidate core must refuse a store at the previous schema; it started: %s %s", stdout, stderr)
+	}
+	if !strings.Contains(stderr, "existing project database uses an unsupported older format; no migration was performed") {
+		t.Errorf("the refusal says no migration was performed: %s", stderr)
+	}
+	after := sums()
+	for name, sum := range before {
+		if after[name] != sum {
+			t.Errorf("the refusal leaves %s byte-identical", name)
+		}
+	}
 }
