@@ -56,7 +56,7 @@ func TestRebuildUsesCurrentPresentationAndFreezesEveryStoredField(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{" · #after · Renamed sender · ", "Seen by Current reader", "@Current reader ", "… Read the rest with the message tool: ", plan.Batch.ID} {
+			for _, want := range []string{" · #after (" + channel + ") · Renamed sender (" + msg.SenderMemberID + ") · ", "Seen by Current reader", "@Current reader ", "… Read the rest with the message tool: ", plan.Batch.ID} {
 				if !strings.Contains(prompt.Text, want) {
 					t.Errorf("missing current presentation %q: %s", want, prompt.Text)
 				}

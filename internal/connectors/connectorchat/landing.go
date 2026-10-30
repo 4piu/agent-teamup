@@ -270,9 +270,11 @@ func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, inc
 			channel = "#" + singleLine(cfg.ChannelNames[m.ChannelID])
 			if channel == "#" {
 				channel = "#" + m.ChannelID
+			} else {
+				channel += " (" + m.ChannelID + ")"
 			}
 		}
-		fmt.Fprintf(&text, "— %s · %s · %s · %s", m.ID, channel, landingMemberName(cfg, m.SenderMemberID), landingTimeLabel(m.CreatedAt, m.CreatedAt))
+		fmt.Fprintf(&text, "— %s · %s · %s · %s", m.ID, channel, landingSenderName(cfg, m), landingTimeLabel(m.CreatedAt, m.CreatedAt))
 		switch m.Priority {
 		case "urgent":
 			text.WriteString(" · PRIORITY")
@@ -320,6 +322,15 @@ func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, inc
 		}
 	}
 	return Prompt{BatchID: b.ID, Text: text.String()}, nil
+}
+
+func landingSenderName(cfg LandingSettings, msg Message) string {
+	for _, m := range cfg.Members {
+		if m.ID == msg.SenderMemberID && m.DisplayName != "" {
+			return singleLine(m.DisplayName) + " (" + msg.SenderMemberID + ")"
+		}
+	}
+	return msg.SenderMemberID
 }
 
 func landingMemberName(cfg LandingSettings, id string) string {
