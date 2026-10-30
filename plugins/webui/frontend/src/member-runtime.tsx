@@ -114,6 +114,7 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
 /** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */
 export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {member: Member; pending?: Pick<WorkerCommand, "kind" | "state">; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
   const badge = memberBadge(member, pending);
+  const presenceOnly = badge.label === "Online" || badge.label === "Offline";
   const app = appName(member);
   const chipText = cardChipText(member, app);
   return <div className="member-card-head">
@@ -122,7 +123,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
       <strong id={titleID} className="member-card-name" data-detect-ignore>{member.display_name}</strong>
       {member.description && <p className="member-card-description">{member.description}</p>}
       <div className="member-card-chips">
-        {member.kind !== "human" && <Badge tone={badge.tone} dot={badge.label.startsWith("Working")} data-historical={hosts && hostOffline(member, hosts) || undefined}>{badge.label}{isManaged(member) && member.worker?.reason !== null && member.worker?.reason !== undefined ? ` · ${member.worker.reason}` : ""}</Badge>}
+        {member.kind !== "human" && <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Working")} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <>{badge.label}{isManaged(member) && member.worker?.reason !== null && member.worker?.reason !== undefined ? ` · ${member.worker.reason}` : ""}</>}</Badge>}
         {hosts && hostOffline(member, hosts) && <Badge tone="outline">Host offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
         <MemberPresence member={member}/>
         {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}

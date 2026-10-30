@@ -57,6 +57,6 @@ describe("P6 worker command owner", () => {
 it("a failed command read uses the room's existing background-read notice and clears its own failure on success",async()=>{
  const fetchJSON=vi.fn().mockRejectedValueOnce(new Error("Read failed")).mockResolvedValue(command("wcmd_1","done"));
  const failed=vi.fn(),succeeded=vi.fn(),owner=new WorkerCommands({fetchJSON} as unknown as RoomTransport,failed,succeeded);
- await owner.refreshExact("mem_a","wcmd_1");expect(failed).toHaveBeenCalledWith("worker:command:wcmd_1",expect.any(Error));
- await owner.refreshExact("mem_a","wcmd_1");expect(succeeded).toHaveBeenCalledWith("worker:command:wcmd_1");owner.stop();
+ await owner.refreshExact("mem_a","wcmd_1");expect(failed).toHaveBeenCalledWith("worker:command:wcmd_1",expect.any(Error),expect.any(Function));
+ await failed.mock.calls[0][2]();expect(succeeded).toHaveBeenCalledWith("worker:command:wcmd_1");owner.stop();
 });

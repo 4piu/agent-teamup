@@ -4,7 +4,7 @@ import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {RoomInstructionsStore} from "./room-instructions";
-import {HTTPError, type RoomTransport} from "./transport";
+import {HTTPError, TransportResponseLostError, type RoomTransport} from "./transport";
 import type {RoomInstructions, RoomSnapshot} from "./types";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 let host: HTMLDivElement, root: Root;
@@ -39,4 +39,30 @@ it("R-4/R-5 conflict preserves text until its Reload replaces the draft with cur
   expect(host.textContent).not.toContain("Keep mine");expect(host.textContent).not.toContain("Use theirs");
   const count=fetchJSON.mock.calls.length;await click("Reload");expect(fetchJSON.mock.calls.length).toBe(count+1);
   expect(host.querySelector("textarea")!.value).toBe("Elsewhere");expect(store.current().value?.revision).toBe(2);
+});
+
+it.each([new TransportResponseLostError(),new HTTPError(500)])("IBF X-2 retries the frozen instruction save without a speculative read: %s",async(cause)=>{
+ const {fetchJSON}=await setup();await edit("My edit");
+ fetchJSON.mockRejectedValueOnce(cause);await click("Save");
+ expect(host.textContent).not.toContain("Save outcome is unknown");
+ expect(host.querySelector("textarea")!.value).toBe("My edit");
+ const before=fetchJSON.mock.calls.length;
+ fetchJSON.mockRejectedValueOnce(new HTTPError(409,{error:{code:"revision_conflict"}}));
+ await click("Retry");
+ const writes=fetchJSON.mock.calls.slice(before-1).filter(call=>(call as unknown[])[1]);
+ expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
+ expect(host.textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
+});
+it("IBF X-2 owner refusal preserves the draft with exact text and no Retry",async()=>{
+ const {fetchJSON}=await setup();await edit("My edit");fetchJSON.mockRejectedValueOnce(new HTTPError(403));await click("Save");
+ expect(host.textContent).toContain("Only the room's owner can change instructions.");
+ expect([...host.querySelectorAll("button")].some(b=>b.textContent==="Retry")).toBe(false);
+});
+
+it("IBF X-2 a live confirmation after a lost answer still retries the frozen save until 409",async()=>{
+ const {fetchJSON,store}=await setup();await edit("Sent draft");fetchJSON.mockRejectedValueOnce(new TransportResponseLostError());await click("Save");
+ await act(async()=>store.accept(policy(2,"Sent draft")));
+ expect([...host.querySelectorAll("button")].some(button=>button.textContent==="Retry")).toBe(true);
+ fetchJSON.mockRejectedValueOnce(new HTTPError(409,{error:{code:"revision_conflict"}}));await click("Retry");
+ expect(host.textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
 });

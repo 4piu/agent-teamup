@@ -33,7 +33,7 @@ export class WorkerCommands {
         count: number;
     }>();
     constructor(private readonly transport: RoomTransport,
-        private readonly readFailed: (key: string, error: unknown) => void = () => {},
+        private readonly readFailed: (key: string, error: unknown, retry: () => Promise<void>) => void = () => {},
         private readonly readSucceeded: (key: string) => void = () => {},
         readonly now: () => number = Date.now) { }
     current = () => this.view;
@@ -185,7 +185,7 @@ export class WorkerCommands {
                 catch (error) {
                     if (this.currentGeneration(generation)) {
                         this.publish({ error: failureText(error), ...(key === "hosts" ? { hostsError: failureText(error) } : {}) });
-                        this.readFailed(`worker:${key}`, error);
+                        this.readFailed(`worker:${key}`, error, () => this.read(key, operation));
                     }
                 }
             } while (reading.dirty && this.currentGeneration(generation));

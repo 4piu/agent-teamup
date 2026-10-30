@@ -14,6 +14,7 @@ import {focusFallback, focusLost} from "./ui/focus-trap";
 import {failureText} from "./failure";
 import {WorkerCommandForm, WorkerCommandStatus, useWorkers} from "./worker-ui";
 import {changedElsewhere} from "./config-settings";
+import {instructionSaveFailure} from "./room-instructions";
 
 type Perform = (action: () => Promise<void>, describe?: (cause: unknown) => string) => Promise<boolean>;
 
@@ -131,6 +132,7 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
   const [cohortIDs, setCohortIDs] = useState(cohort);
   const [saved, setSaved] = useState(false);
   const [instructionConflict, setInstructionConflict] = useState(false);
+  const [instructionRetry, setInstructionRetry] = useState<{expected_revision: number; text: string}>();
   useEffect(() => {if (!saved) return;const timer = window.setTimeout(() => setSaved(false),3000);return () => window.clearTimeout(timer);},[saved]);
   const [confirm, setConfirm] = useState<"archive" | "delete">();
   const metadataBase = useRef({revision: channel.revision, name: channel.name, description: channel.description ?? ""});
@@ -160,11 +162,11 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
   const {metadata: metadataChanged, instruction: instructionChanged, cohort: cohortChanged} = channelDraftChanges(channel.global, {name: metadataBase.current.name, description: metadataBase.current.description,
     instruction: instructionBase.current.text, ids: cohortBase.current.ids}, {name, description, instruction: instructionText, ids: cohortIDs});
   const metadataStale = metadataChanged && channel.revision !== metadataBase.current.revision;
-  const instructionStale = instructionConflict || (instructionChanged && (instruction?.revision ?? 0) !== instructionBase.current.revision);
+  const instructionStale = instructionConflict || (!instructionRetry && instructionChanged && (instruction?.revision ?? 0) !== instructionBase.current.revision);
   const cohortStale = cohortChanged && channel.revision !== cohortBase.current.revision;
   const changed = metadataChanged || instructionChanged || cohortChanged;
   const save = async () => {
-    if (busy || metadataStale || instructionStale || cohortStale) return;
+    if (busy || instructionRetry || metadataStale || instructionStale || cohortStale) return;
     setSaved(false);
     let cohortRevision = cohortBase.current.revision;
     if (metadataChanged) {
@@ -181,11 +183,14 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
       }
     }
     if (instructionChanged) {
-      const ok = await perform(() => controller.updateInstruction(channel.id, adminBodies.instruction(instructionBase.current.revision, instructionText)), cause => {
+      const sent = {expected_revision: instructionBase.current.revision, text: instructionText};
+      const ok = await perform(() => controller.updateInstruction(channel.id, sent), cause => {
         if (cause instanceof HTTPError && cause.status === 409) {setInstructionConflict(true);return changedElsewhere;}
-        return failureText(cause);
+        if (!(cause instanceof HTTPError && cause.status === 403)) setInstructionRetry(sent);
+        return instructionSaveFailure(cause);
       });
       if (!ok) return;
+      setInstructionRetry(undefined);
       // The confirmed reread owns the instruction and its revision; it never
       // replaces text typed while an external event refreshes the snapshot.
       const confirmed = controller.current().snapshot?.instructions.find(value => value.channel_id === channel.id);
@@ -204,7 +209,7 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
     instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""};
     cohortBase.current = {revision: channel.revision, ids: cohort};
     setName(channel.name); setDescription(channel.description ?? ""); setInstructionText(instruction?.text ?? ""); setCohortIDs(cohort);
-    setSaved(false); setInstructionConflict(false); clearError(); redrawReview((value) => value + 1);
+    setSaved(false); setInstructionConflict(false);setInstructionRetry(undefined); clearError(); redrawReview((value) => value + 1);
   };
   const formRef = useRef<HTMLFormElement>(null);
   // The control that opened a confirmation is gone once its channel is archived or deleted; focus does not fall to the page (A5).
@@ -231,10 +236,20 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
         action={{label: "Keep mine", onClick: () => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}} />}
     </fieldset>}
     {error && <p className="validation-error" role="alert">{error}</p>}
+    {instructionRetry && !instructionStale && <Button variant="outline" type="button" disabled={busy} onClick={() => void perform(async () => {
+      await controller.updateInstruction(channel.id, instructionRetry);
+      const confirmed = controller.current().snapshot?.instructions.find(value => value.channel_id === channel.id);
+      if (confirmed) {instructionBase.current = {revision:confirmed.revision,text:confirmed.text};setInstructionText(value => value === instructionRetry.text ? confirmed.text : value);}
+      setInstructionRetry(undefined);setSaved(true);
+    }, cause => {
+      if (cause instanceof HTTPError && cause.status === 409) {setInstructionConflict(true);setInstructionRetry(undefined);return changedElsewhere;}
+      if (cause instanceof HTTPError && cause.status === 403) setInstructionRetry(undefined);
+      return instructionSaveFailure(cause);
+    })}>Retry</Button>}
     {saved && !changed && <p role="status" className="field-note">Saved</p>}
     {/* Save and Cancel appear only once something differs from what is saved. */}
     {changed && <div className="dialog-actions"><Button variant="outline" type="button" disabled={busy} onClick={cancel}>Cancel</Button>
-      <Button variant="default" className="primary" type="submit" disabled={busy || metadataStale || instructionStale || cohortStale}>{busy ? "Saving…" : "Save"}</Button></div>}
+      <Button variant="default" className="primary" type="submit" disabled={busy || metadataStale || instructionStale || cohortStale || Boolean(instructionRetry)}>{busy ? "Saving…" : "Save"}</Button></div>}
     {!channel.global && <div className="danger-zone">
       <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</Button>
       {owner && <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</Button>}

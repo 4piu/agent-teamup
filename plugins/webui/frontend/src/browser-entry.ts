@@ -4,6 +4,10 @@ import {locatorStorageKey} from "./browser-storage";
 export interface ProjectEntry {projectID: string; publicPrefix: string}
 export interface EntryRoute {entry: ProjectEntry; authenticatedPath?: string}
 export const uncertainPairing = "Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.";
+export const storageNotice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
+export class BrowserStorageUnavailableError extends Error {
+  constructor() {super("Browser storage is unavailable. Enter the current code to pair.");}
+}
 export type Fetcher = typeof fetch;
 export function locatorKey(entry: ProjectEntry): string {
   return locatorStorageKey(entry);
@@ -59,11 +63,11 @@ export async function proveLocator(path: string, entry: ProjectEntry, fetcher: F
   if (!proof || proof.project_id !== entry.projectID || typeof proof.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(proof.client_id) || proof.activation_required !== true) throw new Error("The remembered address does not match this project.");
 }
 export function browserStorage(): Storage {
-  try {return window.localStorage;} catch {throw new Error("Browser storage is unavailable. Enter the current code to pair.");}
+  try {return window.localStorage;} catch {throw new BrowserStorageUnavailableError();}
 }
 export function readLocator(storage: Storage, entry: ProjectEntry): string | null {
   let value: string | null;
-  try {value = storage.getItem(locatorKey(entry));} catch {throw new Error("Browser storage is unavailable. Enter the current code to pair.");}
+  try {value = storage.getItem(locatorKey(entry));} catch {throw new BrowserStorageUnavailableError();}
   if (value !== null && !validLocator(value, entry)) throw new Error("The remembered project address is invalid. Enter the current code again.");
   return value;
 }

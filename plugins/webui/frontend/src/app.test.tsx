@@ -18,6 +18,22 @@ const workerView: WorkerView={hosts:[],hostsLoaded:true,commands:{},latest:{},op
 const rowStubs = {workers:{current:()=>workerView,subscribe:()=>()=>undefined}};
 
 describe("room shell", () => {
+  it("IBF R-49 keeps one Retry for each uncertain send and uses the channel prefix",()=>{
+    const text="The message may have been sent. Retry sends the same message; it won't arrive twice.";
+    const now="2026-10-30T00:00:00Z";
+    const state:RoomView={connection:"connected",selectedChannelID:"chn_global",messages:[],hasMore:false,loadingOlder:false,
+      submission:{state:"uncertain",message:text},messageSubmissions:{chn_other:{state:"uncertain",message:text}},
+      snapshot:{project:{project_id:"prj_test"},through_sequence:1,members:[],channels:[
+        {kind:"room",id:"chn_global",name:"global",global:true,status:"active",revision:1,created_at:now,updated_at:now},
+        {kind:"room",id:"chn_other",name:"other",global:false,status:"active",revision:1,created_at:now,updated_at:now}],
+        cohorts:[],instructions:[],room_instructions:{room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},caller:{role:"operator",member_id:"owner"},live:{members:[],runtime:{state:"ready"}}}};
+    const sidebarOrder={current:()=>({revision:1,channels:[],members:[]}),busy:()=>false,notice:()=>undefined,announcement:()=>undefined,subscribe:()=>()=>undefined};
+    const controller={current:()=>state,subscribe:()=>()=>undefined,sidebarOrder,...rowStubs} as unknown as RoomController;
+    const markup=renderToStaticMarkup(<TestApp controller={controller}/>);
+    expect(markup).toContain("In # other:");expect(markup.match(/>Retry<\/button>/g)).toHaveLength(2);
+    expect(markup).not.toContain("discard retry token");expect(markup).not.toContain("Retry exact request");
+  });
+
   it("collapses a complete channel audience while preserving ordinary recipient pills", () => {
     const audience = ["mem_claude", "human_peer", "mem_worker"];
     expect(recipientPillIDs(audience, new Set(audience))).toEqual(audience);
@@ -166,7 +182,7 @@ describe("room shell", () => {
     const failed: RoomView = {...base, outOfDate: true, readMarks: {reason: "The room had a problem with this.", retrying: false}};
     const shown = backgroundNotices(failed, controller);
     expect(shown.map((notice) => [notice.key, notice.title, notice.detail, notice.action?.label])).toEqual([
-      ["out-of-date", "Some information may be out of date.", undefined, "Refresh"],
+      ["out-of-date", "Some information may be out of date.", undefined, "Retry"],
       ["read-marks", "Couldn't save your read marks.", "The room had a problem with this.", "Try again"]]);
     shown[0].action!.onClick(); shown[1].action!.onClick();
     expect(controller.refreshOutOfDate).toHaveBeenCalledTimes(1);

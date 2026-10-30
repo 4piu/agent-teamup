@@ -265,3 +265,20 @@ it("bootstraps renewal on reconnect backoff, then uses cadence and wakes on page
 });
 
 });
+
+it.each(["getter", "getItem", "setItem"])("IBF M-015/M-022 activates in memory when session storage refuses %s", async failure => {
+ const denied = () => {throw new Error("storage denied");};
+ if (failure === "getter") Object.defineProperty(globalThis, "sessionStorage", {configurable: true, get: denied});
+ else vi.stubGlobal("sessionStorage", {getItem: failure === "getItem" ? denied : () => null, setItem: failure === "setItem" ? denied : () => {}, removeItem: denied});
+ const fetcher=withAlive(vi.fn<typeof fetch>().mockImplementation(async()=>success()));
+ const access=createAccess(entry,path,fetcher);
+ await access.start();
+ expect(access.state).toBe("ready");expect(access.tabID).toMatch(/^[0-9a-f]{32}$/);
+ expect(access.storageUnavailable).toBe(true);
+ expect(()=>access.forgetTabID()).not.toThrow();
+});
+
+it("IBF memory-only storage does not hide a malformed persisted tab ID",()=>{
+ vi.stubGlobal("sessionStorage",{getItem:()=>"invalid",setItem:()=>{throw new Error("denied");}});
+ expect(()=>createAccess(entry,path,vi.fn<typeof fetch>())).toThrow("The stored browser tab ID is invalid");
+});

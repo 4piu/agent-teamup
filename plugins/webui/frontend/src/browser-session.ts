@@ -20,6 +20,7 @@ const invalidActivation = "The browser activation response was invalid.";
 // An episode is one run of attempts: the first, then at most one silent retry 1 s later, ending ready, network or denied.
 export class BrowserAccess implements BrowserSession {
   readonly tabID: string;
+  storageUnavailable = false;
   readonly loadID = randomBrowserID();
   csrfToken = "";
   state: AccessState = "activating";
@@ -44,11 +45,14 @@ export class BrowserAccess implements BrowserSession {
   private leaseRetry = 0;
   private readonly pageShow = () => {if (!this.stopped && this.state === "ready") this.scheduleLease(0);};
   constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {
-    const key=tabStorageKey(entry.projectID), stored=sessionStorage.getItem(key);
+    const key=tabStorageKey(entry.projectID);
+    let stored: string | null = null;
+    try {stored = sessionStorage.getItem(key);} catch {this.storageUnavailable = true;}
     if (stored!==null && !/^[0-9a-f]{32}$/.test(stored)) throw new Error("The stored browser tab ID is invalid. Clear this project's tab storage to continue.");
-    this.tabID=stored??randomBrowserID();if(stored===null)sessionStorage.setItem(key,this.tabID);
+    this.tabID=stored??randomBrowserID();
+    if(stored===null) {try {sessionStorage.setItem(key,this.tabID);} catch {this.storageUnavailable = true;}}
     this.visible = visible;if (typeof window !== "undefined") window.addEventListener("pageshow", this.pageShow);}
-  forgetTabID(): void {sessionStorage.removeItem(tabStorageKey(this.entry.projectID));}
+  forgetTabID(): void {try {sessionStorage.removeItem(tabStorageKey(this.entry.projectID));} catch {this.storageUnavailable = true;}}
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   private publish() {for (const listener of this.listeners) listener();}
   async start(): Promise<void> {if (this.generation === 0) this.episode(); await this.wait();}

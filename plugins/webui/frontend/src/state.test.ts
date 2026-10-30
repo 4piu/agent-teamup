@@ -704,6 +704,7 @@ describe("message admission", () => {
     await controller.start();
     await expect(controller.submitMessage(request)).rejects.toBeInstanceOf(TransportResponseLostError);
     expect(controller.current().submission?.state).toBe("uncertain");
+    expect(controller.current().submission?.message).toBe("The message may have been sent. Retry sends the same message; it won't arrive twice.");
     await expect(controller.submitMessage({...request, content: {format: "text/plain", text: "different"}})).rejects.toThrow("Resolve the previous exact message");
     expect(transport.calls.filter((item) => item.path === "/api/v1/messages" && item.init?.method === "POST")).toHaveLength(1);
     await controller.retryUncertainMessage();
@@ -1383,6 +1384,20 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       await controller.refreshOutOfDate();await settle();
       expect(controller.current().outOfDate).toBe(true);
       spy.mockRestore();
+    });
+
+    it.each([false,true])("IBF X-6 retries failed ordinary reads once on stream open, preserving a repeated failure: %s",async(stillFails)=>{
+      const spy=warn();const {transport,controller,source}=await started();
+      transport.inboxResponses=[new HTTPError(503)];await controller.refreshInbox();
+      source.onerror?.();const before=transport.requests.length;
+      transport.inboxResponses=stillFails?[new HTTPError(503)]:[];
+      transport.runTimer(transport.timers.length-1);await settle();
+      const resumed=transport.sources.at(-1)!;resumed.onopen?.();await settle();
+      expect(transport.requests.slice(before).filter(path=>path.includes("/inbox") && !path.includes("inbox:"))).toHaveLength(1);
+      expect(transport.requests.slice(before)).not.toContain("/api/v1/snapshot");
+      expect(controller.current().outOfDate).toBe(stillFails);
+      const calls=transport.requests.length;resumed.onopen?.();await settle();expect(transport.requests).toHaveLength(calls);
+      controller.stop();spy.mockRestore();
     });
 
     it("a failure that happens while the connection is down is kept, not erased",async()=>{

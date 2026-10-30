@@ -6,12 +6,12 @@ import type {ReactElement, ReactNode, RefObject} from "react";
  * close it, and focus returns to the trigger (or to `finalFocus`). Give `open` and `onOpenChange` to control it (a choice
  * inside may close it). Without a `trigger` it opens only through `open`, positioned at `anchor`.
  */
-export function Popover({trigger, anchor, children, label, open, onOpenChange, side, align, className, initialFocus, finalFocus}: {trigger?: ReactElement;
+export function Popover({trigger, anchor, children, label, open, onOpenChange, side, align, className, initialFocus, finalFocus, collisionBoundary}: {trigger?: ReactElement;
   anchor?: Element | null; children: ReactNode; label: string; open?: boolean; onOpenChange?: (open: boolean) => void; side?: "top" | "bottom" | "left" | "right";
-  align?: "start" | "center" | "end"; className?: string; initialFocus?: RefObject<HTMLElement | null> | false; finalFocus?: RefObject<HTMLElement | null> | false}) {
+  align?: "start" | "center" | "end"; className?: string; collisionBoundary?: Element | null; initialFocus?: RefObject<HTMLElement | null> | false; finalFocus?: RefObject<HTMLElement | null> | false}) {
   return <BasePopover.Root open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}>
     {trigger && <BasePopover.Trigger render={trigger} />}
-    <BasePopover.Portal keepMounted><BasePopover.Positioner className="ui-positioner" anchor={anchor} side={side} align={align} sideOffset={6} collisionPadding={8}>
+    <BasePopover.Portal keepMounted><BasePopover.Positioner className="ui-positioner" anchor={anchor} side={side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionPadding={collisionBoundary ? 0 : 8}>
       <BasePopover.Popup className={`ui-popup ui-popover${className ? ` ${className}` : ""}`} aria-label={label} initialFocus={initialFocus} finalFocus={finalFocus}>{children}</BasePopover.Popup>
     </BasePopover.Positioner></BasePopover.Portal>
   </BasePopover.Root>;

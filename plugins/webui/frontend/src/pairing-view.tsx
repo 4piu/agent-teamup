@@ -1,5 +1,5 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {authMessage, browserStorage, locatorKey, pairBrowser, proveLocator, readLocator, uncertainPairing, type ProjectEntry, type Fetcher} from "./browser-entry";
+import {authMessage, browserStorage, locatorKey, pairBrowser, proveLocator, readLocator, storageNotice, uncertainPairing, type ProjectEntry, type Fetcher} from "./browser-entry";
 import {BrowserAccess} from "./browser-session";
 import {createBrowserTransport, HTTPError, TransportResponseLostError} from "./transport";
 import {TrustedClientsStore, normalizedBrowserName} from "./trusted-clients";
@@ -7,9 +7,8 @@ import {defaultBrowserName, normalizedPairingCode} from "./pairing-input";
 import {Button, Input} from "./ui";
 
 
-type Props = {entry: ProjectEntry; initialError?: string; retryLocator?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
-const storageNotice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
-export function PairingView({entry, initialError = "", retryLocator, fetcher = fetch, onComplete}: Props) {
+type Props = {entry: ProjectEntry; initialError?: string; initialNotice?: string; retryLocator?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
+export function PairingView({entry, initialError = "", initialNotice = "", retryLocator, fetcher = fetch, onComplete}: Props) {
   const [defaultName] = useState(() => normalizedBrowserName(defaultBrowserName(navigator)));
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState("");
@@ -17,7 +16,7 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
   const [receipt, setReceipt] = useState<string>();
   const [proofLocator, setProofLocator] = useState(retryLocator);
   const [access, setAccess] = useState<BrowserAccess>();
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(initialNotice);
   const [pending, setPending] = useState(false);
   const [lockedUntil, setLockedUntil] = useState<number>();
   const busy = useRef(false), composing = useRef(false);
@@ -41,6 +40,7 @@ export function PairingView({entry, initialError = "", retryLocator, fetcher = f
     await proveLocator(path, entry, fetcher);
     active.current?.dispose();
     const next = new BrowserAccess(entry, path, fetcher, document.visibilityState === "visible");
+    if (next.storageUnavailable) setNotice(storageNotice);
     active.current = next;
     await next.start();
     return next;

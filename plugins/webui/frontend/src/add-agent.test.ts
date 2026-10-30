@@ -56,7 +56,7 @@ for (const mode of ["create", "add_existing"] as const) {
         const refusal = "Names must be 1–64 characters with no control characters.";
         expect(name.getAttribute("aria-invalid")).toBe("true");
         expect(name.title).toBe(refusal);
-        expect(element.querySelector('[role="alert"]')?.textContent).toBe(refusal);
+        expect(label(element, "Name").nextElementSibling?.textContent).toBe(refusal);
         expect(primary.disabled).toBe(true);
         expect(primary.closest(".disabled-reason")?.getAttribute("title")).toBe(refusal);
         await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
@@ -215,13 +215,13 @@ it.each(["create","add_existing"] as const)("seam %s Description counts code poi
  const description=label(element,"Description").querySelector("input")!;
  expect(description.getAttribute("aria-invalid")).toBe("true");
  expect(description.title).toBe("Descriptions can be at most 4096 characters.");
- expect(element.querySelectorAll('[role="alert"]')[1]?.textContent).toBe("Descriptions can be at most 4096 characters.");
+ expect(label(element, "Description").nextElementSibling?.textContent).toBe("Descriptions can be at most 4096 characters.");
  await act(async()=>element.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
  expect(fetchJSON.mock.calls.filter(([path])=>path==="/api/v1/workers")).toEqual([]);
 });
 it.each(["create","add_existing"] as const)("seam %s has its fixed fields without a switch",async mode=>{
  const {element}=await mount([host],{},mode);
- expect(Array.from(element.querySelectorAll("label")).map(item=>item.firstChild?.textContent)).toEqual(mode==="create"?["Template","Model","Effort","Folder","Name","Description"]:["Template","Conversation","Name","Description"]);
+ expect(Array.from(element.querySelectorAll("label")).map(item=>item.firstChild?.textContent)).toEqual(mode==="create"?["Template","Model","Effort","Auto-compact","Limit (tokens)","Folder","Name","Description"]:["Template","Conversation","Auto-compact","Limit (tokens)","Name","Description"]);
 });
 
 it("seam add_existing pending dialog uses Creating name",async()=>{
@@ -251,22 +251,23 @@ it.each(["create", "add_existing"] as const)("R-46 %s footer does not stretch Ca
  } finally {sheet.remove();}
 });
 
-it.each(["create", "add_existing"] as const)("R-46 %s reserves both validation lines from the first frame", async mode => {
+it.each(["create", "add_existing"] as const)("R-46 %s reserves auto-compact and both detail validation lines from the first frame", async mode => {
     const {element} = await mount([host], {}, mode);
     const lines = Array.from(element.querySelectorAll<HTMLElement>('[role="alert"]'));
-    expect(lines).toHaveLength(2);
-    expect(lines.map(line => line.textContent)).toEqual(["", ""]);
+    expect(lines).toHaveLength(3);
+    expect(lines.map(line => line.textContent)).toEqual(["", "", ""]);
     for (const line of lines) expect(line.classList.contains("agent-choice-status")).toBe(true);
     await input(element, "Name", "n".repeat(65));
     await input(element, "Description", "x".repeat(4097));
     expect(lines.map(line => line.textContent)).toEqual([
+        "",
         "Names must be 1–64 characters with no control characters.",
         "Descriptions can be at most 4096 characters."
     ]);
     await input(element, "Name", "Reviewer");
     await input(element, "Description", "");
     expect(Array.from(element.querySelectorAll('[role="alert"]'))).toEqual(lines);
-    expect(lines.map(line => line.textContent)).toEqual(["", ""]);
+    expect(lines.map(line => line.textContent)).toEqual(["", "", ""]);
 });
 
 it("lists templates only for adapters whose current report is available true", () => {

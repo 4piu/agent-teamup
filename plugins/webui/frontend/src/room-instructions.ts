@@ -1,6 +1,10 @@
 import type {RoomInstructions} from "./types";
 import {HTTPError, type RoomTransport} from "./transport";
-import {OwnWording} from "./failure";
+import {failureText, OwnWording} from "./failure";
+
+export function instructionSaveFailure(cause: unknown): string {
+  return cause instanceof HTTPError && cause.status === 403 ? "Only the room's owner can change instructions." : failureText(cause);
+}
 
 export const roomInstructionBytes = 65_536;
 export function instructionError(text: string): string | undefined {

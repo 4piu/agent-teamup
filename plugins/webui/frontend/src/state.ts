@@ -128,7 +128,7 @@ export class RoomController {
   private userRetry?: {generation: number; promise: Promise<void>; resolve: () => void; feedbackElapsed: boolean; timer: number; outcome?: {issue?: RoomView["connectionIssue"]}};
   private inboxStale = false;
   // Background reads that failed while older data stayed on screen, by what was read (AT-144 D1).
-  private readonly staleReads = new Set<string>();
+  private readonly staleReads = new Map<string, () => Promise<unknown>>();
   // Messages whose read mark did not save, so Try again sends the same ones.
   private readonly unsavedReadMarks = new Set<string>();
   private channelRequest = 0;
@@ -161,7 +161,7 @@ export class RoomController {
   private readonly transport: RoomTransport;
   private pendingReset?: {live: LiveSnapshot; cursor: number};
 
-  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.workers = new WorkerCommands(transport, (key, error) => this.readFailed(key, error), key => this.readSucceeded(key)); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined)); this.project = new ProjectStore(transport, () => !this.configSettings.current().saving && !this.configSettings.current().reloading); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
+  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.workers = new WorkerCommands(transport, (key, error, retry) => this.readFailed(key, error, retry), key => this.readSucceeded(key)); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined, () => this.sidebarOrder.load())); this.project = new ProjectStore(transport, () => !this.configSettings.current().saving && !this.configSettings.current().reloading); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
     this.configSettings.subscribe(() => {if (this.configSettings.current().saving || this.configSettings.current().reloading) this.project.retireReads();});
   }
 
@@ -460,7 +460,7 @@ export class RoomController {
           });
           this.readSucceeded(`member:${memberID}`);
         } catch (error) {
-          if (!this.stopped && generation === this.generation) this.readFailed(`member:${memberID}`, error);
+          if (!this.stopped && generation === this.generation) this.readFailed(`member:${memberID}`, error, () => this.refreshWorkerMember(memberID));
         }
       } while (reading.dirty && !this.stopped && generation === this.generation);
     })().finally(() => {
@@ -648,7 +648,7 @@ export class RoomController {
       }
       // The history just read carries the current ticks, reactions and question card of every message it holds.
       const shown = new Set(this.state.messages.map((message) => message.id));
-      for (const kind of [...this.staleReads]) {
+      for (const kind of [...this.staleReads.keys()]) {
         // A message the room announced and this tab could not read is covered by any full read of the room.
         if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
       }
@@ -805,7 +805,7 @@ export class RoomController {
   private messageSubmission(channelID?: string): RoomView["submission"] {
     const pending = this.pendingMessages.get(channelID ?? "");
     return pending ? {state:pending.state,progress:pending.progress,message:pending.state === "sending" ? "Sending the message…" :
-      "The message may have been admitted. Retry only this exact request with its existing key. Sending again may duplicate."} : undefined;
+      "The message may have been sent. Retry sends the same message; it won't arrive twice."} : undefined;
   }
 
   private openEvents(generation: number, cursor: number, resumed = false): void {
@@ -822,7 +822,14 @@ export class RoomController {
     source.onopen = () => {
       if (!current()) return;
       // A refused resumed stream must still use only the existing guarded probe.
-      if (!openReadStarted) { openReadStarted = true; void this.workers.refreshOpen(); }
+      if (!opened) {
+        // R-34: retry precisely the reads that failed, once for this stream opening.
+        // Keep failed keys until their own success; a failed retry remains visible.
+        const failed = [...this.staleReads.values()];
+        const retryOpen = this.staleReads.has("worker:open");
+        for (const retry of failed) void retry().catch(() => undefined);
+        if (!openReadStarted) { openReadStarted = true; if (!retryOpen) void this.workers.refreshOpen(); }
+      }
       opened = true;
       this.retry = 0;
       this.patch({connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
@@ -909,7 +916,7 @@ export class RoomController {
         // A read-state change names only its message; that
         // message alone is read again, not the whole room.
         if (document.event_type === "message.reactions.updated" && document.resource_type === "message" &&
-          typeof document.resource_id === "string" && document.resource_id.length > 0) void this.refreshMessageReactions(document.resource_id).catch((error) => this.readFailed(`message:${document.resource_id}`, error));
+          typeof document.resource_id === "string" && document.resource_id.length > 0) void this.refreshMessageReactions(document.resource_id).catch((error) => this.readFailed(`message:${document.resource_id}`, error, () => this.refetchReadState(generation, document.resource_id as string)));
         else if (document.event_type === "message.read_state.updated" && document.resource_type === "message" &&
           typeof document.resource_id === "string" && document.resource_id.length > 0) this.scheduleReadStateRefetch(generation, document.resource_id);
         else this.scheduleAuthoritativeRefetch(generation);
@@ -1050,7 +1057,8 @@ export class RoomController {
     const memberID = this.state.snapshot?.caller.member_id;
     let messages = this.state.messages, added = false, removed = false, read = false, addressed = false;
     for (const outcome of outcomes) {
-      if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed); continue; }
+      if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, () => this.applyAccepted(generation, [outcome.id])); continue; }
+      this.readSucceeded(`accepted:${outcome.id}`);
       read = true;
       if (outcome.gone) {
         const kept = messages.filter((item) => item.id !== outcome.id);
@@ -1092,12 +1100,12 @@ export class RoomController {
     let message: Message | undefined;
     try {
       message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
-      if (typeof message !== "object" || message === null || message.id !== messageID) { this.readFailed(`message:${messageID}`, new Error("The room returned the wrong message.")); return; }
+      if (typeof message !== "object" || message === null || message.id !== messageID) { this.readFailed(`message:${messageID}`, new Error("The room returned the wrong message."), () => this.refetchReadState(generation, messageID)); return; }
     } catch (error) {
       // 404: the message was purged with its channel, so it is gone and is
       // never read again. Any other failure leaves the old ticks on screen
       // with the out-of-date notice; neither path retries on its own.
-      if (!(error instanceof HTTPError && error.status === 404)) { this.readFailed(`message:${messageID}`, error); return; }
+      if (!(error instanceof HTTPError && error.status === 404)) { this.readFailed(`message:${messageID}`, error, () => this.refetchReadState(generation, messageID)); return; }
     }
     if (generation !== this.generation || this.stopped) return;
     this.readSucceeded(`message:${messageID}`);
@@ -1141,7 +1149,7 @@ export class RoomController {
         } while (this.questionCountStale);
       } catch (error) {
         // The badge keeps its last answer; the screen says it may be old until a later read succeeds.
-        this.readFailed("question-count", error);
+        this.readFailed("question-count", error, () => this.refreshQuestionCount());
       }
     })();
     this.questionCountRead = reading;
@@ -1184,7 +1192,7 @@ export class RoomController {
   async refreshQuestionMessage(messageID: string): Promise<Message | undefined> {
     let message: Message | undefined;
     try { message = await this.message(messageID); }
-    catch (error) { this.readFailed(`question:${messageID}`, error); throw error; }
+    catch (error) { this.readFailed(`question:${messageID}`, error, () => this.refreshQuestionMessage(messageID)); throw error; }
     this.readSucceeded(`question:${messageID}`);
     if (!message && !this.goneQuestions.has(messageID)) {
       this.goneQuestions.add(messageID);
@@ -1225,7 +1233,7 @@ export class RoomController {
       } while (this.inboxStale);
     } catch (error) {
       // The badges keep their last numbers; the screen says they may be old until a later read succeeds.
-      this.readFailed("inbox", error);
+      this.readFailed("inbox", error, () => this.refreshInbox());
     }
   }
 
@@ -1302,13 +1310,13 @@ export class RoomController {
     this.patch({readMarks: {reason: reason ?? this.state.readMarks?.reason ?? "", retrying: false}});
   }
 
-  private readFailed(kind: string, error: unknown): void {
+  private readFailed(kind: string, error: unknown, retry: () => Promise<unknown>): void {
     if (this.stopped) return;
     // A message that is gone has nothing to be out of date about.
     if (error instanceof HTTPError && error.status === 404) return;
     if (error !== undefined) console.warn("Teamup background read failed", error);
     if (this.staleReads.has(kind)) return;
-    this.staleReads.add(kind);
+    this.staleReads.set(kind, retry);
     this.patch({outOfDate: true});
   }
 

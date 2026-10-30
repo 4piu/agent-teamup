@@ -605,7 +605,7 @@ button.danger:disabled { opacity: .6; }
 .profile-picture .declared-status-dot { position: absolute; bottom: -2px; right: -2px; width: .8rem; height: .8rem; border: 2px solid var(--card); }
 .profile-label { min-width: 0; overflow: hidden; }
 .profile-label small { display: block; color: var(--muted-foreground); }
-.status-popover { width: max-content; max-width: calc(100vw - 2rem); }
+.status-popover { width: max-content; max-width: min(calc(100vw - 2rem), var(--available-width)); }
 .status-popover button { display: flex; align-items: center; gap: var(--space-2_5); width: 100%; padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .status-popover button:hover, .status-popover button[aria-pressed="true"] { background: var(--primary-soft); }
 .status-popover label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1_5); padding: var(--space-1_5); border-top: 1px solid var(--border); font-size: var(--text-xs); }

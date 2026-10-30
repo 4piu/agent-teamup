@@ -13,7 +13,7 @@ export function ProjectName({store, projectID}: {store: ProjectStore | undefined
     return () => { unsubscribe(); window.removeEventListener("focus", reload); };
   }, [store]);
   useEffect(() => { document.title = settings.displayName ? `${settings.displayName} · Teamup` : "Teamup"; }, [settings.displayName]);
-  return <div className="project-name"><h1 title={projectID ? `Project ${projectID}` : undefined}>{settings.displayName}</h1></div>;
+  return <div className="project-name">{settings.displayName !== null && <h1 title={projectID ? `Project ${projectID}` : undefined}>{settings.displayName}</h1>}</div>;
 }
 
 /** R-8: editing returns with W-1; this slice presents the existing value. */

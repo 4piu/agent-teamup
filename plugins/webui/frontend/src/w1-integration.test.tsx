@@ -9,7 +9,7 @@ import {ConfigSettings} from "./config-settings-ui";
 import {ConfigSettingsStore, changedElsewhere, type ConfigDocument} from "./config-settings";
 import {ChannelSettings, MemberDetailsForm} from "./admin-ui";
 import {RoomController} from "./state";
-import {HTTPError, type RoomTransport} from "./transport";
+import {HTTPError, TransportResponseLostError, type RoomTransport} from "./transport";
 import type {Member, RoomSnapshot, RoomView} from "./types";
 
 let host: HTMLDivElement, root: Root;
@@ -86,6 +86,18 @@ describe("W-1 channel instruction R-4/R-5",()=>{
   expect(host.textContent).toContain("Revision 0");await fill(host.querySelector("textarea")!,"Draft instruction");await submit();
   expect(host.textContent).toContain("Saving…");expect(host.querySelector("textarea")!.readOnly).toBe(true);
   expect(updateInstruction).toHaveBeenCalledWith(channel.id,{expected_revision:0,text:"Draft instruction"});await act(async()=>finish());
+ });
+ it.each([new TransportResponseLostError(),new HTTPError(500)])("IBF X-2 channel instruction retry keeps the same revision and text: %s",async cause=>{
+  const updateInstruction=vi.fn().mockRejectedValueOnce(cause).mockResolvedValue(undefined);await mount({updateInstruction});
+  await fill(host.querySelector("textarea")!,"Frozen draft");await submit();
+  const retry=[...host.querySelectorAll("button")].find(button=>button.textContent==="Retry");expect(retry).toBeTruthy();
+  await act(async()=>retry!.click());expect(updateInstruction.mock.calls).toHaveLength(2);expect(updateInstruction.mock.calls[1]).toEqual(updateInstruction.mock.calls[0]);
+ });
+ it("IBF X-2 channel instruction owner refusal keeps draft and exact sentence",async()=>{
+  const updateInstruction=vi.fn().mockRejectedValue(new HTTPError(403));await mount({updateInstruction});
+  await fill(host.querySelector("textarea")!,"Kept draft");await submit();
+  expect(host.textContent).toContain("Only the room's owner can change instructions.");expect(host.querySelector("textarea")!.value).toBe("Kept draft");
+  expect([...host.querySelectorAll("button")].some(button=>button.textContent==="Retry")).toBe(false);
  });
  it("a 409 keeps text and offers Reload with the exact conflict sentence",async()=>{
   const updateInstruction=vi.fn(async()=>{throw new HTTPError(409,{error:{code:"revision_conflict"}});});await mount({updateInstruction});

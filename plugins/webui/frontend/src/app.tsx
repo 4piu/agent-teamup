@@ -568,10 +568,10 @@ export function App({controller, browserAccess}: AppProps) {
       {(Object.keys(room.messageSubmissions ?? {}).some((channelID) => channelID !== selected?.id)) &&
       <div className="conversation-top" role="region" aria-label="Channel notices" tabIndex={0}>
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
-        <div key={channelID} className="notice warning" role="status"><p>Original send in # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
+        <div key={channelID} className="notice warning" role="status"><p>In # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
           {pending.state === "uncertain" && <Button variant="outline" type="button" onClick={async () => {
             try { await controller.retryUncertainMessage(channelID); } catch (cause) { setComposeError(failureText(cause)); }
-          }}>Retry exact request in original channel</Button>}
+          }}>Retry</Button>}
         </div>)}
       </div>}
       <div className="conversation-heading">
@@ -739,8 +739,7 @@ export function App({controller, browserAccess}: AppProps) {
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && !terminalComposer && <div className="message-actions">
-            <Button variant="outline" type="button" disabled={!composerConnected} onClick={async () => { if (!composerConnected) return; const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(failureText(error)); } }}>Retry exact request</Button>
-            <Button variant="outline" type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</Button>
+            <Button variant="outline" type="button" disabled={!composerConnected} onClick={async () => { if (!composerConnected) return; const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(failureText(error)); } }}>Retry</Button>
           </div>}
         </div>}
         {!composerConnected && !terminalComposer && <p className="field-note" role="status">Not connected. Your message will be ready to send when the connection is back.</p>}
@@ -959,7 +958,7 @@ export function backgroundNotices(room: RoomView, controller: Pick<RoomControlle
   if (room.connection !== "connected" || room.retrying) return [];
   const notices: StackNotice[] = [];
   if (room.outOfDate) notices.push({key: "out-of-date", tone: "warning", title: "Some information may be out of date.",
-    action: {label: "Refresh", onClick: () => void controller.refreshOutOfDate()}});
+    action: {label: "Retry", onClick: () => void controller.refreshOutOfDate()}});
   if (room.readMarks) notices.push({key: "read-marks", tone: "warning", title: "Couldn't save your read marks.",
     detail: room.readMarks.retrying ? "Trying again…" : room.readMarks.reason || undefined,
     action: room.readMarks.retrying ? undefined : {label: "Try again", onClick: () => void controller.retryReadMarks()}});

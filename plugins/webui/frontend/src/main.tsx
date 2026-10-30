@@ -3,7 +3,7 @@ import {createRoot, type Root} from "react-dom/client";
 import {App} from "./app";
 import {createBrowserTransport, RoomController} from "./state";
 import {HTTPError, sessionEvents, TransportResponseLostError} from "./transport";
-import {authMessage, browserStorage, locatorKey, proveLocator, readLocator, resolveEntry} from "./browser-entry";
+import {authMessage, BrowserStorageUnavailableError, browserStorage, locatorKey, proveLocator, readLocator, resolveEntry, storageNotice} from "./browser-entry";
 import {BrowserAccess} from "./browser-session";
 import {PairingView} from "./pairing-view";
 import {BrowserResources} from "./browser-resources";
@@ -47,18 +47,20 @@ async function main() {
   // Old fragments are neither read as proof nor sent to the launcher.
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
   const route = await resolveEntry(new URL("./", document.baseURI).pathname, fetch);
-  const boot = (access: BrowserAccess, notice = "") => {window.history.replaceState(null, "", access.entry.publicPrefix);bootAuthenticated(react, access, notice);};
+  const boot = (access: BrowserAccess, notice = "") => {window.history.replaceState(null, "", access.entry.publicPrefix);bootAuthenticated(react, access, notice || (access.storageUnavailable ? storageNotice : ""));};
   if (!route.authenticatedPath) {
     let error = "";
+    let notice = "";
     let path: string | null = null;
     try {
       path = readLocator(browserStorage(), route.entry);
       if (path) {await proveLocator(path, route.entry, fetch);boot(new BrowserAccess(route.entry, path, fetch, document.visibilityState === "visible"));return;}
     } catch (reason) {
-      error = reason instanceof HTTPError && [401,404].includes(reason.status) ? "Pair this browser again with the current code." : authMessage(reason, "Could not return to the project. Try again.");
+      if (reason instanceof BrowserStorageUnavailableError) notice = storageNotice;
+      else error = reason instanceof HTTPError && [401,404].includes(reason.status) ? "Pair this browser again with the current code." : authMessage(reason, "Could not return to the project. Try again.");
       if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></StrictMode>);return;}
     }
-    react.render(<StrictMode><PairingView entry={route.entry} initialError={error} onComplete={boot} /></StrictMode>);return;
+    react.render(<StrictMode><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></StrictMode>);return;
   }
   // Metadata already identifies P; repair must show it even if A is denied.
   window.history.replaceState(null, "", route.entry.publicPrefix);
@@ -66,7 +68,7 @@ async function main() {
   catch (reason) {react.render(<PairingView entry={route.entry} initialError={authMessage(reason, "Could not connect. Try the project address again.")} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} />);return;}
   let notice = "";
   try {browserStorage().setItem(locatorKey(route.entry), route.authenticatedPath);}
-  catch {notice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";}
+  catch {notice = storageNotice;}
   boot(new BrowserAccess(route.entry, route.authenticatedPath, fetch, document.visibilityState === "visible"), notice);
 }
 function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
