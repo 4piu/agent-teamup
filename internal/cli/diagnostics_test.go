@@ -110,8 +110,14 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 			expectedRoutes = 3
 		}
 		expectedStatus := "passing"
-		if connector.AdapterID == codex.AdapterID || connector.AdapterID == copilot.AdapterID {
+		if connector.AdapterID == codex.AdapterID {
 			expectedStatus = "historical native profile only; mailbox wake-up not live-verified"
+		}
+		if connector.AdapterID == copilot.AdapterID {
+			expectedStatus = "enqueue receipt verified on Copilot 1.0.105 (probes C and E)"
+			if connector.Surface != "foreground root sessions; mail is queued with session.send" {
+				t.Fatalf("Copilot surface = %q", connector.Surface)
+			}
 		}
 		if connector.AdapterID == claude.AdapterID {
 			expectedStatus = "unit-tested wake routes; hook unread context observed live (no live wake-up run)"
