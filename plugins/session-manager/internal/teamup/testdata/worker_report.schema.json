@@ -1174,6 +1174,28 @@
               "unavailable_reason": {
                 "type": "string"
               }
+            },
+            "if": {
+              "properties": {
+                "available": {
+                  "const": false
+                }
+              },
+              "required": [
+                "available"
+              ]
+            },
+            "then": {
+              "required": [
+                "unavailable_reason"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "unavailable_reason"
+                ]
+              }
             }
           }
         }
