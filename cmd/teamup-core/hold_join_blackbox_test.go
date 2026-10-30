@@ -316,13 +316,21 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 			}
 			// R-39: the accepted landing is not repeated.
 			hold.quiet(2 * time.Second)
+			// R-34: the inbox lists unseen mail only, and the accepted landing
+			// already set Seen, so the inbox no longer lists it; the message
+			// tool still shows the whole body.
 			result, message := hold.toolResult("inbox", `{"limit":10}`)
 			text, ok := result.(string)
+			if message != "" || !ok || strings.Contains(text, sent.Message.ID) {
+				t.Fatalf("the inbox must not list the message once its landing set Seen: %v %q", result, message)
+			}
+			result, message = hold.toolResult("message", `{"id":"`+sent.Message.ID+`"}`)
+			text, ok = result.(string)
 			if message != "" || !ok || !strings.Contains(text, body) || !strings.Contains(text, sent.Message.ID) {
-				t.Fatalf("inbox = %v %q", result, message)
+				t.Fatalf("message = %v %q", result, message)
 			}
 			if !blackboxSeen(t, harness, projectPath, sent.Message.ID, memberID) {
-				t.Fatalf("a whole-body inbox read leaves the message Seen")
+				t.Fatalf("the message stays Seen")
 			}
 			// R-22: there is no acknowledge tool any more.
 			if ack, message := hold.tool("acknowledge", `{"ids":["`+sent.Message.ID+`"]}`); message == "" && ack != nil {
