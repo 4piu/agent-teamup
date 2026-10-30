@@ -31,6 +31,43 @@ async function mount(hosts = [host], pending: {hostResult?: Promise<unknown>; co
 }
 const label = (element: HTMLElement, text: string) => Array.from(element.querySelectorAll("label")).find(item => item.firstChild?.textContent === text)!;
 async function input(element: HTMLElement, text: string, value: string) { const node = label(element, text).querySelector("input")!; await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(node, value); node.dispatchEvent(new Event("input", { bubbles: true })); }); }
+for (const mode of ["create", "add_existing"] as const) {
+    async function readyForm() {
+        const result = await mount();
+        if (mode === "add_existing") {
+            await act(async () => { const select = label(result.element, "Add").querySelector("select")!; select.value = mode; select.dispatchEvent(new Event("change", { bubbles: true })); });
+            await act(async () => { const select = label(result.element, "Conversation").querySelector("select")!; select.value = "native_1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+        }
+        return result;
+    }
+    it.each(["a".repeat(65), "é".repeat(65), "😀".repeat(65), "agent\u0001name"])(`R-46 ${mode} exposes the invalid name refusal: %s`, async value => {
+        const { element, fetchJSON } = await readyForm();
+        await input(element, "Name", value);
+        const name = label(element, "Name").querySelector("input")!, primary = element.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        const refusal = "Names must be 1–64 characters with no control characters.";
+        expect(name.getAttribute("aria-invalid")).toBe("true");
+        expect(name.title).toBe(refusal);
+        expect(element.querySelector('[role="alert"]')?.textContent).toBe(refusal);
+        expect(primary.disabled).toBe(true);
+        expect(primary.closest(".disabled-reason")?.getAttribute("title")).toBe(refusal);
+        await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+        expect(fetchJSON.mock.calls.filter(([path]) => path === "/api/v1/workers")).toEqual([]);
+    });
+    it(`R-46 ${mode} clears invalid name presentation for valid and empty names`, async () => {
+        const { element } = await readyForm();
+        await input(element, "Name", "a".repeat(65));
+        const name = label(element, "Name").querySelector("input")!, primary = element.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        expect(name.getAttribute("aria-invalid")).toBe("true");
+        for (const value of ["😀".repeat(64), ""]) {
+            await input(element, "Name", value);
+            expect(name.getAttribute("aria-invalid")).not.toBe("true");
+            expect(name.getAttribute("title")).toBeNull();
+            expect(element.querySelector('[role="alert"]')).toBeNull();
+            expect(primary.closest(".disabled-reason")?.getAttribute("title") ?? null).toBeNull();
+            expect(primary.disabled).toBe(value === "");
+        }
+    });
+}
 it("Create requires Name, uses the host folder and nested response, then follows its own command", async () => {
     const { element, fetchJSON, controller, done } = await mount();
     expect(label(element, "Folder").querySelector("input")!.value).toBe("/project");
