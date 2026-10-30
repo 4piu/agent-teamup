@@ -62,7 +62,7 @@ for (const mode of ["create", "add_existing"] as const) {
             await input(element, "Name", value);
             expect(name.getAttribute("aria-invalid")).not.toBe("true");
             expect(name.getAttribute("title")).toBeNull();
-            expect(element.querySelector('[role="alert"]')).toBeNull();
+            expect(Array.from(element.querySelectorAll('[role="alert"]')).every(line => !line.textContent)).toBe(true);
             expect(primary.closest(".disabled-reason")?.getAttribute("title") ?? null).toBeNull();
             expect(primary.disabled).toBe(value === "");
         }
@@ -206,7 +206,7 @@ it.each(["create","add_existing"] as const)("seam %s Description counts code poi
  const description=label(element,"Description").querySelector("input")!;
  expect(description.getAttribute("aria-invalid")).toBe("true");
  expect(description.title).toBe("Descriptions can be at most 4096 characters.");
- expect(element.querySelector('[role="alert"]')?.textContent).toBe("Descriptions can be at most 4096 characters.");
+ expect(element.querySelectorAll('[role="alert"]')[1]?.textContent).toBe("Descriptions can be at most 4096 characters.");
  await act(async()=>element.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
  expect(fetchJSON.mock.calls.filter(([path])=>path==="/api/v1/workers")).toEqual([]);
 });
@@ -240,4 +240,22 @@ it.each(["create", "add_existing"] as const)("R-46 %s footer does not stretch Ca
   const outside = document.createElement("div"); outside.className = "dialog-actions"; document.body.append(outside);
   try {expect(getComputedStyle(outside).alignItems).not.toBe("center");} finally {outside.remove();}
  } finally {sheet.remove();}
+});
+
+it.each(["create", "add_existing"] as const)("R-46 %s reserves both validation lines from the first frame", async mode => {
+    const {element} = await mount([host], {}, mode);
+    const lines = Array.from(element.querySelectorAll<HTMLElement>('[role="alert"]'));
+    expect(lines).toHaveLength(2);
+    expect(lines.map(line => line.textContent)).toEqual(["", ""]);
+    for (const line of lines) expect(line.classList.contains("agent-choice-status")).toBe(true);
+    await input(element, "Name", "n".repeat(65));
+    await input(element, "Description", "x".repeat(4097));
+    expect(lines.map(line => line.textContent)).toEqual([
+        "Names must be 1–64 characters with no control characters.",
+        "Descriptions can be at most 4096 characters."
+    ]);
+    await input(element, "Name", "Reviewer");
+    await input(element, "Description", "");
+    expect(Array.from(element.querySelectorAll('[role="alert"]'))).toEqual(lines);
+    expect(lines.map(line => line.textContent)).toEqual(["", ""]);
 });
