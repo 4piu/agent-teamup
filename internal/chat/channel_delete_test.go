@@ -93,7 +93,10 @@ func TestDeleteChannelWipesLocalHistoryAndConsumesCreateKey(t *testing.T) {
 		t.Fatalf("pre-deletion cursor error = %v", err)
 	}
 	floor := queryCount(t, room.store.DB(), "SELECT floor FROM project_sequence")
-	events, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(floor), 10)
+	if int64(floor) < deleted.Message.AcceptedSequence {
+		t.Fatalf("delete floor %d precedes deleted message %d", floor, deleted.Message.AcceptedSequence)
+	}
+	events, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, int64(before), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
