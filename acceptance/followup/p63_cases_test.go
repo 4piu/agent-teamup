@@ -1154,7 +1154,7 @@ func TestP63O18TemplateRules(t *testing.T) {
 	// restarts it again, so a /proc poll cannot see it (attempt 8). The proof is the
 	// host's own output and the core's room-side record of that start: the output
 	// after the kill carries the text, and the plugin status shows last_failure
-	// start_failed with the runtime exit at most 10 s after the runtime start, both
+	// process_exit_unsuccessful with the runtime exit at most 10 s after the runtime start, both
 	// after the kill. The exit code itself is not observable by a bystander.
 	mark := len(readLog())
 	killedAt := time.Now()
@@ -1205,7 +1205,7 @@ func TestP63O18TemplateRules(t *testing.T) {
 		if code != 0 || json.Unmarshal([]byte(out), &doc) != nil {
 			return false
 		}
-		if lf, _ := find(doc, "last_failure"); lf != "start_failed" {
+		if lf, _ := find(doc, "last_failure"); lf != "process_exit_unsuccessful" {
 			return false
 		}
 		ss, _ := find(doc, "runtime_started_at")
@@ -1214,11 +1214,11 @@ func TestP63O18TemplateRules(t *testing.T) {
 		started, err1 = time.Parse(time.RFC3339Nano, fmt.Sprint(ss))
 		exited, err2 = time.Parse(time.RFC3339Nano, fmt.Sprint(es))
 		return err1 == nil && err2 == nil && started.After(killedAt)
-	}, "the plugin status of the session manager shows last_failure start_failed with the restarted host's start and exit")
+	}, "the plugin status of the session manager shows last_failure process_exit_unsuccessful with the restarted host's start and exit")
 	if d := exited.Sub(started); d < 0 || d > 10*time.Second {
 		t.Errorf("P63_PRODUCT_FAILURE: the restarted host ran from %s to %s (%s), want an exit within 10 s of its own start", started.Format(time.RFC3339Nano), exited.Format(time.RFC3339Nano), d)
 	}
-	t.Logf("O-18 restart arm: runtime_started_at %s, runtime_exited_at %s, last_failure start_failed", started.Format(time.RFC3339Nano), exited.Format(time.RFC3339Nano))
+	t.Logf("O-18 restart arm: runtime_started_at %s, runtime_exited_at %s, last_failure process_exit_unsuccessful", started.Format(time.RFC3339Nano), exited.Format(time.RFC3339Nano))
 }
 
 // O-19: the old managed route is gone, nowhere in the source.
