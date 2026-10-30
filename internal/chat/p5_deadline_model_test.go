@@ -106,9 +106,6 @@ func TestP5DeadlineModel(t *testing.T) {
 				}
 			}
 			// Timer must stop for withdrawn/replied-only work, otherwise target the due time.
-			room.repo.mu.Lock()
-			room.repo.scheduleReplyDeadline()
-			room.repo.mu.Unlock()
 			if actions > 0 && (timer == nil || timer.stopped || armed != time.Duration(within)*time.Millisecond) {
 				t.Fatalf("timer=%#v delay=%s", timer, armed)
 			}

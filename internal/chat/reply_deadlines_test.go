@@ -426,3 +426,69 @@ func TestAdminAuthorizationCannotReconcileDeadlines(t *testing.T) {
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM messages WHERE regarding_message_id=?`, 0, sent.Message.ID)
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM message_receipts WHERE message_id=? AND reply_state IS NULL`, 1, sent.Message.ID)
 }
+
+// R-3: assert the timer after public operations, without repairing it in tests.
+func TestClosingDeadlineRefreshesTimer(t *testing.T) {
+	for _, operation := range []string{"answer", "withdraw", "delete"} {
+		for _, later := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/later=%t", operation, later), func(t *testing.T) {
+				var timer *fakeLiveTimer
+				var delay time.Duration
+				room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: func(d time.Duration, f func()) LiveTimer {
+					delay = d
+					timer = &fakeLiveTimer{callback: f}
+					return timer
+				}}})
+				agent := mustAttachAgent(t, room, "question-timer")
+				req := basicMessageRequest(room, "question-timer", []string{agent.Member.ID})
+				req.QuestionBatch = sampleBatch(agent.Member.ID)
+				var deletedChannel Channel
+				if operation == "delete" {
+					created, err := room.repo.CreateChannel(room.ctx, room.actor, "timer-delete", "timer-delete", "")
+					if err != nil {
+						t.Fatal(err)
+					}
+					deletedChannel = created.Channel
+					req.ChannelID = deletedChannel.ID
+				}
+				within := int64(10000)
+				req.ReplyWithinMS = &within
+				sent, err := room.repo.SendMessage(room.ctx, room.actor, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if later {
+					next := basicMessageRequest(room, "later-deadline", []string{agent.Member.ID})
+					ms := int64(20000)
+					next.ReplyWithinMS = &ms
+					if _, err := room.repo.SendMessage(room.ctx, room.actor, next); err != nil {
+						t.Fatal(err)
+					}
+				}
+				prior := timer
+				if prior == nil || prior.stopped || delay != 10*time.Second {
+					t.Fatalf("initial timer=%+v delay=%s", prior, delay)
+				}
+				if operation == "delete" {
+					err = room.repo.DeleteChannel(room.ctx, room.actor, deletedChannel.ID, deletedChannel.Revision, nil)
+				} else if operation == "withdraw" {
+					_, err = room.repo.WithdrawQuestionBatch(room.ctx, room.actor, sent.Message.ID, "withdraw-timer")
+				} else {
+					_, err = room.repo.SubmitQuestionBatch(room.ctx, ActorFromSession(agent.Issued.Session), sent.Message.ID, "answer-timer", completeAnswers())
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !prior.stopped {
+					t.Fatal("completed deadline timer remains armed")
+				}
+				if !later && room.repo.replyDeadlineTimer != nil {
+					t.Fatal("timer remains without open work")
+				}
+				if later && (room.repo.replyDeadlineTimer == nil || timer.stopped || delay != 20*time.Second) {
+					t.Fatalf("next timer=%+v delay=%s", timer, delay)
+				}
+			})
+		}
+	}
+}

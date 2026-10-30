@@ -133,6 +133,9 @@ func (r *Repository) DeleteChannel(
 		}
 		return r.appendEvent(ctx, tx, actor, "channel.deleted", "channel", channelID, nil, nil)
 	})
+	if err == nil {
+		r.scheduleReplyDeadline()
+	}
 	r.mu.Unlock()
 	if err != nil {
 		return err
