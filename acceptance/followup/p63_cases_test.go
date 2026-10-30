@@ -453,7 +453,7 @@ func TestP63O2ToolsWorkWithoutAsking(t *testing.T) {
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
 	defer stop()
-	r.ocTurn(m, ses, "(O2-TURN) Send one short message in the channel with the Teamup send tool, then end your turn.", "O2-TURN", true, 240*time.Second)
+	r.ocTurn(m, ses, r.ownerSendPrompt("O2-TURN"), "O2-TURN", true, 240*time.Second)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/permission", nil)
 	if code != http.StatusOK || len(jsonGet(body, "data").([]any)) != 0 {
 		t.Errorf("the session's permission list is empty: %d %s", code, body)
@@ -703,6 +703,24 @@ func ocSendCompleted(msgs []map[string]any) bool {
 
 // ocTurnAssistant and ocSendCompleted are checked without a model in
 // TestP63OSendRecordPredicate.
+
+// ownerSendPrompt is the prompt of the cases that need a completed send: it
+// carries the recipient and the channel as data, because the send tool requires
+// both and a prompt that names neither leaves the worker guessing (the setup of
+// the case's precondition, not its oracle).
+func (r *p63Room) ownerSendPrompt(marker string) string {
+	r.f.t.Helper()
+	var humans []string
+	for _, mem := range r.f.members(r.owner) {
+		if mem.Kind == "human" {
+			humans = append(humans, mem.ID)
+		}
+	}
+	if len(humans) != 1 {
+		r.f.t.Fatalf("fixture precondition: exactly one person in the room, got %v", humans)
+	}
+	return fmt.Sprintf("(%s) Send one short message with the Teamup send tool to member %s in channel %s, then end your turn.", marker, humans[0], r.channel)
+}
 
 // ocLanded reports whether the native session holds a user message with marker.
 func (r *p63Room) ocLanded(s *ocServer, ses, marker string) bool {
@@ -1201,7 +1219,7 @@ func TestP63O17ToolsReadyOnTheFirstMessage(t *testing.T) {
 	m, ses := r.createOC("o17-worker")
 	// The first message lands and its turn holds a completed call of Teamup's
 	// send tool (a harness record, not the model's words).
-	r.ocTurn(m, ses, "(O17-FIRST) Send one short message in the channel with the Teamup send tool, then end your turn.", "O17-FIRST", true, 240*time.Second)
+	r.ocTurn(m, ses, r.ownerSendPrompt("O17-FIRST"), "O17-FIRST", true, 240*time.Second)
 	s := r.mustWorkerServer(ses)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
 	if code != http.StatusOK || strings.Contains(string(body), "Unknown tool") {
