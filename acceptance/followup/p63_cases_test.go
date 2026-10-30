@@ -121,7 +121,7 @@ func (r *p63Room) createOC(name string) (member, session string) {
 	r.f.t.Helper()
 	model := r.freeModels()[0]
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p63-c-" + name, "args": map[string]any{
-		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model,
+		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model, "effort": nil,
 		"display_name": name, "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		r.f.t.Fatalf("create %s = %d %s, want 201", name, res.Status, res.Body)
@@ -572,7 +572,7 @@ func TestP63O7ChangeModel(t *testing.T) {
 	if next == r.freeModels()[0] {
 		t.Fatalf("fixture precondition: a second listed free model")
 	}
-	if c := r.run(m, "change_model", map[string]any{"model": next}, 90*time.Second); c.State != "done" {
+	if c := r.run(m, "change_model", map[string]any{"model": next, "effort": nil}, 90*time.Second); c.State != "done" {
 		t.Fatalf("change_model: %+v", c)
 	}
 	s := r.mustWorkerServer(ses)
@@ -748,7 +748,7 @@ func TestP63O13NoAutocompactLimit(t *testing.T) {
 	const want = "OpenCode doesn't let Teamup set when it compacts."
 	model := r.freeModels()[0]
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p63-o13-create", "args": map[string]any{
-		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model, "display_name": "o13-worker", "description": "", "autocompact": 150000}})
+		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model, "effort": nil, "display_name": "o13-worker", "description": "", "autocompact": 150000}})
 	refused := !strings.HasPrefix(fmt.Sprint(res.Status), "2") && strings.Contains(string(res.Body), want)
 	if !refused {
 		var c struct {
