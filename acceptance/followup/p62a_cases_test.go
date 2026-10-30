@@ -344,11 +344,11 @@ func TestP62aK10bOpenInAnotherWindow(t *testing.T) {
 	}
 	res2.decode(t, &c)
 	cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 120*time.Second)
-	if cmd.State != "refused" || cmd.text() != "This conversation is open in another Codex window. Close it there, then add it again." {
-		t.Errorf("add_existing of a conversation open elsewhere is refused with its text: %+v", cmd)
+	if cmd.State != "failed" || cmd.text() != "This conversation is open in another Codex window. Close it there, then add it again." {
+		t.Errorf("add_existing of a conversation open elsewhere fails with its text: %+v", cmd)
 	}
 	if after := r.f.member(r.owner, c.MemberID); after.Membership == "active" {
-		t.Errorf("a refused add_existing leaves no worker: member is %q", after.Membership)
+		t.Errorf("a failed add_existing leaves no worker: member is %q", after.Membership)
 	}
 }
 
