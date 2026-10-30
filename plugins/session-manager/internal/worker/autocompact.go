@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -54,7 +55,7 @@ func (a *Actor) changeAutocompact(ctx context.Context, c teamup.HostCommand) err
 	if err := json.Unmarshal(c.Args, &args); err != nil {
 		return err
 	}
-	caps, err := a.app.Capabilities(ctx)
+	caps, err := a.capabilities(ctx)
 	if err != nil {
 		return err
 	}
@@ -86,4 +87,15 @@ func adapterCapabilityRefusal(c adapter.Capabilities, app, kind string) string {
 		return app + " doesn't let Teamup change its model."
 	}
 	return ""
+}
+
+// Every command lookup shares the reporting path's native-read bound.
+func (a *Actor) capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	caps, err := a.app.Capabilities(probe)
+	if err == nil {
+		err = probe.Err()
+	}
+	return caps, err
 }

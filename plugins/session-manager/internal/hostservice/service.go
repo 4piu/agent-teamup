@@ -381,7 +381,12 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 	if app.ID() != p.Adapter || args.Adapter != "" && args.Adapter != p.Adapter {
 		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("Unknown app: %s.", p.Adapter))
 	}
-	caps, err := app.Capabilities(ctx)
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	caps, err := app.Capabilities(probe)
+	if err == nil {
+		err = probe.Err()
+	}
+	cancel()
 	if err != nil {
 		return worker.WorkerRecord{}, err
 	}

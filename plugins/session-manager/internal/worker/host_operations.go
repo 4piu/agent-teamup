@@ -127,7 +127,11 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		}
 	case "await_join":
 		w.State = "running"
-		w.SubState = stringPtr("idle")
+		// Joining authenticates the connector; it does not replace a native
+		// observation received while the launch was waiting for that join.
+		if w.SubState == nil {
+			w.SubState = stringPtr("idle")
+		}
 		w.Reason = nil
 		w.RecoveringSinceUS = nil
 	case "compact":

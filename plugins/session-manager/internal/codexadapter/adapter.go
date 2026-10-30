@@ -65,6 +65,8 @@ func (a *Adapter) launch(ctx context.Context, folder string, args []string) (Nat
 	return codex.LaunchUnix(ctx, o)
 }
 func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	n, err := a.launch(ctx, a.Project, []string{"app-server"})
 	if err != nil {
 		return adapter.Capabilities{}, nativeMessage(err)
@@ -119,6 +121,12 @@ func (a *Adapter) candidates(ctx context.Context, n Native) ([]adapter.Candidate
 	return result, nil
 }
 func (a *Adapter) Create(ctx context.Context, folder string, template map[string]json.RawMessage, model string, effort adapter.Effort) (subject adapter.Subject, resultErr error) {
+	defer func() {
+		if errors.Is(resultErr, context.DeadlineExceeded) {
+			resultErr = &messageError{text: "Codex didn't finish setting up the conversation.", cause: resultErr}
+		}
+	}()
+
 	n, err := a.launch(ctx, folder, []string{"app-server"})
 	if err != nil {
 		return subject, nativeMessage(err)

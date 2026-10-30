@@ -727,7 +727,7 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 			if kind != "compact" && kind != "stop_task" && kind != "change_model" {
 				return ""
 			}
-			caps, e := a.app.Capabilities(ctx)
+			caps, e := a.capabilities(ctx)
 			capsErr = e
 			if e != nil {
 				return ""
@@ -769,7 +769,7 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 			if err := json.Unmarshal(c.Args, &args); err != nil {
 				return err
 			}
-			caps, err := a.app.Capabilities(ctx)
+			caps, err := a.capabilities(ctx)
 			if err != nil {
 				return a.recordRefusal(ctx, c, fmt.Sprintf("Couldn't read %s's models right now. Try again.", a.options.AppName))
 			}
