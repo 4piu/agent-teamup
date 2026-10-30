@@ -50,7 +50,7 @@ export class BrowserAccess implements BrowserSession {
     try {stored = sessionStorage.getItem(key);} catch {this.storageUnavailable = true;}
     if (stored!==null && !/^[0-9a-f]{32}$/.test(stored)) throw new Error("The stored browser tab ID is invalid. Clear this project's tab storage to continue.");
     this.tabID=stored??randomBrowserID();
-    if(stored===null) {try {sessionStorage.setItem(key,this.tabID);} catch {this.storageUnavailable = true;}}
+    if(stored===null && !this.storageUnavailable) {try {sessionStorage.setItem(key,this.tabID);} catch {this.storageUnavailable = true;}}
     this.visible = visible;if (typeof window !== "undefined") window.addEventListener("pageshow", this.pageShow);}
   forgetTabID(): void {try {sessionStorage.removeItem(tabStorageKey(this.entry.projectID));} catch {this.storageUnavailable = true;}}
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};

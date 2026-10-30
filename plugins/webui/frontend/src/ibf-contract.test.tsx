@@ -39,7 +39,7 @@ it("IBF X-12 secondary dialog styling cannot override a destructive action",()=>
 });
 
 it.each(["create","add_existing"] as const)("IBF X-1 %s lays out Auto-compact and its limit while choices load",mode=>{
- const controller=new RoomController({fetchJSON:async()=>({})} as RoomTransport);
+ const controller=new RoomController({fetchJSON:async()=>({})} as unknown as RoomTransport);
  const node=dom(renderToStaticMarkup(<AddAgentForm controller={controller} mode={mode} onClose={()=>{}}/>));
  const label=[...node.querySelectorAll("label")].find(label=>label.textContent?.startsWith("Auto-compact"));
  expect(label?.querySelector("select")?.disabled).toBe(true);
