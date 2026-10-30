@@ -103,6 +103,11 @@ test(`W3b-5 R-44: ${mode} sends ${value} with default preselection`,async({page}
  expect(sent.input.args.template).toBe("w3codex");
  if(mode==="add_existing")expect(sent.input.args).toMatchObject({adapter:codex,conversation:`existing-${codex}`});
  await room.finish(sent.body.command.command_id);await expect(dialog).toHaveCount(0);
+ // Release the fixed offered conversation before the next case reuses it.
+ if(mode==="add_existing") {
+  const removal=await room.command(sent.body.member_id,"remove",{conversation:"keep"});
+  await room.finish(removal.command_id);
+ }
 });
 for(const mode of ["create","add_existing"] as const)
 test(`W3b-6 R-44: ${mode} rejects each invalid limit without a command`,async({page})=>{
@@ -120,6 +125,11 @@ test(`W3b-6 R-44: ${mode} without a range has no field and sends auto`,async({pa
  const dialog=await add(page,mode);await expect(select(dialog,"Auto-compact")).toHaveCount(0);await expect(field(dialog,"Limit (tokens)")).toHaveCount(0);
  const sent=await submit(page,dialog,mode==="create"?"Create":"Add");expect(sent.input.args.autocompact).toBe("auto");
  await room.finish(sent.body.command.command_id);await expect(dialog).toHaveCount(0);
+ // Release the fixed offered conversation before the next case reuses it.
+ if(mode==="add_existing") {
+  const removal=await room.command(sent.body.member_id,"remove",{conversation:"keep"});
+  await room.finish(removal.command_id);
+ }
 });
 for(const value of [200000,"auto",null] as const)
 test(`W3b-7 R-45: card auto-compact fact for ${value}`,async({page})=>{
