@@ -172,7 +172,7 @@ func TestCodexTransientAttachmentChurnHasNoDurableMessageNoiseBlackBox(t *testin
 	counts := func() [4]int64 {
 		t.Helper()
 		var values [4]int64
-		for i, table := range []string{"durable_events", "messages", "mailbox_entries", "mailbox_notices"} {
+		for i, table := range []string{"durable_events", "messages", "message_receipts", "message_recipients"} {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			err := database.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&values[i])
 			cancel()

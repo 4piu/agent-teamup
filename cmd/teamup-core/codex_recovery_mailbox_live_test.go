@@ -268,7 +268,7 @@ func TestLiveCodexAutomaticRecoveryAndMailboxReading(t *testing.T) {
 		codexRecoveryWaitAcknowledged(t, harness, projectPath, message.MessageID, spawned.MemberID, 2*time.Minute)
 	}
 	codexRecoveryAssertMailboxEntries(t, filepath.Join(projectPath, ".teamup", "data", "room.sqlite3"), spawned.MemberID, queued)
-	phase("all three entries explicitly acknowledged")
+	phase("all three entries read in full and marked Seen")
 
 	readyAfterReading := codexRecoveryWaitBinding(t, harness, projectPath, spawned.BindingID, "ready-after-reading", 2*time.Minute, func(binding codexRecoveryBinding) bool {
 		return binding.ControllerState == "ready" && binding.AttachmentState == "online" && binding.TurnState == "idle"
@@ -731,7 +731,7 @@ func codexRecoveryAssertMemberPaused(t *testing.T, harness *runtimeHarness, proj
 
 func codexRecoverySendPaused(t *testing.T, harness *runtimeHarness, projectPath, channelID, memberID, marker, key string) codexRecoveryMailboxMessage {
 	t.Helper()
-	text := "Read this Teamup message and explicitly acknowledge its message ID with the Teamup acknowledge tool. Marker: " + marker + ". Do not send a reply."
+	text := "Read this Teamup message in full with the Teamup inbox or message tool. Marker: " + marker + ". Do not send a reply."
 	output := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
 		"--text", text, "--priority", "normal", "--idempotency-key", key, "--json")
 	var admission struct {
@@ -790,7 +790,7 @@ func codexRecoveryAssertMailboxEntries(t *testing.T, roomPath, memberID string, 
 	defer database.Close()
 	for _, message := range messages {
 		var count int
-		if err := database.QueryRow(`SELECT count(*) FROM mailbox_entries e JOIN messages m ON m.message_id=e.message_id WHERE e.message_id=? AND e.recipient_member_id=? AND e.state='acknowledged' AND m.content_text=?`, message.MessageID, memberID, message.Text).Scan(&count); err != nil || count != 1 {
+		if err := database.QueryRow(`SELECT count(*) FROM message_receipts e JOIN messages m ON m.message_id=e.message_id WHERE e.message_id=? AND e.member_id=? AND e.seen_at_us IS NOT NULL AND m.content_text=?`, message.MessageID, memberID, message.Text).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("original mailbox entry %s count=%d err=%v", message.MessageID, count, err)
 		}
 	}
