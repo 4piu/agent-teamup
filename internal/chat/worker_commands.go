@@ -21,6 +21,7 @@ type CreateWorkerRequest struct {
 }
 
 type CreateWorkerArgs struct {
+	Autocompact any     `json:"autocompact"`
 	Host        string  `json:"host"`
 	Template    string  `json:"template"`
 	Folder      string  `json:"folder"`
@@ -31,6 +32,7 @@ type CreateWorkerArgs struct {
 }
 
 type AddExistingWorkerArgs struct {
+	Autocompact  any    `json:"autocompact"`
 	Host         string `json:"host"`
 	Template     string `json:"template"`
 	Adapter      string `json:"adapter"`

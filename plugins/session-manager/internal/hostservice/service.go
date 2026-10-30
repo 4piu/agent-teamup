@@ -11,13 +11,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync/atomic"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/managedlink"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/managedlink"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/worker"
 )
@@ -58,14 +60,25 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	if err = apply(service.Config); err != nil {
 		return err
 	}
-	if factory == nil {
-		factory = func() adapter.Adapter {
+	factories := map[string]Factory{}
+	if factory != nil {
+		factories[factory().ID()] = factory
+	} else {
+		factories[config.ClaudeAdapterID] = func() adapter.Adapter {
 			d := current.Load()
 			binary := d.ClaudeBinary
 			if binary == "" {
 				binary = "claude"
 			}
 			return &claudeadapter.Adapter{Executable: binary, ConfigDir: claudeConfigDir(), Project: d.Workspace}
+		}
+		factories[config.CodexAdapterID] = func() adapter.Adapter {
+			d := current.Load()
+			binary := d.CodexBinary
+			if binary == "" {
+				binary = "codex"
+			}
+			return &codexadapter.Adapter{Executable: binary, Project: d.Workspace}
 		}
 	}
 	s, err := worker.OpenHostStore(ctx, filepath.Join(base.Workspace, ".teamup", "data", "host", b.ServiceID+".sqlite3"), b.ProjectID, b.ServiceID)
@@ -75,15 +88,25 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	defer s.Close()
 	socket := filepath.Join(base.Workspace, ".teamup", "runtime", "host-link.sock")
 	makeLoadedOrReserved := func(ctx context.Context, w worker.WorkerRecord) (*worker.Actor, error) {
+		factory, ok := factories[w.Adapter]
+		if !ok {
+			return nil, fmt.Errorf("Unknown app: %s.", w.Adapter)
+		}
 		app := factory()
 		if app.ID() != w.Adapter {
 			return nil, fmt.Errorf("Unknown app: %s.", w.Adapter)
 		}
-		opts := worker.ActorOptions{AppName: "Claude Code", Log: func(s string) { log.Print(s) }, JoinTimeout: func() time.Duration { v, _ := current.Load().WorkerStartTimeout(); return v }, RecoveryWarning: func() time.Duration { v, _ := current.Load().RecoveryWarning(); return v }, Environment: func(member, nonce string) []string {
+		opts := worker.ActorOptions{AppName: appName(w.Adapter), Log: func(s string) { log.Print(s) }, JoinTimeout: func() time.Duration { v, _ := current.Load().WorkerStartTimeout(); return v }, RecoveryWarning: func() time.Duration { v, _ := current.Load().RecoveryWarning(); return v }, Environment: func(member, nonce string) []string {
 			if a, ok := app.(*claudeadapter.Adapter); ok {
 				a.Executable = current.Load().ClaudeBinary
 				if a.Executable == "" {
 					a.Executable = "claude"
+				}
+			}
+			if a, ok := app.(*codexadapter.Adapter); ok {
+				a.Executable = current.Load().CodexBinary
+				if a.Executable == "" {
+					a.Executable = "codex"
 				}
 			}
 			return append(os.Environ(), "TEAMUP_MANAGED_LINK="+socket, "TEAMUP_MANAGED_MEMBER="+member, "TEAMUP_MANAGED_NONCE="+nonce)
@@ -91,7 +114,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		return worker.OpenActor(ctx, s, w, app, room, opts)
 	}
 	reserve := func(ctx context.Context, c teamup.HostCommand) (worker.WorkerRecord, error) {
-		return reserveWorker(ctx, c, current.Load(), factory, b.ServiceID)
+		return reserveWorker(ctx, c, current.Load(), factories, b.ServiceID)
 	}
 	host, err := worker.NewHost(ctx, s, room, makeLoadedOrReserved, reserve, nil)
 	if err != nil {
@@ -122,17 +145,28 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		return err
 	}
 	defer link.Close()
+	failedCapabilityApp := ""
 	capability := func() (teamup.HostCapabilityReport, error) {
-		probe, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		caps, e := factory().Capabilities(probe)
-		if e == nil {
-			e = probe.Err()
+		report := teamup.HostCapabilityReport{DefaultFolder: base.Workspace, Adapters: []teamup.AdapterCapabilities{}}
+		ids := make([]string, 0, len(factories))
+		for id := range factories {
+			ids = append(ids, id)
 		}
-		if e != nil {
-			return teamup.HostCapabilityReport{}, e
+		sort.Strings(ids)
+		for _, id := range ids {
+			probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+			caps, err := factories[id]().Capabilities(probe)
+			if err == nil {
+				err = probe.Err()
+			}
+			cancel()
+			if err != nil {
+				failedCapabilityApp = appName(id)
+				return teamup.HostCapabilityReport{}, fmt.Errorf("Couldn't read %s's models: %w", appName(id), err)
+			}
+			report.Adapters = append(report.Adapters, capabilityReport(id, caps))
 		}
-		return capabilityReport(caps, base.Workspace), nil
+		return report, nil
 	}
 	caps := teamup.HostCapabilityReport{DefaultFolder: base.Workspace, Adapters: []teamup.AdapterCapabilities{}}
 	haveCaps, capabilityPending := false, false
@@ -140,11 +174,11 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		next, e := capability()
 		capabilityPending = e != nil
 		if e != nil {
-			suffix := "Creating Claude Code workers is unavailable until it works."
+			suffix := fmt.Sprintf("Creating %s workers is unavailable until it works.", failedCapabilityApp)
 			if haveCaps {
 				suffix = "Keeping the previous list."
 			}
-			log.Printf("Couldn't read Claude Code's models: %v. %s", e, suffix)
+			log.Printf("%v. %s", e, suffix)
 			return false
 		}
 		caps, haveCaps = next, true
@@ -323,10 +357,11 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	}
 }
 
-func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document, factory Factory, host string) (worker.WorkerRecord, error) {
+func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document, factories map[string]Factory, host string) (worker.WorkerRecord, error) {
 	var args struct {
 		Host, Template, Adapter, Conversation, Folder, Model string
 		Effort                                               *string
+		Autocompact                                          json.RawMessage `json:"autocompact"`
 	}
 	if err := json.Unmarshal(c.Args, &args); err != nil {
 		return worker.WorkerRecord{}, err
@@ -338,16 +373,24 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 	if args.Host != host {
 		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("Unknown host: %s.", args.Host))
 	}
+	factory, ok := factories[p.Adapter]
+	if !ok {
+		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("Unknown app: %s.", p.Adapter))
+	}
 	app := factory()
 	if app.ID() != p.Adapter || args.Adapter != "" && args.Adapter != p.Adapter {
 		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("Unknown app: %s.", p.Adapter))
 	}
+	caps, err := app.Capabilities(ctx)
+	if err != nil {
+		return worker.WorkerRecord{}, err
+	}
+	limit, err := worker.ValidateAutocompact(caps, appName(p.Adapter), args.Autocompact)
+	if err != nil {
+		return worker.WorkerRecord{}, worker.Refuse(err.Error())
+	}
 	if c.Kind == "create" {
-		caps, err := app.Capabilities(ctx)
-		if err != nil {
-			return worker.WorkerRecord{}, err
-		}
-		if err = worker.ValidateModel(caps, "Claude Code", args.Model, args.Effort); err != nil {
+		if err = worker.ValidateModel(caps, appName(p.Adapter), args.Model, args.Effort); err != nil {
 			var unoffered *worker.UnofferedModelError
 			if errors.As(err, &unoffered) {
 				return worker.WorkerRecord{}, worker.Fail(err.Error())
@@ -386,17 +429,20 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 	if c.Kind == "create" {
 		model = &args.Model
 	}
-	return worker.WorkerRecord{MemberID: c.MemberID, Adapter: p.Adapter, Folder: args.Folder, TemplateID: args.Template, TemplateJSON: append(json.RawMessage(nil), d.Templates[args.Template]...), Model: model, Effort: args.Effort, RunSwitch: "run", State: "starting", CreatedAtUS: now, UpdatedAtUS: now}, nil
+	return worker.WorkerRecord{MemberID: c.MemberID, Adapter: p.Adapter, Folder: args.Folder, Autocompact: limit, TemplateID: args.Template, TemplateJSON: append(json.RawMessage(nil), d.Templates[args.Template]...), Model: model, Effort: args.Effort, RunSwitch: "run", State: "starting", CreatedAtUS: now, UpdatedAtUS: now}, nil
 }
-func capabilityReport(c adapter.Capabilities, folder string) teamup.HostCapabilityReport {
-	a := teamup.AdapterCapabilities{Adapter: "claude-stream-json", Models: []teamup.WorkerModelChoice{}, DefaultModel: c.DefaultModel, DefaultEffort: c.DefaultEffort, RemoveOptions: c.RemoveOptions, Candidates: []teamup.WorkerCandidate{}}
+func capabilityReport(id string, c adapter.Capabilities) teamup.AdapterCapabilities {
+	a := teamup.AdapterCapabilities{Adapter: id, Capabilities: teamup.ActionCapabilities{Compact: c.Compact, StopTask: c.AbortTurn, ChangeModel: c.ChangeModel}, Models: []teamup.WorkerModelChoice{}, DefaultModel: c.DefaultModel, DefaultEffort: c.DefaultEffort, RemoveOptions: c.RemoveOptions, Candidates: []teamup.WorkerCandidate{}}
 	for _, m := range c.Models {
 		a.Models = append(a.Models, teamup.WorkerModelChoice{Model: m.Model, Efforts: append([]string{}, m.Efforts...)})
 	}
 	for _, v := range c.Candidates {
 		a.Candidates = append(a.Candidates, teamup.WorkerCandidate{Conversation: v.Conversation, Title: v.Title, Folder: v.Folder})
 	}
-	return teamup.HostCapabilityReport{DefaultFolder: folder, Adapters: []teamup.AdapterCapabilities{a}}
+	if c.Autocompact != nil {
+		a.Autocompact = &teamup.AutocompactRange{Min: c.Autocompact.Min, Max: c.Autocompact.Max}
+	}
+	return a
 }
 func claudeConfigDir() string {
 	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
@@ -423,4 +469,14 @@ func helloResponse(ctx context.Context, link func(context.Context, string, worke
 		return managedlink.Frame{Type: "refused", Reason: "stale_launch"}
 	}
 	return managedlink.Frame{Type: "welcome", Protocol: 1}
+}
+
+func appName(id string) string {
+	switch id {
+	case config.ClaudeAdapterID:
+		return "Claude Code"
+	case config.CodexAdapterID:
+		return "Codex"
+	}
+	return id
 }

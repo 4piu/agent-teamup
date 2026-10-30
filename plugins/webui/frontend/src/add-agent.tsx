@@ -92,7 +92,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
         if (!uncertain) {
             if (!host || !selected || !adapter) return;
             setAdmitted({host, templates});
-            const common = { host: host.host_id, template: selected.key, display_name: name.trim(), description };
+            const common = { autocompact: "auto", host: host.host_id, template: selected.key, display_name: name.trim(), description };
             request.current = { kind: mode, key: crypto.randomUUID(), args: mode === "create" ? { ...common, folder, model, effort: efforts.length ? effort : null } : { ...common, adapter: selected.value.adapter, conversation } };
         }
         const sent = request.current!;

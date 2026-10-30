@@ -162,7 +162,7 @@ func receive[T any](t *testing.T, c <-chan T) T {
 func TestExecutableServiceUsesHostStoreNativePairAndCurrentNonce(t *testing.T) {
 	b, room, app := serviceFixture(t)
 	project := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(b.DataPath))))
-	args, _ := json.Marshal(map[string]any{"host": "host", "template": "template", "folder": project, "model": "requested", "effort": nil})
+	args, _ := json.Marshal(map[string]any{"host": "host", "template": "template", "folder": project, "model": "requested", "effort": nil, "autocompact": "auto"})
 	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: args}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -278,7 +278,7 @@ func TestWorkerCommandEventsCoalesceDuringPendingFetch(t *testing.T) {
 func TestCreateModelDisappearedFailsBeforeReserveOrLaunch(t *testing.T) {
 	b, room, app := serviceFixture(t)
 	// Both the folder and model are invalid: the frozen model check runs first.
-	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: json.RawMessage(`{"host":"host","template":"template","folder":"/missing-p6-unit-folder","model":"vanished","effort":null}`)}}
+	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: json.RawMessage(`{"host":"host","template":"template","folder":"/missing-p6-unit-folder","model":"vanished","effort":null,"autocompact":"auto"}`)}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -478,7 +478,7 @@ func TestServiceHelloRefusesStaleAndUnknownWithExactFrameAndClose(t *testing.T) 
 	b, room, app := serviceFixture(t)
 	logs := captureLog(t)
 	project := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(b.DataPath))))
-	args, _ := json.Marshal(map[string]any{"host": "host", "template": "template", "folder": project, "model": "requested", "effort": nil})
+	args, _ := json.Marshal(map[string]any{"host": "host", "template": "template", "folder": project, "model": "requested", "effort": nil, "autocompact": "auto"})
 	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: args}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -574,7 +574,7 @@ func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
 	room := &refreshRoom{serviceRoom: base, caps: make(chan teamup.HostCapabilityReport, 32)}
 	p := &probeApp{serviceApp: app, calls: make(chan error, 32)}
 	project := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(b.DataPath))))
-	args, _ := json.Marshal(map[string]any{"host": "host", "template": "template", "folder": project, "model": "requested", "effort": nil})
+	args, _ := json.Marshal(map[string]any{"host": "host", "template": "template", "folder": project, "model": "requested", "effort": nil, "autocompact": "auto"})
 	base.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: args}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -642,7 +642,7 @@ func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
 
 func TestUnopenableAdoptFailsWithConversationText(t *testing.T) {
 	b, room, app := serviceFixture(t)
-	room.commands = []teamup.HostCommand{{ID: "adopt", MemberID: "member", Kind: "add_existing", Args: json.RawMessage(`{"host":"host","template":"template","conversation":"unopenable"}`)}}
+	room.commands = []teamup.HostCommand{{ID: "adopt", MemberID: "member", Kind: "add_existing", Args: json.RawMessage(`{"host":"host","template":"template","conversation":"unopenable","autocompact":"auto"}`)}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)

@@ -31,6 +31,7 @@ type Document struct {
 	Workspace            string
 	Profiles             map[string]Profile
 	Templates            map[string]json.RawMessage
+	CodexBinary          string
 	ClaudeBinary         string
 	RecoveryWarningMs    *int
 	WorkerStartTimeoutMs *int

@@ -67,7 +67,7 @@ func TestHTTPHostReportsUseDirectoryAndCanonicalMemberWorker(t *testing.T) {
 	}
 	directory.connected = true
 	missing := "mem_00000000000000000000000000"
-	body := `{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"quota":[],"recovering_since":null}`
+	body := `{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"quota":[],"recovering_since":null}`
 	response := fixture.request(http.MethodPut, "/v1/hosts/self/workers/"+missing, body, host, nil)
 	if response.Code != 404 || strings.TrimSpace(response.Body.String()) != `{"error":{"code":"not_found","message":"No such worker."}}` {
 		t.Fatalf("missing member: %d %s", response.Code, response.Body)
@@ -113,7 +113,7 @@ func TestHTTPNonHostRefusedBeforeBodyOnEverySelfRoute(t *testing.T) {
 func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := installHTTPWorkerHost(t, fixture)
-	base := `{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"quota":[],"recovering_since":null}`
+	base := `{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"quota":[],"recovering_since":null}`
 	for _, mutation := range []struct {
 		field  string
 		value  any
@@ -146,7 +146,7 @@ func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 func TestHTTPCapabilityReportValidatesShapeWithoutAppCatalog(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := installHTTPWorkerHost(t, fixture)
-	valid := `{"default_folder":"/fixture","adapters":[{"adapter":"claude-stream-json","models":[{"model":"unlisted-model","efforts":["custom"]}],"default_model":null,"default_effort":null,"remove_options":["keep"],"candidates":[{"conversation":"conv","title":"Title","folder":"/remote"}]}]}`
+	valid := `{"default_folder":"/fixture","adapters":[{"adapter":"claude-stream-json","models":[{"model":"unlisted-model","efforts":["custom"]}],"default_model":null,"default_effort":null,"remove_options":["keep"],"capabilities":{"compact":false,"stop_task":false,"change_model":true},"candidates":[{"conversation":"conv","title":"Title","folder":"/remote"}]}]}`
 	if response := fixture.request(http.MethodPut, "/v1/hosts/self", valid, handle, nil); response.Code != 204 {
 		t.Fatalf("shape-valid report: %d %s", response.Code, response.Body)
 	}

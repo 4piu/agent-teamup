@@ -27,7 +27,7 @@ func TestHTTPWorkerCreateWithoutAppliedTemplates(t *testing.T) {
 	_, directory := installHTTPWorkerHost(t, fixture)
 	operator, _ := bootstrapOperator(t, fixture, true)
 	fixture.server.config = workerEmptyTemplatesConfig{}
-	body := `{"kind":"create","args":{"host":"` + directory.info.ServiceID + `","template":"worker","folder":"/fixture","model":"model","effort":null,"display_name":"HTTP worker","description":""},"idempotency_key":"no-template"}`
+	body := `{"kind":"create","args":{"host":"` + directory.info.ServiceID + `","template":"worker","folder":"/fixture","model":"model","effort":null,"autocompact":"auto","display_name":"HTTP worker","description":""},"idempotency_key":"no-template"}`
 	response := fixture.request(http.MethodPost, "/v1/workers", body, operator, nil)
 	if response.Code != 422 || !strings.Contains(response.Body.String(), `"code":"unknown_value"`) || !strings.Contains(response.Body.String(), `Unknown template: worker.`) {
 		t.Fatalf("no applied templates: %d %s", response.Code, response.Body)
@@ -37,7 +37,7 @@ func TestHTTPWorkerCreateWithoutAppliedTemplates(t *testing.T) {
 func createHTTPWorker(t *testing.T, fixture *apiFixture, operator, host string) chat.CreateWorkerResponse {
 	t.Helper()
 	fixture.server.config = workerFixtureConfig{}
-	body := `{"kind":"create","args":{"host":"` + host + `","template":"worker","folder":"/fixture","model":"model","effort":null,"display_name":"HTTP worker","description":""},"idempotency_key":"http-create"}`
+	body := `{"kind":"create","args":{"host":"` + host + `","template":"worker","folder":"/fixture","model":"model","effort":null,"autocompact":"auto","display_name":"HTTP worker","description":""},"idempotency_key":"http-create"}`
 	response := fixture.request(http.MethodPost, "/v1/workers", body, operator, nil)
 	if response.Code != 201 {
 		t.Fatalf("create: %d %s", response.Code, response.Body)
@@ -117,7 +117,7 @@ func TestHTTPWorkerNameValueRulesFollowShapeValidation(t *testing.T) {
 	operator, _ := bootstrapOperator(t, fixture, true)
 	fixture.server.config = workerFixtureConfig{}
 	for _, name := range []string{"", strings.Repeat("x", 65), "bad\nname"} {
-		args := chat.CreateWorkerArgs{Host: directory.info.ServiceID, Template: "worker", Folder: "/fixture", Model: "model", DisplayName: name}
+		args := chat.CreateWorkerArgs{Autocompact: "auto", Host: directory.info.ServiceID, Template: "worker", Folder: "/fixture", Model: "model", DisplayName: name}
 		rawArgs, _ := json.Marshal(args)
 		body, _ := json.Marshal(chat.CreateWorkerRequest{Kind: "create", Args: rawArgs, IdempotencyKey: "invalid-name"})
 		response := fixture.request(http.MethodPost, "/v1/workers", string(body), operator, nil)
@@ -125,7 +125,7 @@ func TestHTTPWorkerNameValueRulesFollowShapeValidation(t *testing.T) {
 			t.Fatalf("invalid name %q: %d %s", name, response.Code, response.Body)
 		}
 	}
-	body := `{"kind":"create","args":{"host":"` + directory.info.ServiceID + `","template":"worker","folder":"/fixture","model":"model","effort":null,"display_name":4,"description":""},"idempotency_key":"wrong-type"}`
+	body := `{"kind":"create","args":{"host":"` + directory.info.ServiceID + `","template":"worker","folder":"/fixture","model":"model","effort":null,"autocompact":"auto","display_name":4,"description":""},"idempotency_key":"wrong-type"}`
 	response := fixture.request(http.MethodPost, "/v1/workers", body, operator, nil)
 	if response.Code != 400 {
 		t.Fatalf("wrong name type: %d %s", response.Code, response.Body)

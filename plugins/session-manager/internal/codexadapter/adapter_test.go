@@ -1,0 +1,300 @@
+package codexadapter
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+)
+
+const threadID = "123e4567-e89b-12d3-a456-426614174000"
+const turnID = "223e4567-e89b-12d3-a456-426614174000"
+
+type fakeNative struct {
+	Native                              // Unexpected native calls panic rather than silently succeed.
+	done                                chan struct{}
+	calls                               []string
+	start                               codex.StartOptions
+	resume                              codex.ResumeOptions
+	startErr, turnErr, waitErr, readErr error
+	thread                              codex.Thread
+	requestID, prompt                   string
+	models                              []codex.ModelOption
+	pages                               []codex.ThreadListPage
+}
+
+func fake() *fakeNative {
+	return &fakeNative{done: make(chan struct{}), thread: codex.Thread{ID: threadID, Status: codex.ThreadStatus{Type: "idle"}}}
+}
+func (n *fakeNative) Start(_ context.Context, o codex.StartOptions) (codex.ControllerObservation, error) {
+	n.calls = append(n.calls, "start")
+	n.start = o
+	return codex.ControllerObservation{Thread: codex.Thread{ID: threadID}}, n.startErr
+}
+func (n *fakeNative) Resume(_ context.Context, o codex.ResumeOptions) (codex.ControllerObservation, error) {
+	n.resume = o
+	return codex.ControllerObservation{}, nil
+}
+func (n *fakeNative) StartTurn(_ context.Context, id, request, prompt string) (codex.Turn, error) {
+	n.calls = append(n.calls, "turn")
+	n.requestID, n.prompt = request, prompt
+	return codex.Turn{ID: turnID}, n.turnErr
+}
+func (n *fakeNative) WaitTurnTerminal(ctx context.Context, id, turn string) (codex.Turn, error) {
+	n.calls = append(n.calls, "wait")
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 120*time.Second {
+		return codex.Turn{}, errors.New("missing onboarding bound")
+	}
+	return codex.Turn{ID: turnID, Status: "failed"}, n.waitErr
+}
+func (n *fakeNative) DeleteThread(_ context.Context, id string) error {
+	n.calls = append(n.calls, "delete")
+	return nil
+}
+func (n *fakeNative) Close(context.Context) error {
+	select {
+	case <-n.done:
+	default:
+		close(n.done)
+		n.calls = append(n.calls, "close")
+	}
+	return nil
+}
+func (n *fakeNative) Done() <-chan struct{} { return n.done }
+func (n *fakeNative) Read(context.Context, string, bool) (codex.Thread, error) {
+	return n.thread, n.readErr
+}
+func (n *fakeNative) NotificationCursor() uint64 { return 0 }
+func (n *fakeNative) WaitNotificationAfter(ctx context.Context, _ uint64) (codex.Notification, error) {
+	<-ctx.Done()
+	return codex.Notification{}, ctx.Err()
+}
+func (n *fakeNative) ListModels(context.Context) ([]codex.ModelOption, error) { return n.models, nil }
+func (n *fakeNative) ListThreads(_ context.Context, _ string, _ *string) (codex.ThreadListPage, error) {
+	p := n.pages[0]
+	n.pages = n.pages[1:]
+	return p, nil
+}
+func ptr(s string) *string { return &s }
+func testAdapter(n *fakeNative) *Adapter {
+	return &Adapter{Project: "/project", Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
+}
+
+func TestLandRules(t *testing.T) {
+	a := &Adapter{}
+	if err := a.Land(context.Background(), "request", "mail"); err == nil || err.Error() != "Codex is not running." {
+		t.Fatal(err)
+	}
+	n := fake()
+	a.native = n
+	a.subject = adapter.Subject{Namespace: "codex", Value: threadID}
+	a.activeTurn = turnID
+	if err := a.Land(context.Background(), "request", "mail"); err == nil || err.Error() != "Codex is busy." || len(n.calls) != 0 {
+		t.Fatal(err, n.calls)
+	}
+	a.activeTurn = ""
+	if err := a.Land(context.Background(), "request", "exact mail"); err != nil || n.requestID != "request" || n.prompt != "exact mail" {
+		t.Fatal(err, n)
+	}
+	if err := a.Land(context.Background(), "second", "lost mail"); err == nil || err.Error() != "Codex is busy." || len(n.calls) != 1 {
+		t.Fatal(err, n.calls)
+	}
+	a.activeTurn = ""
+	n.turnErr = &codex.ControllerError{Message: "native refusal"}
+	if err := a.Land(context.Background(), "third", "mail"); err == nil || err.Error() != "native refusal" {
+		t.Fatal(err)
+	}
+}
+func TestCreatePersistsOnboardingAndRollsBackFailures(t *testing.T) {
+	for _, step := range []string{"success", "start", "turn", "wait", "timeout"} {
+		t.Run(step, func(t *testing.T) {
+			n := fake()
+			a := testAdapter(n)
+			failure := &codex.ControllerError{Message: "native refusal"}
+			switch step {
+			case "start":
+				n.startErr = failure
+			case "turn":
+				n.turnErr = failure
+			case "wait":
+				n.waitErr = failure
+			case "timeout":
+				n.waitErr = context.DeadlineExceeded
+			}
+			var launch codex.LaunchOptions
+			a.Launch = func(_ context.Context, o codex.LaunchOptions) (Native, error) { launch = o; return n, nil }
+			subject, err := a.Create(context.Background(), "/folder", map[string]json.RawMessage{"sandbox": json.RawMessage(`"read-only"`), "base_instructions": json.RawMessage(`"instructions"`)}, "model", ptr("low"))
+			want := []string{"start", "turn", "wait", "close"}
+			switch step {
+			case "start":
+				want = []string{"start", "close"}
+			case "turn":
+				want = []string{"start", "turn", "delete", "close"}
+			case "wait", "timeout":
+				want = []string{"start", "turn", "wait", "delete", "close"}
+			}
+			if !reflect.DeepEqual(n.calls, want) {
+				t.Fatalf("%v want %v", n.calls, want)
+			}
+			if step == "success" {
+				if err != nil || subject.Namespace != "codex" || subject.Value != threadID {
+					t.Fatal(subject, err)
+				}
+			} else {
+				expected := "native refusal"
+				if step == "timeout" {
+					expected = "Codex didn't finish setting up the conversation."
+				}
+				if err == nil || err.Error() != expected {
+					t.Fatal(err)
+				}
+			}
+			if !reflect.DeepEqual(launch.Args, []string{"app-server"}) || launch.Directory != "/folder" || n.start.Model != "model" || n.start.ReasoningEffort != "low" || n.start.Sandbox != "read-only" || n.start.BaseInstructions != "instructions" || n.start.Ephemeral || n.start.Config != nil {
+				t.Fatal(launch, n.start)
+			}
+			if step != "start" && n.prompt != "Teamup created this conversation. Reply with OK." {
+				t.Fatal(n.prompt)
+			}
+		})
+	}
+}
+func TestStartBuildsResumeConfigAndInitialBusy(t *testing.T) {
+	n := fake()
+	n.thread.Status.Type = "active"
+	n.thread.Turns = []codex.Turn{{ID: turnID, Status: "inProgress"}}
+	a := testAdapter(n)
+	var launch codex.LaunchOptions
+	a.Launch = func(_ context.Context, o codex.LaunchOptions) (Native, error) { launch = o; return n, nil }
+	limit := int64(150000)
+	l := adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/folder", Model: "model", Effort: ptr("medium"), Autocompact: &limit, Template: map[string]json.RawMessage{"sandbox": json.RawMessage(`"read-only"`)}, Env: []string{"OTHER=private", "TEAMUP_MANAGED_LINK=/socket", "TEAMUP_MANAGED_MEMBER=member", "TEAMUP_MANAGED_NONCE=nonce", "TEAMUP_MANAGED_SUBJECT=codex:" + threadID}}
+	events, err := a.Start(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(context.Background(), l.Subject)
+	select {
+	case e := <-events:
+		if e.Kind != adapter.Busy {
+			t.Fatal(e)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no initial event")
+	}
+	if !reflect.DeepEqual(launch.Args, []string{"app-server", "-c", "model_auto_compact_token_limit=150000"}) || launch.Directory != l.Folder {
+		t.Fatal(launch)
+	}
+	if n.resume.Model != "model" || n.resume.ReasoningEffort != "medium" || n.resume.Sandbox != "read-only" {
+		t.Fatal(n.resume)
+	}
+	raw, _ := json.Marshal(n.resume.Config)
+	expected := `{"mcp_servers":{"teamup":{"args":["connector","codex","mcp","--managed"],"command":"/project/.teamup/programs/core/teamup-core","env":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"codex:` + threadID + `"}}}}`
+	if string(raw) != expected {
+		t.Fatalf("%s", raw)
+	}
+	if err := a.Land(context.Background(), "r", "mail"); err == nil || err.Error() != "Codex is busy." {
+		t.Fatal(err)
+	}
+	attached, err := a.Attach(context.Background(), l)
+	if err != nil || attached != events {
+		t.Fatal(err)
+	}
+}
+func TestClassifyUsesNativeShapes(t *testing.T) {
+	a := &Adapter{}
+	for _, row := range []struct {
+		err  error
+		want adapter.Class
+	}{
+		{&codex.PreflightError{Code: codex.PreflightAuthRequired}, adapter.AuthRequired},
+		{&codex.ControllerError{Code: -32600, Message: "codex account authentication required: login"}, adapter.AuthRequired},
+		{&codex.ControllerError{Code: -32600, Message: "no rollout found for thread id " + threadID}, adapter.ConversationUnavailable},
+		{errors.New("codex account authentication required"), adapter.Recoverable},
+		{&codex.ControllerError{Code: -1, Message: "codex account authentication required"}, adapter.Recoverable},
+	} {
+		if got := a.Classify(nativeMessage(row.err)); got != row.want {
+			t.Fatalf("%v: %v", row.err, got)
+		}
+	}
+}
+func TestCapabilitiesFiltersModelsAndScansOnlyTwoHundredRows(t *testing.T) {
+	n := fake()
+	n.models = []codex.ModelOption{{Model: "hidden", Hidden: true}, {Model: "visible", ReasoningEfforts: []string{"low", "medium"}}}
+	next := "next"
+	page := codex.ThreadListPage{NextCursor: &next}
+	for i := 0; i < 50; i++ {
+		page.Threads = append(page.Threads, codex.ThreadSummary{ID: threadID, SessionID: threadID, CWD: "/project", Name: "title", Source: json.RawMessage(`"appServer"`)})
+	}
+	n.pages = []codex.ThreadListPage{page, page, page, page}
+	a := testAdapter(n)
+	caps, err := a.Capabilities(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(caps.Candidates) != 200 || len(n.pages) != 0 || len(caps.Models) != 1 || caps.Models[0].Model != "visible" || !caps.Compact || !caps.AbortTurn || !caps.ChangeModel || caps.DefaultModel != nil || caps.DefaultEffort != nil || caps.Autocompact.Min != 100000 || caps.Autocompact.Max != 1000000 {
+		t.Fatal(caps)
+	}
+	if got := strings.Join(n.calls, ","); got != "close" {
+		t.Fatal(got)
+	}
+}
+
+type notifyingNative struct {
+	*fakeNative
+	notices chan codex.Notification
+}
+
+func (n *notifyingNative) WaitNotificationAfter(ctx context.Context, _ uint64) (codex.Notification, error) {
+	select {
+	case e := <-n.notices:
+		return e, nil
+	case <-ctx.Done():
+		return codex.Notification{}, ctx.Err()
+	}
+}
+func TestNotificationsDriveBusyIdleAndProcessExit(t *testing.T) {
+	n := &notifyingNative{fakeNative: fake(), notices: make(chan codex.Notification)}
+	a := &Adapter{Project: "/project", Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
+	l := adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/folder"}
+	startCtx, cancelStart := context.WithCancel(context.Background())
+	events, err := a.Start(startCtx, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelStart() // The start bound is not the launched process lifetime.
+	defer a.Stop(context.Background(), l.Subject)
+	take := func(want adapter.EventKind) {
+		t.Helper()
+		select {
+		case got := <-events:
+			if got.Kind != want {
+				t.Fatalf("%+v want %v", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("no native event")
+		}
+	}
+	take(adapter.Idle)
+	for i, method := range []string{"turn/started", "turn/completed"} {
+		params, _ := json.Marshal(map[string]any{"threadId": threadID, "turn": codex.Turn{ID: turnID}})
+		n.notices <- codex.Notification{Sequence: uint64(i + 1), Method: method, Params: params}
+		if i == 0 {
+			take(adapter.Busy)
+			if err := a.Land(context.Background(), "r", "mail"); err == nil || err.Error() != "Codex is busy." {
+				t.Fatal(err)
+			}
+		} else {
+			take(adapter.Idle)
+		}
+	}
+	close(n.done)
+	take(adapter.Exited)
+	if _, err := a.Attach(context.Background(), l); err == nil {
+		t.Fatal("attached dead process")
+	}
+}

@@ -27,7 +27,7 @@ func TestR46HostFolderAndWorkerAdapterRoundTrip(t *testing.T) {
 			t.Fatalf("stored folder = %q, %v", stored, err)
 		}
 	}
-	body := `{"adapter":"claude-stream-json","state":"stopped","sub_state":null,"reason":null,"model":null,"effort":null,"context":null,"quota":[],"recovering_since":null}`
+	body := `{"adapter":"claude-stream-json","state":"stopped","sub_state":null,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"quota":[],"recovering_since":null}`
 	response := f.request(http.MethodPut, "/v1/hosts/self/workers/"+created.MemberID, body, host, nil)
 	if response.Code != 204 {
 		t.Fatalf("worker report: %d %s", response.Code, response.Body)

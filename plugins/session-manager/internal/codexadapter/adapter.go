@@ -1,0 +1,473 @@
+// Package codexadapter implements the P6-2a worker seam on the native controller.
+// Each actor owns one instance and one app-server per launch.
+package codexadapter
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/google/uuid"
+)
+
+var ErrConversationUnavailable = errors.New("The conversation can't be opened. Clear it to start a new one, or remove the worker.")
+
+type Native interface {
+	ListModels(context.Context) ([]codex.ModelOption, error)
+	ListThreads(context.Context, string, *string) (codex.ThreadListPage, error)
+	Start(context.Context, codex.StartOptions) (codex.ControllerObservation, error)
+	Resume(context.Context, codex.ResumeOptions) (codex.ControllerObservation, error)
+	Read(context.Context, string, bool) (codex.Thread, error)
+	StartTurn(context.Context, string, string, string) (codex.Turn, error)
+	WaitTurnTerminal(context.Context, string, string) (codex.Turn, error)
+	NotificationCursor() uint64
+	WaitNotificationAfter(context.Context, uint64) (codex.Notification, error)
+	Interrupt(context.Context, string, string) (codex.InterruptReceipt, error)
+	Compact(context.Context, string) (any, error)
+	UpdateSettings(context.Context, string, string, string) (codex.SettingsObservation, error)
+	ArchiveThread(context.Context, string) error
+	DeleteThread(context.Context, string) error
+	Close(context.Context) error
+	Done() <-chan struct{}
+}
+type Launcher func(context.Context, codex.LaunchOptions) (Native, error)
+type Adapter struct {
+	Executable, Project     string
+	Launch                  Launcher
+	native                  Native
+	subject                 adapter.Subject
+	events                  <-chan adapter.Event
+	cancel                  context.CancelFunc
+	observerDone, relayDone <-chan struct{}
+	mu                      sync.Mutex // activeTurn is shared with the notification observer.
+	activeTurn              string
+}
+
+var _ adapter.Adapter = (*Adapter)(nil)
+
+func (a *Adapter) ID() string { return codex.AdapterID }
+func (a *Adapter) launch(ctx context.Context, folder string, args []string) (Native, error) {
+	o := codex.LaunchOptions{Executable: a.Executable, Directory: folder, Args: args, Environment: os.Environ()}
+	if o.Executable == "" {
+		o.Executable = "codex"
+	}
+	if a.Launch != nil {
+		return a.Launch(ctx, o)
+	}
+	return codex.LaunchUnix(ctx, o)
+}
+func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	n, err := a.launch(ctx, a.Project, []string{"app-server"})
+	if err != nil {
+		return adapter.Capabilities{}, nativeMessage(err)
+	}
+	defer n.Close(context.Background())
+	models, err := n.ListModels(ctx)
+	if err != nil {
+		return adapter.Capabilities{}, nativeMessage(err)
+	}
+	candidates, err := a.candidates(ctx, n)
+	if err != nil {
+		return adapter.Capabilities{}, nativeMessage(err)
+	}
+	c := adapter.Capabilities{Models: []adapter.ModelChoice{}, RemoveOptions: []string{"keep", "archive", "delete"}, Compact: true, AbortTurn: true, ChangeModel: true, Autocompact: &adapter.AutocompactRange{Min: 100000, Max: 1000000}, Candidates: candidates}
+	for _, m := range models {
+		if !m.Hidden {
+			c.Models = append(c.Models, adapter.ModelChoice{Model: m.Model, Efforts: append([]string{}, m.ReasoningEfforts...)})
+		}
+	}
+	if err := n.Close(ctx); err != nil {
+		return adapter.Capabilities{}, nativeMessage(err)
+	}
+	return c, nil
+}
+func (a *Adapter) candidates(ctx context.Context, n Native) ([]adapter.Candidate, error) {
+	result := []adapter.Candidate{}
+	var cursor *string
+	scanned := 0
+	for scanned < 200 {
+		page, err := n.ListThreads(ctx, a.Project, cursor)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range page.Threads {
+			if scanned == 200 {
+				break
+			}
+			scanned++
+			if t.AdoptableRoot(a.Project) {
+				title := t.Name
+				if title == "" {
+					title = t.Preview
+				}
+				result = append(result, adapter.Candidate{Conversation: t.ID, Title: title, Folder: t.CWD})
+			}
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	return result, nil
+}
+func (a *Adapter) Create(ctx context.Context, folder string, template map[string]json.RawMessage, model string, effort adapter.Effort) (subject adapter.Subject, resultErr error) {
+	n, err := a.launch(ctx, folder, []string{"app-server"})
+	if err != nil {
+		return subject, nativeMessage(err)
+	}
+	var thread string
+	defer func() {
+		if resultErr != nil && thread != "" {
+			cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
+			_ = n.DeleteThread(cleanup, thread)
+			stop()
+		}
+		_ = n.Close(context.Background())
+	}()
+	o := codex.StartOptions{CWD: folder, Model: model, ReasoningEffort: value(effort), Sandbox: sandbox(template), BaseInstructions: templateText(template, "base_instructions"), Ephemeral: false}
+	started, err := n.Start(ctx, o)
+	if err != nil {
+		return subject, nativeMessage(err)
+	}
+	thread = started.Thread.ID
+	turnCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	turn, err := n.StartTurn(turnCtx, thread, uuid.NewString(), "Teamup created this conversation. Reply with OK.")
+	if err == nil {
+		_, err = n.WaitTurnTerminal(turnCtx, thread, turn.ID)
+	}
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return subject, &messageError{text: "Codex didn't finish setting up the conversation.", cause: err}
+		}
+		return subject, nativeMessage(err)
+	}
+	if err = n.Close(ctx); err != nil {
+		return subject, nativeMessage(err)
+	}
+	return adapter.Subject{Namespace: codex.SubjectNamespace, Value: thread}, nil
+}
+func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string, error) {
+	n, err := a.launch(ctx, a.Project, []string{"app-server"})
+	if err != nil {
+		return adapter.Subject{}, "", nativeMessage(err)
+	}
+	defer n.Close(context.Background())
+	candidates, err := a.candidates(ctx, n)
+	if err != nil {
+		return adapter.Subject{}, "", nativeMessage(err)
+	}
+	for _, c := range candidates {
+		if c.Conversation == id {
+			return adapter.Subject{Namespace: codex.SubjectNamespace, Value: id}, c.Folder, nil
+		}
+	}
+	return adapter.Subject{}, "", ErrConversationUnavailable
+}
+func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if a.native != nil {
+		return nil, errors.New("Codex is already running.")
+	}
+	args := []string{"app-server"}
+	if l.Autocompact != nil {
+		args = append(args, "-c", "model_auto_compact_token_limit="+strconv.FormatInt(*l.Autocompact, 10))
+	}
+	n, err := a.launch(ctx, l.Folder, args)
+	if err != nil {
+		return nil, nativeMessage(err)
+	}
+	failed := true
+	defer func() {
+		if failed {
+			_ = n.Close(context.Background())
+		}
+	}()
+	cursor := n.NotificationCursor()
+	env := map[string]string{}
+	for _, pair := range l.Env {
+		key, v, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "TEAMUP_MANAGED_LINK", "TEAMUP_MANAGED_MEMBER", "TEAMUP_MANAGED_NONCE", "TEAMUP_MANAGED_SUBJECT":
+			env[key] = v
+		}
+	}
+	o := codex.ResumeOptions{ThreadID: l.Subject.Value, CWD: l.Folder, Sandbox: sandbox(l.Template), Config: map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), "args": []string{"connector", "codex", "mcp", "--managed"}, "env": env}}}}
+	if l.Model != "" {
+		o.Model = l.Model
+		o.ReasoningEffort = value(l.Effort)
+	}
+	if _, err = n.Resume(ctx, o); err != nil {
+		return nil, nativeMessage(err)
+	}
+	thread, err := n.Read(ctx, l.Subject.Value, true)
+	if err != nil {
+		return nil, nativeMessage(err)
+	}
+	eventCtx, cancel := context.WithCancel(context.Background())
+	events, publish, relayDone := nativeEvents(eventCtx)
+	a.native, a.subject, a.events, a.cancel, a.relayDone = n, l.Subject, events, cancel, relayDone
+	a.mu.Lock()
+	a.activeTurn = ""
+	initial := adapter.Idle
+	if thread.Status.Type == "active" {
+		initial = adapter.Busy
+		for _, turn := range thread.Turns {
+			if turn.Status == "inProgress" {
+				a.activeTurn = turn.ID
+				break
+			}
+		}
+	}
+	a.mu.Unlock()
+	publish(adapter.Event{Kind: initial})
+	done := make(chan struct{})
+	a.observerDone = done
+	go func() { defer close(done); a.observe(eventCtx, n, l.Subject.Value, cursor, publish) }()
+	failed = false
+	return events, nil
+}
+func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor uint64, publish func(adapter.Event)) {
+	readCtx, cancel := context.WithCancel(ctx)
+	type observation struct {
+		event codex.Notification
+		err   error
+	}
+	next := make(chan observation)
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		for {
+			event, err := n.WaitNotificationAfter(readCtx, cursor)
+			select {
+			case next <- observation{event, err}:
+			case <-readCtx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+			cursor = event.Sequence
+		}
+	}()
+	defer func() { cancel(); <-readerDone }()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-n.Done():
+			publish(adapter.Event{Kind: adapter.Exited})
+			return
+		case observed := <-next:
+			if ctx.Err() != nil {
+				return
+			}
+			if observed.err != nil {
+				select {
+				case <-n.Done():
+					publish(adapter.Event{Kind: adapter.Exited})
+				default:
+					publish(adapter.Event{Kind: adapter.Error, Err: nativeMessage(observed.err)})
+				}
+				return
+			}
+			event := observed.event
+			if event.Method != "turn/started" && event.Method != "turn/completed" {
+				continue
+			}
+			var value struct {
+				ThreadID string     `json:"threadId"`
+				Turn     codex.Turn `json:"turn"`
+			}
+			if err := json.Unmarshal(event.Params, &value); err != nil {
+				publish(adapter.Event{Kind: adapter.Error, Err: err})
+				return
+			}
+			if value.ThreadID != thread {
+				continue
+			}
+			a.mu.Lock()
+			kind := adapter.Idle
+			if event.Method == "turn/started" {
+				a.activeTurn = value.Turn.ID
+				kind = adapter.Busy
+			} else {
+				a.activeTurn = ""
+			}
+			a.mu.Unlock()
+			publish(adapter.Event{Kind: kind})
+		}
+	}
+}
+func (a *Adapter) Attach(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if a.running() && a.subject == l.Subject {
+		return a.events, nil
+	}
+	return nil, errors.New("Codex is not running.")
+}
+func (a *Adapter) running() bool {
+	if a.native == nil {
+		return false
+	}
+	select {
+	case <-a.native.Done():
+		return false
+	default:
+		return true
+	}
+}
+func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
+	if !a.running() {
+		return errors.New("Codex is not running.")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.activeTurn != "" {
+		return errors.New("Codex is busy.")
+	}
+	turn, err := a.native.StartTurn(ctx, a.subject.Value, requestID, prompt)
+	if err != nil {
+		return nativeMessage(err)
+	}
+	// Set immediately: a second landing cannot slip ahead of turn/started.
+	a.activeTurn = turn.ID
+	return nil
+}
+func (a *Adapter) Stop(ctx context.Context, _ adapter.Subject) error {
+	if a.native == nil {
+		return nil
+	}
+	if a.cancel != nil {
+		a.cancel()
+	}
+	err := a.native.Close(ctx)
+	if a.observerDone != nil {
+		<-a.observerDone
+	}
+	if a.relayDone != nil {
+		<-a.relayDone
+	}
+	a.native = nil
+	a.events = nil
+	a.mu.Lock()
+	a.activeTurn = ""
+	a.mu.Unlock()
+	return nativeMessage(err)
+}
+func (a *Adapter) AbortTurn(ctx context.Context, s adapter.Subject) error {
+	if !a.running() {
+		return errors.New("Codex is not running.")
+	}
+	a.mu.Lock()
+	turn := a.activeTurn
+	a.mu.Unlock()
+	_, err := a.native.Interrupt(ctx, s.Value, turn)
+	return nativeMessage(err)
+}
+func (a *Adapter) Compact(ctx context.Context, s adapter.Subject) error {
+	if !a.running() {
+		return errors.New("Codex is not running.")
+	}
+	_, err := a.native.Compact(ctx, s.Value)
+	return nativeMessage(err)
+}
+func (a *Adapter) SetModel(ctx context.Context, s adapter.Subject, model string, effort adapter.Effort) error {
+	if !a.running() {
+		return errors.New("Codex is not running.")
+	}
+	_, err := a.native.UpdateSettings(ctx, s.Value, model, value(effort))
+	return nativeMessage(err)
+}
+func (a *Adapter) ReadModel(ctx context.Context, s adapter.Subject) (string, adapter.Effort, error) {
+	if !a.running() {
+		return "", nil, errors.New("Codex is not running.")
+	}
+	t, err := a.native.Read(ctx, s.Value, true)
+	return value(t.Model), t.ReasoningEffort, nativeMessage(err)
+}
+func (a *Adapter) disposition(ctx context.Context, s adapter.Subject, archive bool) error {
+	n := a.native
+	if !a.running() {
+		var err error
+		n, err = a.launch(ctx, a.Project, []string{"app-server"})
+		if err != nil {
+			return nativeMessage(err)
+		}
+		defer n.Close(context.Background())
+	}
+	if archive {
+		return nativeMessage(n.ArchiveThread(ctx, s.Value))
+	}
+	return nativeMessage(n.DeleteThread(ctx, s.Value))
+}
+func (a *Adapter) ArchiveSession(ctx context.Context, s adapter.Subject) error {
+	return a.disposition(ctx, s, true)
+}
+func (a *Adapter) DeleteSession(ctx context.Context, s adapter.Subject) error {
+	return a.disposition(ctx, s, false)
+}
+func (a *Adapter) Classify(err error) adapter.Class {
+	if errors.Is(err, ErrConversationUnavailable) {
+		return adapter.ConversationUnavailable
+	}
+	var preflight *codex.PreflightError
+	if errors.As(err, &preflight) && preflight.Code == codex.PreflightAuthRequired {
+		return adapter.AuthRequired
+	}
+	var rpc *codex.ControllerError
+	if errors.As(err, &rpc) && rpc.Code == -32600 {
+		if strings.HasPrefix(rpc.Message, "codex account authentication required") {
+			return adapter.AuthRequired
+		}
+		if strings.HasPrefix(rpc.Message, "no rollout found for thread id") {
+			return adapter.ConversationUnavailable
+		}
+	}
+	return adapter.Recoverable
+}
+
+type messageError struct {
+	text  string
+	cause error
+}
+
+func (e *messageError) Error() string { return e.text }
+func (e *messageError) Unwrap() error { return e.cause }
+func nativeMessage(err error) error {
+	if err == nil {
+		return nil
+	}
+	var rpc *codex.ControllerError
+	if errors.As(err, &rpc) {
+		return &messageError{text: rpc.Message, cause: err}
+	}
+	return err
+}
+func value(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+func templateText(t map[string]json.RawMessage, key string) string {
+	var s string
+	_ = json.Unmarshal(t[key], &s)
+	return s
+}
+func sandbox(t map[string]json.RawMessage) string {
+	s := templateText(t, "sandbox")
+	if s == "" {
+		s = "danger-full-access"
+	}
+	return s
+}
