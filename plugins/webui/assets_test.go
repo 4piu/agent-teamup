@@ -40,7 +40,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 			t.Fatalf("room shell omitted launcher endpoint %q", launcherEndpoint)
 		}
 	}
-	for _, endpoint := range [][]byte{[]byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/inbox?"), []byte("/inbox:acknowledge"), []byte("/api/v1/session:use"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("Idempotency-Key")} {
+	for _, endpoint := range [][]byte{[]byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/inbox?"), []byte("/inbox:seen"), []byte("/api/v1/session:use"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("Idempotency-Key")} {
 		if !bytes.Contains(script, endpoint) {
 			t.Fatalf("room shell omitted endpoint %q", endpoint)
 		}
@@ -68,6 +68,13 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	for _, removed := range [][]byte{[]byte("/api/v1/deliveries"), []byte("queue:clear"), []byte("inbox-cursor"), []byte("Redeliver"), []byte("send_wait_timeout_ms")} {
 		if bytes.Contains(script, removed) {
 			t.Fatalf("room shell still contains removed delivery feature %q", removed)
+		}
+	}
+	// P5-2 uses Seen receipts and ordinary messages instead of notices and
+	// acknowledgment/summary controls. Keep the retired route suffixes absent.
+	for _, removed := range [][]byte{[]byte("/inbox:acknowledge"), []byte("/inbox/summary"), []byte("/notices/"), []byte("/room-actions")} {
+		if bytes.Contains(script, removed) {
+			t.Fatalf("room shell still contains removed mailbox route %q", removed)
 		}
 	}
 	// React's own renderer contains a dangerouslySetInnerHTML implementation;
