@@ -1,3 +1,5 @@
+// Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
+// stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator, type Page} from "@playwright/test";
@@ -53,7 +55,7 @@ const dialog=await add(page);await expect(select(dialog,"Template").locator('opt
 
 test("P6 R-46a: Add waits for the in-flight capabilities read without a false error",async({page,request})=>{
 let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});await page.route(url=>url.pathname.endsWith("/api/v1/hosts"),async route=>{await held;await route.continue();});
- try{const dialog=await add(page);await expect(select(dialog,"Template").locator("option")).toHaveText(["Loading…"]);await expect(dialog.getByRole("alert")).toHaveCount(0);release();await expect(select(dialog,"Template").locator('option[value="claude"]')).toHaveCount(1);await expect(dialog.getByRole("alert")).toHaveCount(0);}finally{release();}
+ try{const dialog=await add(page);await expect(select(dialog,"Template").locator("option")).toHaveText(["Loading…"]);await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);release();await expect(select(dialog,"Template").locator('option[value="claude"]')).toHaveCount(1);await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);}finally{release();}
 });
 
 test("P6 R-46: plain app names and long model options fit both modes",async({page,request})=>{
@@ -157,7 +159,7 @@ refuse=false;await expect(select(dialog,"Template")).toHaveValue("claude",{timeo
 });
 
 test("P6 R-11/R-46: a lost Create response keeps its error on screen",async({page,request})=>{
-await page.route(url=>url.pathname.endsWith("/api/v1/workers"),async route=>{if(route.request().method()!=="POST")return route.continue();await route.fetch();await route.abort("failed");});const dialog=await add(page);await select(dialog,"Template").selectOption("claude");await field(dialog,"Name").fill("Lost Create");await create(dialog);const alert=dialog.getByRole("alert");await expect(alert).toBeVisible();await page.waitForTimeout(800);await expect(alert).toBeVisible();
+await page.route(url=>url.pathname.endsWith("/api/v1/workers"),async route=>{if(route.request().method()!=="POST")return route.continue();await route.fetch();await route.abort("failed");});const dialog=await add(page);await select(dialog,"Template").selectOption("claude");await field(dialog,"Name").fill("Lost Create");await create(dialog);const alert=dialog.getByRole("alert").filter({hasText:/\S/});await expect(alert).toBeVisible();await page.waitForTimeout(800);await expect(alert).toBeVisible();
 });
 
 test("an open action menu floats above everything, fully on screen", async ({page}) => {

@@ -1,3 +1,5 @@
+// Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
+// stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Locator, type Page} from "@playwright/test";
@@ -87,8 +89,8 @@ test("P6 R-46: success closes and reopening starts a fresh entry without sending
 test("P6 R-46: failure shows its exact reason, unlocks kept fields and deliberate retry sends one new command", async ({page,request}) => {
   await script(request,[{kind:"create",state:"failed",result_text:failure},{kind:"create",state:"done"}]); await load(page);
   const dialog = await addAgent(page); await dialog.getByRole("textbox", {name:"Description",exact:true}).fill("kept description"); await start(dialog,"first");
-  await expect(dialog.getByRole("alert")).toHaveText(failure);
-  await expect(dialog.getByRole("alert")).toHaveAttribute("data-tone","error");
+  await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveText(failure);
+  await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveAttribute("data-tone","error");
   for (const control of [dialog.getByRole("combobox", {name:"Template",exact:true}),dialog.getByRole("textbox", {name:"Name",exact:true})]) await expect(control).toBeEnabled();
   await expect(dialog.getByRole("button", {name:"Cancel",exact:true})).toBeVisible();
   await expect(dialog.getByRole("textbox", {name:"Name",exact:true})).toHaveValue("first");
@@ -100,7 +102,7 @@ test("P6 R-46: failure shows its exact reason, unlocks kept fields and deliberat
 
 test("P6 R-46: cancelling a failure sends nothing; reopening requires a deliberate new entry", async ({page,request}) => {
   await script(request,[{kind:"create",state:"failed",result_text:failure},{kind:"create",state:"done"}]); await load(page);
-  let dialog = await addAgent(page); await start(dialog,"kept name"); await expect(dialog.getByRole("alert")).toHaveText(failure);
+  let dialog = await addAgent(page); await start(dialog,"kept name"); await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveText(failure);
   await expect(dialog.getByRole("button", {name:"Dismiss error",exact:true})).toHaveCount(0);
   await closeWithEnter(page,dialog,request,1); dialog = await addAgent(page);
   await expect(dialog.getByRole("textbox", {name:"Name",exact:true})).toHaveValue("");
@@ -117,8 +119,8 @@ test("P6 R-46: pending add stays frozen until done with no duplicate", async ({p
 test("P6 R-10/R-46: unknown outcome stays frozen with no Add another or duplicate", async ({page,request}) => {
   await script(request,[{kind:"create",state:"unknown",result_text:unknown}]); await load(page);
   const dialog = await addAgent(page); await start(dialog,"unknown");
-  await expect(dialog.getByRole("alert")).toHaveText(unknown);
-  await expect(dialog.getByRole("alert")).toHaveClass(/result-unknown/);
+  await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveText(unknown);
+  await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveClass(/result-unknown/);
   await expect(dialog.getByRole("button", {name:"Dismiss error",exact:true})).toHaveCount(0);
   await expectFrozen(dialog); await tryToChange(page,dialog,request); await page.waitForTimeout(500);
   expect(await posts(request)).toHaveLength(1); await closeWithEnter(page,dialog,request,1);
@@ -208,8 +210,8 @@ for (const colorScheme of ["light","dark"] as const) for (const width of [undefi
     };
     await script(request,[{kind:"create",state:"failed",result_text:failure},{kind:"create",state:"unknown",result_text:unknown},{kind:"create"},{kind:"change_model",state:"failed",result_text:"this worker's app cannot change models"}]);
     await load(page); let dialog = await addAgent(page); await start(dialog,"A long agent name that needs to fit inside the dialog without ov");
-    await expect(dialog.getByRole("alert")).toHaveText(failure); await shoot(dialog,"create-failed");
-    await dialog.getByRole("button", {name:"Create",exact:true}).click(); await expect(dialog.getByRole("alert")).toHaveText(unknown); await shoot(dialog,"create-unknown");
+    await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveText(failure); await shoot(dialog,"create-failed");
+    await dialog.getByRole("button", {name:"Create",exact:true}).click(); await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveText(unknown); await shoot(dialog,"create-unknown");
     await dialog.getByRole("button", {name:"Cancel",exact:true}).click(); dialog = await addAgent(page); await start(dialog,"Reviewer");
     await expect(dialog.getByRole("status").filter({hasText:"Waiting for the host"})).toContainText("Creating Reviewer…"); await shoot(dialog,"create-pending"); await finish(request); await expect(dialog).toHaveCount(0);
     dialog = await changeModel(page); await dialog.getByRole("button", {name:"Change model",exact:true}).click();

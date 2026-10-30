@@ -1,3 +1,5 @@
+// Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
+// stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {channels} from "../frontend/src/color";
 import {expect, test, type Locator} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
@@ -28,7 +30,7 @@ for (const theme of ["light","dark"] as const) {
     await page.getByRole("button",{name:"Add agent",exact:true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();const dialog=page.getByRole("dialog",{name:"Create agent",exact:true});
     await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("geometry");
     await dialog.getByRole("button",{name:"Create",exact:true}).click();
-    await expect(dialog.getByRole("alert")).toContainText("The configured app is temporarily unavailable; try the existing action again.");
+    await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toContainText("The configured app is temporarily unavailable; try the existing action again.");
     const cancel=dialog.getByRole("button",{name:"Cancel",exact:true});
     for (const control of [cancel]) {
       await control.evaluate(node=>{const wrapper=document.createElement("span");wrapper.dataset.reference="true";wrapper.style.position="absolute";wrapper.style.visibility="hidden";const reference=document.createElement("button");reference.className="secondary";reference.textContent="Reference";wrapper.append(reference);node.parentElement!.append(wrapper);});
@@ -40,7 +42,7 @@ for (const theme of ["light","dark"] as const) {
     }
     await cancel.focus();await cancel.press("Tab");await page.keyboard.press("Shift+Tab");await expect(cancel).toBeFocused();expect(await cancel.evaluate(node=>getComputedStyle(node).outlineStyle)).not.toBe("none");
     const focus=await cancel.evaluate(node=>{const value=getComputedStyle(node);return {outline:value.outlineColor,background:value.backgroundColor};});expect(contrast(rgb(focus.outline),rgb(focus.background))).toBeGreaterThanOrEqual(3);
-    await bounded(dialog.locator(".dialog-actions"),viewport);await bounded(dialog.getByRole("alert"),viewport);
+    await bounded(dialog.locator(".dialog-actions"),viewport);await bounded(dialog.getByRole("alert").filter({hasText:/\S/}),viewport);
     await dialog.screenshot({path:info.outputPath(`actual-dialog-${theme}.png`)});await page.screenshot({path:info.outputPath(`actual-dialog-${theme}-full.png`)});
     await cancel.click();await expect(dialog).toHaveCount(0);
   });

@@ -1,3 +1,5 @@
+// Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
+// stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {expect, test, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 import {mock, openP6Add, p6Command, p6Fixture} from "./p6-fixture";
@@ -82,7 +84,7 @@ test(`P6 sweep D-R8: ${mode} Description counts code points, disables at 4097 an
     await expect(description).toHaveValue(value);
     await expect(description).toHaveAttribute("aria-invalid", "true");
     await expect(description).toHaveAttribute("title", descriptionRefusal);
-    await expect(dialog.getByRole("alert")).toHaveText(descriptionRefusal);
+    await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveText(descriptionRefusal);
     await expect(primary).toBeDisabled();
     await expect(wrapper).toHaveAttribute("title", descriptionRefusal);
     await dialog.locator("form").evaluate((form:HTMLFormElement) => form.requestSubmit());
@@ -91,7 +93,7 @@ test(`P6 sweep D-R8: ${mode} Description counts code points, disables at 4097 an
   const allowed = "😀".repeat(4096);
   await description.fill(allowed);
   await expect(description).not.toHaveAttribute("aria-invalid", "true");
-  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);
   await expect(primary).toBeEnabled();
   await primary.click();
   await expect.poll(() => fixture.posts.length).toBe(1);
