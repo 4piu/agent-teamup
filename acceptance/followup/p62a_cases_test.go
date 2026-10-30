@@ -305,6 +305,53 @@ func TestP62aK10AddExisting(t *testing.T) {
 	}
 }
 
+// K-10b (extra arm, dev-notes b0fd127): a conversation still open in another
+// Codex window is refused with its own text, and no worker is left.
+func TestP62aK10bOpenInAnotherWindow(t *testing.T) {
+	r := newP62Room(t)
+	model, effort := r.cheapModel()
+	n := r.native(r.work)
+	res := n.call("thread/start", map[string]any{"cwd": r.f.project, "model": model, "reasoningEffort": effort, "sandbox": "read-only", "approvalPolicy": "never", "ephemeral": false})
+	var started struct {
+		Thread struct {
+			ID string `json:"id"`
+		} `json:"thread"`
+	}
+	if err := json.Unmarshal([]byte(res), &started); err != nil || started.Thread.ID == "" {
+		t.Fatalf("fixture precondition: native thread/start: %v %s", err, res)
+	}
+	thread := started.Thread.ID
+	r.threads[thread] = true
+	n.call("turn/start", map[string]any{"threadId": thread, "input": []map[string]any{{"type": "text", "text": "Reply with OK."}}})
+	n.waitMethod("turn/completed", 150*time.Second)
+	// The producer stays open on purpose: it is "another Codex window".
+	r.f.waitFor(31*time.Second, func() bool {
+		for _, c := range r.adapters()["codex-app-server"].Candidates {
+			if c.Conversation == thread {
+				return true
+			}
+		}
+		return false
+	}, "the thread in the Codex adapter's candidates")
+	res2 := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p62-k10b", "args": map[string]any{
+		"host": r.hostID, "template": "codex-worker", "adapter": "codex-app-server", "conversation": thread, "display_name": "k10b-worker", "description": "", "autocompact": "auto"}})
+	if res2.Status != http.StatusCreated {
+		t.Fatalf("add_existing = %d %s", res2.Status, res2.Body)
+	}
+	var c struct {
+		MemberID string `json:"member_id"`
+		Command  p62Cmd `json:"command"`
+	}
+	res2.decode(t, &c)
+	cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 120*time.Second)
+	if cmd.State != "refused" || cmd.text() != "This conversation is open in another Codex window. Close it there, then add it again." {
+		t.Errorf("add_existing of a conversation open elsewhere is refused with its text: %+v", cmd)
+	}
+	if after := r.f.member(r.owner, c.MemberID); after.Membership == "active" {
+		t.Errorf("a refused add_existing leaves no worker: member is %q", after.Membership)
+	}
+}
+
 // K-11: the auto-compact limit, Codex (real) and Claude Code (fake-claude argv).
 func TestP62aK11Autocompact(t *testing.T) {
 	r := newP62Room(t)
