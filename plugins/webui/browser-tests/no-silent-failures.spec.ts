@@ -1,4 +1,6 @@
+// P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
@@ -42,7 +44,7 @@ const message = (id: string, unread = false) => ({
   id, accepted_sequence: 1, sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"],
   content: {format: "text/plain", text: "A message whose state must stay trustworthy."}, priority: "normal", reply_to_message_id: null,
   created_at: "2026-10-22T12:00:00Z", attachments: [], reactions: {sequence: 1, items: [], more_emoji: 0, next_cursor: null},
-  read_state: [{member_id: "human_self", state: unread ? "unread" : "acknowledged"}], question_batch: null
+  read_state: [p5Receipt("human_self", unread ? null : "2026-10-22T12:00:00Z")], question_batch: null
 });
 
 test.beforeEach(async ({request}) => reset(request));
@@ -50,10 +52,10 @@ test.afterAll(async ({request}) => reset(request, false));
 
 test("T-1 a failed read mark is visible and Try again saves that same mark", async ({page, request}) => {
   const unread = message("msg_read_mark", true);
-  await request.post(`${origin()}/test/mailbox`, {data: {history: [unread], inbox: {messages: [unread], notices: [], has_more: false,
-    next_after_sequence: 1, unread_total: 1, unread_priority: 0, unread_notices: 0}}});
+  await request.post(`${origin()}/test/mailbox`, {data: {history: [unread], inbox: {messages: [unread], has_more: false,
+    next_after_sequence: 1, unseen_total: 1, unseen_urgent: 0}}});
   let attempts = 0, failing = true;
-  await page.route("**/inbox:acknowledge", route => {
+  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), route => {
     attempts++;
     return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw cause must stay hidden"}}}) : route.continue();
   });
@@ -85,7 +87,7 @@ test("T-2 a reaction re-read failure shows one stale warning and Refresh clears 
   await request.post(`${origin()}/test/reactions-seed`, {data: {history: [message("msg_stale_reaction")], lose: {POST: 0, DELETE: 0}}});
   await connected(page);
   let reads = 0;
-  await page.route("**/api/v1/messages/msg_stale_reaction", route => ++reads === 1
+  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_stale_reaction"), route => ++reads === 1
     ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw reaction cause"}}}) : route.continue());
   await request.post(`${origin()}/test/reactions-event`, {data: {message_id: "msg_stale_reaction",
     reactions: {sequence: 2, items: [{emoji: "👍", count: 1, reacted_by_caller: false, member_ids: ["human_peer"], more_members: 0}], more_emoji: 0, next_cursor: null}}});
@@ -116,7 +118,7 @@ test("T-2 a question re-read after an already-answered result shows one warning 
   let reads = 0, historyReads = 0, failing = true;
   let releaseHistory!: () => void;
   const heldHistory = new Promise<void>((resolve) => { releaseHistory = resolve; });
-  await page.route("**/api/v1/messages/msg_stale_question", route => {
+  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_stale_question"), route => {
     reads++;
     return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw question cause"}}}) : route.continue();
   });

@@ -165,5 +165,5 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
 
   // Reaction UI never emits message admission, receipt mutation, notification,
   // or wake endpoints. Test controls are outside /api and excluded here.
-  expect(apiMutations.filter((path) => path.endsWith("/api/v1/messages") || /inbox:acknowledge|read.state|notification|wake/.test(path))).toEqual([]);
+  expect(apiMutations.filter((path) => path.endsWith("/api/v1/messages") || /inbox:seen|read.state|notification|wake/.test(path))).toEqual([]);
 });

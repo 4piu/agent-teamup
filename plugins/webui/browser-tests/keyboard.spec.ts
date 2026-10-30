@@ -128,7 +128,7 @@ test("landscape focus keeps the captured unread action in place even after the l
   const divider = target.getByText("New messages", {exact: true});
   await expect(divider).toHaveCount(1);
   // A separate passive refresh clears the live projection, not the entry episode.
-  await page.route("**/inbox?*", route => route.fulfill({json: {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}}));
+  await page.route("**/inbox?*", route => route.fulfill({json: {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}));
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   await request.post(`${mock}/test/append-message`, {data: {id: "focus_badge_zero", accepted_sequence: snapshot.through_sequence + 1,
     sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: [], content: {format: "text/plain", text: "Passive refresh completed"},
@@ -142,7 +142,8 @@ test("landscape focus keeps the captured unread action in place even after the l
   let olderReads = 0, exactReads = 0, acknowledgments = 0;
   page.on("request", request => {
     const url = new URL(request.url());
-    if (url.pathname.endsWith("inbox:acknowledge")) acknowledgments++;
+    // P5 R-22/R-28: presentation uses the passive Seen write.
+    if (url.pathname.endsWith("inbox:seen")) acknowledgments++;
     if (url.pathname.endsWith(`/messages/${earliest.id}`)) exactReads++;
     if (url.pathname.endsWith("/messages") && Number(url.searchParams.get("at_or_before_sequence")) <= 40) olderReads++;
   });
@@ -214,9 +215,10 @@ test("remote removal of focused channel content restores the captured unread act
     recipient_member_ids: [], read_state: [], content: {format: "text/plain", text: "Original ops message"}};
   const reply = {...original, id: "ops_reply", accepted_sequence: 101, reply_to_message_id: original.id,
     content: {format: "text/plain", text: "A reply in ops"}};
-  const unread = {...history[0], read_state: [{member_id: "human_self", state: "unread"}]};
-  const inbox = {messages: [unread], notices: [], has_more: false, next_after_sequence: 1, unread_total: 1, unread_priority: 0, unread_notices: 0};
-  await request.post(`${mock}/test/mailbox`, {data: {history: [...history, original, reply], inbox}});
+  // P5 R-33/R-34: the unread entry and loaded history share a null Seen fact.
+  const unread = {...history[0], read_state: [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]};
+  const inbox = {messages: [unread], has_more: false, next_after_sequence: 1, unseen_total: 1, unseen_urgent: 0};
+  await request.post(`${mock}/test/mailbox`, {data: {history: [...history.map((item: {id: string}) => item.id === unread.id ? unread : item), original, reply], inbox}});
   await loadDemo(page);
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   await expect(banner).toContainText("1 unread message");

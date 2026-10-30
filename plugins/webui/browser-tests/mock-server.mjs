@@ -352,7 +352,7 @@ createServer(async (request, response) => {
     if (input.entries) attachmentFiles = new Map(input.entries.map(({base64, ...entry}) => [entry.id, {...entry, bytes: Buffer.from(base64 ?? "", "base64")}])) ;
     return json(response, {ok: true});
   }
-  // A recipient's read state changes (seen, then acknowledged), announced as
+  // P5 R-33/R-35: a recipient's Seen/reply state changes, announced as
   // the core does: an envelope-only read-state event naming the message.
   if (url.pathname === "/test/update-read-state" && request.method === "POST") {
     const {id, read_state} = await body(request);
@@ -672,7 +672,7 @@ createServer(async (request, response) => {
           return `${index + 1}. ${question.prompt}\n${labels ? `   Choice: ${labels}\n` : ""}${answer.text ? `   Answer:\n${answer.text}\n` : ""}`; });
         history.push({id: replyID, accepted_sequence: snapshot.through_sequence, sender_member_id: "human_self", channel_id: message.channel_id, recipient_member_ids: [message.sender_member_id],
           content: {format: "text/markdown", text: `Answers to your questions:\n\n${lines.join("\n")}`}, priority: "normal", reply_to_message_id: messageID, created_at: now,
-          read_state: [{member_id: message.sender_member_id, state: "unread"}], attachments: [], question_batch: null});
+          read_state: [{member_id: message.sender_member_id, seen_at: null, reply_state: null, replied_at: null}], attachments: [], question_batch: null});
         for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: replyID})}\n\n`);
         entry.reply_created = true;
       }
@@ -686,11 +686,29 @@ createServer(async (request, response) => {
     return json(response, result);
   }
   if (request.method === "GET" && path === "/api/v1/members/human_self/inbox") return json(response, inbox);
-  if (request.method === "POST" && path === "/api/v1/members/human_self/inbox:acknowledge") {
+  // P5 R-22/R-28/R-34/R-35: the old acknowledgment route is removed.
+  if (request.method === "POST" && path === "/api/v1/members/human_self/inbox:seen") {
     const {ids} = await body(request);
     mailboxCalls.push({path, ids});
-    inbox = {...inbox, notices: inbox.notices.filter((notice) => !ids.includes(notice.id)), messages: inbox.messages.filter((message) => !ids.includes(message.id))};
-    return json(response, {items: ids.map((id) => ({id, state: "acknowledged", acknowledged_at: now}))});
+    const items = ids.map(id => {
+      const message = history.find(entry => entry.id === id);
+      const receipt = message?.read_state?.find(entry => entry.member_id === "human_self");
+      if (!receipt) return {id, state: "not_found"};
+      const changed = receipt.seen_at === null;
+      const seen_at = receipt.seen_at ?? new Date().toISOString();
+      message.read_state = message.read_state.map(entry => entry.member_id === "human_self"
+        ? {member_id: entry.member_id, seen_at, reply_state: entry.reply_state ?? null, replied_at: entry.replied_at ?? null} : entry);
+      if (changed) {
+        snapshot.through_sequence++;
+        for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.read_state.updated", resource_type: "message", resource_id: id})}\n\n`);
+      }
+      return {id, state: "seen", seen_at};
+    });
+    const seenIDs = new Set(items.filter(item => item.state === "seen").map(item => item.id));
+    const messages = inbox.messages.filter(message => !seenIDs.has(message.id));
+    inbox = {messages, has_more: inbox.has_more, next_after_sequence: inbox.next_after_sequence,
+      unseen_total: messages.length, unseen_urgent: messages.filter(message => message.priority === "urgent").length};
+    return json(response, {items});
   }
   if (request.method === "POST" && path === "/api/v1/session:use") {
     mailboxCalls.push({path});
@@ -763,7 +781,7 @@ createServer(async (request, response) => {
         const {bytes, ...metadata} = file; return {...metadata, id, removed: false};
       });
       const message = {id: messageID, accepted_sequence: snapshot.through_sequence + 1, sender_member_id: "human_self", ...input, created_at: now, attachments,
-        read_state: input.recipient_member_ids.map((member_id) => ({member_id, state: "unread"}))};
+        read_state: input.recipient_member_ids.map((member_id) => ({member_id, seen_at: null, reply_state: null, replied_at: null}))};
       messagesByKey.set(key, {input, files: declarations, message});
       if (files.length) {
         history.push(message); snapshot = {...snapshot, through_sequence: message.accepted_sequence};

@@ -1,20 +1,24 @@
+// P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 import {actionControl, messageAction} from "./message-actions";
+import {p5Receipt} from "./p5-receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const targetID = "unread_3";
+// Exact message path; browser tab/load query metadata is not part of the ID.
+const targetMessageURL = (url: URL) => url.pathname.endsWith(`/api/v1/messages/${targetID}`);
 const message = (sequence: number, unread = false, channelID = "chn_global") => ({
   id: `unread_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_codex", channel_id: channelID,
   recipient_member_ids: ["human_self"], content: {format: "text/plain", text: `History message ${sequence}: a useful conversation line.`},
   priority: "normal", reply_to_message_id: null, created_at: new Date(Date.UTC(2026, 9, 12, 10) + sequence * 1000).toISOString(),
-  read_state: [{member_id: "human_self", state: unread ? "unread" : "acknowledged"}]
+  read_state: [p5Receipt("human_self", unread ? null : "2026-10-22T12:00:00Z")]
 });
 async function seed(request: APIRequestContext, unread = [3, 60], channelID = "chn_global") {
   const history = Array.from({length: 80}, (_, index) => message(index + 1, unread.includes(index + 1), channelID));
-  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: history.filter(item => unread.includes(item.accepted_sequence)), notices: [],
-    has_more: false, next_after_sequence: 80, unread_total: unread.length, unread_priority: 0, unread_notices: 0}}});
+  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: history.filter(item => unread.includes(item.accepted_sequence)),
+    has_more: false, next_after_sequence: 80, unseen_total: unread.length, unseen_urgent: 0}}});
 }
 const row = (page: Page, id = targetID) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
 const article = (page: Page, id = targetID) => row(page, id).locator("article");
@@ -84,7 +88,7 @@ test("ordinary entry stays at latest; badge reveals an older exact boundary desp
 test("duplicate activation without refresh reads the exact target and older page once", async ({page}) => {
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   let exact = 0, older = 0;
-  await page.route(`**/api/v1/messages/${targetID}`, async route => { exact++; await held; await route.continue(); });
+  await page.route(targetMessageURL, async route => { exact++; await held; await route.continue(); });
   await page.route("**/api/v1/messages?*", route => {
     if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) === 40) older++;
     return route.continue();
@@ -98,7 +102,7 @@ test("duplicate activation without refresh reads the exact target and older page
 test("programmatic unread reveal records position before a post-focus ack and delayed native scroll delivery", async ({page}) => {
   let releaseAck!: () => void; const held = new Promise<void>(done => { releaseAck = done; });
   let ackReady = false;
-  await page.route("**/inbox:acknowledge", async route => {
+  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), async route => {
     if (!route.request().postData()?.includes(targetID)) return route.continue();
     const response = await route.fetch(); ackReady = true; await held; await route.fulfill({response});
   });
@@ -136,20 +140,20 @@ test("programmatic unread reveal records position before a post-focus ack and de
 
 test("repeated activation reuses the jump while later arrivals and ack do not retarget it", async ({page, request}) => {
   let releaseAck!: () => void; const ackHeld = new Promise<void>(done => { releaseAck = done; });
-  await page.route("**/inbox:acknowledge", async route => {
+  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), async route => {
     if (!route.request().postData()?.includes("arrival_during_jump")) return route.continue();
     const response = await route.fetch(); await ackHeld; await route.fulfill({response});
   });
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   let reads = 0;
-  await page.route(`**/api/v1/messages/${targetID}`, async route => { reads++; await held; await route.continue(); });
+  await page.route(targetMessageURL, async route => { reads++; await held; await route.continue(); });
   await banner(page).click();
   await expect.poll(() => reads).toBe(1);
   await banner(page).click();
   expect(reads).toBe(1);
   const history = Array.from({length: 80}, (_, index) => message(index + 1));
-  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], notices: [], has_more: false,
-    next_after_sequence: 80, unread_total: 0, unread_priority: 0, unread_notices: 0}}});
+  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false,
+    next_after_sequence: 80, unseen_total: 0, unseen_urgent: 0}}});
   await request.post(`${mock}/test/append-message`, {data: {...message(81, true), id: "arrival_during_jump"}});
   await expect(banner(page)).toContainText("2 unread messages");
   release();
@@ -173,7 +177,7 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
 test("a rapid ordinary channel switch retires an old unread jump and preserves the draft", async ({page}) => {
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   let reading = false;
-  await page.route(`**/api/v1/messages/${targetID}`, async route => { reading = true; await held; await route.continue(); });
+  await page.route(targetMessageURL, async route => { reading = true; await held; await route.continue(); });
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Draft survives navigation");
   await banner(page).click(); await expect.poll(() => reading).toBe(true);
   await channels(page); await page.locator(".channel-button").filter({hasText: "# ops"}).click();
@@ -265,7 +269,7 @@ test("paging failure retains an explicit retry without automatic loops and succe
 
 test("a purged target has a compact dismissible error without history crawling", async ({page}, info) => {
   let pages = 0;
-  await page.route(`**/api/v1/messages/${targetID}`, route => route.fulfill({status: 404, json: {error: {code: "not_found", message: "Gone"}}}));
+  await page.route(targetMessageURL, route => route.fulfill({status: 404, json: {error: {code: "not_found", message: "Gone"}}}));
   await page.route("**/api/v1/messages?*", route => { pages++; return route.continue(); });
   await banner(page).click();
   await expect(page.getByRole("alert").filter({hasText: "Unread message is gone."})).toBeVisible();
@@ -279,7 +283,7 @@ test("initial delayed inbox still captures the older target before any presentat
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   let acknowledgments = 0, scans = 0;
   await page.route("**/inbox?*", async route => { scans++; if (scans === 1) await held; await route.continue(); });
-  await page.route("**/inbox:acknowledge", route => { acknowledgments++; return route.continue(); });
+  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), route => { acknowledgments++; return route.continue(); });
   await page.reload();
   await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(40);
   expect(acknowledgments).toBe(0);
@@ -426,13 +430,13 @@ for (const theme of ["light", "dark"]) {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     const setTheme = () => page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await setTheme(); await page.screenshot({path: info.outputPath("default.png"), animations: "disabled"});
-    await page.route(`**/api/v1/messages/${targetID}`, route => route.fulfill({status: 404, json: {error: {code: "not_found"}}}));
+    await page.route(targetMessageURL, route => route.fulfill({status: 404, json: {error: {code: "not_found"}}}));
     await banner(page).focus(); await page.keyboard.press("Enter");
     await expect(page.getByRole("alert")).toContainText("Unread message is gone.");
     await page.screenshot({path: info.outputPath("error.png"), animations: "disabled"});
     const errors = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(errors.violations).toEqual([]);
-    await page.unroute(`**/api/v1/messages/${targetID}`);
+    await page.unroute(targetMessageURL);
     await seed(request, []); await page.reload(); await expect(row(page, "unread_80")).toBeVisible();
     await setTheme(); await expect(banner(page)).toHaveCount(0);
     await page.screenshot({path: info.outputPath("no-unread.png"), animations: "disabled"});
@@ -440,8 +444,8 @@ for (const theme of ["light", "dark"]) {
     await page.route("**/inbox?*", route => {
       const after = Number(new URL(route.request().url()).searchParams.get("after_sequence"));
       const available = many.filter(item => item.accepted_sequence > after), messages = available.slice(0, 100);
-      return route.fulfill({json: {messages, notices: [], has_more: available.length > 100,
-        next_after_sequence: messages.at(-1)?.accepted_sequence ?? after, unread_total: many.length, unread_priority: 0, unread_notices: 0}});
+      return route.fulfill({json: {messages, has_more: available.length > 100,
+        next_after_sequence: messages.at(-1)?.accepted_sequence ?? after, unseen_total: many.length, unseen_urgent: 0}});
     });
     await page.reload(); await expect(banner(page)).toContainText("1201 unread messages");
     await setTheme(); await page.screenshot({path: info.outputPath("large-count.png"), animations: "disabled"});

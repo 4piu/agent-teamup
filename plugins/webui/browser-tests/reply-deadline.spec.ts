@@ -1,3 +1,4 @@
+// P5 R-22/R-35/R-40: canonical receipt fields; deadline/geometry oracles unchanged.
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 
@@ -26,8 +27,8 @@ async function seed(request: APIRequestContext, history: Array<{id: string}>) {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {
-    messages: [], notices: [], has_more: false, next_after_sequence: 200,
-    unread_total: 0, unread_priority: 0, unread_notices: 0,
+    messages: [], has_more: false, next_after_sequence: 200,
+    unseen_total: 0, unseen_urgent: 0,
   }}});
 }
 
@@ -52,12 +53,12 @@ test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); 
 
 test("A3 reply deadline state applies only to agent recipients on desktop and phone in light and dark", async ({page, request}, testInfo) => {
   const due = message("msg_deadline_due", 199, "Return the review result", sameDayReplyBy, [
-    {member_id: "human_peer", state: "acknowledged", acknowledged_at: "2026-10-24T08:39:00Z", reply_state: null, replied_at: null},
-    {member_id: "mem_codex", state: "acknowledged", acknowledged_at: "2026-10-24T08:40:00Z", reply_state: "notified", replied_at: null},
-    {member_id: "mem_claude", state: "acknowledged", acknowledged_at: "2026-10-24T08:41:00Z", reply_state: "replied", replied_at: "2026-10-24T08:50:00Z"},
+    {member_id: "human_peer", seen_at: "2026-10-24T08:39:00Z", reply_state: null, replied_at: null},
+    {member_id: "mem_codex", seen_at: "2026-10-24T08:40:00Z", reply_state: "notified", replied_at: null},
+    {member_id: "mem_claude", seen_at: "2026-10-24T08:41:00Z", reply_state: "replied", replied_at: "2026-10-24T08:50:00Z"},
   ]);
   const later = message("msg_deadline_later", 200, "Return tomorrow's plan", laterReplyBy, [
-    {member_id: "mem_codex", state: "unread", reply_state: null, replied_at: null},
+    {member_id: "mem_codex", seen_at: null, reply_state: null, replied_at: null},
   ]);
   await seed(request, [due, later]);
   await load(page, [due.id, later.id]);

@@ -10,7 +10,7 @@ import {request as unixRequest} from "node:http";
 import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import type {AcknowledgeResponse, Member, MessageAdmissionResponse, RoomSnapshot} from "../frontend/src/types";
+import type {SeenResponse, Member, MessageAdmissionResponse, RoomSnapshot} from "../frontend/src/types";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(pluginRoot, "../..");
@@ -402,7 +402,7 @@ test("real core preserves exact browser admission and shows live read state", as
     if (page.viewportSize()!.width < 640) await page.locator("#roster-panel").getByRole("button", {name: "Close", exact: true}).click();
     await clearDefaultRecipients(page);
     await chooseRecipient(page, {label: "Protocol Worker"});
-    const readText = "Read state updates live after the agent acknowledges";
+    const readText = "Seen updates live after the agent presents the message";
     await page.getByRole("textbox", {name: "Message"}).fill(readText);
     const sendResponse = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/api/v1/messages"));
     await page.getByRole("button", {name: "Send message"}).click();
@@ -410,13 +410,14 @@ test("real core preserves exact browser admission and shows live read state", as
     expect(admittedResponse.status()).toBe(201);
     const admitted = await admittedResponse.json() as MessageAdmissionResponse;
     expect(admitted).not.toHaveProperty("recipient_results");
-    expect(admitted.message.read_state).toEqual([{member_id: memberID, state: "unread", reply_state: null, replied_at: null}]);
+    // P5 R-22/R-35 and interfaces/p5.yaml ReadState: no stored state field.
+    expect(admitted.message.read_state).toEqual([{member_id: memberID, seen_at: null, reply_state: null, replied_at: null}]);
     const readArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: readText});
     await expect(readArticle).toBeVisible();
     await expect(readArticle.getByRole("button", {name: "Seen by Protocol Worker; show who", exact: true})).toHaveCount(0);
-    const acknowledged = await coreCall<AcknowledgeResponse>(roomID, "POST", `/v1/members/${memberID}/inbox:acknowledge`, {ids: [admitted.message.id]}, handle);
-    expect(acknowledged.status).toBe(200);
-    expect(acknowledged.body.items).toMatchObject([{id: admitted.message.id, state: "acknowledged"}]);
+    const seen = await coreCall<SeenResponse>(roomID, "POST", `/v1/members/${memberID}/inbox:seen`, {ids: [admitted.message.id]}, handle);
+    expect(seen.status).toBe(200);
+    expect(seen.body.items).toEqual([{id: admitted.message.id, state: "seen", seen_at: expect.any(String)}]);
     // The envelope-only durable event makes the view re-read the message.
     await expect(readArticle.getByRole("button", {name: "Seen by Protocol Worker; show who", exact: true})).toBeVisible();
     await page.reload();

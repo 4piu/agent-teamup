@@ -2,6 +2,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {receiptList, receiptsTrigger} from "./message-actions";
+import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const key = 'teamup.webui.v1:["prj_browser_test","/test-launch/","show-read-receipts"]';
@@ -21,15 +22,15 @@ async function setDisplay(page: Page, show: boolean) {
   await panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}).setChecked(show);
   await panel.getByRole("button", {name: "Close", exact: true}).click();
 }
-test.beforeEach(async ({request}) => {
+test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
   await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: 81,
     sender_member_id: "human_self", channel_id: "chn_global", recipient_member_ids: ["mem_codex", "mem_claude", "human_peer"],
     content: {format: "text/plain", text: "Display preference fixture"}, priority: "normal", reply_to_message_id: null, created_at: at,
-    read_state: [{member_id: "mem_codex", state: "acknowledged", acknowledged_at: at},
-      {member_id: "mem_claude", state: "unread", seen_at: at},
-      {member_id: "human_peer", state: "closed", closed_reason: "recipient_dismissed", closed_at: at}]}});
+    read_state: [p5Receipt("mem_codex", at), p5Receipt("mem_claude", at), p5Receipt("human_peer")]}});
+  // P5 R-14: membership, fetched independently of the active-only snapshot.
+  await dismissedReceiptMember(page, request, "human_peer");
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
@@ -38,7 +39,8 @@ test("receipts default on, hide locally across reload, and leave failure warning
   await expect(receiptsTrigger(row(page))).toHaveCount(1);
   await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by 2; show who");
   const list = await receiptList(page, row(page));
-  await expect(list.locator("li").filter({hasText: "Codex"})).toContainText("Read");
+  // P5 R-22/R-35: first presentation is Seen; Read/acknowledged is removed.
+  await expect(list.locator("li").filter({hasText: "Codex"})).toContainText("Seen");
   await expect(list.locator("li").filter({hasText: "Claude"})).toContainText("Seen");
   await page.keyboard.press("Escape");
   const panel = await settings(page);
@@ -46,39 +48,44 @@ test("receipts default on, hide locally across reload, and leave failure warning
   await panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}).uncheck();
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
-  await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: recipient dismissed");
+  await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: Removed");
   expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe("false");
   await page.reload();
   await expectPageConnected(page);
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
-  await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: recipient dismissed");
+  await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: Removed");
   await setDisplay(page, true);
   await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by 2; show who");
 });
 
 test("hidden receipts still refetch live read state and show the current readers when re-enabled", async ({page, request}) => {
-  await load(page);
-  await setDisplay(page, false);
-  const refreshed = page.waitForResponse((response) => response.url().endsWith(`/api/v1/messages/${id}`));
+  // Start Claude unseen so the later update adds a first Seen fact rather
+  // than trying to change an immutable first-presentation time (R-35).
   await request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [
-    {member_id: "mem_codex", state: "acknowledged", acknowledged_at: at},
-    {member_id: "mem_claude", state: "acknowledged", seen_at: at, acknowledged_at: at},
-    {member_id: "human_peer", state: "closed", closed_reason: "recipient_dismissed", closed_at: at}]}});
+    p5Receipt("mem_codex", at), p5Receipt("mem_claude"), p5Receipt("human_peer")]}});
+  await load(page);
+  await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by Codex 01a0b89d; show who");
+  await setDisplay(page, false);
+  // Match the exact API path, preserving legitimate tab/load query metadata.
+  const refreshed = page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith(`/api/v1/messages/${id}`));
+  await request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [
+    p5Receipt("mem_codex", at), p5Receipt("mem_claude", "2026-10-13T20:01:00Z"), p5Receipt("human_peer")]}});
   await refreshed;
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await setDisplay(page, true);
-  // Both recipients have now read it: the trigger counts two, and the list says Read for Claude, not Seen.
+  // R-22/R-35: both remain Seen; the hidden view must fetch the current time.
   await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by 2; show who");
   const list = await receiptList(page, row(page));
-  await expect(list.locator("li").filter({hasText: "Claude"})).toContainText("Read");
-  await expect(list.locator("li").filter({hasText: "Claude"})).not.toContainText("Seen");
+  await expect(list.locator("li").filter({hasText: "Claude"})).toContainText("Seen");
+  await expect(list.locator("li").filter({hasText: "Claude"}).locator("time")).toHaveAttribute("datetime", new Date("2026-10-13T20:01:00Z").toISOString());
 });
 
-test("presentation still acknowledges an unread message when receipts are hidden", async ({page, request}) => {
+test("presentation still marks an unseen message Seen when receipts are hidden", async ({page, request}) => {
   await page.addInitScript((key) => localStorage.setItem(key, "false"), key);
+  await unseenDemoMessage(request);
   await load(page);
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json())
-    .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:acknowledge") && call.ids?.includes("msg_079"))).toBe(true);
+    .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:seen") && call.ids?.includes("msg_079"))).toBe(true);
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await expect(row(page).locator(".read-closed")).toBeVisible();
 });

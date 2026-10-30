@@ -2,6 +2,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {receiptList, receiptsTrigger} from "./message-actions";
+import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const composer = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
@@ -72,11 +73,13 @@ test("IME Enter never sends with either preference", async ({page, request}) => 
   expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);
 });
 
-test("hide-own receipts preserves other readers, closed warnings and presentation acknowledgment", async ({page, request}) => {
+test("hide-own receipts preserves other readers, Removed warnings and presentation Seen", async ({page, request}) => {
   const at = "2026-10-13T22:00:00Z";
+  // P5 R-22/R-28/R-35: presenting an unseen receipt writes Seen.
+  await unseenDemoMessage(request);
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_own_receipts", accepted_sequence: 82, sender_member_id: "mem_codex",
     channel_id: "chn_global", recipient_member_ids: ["human_self", "mem_claude"], content: {format: "text/plain", text: "Receipt filtering"},
-    priority: "normal", created_at: at, read_state: [{member_id: "human_self", state: "acknowledged", acknowledged_at: at}, {member_id: "mem_claude", state: "acknowledged", acknowledged_at: at}]}});
+    priority: "normal", created_at: at, read_state: [p5Receipt("human_self", at), p5Receipt("mem_claude", at)]}});
   const row = page.locator('[data-message-id="msg_own_receipts"]');
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by 2; show who");
   const everyone = await receiptList(page, row);
@@ -94,10 +97,11 @@ test("hide-own receipts preserves other readers, closed warnings and presentatio
   await expect(others.locator("li").filter({hasText: "Owner"})).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json())
-    .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:acknowledge") && call.ids?.includes("msg_079"))).toBe(true);
+    .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:seen") && call.ids?.includes("msg_079"))).toBe(true);
+  await dismissedReceiptMember(page, request, "human_self");
   await request.post(`${mock}/test/update-read-state`, {data: {id: "msg_own_receipts", read_state: [
-    {member_id: "human_self", state: "closed", closed_reason: "recipient_dismissed", closed_at: at}, {member_id: "mem_claude", state: "acknowledged", acknowledged_at: at}]}});
-  await expect(row.locator(".read-closed")).toContainText("Owner: recipient dismissed");
+    p5Receipt("human_self", at), p5Receipt("mem_claude", at)]}});
+  await expect(row.locator(".read-closed")).toHaveText("⚠ Owner: Removed");
 });
 
 test("the image overlay fills the screen, zooms and pans, resets, and returns focus", async ({page}, info) => {

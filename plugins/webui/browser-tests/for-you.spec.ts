@@ -2,13 +2,15 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
+import {p5Receipt} from "./p5-receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 function message(index: number, patch: Record<string, unknown> = {}) {
+  const recipients = (patch.recipient_member_ids as string[] | undefined) ?? ["human_self"];
   return {id: `msg_for_${index}`, accepted_sequence: 100 + index, sender_member_id: "mem_codex",
-    channel_id: index % 2 ? "chn_ops" : "chn_global", recipient_member_ids: ["human_self"],
+    channel_id: index % 2 ? "chn_ops" : "chn_global", recipient_member_ids: recipients,
     content: {format: "text/plain", text: `For-you item ${index} <script>not markup</script>`}, priority: index % 3 ? "normal" : "urgent",
-    reply_to_message_id: null, created_at: "2026-10-13T20:00:00Z", read_state: [{member_id: "human_self", state: "unread"}], ...patch};
+    reply_to_message_id: null, created_at: "2026-10-13T20:00:00Z", read_state: recipients.map(memberID => p5Receipt(memberID)), ...patch};
 }
 const history = () => [
   message(0, {sender_member_id: "human_self", recipient_member_ids: ["mem_codex"]}),
@@ -30,8 +32,8 @@ async function forYou(page: Page) {
   await expect(page.getByRole("region", {name: "Messages for you"})).not.toHaveAttribute("aria-busy", "true");
 }
 async function seed(request: APIRequestContext) {
-  await request.post(`${mock}/test/mailbox`, {data: {history: history(), inbox: {messages: [], notices: [], has_more: false,
-    next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}}});
+  await request.post(`${mock}/test/mailbox`, {data: {history: history(), inbox: {messages: [], has_more: false,
+    next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}});
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   room.through_sequence = 200;
   await request.post(`${mock}/test/snapshot`, {data: room});
@@ -77,7 +79,7 @@ test("opening an item jumps to its channel and exact message while preserving a 
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
 });
 
-test("live refresh preserves loaded older pages and previews never acknowledge hidden channel entries", async ({page, request}) => {
+test("live refresh preserves loaded older pages and previews never mark hidden channel entries Seen", async ({page, request}) => {
   await load(page);
   await forYou(page);
   await page.getByRole("button", {name: "Load older messages for you", exact: true}).click();
@@ -122,7 +124,7 @@ test("a removed target reports failure, and a later refresh removes it from the 
   await forYou(page);
   const target = page.locator('[data-for-you-id="msg_for_59"] button');
   await request.post(`${mock}/test/mailbox`, {data: {history: history().filter((item) => item.id !== "msg_for_59"),
-    inbox: {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}}});
+    inbox: {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}});
   await target.click();
   await expect(page.getByRole("alert").filter({hasText: "That message is no longer in the room."})).toBeVisible();
   await expect(page.locator("#messages-heading")).toHaveText("For you");
@@ -162,7 +164,7 @@ test("a delayed open cannot undo a newer For-you navigation", async ({page}) => 
 
 test("an empty view is explicit, and a failed read can be retried", async ({page, request}) => {
   await request.post(`${mock}/test/mailbox`, {data: {history: [message(3, {recipient_member_ids: ["mem_claude"]})],
-    inbox: {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}}});
+    inbox: {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}});
   await load(page);
   let fail = true;
   await page.route("**/api/v1/messages?*", async (route) => {

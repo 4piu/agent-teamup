@@ -402,38 +402,33 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   expect(Object.keys(body).sort()).toEqual(["channel_id","content","mentions","priority","recipient_member_ids","reply_to_message_id","selector_provenance"]);
 });
 
-test("read avatars, unread badge, presentation acknowledgment and an explicit notice dismiss",async({page,request},testInfo)=>{
+// P5 R-22/R-23/R-28/R-34: Seen replaces acknowledgment; notices/dismissal
+// are deleted as obsolete. Keep the avatars, unread and presentation oracles.
+test("read avatars, unread badge and presentation Seen without retired notices",async({page,request},testInfo)=>{
   test.skip(testInfo.project.name!=="desktop","desktop mailbox flow");
   const now="2026-09-21T12:00:00Z";
   const message=(id:string,sequence:number,read_state:unknown)=>({id,accepted_sequence:sequence,sender_member_id:"human_peer",channel_id:"chn_global",
     recipient_member_ids:["human_self","human_peer"],content:{format:"text/plain",text:`Body ${id}`},priority:"normal",created_at:now,read_state});
-  const unread=message("msg_unread",2,[{member_id:"human_self",state:"unread"},{member_id:"human_peer",state:"acknowledged",acknowledged_at:now}]);
-  const notice={id:"ntc_browser",sequence:3,kind:"delivery_closed",created_at:now,state:"unread",body:{message_id:"msg_lost",channel_id:"chn_old",channel_name:"old",
-    recipient_member_id:"human_peer",recipient_label:"Remote Boss",closed_reason:"channel_deleted",excerpt:"Lost words",excerpt_of_bytes:10}};
+  const unread=message("msg_unread",2,[{member_id:"human_self",seen_at:null,reply_state:null,replied_at:null},
+    {member_id:"human_peer",seen_at:now,reply_state:null,replied_at:null}]);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox`,{data:{
     history:[message("msg_untracked",1,null),unread],
-    inbox:{messages:[unread],notices:[notice],has_more:false,next_after_sequence:3,unread_total:2,unread_priority:0,unread_notices:1}}});
+    inbox:{messages:[unread],has_more:false,next_after_sequence:2,unseen_total:1,unseen_urgent:0}}});
   await loadRoom(page);
   const receipts = page.locator('[data-message-id="msg_unread"]').getByRole("button", {name: /^Seen by/});
   await expect(receipts).toHaveCount(1);
   await receipts.click();
-  await expect(page.locator(".receipt-list:visible li").filter({hasText: "Remote Boss"})).toContainText("Read");
+  await expect(page.locator(".receipt-list:visible li").filter({hasText: "Remote Boss"})).toContainText("Seen");
   await page.keyboard.press("Escape");
   // No room-wide unread total in the top bar; channels carry their own counts.
   await expect(page.locator(".unread-total")).toHaveCount(0);
   await expect.poll(async()=>(await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox-calls`)).json()))
-    .toEqual([{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["msg_unread"]}]);
+    .toEqual([{path:"/api/v1/members/human_self/inbox:seen",ids:["msg_unread"]}]);
   await expect(receipts).toHaveAttribute("aria-label", "Seen by 2; show who");
   await receipts.click();
-  await expect(page.locator(".receipt-list:visible li").filter({hasText: "Local Boss"})).toContainText("Read");
+  await expect(page.locator(".receipt-list:visible li").filter({hasText: "Local Boss"})).toContainText("Seen");
   await page.keyboard.press("Escape");
-  const notices=page.getByRole("region",{name:"Notices"});
-  await expect(notices.getByText("Your message in # old to Remote Boss was not read: channel deleted.")).toBeVisible();
-  await expect(notices.getByText("Lost words")).toBeVisible();
-  await notices.getByRole("button",{name:"Dismiss"}).click();
-  await expect(notices).toHaveCount(0);
-  const calls=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox-calls`)).json();
-  expect(calls.slice(1)).toEqual([{path:"/api/v1/session:use"},{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["ntc_browser"]}]);
+  await expect(page.getByRole("region",{name:"Notices"})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Clear pending queue"})).toHaveCount(0);
   await expectAccessible(page);
 });
