@@ -103,7 +103,11 @@ func (r *p63Room) freeModels() []string {
 
 func (r *p63Room) createOC(name string) (member, session string) {
 	r.f.t.Helper()
-	model := r.freeModels()[0]
+	return r.createOCModel(name, r.freeModels()[0])
+}
+
+func (r *p63Room) createOCModel(name, model string) (member, session string) {
+	r.f.t.Helper()
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p63-c-" + name, "args": map[string]any{
 		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model, "effort": nil,
 		"display_name": name, "description": "", "autocompact": "auto"}})
@@ -825,27 +829,131 @@ func TestP63O15ConversationLost(t *testing.T) {
 	}
 }
 
-// O-16: no sign-in. A disposable home (a user-scope case, AGENTS §7) with an
-// empty credential store. Model-free: nothing is ever prompted.
+// envOf reads one variable out of a KEY=VALUE list.
+func envOf(env []string, key string) string {
+	v := ""
+	for _, kv := range env {
+		if strings.HasPrefix(kv, key+"=") {
+			v = strings.TrimPrefix(kv, key+"=")
+		}
+	}
+	return v
+}
+
+// O-16: no sign-in, with the same session store (Alice, 15:51 ruling). The
+// worker uses a model of a provider that needs a credential (opencode-go); its
+// session is created on the owner's signed-in home, the worker is stopped, the
+// OpenCode data and config roots are copied into a disposable home (AGENTS §7:
+// a user-scope case), and only in that copy the credential is removed through
+// OpenCode's own DELETE /api/credential/{id}. The owner's real store is never
+// written. Oracle: Start ends needs_you with the sign-in text.
 func TestP63O16NoSignIn(t *testing.T) {
 	r := newP63Room(t)
-	m, _ := r.createOC("o16-worker")
+	var model string
+	for _, m := range r.freeModels() {
+		if strings.HasPrefix(m, "opencode-go/") {
+			model = m
+			break
+		}
+	}
+	if model == "" {
+		t.Fatalf("fixture precondition: a free opencode-go model is listed, got %v", r.freeModels())
+	}
+	m, ses := r.createOCModel("o16-worker", model)
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
 	r.f.down()
-	home := filepath.Join(r.f.root, "empty-home")
+
+	realEnv := r.f.env
+	realHome := envOf(realEnv, "HOME")
+	dataHome := envOf(realEnv, "XDG_DATA_HOME")
+	if dataHome == "" {
+		dataHome = filepath.Join(realHome, ".local", "share")
+	}
+	configHome := envOf(realEnv, "XDG_CONFIG_HOME")
+	if configHome == "" {
+		configHome = filepath.Join(realHome, ".config")
+	}
+	stateHome := envOf(realEnv, "XDG_STATE_HOME")
+	if stateHome == "" {
+		stateHome = filepath.Join(realHome, ".local", "state")
+	}
+	home := filepath.Join(r.f.root, "disposable-home")
+	roots := map[string]string{"config": configHome, "data": dataHome, "state": stateHome}
+	for _, d := range []string{"", "config", "data", "state", "cache"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
+			t.Fatalf("fixture precondition: %v", err)
+		}
+	}
+	for dst, src := range roots {
+		if _, err := os.Stat(filepath.Join(src, "opencode")); err != nil {
+			continue
+		}
+		if out, err := exec.Command("cp", "-a", filepath.Join(src, "opencode"), filepath.Join(home, dst, "opencode")).CombinedOutput(); err != nil {
+			t.Fatalf("fixture precondition: copy %s root: %v %s", dst, err, out)
+		}
+	}
+	// Restore the owner's env before the session cleanup runs (cleanups run last-in first-out).
+	t.Cleanup(func() { r.f.env = realEnv })
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+
 	var env []string
-	for _, kv := range r.f.env {
+	for _, kv := range realEnv {
 		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "XDG_") || strings.HasPrefix(kv, "OPENCODE") {
 			continue
 		}
 		env = append(env, kv)
 	}
-	for _, d := range []string{"", "config", "data", "state", "cache"} {
-		_ = os.MkdirAll(filepath.Join(home, d), 0o700)
-	}
 	r.f.env = append(env, "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, "config"), "XDG_DATA_HOME="+filepath.Join(home, "data"),
 		"XDG_STATE_HOME="+filepath.Join(home, "state"), "XDG_CACHE_HOME="+filepath.Join(home, "cache"))
+
+	// On the copy only: OpenCode removes its own credential(s).
+	tmp := r.ocStart(r.work)
+	code, body := tmp.do(http.MethodGet, "/api/credential", nil)
+	if code != http.StatusOK {
+		t.Fatalf("fixture precondition: GET /api/credential on the copy = %d %s", code, body)
+	}
+	var creds []map[string]any
+	if json.Unmarshal(body, &creds) != nil {
+		var wrapped struct {
+			Data []map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(body, &wrapped); err != nil {
+			t.Fatalf("fixture precondition: credential list %s: %v", body, err)
+		}
+		creds = wrapped.Data
+	}
+	for _, c := range creds {
+		id, _ := c["id"].(string)
+		if id == "" {
+			t.Fatalf("fixture precondition: credential without an id: %v", c)
+		}
+		if code, out := tmp.do(http.MethodDelete, "/api/credential/"+url.PathEscape(id), nil); code >= 300 {
+			t.Fatalf("fixture precondition: DELETE /api/credential/%s on the copy = %d %s", id, code, out)
+		}
+	}
+	// Precondition, recorded: no credential, and no opencode-go model rows.
+	_, after := tmp.do(http.MethodGet, "/api/credential", nil)
+	var left []any
+	if err := json.Unmarshal(after, &left); err != nil {
+		var w struct {
+			Data []any `json:"data"`
+		}
+		if json.Unmarshal(after, &w) != nil {
+			t.Fatalf("fixture precondition: credential list after removal %s", after)
+		}
+		left = w.Data
+	}
+	_, models := tmp.do(http.MethodGet, "/api/model", nil)
+	t.Logf("O-16 precondition on the copy: removed %d credential(s); GET /api/credential = %s; GET /api/model has opencode-go rows = %v", len(creds), after, strings.Contains(string(models), "opencode-go"))
+	if len(left) != 0 || strings.Contains(string(models), "opencode-go") {
+		t.Fatalf("fixture precondition: the copy still has credentials (%s) or opencode-go models", after)
+	}
+	if code, _ := tmp.do(http.MethodGet, "/api/session/"+ses, nil); code != http.StatusOK {
+		t.Fatalf("fixture precondition: the copied store has the worker's session %s (GET = %d)", ses, code)
+	}
+	tmp.close()
+
 	r.f.up()
 	r.owner = r.f.operator()
 	r.f.waitFor(90*time.Second, func() bool { _, ok := r.adapters()["opencode-service"]; return ok }, "the OpenCode adapter in the report")
