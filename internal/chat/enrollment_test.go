@@ -292,7 +292,7 @@ func TestNoRestoreVocabularyRemainsInCore(t *testing.T) {
 	forbidden := regexp.MustCompile(`RestoreMember|member\.restored|dismissed_since_join|JoinDismissedSinceJoin|restores this member`)
 	for _, dir := range []string{"../chat", "../httpapi", "../storage", "../cli", "../../protocol", "../../plugins/webui/frontend/src", "../../plugins/webui/assets",
 		"../connectors", "../../opencodebootstrap", "../../conformance/fixture-connector",
-		"../../plugins/session-manager/internal/copilotbridge"} {
+		"../../plugins/session-manager/internal/copilotadapter"} {
 		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return err
