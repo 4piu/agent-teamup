@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-29: real-core execution then reached stale Verify pairing setup. Selected the existing W-1/W-2 Pair browser helper, preserving all real-room assertions; stopped the unchanged setup failure rather than repeating it across cases. Added real-core fixture-host browser cases for Create/Add existing, confirmed model/quota/context, Compact, and Keep/archive/delete completion/reload with dismissal provenance. No native or model calls. Execution pending.
+
 - 2026-10-29: exact candidate 895b04b6 real-core first execution stopped before browser assertions: legacy fixture agent bootstrap omitted connector_protocol. Added protocol 1 to its shared join/bootstrap identity, matching current bootstrap protocol tests; all case bodies and assertions unchanged. First logs/traces retained in logs/P6/browser-895b04b6; corrected execution pending.
 
 - 2026-10-29: D-SM2 / C-9 / C-21 removal cases now finish the exact remove command, require its pending line to disappear, preserve dismissed/managed identity, and require roster/action absence after completion and reload for Keep/archive/delete on both viewports. Source/static checks only; new-head execution remains pending (msg_yvtkxjjwstdp0ned37nx18da50).

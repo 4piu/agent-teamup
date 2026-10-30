@@ -1,5 +1,5 @@
 import {openMemberCard,closeMemberCard} from "./member-card-helpers";
-import {pairFromTerminal} from "./auth-helpers";
+import {pairW1W2FromTerminal as pairFromTerminal} from "./w1w2-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {chooseStatus, openProjectRename} from "./preference-controls";
