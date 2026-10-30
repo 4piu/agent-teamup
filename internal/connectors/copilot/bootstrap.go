@@ -509,10 +509,9 @@ function queueLanding(payload) {
 	output.WriteString(`      } else if (ready && hasExactKeys(frame, ["version", "kind", "method", "payload"]) && frame.version === 2 && frame.kind === "event" && frame.method === "bridge.membership") {
         const value = frame.payload, pin = value?.pinned_member;
         if (!hasExactKeys(value, ["child_generation", "pinned_member", "fresh_join"]) || value.child_generation !== childGeneration ||
-            typeof value.fresh_join !== "boolean" || !hasExactKeys(pin, ["member_id", "authority_epoch"]) ||
-            typeof pin.member_id !== "string" || !/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(pin.member_id) ||
-            !Number.isSafeInteger(pin.authority_epoch) || pin.authority_epoch < 1) throw new Error("invalid membership evidence");
-        if (membershipPin && (membershipPin.member_id !== pin.member_id || membershipPin.authority_epoch !== pin.authority_epoch) && !value.fresh_join) throw new Error("membership changed without a fresh explicit join");
+            typeof value.fresh_join !== "boolean" || !hasExactKeys(pin, ["member_id"]) ||
+            typeof pin.member_id !== "string" || !/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(pin.member_id)) throw new Error("invalid membership evidence");
+        if (membershipPin && membershipPin.member_id !== pin.member_id && !value.fresh_join) throw new Error("membership changed without a fresh explicit join");
         membershipPin = { ...pin };
 `)
 	output.WriteString(`      } else if (ready && hasExactKeys(frame, ["version", "kind", "method", "payload"]) && frame.version === 2 && frame.kind === "event" && frame.method === "mail.land") {
@@ -541,8 +540,8 @@ function queueLanding(payload) {
 	output.WriteString("      } else {\n")
 	output.WriteString("        throw new Error(\"unexpected bridge frame\");\n")
 	output.WriteString("      }\n")
-	output.WriteString("    } catch {\n")
-	output.WriteString("      void logError(\"Teamup connector sent an invalid frame\");\n")
+	output.WriteString("    } catch (error) {\n")
+	output.WriteString("      void logError(error?.message === \"membership changed without a fresh explicit join\" ? error.message : \"Teamup connector sent an invalid frame\");\n")
 	output.WriteString("      stopBridge();\n")
 	output.WriteString("      return;\n")
 	output.WriteString("    }\n")
@@ -558,7 +557,6 @@ function queueLanding(payload) {
 	output.WriteString("bridge.stdin.on(\"error\", () => {}); // Child exit is reported below.\n")
 	output.WriteString("function handleBridgeOutputClosed() {\n")
 	output.WriteString("  if (closing) return;\n")
-	output.WriteString("  void logError(\"Teamup connector output closed unexpectedly\");\n")
 	output.WriteString("  stopBridge();\n")
 	output.WriteString("}\n")
 	output.WriteString("bridge.stdout.once(\"end\", handleBridgeOutputClosed);\n")
@@ -571,11 +569,14 @@ function queueLanding(payload) {
 	output.WriteString("  clearTimeout(startupTimer);\n")
 	output.WriteString("  if (terminateTimer) clearTimeout(terminateTimer);\n")
 	output.WriteString("  if (killTimer) clearTimeout(killTimer);\n")
-	output.WriteString("  if (!closing) {\n")
-	output.WriteString("    const phase = ready ? \"stopped unexpectedly\" : \"exited before it was ready\";\n")
-	output.WriteString("    void logError(\"Teamup connector \" + phase + \" (code \" + boundedText(code ?? \"unknown\") + \", signal \" + boundedText(signal ?? \"none\") + \")\");\n")
-	output.WriteString("  }\n")
+	output.WriteString("  if (!closing) stopBridge();\n")
+	output.WriteString("});\n")
+	// Child close follows exit and closure of every stdio stream. Collect stderr
+	// through that boundary, including bytes arriving after stdout EOF.
+	output.WriteString("bridge.once(\"close\", () => {\n")
+	output.WriteString("  void logError(bridgeDiagnostic ? \"Teamup connector stopped: \" + bridgeDiagnostic : \"Teamup connector output closed unexpectedly\");\n")
 	output.WriteString("});\n\n")
+
 	output.WriteString("session.on(\"assistant.turn_start\", (event) => { if (event?.type === \"assistant.turn_start\" && event.agentId === undefined) publishNativeSignal(\"working\"); });\n")
 	output.WriteString("session.on(\"session.idle\", (event) => { if (event?.type === \"session.idle\" && event.agentId === undefined) publishNativeSignal(\"idle\"); });\n")
 	output.WriteString("session.on(\"session.error\", (event) => {\n")
