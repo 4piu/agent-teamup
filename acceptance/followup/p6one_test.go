@@ -174,7 +174,7 @@ func (h *fakeHost) report(candidates ...string) hostReply {
 	return h.call(http.MethodPut, "/v1/hosts/self", map[string]any{
 		"default_folder": h.f.project,
 		"adapters": []map[string]any{{
-			"adapter": "claude-stream-json", "default_model": p6Model, "default_effort": "medium",
+			"adapter": "claude-stream-json", "available": true, "default_model": p6Model, "default_effort": "medium",
 			"models":         []map[string]any{{"model": p6Model, "efforts": []string{"low", "medium", "high"}}},
 			"remove_options": []string{"keep"}, "candidates": cands,
 			"capabilities": map[string]any{"compact": false, "stop_task": false, "change_model": true},
