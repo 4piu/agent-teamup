@@ -17,6 +17,7 @@ it("W3b unavailable app messages follow first template order without duplicates"
  const current = {...host, report: {...host.report!, adapters: [codex, claude]}};
  expect(unavailableApps(templates, host)).toBe("");
  expect(unavailableApps(templates, {...current, report: {...current.report, adapters: [claude]}})).toBe("Claude unavailable. Trying again…");
+ expect(unavailableApps(templates, current)).toBe("Claude unavailable. Trying again… Codex unavailable. Trying again…");
  expect(unavailableApps({...templates, third: templates.second}, current)).toBe("Claude unavailable. Trying again… Codex unavailable. Trying again…");
 });
 const command: WorkerCommand = { command_id: "wcmd_a", member_id: "mem_a", kind: "create", args: {}, sender: { kind: "operator", member_id: null }, state: "pending", result_text: null, created_at: "2026-10-29T14:00:00Z", finished_at: null };
