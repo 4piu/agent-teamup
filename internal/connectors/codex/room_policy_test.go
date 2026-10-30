@@ -488,7 +488,7 @@ func TestCodexRoomPolicyManagedUninitializedAttach(t *testing.T) {
 
 func TestCodexRoomPolicyRealLocalRoomReadUsesOneGETAndActualOlderVersion(t *testing.T) {
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	policy := codexTestPolicy(2, "actual full GET body")
 	policy.RoomID = room.CurrentRoomInstructions().RoomID
 	wire.Set("room", "GET", "/v1/room/instructions", codexMailboxReply(t, policy))

@@ -12,7 +12,7 @@ import (
 func TestSendRejectsNullSuccessWithoutPanic(t *testing.T) {
 	wire := roomtest.NewWire()
 	wire.Set("room", "POST", "/v1/messages", roomtest.Reply{Status: 201, Body: "null\n"})
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	_, err := room.send(context.Background(), sendRequest{
 		IdempotencyKey: "stable-operation", ChannelID: "chn_global",
 		RecipientMemberIDs: []string{"mem_other"}, Text: "hello",
@@ -29,7 +29,7 @@ func TestSendRejectsNullSuccessWithoutPanic(t *testing.T) {
 func TestSendDoesNotRetryApplicationFailure(t *testing.T) {
 	wire := roomtest.NewWire()
 	wire.Set("room", "POST", "/v1/messages", roomtest.Reply{Status: 400, Body: `{"error":{"code":"invalid_request"}}`})
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	_, err := room.send(context.Background(), sendRequest{
 		IdempotencyKey: "stable-operation", ChannelID: "chn_global",
 		RecipientMemberIDs: []string{"mem_other"}, Text: "hello",

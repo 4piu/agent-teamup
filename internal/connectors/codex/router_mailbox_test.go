@@ -41,7 +41,7 @@ func TestRouterMailboxWireReadsWithoutAcknowledgingAndAcksExplicitIDs(t *testing
 	path := "/v1/members/" + codexFixtureMember + "/inbox"
 	wire.Set("room", "GET", path, codexMailboxReply(t, connectorchat.MailboxPage{Messages: []map[string]any{codexMailboxDocument("read me")}, UnreadTotal: 1, NextAfterSequence: 7}))
 	wire.Set("room", "POST", path+":acknowledge", codexMailboxReply(t, connectorchat.MailboxAcknowledgment{Items: []connectorchat.MailboxAcknowledgedItem{{ID: codexMailboxMessage, State: "acknowledged"}}}))
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	router := newBYOCRouter(context.Background(), nil, func(context.Context, context.Context, string) (pushRoom, error) { return room, nil }, nil)
 	routerTestCleanup(t, router)
 	client := connectRouterMCP(t, router)

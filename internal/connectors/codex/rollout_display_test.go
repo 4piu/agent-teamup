@@ -113,7 +113,7 @@ func TestCodexPublishesHistoricalBusyButRoutesFromRawEvidence(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	started := fixture.record("task_started", "root", "")
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	room.rollout = fixture.observer
 	room.refreshRolloutActivity(context.Background())
 	if room.nativeActivity.Status != "unknown" || room.nativeActivity.ObservedAt != nil {

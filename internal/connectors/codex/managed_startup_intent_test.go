@@ -13,16 +13,6 @@ import (
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
-type passiveStartupDriver struct{}
-
-func (passiveStartupDriver) Execute(context.Context, string, string, string) (ManagedDriverResponse, error) {
-	return ManagedDriverResponse{}, errors.New("not used")
-}
-
-func (passiveStartupDriver) ManagedBootstrapContext(context.Context) (connectorchat.ManagedContext, error) {
-	return (fakeManagedDriver{}).ManagedBootstrapContext(context.Background())
-}
-
 // Both managed and BYOC constructors retry on-demand discovery, even with passive setup.
 func TestCodexConstructorsRetryEnsureUntilCanceled(t *testing.T) {
 	for _, mode := range []string{"managed", "prepared-passive", "byoc"} {
@@ -48,7 +38,7 @@ func TestCodexConstructorsRetryEnsureUntilCanceled(t *testing.T) {
 					var err error
 					switch mode {
 					case "managed":
-						room, e := newLocalRoomWithManagedDriverAndProfile(ctx, testThreadID, "true", passiveStartupDriver{}, codexBYOCProfile())
+						room, e := NewManagedLocalRoom(ctx, testThreadID, codexFixtureMember, nil)
 						err = e
 						if room != nil {
 							err = errors.New("failed managed constructor returned a room")

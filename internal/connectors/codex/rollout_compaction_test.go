@@ -13,7 +13,7 @@ import (
 func TestRolloutCompactionCompletionIsSparseAndNativeDated(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	fixture.observer.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(context.Background(), patch) }
 	modelAt := fixture.runtimeRecord("turn_context", `{"model":"gpt-x"}`)
 	fixture.record("task_started", "root", "")

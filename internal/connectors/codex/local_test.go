@@ -15,6 +15,8 @@ import (
 
 const codexEmptyRoomPolicyJSON = `{"room_id":"prj_00000000000000000000000000","text":"","revision":0,"author_role":null,"author_member_id":null,"updated_at":null}`
 
+const testTurnID = "223e4567-e89b-12d3-a456-426614174000"
+
 const codexFixtureMember = "mem_00000000000000000000000004"
 
 func newCodexWire() *roomtest.Wire {
@@ -29,10 +31,10 @@ func awaitCodexInitialStream(t *testing.T, room *localRoom) {
 	waitCodex(t, room.isConnected, "initial event stream did not connect")
 }
 
-func testSharedCodexRoom(t *testing.T, wire *roomtest.Wire, driver ManagedDriver) *localRoom {
+func testSharedCodexRoom(t *testing.T, wire *roomtest.Wire) *localRoom {
 	t.Helper()
 	server := roomtest.NewWireServer(t, wire, "room")
-	room, err := newCodexRoom(context.Background(), connectorchat.Passive(context.Background()), "true", driver, localroom.Options{
+	room, err := newCodexRoom(context.Background(), connectorchat.Passive(context.Background()), "true", localroom.Options{
 		Profile: codexBYOCProfile(), Subject: testThreadID,
 		ProjectRoot: server.ProjectRoot, ExpectedRoomID: server.ProjectID,
 		DormantProbeInterval: 5 * time.Millisecond,
@@ -66,7 +68,7 @@ func TestCodexSharedRoomPreservesInstructionsAndDeferredPush(t *testing.T) {
 	wire := newCodexWire()
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: 201,
 		Body: `{"room_instructions":` + codexEmptyRoomPolicyJSON + `,"session_handle":"ses_new","member":{"id":"` + codexFixtureMember + `","authority_epoch":4},"channel_ids":["chn_global"],"instructions":[{"channel_id":"chn_global","revision":2,"text":"exact context"}]}`})
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	if room.pushStarted {
 		t.Fatal("preparation admitted native work before promotion")
 	}
@@ -99,7 +101,7 @@ func TestCodexSharedRoomPreservesInstructionsAndDeferredPush(t *testing.T) {
 // before DELETE completes. Keep the real pump regression on the composed room.
 func TestCodexDeliveryWorkerStopsOnTerminalReattach(t *testing.T) {
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	awaitCodexInitialStream(t, room)
 	wire.Set("room", "GET", "/v1/snapshot", roomtest.Unauthorized())
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Refusal("member_dismissed"))
@@ -128,7 +130,7 @@ func TestCodexDeliveryWorkerStopsOnTerminalReattach(t *testing.T) {
 
 func TestPreparedCodexRoomLatePromotionCannotStartPush(t *testing.T) {
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	if err := room.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +173,7 @@ func TestPreparedCodexConstructorOutlivesSetupAndWaitsForPromotion(t *testing.T)
 func TestCodexBackgroundReattachUsesSharedPinAndPassiveIntent(t *testing.T) {
 	wire := newCodexWire()
 	// Wait for the initial stream connected transition before losing authorization.
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	awaitCodexInitialStream(t, room)
 	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox/summary", roomtest.Unauthorized())
 	if _, err := room.MailboxSummary(connectorchat.Passive(context.Background())); err == nil {

@@ -269,10 +269,8 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		codexBinary := "codex"
 		expectedRoomID := ""
 		managed := false
-		bindingID, driverSocket := "", ""
-		if len(args) == 7 && args[1] == "--codex-bin" && args[3] == "--binding-id" && args[5] == "--driver-socket" {
-			codexBinary = args[2]
-			bindingID, driverSocket, managed = args[4], args[6], true
+		if len(args) == 2 && args[1] == "--managed" {
+			managed = true
 		} else if len(args) == 5 && args[1] == "--codex-bin" && args[3] == "--expected-room-id" {
 			codexBinary = args[2]
 			expectedRoomID = args[4]
@@ -283,7 +281,14 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		defer stop()
 		var err error
 		if managed {
-			err = codex.RunManagedMCP(ctx, stdin, stdout, codexBinary, bindingID, driverSocket)
+			var launch *managedlink.Launch
+			launch, err = managedlink.FromEnvironment(os.Getenv, "codex", func(s string) bool { id, e := uuid.Parse(s); return e == nil && id.String() == s })
+			if err == nil && launch == nil {
+				err = errors.New("Managed Codex needs the host's launch environment.")
+			}
+			if err == nil {
+				err = codex.RunManagedMCP(ctx, stdin, stdout, *launch)
+			}
 		} else {
 			err = codex.RunMCP(ctx, stdin, stdout, codexBinary, expectedRoomID)
 		}

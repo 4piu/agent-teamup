@@ -52,7 +52,7 @@ func runtimeWirePublications(wire *roomtest.Wire) int {
 func TestRolloutRuntimeCoalescesEachScanIntoOnePublication(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	fixture.observer.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(context.Background(), patch) }
 	metadataAt := fixture.runtimeRecord("session_meta", `{"cli_version":"0.162.1","git":{"branch":"main"}}`)
 	var last time.Time
@@ -90,7 +90,7 @@ func TestRolloutRuntimeCoalescesEachScanIntoOnePublication(t *testing.T) {
 func TestRolloutRuntimeHeaderBeyondTailAndSparseFollow(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	fixture.observer.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(context.Background(), patch) }
 	metadataAt := fixture.runtimeRecord("session_meta", `{"cli_version":"0.162.1","cwd":"/initial","git":{"branch":"main"}}`)
 	fixture.append(strings.Repeat(`{"type":"response_item","payload":{"text":"irrelevant content"}}`+"\n", rolloutTailWindow/40))
@@ -132,7 +132,7 @@ func TestRolloutRuntimePlanAndCreditsAreIndependentInEitherOrder(t *testing.T) {
 		t.Run(fmt.Sprint(reverse), func(t *testing.T) {
 			fixture := newRolloutFixture(t)
 			wire := newCodexWire()
-			room := testSharedCodexRoom(t, wire, nil)
+			room := testSharedCodexRoom(t, wire)
 			fixture.observer.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(context.Background(), patch) }
 			payloads := []string{`{"type":"token_count","rate_limits":{"plan_type":"pro"}}`, `{"type":"token_count","rate_limits":{"credits":{"balance":"7","has_credits":true,"unlimited":null}}}`}
 			if reverse {
@@ -209,7 +209,7 @@ func TestRolloutRuntimeOversizedHeaderIsBoundedAndDoesNotBlockRouting(t *testing
 func TestRolloutRuntimeHeaderRescansOnTruncationNotReaderStall(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	fixture.observer.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(context.Background(), patch) }
 	fixture.runtimeRecord("session_meta", `{"cli_version":"old","cwd":"/initial"}`)
 	fixture.poll()
@@ -235,7 +235,7 @@ func TestRolloutRuntimeHeaderRescansOnTruncationNotReaderStall(t *testing.T) {
 func TestRolloutRuntimeOldEqualAndUnknownContextWindow(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	fixture.observer.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(context.Background(), patch) }
 	at := fixture.runtimeRecord("turn_context", `{"model":"new","effort":null}`)
 	fixture.poll()
@@ -251,7 +251,7 @@ func TestRolloutRuntimeOldEqualAndUnknownContextWindow(t *testing.T) {
 func TestRolloutRuntimeBudgetRefusesWholePatchAndKeepsActivity(t *testing.T) {
 	fixture := newRolloutFixture(t)
 	wire := newCodexWire()
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	fixture.runtimeRecord("turn_context", `{"model":"retained"}`)
 	fixture.observer.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(context.Background(), patch) }
 	fixture.poll()

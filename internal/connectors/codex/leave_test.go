@@ -21,7 +21,7 @@ func TestCodexLeaveUsesOneRawRequest(t *testing.T) {
 				reply.Err = io.ErrUnexpectedEOF
 			}
 			wire.Set("room", "POST", "/v1/session:leave", reply)
-			room := testSharedCodexRoom(t, wire, nil)
+			room := testSharedCodexRoom(t, wire)
 			_, err := room.Leave(context.Background(), connectorchat.LeaveInput{IdempotencyKey: "leave"})
 			if wire.Count("room", "POST", "/v1/session:leave") != 1 || wire.Count("room", "POST", "/v1/sessions/agent") != 1 {
 				t.Fatal("leave retried or reattached")

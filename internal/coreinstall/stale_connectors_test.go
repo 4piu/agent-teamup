@@ -42,8 +42,8 @@ func TestStaleExternalConnectorsListsOnlyOldExternalConnectors(t *testing.T) {
 	fakeProc(t, root, 101, 100*time.Second, core, "connector", "claude", "mcp")                                                         // old external
 	fakeProc(t, root, 102, 999*time.Second, core, "connector", "codex", "mcp", "--session-id", "x")                                     // old external, later
 	fakeProc(t, root, 103, 1001*time.Second, core, "connector", "claude", "mcp")                                                        // started after the upgrade
-	fakeProc(t, root, 104, 100*time.Second, core, "connector", "claude", "mcp", "--binding-id", "bnd_x")                                // managed route
-	fakeProc(t, root, 105, 100*time.Second, core, "connector", "claude", "mcp", "--driver-socket=/s")                                   // managed route
+	fakeProc(t, root, 104, 100*time.Second, core, "connector", "claude", "mcp", "--managed")                                            // managed route
+	fakeProc(t, root, 105, 100*time.Second, core, "connector", "codex", "mcp", "--managed")                                             // managed route
 	fakeProc(t, root, 109, 100*time.Second, core, "connector", "codex", "hold", "--session-id", "123e4567-e89b-12d3-a456-426614174000") // managed hold child
 	fakeProc(t, root, 110, 100*time.Second, core, "connector", "amp", "hold", "--thread-id", "T-123", "--expected-room-id", "prj_x")    // BYOC Amp
 	fakeProc(t, root, 106, 100*time.Second, core, "server", "run")                                                                      // not a connector

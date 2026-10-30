@@ -74,7 +74,7 @@ func TestManagedCodexMailboxReadsAndExplicitPassiveAcknowledgment(t *testing.T) 
 	wire.Set("room", "POST", path+":acknowledge", codexMailboxReply(t, connectorchat.MailboxAcknowledgment{Items: []connectorchat.MailboxAcknowledgedItem{
 		{ID: codexMailboxMessage, State: "acknowledged"}, {ID: codexMailboxNotice, State: "closed", ClosedReason: "channel_deleted"},
 	}}))
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	connector.managed = true
 	client := connectTestMCP(t, connector)
@@ -138,7 +138,7 @@ func TestManagedCodexWholeItemAboveLoweredBudgetKeepsPendingInstructions(t *test
 	wire.Set("room", "GET", "/v1/snapshot", codexMailboxReply(t, codexMailboxSnapshot()))
 	fullBody := strings.Repeat("<>&\"\\\x01é", 2000)
 	wire.Set("room", "GET", "/v1/messages/"+codexMailboxMessage, codexMailboxReply(t, codexMailboxDocument(fullBody)))
-	room := testSharedCodexRoom(t, wire, nil)
+	room := testSharedCodexRoom(t, wire)
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	connector.managed = true
 	connector.settings = func(context.Context) (settings.Settings, error) {

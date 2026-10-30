@@ -11,6 +11,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/google/uuid"
@@ -18,13 +19,11 @@ import (
 )
 
 const (
-	AdapterID         = "teamup.codex"
-	AdapterVersion    = "1"
-	SubjectNamespace  = "codex"
-	ManagedAdapterID  = "codex-app-server"
-	SteerMethodID     = "codex/steer"
-	StartTurnMethodID = "codex/start-turn"
-	threadIDMetaKey   = "threadId"
+	AdapterID        = "teamup.codex"
+	AdapterVersion   = "1"
+	SubjectNamespace = "codex"
+	ManagedAdapterID = "codex-app-server"
+	threadIDMetaKey  = "threadId"
 )
 
 // Room is the project chat session owned by this MCP process.
@@ -468,26 +467,42 @@ func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary,
 	return router.NewServer().Run(ctx, transport)
 }
 
-// RunManagedMCP serves a manager-owned Codex connector with an additional
-// binding-scoped native delivery driver. The ordinary BYOC entry point never
-// receives these values and continues to advertise queue only.
-func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary, bindingID, driverSocket string) error {
-	profile := managedBootstrapProfile()
-	connector := newValidatedConnector(ctx, validateCodexRootThread, func(ctx context.Context, subject string) (Room, error) {
-		driver, err := NewManagedDriverClient(driverSocket, bindingID, subject)
-		if err != nil {
-			return nil, err
-		}
-		return newLocalRoomWithManagedDriverAndProfile(ctx, subject, codexBinary, driver, profile)
+// RunManagedMCP joins at process start using only the host's launch identity.
+func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	link, err := managedlink.Open(ctx, launch)
+	if err != nil {
+		return err
+	}
+	defer link.Close()
+	connector := newConnector(ctx, func(ctx context.Context, subject string) (Room, error) {
+		return NewManagedLocalRoom(ctx, subject, launch.Member, link)
 	})
 	connector.managed = true
+	connector.subject = launch.Subject
+	// Eagerly join while reading MCP input, so EOF also cancels a pending
+	// initial attachment. Tool calls serialize with this same binding.
+	ready := make(chan error, 1)
+	go func() {
+		_, err := connector.bindTrusted(launch.Subject)
+		ready <- err
+		if err != nil {
+			cancel()
+		}
+	}()
 	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
-		defer cancel()
+		closeCtx, stop := context.WithTimeout(context.Background(), localRequestTimeout)
+		defer stop()
 		_ = connector.Close(closeCtx)
 	}()
 	transport := &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}, MaxLineLength: 1 << 20}
-	return connector.NewServer().Run(ctx, transport)
+	err = connector.NewServer().Run(ctx, transport)
+	cancel()
+	if startErr := <-ready; startErr != nil && !errors.Is(startErr, context.Canceled) {
+		return startErr
+	}
+	return err
 }
 
 func managedBootstrapProfile() connectorchat.Profile {

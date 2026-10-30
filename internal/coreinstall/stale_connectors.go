@@ -30,7 +30,7 @@ type staleConnector struct {
 // its old code, and an old one cannot report its build, so process start
 // time is the only evidence that reaches it.
 //
-// A managed route is skipped: it carries --binding-id or --driver-socket, or
+// A managed route is skipped: it carries --managed, or
 // is `hold --session-id` (a managed hold child; BYOC Amp and Pi use
 // `hold --thread-id`). The session manager restarts managed routes with the
 // new build.
@@ -75,7 +75,7 @@ func externalConnectorCommand(args []string, core string) bool {
 		return false
 	}
 	for _, arg := range args[2:] {
-		if arg == "--binding-id" || arg == "--driver-socket" || strings.HasPrefix(arg, "--binding-id=") || strings.HasPrefix(arg, "--driver-socket=") {
+		if arg == "--managed" {
 			return false
 		}
 	}

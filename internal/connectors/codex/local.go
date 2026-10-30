@@ -11,6 +11,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 	"github.com/4piu/agent-teamup/internal/project"
 )
 
@@ -24,11 +25,10 @@ const (
 // Room. In particular, no native input can run before startPush is admitted.
 type localRoom struct {
 	*localroom.Room
-	subject       string
-	codexBinary   string
-	managedDriver ManagedDriver
-	pushMu        sync.Mutex
-	pushStarted   bool
+	subject     string
+	codexBinary string
+	pushMu      sync.Mutex
+	pushStarted bool
 
 	// The own-session observer exclusively owns native activity observation.
 	nativeActivity nativeActivity
@@ -44,13 +44,17 @@ func codexBYOCProfile() connectorchat.Profile {
 }
 
 func newLocalRoom(parent context.Context, subject, codexBinary, expectedRoomID string) (Room, error) {
-	return newLocalRoomWithManagedDriverAndProfileAndRoom(parent, subject, codexBinary, nil, codexBYOCProfile(), expectedRoomID)
+	room, err := newCodexRoom(parent, parent, codexBinary, localroom.Options{Profile: codexBYOCProfile(), Subject: subject, ExpectedRoomID: expectedRoomID}, false)
+	if err != nil {
+		return nil, err
+	}
+	return room, nil
 }
 
 // Setup is request-bounded; the resulting room belongs to the router lifetime,
 // not the request that prepared it. No native input can run before startPush.
 func newPreparedRoom(setup, lifetime context.Context, subject, codexBinary, expectedRoomID string) (pushRoom, error) {
-	room, err := newCodexRoom(lifetime, setup, codexBinary, nil, localroom.Options{
+	room, err := newCodexRoom(lifetime, setup, codexBinary, localroom.Options{
 		Profile: codexBYOCProfile(), Subject: subject, ExpectedRoomID: expectedRoomID,
 	}, true)
 	if err != nil {
@@ -59,46 +63,50 @@ func newPreparedRoom(setup, lifetime context.Context, subject, codexBinary, expe
 	return room, nil
 }
 
-func newLocalRoomWithManagedDriverAndProfile(parent context.Context, subject, codexBinary string, driver ManagedDriver, profile connectorchat.Profile) (Room, error) {
-	return newLocalRoomWithManagedDriverAndProfileAndRoom(parent, subject, codexBinary, driver, profile, "")
-}
-
-func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subject, codexBinary string, driver ManagedDriver, profile connectorchat.Profile, expectedRoomID string) (Room, error) {
-	room, err := newCodexRoom(parent, parent, codexBinary, driver, localroom.Options{
-		Profile: profile, Subject: subject, ExpectedRoomID: expectedRoomID,
-	}, false)
+// NewManagedLocalRoom joins the host's exact worker without native queue or
+// activity observation. The worker actor owns native state and turn creation.
+func NewManagedLocalRoom(parent context.Context, subject, member string, link *managedlink.Link) (*localRoom, error) {
+	options := localroom.Options{Profile: managedBootstrapProfile(), Subject: subject, ManagedMemberID: member,
+		NativeSupport: connectorchat.NativeSupport{Queue: true}}
+	if link != nil {
+		options.OnAttached = func(ctx context.Context) { _ = link.Joined(ctx) }
+		options.OnConnection = func(ctx context.Context, connected bool) {
+			send, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			state := "lost"
+			if connected {
+				state = "connected"
+			}
+			_ = link.Status(send, state)
+		}
+	}
+	shared, err := localroom.New(connectorchat.Passive(parent), options)
 	if err != nil {
 		return nil, err
+	}
+	room := &localRoom{Room: shared, subject: subject}
+	if link != nil {
+		if err := shared.StartDelivery(link.Port(room, ManagedAdapterID, "Codex")); err != nil {
+			closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
+			defer cancel()
+			return nil, errors.Join(err, shared.Close(closeCtx))
+		}
 	}
 	return room, nil
 }
 
-func newCodexRoom(lifetime, setup context.Context, codexBinary string, driver ManagedDriver, options localroom.Options, deferPush bool) (*localRoom, error) {
+func newCodexRoom(lifetime, setup context.Context, codexBinary string, options localroom.Options, deferPush bool) (*localRoom, error) {
 	resolved, err := exec.LookPath(codexBinary)
 	if err != nil {
 		return nil, fmt.Errorf("locate Codex queue executable: %w", err)
 	}
 	options.RequestTimeout = localRequestTimeout
-	options.NativeSupport = connectorchat.NativeSupport{Queue: driver == nil, Start: driver != nil, Steer: driver != nil}
-	if driver != nil {
-		contextDriver, ok := driver.(interface {
-			ManagedBootstrapContext(context.Context) (connectorchat.ManagedContext, error)
-		})
-		if !ok {
-			return nil, errors.New("managed Codex bootstrap authority is unavailable")
-		}
-		value, err := contextDriver.ManagedBootstrapContext(setup)
-		if err != nil {
-			return nil, err
-		}
-		options.ManagedContext = &value
-		setup = connectorchat.Passive(setup)
-	}
+	options.NativeSupport = connectorchat.NativeSupport{Queue: true}
 	shared, err := localroom.NewWithSetup(lifetime, setup, options)
 	if err != nil {
 		return nil, err
 	}
-	room := &localRoom{Room: shared, subject: options.Subject, codexBinary: resolved, managedDriver: driver}
+	room := &localRoom{Room: shared, subject: options.Subject, codexBinary: resolved}
 	if !deferPush {
 		if err := room.startPush(); err != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
@@ -122,13 +130,11 @@ func (room *localRoom) startPush() error {
 	if room.pushStarted {
 		return nil
 	}
-	if room.managedDriver == nil {
-		if err := room.Room.StartDelivery(ownQueuePort{room: room}); err != nil {
-			return err
-		}
-		if err := room.Room.StartWorker(room.observeOwnSession); err != nil {
-			return err
-		}
+	if err := room.Room.StartDelivery(ownQueuePort{room: room}); err != nil {
+		return err
+	}
+	if err := room.Room.StartWorker(room.observeOwnSession); err != nil {
+		return err
 	}
 	room.pushStarted = true
 	return nil
