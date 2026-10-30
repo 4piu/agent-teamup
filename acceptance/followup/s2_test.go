@@ -3,7 +3,6 @@
 package followup
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -52,19 +51,18 @@ func newFixtureWithBuild(t *testing.T, ldflags string) *fixture {
 	return newFixture(t)
 }
 
-// activeSessions counts the room's open sessions by a read-only query.
-func (f *fixture) activeSessions() int {
+// humanPresence is the attached person's presence as the room's members list
+// reads it (AT-222: sessions are memory only, so open sessions are no longer
+// counted from stored rows; the oracle reads presence and handles instead).
+func (f *fixture) humanPresence(handle string) string {
 	f.t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.teamup(), "data", "room.sqlite3")+"?mode=ro")
-	if err != nil {
-		f.t.Fatal(err)
+	for _, m := range f.members(handle) {
+		if m.Kind == "human" {
+			return m.Presence
+		}
 	}
-	defer db.Close()
-	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM logical_sessions WHERE status = 'active'`).Scan(&n); err != nil {
-		f.t.Fatalf("count open sessions: %v", err)
-	}
-	return n
+	f.t.Fatal("room lists no human member")
+	return ""
 }
 
 // FUC-3g, explicit direction (A15 Q1, A16, A18): a client whose minimum room
@@ -73,7 +71,10 @@ func (f *fixture) activeSessions() int {
 func TestFUC3gClientRefusesARoomBelowItsMinimum(t *testing.T) {
 	f := newFixtureWithBuild(t, "-X github.com/4piu/agent-teamup/internal/connectorprotocol.minRoomProtocol=2")
 	f.up()
-	before := f.activeSessions()
+	obs := f.operator()
+	if got := f.humanPresence(obs); got != "offline" {
+		t.Fatalf("fixture precondition: no person is attached before the client runs, got %q", got)
+	}
 	out, errOut, code := f.run("chat", "members")
 	text := out + errOut
 	if code == 0 || !strings.Contains(text, newerRoomSentence) {
@@ -82,7 +83,7 @@ func TestFUC3gClientRefusesARoomBelowItsMinimum(t *testing.T) {
 	if strings.Contains(text, "Restart this app to reconnect") {
 		t.Fatalf("a room below the client's minimum must not show the room-newer text:\n%s", text)
 	}
-	f.waitFor(5*time.Second, func() bool { return f.activeSessions() <= before }, "the refused client's session to be closed")
+	f.waitFor(5*time.Second, func() bool { return f.humanPresence(obs) == "offline" }, "the refused client to leave no attached person session behind")
 }
 
 // FUC-3g, connector join arm (A18): the join is refused with the same sentence;
@@ -91,7 +92,6 @@ func TestFUC3gConnectorJoinRefusalLeavesOneOfflineMember(t *testing.T) {
 	f := newFixtureWithBuild(t, "-X github.com/4piu/agent-teamup/internal/connectorprotocol.minRoomProtocol=2")
 	f.up()
 	op := f.sender()
-	before := f.activeSessions()
 	host := f.startClaude("5a1c0de0-3a3a-4222-8333-944455566677")
 	text, isErr := host.try("join", map[string]any{"session_id": host.id, "idempotency_key": "fu-3g-join"})
 	if !isErr || !strings.Contains(text, newerRoomSentence) {
@@ -109,7 +109,11 @@ func TestFUC3gConnectorJoinRefusalLeavesOneOfflineMember(t *testing.T) {
 	if enrolled > 1 {
 		t.Fatalf("the refused join left %d agent members, want at most one", enrolled)
 	}
-	f.waitFor(5*time.Second, func() bool { return f.activeSessions() <= before+1 }, "the refused join's session to be closed (only the test's own operator session may remain)")
+	// Only the test's own attached session may remain: the person reads online
+	// through it, and the refused join's session left nothing else behind.
+	if got := f.humanPresence(op); got != "online" {
+		t.Errorf("the person reads online through the test's own session only, got %q", got)
+	}
 }
 
 // FUC-3g, missing field (A16): a bootstrap response without connector_protocol

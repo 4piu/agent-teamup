@@ -36,7 +36,7 @@ var catalog = []catalogRow{
 	{"FUC-7e", []string{"TestFUC7eCodexAttachUsesTheSingleDatabasePath"}, "S1 piece"},
 	{"FUC-8a..8d", []string{"TestFUC8aApplyBoundIsATestDeadline", "TestFUC8cBackupDocsStateTheLocalHostLimit"}, "documentation read; 8c is S1 and coded, the rest are not S1"},
 	{"FUC-9a..9g", nil, "installed smoke, separately authorized, P8 stage; not coded here"},
-	{"FUC-10a..10h", nil, "S5: planned (VACUUM INTO copy of logical_sessions)"},
+	{"FUC-10a..10h", nil, "S5: planned (handles and presence; sessions are memory only after AT-222)"},
 	{"FUC-11a", []string{"TestFUC11aRateRefusalNamesItsSettings"}, "S1 piece"},
 	{"FUC-11b,11c,11d", []string{"TestFUC11bcOversizedBatchIsRefusedAtOnce"}, "S1 piece (includes the configured-burst boundary and the raise by setting)"},
 	{"FUC-11b default 500/501", []string{"TestFUC11DefaultBurstHasNoHiddenCap"}, "S1 piece (A13 D6)"},

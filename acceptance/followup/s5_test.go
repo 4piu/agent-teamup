@@ -3,7 +3,6 @@
 package followup
 
 import (
-	"database/sql"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,20 +16,6 @@ import (
 // Stage: slice (the room's own routes and database, an operator stand-in; no
 // launcher or page). The launcher, page, revoke and Duplicate-Tab cases are the
 // browser lane's (FU4-B, W-6) and integration here.
-
-func (f *fixture) operatorRows() int {
-	f.t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.teamup(), "data", "room.sqlite3")+"?mode=ro")
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	defer db.Close()
-	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM logical_sessions WHERE role = 'operator'`).Scan(&n); err != nil {
-		f.t.Fatalf("count operator session rows: %v", err)
-	}
-	return n
-}
 
 // keepAlive heartbeats the handles every second until the returned stop is called.
 func (f *fixture) keepAlive(handles ...string) (stop func()) {
@@ -242,9 +227,21 @@ func TestFUC10TabChurnIsBounded(t *testing.T) {
 	}
 	stop := f.keepAlive(open...)
 	defer stop()
-	f.waitFor(40*time.Second, func() bool { return f.operatorRows() <= len(open) }, "the room to hold only the 3 open tabs' operator sessions")
-	if n := f.operatorRows(); n != len(open) {
-		t.Fatalf("the room holds %d operator session rows, want exactly the %d open tabs'", n, len(open))
+	// AT-222: no stored rows to count. The room holds only the 3 open tabs'
+	// sessions when each open tab's handle is accepted and every closed tab's
+	// handle reads 401.
+	f.waitFor(40*time.Second, func() bool {
+		for _, h := range handles[:47] {
+			if r := f.heartbeat(h); r.Status != http.StatusUnauthorized {
+				return false
+			}
+		}
+		return true
+	}, "every closed tab's handle to read 401")
+	for i, h := range open {
+		if r := f.heartbeat(h); r.Status >= 300 {
+			t.Fatalf("open tab %d's handle was not accepted: %d %s", i, r.Status, r.Body)
+		}
 	}
 	unknown := f.do(http.MethodPost, "/v1/session:heartbeat", "no-such-handle-"+randomHex32(), nil)
 	if r := f.heartbeat(handles[0]); r.Status != http.StatusUnauthorized || r.errorCode() != unknown.errorCode() {
@@ -258,15 +255,26 @@ func TestFUC10CrashResidueIsSweptAfterRestart(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	client := randomHex32()
+	var handles []string
 	for i := 0; i < 5; i++ {
 		s := f.tabBootstrap(client, randomHex32())
 		if i == 0 {
 			f.setConnectionTimeout(s.Handle, 10000)
 		}
+		handles = append(handles, s.Handle)
 	}
 	if out, errOut, code := f.run("server", "down", "--force"); code != 0 {
 		t.Fatalf("fixture precondition: stop the room: %d %s%s", code, out, errOut)
 	}
 	f.up()
-	f.waitFor(40*time.Second, func() bool { return f.operatorRows() == 0 }, "the first sweep to remove the sessions the stopped room left behind")
+	// AT-222: sessions are memory only. The restarted room keeps none of the
+	// stopped room's sessions, so each of their handles reads 401.
+	f.waitFor(40*time.Second, func() bool {
+		for _, h := range handles {
+			if r := f.heartbeat(h); r.Status != http.StatusUnauthorized {
+				return false
+			}
+		}
+		return true
+	}, "every handle of the stopped room's sessions to read 401")
 }
