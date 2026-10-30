@@ -47,6 +47,7 @@ import "./styles.css";
 import {Button, Input, Menu, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
+import {RetainedMembers} from "./retained-members";
 import {replyRecipientState} from "./reply-deadline";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
@@ -170,8 +171,22 @@ export function App({controller, browserAccess}: AppProps) {
   useEffect(() => { if (rosterOpen) rosterCloseRef.current?.focus(); }, [rosterOpen]);
 
   const snapshot = room.snapshot;
+  const retained = useMemo(() => new RetainedMembers(id => controller.member(id), () => controller.current().snapshot), [controller]);
+  const retainedIDs = useMemo(() => new Set<string>(), [retained]);
+  const [retainedRevision, setRetainedRevision] = useState(0);
+  useEffect(() => retained.subscribe(() => setRetainedRevision(value => value + 1)), [retained]);
+  useEffect(() => {
+    const ids = room.messages.flatMap(message => (message.read_state ?? []).map(entry => entry.member_id));
+    for (const id of ids) retainedIDs.add(id);
+    retained.ensure(ids);
+  }, [retained, retainedIDs, room.messages, snapshot]);
   const liveByMember = useMemo(() => new Map((room.live?.members ?? []).map((value) => [value.id, value])), [room.live]);
-  const memberByID = useMemo(() => new Map((snapshot?.members ?? []).map((value) => [value.id, liveByMember.get(value.id) ?? value])), [snapshot, liveByMember]);
+  const memberByID = useMemo(() => {
+    const members = new Map<string, Member>();
+    for (const id of retainedIDs) { const member = retained.get(id); if (member) members.set(id, member); }
+    for (const member of snapshot?.members ?? []) members.set(member.id, liveByMember.get(member.id) ?? member);
+    return members;
+  }, [snapshot, liveByMember, retained, retainedIDs, retainedRevision]);
   // R-10: derive pictures from the current canonical member projection.
   const avatars = useMemo<AvatarChoices>(() => Object.fromEntries([...memberByID].map(([id, member]) => [id, member.avatar_seed])), [memberByID]);
   const sidebar = useSidebarOrder(controller.sidebarOrder, Boolean(snapshot?.caller.member_id));
@@ -895,9 +910,9 @@ export function ReadReceipts({message, memberByID, showReceipts = true, hideMemb
   const removed = (entry: ReadState) => memberByID.get(entry.member_id)?.membership === "dismissed";
   const closed = (message.read_state ?? []).filter(removed);
   const deadlineState = (entry: ReadState) => replyRecipientState(entry, memberByID.get(entry.member_id)?.kind, message.sender_member_id);
-  const visible = readReceipts(message).seen.filter(entry => !removed(entry));
+  const visible = readReceipts(message).seen.filter(entry => memberByID.has(entry.member_id) && !removed(entry));
   for (const entry of message.read_state ?? []) {
-    if (!removed(entry) && deadlineState(entry) !== undefined && !visible.some(person => person.member_id === entry.member_id)) visible.push(entry);
+    if (memberByID.has(entry.member_id) && !removed(entry) && deadlineState(entry) !== undefined && !visible.some(person => person.member_id === entry.member_id)) visible.push(entry);
   }
   const people = visible.map(entry => ({id: entry.member_id, state: deadlineState(entry) ?? "Seen", at: entry.seen_at,
     deadlineState: deadlineState(entry)}))

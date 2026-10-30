@@ -57,6 +57,11 @@ describe("P5 R-14 real reader shape",()=>{
     expect(host.querySelector(".read-state")).toBeNull();
     await act(async()=>resolve(removed));expect(warning()).toBe("⚠ RemovedRecipient: Removed");
   });
+  it("lets the authoritative snapshot win over a cached answer",async()=>{
+    await mount(async()=>removed);expect(warning()).toBe("⚠ RemovedRecipient: Removed");
+    await act(async()=>{state={...state,snapshot:{...snapshot(),members:[owner,{...removed,display_name:"Authoritative name"}]}};notify(state);});
+    expect(warning()).toBe("⚠ Authoritative name: Removed");
+  });
   it("uses the specified stand-in on an authoritative 404",async()=>{
     await mount(async()=>{throw new HTTPError(404);});
     expect(warning()).toBe("⚠ a removed member: Removed");
@@ -66,6 +71,8 @@ describe("P5 R-14 real reader shape",()=>{
     const error=new Error("lookup unavailable");const read=vi.fn(async()=>{throw error;});await mount(read);
     expect(log).toHaveBeenCalledWith(expect.any(String),error);expect(warning()).toBeUndefined();
     await act(async()=>notify({...state,messages:[...state.messages]}));expect(read).toHaveBeenCalledTimes(1);
+    await act(async()=>{state={...state,snapshot:{...state.snapshot!,members:[...state.snapshot!.members]}};notify(state);});
+    expect(read).toHaveBeenCalledTimes(1);
     await reread();expect(read).toHaveBeenCalledTimes(2);expect(warning()).toBeUndefined();
     await reread();expect(read).toHaveBeenCalledTimes(2);
   });

@@ -12,7 +12,7 @@ const message: Message = {id: "msg_receipts", accepted_sequence: 1, sender_membe
     {member_id: "closed", seen_at: null, reply_state: null, replied_at: null}
   ]};
 const render = (value = message, showReceipts?: boolean) => renderToStaticMarkup(
-  <ReadReceipts message={value} memberByID={new Map([["closed", {membership: "dismissed"}]]) as never} showReceipts={showReceipts} />);
+  <ReadReceipts message={value} memberByID={new Map([["reader", {display_name:"reader",membership:"active"}], ["viewer", {display_name:"viewer",membership:"active"}], ["closed", {membership: "dismissed"}]]) as never} showReceipts={showReceipts} />);
 
 describe("read receipt display", () => {
   it("shows Seen indicators by default", () => {
