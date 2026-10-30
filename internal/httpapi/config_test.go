@@ -79,7 +79,7 @@ func TestConfigRoutesReadWriteAndReload(t *testing.T) {
 	current := api.request(http.MethodGet, "/v1/config", "", operator, nil)
 	decodeResponse(t, current, &document)
 	invalid := api.request(http.MethodPut, "/v1/config/settings", `{"expected_revision":"`+document.Revision+`","values":{"excerpt_bytes":500,"max_amendments":9999}}`, operator, nil)
-	if invalid.Code != http.StatusUnprocessableEntity || !strings.Contains(invalid.Body.String(), "settings.json: max_amendments: must be between 0 and 100") {
+	if invalid.Code != http.StatusUnprocessableEntity || !strings.Contains(invalid.Body.String(), "settings.json: max_amendments: was removed; there are no wake amendments any more; delete the key") {
 		t.Fatalf("invalid=%d %s", invalid.Code, invalid.Body)
 	}
 	assertContractSchema(t, "/components/schemas/ConfigInvalid", invalid.Body.Bytes())
@@ -147,7 +147,7 @@ func TestP4fSettingsWriteRefusesRemovedKeys(t *testing.T) {
 	for _, key := range []string{"wake_retry_min_ms", "wake_retry_max_ms", "wake_inbox_bytes", "amend_ms", "max_amendments"} {
 		t.Run(key, func(t *testing.T) {
 			result := fixture.api.request(http.MethodPut, "/v1/config/settings", `{"expected_revision":"`+document.Revision+`","values":{"`+key+`":1}}`, fixture.operator, nil)
-			if result.Code != http.StatusBadRequest || !strings.Contains(result.Body.String(), `"code":"invalid_request"`) {
+			if result.Code != http.StatusUnprocessableEntity || !strings.Contains(result.Body.String(), `"code":"config_invalid"`) || !strings.Contains(result.Body.String(), "settings.json: "+key+": "+configprovider.RemovedKeys[key]) {
 				t.Fatalf("status=%d body=%s", result.Code, result.Body)
 			}
 		})

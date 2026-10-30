@@ -432,7 +432,7 @@ func TestRouterPushFollowsTheCurrentConversationWithoutOverlap(t *testing.T) {
 			return nil, err
 		}
 		return newFixtureOwnConnector(ctx, subject, func(context.Context, string) (Room, error) {
-			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, wakes: seededWakes(), generation: 1}, nil
+			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, prompts: seededPrompts()}, nil
 		}, driver)
 	})
 	pushCount := func(subject string) int {
@@ -565,7 +565,7 @@ func TestRouterCloseWaitsForARetiredDrainingPump(t *testing.T) {
 			return nil, err
 		}
 		return newFixtureOwnConnector(ctx, subject, func(context.Context, string) (Room, error) {
-			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, wakes: seededWakes(), generation: 1}, nil
+			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, prompts: seededPrompts()}, nil
 		}, driver)
 	})
 	connector, err := router.resolve(testSessionID)
@@ -691,7 +691,7 @@ func pushRouter(t *testing.T, router *Router, submitter TerminalSubmitter, roomF
 }
 
 func newDeliveryRoom(subject string) *deliveryRoom {
-	return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, wakes: seededWakes(), generation: 1}
+	return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, prompts: seededPrompts()}
 }
 
 func eventually(t *testing.T, what string, check func() bool) {

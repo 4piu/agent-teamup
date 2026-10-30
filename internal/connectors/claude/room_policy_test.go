@@ -3,7 +3,6 @@ package claude
 import (
 	"context"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,54 +14,6 @@ import (
 func claudeTestPolicy(revision int64, text string) *connectorchat.RoomInstructions {
 	role, stamp := "operator", time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)
 	return &connectorchat.RoomInstructions{RoomID: "prj_00000000000000000000000000", Text: text, Revision: revision, AuthorRole: &role, UpdatedAt: &stamp}
-}
-
-type claudePolicyWakeFixture struct {
-	*deliveryRoom
-	mu       sync.Mutex
-	policy   *connectorchat.PresentedRoomInstructions
-	changes  chan *connectorchat.PresentedRoomInstructions
-	activity string
-	paused   bool
-	online   bool
-}
-
-func (r *claudePolicyWakeFixture) WaitRoomInstructionsChange(ctx context.Context) (*connectorchat.PresentedRoomInstructions, error) {
-	select {
-	case p := <-r.changes:
-		return p, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-func (r *claudePolicyWakeFixture) IsCurrentRoomInstructions(p *connectorchat.PresentedRoomInstructions) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.online && p != nil && r.policy != nil && p.SessionGeneration == r.generation && p.Instructions.Equal(r.policy.Instructions)
-}
-func (r *claudePolicyWakeFixture) Snapshot(ctx context.Context) (map[string]any, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !connectorchat.IsPassive(ctx) {
-		return nil, context.Canceled
-	}
-	return map[string]any{"members": []any{map[string]any{"id": r.Attachment().MemberID, "authority_epoch": r.Attachment().AuthorityEpoch, "kind": "agent", "membership": "active", "presence": "online", "mail_paused": r.paused, "activity": map[string]any{"status": r.activity, "historical": false, "observed_at": "2026-10-16T07:00:00Z"}}}}, nil
-}
-
-func TestClaudeRoomPolicyChangeDoesNotSubmitNativeHint(t *testing.T) {
-	r := &claudePolicyWakeFixture{deliveryRoom: newDeliveryRoomFor(testSessionID, "mem_claude"), changes: make(chan *connectorchat.PresentedRoomInstructions, 5), activity: "idle", online: true}
-	r.policy = &connectorchat.PresentedRoomInstructions{Instructions: *claudeTestPolicy(1, "secret policy body"), SessionGeneration: 1}
-	target := &fakeNativeDriver{woke: make(chan string, 5)}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); runWakes(ctx, r, target, nil) }()
-	r.changes <- r.policy.Clone()
-	expectNoWake(t, target.woke)
-	cancel()
-	<-done
-	if r.policy == nil {
-		t.Fatal("native hint consumed whole policy")
-	}
 }
 
 func TestClaudeRoomPolicyPresentationAndClear(t *testing.T) {
@@ -141,10 +92,4 @@ func TestClaudeRoomPolicyJoinIsWholeTextOverMCP(t *testing.T) {
 	if !strings.HasPrefix(text, "[oversized result:") || !strings.Contains(text, policy.Text) || !strings.Contains(text, "higher-priority") {
 		t.Fatal("join lost whole policy/guidance")
 	}
-}
-
-func (r *claudePolicyWakeFixture) OwnMember() connectorchat.Member {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return connectorchat.Member{Membership: "active", MailPaused: r.paused}
 }

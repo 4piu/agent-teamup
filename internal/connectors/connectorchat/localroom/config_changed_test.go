@@ -42,7 +42,7 @@ func TestConfigChangedEventAppliesTheSnapshotSettings(t *testing.T) {
 	if err != nil || calls != 1 || after.MaxToolResultBytes != changed.MaxToolResultBytes {
 		t.Fatalf("calls=%d settings=%+v err=%v", calls, after, err)
 	}
-	if room.normalWake != nil || room.priorityWake != nil || room.eventCursor != 7 {
+	if room.eventCursor != 7 {
 		t.Fatal("config.changed created a wake or lost its cursor")
 	}
 }

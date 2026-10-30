@@ -97,7 +97,7 @@ func TestTerminalFenceStopsPumpAndBlocksANewOneUntilItDrains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}, fenced: make(chan struct{})}
+	first := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), prompts: seededPrompts()}, fenced: make(chan struct{})}
 	factory := &countingFactory{room: first}
 	connector, err := newFixtureOwnConnector(context.Background(), testSessionID, factory.build, driver)
 	if err != nil {
@@ -150,7 +150,7 @@ func TestTerminalFenceStopsPumpAndBlocksANewOneUntilItDrains(t *testing.T) {
 
 	// Suppose the member is joined again: the old pump is still stuck in its
 	// native call, so no second pump may start until it has drained.
-	second := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}, fenced: make(chan struct{})}
+	second := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), prompts: seededPrompts()}, fenced: make(chan struct{})}
 	factory.mu.Lock()
 	factory.room = second
 	factory.mu.Unlock()
@@ -164,7 +164,7 @@ func TestTerminalFenceStopsPumpAndBlocksANewOneUntilItDrains(t *testing.T) {
 	if room, _, _ := connectorState(connector); room != nil || closedCount(second.deliveryRoom) == 0 {
 		t.Fatalf("attachment without a pump retained: room=%v closed=%d", room, closedCount(second.deliveryRoom))
 	}
-	third := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}, fenced: make(chan struct{})}
+	third := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), prompts: seededPrompts()}, fenced: make(chan struct{})}
 	factory.mu.Lock()
 	factory.room = third
 	factory.mu.Unlock()
@@ -181,7 +181,7 @@ func TestTerminalFenceStopsPumpAndBlocksANewOneUntilItDrains(t *testing.T) {
 }
 
 func newFencingPullRoom() *fencingRoom {
-	return &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}, fenced: make(chan struct{})}
+	return &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), prompts: seededPrompts()}, fenced: make(chan struct{})}
 }
 
 func TestPullOnlyRoomIsRetiredWhenItFencesItself(t *testing.T) {

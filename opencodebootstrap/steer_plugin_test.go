@@ -191,60 +191,6 @@ func runWakeSourceFixture(t *testing.T, connectorSource, driverSource, wakes str
 // A wake-up becomes exactly one native prompt carrying only the unread
 // summary: priority steers, normal queues, both resume. The plugin reports
 // nothing back to Teamup and keeps no native message identity.
-func TestGeneratedManagedPluginRoutesWakesBySteerAndQueue(t *testing.T) {
-	const normal, priority = "Teamup: 1 unread message from Alice. Read your inbox.", "Teamup: 1 unread priority message from Bob. Read your inbox."
-	wakes, _ := json.Marshal([]map[string]string{{"prompt": normal, "content": "private normal body [msg_normal]", "kind": "normal"}, {"prompt": priority, "content": "private priority body [msg_priority]", "kind": "priority"}})
-	result := runManagedWakeFixture(t, string(wakes), 2, "TEAMUP_TEST_IDLE=yes")
-	if result.Joined != "managed_attached" || len(result.NativeCalls) != 2 || result.Hellos != 1 {
-		t.Fatalf("wake fixture = %+v", result)
-	}
-	for index, want := range []struct{ text, delivery string }{{normal, "queue"}, {priority, "steer"}} {
-		call := result.NativeCalls[index]
-		if len(call) != 4 || call["sessionID"] != "ses_0123456789abcdefghijklmnop" || call["text"] != want.text || call["delivery"] != want.delivery || call["resume"] != true {
-			t.Fatalf("native call %d = %#v", index, call)
-		}
-	}
-	for _, method := range result.Methods {
-		switch method {
-		case "bridge.identity", "chat.status", "chat.inbox", "chat.send", "chat.onboard", "chat.instruction_updates", "bridge.ping", "session.signal", "session.runtime":
-		default:
-			t.Fatalf("plugin sent private method %q; a wake-up reports nothing back", method)
-		}
-	}
-	// Rendered text is presented verbatim; a structured result is JSON.
-	if result.Status != "Teamup status <rendered> & \"verbatim\"" || result.Inbox != "Teamup inbox: 1 unread [msg_one]" || result.Sent != `{"message_id":"msg_sent"}` {
-		t.Fatalf("tool results: status=%q inbox=%q sent=%q error=%q", result.Status, result.Inbox, result.Sent, result.ToolError)
-	}
-}
-
-// A failed native submission is not retried and does not stop the bridge.
-func TestGeneratedManagedPluginNeverRetriesAFailedWake(t *testing.T) {
-	wakes, _ := json.Marshal([]map[string]string{{"prompt": "Teamup: 1 unread message.", "kind": "normal"}})
-	result := runManagedWakeFixture(t, string(wakes), 1, "TEAMUP_TEST_NATIVE_FAILS=yes")
-	if len(result.NativeCalls) != 1 || result.ToolError != "" || result.Status == "" || result.Hellos != 1 {
-		t.Fatalf("failed wake: calls=%d toolError=%q status=%q", len(result.NativeCalls), result.ToolError, result.Status)
-	}
-}
-
-// A malformed wake-up stops the bridge without any native submission; the
-// next tool call starts a fresh one.
-func TestGeneratedManagedPluginRejectsAMalformedWake(t *testing.T) {
-	for name, wake := range map[string]string{
-		"unknown kind":  `[{"prompt":"Teamup: 1 unread message.","kind":"interrupt"}]`,
-		"empty prompt":  `[{"prompt":"","kind":"normal"}]`,
-		"extra field":   `[{"prompt":"Teamup: 1 unread message.","kind":"normal","input_id":"inp_x"}]`,
-		"missing kind":  `[{"prompt":"Teamup: 1 unread message."}]`,
-		"not an object": `["Teamup: 1 unread message."]`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			result := runManagedWakeFixture(t, wake, 0)
-			if len(result.NativeCalls) != 0 || result.Hellos != 2 || result.ToolError != "" {
-				t.Fatalf("malformed wake: calls=%v hellos=%d toolError=%q", result.NativeCalls, result.Hellos, result.ToolError)
-			}
-		})
-	}
-}
-
 func TestP4dOwnPluginRejectsLegacyWake(t *testing.T) {
 	for _, method := range []string{"mailbox.wake", "room.instructions.changed"} {
 		t.Run(method, func(t *testing.T) {

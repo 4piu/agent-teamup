@@ -105,25 +105,26 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		t.Fatalf("connector order = %#v", report.Connectors)
 	}
 	for _, connector := range report.Connectors {
-		expectedRoutes := 1
+		expectedRoutes := 0
 		if connector.AdapterID == claude.AdapterID {
-			expectedRoutes = 3
+			expectedRoutes = 0
 		}
 		expectedStatus := "passing"
 		if connector.AdapterID == codex.AdapterID {
-			expectedStatus = "historical native profile only; mailbox wake-up not live-verified"
+			expectedStatus = "own-session landing verified (P4b-own); managed route staged to P6-2a"
 		}
 		if connector.AdapterID == copilot.AdapterID {
+			expectedRoutes = 1
 			expectedStatus = "enqueue receipt verified on Copilot 1.0.105 (probes C and E)"
 			if connector.Surface != "foreground root sessions; mail is queued with session.send" {
 				t.Fatalf("Copilot surface = %q", connector.Surface)
 			}
 		}
 		if connector.AdapterID == claude.AdapterID {
-			expectedStatus = "unit-tested wake routes; hook unread context observed live (no live wake-up run)"
+			expectedStatus = "landing verified (P4a-2, P6-1)"
 		}
 		if connector.AdapterID == teamupopencode.AdapterID {
-			expectedRoutes, expectedStatus = 2, "source-verified (model-free; no live wake-up run)"
+			expectedRoutes, expectedStatus = 0, "own-session landing verified (P4d-own); managed route staged to P6-3"
 		}
 		if connector.InstallState != "installed" ||
 			connector.EvidenceStatus != expectedStatus || len(connector.NativeRoutes) != expectedRoutes {
@@ -144,14 +145,13 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	for _, expected := range []string{
 		"Teamup diagnostics (schema 1)", "Project: " + initialized.Binding.ProjectID,
 		"teamup.claude/1: install installed",
-		"Claude Code 2.1.288 on linux/amd64", "Native route: claude/compatibility-submit —", "Native route: claude/queue-message —", "Native route: claude/session-message —",
+		"Claude Code 2.1.288 on linux/amd64",
 		"teamup.codex/1: install installed",
-		"Codex CLI 0.153.4 on linux/amd64", "Native route: codex/queue-wake —",
+		"Codex CLI 0.153.4 on linux/amd64",
 		"teamup.copilot/1: install installed",
 		"GitHub Copilot CLI 1.0.86 on linux/amd64", "Native route: copilot/enqueue —",
 		"teamup.opencode/1: install installed",
 		"OpenCode 2.0.22 on linux/amd64", "persistent root-session project plugin",
-		"Native route: opencode/queue-wake —", "Native route: opencode/steer-wake —",
 	} {
 		if !strings.Contains(human, expected) {
 			t.Fatalf("human output missing %q: %q", expected, human)

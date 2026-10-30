@@ -26,10 +26,10 @@ func TestWakeEconomyMigrationRenamesPriority(t *testing.T) {
 	if messagePriority != "urgent" || entryPriority != "urgent" {
 		t.Fatalf("migrated row = %q %q", messagePriority, entryPriority)
 	}
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 38)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 39)
 }
 
-func TestNotificationBatchMigrationAddsCoverageAndDropsTheLowMarker(t *testing.T) {
+func TestNotificationBatchMigrationDropsTheLowMarker(t *testing.T) {
 	path := privateDBPath(t)
 	old, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, 23)})
 	if err != nil {
@@ -47,14 +47,12 @@ func TestNotificationBatchMigrationAddsCoverageAndDropsTheLowMarker(t *testing.T
 		t.Fatal(err)
 	}
 	current := openMigrationTestStore(t, testProjectA, path)
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM mailbox_entries WHERE wake_covered_at_us IS NULL AND state='unread'", 1)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM mailbox_entries WHERE state='unread'", 1)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_table_info('mailbox_entries') WHERE name='low_woken'", 0)
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_table_info('mailbox_notices') WHERE name='wake_covered_at_us'", 1)
-	// The identity and state triggers still hold, and coverage can be written.
-	mustExec(t, current.DB(), `UPDATE mailbox_entries SET wake_covered_at_us=5`)
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM mailbox_entries WHERE wake_covered_at_us=5", 1)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_table_info('mailbox_notices') WHERE name='wake_covered_at_us'", 0)
+	// The identity and state triggers still hold.
 	if _, err := current.DB().Exec(`UPDATE mailbox_entries SET priority='normal'`); err == nil {
 		t.Fatal("mailbox entry identity triggers were lost")
 	}
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 38)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 39)
 }

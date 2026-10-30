@@ -23,7 +23,7 @@ func TestEffectiveForAppliesOverridesAndKeepsTheRest(t *testing.T) {
 	if effective.Values.NormalDelayMS != 2000 || effective.Values.LowDelayMS != -1 {
 		t.Fatalf("overrides not applied: %+v", effective.Values)
 	}
-	if effective.Values.MaxMessageBytes != room.Values.MaxMessageBytes || effective.Values.AmendMS != room.Values.AmendMS {
+	if effective.Values.MaxMessageBytes != room.Values.MaxMessageBytes {
 		t.Fatalf("a key without an override changed: %+v", effective.Values)
 	}
 	if effective.Revision == room.Revision {

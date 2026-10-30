@@ -62,7 +62,6 @@ func (r *ownerRoom) Close(context.Context) error {
 	err := r.closeErr
 	r.mu.Unlock()
 	r.fenceWith(nil)
-	r.stopOnce.Do(func() { close(r.stopWakes) })
 	return err
 }
 func (r *ownerRoom) closeCount() int {
@@ -389,21 +388,6 @@ func TestOwnerFenceStopsWakesAndOnlyJoinReattaches(t *testing.T) {
 	}
 	if value := mustJoin(t, owner, "j2"); value["outcome"] != "joined_ready" || fixture.buildCount() != builds+1 {
 		t.Fatalf("rejoin = %v", value)
-	}
-}
-
-// Own sessions use the shared landing actor; legacy room wake hints never
-// become content-free native prompts, whether current or stale.
-func TestOwnerDoesNotConsumeLegacyWakeHints(t *testing.T) {
-	owner, fixture := newOwnerFixture(t, true)
-	if _, err := ownerText(t, owner, "chat.status", `{}`); err != nil {
-		t.Fatal(err)
-	}
-	room := fixture.room(0)
-	room.wake("normal", 7, "Stale")
-	room.wake("priority", 1, "Alice")
-	if len(room.wakes) != 2 {
-		t.Fatal("own-session bridge consumed a legacy wake hint")
 	}
 }
 

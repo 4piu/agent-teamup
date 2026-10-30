@@ -61,9 +61,6 @@ func TestLiveSnapshotResetReplacesMembersAndSetsExactCursor(t *testing.T) {
 	if room.eventCursor != 9 || len(room.contextSnapshot.Members) != 1 || room.contextSnapshot.Members[0].ID != "mem_new" {
 		t.Fatalf("cursor=%d members=%+v", room.eventCursor, room.contextSnapshot.Members)
 	}
-	if room.normalWake != nil || room.priorityWake != nil {
-		t.Fatal("reset snapshot fabricated a wake")
-	}
 }
 
 func TestConnectionClosedReplacementFencesWithoutReconnect(t *testing.T) {

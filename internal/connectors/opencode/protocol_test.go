@@ -18,7 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
-// persistentFakeRoom adds the mailbox, status and wake surfaces to fakeRoom.
+// persistentFakeRoom adds the mailbox and status surfaces to fakeRoom.
 type persistentFakeRoom struct {
 	fakeRoom
 	mu           sync.Mutex
@@ -28,14 +28,10 @@ type persistentFakeRoom struct {
 	seen         []string
 	inbox        []map[string]any
 	generation   uint64
-	wakes        chan connectorchat.MailboxWake
-	stopWakes    chan struct{}
-	stopOnce     sync.Once
 }
 
 func newPersistentFakeRoom(attachment connectorchat.Attachment) *persistentFakeRoom {
-	return &persistentFakeRoom{fakeRoom: fakeRoom{attachment: attachment}, generation: 1,
-		wakes: make(chan connectorchat.MailboxWake, 8), stopWakes: make(chan struct{})}
+	return &persistentFakeRoom{fakeRoom: fakeRoom{attachment: attachment}, generation: 1}
 }
 
 func (*persistentFakeRoom) EnsureConnected(context.Context) error { return nil }
@@ -65,7 +61,6 @@ func (r *persistentFakeRoom) UpdateStatus(_ context.Context, status localroom.Ag
 	return nil
 }
 func (r *persistentFakeRoom) Close(ctx context.Context) error {
-	r.stopOnce.Do(func() { close(r.stopWakes) })
 	return r.fakeRoom.Close(ctx)
 }
 func (r *persistentFakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (connectorchat.MailboxPage, error) {
@@ -108,25 +103,10 @@ func (r *persistentFakeRoom) Instruction(_ context.Context, channelID string) (*
 func (*persistentFakeRoom) Leave(context.Context, connectorchat.LeaveInput) (map[string]any, error) {
 	return map[string]any{"outcome": "left"}, nil
 }
-func (r *persistentFakeRoom) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWake, error) {
-	select {
-	case wake := <-r.wakes:
-		return wake, nil
-	case <-r.stopWakes:
-		return connectorchat.MailboxWake{}, errors.New("room closed")
-	case <-ctx.Done():
-		return connectorchat.MailboxWake{}, ctx.Err()
-	}
-}
 func (r *persistentFakeRoom) IsCurrentSession(generation uint64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return generation == r.generation
-}
-
-func (r *persistentFakeRoom) wake(kind string, generation uint64, sender string) {
-	r.wakes <- connectorchat.MailboxWake{Kind: kind, Generation: generation, MailboxSummary: connectorchat.MailboxSummary{
-		UnreadTotal: 1, Senders: []connectorchat.MailboxSender{{MemberID: "mem_00000000000000000000000008", Label: sender}}}}
 }
 
 const testChannelID = "chn_00000000000000000000000040"
@@ -160,8 +140,8 @@ func TestBridgeRefusesRetiredNativeReportMethods(t *testing.T) {
 }
 
 // runManaged drives runBridge with requests, then stops it once every
-// response (and the wanted number of wake events) arrived.
-func runManaged(t *testing.T, r *persistentFakeRoom, requests []string, wakes int) (map[string]bridgeFrame, []mailboxWakeEvent) {
+// response (and the wanted number of events) arrived.
+func runManaged(t *testing.T, r *persistentFakeRoom, requests []string, wantedEvents int) (map[string]bridgeFrame, []bridgeFrame) {
 	t.Helper()
 	root, err := canonicalDirectory(".")
 	if err != nil {
@@ -192,18 +172,14 @@ func runManaged(t *testing.T, r *persistentFakeRoom, requests []string, wakes in
 		t.Fatalf("ready=%+v err=%v", ready, err)
 	}
 	responses := map[string]bridgeFrame{}
-	var events []mailboxWakeEvent
-	for len(responses) < len(requests) || len(events) < wakes {
+	var events []bridgeFrame
+	for len(responses) < len(requests) || len(events) < wantedEvents {
 		var frame bridgeFrame
 		if err := decoder.decode(&frame); err != nil {
 			t.Fatal(err)
 		}
-		if frame.Kind == "event" && frame.Method == "mailbox.wake" {
-			var event mailboxWakeEvent
-			if err := decodePayload(frame.Payload, &event); err != nil {
-				t.Fatal(err)
-			}
-			events = append(events, event)
+		if frame.Kind == "event" {
+			events = append(events, frame)
 			continue
 		}
 		responses[frame.ID] = frame
@@ -253,26 +229,6 @@ func TestRunBridgeBindsExactPluginIdentityAndServesPersistentTools(t *testing.T)
 	}
 }
 
-// A managed bridge pushes each wake-up of its current session as the unread
-// summary and its kind; a wake-up of a replaced session is dropped. Nothing
-// is reported back.
-func TestManagedBridgePushesCurrentSessionWakes(t *testing.T) {
-	r := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 1, NativeSubject: testSessionID})
-	r.wake("normal", 0, "Stale")
-	r.wake("normal", 1, "Alice")
-	r.wake("priority", 1, "Bob")
-	_, events := runManaged(t, r, nil, 2)
-	if len(events) != 2 || events[0].Kind != "normal" || !strings.Contains(events[0].Prompt, "Alice") || events[1].Kind != "priority" ||
-		!strings.Contains(events[1].Prompt, "Bob") || strings.Contains(events[0].Prompt+events[1].Prompt, "Stale") {
-		t.Fatalf("wake events = %+v", events)
-	}
-	if want := connectorchat.FormatMailboxSummary(connectorchat.MailboxSummary{UnreadTotal: 1, Senders: []connectorchat.MailboxSender{{MemberID: "mem_00000000000000000000000008", Label: "Alice"}}}); events[0].Prompt != want {
-		t.Fatalf("wake prompt = %q, want %q", events[0].Prompt, want)
-	}
-}
-
-// Managed tools render text; onboarding presents identity only and consumes
-// nothing, so the first tool result carries the instructions once.
 func TestManagedBridgePresentsInstructionsWithTheFirstToolResult(t *testing.T) {
 	instructions := []connectorchat.Instruction{{ChannelID: testChannelID, Text: "coordinate carefully", Revision: 1}}
 	r := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 1, NativeSubject: testSessionID, Instructions: instructions})

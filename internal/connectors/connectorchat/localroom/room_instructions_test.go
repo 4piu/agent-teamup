@@ -284,7 +284,7 @@ func TestRoomPolicyEventRefreshIsPassiveAndHasNoWakeEffects(t *testing.T) {
 	if calls != 1 || room.CurrentRoomInstructions().Revision != 2 || room.PendingRoomInstructions().Instructions.Text != "" || room.eventCursor != 42 {
 		t.Fatal("event did not refetch current clear")
 	}
-	if room.normalWake != nil || room.priorityWake != nil || len(room.PendingInstructionUpdates()) != 0 {
+	if len(room.PendingInstructionUpdates()) != 0 {
 		t.Fatal("policy event fabricated mailbox/channel updates")
 	}
 	stale = true

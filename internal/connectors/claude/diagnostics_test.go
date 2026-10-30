@@ -1,22 +1,12 @@
 package claude
 
 import (
-	"strings"
 	"testing"
 )
 
-func TestEvidenceAdvertisesWakeRoutesWithoutLiveProof(t *testing.T) {
+func TestEvidenceRecordsLandingProfile(t *testing.T) {
 	evidence := Evidence()
-	if evidence.AdapterID != AdapterID || evidence.AdapterVersion != AdapterVersion || evidence.SubjectNamespace != SubjectNamespace ||
-		evidence.HarnessVersion != "2.1.288" || !strings.Contains(evidence.EvidenceStatus, "no live wake-up run") || len(evidence.NativeRoutes) != 3 ||
-		!strings.Contains(evidence.Surface, "BYOC") || !strings.Contains(evidence.Surface, "pull-only") ||
-		evidence.NativeRoutes[0].Route != QueueMethodID || evidence.NativeRoutes[0].SuccessBoundary != QueueSuccessBoundary ||
-		evidence.NativeRoutes[1].Route != SessionMessageMethodID || evidence.NativeRoutes[1].SuccessBoundary != SessionMessageSuccessBoundary ||
-		evidence.NativeRoutes[2].Route != CompatibilityMethodID || evidence.NativeRoutes[2].SuccessBoundary != CompatibilitySuccessBoundary {
+	if evidence.Surface != "managed stream-JSON conversations (mail landed through the managed link) and project MCP BYOC conversations (mail landed by the connector)" || evidence.EvidenceStatus != "landing verified (P4a-2, P6-1)" || evidence.EvidenceDate != "2026-10-30" || len(evidence.NativeRoutes) != 0 {
 		t.Fatalf("evidence=%+v", evidence)
-	}
-	evidence.NativeRoutes[0].Route = "changed"
-	if Evidence().NativeRoutes[0].Route != QueueMethodID {
-		t.Fatal("Evidence returned shared mutable method storage")
 	}
 }

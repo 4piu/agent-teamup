@@ -284,16 +284,16 @@ func TestInboxAndShowHumanOutput(t *testing.T) {
 	}
 }
 
-func TestWatchOmitsOnlyWakeFrames(t *testing.T) {
+func TestWatchPreservesDecodedFrames(t *testing.T) {
 	stream := "event: mailbox.wake\ndata: {\"type\":\"mailbox.wake\",\"session_id\":\"ses_x\",\"unread_total\":1}\n\n" +
 		"id: 8\nevent: durable.event\ndata: {\"type\":\"message.read_state.updated\",\"resource\":{\"type\":\"message\",\"id\":\"msg_x\"}}\n\n"
 	events := make(chan sseEvent, 2)
 	if err := readSSE(context.Background(), strings.NewReader(stream), events); !errors.Is(err, io.EOF) {
 		t.Fatal(err)
 	}
-	wake, durable := <-events, <-events
-	if watchShowsEvent(wake) || !watchShowsEvent(durable) {
-		t.Fatalf("wake shown=%t durable shown=%t", watchShowsEvent(wake), watchShowsEvent(durable))
+	unknown, durable := <-events, <-events
+	if unknown.Event != "mailbox.wake" || durable.Event != "durable.event" {
+		t.Fatalf("decoded frames=%+v %+v", unknown, durable)
 	}
 	var output bytes.Buffer
 	if err := writeWatchEvent(&output, durable, false); err != nil || !strings.HasPrefix(output.String(), "8 durable.event ") {

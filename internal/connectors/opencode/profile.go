@@ -25,20 +25,12 @@ type ProfileEvidence struct {
 	NativeRoutes     []NativeRoute `json:"native_routes"`
 }
 
-// Decision: report the wake routes with the evidence that exists for them.
-// Serves: diagnostics that never claim a native receipt or a model-run proof.
-// Evidence: the installed OpenCode 2.0.22 build's embedded source, checked
-// model-free by TestLiveOpenCodeWakeSourceEvidence: the plugin's session.prompt
-// admits one inbox item with the given delivery and wakes the session runner,
-// which starts a run when idle and promotes steer items between steps and
-// queue items after the turn. Alternative: keep the 2.0.10 delivery-receipt
-// claims, which describe a removed route. Cost: no live wake-up result is
-// reported until an account-backed gate runs.
+// Profile evidence records the verified landing route and staged managed route.
 var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 	Harness: "OpenCode", HarnessVersion: "2.0.22", Platform: "linux/amd64",
-	Surface:        "persistent root-session project plugin submitting content-free mailbox wake-ups as native prompts",
-	EvidenceStatus: "source-verified (model-free; no live wake-up run)", EvidenceDate: "2026-10-11",
+	Surface:        "persistent root-session project plugin; own sessions land mail through the plugin, managed sessions return in P6-3",
+	EvidenceStatus: "own-session landing verified (P4d-own); managed route staged to P6-3", EvidenceDate: "2026-10-30",
 }
 
 func Evidence() ProfileEvidence {

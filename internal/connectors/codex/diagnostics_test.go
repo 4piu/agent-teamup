@@ -7,23 +7,6 @@ import (
 	"testing"
 )
 
-func TestEvidenceReturnsExactIndependentProfile(t *testing.T) {
-	got := Evidence()
-	if got.AdapterID != AdapterID || got.AdapterVersion != AdapterVersion || got.SubjectNamespace != SubjectNamespace ||
-		got.Harness != "Codex CLI" || got.HarnessVersion != "0.153.4" || got.Platform != "linux/amd64" ||
-		got.Surface != "root conversations with queued-only, content-free mailbox wake-ups" || got.EvidenceStatus != "historical native profile only; mailbox wake-up not live-verified" || got.EvidenceDate != "2026-09-20" {
-		t.Fatalf("unexpected evidence: %#v", got)
-	}
-	if len(got.NativeRoutes) != 1 || got.NativeRoutes[0].Route != "codex/queue-wake" ||
-		got.NativeRoutes[0].SuccessBoundary != "A content-free wake-up is submitted to this thread's native queue. This queued-only route does not start an idle turn, and submission is not proof the agent read its inbox." {
-		t.Fatalf("unexpected native routes: %#v", got.NativeRoutes)
-	}
-	got.NativeRoutes[0].Route = "changed"
-	if fresh := Evidence(); fresh.NativeRoutes[0].Route != QueueWakeRouteID {
-		t.Fatalf("Evidence returned shared route storage: %#v", fresh.NativeRoutes)
-	}
-}
-
 func TestInspectBootstrapClassifiesCodexOwnership(t *testing.T) {
 	t.Run("absent", func(t *testing.T) {
 		if state := InspectBootstrap(t.TempDir()); state != InstallNotInstalled {
@@ -140,5 +123,12 @@ func writeCodexDiagnosticFile(t *testing.T, root, name string, data []byte) {
 	}
 	if err := os.WriteFile(filepath.Join(directory, name), data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEvidenceRecordsLandingProfile(t *testing.T) {
+	evidence := Evidence()
+	if evidence.Surface != "root conversations; the Teamup connector lands mail (own sessions through the native queue; managed sessions return in P6-2a)" || evidence.EvidenceStatus != "own-session landing verified (P4b-own); managed route staged to P6-2a" || evidence.EvidenceDate != "2026-10-30" || len(evidence.NativeRoutes) != 0 {
+		t.Fatalf("evidence=%+v", evidence)
 	}
 }

@@ -60,7 +60,7 @@ type holdFakeRoom struct {
 	snapshotHook    func(*holdFakeRoom)
 	ensure          func() error
 	ensureCtx       func(context.Context) error
-	wakes           chan connectorchat.MailboxWake
+	prompts         chan connectorchat.Prompt
 	mailbox         connectorchat.MailboxPage
 	acknowledged    []string
 	seen            []string
@@ -86,16 +86,14 @@ func (r *holdFakeRoom) MarkSeen(ctx context.Context, ids []string) (connectorcha
 	return connectorchat.MailboxSeen{}, nil
 }
 
-// newHoldFakeRoom seeds one wake-up per sender label, in order.
+// newHoldFakeRoom seeds one prompt per sender label, in order.
 func newHoldFakeRoom(senders ...string) *holdFakeRoom {
 	room := &holdFakeRoom{member: "mem_0000000000000000000000000c", fence: make(chan struct{}), generation: 1,
-		wakes:        make(chan connectorchat.MailboxWake, len(senders)),
+		prompts:      make(chan connectorchat.Prompt, len(senders)),
 		instructions: []connectorchat.Instruction{{ChannelID: "chn_00000000000000000000000040", Text: "coordinate", Revision: 1}}}
 	for _, sender := range senders {
-		wake := connectorchat.MailboxWake{Type: "mailbox.wake", Kind: "normal", Generation: 1}
-		wake.UnreadTotal = 1
-		wake.Senders = []connectorchat.MailboxSender{{MemberID: "mem_sender", Label: sender}}
-		room.wakes <- wake
+		id, _ := identity.Generate("bat")
+		room.prompts <- connectorchat.Prompt{BatchID: id, Text: "Teamup mail: 1 message · batch " + id + "\n\nTeamup: 1 unread; from " + sender + ". Read inbox."}
 	}
 	return room
 }
@@ -167,14 +165,6 @@ func (r *holdFakeRoom) closeCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.closes
-}
-func (r *holdFakeRoom) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWake, error) {
-	select {
-	case wake := <-r.wakes:
-		return wake, nil
-	case <-ctx.Done():
-		return connectorchat.MailboxWake{}, ctx.Err()
-	}
 }
 func (r *holdFakeRoom) IsCurrentSession(generation uint64) bool {
 	r.mu.Lock()
@@ -853,11 +843,9 @@ func (r *holdFakeRoom) StartDelivery(port localroom.DeliveryPort) error {
 			select {
 			case <-ctx.Done():
 				return
-			case wake := <-r.wakes:
-				id, _ := identity.Generate("bat")
-				prompt := connectorchat.Prompt{BatchID: id, Text: "Teamup mail: 1 message · batch " + id + "\n\n" + connectorchat.FormatMailboxSummary(wake.MailboxSummary)}
+			case prompt := <-r.prompts:
 				_ = port.EncodedSize(prompt)
-				_ = port.Submit(ctx, prompt, wake.Kind == "priority")
+				_ = port.Submit(ctx, prompt, false)
 			}
 		}
 	}()

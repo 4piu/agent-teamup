@@ -9,6 +9,22 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
+type deliveryRoom struct {
+	fakeRoom
+	prompts        chan struct{}
+	deliveryCancel context.CancelFunc
+	deliveryDone   chan struct{}
+}
+
+func seededPrompts() chan struct{} {
+	prompts := make(chan struct{}, 4)
+	prompts <- struct{}{}
+	return prompts
+}
+func newDeliveryRoomFor(subject, memberID string) *deliveryRoom {
+	return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: memberID, NativeSubject: subject}, connected: true}, prompts: make(chan struct{}, 4)}
+}
+
 // Lifecycle fixtures model native intake and its accepting hook, independently
 // of the room actor's scheduling policy (covered in localroom).
 func newFixtureOwnPort(subject string, submitter TerminalSubmitter) (*ownDeliveryPort, error) {
@@ -46,7 +62,7 @@ func (room *deliveryRoom) StartDelivery(port localroom.DeliveryPort) error {
 			select {
 			case <-ctx.Done():
 				return
-			case <-room.wakes:
+			case <-room.prompts:
 				if ctx.Err() != nil {
 					return
 				}

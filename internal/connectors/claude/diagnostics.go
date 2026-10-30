@@ -18,18 +18,12 @@ type ProfileEvidence struct {
 	NativeRoutes     []NativeRoute `json:"native_routes"`
 }
 
-// Decision: report the wake routes with the evidence that exists for them.
-// Serves: diagnostics that never present the removed delivery receipts as
-// wake-up proof. Evidence: each route's wake-up submission is unit-tested,
-// and the UserPromptSubmit hook's unread context was observed live with Claude
-// Code 2.1.288. Alternative: keep the 2.1.278 "passing" delivery evidence,
-// which proved a removed content-delivery route. Cost: no route reports a
-// live wake-up result until an account-backed gate runs.
+// Profile evidence records the verified landing route and staged managed route.
 var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 	Harness: "Claude Code", HarnessVersion: "2.1.288", Platform: "linux/amd64",
-	Surface:        "managed stream-JSON conversations (queue) and project MCP BYOC conversations (native session messaging when available, pull-only fallback, opt-in tmux compatibility submit); native routes submit content-free mailbox wake-ups, and the pull-only fallback submits nothing",
-	EvidenceStatus: "unit-tested wake routes; hook unread context observed live (no live wake-up run)", EvidenceDate: "2026-10-11",
+	Surface:        "managed stream-JSON conversations (mail landed through the managed link) and project MCP BYOC conversations (mail landed by the connector)",
+	EvidenceStatus: "landing verified (P4a-2, P6-1)", EvidenceDate: "2026-10-30",
 }
 
 func Evidence() ProfileEvidence {

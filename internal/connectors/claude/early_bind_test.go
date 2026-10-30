@@ -210,7 +210,7 @@ func TestConcurrentEarlyBindAndFirstUseShareOneRoomAndPump(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := make(chan struct{})
-	room := &deliveryRoom{fakeRoom: *byocRoom(), wakes: make(chan connectorchat.MailboxWake, 4), generation: 1}
+	room := &deliveryRoom{fakeRoom: *byocRoom(), prompts: make(chan struct{}, 4)}
 	var calls sync.Mutex
 	factoryCalls := 0
 	connector, err := newFixtureOwnConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
@@ -254,7 +254,7 @@ func TestDetachedRoomCannotStartPumpOrOnboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	room := &deliveryRoom{fakeRoom: *byocRoom(), wakes: make(chan connectorchat.MailboxWake, 4), generation: 1}
+	room := &deliveryRoom{fakeRoom: *byocRoom(), prompts: make(chan struct{}, 4)}
 	connector, err := newFixtureOwnConnector(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) { return room, nil }, driver)
 	if err != nil {
@@ -443,7 +443,7 @@ func stuckPumpConnector(t *testing.T) (*Connector, *deliveryRoom, *stuckSubmitte
 	if err != nil {
 		t.Fatal(err)
 	}
-	room := &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}
+	room := &deliveryRoom{fakeRoom: *byocRoom(), prompts: seededPrompts()}
 	connector, err := newFixtureOwnConnector(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) { return room, nil }, driver)
 	if err != nil {

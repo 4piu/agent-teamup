@@ -2,7 +2,6 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -22,22 +21,12 @@ func newCodexWire() *roomtest.Wire {
 	wire := roomtest.NewWire()
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: 201,
 		Body: `{"room_instructions":` + codexEmptyRoomPolicyJSON + `,"session_handle":"ses_new","session":{"id":"ses_fixture"},"member":{"id":"` + codexFixtureMember + `","authority_epoch":1}}`})
-	wire.Set("room", "POST", "/v1/session/wake-reports", roomtest.Reply{Status: 200, Body: `{"state":"recorded"}`})
 	return wire
-}
-
-func codexStreamWakeReply() roomtest.Reply {
-	return roomtest.Reply{Status: http.StatusOK,
-		Body: `event: mailbox.wake` + "\n" + `data: {"wake_id":"wke_00000000000000000000000000","type":"mailbox.wake","member_id":"` + codexFixtureMember + `","session_id":"ses_fixture","kind":"normal","reason":"reset","unread_total":1,"unread_priority":0,"unread_notices":0,"senders":[],"priority_ids":[],"more":false}` + "\n\n"}
 }
 
 func awaitCodexInitialStream(t *testing.T, room *localRoom) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := room.NextMailboxWake(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitCodex(t, room.isConnected, "initial event stream did not connect")
 }
 
 func testSharedCodexRoom(t *testing.T, wire *roomtest.Wire, driver ManagedDriver) *localRoom {
@@ -110,15 +99,13 @@ func TestCodexSharedRoomPreservesInstructionsAndDeferredPush(t *testing.T) {
 // before DELETE completes. Keep the real pump regression on the composed room.
 func TestCodexDeliveryWorkerStopsOnTerminalReattach(t *testing.T) {
 	wire := newCodexWire()
-	wire.Set("room", "GET", "/v1/events", codexStreamWakeReply())
 	room := testSharedCodexRoom(t, wire, nil)
 	awaitCodexInitialStream(t, room)
-	room.lastStatusRefresh = time.Now()
 	wire.Set("room", "GET", "/v1/snapshot", roomtest.Unauthorized())
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Refusal("member_dismissed"))
 	wire.Set("room", "DELETE", "/v1/session", roomtest.Reply{Status: http.StatusNoContent})
 	done := make(chan struct{})
-	if err := room.Room.StartWorker(func(ctx context.Context) { defer close(done); room.wakes(ctx) }); err != nil {
+	if err := room.Room.StartWorker(func(ctx context.Context) { defer close(done); room.observeOwnSession(ctx) }); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = room.Snapshot(connectorchat.Passive(context.Background()))
@@ -181,43 +168,9 @@ func TestPreparedCodexConstructorOutlivesSetupAndWaitsForPromotion(t *testing.T)
 	waitCodex(t, func() bool { return wire.Count("room", "PUT", "/v1/session/agent-status") > 1 }, "promotion did not start push observer")
 }
 
-func TestCodexNativeStatusRetainsEvidenceTimeAndSupport(t *testing.T) {
-	wire := newCodexWire()
-	observed := time.Date(2020, 1, 2, 3, 4, 5, 6, time.UTC)
-	driver := fakeManagedDriver{response: ManagedDriverResponse{
-		NativeThreadID: testThreadID, Outcome: "succeeded", Status: "idle", ObservedAt: observed.Format(time.RFC3339Nano),
-	}}
-	room := testSharedCodexRoom(t, wire, driver)
-	room.refreshNativeActivity(context.Background())
-	var status struct {
-		Status     string                      `json:"status"`
-		ObservedAt time.Time                   `json:"observed_at"`
-		Support    connectorchat.NativeSupport `json:"native_support"`
-	}
-	for _, request := range wire.Requests() {
-		if request.Path == "/v1/session/agent-status" {
-			if request.Intent != connectorchat.IntentPassive {
-				t.Fatal("native status counted as a use")
-			}
-			if err := json.Unmarshal([]byte(request.Body), &status); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if status.Status != "idle" || !status.ObservedAt.Equal(observed) || !status.Support.Start || !status.Support.Steer || status.Support.Queue || status.Support.Interrupt {
-		t.Fatalf("native observation was changed: %+v", status)
-	}
-}
-
-// TestCodexInputTransportKeepsItsOriginAcrossReattach retired with input
-// transport: Codex no longer starts or finishes delivery inputs. Wake tests
-// instead pin that a retired generation cannot enter the native boundary.
-
 func TestCodexBackgroundReattachUsesSharedPinAndPassiveIntent(t *testing.T) {
 	wire := newCodexWire()
-	// Receiving this frame proves the initial stream has completed its
-	// connected transition before the passive request loses authorization.
-	wire.Set("room", "GET", "/v1/events", codexStreamWakeReply())
+	// Wait for the initial stream connected transition before losing authorization.
 	room := testSharedCodexRoom(t, wire, nil)
 	awaitCodexInitialStream(t, room)
 	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox/summary", roomtest.Unauthorized())

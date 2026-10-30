@@ -18,7 +18,7 @@ const (
 	InstallInvalid      InstallState = "invalid"
 )
 
-// NativeRoute is one native wake route recorded in the harness profile
+// NativeRoute is one native route recorded in the harness profile
 // evidence. It describes historical evidence, not a sender-selectable method.
 type NativeRoute struct {
 	Route           string `json:"route"`
@@ -41,12 +41,7 @@ type ProfileEvidence struct {
 	NativeRoutes     []NativeRoute `json:"native_routes"`
 }
 
-// Decision: identify the current wake route without promoting historical
-// delivery evidence to a live mailbox result. Serves: truthful diagnostics.
-// Evidence: mailboxWakes and its model-free routing tests submit summaries;
-// the listed native version/date belong to the earlier queue profile.
-// Alternative: retain "passing" and a durable receipt claim, which would
-// describe removed behavior. Cost: live mailbox qualification stays explicit.
+// Profile evidence records the verified landing route and staged managed route.
 var profileEvidence = ProfileEvidence{
 	AdapterID:        AdapterID,
 	AdapterVersion:   AdapterVersion,
@@ -54,9 +49,9 @@ var profileEvidence = ProfileEvidence{
 	Harness:          "Codex CLI",
 	HarnessVersion:   "0.153.4",
 	Platform:         "linux/amd64",
-	Surface:          "root conversations with queued-only, content-free mailbox wake-ups",
-	EvidenceStatus:   "historical native profile only; mailbox wake-up not live-verified",
-	EvidenceDate:     "2026-09-20",
+	Surface:          "root conversations; the Teamup connector lands mail (own sessions through the native queue; managed sessions return in P6-2a)",
+	EvidenceStatus:   "own-session landing verified (P4b-own); managed route staged to P6-2a",
+	EvidenceDate:     "2026-10-30",
 }
 
 // Evidence returns an independent copy of the profile and its evidence limits.
