@@ -453,7 +453,7 @@ func TestP63O2ToolsWorkWithoutAsking(t *testing.T) {
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
 	defer stop()
-	r.expectReply(m, "O2-DONE", 240*time.Second)
+	r.ocTurn(m, ses, "(O2-TURN) Send one short message in the channel with the Teamup send tool, then end your turn.", "O2-TURN", true, 240*time.Second)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/permission", nil)
 	if code != http.StatusOK || len(jsonGet(body, "data").([]any)) != 0 {
 		t.Errorf("the session's permission list is empty: %d %s", code, body)
@@ -482,7 +482,7 @@ func TestP63O3ProjectPluginStaysOut(t *testing.T) {
 	}
 	before := len(r.f.members(r.owner))
 	m, ses := r.createOC("o3-worker")
-	r.expectReply(m, "O3-DONE", 240*time.Second)
+	r.ocTurn(m, ses, "(O3-TURN) Do nothing and end your turn.", "O3-TURN", false, 240*time.Second)
 	s := r.mustWorkerServer(ses)
 	code, body := s.do(http.MethodGet, "/api/plugin", nil)
 	if code != http.StatusOK || strings.Contains(string(body), "teamup.js") || strings.Contains(string(body), r.f.project) {
@@ -502,23 +502,27 @@ func TestP63O3ProjectPluginStaysOut(t *testing.T) {
 // O-4: mail lands only when OpenCode is idle (K-2's oracle).
 func TestP63O4MailLandsOnlyWhenIdle(t *testing.T) {
 	r := newP63Room(t)
-	m, _ := r.createOC("o4-worker")
-	r.expectReply(m, "O4-IDLE", 240*time.Second)
-	r.say(m, "Write the integers from 1 to 600, one per line, then reply in the channel with exactly the word O4-FIRST.")
+	m, ses := r.createOC("o4-worker")
+	r.ocTurn(m, ses, "(O4-IDLE) Do nothing and end your turn.", "O4-IDLE", false, 240*time.Second)
+	s := r.mustWorkerServer(ses)
+	r.say(m, "(O4-FIRST) Write the integers from 1 to 600, one per line, then end your turn.")
 	r.waitSub(m, "running", "busy", 60*time.Second)
-	r.say(m, "Reply in the channel with exactly the word O4-SECOND and nothing else.")
-	r.say(m, "Reply in the channel with exactly the word O4-THIRD and nothing else.")
+	r.say(m, "(O4-SECOND) Do nothing and end your turn.")
+	r.say(m, "(O4-THIRD) Do nothing and end your turn.")
+	// Mail sent during a turn is held and lands after it, never lost: all three
+	// messages reach the native session, and the worker is back idle.
 	for _, tok := range []string{"O4-FIRST", "O4-SECOND", "O4-THIRD"} {
 		tok := tok
-		r.f.waitFor(300*time.Second, func() bool { return r.sawReply(m, tok) }, "the reply "+tok+": mail sent during a turn is held and lands after it, never lost")
+		r.f.waitFor(300*time.Second, func() bool { _ = r.f.heartbeat(r.owner); return r.ocLanded(s, ses, tok) }, "the message "+tok+" reaches the native session: mail sent during a turn is held and lands after it, never lost")
 	}
+	r.waitIdle(m, 300*time.Second)
 }
 
 // O-5: Stop and Start resume the same session under a new nonce.
 func TestP63O5StopStartResumes(t *testing.T) {
 	r := newP63Room(t)
 	m, ses := r.createOC("o5-worker")
-	r.expectReply(m, "O5-BEFORE", 240*time.Second)
+	r.ocTurn(m, ses, "(O5-BEFORE) Do nothing and end your turn.", "O5-BEFORE", false, 240*time.Second)
 	_, before := r.mcpChildOf(ses)
 	if before == nil || before["TEAMUP_MANAGED_NONCE"] == "" {
 		t.Fatalf("the managed connector runs with its launch environment: %v", before)
@@ -613,6 +617,103 @@ func nativeMessages(t *testing.T, s *ocServer, ses string) []map[string]any {
 	return doc.Data
 }
 
+// ocTurn sends the worker one message and waits for the harness's own signals
+// that OpenCode ran it: the mail is in the native session as a user message
+// (it landed), the turn ended with session.execution.succeeded, and the turn has
+// an assistant message. It never reads what the model chose to say or send
+// (Alice, 18:48). marker is a string the text carries. With needSend set the
+// turn must also hold a completed call of Teamup's send tool: OpenCode records
+// each tool call in the turn's assistant messages, so this reads the record, not
+// the model's words.
+func (r *p63Room) ocTurn(m, ses, text, marker string, needSend bool, within time.Duration) {
+	r.f.t.Helper()
+	s := r.mustWorkerServer(ses)
+	get, stop := s.events()
+	defer stop()
+	// On a failure keep the native record: the fixture deletes the session at
+	// cleanup (this runs first), and a first failure with no record can't be
+	// diagnosed. The files stay in the retained scratch folder.
+	r.f.t.Cleanup(func() {
+		if !r.f.t.Failed() {
+			return
+		}
+		_ = os.WriteFile(filepath.Join(r.f.root, "octurn-"+marker+"-events.sse"), []byte(get()), 0o600)
+		code, raw := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
+		_ = os.WriteFile(filepath.Join(r.f.root, "octurn-"+marker+"-messages.json"), raw, 0o600)
+		_ = os.WriteFile(filepath.Join(r.f.root, "octurn-"+marker+"-session.txt"), []byte(fmt.Sprintf("%s message-http=%d\n", ses, code)), 0o600)
+	})
+	before := strings.Count(get(), "session.execution.succeeded")
+	r.say(m, text)
+	r.waitTurnEnd(get, before, within, marker)
+	var landed bool
+	msgs := nativeMessages(r.f.t, s, ses)
+	for _, msg := range msgs {
+		if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), marker) {
+			landed = true
+		}
+	}
+	assistant := len(ocTurnAssistant(msgs, marker)) > 0
+	if !landed || !assistant {
+		r.f.t.Fatalf("%s: the mail landed in the native session (%v) and the turn has an assistant message (%v)", marker, landed, assistant)
+	}
+	if needSend && !ocSendCompleted(ocTurnAssistant(msgs, marker)) {
+		r.f.t.Fatalf("%s: the turn holds no completed call of Teamup's send tool (native record)", marker)
+	}
+}
+
+// ocTurnAssistant returns the assistant messages of the turn that answers the
+// user message holding marker. The list is newest first, so they are the ones
+// before that user message; an earlier turn's records are never in it.
+func ocTurnAssistant(msgs []map[string]any, marker string) []map[string]any {
+	var out []map[string]any
+	for _, msg := range msgs {
+		if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), marker) {
+			return out
+		}
+		if msg["type"] == "assistant" {
+			out = append(out, msg)
+		}
+	}
+	return nil
+}
+
+// ocSendCompleted reports whether any message holds a tool part whose native
+// record lists a completed `teamup.send` call (OpenCode's tool-call metadata).
+func ocSendCompleted(msgs []map[string]any) bool {
+	for _, msg := range msgs {
+		parts, _ := msg["content"].([]any)
+		for _, p := range parts {
+			part, _ := p.(map[string]any)
+			if part["type"] != "tool" {
+				continue
+			}
+			state, _ := part["state"].(map[string]any)
+			meta, _ := state["metadata"].(map[string]any)
+			calls, _ := meta["toolCalls"].([]any)
+			for _, c := range calls {
+				call, _ := c.(map[string]any)
+				if call["tool"] == "teamup.send" && call["status"] == "completed" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// ocTurnAssistant and ocSendCompleted are checked without a model in
+// TestP63OSendRecordPredicate.
+
+// ocLanded reports whether the native session holds a user message with marker.
+func (r *p63Room) ocLanded(s *ocServer, ses, marker string) bool {
+	for _, msg := range nativeMessages(r.f.t, s, ses) {
+		if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // O-7 (Alice, 18:48): the method follows harness signals, not a model reply. The
 // oracle is unchanged: the model change shows on the next turn.
 func TestP63O7ChangeModel(t *testing.T) {
@@ -687,7 +788,7 @@ func TestP63O8StopTask(t *testing.T) {
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
 	defer stop()
-	r.say(m, "Write the integers from 1 to 900, one per line, then reply in the channel with exactly the word O8-NEVER.")
+	r.say(m, "(O8-NEVER) Write the integers from 1 to 900, one per line, then end your turn.")
 	r.waitSub(m, "running", "busy", 60*time.Second)
 	if c := r.run(m, "stop_task", nil, 60*time.Second); c.State != "done" {
 		t.Fatalf("stop_task: %+v", c)
@@ -696,8 +797,9 @@ func TestP63O8StopTask(t *testing.T) {
 	if !strings.Contains(events(), "session.execution.interrupted") {
 		t.Errorf("the native turn ended interrupted (session.execution.interrupted)")
 	}
-	if r.sawReply(m, "O8-NEVER") {
-		t.Errorf("the interrupted turn did not finish its task")
+	// The interrupted turn did not finish its task: its turn never succeeded.
+	if strings.Contains(events(), "session.execution.succeeded") {
+		t.Errorf("the interrupted turn did not finish its task: the stream has session.execution.succeeded")
 	}
 }
 
@@ -705,7 +807,7 @@ func TestP63O8StopTask(t *testing.T) {
 func TestP63O9Compact(t *testing.T) {
 	r := newP63Room(t)
 	m, ses := r.createOC("o9-worker")
-	r.expectReply(m, "O9-READY", 240*time.Second)
+	r.ocTurn(m, ses, "(O9-READY) Do nothing and end your turn.", "O9-READY", false, 240*time.Second)
 	r.waitIdle(m, 60*time.Second)
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
@@ -1097,8 +1199,9 @@ func TestP63O17ToolsReadyOnTheFirstMessage(t *testing.T) {
 	r := newP63Room(t)
 	began := time.Now()
 	m, ses := r.createOC("o17-worker")
-	r.say(m, "Reply in the channel with exactly the word O17-FIRST and nothing else.")
-	r.f.waitFor(240*time.Second, func() bool { return r.sawReply(m, "O17-FIRST") }, "the first message's reply through Teamup's send")
+	// The first message lands and its turn holds a completed call of Teamup's
+	// send tool (a harness record, not the model's words).
+	r.ocTurn(m, ses, "(O17-FIRST) Send one short message in the channel with the Teamup send tool, then end your turn.", "O17-FIRST", true, 240*time.Second)
 	s := r.mustWorkerServer(ses)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
 	if code != http.StatusOK || strings.Contains(string(body), "Unknown tool") {
@@ -1283,5 +1386,5 @@ func TestP63O7InvestigateBefore(t *testing.T) {
 			}
 		}
 	})
-	r.expectReply(m, "O7-BEFORE", 240*time.Second)
+	r.ocTurn(m, ses, "Reply in the channel with exactly the word O7-BEFORE and nothing else.", "O7-BEFORE", false, 240*time.Second)
 }

@@ -42,16 +42,20 @@ func TestP62aK1CreateCodexWorker(t *testing.T) {
 func TestP62aK2MailLandsOnlyWhenIdle(t *testing.T) {
 	r := newP62Room(t)
 	m := r.createCodex("k2-worker", "auto")
-	r.expectReply(m, "LANDED-IDLE", 150*time.Second)
-	r.say(m, "Run the shell command `sleep 30`, then reply in the channel with exactly the word LANDED-FIRST.")
+	r.turn(m, "(LANDED-IDLE) Do nothing and end your turn.", "LANDED-IDLE", 150*time.Second)
+	thread := r.thread(m)
+	r.say(m, "(LANDED-FIRST) Run the shell command `sleep 30`, then end your turn.")
 	r.waitSub(m, "running", "busy", 60*time.Second)
-	r.say(m, "Reply in the channel with exactly the word LANDED-SECOND and nothing else.")
-	r.say(m, "Reply in the channel with exactly the word LANDED-THIRD and nothing else.")
+	r.say(m, "(LANDED-SECOND) Do nothing and end your turn.")
+	r.say(m, "(LANDED-THIRD) Do nothing and end your turn.")
+	// Mail sent during a turn is held and lands after it, never lost: all three
+	// messages reach the native thread, and the worker is back idle.
 	for _, token := range []string{"LANDED-FIRST", "LANDED-SECOND", "LANDED-THIRD"} {
 		tok := token
-		r.f.waitFor(240*time.Second, func() bool { return r.sawReply(m, tok) }, "the reply "+tok+": mail sent during a turn is held and lands after it, never lost")
+		r.f.waitFor(240*time.Second, func() bool { return userLinesWith(r.rolloutNow(thread), tok) > 0 }, "the message "+tok+" reaches the native thread: mail sent during a turn is held and lands after it, never lost")
 	}
-	lines := r.rollout(r.thread(m))
+	r.waitIdle(m, 240*time.Second)
+	lines := r.rollout(thread)
 	for _, tok := range []string{"LANDED-SECOND", "LANDED-THIRD"} {
 		if userTurns(lines) < 3 || countLines(lines, tok) == 0 {
 			t.Errorf("the native thread holds the message that asked for %s", tok)
@@ -150,7 +154,7 @@ func TestP62aK5ChangeModel(t *testing.T) {
 	if !strings.Contains(string(w["effort"]), next) {
 		t.Errorf("the worker reports effort %s: %s", next, w["effort"])
 	}
-	r.expectReply(m, "MODEL-CHANGED", 150*time.Second)
+	r.turn(m, "(MODEL-CHANGED) Do nothing and end your turn.", "MODEL-CHANGED", 150*time.Second)
 	var last string
 	turnsAfter := 0
 	for _, l := range r.rollout(r.thread(m)) {
@@ -173,7 +177,9 @@ func TestP62aK5ChangeModel(t *testing.T) {
 func TestP62aK6StopTask(t *testing.T) {
 	r := newP62Room(t)
 	m := r.createCodex("k6-worker", "auto")
-	r.say(m, "Run the shell command `sleep 90`, then reply in the channel with exactly the word K6-NEVER.")
+	// Create runs the worker's own onboarding turn, which completed: count it.
+	completedBefore := countLines(r.rolloutNow(r.thread(m)), `"type":"task_complete"`)
+	r.say(m, "(K6-NEVER) Run the shell command `sleep 90`, then end your turn.")
 	r.waitSub(m, "running", "busy", 60*time.Second)
 	if c := r.run(m, "stop_task", nil, 60*time.Second); c.State != "done" {
 		t.Fatalf("stop_task: %+v", c)
@@ -182,8 +188,10 @@ func TestP62aK6StopTask(t *testing.T) {
 	if countLines(r.rollout(r.thread(m)), `"turn_aborted"`) == 0 {
 		t.Errorf("the native turn ended interrupted (turn_aborted)")
 	}
-	if r.sawReply(m, "K6-NEVER") {
-		t.Errorf("the interrupted turn did not finish its task")
+	// The interrupted turn did not finish its task: the native turn was aborted
+	// and never completed, so no task_complete follows the onboarding turn's.
+	if got := countLines(r.rollout(r.thread(m)), `"type":"task_complete"`); got != completedBefore {
+		t.Errorf("the interrupted turn did not finish its task: task_complete count %d, was %d before it", got, completedBefore)
 	}
 }
 
@@ -191,8 +199,8 @@ func TestP62aK6StopTask(t *testing.T) {
 func TestP62aK7Compact(t *testing.T) {
 	r := newP62Room(t)
 	m := r.createCodex("k7-worker", "auto")
-	r.expectReply(m, "K7-READY", 150*time.Second)
-	// The reply is sent from inside the turn; compact needs the worker idle.
+	r.turn(m, "(K7-READY) Do nothing and end your turn.", "K7-READY", 150*time.Second)
+	// Compact needs the worker idle.
 	r.waitIdle(m, 60*time.Second)
 	if c := r.run(m, "compact", nil, 180*time.Second); c.State != "done" {
 		t.Fatalf("compact: %+v", c)

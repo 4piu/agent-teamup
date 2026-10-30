@@ -373,33 +373,50 @@ func (r *p62Room) say(member, text string) {
 	r.f.post(r.person, r.channel, member, text, nil)
 }
 
-// sawReply reports whether the worker itself (sender_member_id) has posted a
-// message containing the token. The owner's own prompts name the token too, so
-// a search over every message text would see the prompt, not the reply.
-func (r *p62Room) sawReply(member, token string) bool {
-	res := r.f.do(http.MethodGet, "/v1/messages?limit=100&sender_member_id="+member, r.owner, nil)
-	var page struct {
-		Messages []struct {
-			Content struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"messages"`
-	}
-	if res.Status != http.StatusOK || json.Unmarshal(res.Body, &page) != nil {
-		return false
-	}
-	for _, m := range page.Messages {
-		if strings.Contains(m.Content.Text, token) {
-			return true
-		}
-	}
-	return false
+// turn sends the worker one message and waits for the harness's own signals
+// that Codex ran it: the message is in the native rollout as a user message
+// (it landed) and a task_complete follows (the turn ended). It never reads what
+// the model chose to say or send. marker is a string the text carries.
+func (r *p62Room) turn(member, text, marker string, within time.Duration) {
+	r.f.t.Helper()
+	thread := r.thread(member)
+	before := countLines(r.rolloutNow(thread), `"type":"task_complete"`)
+	r.say(member, text)
+	r.f.waitFor(within, func() bool {
+		lines := r.rolloutNow(thread)
+		return userLinesWith(lines, marker) > 0 && countLines(lines, `"type":"task_complete"`) > before
+	}, "the native turn for "+marker+": the message is in the rollout and task_complete follows")
 }
 
-func (r *p62Room) expectReply(member, token string, within time.Duration) {
-	r.f.t.Helper()
-	r.say(member, "Reply in the channel with exactly the word "+token+" and nothing else.")
-	r.f.waitFor(within, func() bool { return r.sawReply(member, token) }, "the worker's reply "+token)
+// userLinesWith counts rollout lines that are user messages holding marker.
+func userLinesWith(lines []string, marker string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.Contains(l, `"role":"user"`) && strings.Contains(l, marker) {
+			n++
+		}
+	}
+	return n
+}
+
+// rolloutNow is the thread's native rollout, or nil while it does not exist.
+func (r *p62Room) rolloutNow(thread string) []string {
+	files, _ := filepath.Glob(filepath.Join(r.codexHome, "sessions", "*", "*", "*", "rollout-*-"+thread+".jsonl"))
+	if len(files) != 1 {
+		return nil
+	}
+	f, err := os.Open(files[0])
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var lines []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<26)
+	for sc.Scan() {
+		lines = append(lines, sc.Text())
+	}
+	return lines
 }
 
 // ---- native evidence -------------------------------------------------------
