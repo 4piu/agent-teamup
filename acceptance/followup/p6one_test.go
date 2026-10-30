@@ -177,6 +177,8 @@ func (h *fakeHost) report(candidates ...string) hostReply {
 			"adapter": "claude-stream-json", "default_model": p6Model, "default_effort": "medium",
 			"models":         []map[string]any{{"model": p6Model, "efforts": []string{"low", "medium", "high"}}},
 			"remove_options": []string{"keep"}, "candidates": cands,
+			"capabilities": map[string]any{"compact": false, "stop_task": false, "change_model": true},
+			"autocompact":  map[string]any{"min": 100000, "max": 1000000},
 		}},
 	})
 }
@@ -238,7 +240,7 @@ func (r *p6Room) templates(doc map[string]any) {
 func createBody(host, template, name string) map[string]any {
 	return map[string]any{"kind": "create", "idempotency_key": "p6-" + name + "-" + randomHex32()[:8], "args": map[string]any{
 		"host": host, "template": template, "folder": "/tmp", "model": p6Model, "effort": "medium",
-		"display_name": name, "description": "",
+		"display_name": name, "description": "", "autocompact": "auto",
 	}}
 }
 
@@ -449,7 +451,7 @@ func TestP6B5DuplicateAddExisting(t *testing.T) {
 	r.host.report(conv)
 	add := func(name string) apiResult {
 		return r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p6-b5-" + name, "args": map[string]any{
-			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": name, "description": "",
+			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": name, "description": "", "autocompact": "auto",
 		}})
 	}
 	if res := add("b5-first"); res.Status != http.StatusCreated {
@@ -481,7 +483,7 @@ func TestP6B10AdmissionRefusals(t *testing.T) {
 		t.Errorf("a template whose adapter the host doesn't run: want 409 adapter_unavailable `The host Fixture Host can't run <App> workers.`, got %d %s %q", res.Status, code, msg)
 	}
 	res = r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p6-b10-mismatch", "args": map[string]any{
-		"host": r.host.serviceID, "template": "claude-worker", "adapter": "codex-app-server", "conversation": "conv-b10", "display_name": "b10-mismatch", "description": "",
+		"host": r.host.serviceID, "template": "claude-worker", "adapter": "codex-app-server", "conversation": "conv-b10", "display_name": "b10-mismatch", "description": "", "autocompact": "auto",
 	}})
 	if code, msg := errorOf(res); res.Status != http.StatusUnprocessableEntity || code != "input_invalid" || !regexp.MustCompile(`^The template claude-worker is for .+, not .+\.$`).MatchString(msg) {
 		t.Errorf("add_existing adapter unlike its template's: want 422 input_invalid `The template claude-worker is for <App>, not <App2>.`, got %d %s %q", res.Status, code, msg)

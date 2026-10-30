@@ -25,7 +25,7 @@ func TestP6B4AddExistingRealSubject(t *testing.T) {
 	const conv = "123e4567-e89b-12d3-a456-4266141740f1"
 	r.host.report(conv)
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p6-b4-add", "args": map[string]any{
-		"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "b4-worker", "description": "",
+		"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "b4-worker", "description": "", "autocompact": "auto",
 	}})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("add_existing = %d %s, want 201", res.Status, res.Body)
@@ -80,7 +80,7 @@ func TestP6B6FailedOrRefusedAdmissionDismisses(t *testing.T) {
 		const conv = "123e4567-e89b-12d3-a456-4266141740b6"
 		r.host.report(conv)
 		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p6-b6-add", "args": map[string]any{
-			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "b6-added", "description": "",
+			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "b6-added", "description": "", "autocompact": "auto",
 		}})
 		if res.Status != http.StatusCreated {
 			t.Fatalf("add_existing = %d %s, want 201", res.Status, res.Body)

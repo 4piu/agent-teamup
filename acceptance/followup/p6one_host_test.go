@@ -121,7 +121,7 @@ func argValue(args []string, name string) (string, bool) {
 func (h *p6RealHost) create(name, model string, effort any) p6Created {
 	h.f.t.Helper()
 	body := map[string]any{"kind": "create", "idempotency_key": "p6h-" + name, "args": map[string]any{
-		"host": h.hostID, "template": "claude-worker", "folder": h.f.project, "model": model, "effort": effort, "display_name": name, "description": ""}}
+		"host": h.hostID, "template": "claude-worker", "folder": h.f.project, "model": model, "effort": effort, "display_name": name, "description": "", "autocompact": "auto"}}
 	res := h.f.do(http.MethodPost, "/v1/workers", h.owner, body)
 	if res.Status != http.StatusCreated {
 		h.f.t.Fatalf("create = %d %s", res.Status, res.Body)
