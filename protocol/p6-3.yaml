@@ -1,6 +1,7 @@
 # Interface for slice P6-3 (managed OpenCode). Normative; method and rules in
 # implementation/2026-10-30-p6-3-opencode-contract-claude.md. Frozen at redesign bf73e6be (2026-10-30).
 # Changes relative to interfaces/p6-2a.yaml; everything not named is unchanged. No route, event or stored record changes.
+# Change 2026-10-30: opencode_native states the {data: …} envelope on every JSON response (O-7 fixture read data.model at the top level; Bob msg_t5e14r2ay399apnmr2hxcscnw0).
 # Evidence: logs/P6/native/p6-probes-20261030/RECORD.md §3-5; logs/P6-3/native/RECORD.md items 1-8; logs/P6-3/native-cwd/RECORD.md (d4a3f592…).
 version: "2026-10-30"
 components:
@@ -35,6 +36,7 @@ opencode_native:   # OpenCode 2.0.32, exact calls used
     OPENCODE_DISABLE_PROJECT_CONFIG: "1"
     OPENCODE_CONFIG_CONTENT: '{"mcp":{"teamup":{"type":"local","command":["<project>/.teamup/programs/core/teamup-core","connector","opencode","mcp","--managed"],"cwd":"<project>","environment":{"TEAMUP_MANAGED_LINK":"…","TEAMUP_MANAGED_MEMBER":"…","TEAMUP_MANAGED_NONCE":"…","TEAMUP_MANAGED_SUBJECT":"opencode:<ses>"},"disabled":false}},"permission":{"*":"allow"}}'
   launch_env_temporary: {OPENCODE_DISABLE_PROJECT_CONFIG: "1"}
+  envelope: "every JSON response body below is {data: <shown value>}; e.g. GET /api/session/{id} → {data: {id, model: {id, providerID, variant}, …}}. Each SSE frame is {type, created, data: {sessionID, …}}."
   tools_ready: "connector side: delivery starts after the first successful tools/list response, or 10 s after the room join (room.LogDiagnostic → <project>/.teamup/logs/connectors/<member_id>.log and status Recent problems: Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.)"
   models: "GET /api/model → data[] {id, providerID, variants[].id, enabled}; model = providerID/id, efforts = variant ids"
   create: "POST /api/session {model:{id, providerID, variant}}"
