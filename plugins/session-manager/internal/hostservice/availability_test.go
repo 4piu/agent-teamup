@@ -65,23 +65,32 @@ func TestCandidateHeartbeatReadsOnlyCandidatesAndKeepsLastOnFailure(t *testing.T
 	app := &availabilityApp{id: config.CodexAdapterID, model: "pinned"}
 	fs := map[string]Factory{app.id: func() adapter.Adapter { return app }}
 	report, _ := readAdapterCapabilities(context.Background(), "/project", fs)
-	if readAdapterCandidates(context.Background(), &report, fs) {
+	refresh := func() bool {
+		var ids []string
+		for _, a := range report.Adapters {
+			if a.Available {
+				ids = append(ids, a.Adapter)
+			}
+		}
+		return applyCandidateRead(&report, readAdapterCandidates(context.Background(), ids, fs))
+	}
+	if refresh() {
 		t.Fatal("unchanged candidates republished")
 	}
 	app.candidates = []adapter.Candidate{{Conversation: "new", Folder: "/project"}}
-	if !readAdapterCandidates(context.Background(), &report, fs) || len(report.Adapters[0].Candidates) != 1 {
+	if !refresh() || len(report.Adapters[0].Candidates) != 1 {
 		t.Fatal(report)
 	}
 	app.candidateErr = errors.New("transient list failure")
 	app.candidates = nil
-	if readAdapterCandidates(context.Background(), &report, fs) || len(report.Adapters[0].Candidates) != 1 || !report.Adapters[0].Available {
+	if refresh() || len(report.Adapters[0].Candidates) != 1 || !report.Adapters[0].Available {
 		t.Fatal(report)
 	}
 	if app.reads != 1 || app.candidateReads != 3 || report.Adapters[0].Models[0].Model != "pinned" {
 		t.Fatal(app, report)
 	}
 	report.Adapters[0].Available = false
-	readAdapterCandidates(context.Background(), &report, fs)
+	refresh()
 	if app.candidateReads != 3 {
 		t.Fatal("unavailable adapter read")
 	}

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -160,7 +161,6 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		caps, capabilityPending = readAdapterCapabilities(ctx, base.Workspace, factories)
 		return true
 	}
-	refreshCandidates := func() bool { return readAdapterCandidates(ctx, &caps, factories) }
 
 	readCapabilities()
 	if err = host.Connect(ctx, caps); err != nil {
@@ -277,6 +277,8 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			publishCapabilities()
 		}
 	}
+	refreshing := false
+	candidatesRead := make(chan map[string][]adapter.Candidate, 1)
 	for {
 		select {
 		case <-ctx.Done():
@@ -289,7 +291,17 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 					publishCapabilities()
 				}
 			}
-			if refreshCandidates() || capabilityReportPending {
+			if !refreshing {
+				refreshing = true
+				var ids []string
+				for _, item := range caps.Adapters {
+					if item.Available {
+						ids = append(ids, item.Adapter)
+					}
+				}
+				go func() { candidatesRead <- readAdapterCandidates(ctx, ids, factories) }()
+			}
+			if capabilityReportPending {
 				publishCapabilities()
 			}
 			if err = room.Publish(ctx, true, nil); err != nil {
@@ -297,6 +309,11 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			}
 			if err = host.Heartbeat(ctx); err != nil {
 				log.Printf("Host heartbeat failed: %v", err)
+			}
+		case got := <-candidatesRead:
+			refreshing = false
+			if applyCandidateRead(&caps, got) {
+				publishCapabilities()
 			}
 		case <-commandWake:
 			if err = host.Fetch(ctx); err != nil {
@@ -498,21 +515,39 @@ func readAdapterCapabilities(ctx context.Context, folder string, factories map[s
 	}
 	return report, pending
 }
-func readAdapterCandidates(ctx context.Context, report *teamup.HostCapabilityReport, factories map[string]Factory) bool {
+func readAdapterCandidates(ctx context.Context, adapters []string, factories map[string]Factory) map[string][]adapter.Candidate {
+	var mu sync.Mutex
+	var reads sync.WaitGroup
+	got := make(map[string][]adapter.Candidate)
+	for _, id := range adapters {
+		reads.Add(1)
+		go func() {
+			defer reads.Done()
+			probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			candidates, err := factories[id]().Candidates(probe)
+			if err == nil {
+				err = probe.Err()
+			}
+			if err != nil {
+				log.Printf("Couldn't read %s's conversations: %v", appName(id), err)
+				return
+			}
+			mu.Lock()
+			got[id] = candidates
+			mu.Unlock()
+		}()
+	}
+	reads.Wait()
+	return got
+}
+
+func applyCandidateRead(report *teamup.HostCapabilityReport, got map[string][]adapter.Candidate) bool {
 	changed := false
 	for i := range report.Adapters {
 		item := &report.Adapters[i]
-		if !item.Available {
-			continue
-		}
-		probe, cancel := context.WithTimeout(ctx, 15*time.Second)
-		candidates, err := factories[item.Adapter]().Candidates(probe)
-		if err == nil {
-			err = probe.Err()
-		}
-		cancel()
-		if err != nil {
-			log.Printf("Couldn't read %s's conversations: %v", appName(item.Adapter), err)
+		candidates, ok := got[item.Adapter]
+		if !ok || !item.Available {
 			continue
 		}
 		next := capabilityReport(item.Adapter, adapter.Capabilities{Candidates: candidates}).Candidates
