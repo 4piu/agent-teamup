@@ -1213,7 +1213,7 @@ func TestP63O18TemplateRules(t *testing.T) {
 		var err1, err2 error
 		started, err1 = time.Parse(time.RFC3339Nano, fmt.Sprint(ss))
 		exited, err2 = time.Parse(time.RFC3339Nano, fmt.Sprint(es))
-		return err1 == nil && err2 == nil && started.After(killedAt.Add(-time.Second))
+		return err1 == nil && err2 == nil && started.After(killedAt)
 	}, "the plugin status of the session manager shows last_failure start_failed with the restarted host's start and exit")
 	if d := exited.Sub(started); d < 0 || d > 10*time.Second {
 		t.Errorf("P63_PRODUCT_FAILURE: the restarted host ran from %s to %s (%s), want an exit within 10 s of its own start", started.Format(time.RFC3339Nano), exited.Format(time.RFC3339Nano), d)
