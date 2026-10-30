@@ -177,7 +177,7 @@ func helperLauncher(t *testing.T, hold bool, log string) Launcher {
 		if hold {
 			env = append(env, "P62B_HOLD=1")
 		}
-		return acp.Launch(ctx, acp.LaunchOptions{Executable: exe, Args: []string{"-test.run=^TestACPHelper$"}, Directory: o.Directory, Environment: env, CloseGrace: 100 * time.Millisecond})
+		return acp.Launch(ctx, acp.LaunchOptions{Executable: exe, Args: []string{"-test.run=^TestACPHelper$"}, Directory: o.Directory, Environment: env, CloseGrace: 2 * time.Second})
 	}
 }
 func takeEvent(t *testing.T, events <-chan adapter.Event, want adapter.EventKind) {
