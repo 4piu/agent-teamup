@@ -200,7 +200,6 @@ func (room *Room) retireGeneration() bool {
 	// Advance before bootstrap, including failed attempts. Retained authority
 	// lives in attachment; an old handle cannot be used by a new-generation call.
 	room.session = session{generation: room.session.generation + 1}
-	room.normalWake, room.priorityWake = nil, nil
 	room.broadcastConnectionLocked()
 	return true
 }

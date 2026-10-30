@@ -22,7 +22,6 @@ const (
 	AdapterVersion    = "1"
 	SubjectNamespace  = "codex"
 	ManagedAdapterID  = "codex-app-server"
-	QueueWakeRouteID  = "codex/queue-wake"
 	SteerMethodID     = "codex/steer"
 	StartTurnMethodID = "codex/start-turn"
 	threadIDMetaKey   = "threadId"
@@ -71,9 +70,9 @@ func newValidatedConnector(ctx context.Context, validate subjectValidator, facto
 
 // NewServer constructs the profile's stdio-compatible MCP server.
 func (connector *Connector) NewServer() *mcp.Server {
-	instructions := "Teamup is a local chatroom. Send returns at durable admission; a wake-up is only a hint to read inbox. Reading never acknowledges: acknowledge explicit IDs after handling them. Any room tool safely attaches this Codex thread when the SessionStart hook has not already done so. Channel instruction changes arrive with successful room-tool results where they fit."
+	instructions := "Teamup is a local chatroom. Send returns at durable admission. Reading never acknowledges: acknowledge explicit IDs after handling them. Any room tool safely attaches this Codex thread when the SessionStart hook has not already done so. Channel instruction changes arrive with successful room-tool results where they fit."
 	if connector.managed {
-		instructions = "Teamup is a project chatroom. Send returns at durable admission; a wake-up is only a hint to read inbox. Reading never acknowledges: acknowledge explicit IDs after handling them. Call status or a read-only Teamup tool before mutating chat state. Channel instruction changes arrive with successful room-tool results where they fit."
+		instructions = "Teamup is a project chatroom. Send returns at durable admission. Reading never acknowledges: acknowledge explicit IDs after handling them. Call status or a read-only Teamup tool before mutating chat state. Channel instruction changes arrive with successful room-tool results where they fit."
 	}
 	implementation := codexMCPImplementation()
 	server := mcp.NewServer(&implementation, &mcp.ServerOptions{

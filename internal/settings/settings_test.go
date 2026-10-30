@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{60000, 900000, 600000, 2000, 90000, 16384, 65536, 8192, 25 << 20, 10, 2048, 60000, 1800000, 30000, 10, 4096, 49152, 20000, 3, 100, 500, 100, 60000}
+	want := Settings{600000, 2000, 90000, 16384, 65536, 25 << 20, 10, 2048, 60000, 1800000, 30000, 10, 4096, 49152, 100, 500, 100, 60000}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -29,23 +29,10 @@ func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
 }
 
 func TestEverySettingRangeAndCrossRule(t *testing.T) {
-	for _, value := range []int64{-1, 0, 8192, 1 << 30} {
-		s := Defaults()
-		s.WakeInboxBytes = value
-		err := s.Validate()
-		if value < 0 && (err == nil || !strings.Contains(err.Error(), "wake_inbox_bytes")) {
-			t.Fatalf("invalid wake_inbox_bytes %d: %v", value, err)
-		}
-		if value >= 0 && err != nil {
-			t.Fatalf("valid wake_inbox_bytes %d: %v", value, err)
-		}
-	}
 	for _, tc := range []struct {
 		field, name string
 		min, max    int64
 	}{
-		{"WakeRetryMinMS", "wake_retry_min_ms", 1000, 3600000},
-		{"WakeRetryMaxMS", "wake_retry_max_ms", 60000, 86400000},
 		{"IdleTimeoutMS", "idle_timeout_ms", 10000, 86400000},
 		{"DormantProbeIntervalMS", "dormant_probe_interval_ms", 250, 60000},
 		{"MaxMessageBytes", "max_message_bytes", 1024, 1 << 20},
@@ -57,8 +44,6 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 			for _, value := range []int64{tc.min - 1, tc.min, tc.max, tc.max + 1} {
 				s := Defaults()
 				// Select compatible other fields so this tests the named range.
-				s.WakeRetryMinMS = 1000
-				s.WakeRetryMaxMS = 86400000
 				s.MaxMessageBytes = 1024
 				s.LandMessageBytes = 512
 				s.MaxToolResultBytes = 16 << 20
@@ -79,7 +64,6 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		name   string
 		change func(*Settings)
 	}{
-		{"wake_retry_min_ms", func(s *Settings) { s.WakeRetryMinMS = s.WakeRetryMaxMS + 1 }},
 		{"max_tool_result_bytes", func(s *Settings) { s.MaxToolResultBytes = minimumReceipt(t, s) - 1 }},
 		{"max_tool_result_bytes", func(s *Settings) {
 			// More attachments than the result budget can describe.
@@ -110,8 +94,6 @@ func TestNotificationBatchSettingsAreBounded(t *testing.T) {
 	}{
 		{"normal_delay_ms", func(s *Settings, v int64) { s.NormalDelayMS = v }, []int64{-1, 3600001}, []int64{0, 60000, 3600000}},
 		{"low_delay_ms", func(s *Settings, v int64) { s.LowDelayMS = v }, []int64{-2, 86400001}, []int64{-1, 0, 1800000, 86400000}},
-		{"amend_ms", func(s *Settings, v int64) { s.AmendMS = v }, []int64{-1, 600001}, []int64{0, 20000, 600000}},
-		{"max_amendments", func(s *Settings, v int64) { s.MaxAmendments = v }, []int64{-1, 101}, []int64{0, 3, 100}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range tc.bad {

@@ -138,3 +138,18 @@ func TestConfigWritesAndReloadAreOperatorOnlyAndRoutesAbsentWhenUnconfigured(t *
 	_ = chat.ErrForbidden
 	_ = session.RoleOperator
 }
+
+// F-2: a removed setting is invalid input at the HTTP boundary.
+func TestP4fSettingsWriteRefusesRemovedKeys(t *testing.T) {
+	fixture, _ := newConfigFixture(t)
+	var document ConfigDocument
+	decodeResponse(t, fixture.api.request(http.MethodGet, "/v1/config", "", fixture.operator, nil), &document)
+	for _, key := range []string{"wake_retry_min_ms", "wake_retry_max_ms", "wake_inbox_bytes", "amend_ms", "max_amendments"} {
+		t.Run(key, func(t *testing.T) {
+			result := fixture.api.request(http.MethodPut, "/v1/config/settings", `{"expected_revision":"`+document.Revision+`","values":{"`+key+`":1}}`, fixture.operator, nil)
+			if result.Code != http.StatusBadRequest || !strings.Contains(result.Body.String(), `"code":"invalid_request"`) {
+				t.Fatalf("status=%d body=%s", result.Code, result.Body)
+			}
+		})
+	}
+}

@@ -118,9 +118,6 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 	if room.isClosed() || room.currentSession().generation != source.generation {
 		return nil
 	}
-	if event.kind == "mailbox.wake" {
-		return room.observeMailboxWake(source, event.data)
-	}
 	if event.kind == "live.snapshot" {
 		return room.observeResetSnapshot(source, event)
 	}

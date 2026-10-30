@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-// Wake boundaries: each route hands Claude a one-line, content-free unread
-// summary. No receipt is awaited; the agent reads its mailbox itself.
-const QueueSuccessBoundary = "wakes idle: the managed controller queues the wake-up line as a user turn in the bound conversation."
-const CompatibilitySuccessBoundary = "wakes idle: the wake-up line is typed into the bound tmux pane only after Claude reports the session idle."
-const SessionMessageSuccessBoundary = "wakes idle: the wake-up line is written to Claude's per-session inbox; Claude takes it at its next boundary."
 const (
 	ManagedAdapterID      = "claude-stream-json"
 	ManagedAdapterVersion = AdapterVersion

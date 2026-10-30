@@ -166,9 +166,6 @@ func watchConnection(ctx context.Context, client *chatAPIClient, session *chatSe
 			if event.ID != "" && (event.Event == "durable.event" || event.Event == "durable.cursor") {
 				*cursor = event.ID
 			}
-			if !watchShowsEvent(event) {
-				continue
-			}
 			if err := writeWatchEvent(stdout, event, jsonOutput); err != nil {
 				return errWatchOutput
 			}
@@ -182,11 +179,6 @@ func watchConnection(ctx context.Context, client *chatAPIClient, session *chatSe
 		}
 	}
 }
-
-// watchShowsEvent omits the live mailbox.wake frame. It is a hint for a
-// connector, names a server session, and adds nothing the durable
-// message.accepted event has not shown. Every other event is printed as is.
-func watchShowsEvent(event sseEvent) bool { return event.Event != "mailbox.wake" }
 
 func readSSE(ctx context.Context, reader io.Reader, output chan<- sseEvent) error {
 	defer close(output)

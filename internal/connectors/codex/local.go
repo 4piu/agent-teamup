@@ -30,20 +30,12 @@ type localRoom struct {
 	pushMu        sync.Mutex
 	pushStarted   bool
 
-	// The admitted wake worker exclusively owns native activity observation.
-	lastStatusRefresh time.Time
-	nativeActivity    nativeActivity
-	rollout           *rolloutObserver
-	runtimeWarned     bool
+	// The own-session observer exclusively owns native activity observation.
+	nativeActivity nativeActivity
+	rollout        *rolloutObserver
+	runtimeWarned  bool
 
-	// The failed-turn episode (see failure_episode.go) belongs to the wake loop, which is its only user.
-	episode         failureEpisode
-	lastObservation nativeObservation
-	fenceActive     bool // the last fence read showed the delivery fence active
-	fenceFresh      bool // a reset wake just read the fence released, so the due start needs no second read
-	projectRoot     string
-	clock           func() time.Time
-	retryBounds     func() (time.Duration, time.Duration, error)
+	projectRoot string
 }
 
 var errLocalRoomClosed = errors.New("Codex room is closed")
@@ -139,8 +131,6 @@ func (room *localRoom) startPush() error {
 		if err := room.Room.StartWorker(room.observeOwnSession); err != nil {
 			return err
 		}
-	} else if err := room.Room.StartWorker(room.wakes); err != nil {
-		return err
 	}
 	room.pushStarted = true
 	return nil

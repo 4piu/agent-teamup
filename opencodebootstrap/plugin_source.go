@@ -49,11 +49,6 @@ export default {
 	const memberships = new Map();
 	const childGenerations = new Map();
 	const managedContexts = new Map();
-    // These wake/drain structures serve the managed predecessor route only.
-    const drainingSessions = new Set();
-    const nativeIdleSessions = new Set();
-    // The latest wake-up submission per session; each awaits the previous.
-    const nativeSubmissions = new Map();
     const starting = new Map();
     const registrations = [];
     const eventAbort = new AbortController();
@@ -181,24 +176,6 @@ export default {
             // An attached bridge reads once when ready: a managed one always
             // is; a BYOC one only if this conversation already joined.
             if (managedMode || memberships.has(this.sessionID)) wantRuntime(this);
-            continue;
-          }
-          if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
-              managedMode && frame.version === 1 && frame.kind === "event" && frame.method === "room.instructions.changed") {
-            if (!hasExactKeys(frame.payload, ["prompt"]) || typeof frame.payload.prompt !== "string" || !frame.payload.prompt) {
-              this.stop(new Error("Teamup connector sent an invalid room policy hint")); return;
-            }
-            submitWake(this.sessionID, frame.payload.prompt, "", "policy");
-            continue;
-          }
-          if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
-              managedMode && frame.version === 1 && frame.kind === "event" && frame.method === "mailbox.wake") {
-            const wake = frame.payload;
-            if (!(hasExactKeys(wake, ["prompt", "kind"]) || hasExactKeys(wake, ["prompt", "content", "kind"])) || typeof wake.prompt !== "string" || wake.prompt.length === 0 ||
-                (wake.content !== undefined && typeof wake.content !== "string") || (wake.kind !== "normal" && wake.kind !== "priority")) {
-              this.stop(new Error("Teamup connector sent an invalid mailbox wake-up")); return;
-            }
-            submitWake(this.sessionID, wake.prompt, wake.content ?? "", wake.kind);
             continue;
           }
           if (this.readyState && !managedMode && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
@@ -426,47 +403,6 @@ export default {
       });
     }
 
-    // Managed-only wake-up path, retained until the host adapter replaces it.
-    // Decision: submit each wake-up as one native user prompt with resume,
-    // routing a priority wake as delivery "steer" and a normal wake as "queue".
-    // Serves: waking an idle session, and best-effort steering of a busy one
-    // for priority mail, with no Teamup report back (mailbox model route table:
-    // OpenCode wakes via plugin session.prompt).
-    // Evidence: installed OpenCode 2.0.22 (opencode-beta 2.0.22-1, /usr/bin/opencode,
-    // a Bun single-file build embedding its minified source; sha256
-    // 9c8ea9e2caaae3171fca0cb9da83fa4e1fd42468063af53dd03b50dd077df995).
-    // The plugin's session.prompt is the Session service's "Session.prompt":
-    // it admits one inbox item with the given delivery and, unless resume is
-    // false, calls the session runner's wake. wake starts a run when none is
-    // active, so an idle session starts a turn for either delivery; during an
-    // active run it only marks a pending wake. "SessionRunner.drain" promotes
-    // steer items between the steps of a continuing turn and queue items only
-    // once the turn ends ("input" versus "steer" promotable items). The env-gated
-    // TestLiveOpenCodeWakeSourceEvidence re-checks these source facts, model-free.
-    // Alternatives: queue every wake (priority mail never reaches a running
-    // turn); steer every wake (normal mail lands mid-turn); interrupt-and-steer
-    // (aborts the agent's work for a content-free hint).
-    // Cost: steering is best effort and submission is fire-and-forget: a failed
-    // or uncertain submission is logged, never retried; unread mail stays in
-    // the inbox and a later server wake-up repeats the hint.
-    function submitWake(sessionID, prompt, content, kind) {
-      if (closing || drainingSessions.has(sessionID) || (kind === "policy" && !nativeIdleSessions.has(sessionID))) return;
-      const delivery = kind === "priority" ? "steer" : "queue";
-      const previous = nativeSubmissions.get(sessionID) ?? Promise.resolve();
-      const task = previous.then(async () => {
-        // A drain fences submissions synchronously, including queued ones.
-        if (closing || drainingSessions.has(sessionID) || (kind === "policy" && !nativeIdleSessions.has(sessionID))) return;
-        // OpenCode exposes only queue/steer wake routes. Neither is the
-        // contract's explicit idle-start route, even when public activity was
-        // last observed idle, so private inbox content never enters native.
-        await ctx.session.prompt({ sessionID, text: prompt, delivery, resume: true });
-      }).catch((error) => {
-        if (!closing) console.warn("Teamup: OpenCode wake-up submission failed: " + boundedError(error?.message ?? error));
-      });
-      nativeSubmissions.set(sessionID, task);
-      void task.then(() => { if (nativeSubmissions.get(sessionID) === task) nativeSubmissions.delete(sessionID); });
-    }
-
     async function rootSession(sessionID, strict) {
       if (!validSessionID(sessionID)) {
         if (strict) throw new Error("OpenCode did not provide an exact native session ID");
@@ -491,10 +427,6 @@ export default {
       if (existing && !existing.stopping) {
         await existing.ready;
         return existing;
-      }
-      if (managedMode && drainingSessions.has(sessionID)) {
-        if (strict) throw new Error("The managed OpenCode session is draining; no connector may be recreated");
-        return undefined;
       }
       const pending = starting.get(sessionID);
       if (pending) return pending;
@@ -539,15 +471,12 @@ export default {
           if (!managedMode && event.type === "session.inbox.enqueued" && typeof event.data.inboxID === "string") {
             console.warn("Teamup: OpenCode inbox enqueued " + boundedError(event.data.inboxID) + " in " + sessionID);
           } else if (event.type === "session.execution.started") {
-            nativeIdleSessions.delete(sessionID);
             bridge.signal("working");
             wantRuntime(bridge);
           } else if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
-            nativeIdleSessions.add(sessionID);
             bridge.signal("idle");
             wantRuntime(bridge);
           } else if (event.type === "session.deleted") {
-            nativeIdleSessions.delete(sessionID);
             void bridge.stop(new Error("The bound OpenCode session was deleted"));
           }
         }
@@ -607,18 +536,6 @@ export default {
             return { error: { code: "identity_mismatch" } };
           }
           return { member_id: identity.member_id, native_subject: identity.native_subject };
-        },
-        drain: async (input) => {
-          if (!validSessionID(input.session_id) || !managedContexts.has(input.session_id)) throw new Error("The exact managed OpenCode acquisition is not attached");
-          // The fence is synchronous: no wake-up, hook, or reattachment can
-          // submit another native prompt while this request waits for the
-          // submission already in flight.
-          drainingSessions.add(input.session_id);
-          const pending = starting.get(input.session_id);
-          if (pending) await pending;
-          const task = nativeSubmissions.get(input.session_id);
-          if (task) await task;
-          return { drained: true, native_subject: input.session_id };
         },
       }));
     }

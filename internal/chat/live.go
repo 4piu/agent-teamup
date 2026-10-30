@@ -69,9 +69,6 @@ type bufferedLiveEvent struct {
 	sequence uint64
 	event    LiveEvent
 	bytes    int
-	// sessionScoped events (wake-ups) are addressed to one stream after it
-	// registered; the initial snapshot capture must not drop them.
-	sessionScoped bool
 }
 
 type liveSubscriber struct {
@@ -355,7 +352,7 @@ func (hub *liveHub) capture(registration LiveRegistration) (LiveSnapshot, error)
 	kept := subscriber.buffer[:0]
 	bytes := 0
 	for _, event := range subscriber.buffer {
-		if event.sequence > cutoff || event.sessionScoped {
+		if event.sequence > cutoff {
 			kept = append(kept, event)
 			bytes += event.bytes
 		}
@@ -432,7 +429,7 @@ func (hub *liveHub) replaceSession(sessionID string) {
 		if subscriber.sessionID != sessionID || subscriber.terminal != nil {
 			continue
 		}
-		subscriber.buffer = []bufferedLiveEvent{{sequence: hub.nextSequence, event: cloneLiveEvent(event), bytes: len(encoded), sessionScoped: true}}
+		subscriber.buffer = []bufferedLiveEvent{{sequence: hub.nextSequence, event: cloneLiveEvent(event), bytes: len(encoded)}}
 		subscriber.bytes = len(encoded)
 		subscriber.terminalAfterDrain = ErrLiveSessionEnded
 		select {
@@ -524,81 +521,6 @@ func (hub *liveHub) emitLocked(event LiveEvent) {
 		default:
 		}
 	}
-}
-
-// emitToSessionLocked queues an event for the live streams of one session
-// only. It reports whether any stream received it.
-func (hub *liveHub) emitToSessionLocked(sessionID string, event LiveEvent) bool {
-	hub.nextSequence++
-	sequence := hub.nextSequence
-	encoded, err := json.Marshal(event)
-	if err != nil {
-		return false
-	}
-	delivered := false
-	for _, subscriber := range hub.subscribers {
-		if subscriber.terminal != nil || subscriber.sessionID != sessionID {
-			continue
-		}
-		if len(subscriber.buffer)+1 > hub.config.MaxBufferEvents || subscriber.bytes+len(encoded) > hub.config.MaxBufferBytes {
-			subscriber.buffer = nil
-			subscriber.bytes = 0
-			hub.terminateSubscriberLocked(subscriber, ErrLiveOverflow)
-			continue
-		}
-		subscriber.buffer = append(subscriber.buffer, bufferedLiveEvent{
-			sequence: sequence, event: cloneLiveEvent(event), bytes: len(encoded), sessionScoped: true,
-		})
-		subscriber.bytes += len(encoded)
-		delivered = true
-		select {
-		case subscriber.wake <- struct{}{}:
-		default:
-		}
-	}
-	return delivered
-}
-
-func (hub *liveHub) emitToSession(sessionID string, event LiveEvent) bool {
-	return hub.emitToSessionAfter(sessionID, event, nil)
-}
-
-// emitToSessionAfter holds stream admission stable while before records any
-// durable state that the accepted enqueue covers.
-func (hub *liveHub) emitToSessionAfter(sessionID string, event LiveEvent, before func() bool) bool {
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	encoded, err := json.Marshal(event)
-	if err != nil {
-		return false
-	}
-	var targets []*liveSubscriber
-	for _, subscriber := range hub.subscribers {
-		if subscriber.terminal != nil || subscriber.sessionID != sessionID {
-			continue
-		}
-		if len(subscriber.buffer)+1 > hub.config.MaxBufferEvents || subscriber.bytes+len(encoded) > hub.config.MaxBufferBytes {
-			subscriber.buffer = nil
-			subscriber.bytes = 0
-			hub.terminateSubscriberLocked(subscriber, ErrLiveOverflow)
-			continue
-		}
-		targets = append(targets, subscriber)
-	}
-	if len(targets) == 0 || (before != nil && !before()) {
-		return false
-	}
-	hub.nextSequence++
-	sequence := hub.nextSequence
-	for _, subscriber := range targets {
-		subscriber.buffer = append(subscriber.buffer, bufferedLiveEvent{sequence: sequence, event: cloneLiveEvent(event), bytes: len(encoded), sessionScoped: true})
-		subscriber.bytes += len(encoded)
-		select {
-		case subscriber.wake <- struct{}{}:
-		default:
-		}
-	}
-	return true
 }
 
 // currentSession reports the member's current live session, if online.

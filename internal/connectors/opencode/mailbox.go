@@ -10,60 +10,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
-// mailboxWakeEvent is the private event the plugin turns into one native
-// prompt: the content-free unread summary and the wake kind. The plugin
-// chooses the native delivery for the kind; the bridge reports nothing back.
-type mailboxWakeEvent struct {
-	Prompt  string `json:"prompt"`
-	Content string `json:"content,omitempty"`
-	Kind    string `json:"kind"`
-}
-
-type wakeRoom interface {
-	connectorchat.OwnMemberReader
-	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
-	IsCurrentSession(uint64) bool
-}
-
-// runMailboxWakes passes each wake-up of the room's current session to
-// submit. A wake-up from a replaced session is dropped: the server wakes the
-// new session itself. It ends when the room closes or ctx ends.
-func runMailboxWakes(ctx context.Context, room wakeRoom, submit func(mailboxWakeEvent)) {
-	for {
-		wake, err := room.NextMailboxWake(ctx)
-		if err != nil {
-			return
-		}
-		if !room.IsCurrentSession(wake.Generation) {
-			continue
-		}
-		kind := "normal"
-		if wake.Kind == "priority" {
-			kind = "priority"
-		}
-		prompt := connectorchat.PrepareWakeFrom(ctx, room, wake)
-		if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
-			continue
-		}
-		if connectorchat.MailPaused(room) {
-			continue
-		}
-
-		if ctx.Err() != nil || !room.IsCurrentSession(wake.Generation) {
-			continue
-		}
-		submit(mailboxWakeEvent{Prompt: prompt.Summary, Content: prompt.Content, Kind: kind})
-	}
-}
-
-func encodeWake(encoder *bridgeEncoder, wake mailboxWakeEvent) error {
-	payload, err := json.Marshal(wake)
-	if err != nil {
-		return err
-	}
-	return encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "mailbox.wake", Payload: payload})
-}
-
 // opencodeProjectSettings is the policy used before a room is attached: the
 // documented defaults. It reads no file. The attached room's snapshot, which
 // config.changed refreshes, supplies the serving settings.

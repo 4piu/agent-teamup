@@ -36,14 +36,14 @@ func TestSnapshotRevisionCoversEveryRoomValue(t *testing.T) {
 
 	values := RoomValuesFrom(base)
 	mutations := []func(*RoomValues){
-		func(v *RoomValues) { v.WakeRetryMinMS++ }, func(v *RoomValues) { v.WakeRetryMaxMS++ },
+
 		func(v *RoomValues) { v.IdleTimeoutMS++ },
 		func(v *RoomValues) { v.MaxMessageBytes++ }, func(v *RoomValues) { v.MaxToolResultBytes++ },
-		func(v *RoomValues) { v.WakeInboxBytes++ },
+
 		func(v *RoomValues) { v.MaxAttachmentBytes++ }, func(v *RoomValues) { v.MaxMessageAttachments++ },
 		func(v *RoomValues) { v.ExcerptBytes++ }, func(v *RoomValues) { v.NormalDelayMS++ },
-		func(v *RoomValues) { v.LowDelayMS++ }, func(v *RoomValues) { v.AmendMS++ },
-		func(v *RoomValues) { v.MaxAmendments++ }, func(v *RoomValues) { v.ServiceChangeRatePerS++ },
+		func(v *RoomValues) { v.LowDelayMS++ },
+		func(v *RoomValues) { v.ServiceChangeRatePerS++ },
 		func(v *RoomValues) { v.ServiceChangeBurst++ }, func(v *RoomValues) { v.EventBatchWindowMS++ },
 	}
 	for i, mutate := range mutations {

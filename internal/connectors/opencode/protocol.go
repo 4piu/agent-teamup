@@ -23,9 +23,6 @@ import (
 )
 
 const (
-	QueueWakeRouteID = "opencode/queue-wake"
-	SteerWakeRouteID = "opencode/steer-wake"
-
 	bridgeProtocolVersion = 1
 	// The bridge carries whole model-facing results, so its frames are sized
 	// from the largest configurable result, not a separate fixed limit.
@@ -257,7 +254,6 @@ type persistentRoom interface {
 	EnsureConnected(context.Context) error
 	UpdateStatus(context.Context, localroom.AgentStatus) error
 	UpdateRuntime(context.Context, connectorchat.RuntimePatch) error
-	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
 	IsCurrentSession(uint64) bool
 }
 
@@ -535,18 +531,6 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 	bridge := &managedBridge{room: room, projectRoot: projectRoot}
 	var handlers sync.WaitGroup
 	defer func() { cancelBridge(); handlers.Wait() }()
-	handlers.Add(1)
-	go func() {
-		defer handlers.Done()
-		runMailboxWakes(connectorchat.Passive(bridgeCtx), room, func(wake mailboxWakeEvent) {
-			if err := encodeWake(encoder, wake); err != nil {
-				cancelBridge()
-				if closer, ok := input.(io.Closer); ok {
-					_ = closer.Close()
-				}
-			}
-		})
-	}()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err

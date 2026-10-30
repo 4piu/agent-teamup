@@ -100,12 +100,12 @@ func TestBootstrapEnvironmentPreservesCodexHomeButNotAmbientTeamupValues(t *test
 		"TEAMUP_FIXTURE_SECRET=do-not-pass", bootstrapFDEnvironment + "=99", "TEAMUP_WAKE_TRACE=1",
 	})
 	joined := strings.Join(environment, "\n")
-	for _, expected := range []string{"HOME=/home/test", "PATH=/bin", "CODEX_HOME=/private/codex", bootstrapFDEnvironment + "=3", "TEAMUP_WAKE_TRACE=1"} {
+	for _, expected := range []string{"HOME=/home/test", "PATH=/bin", "CODEX_HOME=/private/codex", bootstrapFDEnvironment + "=3"} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("bootstrap environment omitted %q: %q", expected, environment)
 		}
 	}
-	if strings.Contains(joined, "TEAMUP_FIXTURE_SECRET") || strings.Contains(joined, bootstrapFDEnvironment+"=99") {
+	if strings.Contains(joined, "TEAMUP_WAKE_TRACE") || strings.Contains(joined, "TEAMUP_FIXTURE_SECRET") || strings.Contains(joined, bootstrapFDEnvironment+"=99") {
 		t.Fatalf("bootstrap environment retained an ambient Teamup value: %q", environment)
 	}
 }

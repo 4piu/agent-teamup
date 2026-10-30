@@ -913,7 +913,6 @@ func (c *Controller) fail(err error) bool {
 	var controls map[string]chan controlOutcome
 	if first {
 		c.terminalErr = err
-		EmitWakeTrace(WakeTrace{Component: "claude-controller", Stage: "stream_failed", NativeThread: c.sessionID, Reason: streamFailure(err)})
 		controls = c.controls
 		c.controls = make(map[string]chan controlOutcome)
 		c.signalLocked()

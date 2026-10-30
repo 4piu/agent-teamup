@@ -9,11 +9,6 @@ import (
 )
 
 type Settings struct {
-	// WakeRetryMinMS and WakeRetryMaxMS bound the delay between automatic wake starts for a worker whose
-	// turn failed for a temporary reason: the first delay, and the ceiling it doubles up to. They are not the
-	// runtime's process-recovery backoff. Connectors read them each time a delay is computed.
-	WakeRetryMinMS int64 `json:"wake_retry_min_ms"`
-	WakeRetryMaxMS int64 `json:"wake_retry_max_ms"`
 	// IdleTimeoutMS is how long a server with no use stays up. The server
 	// reads it when it starts.
 	IdleTimeoutMS int64 `json:"idle_timeout_ms"`
@@ -29,9 +24,6 @@ type Settings struct {
 	// MaxToolResultBytes bounds every model-facing result; reads page by it
 	// and a new message must fit one result as encoded.
 	MaxToolResultBytes int64 `json:"max_tool_result_bytes"`
-	// WakeInboxBytes bounds complete unread content carried by an idle-start
-	// wake. Zero disables content wakes; MaxToolResultBytes remains the ceiling.
-	WakeInboxBytes int64 `json:"wake_inbox_bytes"`
 	// MaxAttachmentBytes bounds one attached file. A send over it fails with
 	// an error naming the limit.
 	MaxAttachmentBytes int64 `json:"max_attachment_bytes"`
@@ -49,14 +41,10 @@ type Settings struct {
 	// wakes by itself and only rides along with another wake.
 	LowDelayMS int64 `json:"low_delay_ms"`
 	// Delivery keys are applied live by each member's connector.
-	FetchIntervalMS  int64 `json:"fetch_interval_ms"`
-	LandMessageCount int64 `json:"land_message_count"`
-	LandMessageBytes int64 `json:"land_message_bytes"`
-	LandBatchBytes   int64 `json:"land_batch_bytes"`
-	// AmendMS postpones every earlier entry in the batch each time a later
-	// entry joins it, at most MaxAmendments times per entry.
-	AmendMS               int64 `json:"amend_ms"`
-	MaxAmendments         int64 `json:"max_amendments"`
+	FetchIntervalMS       int64 `json:"fetch_interval_ms"`
+	LandMessageCount      int64 `json:"land_message_count"`
+	LandMessageBytes      int64 `json:"land_message_bytes"`
+	LandBatchBytes        int64 `json:"land_batch_bytes"`
 	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
 	ServiceChangeBurst    int64 `json:"service_change_burst"`
 	EventBatchWindowMS    int64 `json:"event_batch_window_ms"`
@@ -80,11 +68,10 @@ const MaxAttachmentBytesCeiling = 1<<53 - 1
 
 func Defaults() Settings {
 	return Settings{
-		WakeRetryMinMS: 60000, WakeRetryMaxMS: 900000,
 		IdleTimeoutMS: 600000, DormantProbeIntervalMS: 2000, ConnectionTimeoutMS: 90000,
-		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, WakeInboxBytes: 8192, ExcerptBytes: 2048,
+		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 2048,
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
-		NormalDelayMS: 60000, LowDelayMS: 1800000, AmendMS: 20000, MaxAmendments: 3,
+		NormalDelayMS: 60000, LowDelayMS: 1800000,
 		FetchIntervalMS: 30000, LandMessageCount: 10, LandMessageBytes: 4096, LandBatchBytes: 49152,
 		ServiceChangeRatePerS: 100, ServiceChangeBurst: 500, EventBatchWindowMS: 100,
 		ReplyGraceMS: 60000,
@@ -113,15 +100,10 @@ func (s Settings) Validate() error {
 // interface; configuration files can name every refused key in one pass.
 func (s Settings) ValidationErrors() []error {
 	var problems []error
-	if s.WakeInboxBytes < 0 {
-		problems = append(problems, fmt.Errorf("wake_inbox_bytes must be at least 0"))
-	}
 	for _, field := range []struct {
 		name            string
 		value, min, max int64
 	}{
-		{"wake_retry_min_ms", s.WakeRetryMinMS, 1000, 3600000},
-		{"wake_retry_max_ms", s.WakeRetryMaxMS, 60000, 86400000},
 		{"idle_timeout_ms", s.IdleTimeoutMS, 10000, 86400000},
 		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
 		{"connection_timeout_ms", s.ConnectionTimeoutMS, 10000, 600000},
@@ -145,8 +127,6 @@ func (s Settings) ValidationErrors() []error {
 	}{
 		{"normal_delay_ms", s.NormalDelayMS, 0, 3600000},
 		{"land_message_count", s.LandMessageCount, 0, 100},
-		{"amend_ms", s.AmendMS, 0, 600000},
-		{"max_amendments", s.MaxAmendments, 0, 100},
 		{"event_batch_window_ms", s.EventBatchWindowMS, 0, 2000},
 		{"reply_grace_ms", s.ReplyGraceMS, 0, 604800000},
 	} {
@@ -165,9 +145,6 @@ func (s Settings) ValidationErrors() []error {
 	}
 	if minimum, ok := messagewire.MinimumSendReceiptBytes(s.MaxMessageBytes, s.MaxMessageAttachments); !ok || s.MaxToolResultBytes < minimum {
 		problems = append(problems, fmt.Errorf("max_tool_result_bytes must be at least %d to hold one message receipt with max_message_bytes of text and max_message_attachments files; raise it or lower one of the other two", minimum))
-	}
-	if s.WakeRetryMinMS > s.WakeRetryMaxMS {
-		problems = append(problems, fmt.Errorf("wake_retry_min_ms must not exceed wake_retry_max_ms"))
 	}
 	return problems
 }

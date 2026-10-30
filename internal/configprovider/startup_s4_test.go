@@ -116,7 +116,7 @@ func TestStartupDefectiveDismissedMemberFileIsRemoved(t *testing.T) {
 func TestRemovedKeysKeepExactMessages(t *testing.T) {
 	reasons := map[string]string{
 		"wake_reminder_interval_ms":   "was removed; there is no periodic reminder wake any more; delete the key",
-		"wake_coalesce_ms":            "was removed; replaced by normal_delay_ms, amend_ms and max_amendments",
+		"wake_coalesce_ms":            "was removed; replaced by normal_delay_ms",
 		"low_wake_after_ms":           "was removed; replaced by low_delay_ms (-1 means never)",
 		"watch_inline_observation_ms": "was removed; nothing used this setting; delete the key",
 		"watch_decision_deadline_ms":  "was removed; nothing used this setting; delete the key",

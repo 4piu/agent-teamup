@@ -21,7 +21,7 @@ const (
 // ReactionTools lists the reaction tools in registration order.
 var ReactionTools = []string{ToolReactAdd, ToolReactRemove, ToolReactions}
 
-const reactionNotice = " A reaction notifies and wakes no one, so it is no substitute for a reply someone has to act on."
+const reactionNotice = " A reaction lands with the recipient's next batch, so it is no substitute for a reply someone has to act on."
 
 var reactionDescriptions = map[string]string{
 	ToolReactAdd:    "Add your emoji reaction to a Teamup message: exactly one standard emoji, fully qualified (❤️ is U+2764 U+FE0F)." + reactionNotice + " Adding one already there changes nothing. Reuse the exact idempotency_key and fields after an uncertain response.",

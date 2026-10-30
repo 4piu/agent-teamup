@@ -105,7 +105,6 @@ type Connector struct {
 	managedStartError   error // published before managedReady closes
 	managedDeliveryRoom Room
 	managedLink         *managedLink
-	driver              WakeTarget
 	ownPort             *ownDeliveryPort
 	deliveryMethod      string
 	deliver             context.CancelFunc
@@ -148,24 +147,13 @@ type Connector struct {
 }
 
 func NewManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
-	return newManagedConnector(ctx, expectedSubject, factory, nil)
-}
-
-func NewManagedConnectorWithDriver(ctx context.Context, expectedSubject string, factory RoomFactory, driver WakeTarget) (*Connector, error) {
-	if driver == nil {
-		return nil, errors.New("Claude native wake-up driver is required")
-	}
-	connector, err := newManagedConnector(ctx, expectedSubject, factory, driver)
-	if err == nil {
-		connector.deliveryMethod = QueueMethodID
-	}
-	return connector, err
+	return newManagedConnector(ctx, expectedSubject, factory)
 }
 
 // NewBYOCConnector binds a Claude-owned stdio MCP process to the exact native
 // session ID supplied by Claude Code in that process's environment.
 func NewBYOCConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
-	connector, err := newManagedConnector(ctx, expectedSubject, factory, nil)
+	connector, err := newManagedConnector(ctx, expectedSubject, factory)
 	if err != nil {
 		return nil, err
 	}
@@ -188,12 +176,12 @@ func (connector *Connector) factoryContext() context.Context {
 	return connector.ctx
 }
 
-func newManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory, driver WakeTarget) (*Connector, error) {
+func newManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
 	canonical, err := canonicalSubject(expectedSubject)
 	if err != nil || canonical != expectedSubject || factory == nil {
 		return nil, errors.New("canonical manager-fenced Claude session and room factory are required")
 	}
-	return &Connector{ctx: ctx, expectedSubject: expectedSubject, factory: factory, driver: driver}, nil
+	return &Connector{ctx: ctx, expectedSubject: expectedSubject, factory: factory}, nil
 }
 
 func (connector *Connector) NewServer() *mcp.Server {
@@ -621,42 +609,6 @@ func (connector *Connector) startDeliveries(room Room) error {
 		connector.managedDeliveryRoom = room
 		return nil
 	}
-	if connector.driver == nil {
-		return nil
-	}
-	source, ok := room.(wakeSource)
-	if !ok {
-		return errNoWakeSource
-	}
-	target := connector.driver
-	connector.mu.Lock()
-	defer connector.mu.Unlock()
-	if connector.closed {
-		return errors.New("managed Claude connector is closed")
-	}
-	if connector.room != room || connector.stale {
-		return errors.New("Teamup room was detached before native delivery started")
-	}
-	if connector.deliver != nil {
-		return nil
-	}
-	if connector.pumpDone != nil {
-		select {
-		case <-connector.pumpDone:
-		default:
-			return errors.New("the previous Teamup delivery is still stopping; try again shortly")
-		}
-	}
-	deliveryCtx, cancel := context.WithCancel(connector.ctx)
-	pumpDone := make(chan struct{})
-	connector.deliver = cancel
-	connector.pumpDone = pumpDone
-	connector.deliverWG.Add(1)
-	go func() {
-		defer connector.deliverWG.Done()
-		defer close(pumpDone)
-		runWakes(deliveryCtx, source, target, connector.diagnostics)
-	}()
 	return nil
 }
 

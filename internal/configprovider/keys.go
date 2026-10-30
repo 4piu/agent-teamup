@@ -39,14 +39,11 @@ var specialKeys = []Key{
 }
 
 var settingMeanings = map[string]string{
-	"wake_retry_min_ms":         "First delay before retrying a wake that failed for a temporary reason.",
-	"wake_retry_max_ms":         "Longest delay between retries of a failed wake.",
 	"idle_timeout_ms":           "How long an unused room stays up before it stops.",
 	"dormant_probe_interval_ms": "How often a dormant connector looks for the room.",
 	"connection_timeout_ms":     "How long a silent connection stays online before the room closes it.",
 	"max_message_bytes":         "Largest message text, in UTF-8 bytes.",
 	"max_tool_result_bytes":     "Largest result shown to a model.",
-	"wake_inbox_bytes":          "Unread content carried by an idle-start wake; 0 turns content wakes off.",
 	"max_attachment_bytes":      "Largest attached file.",
 	"max_message_attachments":   "Most files one message may carry.",
 	"excerpt_bytes":             "Length of a message excerpt in history and in notices.",
@@ -56,8 +53,6 @@ var settingMeanings = map[string]string{
 	"land_message_count":        "Most newest messages shown per landing; 0 shows only a count.",
 	"land_message_bytes":        "Most UTF-8 body bytes shown per landed message.",
 	"land_batch_bytes":          "Largest complete encoded native landing request.",
-	"amend_ms":                  "Extra wait each later message adds to the batch.",
-	"max_amendments":            "Most times one message's wait can be extended.",
 	"service_change_rate_per_s": "Plugin resource changes accepted per second.",
 	"service_change_burst":      "Plugin resource changes accepted in one burst.",
 	"event_batch_window_ms":     "How long events are gathered into one batch.",
@@ -85,8 +80,13 @@ var OverrideKeys = []string{"normal_delay_ms", "low_delay_ms", "fetch_interval_m
 // unknown key. The first three predate this release; the nine after them were
 // loaded but never used by anything.
 var RemovedKeys = map[string]string{
+	"wake_retry_min_ms":           "was removed; connectors land mail themselves now, so there is no wake to retry; delete the key",
+	"wake_retry_max_ms":           "was removed; connectors land mail themselves now, so there is no wake to retry; delete the key",
+	"wake_inbox_bytes":            "was removed; landed mail replaces the wake summary; delete the key",
+	"amend_ms":                    "was removed; there are no wake amendments any more; delete the key",
+	"max_amendments":              "was removed; there are no wake amendments any more; delete the key",
 	"wake_reminder_interval_ms":   "was removed; there is no periodic reminder wake any more; delete the key",
-	"wake_coalesce_ms":            "was removed; replaced by normal_delay_ms, amend_ms and max_amendments",
+	"wake_coalesce_ms":            "was removed; replaced by normal_delay_ms",
 	"low_wake_after_ms":           "was removed; replaced by low_delay_ms (-1 means never)",
 	"watch_inline_observation_ms": "was removed; nothing used this setting; delete the key",
 	"watch_decision_deadline_ms":  "was removed; nothing used this setting; delete the key",

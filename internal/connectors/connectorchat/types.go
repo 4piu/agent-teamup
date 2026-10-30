@@ -81,7 +81,7 @@ type SendRequest struct {
 	RecipientMemberIDs []string                      `json:"recipient_member_ids"`
 	Text               string                        `json:"text"`
 	Format             string                        `json:"format,omitempty" jsonschema:"text/markdown or text/plain; defaults to text/markdown"`
-	Priority           string                        `json:"priority,omitempty" jsonschema:"urgent, normal or low; defaults to normal. Urgent requests best-effort steering; low waits for another wake/read or its due reminder"`
+	Priority           string                        `json:"priority,omitempty" jsonschema:"urgent, normal or low; defaults to normal. mail lands with the recipient's next batch"`
 	ReplyToMessageID   string                        `json:"reply_to_message_id,omitempty" jsonschema:"optional message ID to reply to; recipients and channel remain explicit"`
 	ReplyBy            *string                       `json:"reply_by,omitempty" jsonschema:"optional RFC 3339 reply deadline"`
 	ReplyWithinMS      *int64                        `json:"reply_within_ms,omitempty" jsonschema:"optional positive reply deadline duration in milliseconds"`

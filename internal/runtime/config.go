@@ -133,16 +133,6 @@ func DormantProbeIntervalStatus(start string) (time.Duration, bool, error) {
 	return time.Duration(resolved.config.Settings.DormantProbeIntervalMS) * time.Millisecond, false, nil
 }
 
-// WakeRetryBounds reads the project's wake_retry_min_ms and wake_retry_max_ms.
-func WakeRetryBounds(start string) (minimum, maximum time.Duration, err error) {
-	resolved, err := resolve(context.Background(), start)
-	if err != nil {
-		return 0, 0, err
-	}
-	values := resolved.config.Settings
-	return time.Duration(values.WakeRetryMinMS) * time.Millisecond, time.Duration(values.WakeRetryMaxMS) * time.Millisecond, nil
-}
-
 // setStoppedValue writes one settings.json key through the provider's
 // writer, under the lifecycle lock, and returns the resulting configuration.
 func setStoppedValue(ctx context.Context, start, key string, value any) (projectConfig, localruntime.Paths, error) {

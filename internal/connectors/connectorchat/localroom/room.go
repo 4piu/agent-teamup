@@ -83,11 +83,7 @@ type Room struct {
 	exitError     error
 	// Optional per-instance connection dependency for contract fixtures;
 	// existing tests using connectRoom remain supported.
-	connectSession func(context.Context, Options) (*http.Client, error)
-	// Pending wake hints are bounded independently for normal and priority.
-	// They belong to session, and are retired with it under mu.
-	normalWake          *connectorchat.MailboxWake
-	priorityWake        *connectorchat.MailboxWake
+	connectSession      func(context.Context, Options) (*http.Client, error)
 	mailboxReady        chan struct{}
 	delivery            *deliveryActor
 	diagnosticMu        sync.Mutex
@@ -394,7 +390,6 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	if !room.cursorSet {
 		room.eventCursor, room.cursorSet = snapshot.ThroughSequence, true
 	}
-	room.normalWake, room.priorityWake = nil, nil
 	if room.eventsCancel != nil {
 		room.eventsCancel()
 		room.eventsCancel = nil
@@ -761,7 +756,6 @@ func (room *Room) heartbeat(ctx context.Context) {
 				room.signalConnection(generation)
 			}
 			if err == nil {
-				room.replayPendingWakeReport(requestCtx)
 				err = room.putStatus(requestCtx)
 			}
 			cancel()
@@ -878,7 +872,6 @@ func (room *Room) markFenced(cause error) {
 	room.broadcastConnectionLocked()
 	room.terminal = cause
 	room.connected = false
-	room.normalWake, room.priorityWake = nil, nil
 	if room.fenced != nil {
 		close(room.fenced)
 	}

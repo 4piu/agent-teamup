@@ -652,18 +652,10 @@ func ensurePluginConfigActive(projectRoot, pluginID, configPath string) error {
 // CODEX_HOME it needs, plus the bootstrap descriptor. Anything else in the
 // core's environment would make plugin behaviour depend on how the core
 // happened to be started.
-//
-// Decision: TEAMUP_WAKE_TRACE passes through as well. Serves: the lost-wake
-// investigation can trace the session manager and the managed connectors it
-// starts, not only the server. Evidence: managed Claude workers missed wakes
-// with no plugin-side trace possible (2026-10-14). Alternative: a plugin
-// setting, which is new configuration for a diagnostic switch. Cost: one more
-// inherited variable, read only by diagnostics.
 func bootstrapEnvironment(environment []string) []string {
 	allowed := map[string]struct{}{
 		"HOME": {}, "PATH": {}, "LANG": {}, "LC_ALL": {}, "LC_CTYPE": {}, "TZ": {}, "TMPDIR": {},
 		"CODEX_HOME": {}, "XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_RUNTIME_DIR": {},
-		"TEAMUP_WAKE_TRACE": {},
 	}
 	result := make([]string, 0, len(allowed)+1)
 	for _, value := range environment {

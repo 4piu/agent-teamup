@@ -18,9 +18,6 @@ const (
 	InstallInvalid      InstallState = "invalid"
 )
 
-// QueueWakeBoundary describes submission, not a mailbox acknowledgment.
-const QueueWakeBoundary = "A content-free wake-up is submitted to this thread's native queue. This queued-only route does not start an idle turn, and submission is not proof the agent read its inbox."
-
 // NativeRoute is one native wake route recorded in the harness profile
 // evidence. It describes historical evidence, not a sender-selectable method.
 type NativeRoute struct {
@@ -60,10 +57,6 @@ var profileEvidence = ProfileEvidence{
 	Surface:          "root conversations with queued-only, content-free mailbox wake-ups",
 	EvidenceStatus:   "historical native profile only; mailbox wake-up not live-verified",
 	EvidenceDate:     "2026-09-20",
-	NativeRoutes: []NativeRoute{{
-		Route:           QueueWakeRouteID,
-		SuccessBoundary: QueueWakeBoundary,
-	}},
 }
 
 // Evidence returns an independent copy of the profile and its evidence limits.
