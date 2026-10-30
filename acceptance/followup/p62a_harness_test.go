@@ -201,6 +201,12 @@ func (c p62Cmd) text() string {
 	return *c.ResultText
 }
 
+// String prints the result text, not its pointer, wherever a case prints a
+// command with %v or %+v.
+func (c p62Cmd) String() string {
+	return fmt.Sprintf("{CommandID:%s State:%s ResultText:%q}", c.CommandID, c.State, c.text())
+}
+
 func (r *p62Room) waitCmd(member, id string, within time.Duration) p62Cmd {
 	r.f.t.Helper()
 	var cmd p62Cmd
