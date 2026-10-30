@@ -31,6 +31,14 @@ func (r *Repository) ensurePrivateChannelTx(ctx context.Context, tx *sql.Tx, rec
 	if _, err := tx.ExecContext(ctx, `INSERT INTO channel_cohort_members(channel_id,member_id,added_at_us) VALUES(?,?,?)`, id, recipient, now); err != nil {
 		return "", err
 	}
+	one := int64(1)
+	sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "channel.created", "channel", id, &one, nil)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE durable_events SET target_member_id=? WHERE sequence=?`, recipient, sequence); err != nil {
+		return "", fmt.Errorf("target private channel creation: %w", err)
+	}
 	return id, nil
 }
 

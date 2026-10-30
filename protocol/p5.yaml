@@ -62,4 +62,5 @@ schemas_deleted: [RoomActionsPage, RoomActionSent, RoomActionAcknowledged, Ackno
 events:
   "message.accepted": "a private_mail message goes only to its member's own streams (R-21): person streams attached as that member and agent streams of that member; never services, never other operators. Mechanism: durable_events.target_member_id = the channel's private_member_id on every event of a private-mail message (R-38)"
   "notice.created": "removed with the notice store (R-23)"
+  "channel.created": "kept; also appended by ensurePrivateChannelTx when a private_mail channel is created (R-19), in the same transaction and before the first message.accepted, with durable_events.target_member_id = the channel's member (R-38)"
   "message.read_state.updated": "kept (system/events.yaml). Appended in the same transaction as every receipt change: seen_at set, reply_state set to reminded, notified or replied. Carries the message's whole read_state array (documents.yaml ReadState); the same audience as the message"
