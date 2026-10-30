@@ -95,10 +95,10 @@ func TestStartupSweepFollowsTheTable(t *testing.T) {
 	if repository.MissingAttachmentFiles() != 1 {
 		t.Fatalf("missing = %d", repository.MissingAttachmentFiles())
 	}
-	if _, _, err := repository.OpenAttachment(room.ctx, lost.ID); !errors.Is(err, ErrAttachmentFileMissing) {
+	if _, _, err := repository.OpenAttachment(room.ctx, EventViewer{}, lost.ID); !errors.Is(err, ErrAttachmentFileMissing) {
 		t.Fatalf("lost file = %v", err)
 	}
-	if _, _, err := repository.OpenAttachment(room.ctx, removed.ID); !errors.Is(err, ErrAttachmentRemoved) {
+	if _, _, err := repository.OpenAttachment(room.ctx, EventViewer{}, removed.ID); !errors.Is(err, ErrAttachmentRemoved) {
 		t.Fatalf("removed file = %v", err)
 	}
 }
@@ -144,7 +144,7 @@ func TestChannelDeleteRemovesAttachments(t *testing.T) {
 	other := basicMessageRequest(room, "elsewhere", []string{room.boot.Human.ID})
 	other.Attachments = []StagedAttachment{stage(t, room, "b.log", []byte("b"))}
 	kept := mustSend(t, room, other)
-	current, err := room.repo.GetChannel(room.ctx, channel.Channel.ID)
+	current, err := room.repo.GetChannel(room.ctx, EventViewer{}, channel.Channel.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

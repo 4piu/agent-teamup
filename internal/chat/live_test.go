@@ -122,7 +122,7 @@ func TestLeaseAwarePresenceAndMultipleHumanSessions(t *testing.T) {
 	if err != nil || member.Online || member.Presence != "offline" {
 		t.Fatalf("expired-but-unreaped member projected online: %#v, %v", member, err)
 	}
-	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
+	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx, EventViewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 		if !found {
 			t.Fatal("live roster lost active agent")
 		}
-		durable, err := room.repo.ReadDurableSnapshot(room.ctx)
+		durable, err := room.repo.ReadDurableSnapshot(room.ctx, EventViewer{})
 		if err != nil {
 			t.Fatal(err)
 		}

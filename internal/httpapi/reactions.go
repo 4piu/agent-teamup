@@ -59,14 +59,14 @@ type reactorDocument struct {
 // listReactions pages a message's emoji summaries, or with emoji= that
 // emoji's reactors. A cursor from an earlier reaction state is refused with
 // 409 reactions_changed, and the client restarts from the first page.
-func (server *Server) listReactions(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+func (server *Server) listReactions(writer http.ResponseWriter, request *http.Request, caller session.Session, actor chat.Actor) {
 	if err := validateQuery(request, "emoji", "cursor", "limit"); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
 	query := request.URL.Query()
 	filter := chat.ReactionFilter{MessageID: request.PathValue("message_id"), Emoji: query.Get("emoji"),
-		Cursor: query.Get("cursor"), Viewer: actor.MemberID}
+		Cursor: query.Get("cursor"), Viewer: viewerFromSession(caller)}
 	if value := query.Get("limit"); value != "" {
 		limit, err := strconv.Atoi(value)
 		if err != nil {

@@ -54,7 +54,7 @@ func TestFullReadIsWholeAboveLoweredLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, err := reopened.GetMessage(room.ctx, sent.Message.ID)
+	message, err := reopened.GetMessageFor(room.ctx, EventViewer{}, sent.Message.ID)
 	if err != nil || len(message.ContentText) != 10000 {
 		t.Fatalf("full read under lowered limit = %d bytes, %v", len(message.ContentText), err)
 	}

@@ -51,7 +51,7 @@ func testSendAcknowledgmentsHTTP(t *testing.T, withFiles bool) {
 				t.Fatalf("acknowledgments = %+v", receipt.Acknowledgments)
 			}
 		}
-		message, err := f.api.repo.GetMessage(context.Background(), incoming.Message.ID)
+		message, err := f.api.repo.GetMessageFor(context.Background(), chat.EventViewer{}, incoming.Message.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

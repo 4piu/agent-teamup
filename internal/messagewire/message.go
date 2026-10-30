@@ -56,6 +56,7 @@ type Message struct {
 	ID                 string          `json:"id"`
 	AcceptedSequence   int64           `json:"accepted_sequence"`
 	SenderMemberID     string          `json:"sender_member_id"`
+	SenderLabel        string          `json:"sender_label,omitempty"`
 	ChannelID          string          `json:"channel_id"`
 	RecipientMemberIDs []string        `json:"recipient_member_ids"`
 	Content            Content         `json:"content"`

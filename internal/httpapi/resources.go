@@ -228,6 +228,7 @@ func (server *Server) updateProfile(writer http.ResponseWriter, request *http.Re
 }
 
 type channelDocument struct {
+	Kind        string `json:"kind"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -240,7 +241,7 @@ type channelDocument struct {
 }
 
 func channelToDocument(value chat.Channel) channelDocument {
-	return channelDocument{ID: value.ID, Name: value.Name, Description: value.Description,
+	return channelDocument{Kind: value.Kind, ID: value.ID, Name: value.Name, Description: value.Description,
 		Global: value.Global, Status: value.Status, Revision: value.Revision,
 		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
 		ArchivedAt: formatOptionalTime(value.ArchivedAt)}
@@ -257,8 +258,8 @@ type channelUpdateRequest struct {
 	Description      *string `json:"description,omitempty"`
 }
 
-func (server *Server) listChannels(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	values, err := server.repository.ListChannels(request.Context())
+func (server *Server) listChannels(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
+	values, err := server.repository.ListChannels(request.Context(), viewerFromSession(caller))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -297,8 +298,8 @@ func (server *Server) createChannel(writer http.ResponseWriter, request *http.Re
 	writeJSON(writer, status, channelToDocument(value.Channel))
 }
 
-func (server *Server) getChannel(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	value, err := server.repository.GetChannel(request.Context(), request.PathValue("channel_id"))
+func (server *Server) getChannel(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
+	value, err := server.repository.GetChannel(request.Context(), viewerFromSession(caller), request.PathValue("channel_id"))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -306,7 +307,7 @@ func (server *Server) getChannel(writer http.ResponseWriter, request *http.Reque
 	writeJSON(writer, http.StatusOK, channelToDocument(value))
 }
 
-func (server *Server) updateChannel(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+func (server *Server) updateChannel(writer http.ResponseWriter, request *http.Request, caller session.Session, actor chat.Actor) {
 	var body channelUpdateRequest
 	if err := decodeStrict(request, &body); err != nil {
 		writeError(writer, invalidRequest(err))
@@ -316,7 +317,7 @@ func (server *Server) updateChannel(writer http.ResponseWriter, request *http.Re
 		writeError(writer, invalidRequest(errors.New("expected_revision and at least one mutable field are required")))
 		return
 	}
-	current, err := server.repository.GetChannel(request.Context(), request.PathValue("channel_id"))
+	current, err := server.repository.GetChannel(request.Context(), viewerFromSession(caller), request.PathValue("channel_id"))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -378,8 +379,8 @@ type cohortUpdateRequest struct {
 	MemberIDs        []string `json:"member_ids"`
 }
 
-func (server *Server) getCohort(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	values, err := server.repository.GetChannelCohort(request.Context(), request.PathValue("channel_id"))
+func (server *Server) getCohort(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
+	values, err := server.repository.GetChannelCohort(request.Context(), viewerFromSession(caller), request.PathValue("channel_id"))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -409,8 +410,8 @@ type instructionUpdateRequest struct {
 	Text             *string `json:"text"`
 }
 
-func (server *Server) getInstruction(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	value, err := server.repository.GetInstruction(request.Context(), request.PathValue("channel_id"))
+func (server *Server) getInstruction(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
+	value, err := server.repository.GetInstruction(request.Context(), viewerFromSession(caller), request.PathValue("channel_id"))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -646,7 +647,7 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 }
 
 func (server *Server) getMessage(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
-	value, err := server.repository.GetMessageFor(request.Context(), actor.MemberID, request.PathValue("message_id"))
+	value, err := server.repository.GetMessageFor(request.Context(), viewerFromSession(snapshot), request.PathValue("message_id"))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -654,13 +655,13 @@ func (server *Server) getMessage(writer http.ResponseWriter, request *http.Reque
 	writeJSON(writer, http.StatusOK, messageToDocument(value))
 }
 
-func (server *Server) listMessages(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+func (server *Server) listMessages(writer http.ResponseWriter, request *http.Request, caller session.Session, actor chat.Actor) {
 	filter, err := messageFilterFromRequest(request)
 	if err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	filter.Viewer = actor.MemberID
+	filter.Viewer = viewerFromSession(caller)
 	page, err := server.repository.ListMessages(request.Context(), filter)
 	if err != nil {
 		writeError(writer, mapError(err))

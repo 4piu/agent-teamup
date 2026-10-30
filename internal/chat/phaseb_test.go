@@ -278,7 +278,7 @@ func TestCohortReplacementRejectsInvalidMemberAtomically(t *testing.T) {
 		t.Fatalf("invalid cohort member = %v", err)
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", 0, channel.ID)
-	unchanged, err := room.repo.GetChannel(room.ctx, channel.ID)
+	unchanged, err := room.repo.GetChannel(room.ctx, EventViewer{}, channel.ID)
 	if err != nil || unchanged.Revision != channel.Revision {
 		t.Fatalf("invalid cohort replacement partially advanced revision: %#v, %v", unchanged, err)
 	}
@@ -306,7 +306,7 @@ NULL, '/fixture/manifest.json', 1, 1, ?, ?, NULL)`, nowUS, nowUS); err != nil {
 		t.Fatal(err)
 	}
 
-	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
+	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx, EventViewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestDurableSnapshotUsesCanonicalActiveRosterAfterDismissalAndRejoin(t *test
 	mustPublishReadyAgent(t, room, agent)
 	check := func(memberID string, wantAgent bool) {
 		t.Helper()
-		snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
+		snapshot, err := room.repo.ReadDurableSnapshot(room.ctx, EventViewer{})
 		if err != nil {
 			t.Fatal(err)
 		}

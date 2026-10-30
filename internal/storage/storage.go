@@ -245,6 +245,9 @@ WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
 	for _, name := range names {
 		identifier := `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 		query := "SELECT EXISTS(SELECT 1 FROM main." + identifier + " LIMIT 1)"
+		if name == "members" {
+			query = "SELECT EXISTS(SELECT 1 FROM members WHERE kind <> 'system')"
+		}
 		var populated int
 		if err := db.QueryRowContext(ctx, query).Scan(&populated); err != nil {
 			return false, fmt.Errorf("inspect unbound application table %q: %w", name, err)

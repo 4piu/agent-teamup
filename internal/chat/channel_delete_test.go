@@ -69,13 +69,13 @@ func TestDeleteChannelWipesLocalHistoryAndConsumesCreateKey(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.GetChannel(room.ctx, channel.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := room.repo.GetChannel(room.ctx, EventViewer{}, channel.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted channel lookup: %v", err)
 	}
-	if _, err := room.repo.GetMessage(room.ctx, deleted.Message.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, deleted.Message.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted message lookup: %v", err)
 	}
-	message, err := room.repo.GetMessage(room.ctx, retained.Message.ID)
+	message, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, retained.Message.ID)
 	if err != nil || message.ReplyToMessageID != "" {
 		t.Fatalf("retained reply = %#v, %v", message, err)
 	}
@@ -168,7 +168,7 @@ func TestDeleteChannelBridgeBusyAndPostCommitFailure(t *testing.T) {
 		}); !errors.Is(err, ErrChannelBusy) {
 		t.Fatalf("bridge busy: %v", err)
 	}
-	if _, err := room.repo.GetChannel(room.ctx, channel.ID); err != nil {
+	if _, err := room.repo.GetChannel(room.ctx, EventViewer{}, channel.ID); err != nil {
 		t.Fatalf("busy delete changed channel: %v", err)
 	}
 	guard := &fixtureDeleteGuard{err: errors.New("fixture purge failure")}
@@ -181,7 +181,7 @@ func TestDeleteChannelBridgeBusyAndPostCommitFailure(t *testing.T) {
 	if !guard.committed || !guard.released {
 		t.Fatalf("failed guard commit/release = %v/%v", guard.committed, guard.released)
 	}
-	if _, err := room.repo.GetChannel(room.ctx, channel.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := room.repo.GetChannel(room.ctx, EventViewer{}, channel.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("post-commit channel should be gone: %v", err)
 	}
 }
@@ -300,7 +300,7 @@ BEGIN SELECT RAISE(ABORT, 'fixture delete fault'); END`); err != nil {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err == nil {
 		t.Fatal("delete unexpectedly committed despite event fault")
 	}
-	if _, err := room.repo.GetMessage(room.ctx, message.Message.ID); err != nil {
+	if _, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, message.Message.ID); err != nil {
 		t.Fatalf("event fault removed message: %v", err)
 	}
 	// Closing and the notice rolled back with the purge.

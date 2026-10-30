@@ -84,7 +84,7 @@ func mailboxCoreRooms(t *testing.T) (*Room, *chat.Repository, *atomic.Bool, func
 func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testing.T) {
 	ctx := context.Background()
 	room, repository, ready := mailboxCoreClient(t)
-	channels, err := repository.ListChannels(ctx)
+	channels, err := repository.ListChannels(ctx, chat.EventViewer{})
 	if err != nil || len(channels) != 1 {
 		t.Fatalf("channels = %+v, %v", channels, err)
 	}
@@ -244,7 +244,7 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 func TestNewSendReceiptFitsMCPNearEncodedLimit(t *testing.T) {
 	ctx := context.Background()
 	room, repository, _ := mailboxCoreClient(t)
-	channels, err := repository.ListChannels(ctx)
+	channels, err := repository.ListChannels(ctx, chat.EventViewer{})
 	if err != nil {
 		t.Fatal(err)
 	}

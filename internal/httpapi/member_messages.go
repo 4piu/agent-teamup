@@ -56,7 +56,7 @@ func (server *Server) listOwnMessages(writer http.ResponseWriter, request *http.
 		writeError(writer, invalidRequest(errors.New("order must be newest or omitted")))
 		return
 	}
-	page, err := server.repository.ListMemberMessages(request.Context(), chat.MemberMessageFilter{MemberID: memberID, AfterSequence: after, BeforeSequence: before, Limit: int(limit), Newest: len(order) == 1})
+	page, err := server.repository.ListMemberMessages(request.Context(), chat.MemberMessageFilter{Viewer: viewerFromSession(snapshot), MemberID: memberID, AfterSequence: after, BeforeSequence: before, Limit: int(limit), Newest: len(order) == 1})
 	if err != nil {
 		writeError(writer, mapError(err))
 		return

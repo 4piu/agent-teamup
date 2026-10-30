@@ -95,7 +95,7 @@ func (server *Server) listQuestionBatches(writer http.ResponseWriter, request *h
 		return
 	}
 	query := request.URL.Query()
-	filter := chat.QuestionBatchFilter{AnswererMemberID: memberID, State: query.Get("state")}
+	filter := chat.QuestionBatchFilter{Viewer: viewerFromSession(snapshot), AnswererMemberID: memberID, State: query.Get("state")}
 	if value := query.Get("after_sequence"); value != "" {
 		parsed, err := strconv.ParseInt(value, 10, 64)
 		if err != nil {

@@ -514,7 +514,7 @@ func TestInstructionEmptyTextUsesOrdinaryRevisionedUpdate(t *testing.T) {
 	if err != nil || cleared.Text != "" || cleared.Revision != set.Revision+1 {
 		t.Fatalf("cleared instruction = %#v, %v", cleared, err)
 	}
-	stored, err := room.repo.GetInstruction(room.ctx, channel.ID)
+	stored, err := room.repo.GetInstruction(room.ctx, EventViewer{}, channel.ID)
 	if err != nil || stored != cleared {
 		t.Fatalf("stored instruction = %#v, %v; want %#v", stored, err, cleared)
 	}

@@ -147,14 +147,14 @@ func TestQuestionBatchSendIsAtomicAndReplays(t *testing.T) {
 		t.Fatalf("changed batch under the same key = %v", err)
 	}
 	// Reading, replying and reacting leave it open.
-	if _, err := room.repo.GetMessageFor(room.ctx, room.boot.Human.ID, sent.Message.ID); err != nil {
+	if _, err := room.repo.GetMessageFor(room.ctx, EventViewer{MemberID: room.boot.Human.ID}, sent.Message.ID); err != nil {
 		t.Fatal(err)
 	}
 	reply := basicMessageRequest(room.roomFixture, "plain-reply", []string{room.asker.Member.ID})
 	reply.ReplyToMessageID = sent.Message.ID
 	mustSend(t, room.roomFixture, reply)
 	react(t, room.roomFixture, room.actor, ReactionAdd, sent.Message.ID, thumbsUp, "qa-react")
-	if current, _ := room.repo.GetMessage(room.ctx, sent.Message.ID); current.QuestionBatch.State != QuestionBatchOpen {
+	if current, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, sent.Message.ID); current.QuestionBatch.State != QuestionBatchOpen {
 		t.Fatalf("a read, reply or reaction closed the batch: %+v", current.QuestionBatch)
 	}
 }
@@ -169,7 +169,7 @@ func TestQuestionBatchSubmitAnswersAndReplies(t *testing.T) {
 	if result.State != QuestionBatchAnswered || result.ReplyStatus != ReplySent || result.ReplyMessageID == "" || result.Replayed {
 		t.Fatalf("submit = %+v", result)
 	}
-	message, err := room.repo.GetMessage(room.ctx, sent.Message.ID)
+	message, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, sent.Message.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestQuestionBatchSubmitAnswersAndReplies(t *testing.T) {
 		batch.Answers[0].QuestionID != "q1" || batch.Answers[1].QuestionID != "q2" {
 		t.Fatalf("answered batch = %+v", batch)
 	}
-	reply, err := room.repo.GetMessage(room.ctx, result.ReplyMessageID)
+	reply, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, result.ReplyMessageID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,13 +238,13 @@ func TestQuestionBatchAnswerNormalization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, _ := room.repo.GetMessage(room.ctx, id)
+	message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id)
 	answers := message.QuestionBatch.Answers
 	if answers[0].QuestionID != "m" || strings.Join(answers[0].ChoiceIDs, ",") != "x,z" || answers[0].Text != "  both  " ||
 		answers[1].QuestionID != "s" || answers[1].Text != "" {
 		t.Fatalf("normalized answers = %+v", answers)
 	}
-	reply, _ := room.repo.GetMessage(room.ctx, result.ReplyMessageID)
+	reply, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, result.ReplyMessageID)
 	if want := "Answers to your questions:\n\n1. Pick some\n   Choice: X, Z\n   Answer:\n  both  \n\n2. Pick one\n   Choice: R"; reply.ContentText != want {
 		t.Fatalf("reply text %q", reply.ContentText)
 	}
@@ -275,14 +275,14 @@ func TestQuestionBatchAuthorityAndArchive(t *testing.T) {
 	if _, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, id, "archived-submit", completeAnswers()); !errors.Is(err, ErrChannelArchived) {
 		t.Fatalf("submit in an archived channel = %v", err)
 	}
-	if message, _ := room.repo.GetMessage(room.ctx, id); message.QuestionBatch.State != QuestionBatchOpen {
+	if message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id); message.QuestionBatch.State != QuestionBatchOpen {
 		t.Fatalf("archived refusal changed the batch: %+v", message.QuestionBatch)
 	}
 	withdrawn, err := room.repo.WithdrawQuestionBatch(room.ctx, room.askerActor, id, "archived-withdraw")
 	if err != nil || withdrawn.State != QuestionBatchWithdrawn || withdrawn.ReplyStatus != "" {
 		t.Fatalf("withdraw in an archived channel = %+v, %v", withdrawn, err)
 	}
-	if message, _ := room.repo.GetMessage(room.ctx, id); message.QuestionBatch.State != QuestionBatchWithdrawn ||
+	if message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id); message.QuestionBatch.State != QuestionBatchWithdrawn ||
 		message.QuestionBatch.ClosedByMemberID != room.asker.Member.ID || message.QuestionBatch.Answers != nil {
 		t.Fatalf("withdrawn batch = %+v", message.QuestionBatch)
 	}
@@ -373,7 +373,7 @@ func TestQuestionBatchDismissals(t *testing.T) {
 		if _, err := room.repo.SubmitQuestionBatch(room.ctx, ActorFromSession(answerer.Issued.Session), id, "dismissed-submit", completeAnswers()); err == nil {
 			t.Fatal("a dismissed answerer submitted")
 		}
-		if message, _ := room.repo.GetMessage(room.ctx, id); message.QuestionBatch.State != QuestionBatchOpen {
+		if message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id); message.QuestionBatch.State != QuestionBatchOpen {
 			t.Fatalf("batch = %+v", message.QuestionBatch)
 		}
 		if withdrawn, err := room.repo.WithdrawQuestionBatch(room.ctx, room.actor, id, "withdraw-for-dismissed"); err != nil || withdrawn.State != QuestionBatchWithdrawn {
@@ -447,7 +447,7 @@ func TestQuestionBatchSizing(t *testing.T) {
 			if _, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, id, "big", answers); !errors.As(err, &limit) {
 				t.Fatalf("submit = %v", err)
 			}
-			if message, _ := room.repo.GetMessage(room.ctx, id); message.QuestionBatch.State != QuestionBatchOpen {
+			if message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id); message.QuestionBatch.State != QuestionBatchOpen {
 				t.Fatalf("rolled back batch = %+v", message.QuestionBatch)
 			}
 			assertCount(t, room.store.DB(), "SELECT count(*) FROM question_batch_requests", 0)
@@ -466,7 +466,7 @@ func TestQuestionBatchSizing(t *testing.T) {
 		if _, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, id, "long-reply", answers); !errors.As(err, &limit) {
 			t.Fatalf("submit = %v", err)
 		}
-		if message, _ := room.repo.GetMessage(room.ctx, id); message.QuestionBatch.State != QuestionBatchOpen {
+		if message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id); message.QuestionBatch.State != QuestionBatchOpen {
 			t.Fatalf("batch = %+v", message.QuestionBatch)
 		}
 		assertCount(t, room.store.DB(), "SELECT count(*) FROM messages WHERE reply_to_message_id = '"+id+"'", 0)

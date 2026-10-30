@@ -23,7 +23,7 @@ const (
 func TestReactionToolsAgainstCore(t *testing.T) {
 	ctx := context.Background()
 	room, repository, _, join := mailboxCoreRooms(t)
-	channels, err := repository.ListChannels(ctx)
+	channels, err := repository.ListChannels(ctx, chat.EventViewer{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -63,7 +63,7 @@ func (value Message) Document() messagewire.Message {
 	return messagewire.Message{ID: value.ID, Attachments: attachments, Reactions: reactions, QuestionBatch: batch,
 		Mentions:         mentionDocuments(value.Mentions),
 		AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
-		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
+		SenderMemberID: value.SenderMemberID, SenderLabel: value.SenderLabel, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
 		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority, Complete: value.Complete,
 		ReplyToMessageID: reply, ReplyBy: documentTime(value.ReplyBy), SelectorProvenance: value.SelectorProvenance,
 		CreatedAt: value.CreatedAt.UTC().Format(time.RFC3339Nano), Source: source, ReadState: states}

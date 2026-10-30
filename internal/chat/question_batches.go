@@ -104,6 +104,7 @@ type QuestionBatchResult struct {
 
 // QuestionBatchFilter selects one answerer's queue page.
 type QuestionBatchFilter struct {
+	Viewer           EventViewer
 	AnswererMemberID string
 	State            string
 	AfterSequence    int64
@@ -394,6 +395,9 @@ func (r *Repository) closeQuestionBatch(ctx context.Context, actor Actor, operat
 	}
 	var result QuestionBatchResult
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := readableMessage(ctx, tx, viewerFromActor(actor), messageID); err != nil {
+			return err
+		}
 		member, err := r.authorizeMessageSender(ctx, tx, actor)
 		if err != nil {
 			return err
@@ -638,14 +642,16 @@ func (r *Repository) ListQuestionBatches(ctx context.Context, filter QuestionBat
 		return QuestionBatchPage{}, err
 	}
 	defer tx.Rollback()
+	predicate, args := readableChannelSQL("c", filter.Viewer)
+	where := " AND EXISTS(SELECT 1 FROM messages m JOIN channels c ON c.channel_id=m.channel_id WHERE m.message_id=question_batches.message_id AND " + predicate + ")"
+	args = append([]any{filter.AnswererMemberID, filter.State}, args...)
 	page := QuestionBatchPage{Items: []Message{}, NextAfterSequence: filter.AfterSequence}
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM question_batches WHERE answerer_member_id = ? AND state = ?`,
-		filter.AnswererMemberID, filter.State).Scan(&page.Total); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM question_batches WHERE answerer_member_id = ? AND state = ?`+where, args...).Scan(&page.Total); err != nil {
 		return QuestionBatchPage{}, fmt.Errorf("count question batches: %w", err)
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT message_id, created_sequence FROM question_batches
-WHERE answerer_member_id = ? AND state = ? AND created_sequence > ? ORDER BY created_sequence LIMIT ?`,
-		filter.AnswererMemberID, filter.State, filter.AfterSequence, filter.Limit+1)
+WHERE answerer_member_id = ? AND state = ?`+where+` AND created_sequence > ? ORDER BY created_sequence LIMIT ?`,
+		append(args, filter.AfterSequence, filter.Limit+1)...)
 	if err != nil {
 		return QuestionBatchPage{}, fmt.Errorf("list question batches: %w", err)
 	}

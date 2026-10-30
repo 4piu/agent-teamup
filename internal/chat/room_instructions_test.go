@@ -184,7 +184,7 @@ func TestRoomInstructionsJoinRetryUsesCurrentContext(t *testing.T) {
 	if err != nil || attached.RoomInstructions != changed {
 		t.Fatalf("reattach=%+v %v", attached.RoomInstructions, err)
 	}
-	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
+	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx, EventViewer{})
 	if err != nil || snapshot.RoomInstructions != changed {
 		t.Fatalf("snapshot=%+v %v", snapshot.RoomInstructions, err)
 	}

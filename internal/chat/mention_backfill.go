@@ -119,7 +119,7 @@ func validateBackfillMapping(ctx context.Context, database queryer, mapping []Ba
 			return fmt.Errorf("%w: rule %q needs a full mem_ member_id", ErrInvalidRequest, rule.ID)
 		}
 		var exists int
-		if err := database.QueryRowContext(ctx, "SELECT 1 FROM members WHERE member_id = ?", rule.MemberID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		if err := database.QueryRowContext(ctx, "SELECT 1 FROM members WHERE member_id = ? AND kind<>'system'", rule.MemberID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: rule %q names no existing member", ErrInvalidRequest, rule.ID)
 		} else if err != nil {
 			return fmt.Errorf("validate backfill rule: %w", err)
@@ -285,7 +285,7 @@ func scanBackfillMessage(id string, sequence int64, created time.Time, text stri
 // computeBackfill scans every message accepted at or before through that
 // has no annotations yet, and returns the complete item list and its digest.
 func computeBackfill(ctx context.Context, database queryer, mapping []BackfillRule, through int64) ([]BackfillItem, string, error) {
-	rows, err := database.QueryContext(ctx, "SELECT member_id, display_name FROM members ORDER BY member_id")
+	rows, err := database.QueryContext(ctx, "SELECT member_id, display_name FROM members WHERE kind<>'system' ORDER BY member_id")
 	if err != nil {
 		return nil, "", fmt.Errorf("read members for backfill: %w", err)
 	}
@@ -301,8 +301,9 @@ func computeBackfill(ctx context.Context, database queryer, mapping []BackfillRu
 	if err := rows.Close(); err != nil {
 		return nil, "", err
 	}
+	predicate, _ := readableChannelSQL("c", EventViewer{})
 	rows, err = database.QueryContext(ctx, `SELECT m.message_id, m.accepted_sequence, m.created_at_us, m.content_text
-FROM messages m WHERE m.accepted_sequence <= ?
+FROM messages m JOIN channels c ON c.channel_id=m.channel_id WHERE `+predicate+` AND m.accepted_sequence <= ?
 AND NOT EXISTS (SELECT 1 FROM message_mentions mm WHERE mm.message_id = m.message_id)
 ORDER BY m.accepted_sequence`, through)
 	if err != nil {

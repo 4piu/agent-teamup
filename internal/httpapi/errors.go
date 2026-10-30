@@ -125,6 +125,8 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_reply_deadline", Message: deadline.Error(), Details: map[string]any{"reason": deadline.Reason}}
 	}
 	switch {
+	case errors.Is(err, chat.ErrTeamupMail):
+		return apiError{Status: http.StatusConflict, Code: "teamup_mail", Message: chat.ErrTeamupMail.Error()}
 	case errors.Is(err, chat.ErrBackfillPreviewChanged):
 		return apiError{Status: http.StatusConflict, Code: "backfill_preview_changed", Message: err.Error()}
 	case errors.Is(err, chat.ErrBackfillDigestMismatch):

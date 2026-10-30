@@ -1,0 +1,71 @@
+package chat
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+// ErrTeamupMail refuses an ordinary post to a member's own private mail.
+var ErrTeamupMail = errors.New("Messages from Teamup can't be answered.")
+
+// canReadChannel is the shared channel-kind rule. Each caller also retains
+// its existing room-channel rules.
+func canReadChannel(viewer EventViewer, channel Channel) bool {
+	return channel.Kind == "room" || channel.Kind == "private_mail" && viewer.Kind != ViewerService && viewer.MemberID != "" && channel.PrivateMemberID == viewer.MemberID
+}
+
+// alias is an internal, fixed SQL identifier, never request input.
+func readableChannelSQL(alias string, viewer EventViewer) (string, []any) {
+	if viewer.Kind == ViewerService || viewer.MemberID == "" {
+		return alias + ".kind = 'room'", nil
+	}
+	return "(" + alias + ".kind = 'room' OR " + alias + ".private_member_id = ?)", []any{viewer.MemberID}
+}
+
+func readableMessage(ctx context.Context, db queryer, viewer EventViewer, messageID string) error {
+	predicate, args := readableChannelSQL("c", viewer)
+	args = append([]any{messageID}, args...)
+	var exists int
+	err := db.QueryRowContext(ctx, `SELECT 1 FROM messages m JOIN channels c ON c.channel_id=m.channel_id WHERE m.message_id=? AND `+predicate, args...).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
+func readableChannel(ctx context.Context, db queryer, viewer EventViewer, channelID string) (Channel, error) {
+	channel, err := getChannelRow(db.QueryRowContext(ctx, channelSelect+" WHERE channel_id=?", channelID))
+	if err == nil && !canReadChannel(viewer, channel) {
+		return Channel{}, ErrNotFound
+	}
+	return channel, err
+}
+
+func viewerFromActor(actor Actor) EventViewer {
+	kind := ViewerPerson
+	if actor.Role == "agent" {
+		kind = ViewerAgent
+	}
+	if actor.Role == "service" {
+		kind = ViewerService
+	}
+	return EventViewer{MemberID: actor.MemberID, Kind: kind}
+}
+
+// Private channels cannot be administered by a room member or service.
+func mutableChannel(ctx context.Context, db queryer, channelID string) error {
+	channel, err := getChannelRow(db.QueryRowContext(ctx, channelSelect+" WHERE channel_id=?", channelID))
+	if err != nil {
+		return err
+	}
+	if channel.Kind != "room" {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func targetMessageEvent(ctx context.Context, tx *sql.Tx, messageID string, sequence int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE durable_events SET target_member_id=(SELECT c.private_member_id FROM messages m JOIN channels c ON c.channel_id=m.channel_id WHERE m.message_id=? AND c.kind='private_mail') WHERE sequence=?`, messageID, sequence)
+	return err
+}

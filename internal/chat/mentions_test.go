@@ -205,7 +205,7 @@ func TestMentionsReadCurrentNamesAndDeletedChannels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	read, err := room.repo.GetMessage(room.ctx, sent.Message.ID)
+	read, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, sent.Message.ID)
 	if err != nil || *read.Mentions[0].Name != "Hooman" || read.Mentions[0].State != "active" || read.Mentions[1].State != "archived" {
 		t.Fatalf("read = %+v, %v", read.Mentions, err)
 	}
@@ -214,7 +214,7 @@ func TestMentionsReadCurrentNamesAndDeletedChannels(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, archived.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
-	read, err = room.repo.GetMessage(room.ctx, sent.Message.ID)
+	read, err = room.repo.GetMessageFor(room.ctx, EventViewer{}, sent.Message.ID)
 	if err != nil || read.Mentions[1].State != "deleted" || read.Mentions[1].Name != nil || read.ContentText != text {
 		t.Fatalf("after delete = %+v, %v", read.Mentions, err)
 	}

@@ -39,7 +39,7 @@ func reactionMessage(t *testing.T, room *roomFixture, key string) string {
 
 func messageReactions(t *testing.T, room *roomFixture, viewer, messageID string) MessageReactions {
 	t.Helper()
-	message, err := room.repo.GetMessageFor(room.ctx, viewer, messageID)
+	message, err := room.repo.GetMessageFor(room.ctx, EventViewer{MemberID: viewer}, messageID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestReactionSummaryIsPerCallerOnlyInReactedByCaller(t *testing.T) {
 	if err != nil || len(page.Messages) == 0 || page.Messages[len(page.Messages)-1].Reactions.Sequence != human.Sequence {
 		t.Fatalf("inbox reactions = %+v, %v", page, err)
 	}
-	history, err := room.repo.ListMessages(room.ctx, MessageFilter{Viewer: agent.Member.ID, Limit: 10})
+	history, err := room.repo.ListMessages(room.ctx, MessageFilter{Viewer: EventViewer{MemberID: agent.Member.ID}, Limit: 10})
 	if err != nil || !history.Messages[len(history.Messages)-1].Reactions.Items[0].ReactedByCaller {
 		t.Fatalf("history reactions = %+v, %v", history, err)
 	}
@@ -469,7 +469,7 @@ func TestReactionIsAnEventWithoutMailboxChanges(t *testing.T) {
 	agent := mustAttachAgent(t, room, "reaction-agent")
 	sent := simplifiedSend(t, room, agent.Member.ID, "reaction-message", "urgent", "")
 	entries := queryCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries")
-	before, err := room.repo.GetMessage(room.ctx, sent.Message.ID)
+	before, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, sent.Message.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +482,7 @@ func TestReactionIsAnEventWithoutMailboxChanges(t *testing.T) {
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries"); got != entries {
 		t.Fatalf("mailbox entries %d, want %d", got, entries)
 	}
-	after, err := room.repo.GetMessage(room.ctx, sent.Message.ID)
+	after, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, sent.Message.ID)
 	if err != nil || fmt.Sprint(after.ReadState) != fmt.Sprint(before.ReadState) {
 		t.Fatalf("read state changed: %+v vs %+v, %v", after.ReadState, before.ReadState, err)
 	}

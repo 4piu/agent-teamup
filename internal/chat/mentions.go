@@ -117,9 +117,10 @@ func canonicalMentions(text string, spans []MentionSpan) (json.RawMessage, error
 func validateMentionTargetsTx(ctx context.Context, tx *sql.Tx, text string, spans []MentionSpan) error {
 	runes := []rune(text)
 	for index, span := range spans {
-		query := "SELECT 1 FROM members WHERE member_id = ?"
+		query := "SELECT 1 FROM members WHERE member_id = ? AND kind<>'system'"
 		if span.Kind == "channel" {
-			query = "SELECT 1 FROM channels WHERE channel_id = ?"
+			predicate, _ := readableChannelSQL("channels", EventViewer{})
+			query = "SELECT 1 FROM channels WHERE channel_id = ? AND " + predicate
 		}
 		var exists int
 		if err := tx.QueryRowContext(ctx, query, span.TargetID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {

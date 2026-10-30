@@ -226,7 +226,7 @@ func TestMentionBackfillApply(t *testing.T) {
 	if err != nil || result != (BackfillApplyResult{ThroughSequence: through, Digest: preview.Digest, AppliedSpans: 3, ChangedMessages: 2}) {
 		t.Fatalf("apply = %+v, %v", result, err)
 	}
-	message, err := room.repo.GetMessage(room.ctx, first)
+	message, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, first)
 	if err != nil || len(message.Mentions) != 2 || message.Mentions[0].Source != "backfill" || *message.Mentions[1].Name != "Codex-PM" {
 		t.Fatalf("message = %+v, %v", message.Mentions, err)
 	}

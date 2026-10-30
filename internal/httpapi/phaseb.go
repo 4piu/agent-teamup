@@ -54,7 +54,7 @@ func (server *Server) getProject(writer http.ResponseWriter, _ *http.Request, _ 
 }
 
 func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
-	durable, err := server.repository.ReadDurableSnapshot(request.Context())
+	durable, err := server.repository.ReadDurableSnapshot(request.Context(), viewerFromSession(caller))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -226,14 +226,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		watermark = currentWatermark
 	}
 	defer server.repository.UnregisterLive(registration)
-	kind := chat.ViewerPerson
-	switch auth.Role {
-	case session.RoleAgent:
-		kind = chat.ViewerAgent
-	case session.RoleService:
-		kind = chat.ViewerService
-	}
-	viewer := chat.EventViewer{MemberID: auth.ActingMemberID, Kind: kind}
+	viewer := viewerFromSession(auth)
 	if !server.beginStream() {
 		writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is not ready"})
 		return
@@ -543,4 +536,15 @@ func (server *Server) settingsFor(caller session.Session) settings.Snapshot {
 		return server.settingsSnapshotFor(caller.ActingMemberID)
 	}
 	return server.settingsSnapshot()
+}
+
+func viewerFromSession(s session.Session) chat.EventViewer {
+	kind := chat.ViewerPerson
+	switch s.Role {
+	case session.RoleAgent:
+		kind = chat.ViewerAgent
+	case session.RoleService:
+		kind = chat.ViewerService
+	}
+	return chat.EventViewer{MemberID: s.ActingMemberID, Kind: kind}
 }

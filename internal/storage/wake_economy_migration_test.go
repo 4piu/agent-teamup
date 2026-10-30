@@ -26,7 +26,7 @@ func TestWakeEconomyMigrationRenamesPriority(t *testing.T) {
 	if messagePriority != "urgent" || entryPriority != "urgent" {
 		t.Fatalf("migrated row = %q %q", messagePriority, entryPriority)
 	}
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 39)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 40)
 }
 
 func TestNotificationBatchMigrationDropsTheLowMarker(t *testing.T) {
@@ -54,5 +54,5 @@ func TestNotificationBatchMigrationDropsTheLowMarker(t *testing.T) {
 	if _, err := current.DB().Exec(`UPDATE mailbox_entries SET priority='normal'`); err == nil {
 		t.Fatal("mailbox entry identity triggers were lost")
 	}
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 39)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 40)
 }

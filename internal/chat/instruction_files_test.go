@@ -110,7 +110,7 @@ func TestChannelInstructionFilesFollowTheChannel(t *testing.T) {
 	if err := room.repo.SyncInstructions(room.ctx); err != nil {
 		t.Fatal(err)
 	}
-	got, err := room.repo.GetInstruction(room.ctx, channel.ID)
+	got, err := room.repo.GetInstruction(room.ctx, EventViewer{}, channel.ID)
 	if err != nil || got.Revision != 1 || got.Text != "channel policy" {
 		t.Fatalf("channel instruction = %+v, %v", got, err)
 	}
@@ -121,7 +121,7 @@ func TestChannelInstructionFilesFollowTheChannel(t *testing.T) {
 	if text, _ := room.files.Text(name); text != "second" {
 		t.Fatalf("file = %q", text)
 	}
-	current, err := room.repo.GetChannel(room.ctx, channel.ID)
+	current, err := room.repo.GetChannel(room.ctx, EventViewer{}, channel.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

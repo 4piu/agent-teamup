@@ -14,7 +14,7 @@ func TestSeenKeepsUnreadEligibilityAndFirstTime(t *testing.T) {
 	for _, read := range []func() error{
 		func() error { _, err := room.repo.ListInbox(room.ctx, agent.Member.ID, InboxFilter{}); return err },
 		func() error { _, err := room.repo.InboxSummary(room.ctx, agent.Member.ID); return err },
-		func() error { _, err := room.repo.GetMessage(room.ctx, first.Message.ID); return err },
+		func() error { _, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, first.Message.ID); return err },
 	} {
 		if err := read(); err != nil {
 			t.Fatal(err)
@@ -89,7 +89,7 @@ func TestSeenClosePreservesTimeAndStillNotifiesSender(t *testing.T) {
 	if _, err := dismissMember(room, room.actor, agent.Member.ID); err != nil {
 		t.Fatal(err)
 	}
-	message, err := room.repo.GetMessage(room.ctx, id)
+	message, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, id)
 	if err != nil || message.ReadState[0].State != EntryClosed || !message.ReadState[0].SeenAt.Equal(*items[0].SeenAt) {
 		t.Fatalf("closed=%#v, %v", message, err)
 	}

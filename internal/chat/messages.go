@@ -119,6 +119,9 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 
 	var result SendMessageResult
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
+		if _, err := readableChannel(ctx, tx, viewerFromActor(actor), prepared.request.ChannelID); err != nil {
+			return err
+		}
 		sender, err := r.authorizeMessageSender(ctx, tx, actor)
 		if err != nil {
 			return err
@@ -213,6 +216,13 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	if request.QuestionBatch != nil && request.QuestionBatch.AnswererMemberID == admission.sender.ID {
 		return SendMessageResult{}, fmt.Errorf("%w: the question batch answerer cannot be its sender", ErrInvalidRequest)
 	}
+	channel, err := readableChannel(ctx, tx, viewerFromActor(admission.actor), request.ChannelID)
+	if err != nil {
+		return SendMessageResult{}, err
+	}
+	if channel.Kind == "private_mail" {
+		return SendMessageResult{}, ErrTeamupMail
+	}
 	var channelStatus string
 	if err := tx.QueryRowContext(ctx, "SELECT status FROM channels WHERE channel_id = ?", request.ChannelID).Scan(&channelStatus); errors.Is(err, sql.ErrNoRows) {
 		return SendMessageResult{}, ErrNotFound
@@ -225,6 +235,16 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 		return SendMessageResult{}, err
 	}
 	if request.ReplyToMessageID != "" {
+		if err := readableMessage(ctx, tx, viewerFromActor(admission.actor), request.ReplyToMessageID); err != nil {
+			return SendMessageResult{}, err
+		}
+		var systemSender int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM messages m JOIN members s ON s.member_id=m.sender_member_id WHERE m.message_id=? AND s.kind='system'", request.ReplyToMessageID).Scan(&systemSender); err != nil {
+			return SendMessageResult{}, err
+		}
+		if systemSender != 0 {
+			return SendMessageResult{}, ErrTeamupMail
+		}
 		var exists int
 		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM messages WHERE message_id = ?", request.ReplyToMessageID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
 			return SendMessageResult{}, ErrNotFound
@@ -234,7 +254,7 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	}
 	for _, recipientID := range prepared.recipients {
 		var status string
-		err := tx.QueryRowContext(ctx, `SELECT status FROM members WHERE member_id = ?`, recipientID).Scan(&status)
+		err := tx.QueryRowContext(ctx, `SELECT status FROM members WHERE member_id = ? AND kind<>'system'`, recipientID).Scan(&status)
 		if errors.Is(err, sql.ErrNoRows) {
 			return SendMessageResult{}, ErrNotFound
 		}

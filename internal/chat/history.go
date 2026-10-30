@@ -21,15 +21,9 @@ type queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-// GetMessage and ListMessages intentionally do not accept Actor. R3 must
-// authenticate an active room member before exposing these room-wide reads.
-func (r *Repository) GetMessage(ctx context.Context, messageID string) (Message, error) {
-	return r.GetMessageFor(ctx, "", messageID)
-}
-
 // GetMessageFor reads one message for a member: its reactions say which
 // emoji that member reacted with. An empty viewer reads them as no one's.
-func (r *Repository) GetMessageFor(ctx context.Context, viewer, messageID string) (Message, error) {
+func (r *Repository) GetMessageFor(ctx context.Context, viewer EventViewer, messageID string) (Message, error) {
 	if err := identity.Validate(messageID, "msg"); err != nil {
 		return Message{}, ErrNotFound
 	}
@@ -38,7 +32,10 @@ func (r *Repository) GetMessageFor(ctx context.Context, viewer, messageID string
 		return Message{}, err
 	}
 	defer tx.Rollback()
-	message, err := loadMessage(ctx, tx, viewer, messageID, r.messageReadAfterEnvelope)
+	if err := readableMessage(ctx, tx, viewer, messageID); err != nil {
+		return Message{}, err
+	}
+	message, err := loadMessage(ctx, tx, viewer.MemberID, messageID, r.messageReadAfterEnvelope)
 	if err != nil {
 		return Message{}, err
 	}
@@ -126,6 +123,7 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 	}
 
 	query := messageSelect
+	predicate, visibilityArgs := readableChannelSQL("c", filter.Viewer)
 	var args []any
 	if filter.AtOrBeforeSequence != nil {
 		query += " WHERE m.accepted_sequence <= ?"
@@ -134,6 +132,8 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 		query += " WHERE m.accepted_sequence > ?"
 		args = append(args, filter.AfterSequence)
 	}
+	query += " AND EXISTS(SELECT 1 FROM channels c WHERE c.channel_id=m.channel_id AND " + predicate + ")"
+	args = append(args, visibilityArgs...)
 	if !filter.CreatedAtOrAfter.IsZero() {
 		query += " AND m.created_at_us >= ?"
 		args = append(args, filter.CreatedAtOrAfter.UTC().UnixMicro())
@@ -234,7 +234,7 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 		if messages[index].ReadState, err = loadReadState(ctx, database, messages[index].ID); err != nil {
 			return MessagePage{}, err
 		}
-		if messages[index].Reactions, err = loadMessageReactions(ctx, database, messages[index].ID, filter.Viewer); err != nil {
+		if messages[index].Reactions, err = loadMessageReactions(ctx, database, messages[index].ID, filter.Viewer.MemberID); err != nil {
 			return MessagePage{}, err
 		}
 		if messages[index].QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messages[index].ID); err != nil {
@@ -260,7 +260,8 @@ const messageSelect = `SELECT
 m.message_id, m.accepted_sequence, m.sender_member_id, m.channel_id,
 m.content_format, m.content_text, m.priority, m.reply_to_message_id,
 m.selector_provenance_json, m.correlation_id, m.created_at_us, m.reply_by_us,
-s.service_id, s.plugin_id, s.external_system, s.external_actor_ref
+s.service_id, s.plugin_id, s.external_system, s.external_actor_ref,
+(SELECT CASE WHEN kind='system' THEN display_name ELSE '' END FROM members WHERE member_id=m.sender_member_id)
 FROM messages m
 LEFT JOIN message_bridge_sources s ON s.message_id = m.message_id`
 
@@ -274,7 +275,7 @@ func scanMessage(row rowScanner) (Message, error) {
 		&message.ID, &message.AcceptedSequence, &message.SenderMemberID,
 		&message.ChannelID, &message.ContentFormat, &message.ContentText,
 		&message.Priority, &reply, &selector, &correlation, &createdAt, &replyBy,
-		&sourceServiceID, &sourcePluginID, &externalSystem, &externalActorRef,
+		&sourceServiceID, &sourcePluginID, &externalSystem, &externalActorRef, &message.SenderLabel,
 	); err != nil {
 		return Message{}, fmt.Errorf("scan message: %w", err)
 	}

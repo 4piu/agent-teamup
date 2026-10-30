@@ -27,7 +27,7 @@ func TestPersonEventVisibilityIncludesOtherMembersMessagesAndSeen(t *testing.T) 
 		}
 		id := result.Message.ID
 		// The existing person read sees channel messages between other members.
-		if _, err := room.repo.GetMessageFor(room.ctx, room.boot.Human.ID, id); err != nil {
+		if _, err := room.repo.GetMessageFor(room.ctx, EventViewer{MemberID: room.boot.Human.ID}, id); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)
@@ -114,7 +114,7 @@ func TestMemberEventVisibilityUsesCurrentChannels(t *testing.T) {
 		}
 	}
 	check(EventViewer{MemberID: a.Member.ID}, []string{globalID, currentID}, []string{outsideID})
-	updated, err := room.repo.GetChannel(room.ctx, current.ID)
+	updated, err := room.repo.GetChannel(room.ctx, EventViewer{}, current.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

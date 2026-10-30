@@ -340,7 +340,7 @@ func TestMemberRuntimeEvictionIsConsistentOnEveryMemberSurface(t *testing.T) {
 					check("list", member)
 				}
 			}
-			durable, err := room.repo.ReadDurableSnapshot(room.ctx)
+			durable, err := room.repo.ReadDurableSnapshot(room.ctx, EventViewer{})
 			if err != nil {
 				t.Fatal(err)
 			}

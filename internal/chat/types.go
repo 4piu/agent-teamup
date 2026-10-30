@@ -105,8 +105,9 @@ type LiveConfig struct {
 type MemberKind string
 
 const (
-	MemberHuman MemberKind = "human"
-	MemberAgent MemberKind = "agent"
+	MemberHuman  MemberKind = "human"
+	MemberAgent  MemberKind = "agent"
+	MemberSystem MemberKind = "system"
 )
 
 type MemberStatus string
@@ -167,15 +168,17 @@ type HumanStatus struct {
 }
 
 type Channel struct {
-	ID          string
-	Name        string
-	Description string
-	Global      bool
-	Status      string
-	Revision    int64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	ArchivedAt  time.Time
+	Kind            string
+	PrivateMemberID string
+	ID              string
+	Name            string
+	Description     string
+	Global          bool
+	Status          string
+	Revision        int64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	ArchivedAt      time.Time
 }
 
 // RoomInstructions is the current policy. Revision zero represents an absent
@@ -301,6 +304,7 @@ type Message struct {
 	ID                 string
 	AcceptedSequence   int64
 	SenderMemberID     string
+	SenderLabel        string
 	ChannelID          string
 	RecipientIDs       []string
 	ContentFormat      string
@@ -357,7 +361,7 @@ type MessageFilter struct {
 	MentionsMemberID string
 	// Viewer is the reading member, for each message's reactions; empty
 	// reads them as no one's.
-	Viewer string
+	Viewer EventViewer
 	// Text is a search query; only matching messages are listed, each with
 	// its SearchExcerpt.
 	Text string

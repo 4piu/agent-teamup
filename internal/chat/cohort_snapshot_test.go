@@ -25,7 +25,7 @@ func TestChannelCohortReadVersusDeleteUsesOneSnapshot(t *testing.T) {
 	}
 	read := make(chan result, 1)
 	go func() {
-		ids, err := room.repo.getChannelCohortSnapshot(room.ctx, channel.ID, func() { close(reached); <-release })
+		ids, err := room.repo.getChannelCohortSnapshot(room.ctx, EventViewer{}, channel.ID, func() { close(reached); <-release })
 		read <- result{ids, err}
 	}()
 	select {
@@ -47,7 +47,7 @@ func TestChannelCohortReadVersusDeleteUsesOneSnapshot(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("cohort read did not finish")
 	}
-	if _, err := room.repo.GetChannelCohort(room.ctx, channel.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := room.repo.GetChannelCohort(room.ctx, EventViewer{}, channel.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("post-delete cohort read=%v, want not found", err)
 	}
 }

@@ -73,8 +73,8 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	if err := reopened.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 39 {
-		t.Fatalf("migration count = %d, want 39", count)
+	if count != 40 {
+		t.Fatalf("migration count = %d, want 40", count)
 	}
 }
 
@@ -624,7 +624,7 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 				t.Fatal(err)
 			}
 			defer current.Close()
-			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 39)
+			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 40)
 			assertSingleText(t, current.DB(), "PRAGMA integrity_check", "ok")
 			assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 			assertSingleText(t, current.DB(), "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "compatibility-worker")
@@ -1318,7 +1318,7 @@ VALUES(?, ?, ?, 'acquisition', 1)`, owner.id, owner.mode, "binding-"+owner.id)
 		t.Fatal(err)
 	}
 	defer current.Close()
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 39)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 40)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM agent_members WHERE byoc_enrolled_at_us IS NOT NULL", 1)
 	// The backfilled value is a surrogate (the member's creation time).
 	assertSingleInt(t, current.DB(), "SELECT byoc_enrolled_at_us FROM agent_members WHERE member_id = '"+active+"'", 42)
@@ -1356,7 +1356,7 @@ status, issued_at_us, last_renewed_at_us, expires_at_us) VALUES('ses_00000000000
 	}
 	defer current.Close()
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM members WHERE authority_epoch <> 1", 0)
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM members WHERE authority_epoch = 1", 1)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM members WHERE authority_epoch = 1 AND kind <> 'system'", 1)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM logical_sessions WHERE member_epoch IS NOT NULL", 0)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM sqlite_schema WHERE name = 'report_grants'", 0)
 }

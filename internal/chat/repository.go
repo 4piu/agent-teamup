@@ -330,6 +330,11 @@ operation, payload_json
 	if err != nil {
 		return 0, fmt.Errorf("append %s event: %w", eventType, err)
 	}
+	if entityType == "message" {
+		if err := targetMessageEvent(ctx, tx, entityID, sequence); err != nil {
+			return 0, err
+		}
+	}
 	r.wroteEvent = true
 	return sequence, nil
 }

@@ -24,12 +24,13 @@ type ChannelCreateResult struct {
 	Replayed bool
 }
 
-func (r *Repository) GetChannel(ctx context.Context, channelID string) (Channel, error) {
-	return getChannelRow(r.store.DB().QueryRowContext(ctx, channelSelect+" WHERE channel_id = ?", channelID))
+func (r *Repository) GetChannel(ctx context.Context, viewer EventViewer, channelID string) (Channel, error) {
+	return readableChannel(ctx, r.store.DB(), viewer, channelID)
 }
 
-func (r *Repository) ListChannels(ctx context.Context) ([]Channel, error) {
-	rows, err := r.store.DB().QueryContext(ctx, channelSelect+" ORDER BY is_global DESC, name, channel_id")
+func (r *Repository) ListChannels(ctx context.Context, viewer EventViewer) ([]Channel, error) {
+	predicate, args := readableChannelSQL("channels", viewer)
+	rows, err := r.store.DB().QueryContext(ctx, channelSelect+" WHERE "+predicate+" ORDER BY is_global DESC, name, channel_id", args...)
 	if err != nil {
 		return nil, fmt.Errorf("list channels: %w", err)
 	}
@@ -154,6 +155,9 @@ func (r *Repository) UpdateChannelMetadata(
 	defer r.mu.Unlock()
 	var result Channel
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := mutableChannel(ctx, tx, channelID); err != nil {
+			return err
+		}
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
 			return err
 		}
@@ -205,6 +209,9 @@ func (r *Repository) ArchiveChannel(ctx context.Context, actor Actor, channelID 
 	defer r.mu.Unlock()
 	var result Channel
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := mutableChannel(ctx, tx, channelID); err != nil {
+			return err
+		}
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
 			return err
 		}
@@ -253,6 +260,9 @@ func (r *Repository) SetChannelCohort(
 	defer r.mu.Unlock()
 	var result CohortUpdate
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := mutableChannel(ctx, tx, channelID); err != nil {
+			return err
+		}
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
 			return err
 		}
@@ -316,17 +326,17 @@ WHERE channel_id = ? AND revision = ?`,
 	return result, err
 }
 
-func (r *Repository) GetChannelCohort(ctx context.Context, channelID string) ([]string, error) {
-	return r.getChannelCohortSnapshot(ctx, channelID, nil)
+func (r *Repository) GetChannelCohort(ctx context.Context, viewer EventViewer, channelID string) ([]string, error) {
+	return r.getChannelCohortSnapshot(ctx, viewer, channelID, nil)
 }
 
-func (r *Repository) getChannelCohortSnapshot(ctx context.Context, channelID string, afterChannel func()) ([]string, error) {
+func (r *Repository) getChannelCohortSnapshot(ctx context.Context, viewer EventViewer, channelID string, afterChannel func()) ([]string, error) {
 	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := getChannelTx(ctx, tx, channelID); err != nil {
+	if _, err := readableChannel(ctx, tx, viewer, channelID); err != nil {
 		return nil, err
 	}
 	if afterChannel != nil {
@@ -369,6 +379,9 @@ func (r *Repository) UpdateInstruction(
 	defer r.mu.Unlock()
 	var result Instruction
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := mutableChannel(ctx, tx, channelID); err != nil {
+			return err
+		}
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
 			return err
 		}
@@ -429,7 +442,10 @@ author_member_id = ?, updated_at_us = max(?, updated_at_us) WHERE channel_id = ?
 	return result, err
 }
 
-func (r *Repository) GetInstruction(ctx context.Context, channelID string) (Instruction, error) {
+func (r *Repository) GetInstruction(ctx context.Context, viewer EventViewer, channelID string) (Instruction, error) {
+	if _, err := readableChannel(ctx, r.store.DB(), viewer, channelID); err != nil {
+		return Instruction{}, err
+	}
 	instruction, err := scanInstructionRow(r.store.DB().QueryRowContext(ctx, instructionSelect+" WHERE channel_id = ?", channelID))
 	if err == nil {
 		r.hydrateInstruction(&instruction)
@@ -438,18 +454,19 @@ func (r *Repository) GetInstruction(ctx context.Context, channelID string) (Inst
 }
 
 const channelSelect = `SELECT channel_id, name, description, is_global, status,
-revision, created_at_us, updated_at_us, archived_at_us FROM channels`
+revision, created_at_us, updated_at_us, archived_at_us, kind, private_member_id FROM channels`
 
 func scanChannel(row rowScanner) (Channel, error) {
 	var channel Channel
-	var description sql.NullString
+	var description, privateMember sql.NullString
 	var global int
 	var created, updated int64
 	var archived sql.NullInt64
 	if err := row.Scan(&channel.ID, &channel.Name, &description, &global, &channel.Status,
-		&channel.Revision, &created, &updated, &archived); err != nil {
+		&channel.Revision, &created, &updated, &archived, &channel.Kind, &privateMember); err != nil {
 		return Channel{}, fmt.Errorf("scan channel: %w", err)
 	}
+	channel.PrivateMemberID = privateMember.String
 	channel.Description = description.String
 	channel.Global = global == 1
 	channel.CreatedAt = fromUnixMicro(created)

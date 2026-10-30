@@ -49,7 +49,7 @@ func TestOneCallReportsOnlyAfterSuccessfulOutputAndBeforeSessionClose(t *testing
 		t.Run(map[bool]string{false: "failed-output", true: "successful-output"}[success], func(t *testing.T) {
 			ctx := context.Background()
 			room, repo, _ := mailboxCoreClient(t)
-			channels, err := repo.ListChannels(ctx)
+			channels, err := repo.ListChannels(ctx, chat.EventViewer{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,7 +66,7 @@ func TestOneCallReportsOnlyAfterSuccessfulOutputAndBeforeSessionClose(t *testing
 			if (err == nil) != success {
 				t.Fatalf("onecall=%v", err)
 			}
-			message, err := repo.GetMessage(ctx, id)
+			message, err := repo.GetMessageFor(ctx, chat.EventViewer{}, id)
 			if err != nil || (message.ReadState[0].SeenAt != nil) != success {
 				t.Fatalf("seen=%#v %v", message, err)
 			}
@@ -77,7 +77,7 @@ func TestOneCallReportsOnlyAfterSuccessfulOutputAndBeforeSessionClose(t *testing
 func TestOnlyWholePresentationReportsSeenAndExcerptsOrFetchesDoNot(t *testing.T) {
 	ctx := context.Background()
 	room, repo, ready := mailboxCoreClient(t)
-	channels, err := repo.ListChannels(ctx)
+	channels, err := repo.ListChannels(ctx, chat.EventViewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestOnlyWholePresentationReportsSeenAndExcerptsOrFetchesDoNot(t *testing.T)
 	}
 	assertSeen := func(id string, want bool) {
 		t.Helper()
-		message, err := repo.GetMessage(ctx, id)
+		message, err := repo.GetMessageFor(ctx, chat.EventViewer{}, id)
 		if err != nil || (message.ReadState[0].SeenAt != nil) != want || message.ReadState[0].State != chat.EntryUnread {
 			t.Fatalf("seen=%#v %v", message, err)
 		}

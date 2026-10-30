@@ -33,7 +33,7 @@ func TestMemberMessagesReceiptIndependenceAndViewer(t *testing.T) {
 	if !page.HasMore || len(page.Messages) != 2 || page.Messages[0].ID != ids[3] {
 		t.Fatalf("page=%+v", page)
 	}
-	standard, err := room.repo.GetMessageFor(room.ctx, a.Member.ID, ids[3])
+	standard, err := room.repo.GetMessageFor(room.ctx, EventViewer{MemberID: a.Member.ID}, ids[3])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestMemberMessagesFullEnrichmentMatchesStandard(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		want, err := room.repo.GetMessageFor(room.ctx, a.Member.ID, msg.ID)
+		want, err := room.repo.GetMessageFor(room.ctx, EventViewer{MemberID: a.Member.ID}, msg.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -226,7 +226,7 @@ func TestMemberInstructionChangesCurrentSourcesAndCheckpoint(t *testing.T) {
 	if err != nil || empty.Changed == nil || len(empty.Changed) != 0 {
 		t.Fatalf("checkpoint=%+v %v", empty, err)
 	}
-	current, err := room.repo.GetChannel(room.ctx, ch.ID)
+	current, err := room.repo.GetChannel(room.ctx, EventViewer{}, ch.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

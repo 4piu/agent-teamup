@@ -216,8 +216,8 @@ func attachmentResponseType(entry chat.AttachmentEntry) (contentType, dispositio
 	}
 }
 
-func (server *Server) getAttachment(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	entry, file, err := server.repository.OpenAttachment(request.Context(), request.PathValue("attachment_id"))
+func (server *Server) getAttachment(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
+	entry, file, err := server.repository.OpenAttachment(request.Context(), viewerFromSession(caller), request.PathValue("attachment_id"))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
@@ -254,7 +254,7 @@ func (server *Server) listAttachments(writer http.ResponseWriter, request *http.
 		return
 	}
 	query := request.URL.Query()
-	filter := chat.AttachmentFilter{Order: query.Get("order"), ChannelID: query.Get("channel_id"), Cursor: query.Get("cursor")}
+	filter := chat.AttachmentFilter{Viewer: viewerFromSession(caller), Order: query.Get("order"), ChannelID: query.Get("channel_id"), Cursor: query.Get("cursor")}
 	if value := query.Get("limit"); value != "" {
 		limit, err := strconv.Atoi(value)
 		if err != nil {

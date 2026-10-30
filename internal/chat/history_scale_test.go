@@ -198,7 +198,7 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 		}
 		secondWave = append(secondWave, member)
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM members", 1+2*agentWaveSize)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM members WHERE kind<>'system'", 1+2*agentWaveSize)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", agentWaveSize, room.boot.Global.ID)
 
 	var cohortChannel Channel
@@ -228,13 +228,13 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 	if _, err := room.repo.ArchiveChannel(room.ctx, room.actor, archivedChannel.ID, archivedChannel.Revision); err != nil {
 		t.Fatal(err)
 	}
-	archived, err := room.repo.GetChannel(room.ctx, archivedChannel.ID)
+	archived, err := room.repo.GetChannel(room.ctx, EventViewer{}, archivedChannel.ID)
 	if err != nil || archived.Status != "archived" {
 		t.Fatalf("retained archived channel = %#v, %v", archived, err)
 	}
 
 	maximumInstruction := strings.Repeat("x", maxInstructionBytes)
-	channels, err := room.repo.ListChannels(room.ctx)
+	channels, err := room.repo.ListChannels(room.ctx, EventViewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 	})
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM channel_instructions", 129)
 	started := time.Now()
-	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
+	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx, EventViewer{})
 	if err != nil {
 		t.Fatal(err)
 	}

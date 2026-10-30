@@ -84,6 +84,9 @@ func (r *Repository) GetMember(ctx context.Context, memberID string) (Member, er
 	if err != nil {
 		return Member{}, err
 	}
+	if member.Kind == MemberSystem {
+		return Member{}, ErrNotFound
+	}
 	online, err := r.onlineMemberIDsLocked(ctx, r.store.DB())
 	if err != nil {
 		return Member{}, err
@@ -102,7 +105,7 @@ func (r *Repository) ListMembers(ctx context.Context) ([]Member, error) {
 }
 
 func (r *Repository) listMembersLocked(ctx context.Context, database queryer) ([]Member, error) {
-	rows, err := database.QueryContext(ctx, memberSelect+" WHERE m.status = 'active' ORDER BY m.created_at_us, m.member_id")
+	rows, err := database.QueryContext(ctx, memberSelect+" WHERE m.status = 'active' AND m.kind <> 'system' ORDER BY m.created_at_us, m.member_id")
 	if err != nil {
 		return nil, fmt.Errorf("list members: %w", err)
 	}
@@ -254,6 +257,13 @@ func (r *Repository) UpdateMemberDetails(
 	defer r.mu.Unlock()
 	var result Member
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		member, err := getMemberTx(ctx, tx, memberID, "")
+		if err != nil {
+			return err
+		}
+		if member.Kind == MemberSystem {
+			return ErrNotFound
+		}
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
 			return err
 		}

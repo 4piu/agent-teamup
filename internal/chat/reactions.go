@@ -87,7 +87,7 @@ type ReactionFilter struct {
 	Cursor    string
 	Limit     int
 	// Viewer is the reading member, for ReactedByCaller; empty for none.
-	Viewer string
+	Viewer EventViewer
 }
 
 // AddReaction adds the caller's emoji to a message. Adding one that is
@@ -125,6 +125,9 @@ func (r *Repository) changeReaction(ctx context.Context, actor Actor, operation 
 	}
 	var receipt ReactionReceipt
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := readableMessage(ctx, tx, viewerFromActor(actor), request.MessageID); err != nil {
+			return err
+		}
 		member, err := r.authorizeMessageSender(ctx, tx, actor)
 		if err != nil {
 			return err
@@ -305,6 +308,9 @@ func (r *Repository) readReactions(ctx context.Context, filter *ReactionFilter, 
 		return err
 	}
 	defer tx.Rollback()
+	if err := readableMessage(ctx, tx, filter.Viewer, filter.MessageID); err != nil {
+		return err
+	}
 	var exists int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE message_id = ?`, filter.MessageID).Scan(&exists); err != nil {
 		return fmt.Errorf("read reaction message: %w", err)
@@ -366,7 +372,7 @@ WHERE message_id = ? GROUP BY emoji`
 	}
 	for _, item := range read {
 		summary := item.summary
-		if err := fillReactionSummaryTx(ctx, database, filter.MessageID, filter.Viewer, &summary); err != nil {
+		if err := fillReactionSummaryTx(ctx, database, filter.MessageID, filter.Viewer.MemberID, &summary); err != nil {
 			return ReactionSummaryPage{}, err
 		}
 		page.Items = append(page.Items, summary)
@@ -452,7 +458,7 @@ func loadMessageReactions(ctx context.Context, database queryer, messageID, view
 	if err != nil || sequence == 0 {
 		return MessageReactions{Items: []ReactionSummary{}}, err
 	}
-	filter := ReactionFilter{MessageID: messageID, Limit: defaultHistoryLimit, Viewer: viewer}
+	filter := ReactionFilter{MessageID: messageID, Limit: defaultHistoryLimit, Viewer: EventViewer{MemberID: viewer}}
 	page, err := reactionSummaryPageTx(ctx, database, filter, sequence, nil)
 	if err != nil {
 		return MessageReactions{}, err

@@ -12,6 +12,7 @@ import (
 )
 
 type MemberMessageFilter struct {
+	Viewer         EventViewer
 	MemberID       string
 	AfterSequence  int64
 	BeforeSequence *int64
@@ -68,7 +69,9 @@ func (r *Repository) ListMemberMessages(ctx context.Context, filter MemberMessag
 	// Select envelopes through the same column/scanner contract as history.
 	columns := strings.SplitN(messageSelect, "\nFROM messages m", 2)[0]
 	from := strings.Replace(memberMessageFrom, "WHERE mr.recipient_member_id", "LEFT JOIN message_bridge_sources s ON s.message_id=m.message_id\nWHERE mr.recipient_member_id", 1)
-	args := []any{filter.MemberID, filter.AfterSequence, filter.MemberID}
+	predicate, visibilityArgs := readableChannelSQL("vc", filter.Viewer)
+	from += " AND EXISTS(SELECT 1 FROM channels vc WHERE vc.channel_id=m.channel_id AND " + predicate + ")"
+	args := append([]any{filter.MemberID, filter.AfterSequence, filter.MemberID}, visibilityArgs...)
 	if filter.BeforeSequence != nil {
 		from += " AND mr.accepted_sequence<?"
 		args = append(args, *filter.BeforeSequence)
@@ -111,7 +114,9 @@ func (r *Repository) SummarizeMemberMessages(ctx context.Context, memberID strin
 		return MemberMessageSummary{}, err
 	}
 	summary := MemberMessageSummary{ThroughSequence: after}
-	rows, err := r.store.DB().QueryContext(ctx, `SELECT m.priority,count(*),min(m.created_at_us),max(mr.accepted_sequence)`+memberMessageFrom+` GROUP BY m.priority`, memberID, after, memberID)
+	predicate, args := readableChannelSQL("vc", EventViewer{MemberID: memberID, Kind: ViewerAgent})
+	args = append([]any{memberID, after, memberID}, args...)
+	rows, err := r.store.DB().QueryContext(ctx, `SELECT m.priority,count(*),min(m.created_at_us),max(mr.accepted_sequence)`+memberMessageFrom+` AND EXISTS(SELECT 1 FROM channels vc WHERE vc.channel_id=m.channel_id AND `+predicate+`) GROUP BY m.priority`, args...)
 	if err != nil {
 		return summary, fmt.Errorf("summarize member messages: %w", err)
 	}
@@ -162,6 +167,7 @@ func (r *Repository) InstructionChangesAfter(ctx context.Context, memberID strin
 	if err := validateMemberMessageCursor(memberID, after); err != nil {
 		return result, err
 	}
+	predicate, visibilityArgs := readableChannelSQL("c", EventViewer{MemberID: memberID, Kind: ViewerAgent})
 	rows, err := r.store.DB().QueryContext(ctx, `SELECT e.event_type,e.affected_entity_id,max(e.sequence),
 CASE WHEN e.event_type='room.instructions.updated' THEN coalesce(ri.revision,0) ELSE ci.revision END,c.name
 FROM durable_events e
@@ -170,8 +176,8 @@ LEFT JOIN channels c ON e.event_type='channel.instructions.updated' AND c.channe
 LEFT JOIN channel_instructions ci ON ci.channel_id=c.channel_id
 WHERE e.sequence>? AND (e.event_type='room.instructions.updated' OR
 (e.event_type='channel.instructions.updated' AND c.status='active' AND (c.is_global=1 OR EXISTS(
-SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=c.channel_id AND cm.member_id=?))))
-GROUP BY e.event_type,e.affected_entity_id ORDER BY max(e.sequence)`, after, memberID)
+SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=c.channel_id AND cm.member_id=?)) AND `+predicate+`))
+GROUP BY e.event_type,e.affected_entity_id ORDER BY max(e.sequence)`, append([]any{after, memberID}, visibilityArgs...)...)
 	if err != nil {
 		return result, fmt.Errorf("read instruction changes: %w", err)
 	}

@@ -51,7 +51,7 @@ func TestMixedRecipientAdmissionIncludesOfflineAgentDelivery(t *testing.T) {
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events"); got != beforeEvents+1 {
 		t.Fatalf("events=%d want=%d", got, beforeEvents+1)
 	}
-	loaded, err := room.repo.GetMessage(room.ctx, result.Message.ID)
+	loaded, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, result.Message.ID)
 	if err != nil || !reflect.DeepEqual(loaded, result.Message) {
 		t.Fatalf("get=%#v err=%v want=%#v", loaded, err, result.Message)
 	}
@@ -507,7 +507,7 @@ func TestInboxListsUnreadAndAcknowledgesPerEntry(t *testing.T) {
 	if err != nil || len(empty.Messages) != 0 || empty.NextAfterSequence != third.Message.AcceptedSequence || empty.HasMore {
 		t.Fatalf("empty page = %#v, %v", empty, err)
 	}
-	loaded, err := room.repo.GetMessage(room.ctx, second.Message.ID)
+	loaded, err := room.repo.GetMessageFor(room.ctx, EventViewer{}, second.Message.ID)
 	if err != nil || len(loaded.ReadState) != 1 || loaded.ReadState[0].State != EntryAcknowledged {
 		t.Fatalf("read state after acknowledge = %#v, %v", loaded, err)
 	}

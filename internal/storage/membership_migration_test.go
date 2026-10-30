@@ -81,7 +81,7 @@ func TestMembershipMigrationRetiresDismissedAndBackfillsBindings(t *testing.T) {
 	assertSingleInt(t, db, "SELECT count(*) FROM agent_members WHERE retired_at_us = 5", 2)
 	assertSingleInt(t, db, "SELECT count(*) FROM agent_members WHERE retired_at_us IS NULL", 3)
 	assertSingleInt(t, db, "SELECT count(*) FROM members WHERE authority_epoch = 2", 2)
-	assertSingleInt(t, db, "SELECT count(*) FROM members WHERE authority_epoch = 1", 3)
+	assertSingleInt(t, db, "SELECT count(*) FROM members WHERE authority_epoch = 1 AND kind <> 'system'", 3)
 	assertSingleInt(t, db, `SELECT count(*) FROM member_dismissals WHERE kind = 'legacy' AND created_at_us = 5
 AND delivery_disposition = 'not_recorded' AND notice_disposition = 'not_recorded' AND epoch_before IS NULL`, 2)
 	rows, err := db.Query("SELECT dismissal_id FROM member_dismissals")

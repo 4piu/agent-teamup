@@ -8,7 +8,7 @@ import (
 
 func TestSnapshotAndEventCursorUseAllocatorWatermark(t *testing.T) {
 	room := newRoomFixture(t)
-	before, err := room.repo.ReadDurableSnapshot(room.ctx)
+	before, err := room.repo.ReadDurableSnapshot(room.ctx, EventViewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestSnapshotAndEventCursorUseAllocatorWatermark(t *testing.T) {
 	if allocated != before.ThroughSequence+1 {
 		t.Fatalf("allocated=%d before=%d", allocated, before.ThroughSequence)
 	}
-	after, err := room.repo.ReadDurableSnapshot(room.ctx)
+	after, err := room.repo.ReadDurableSnapshot(room.ctx, EventViewer{})
 	if err != nil || after.ThroughSequence != allocated {
 		t.Fatalf("snapshot=%+v err=%v", after, err)
 	}

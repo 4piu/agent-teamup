@@ -49,6 +49,9 @@ func (r *Repository) DeleteChannel(
 		return ErrChannelBusy
 	}
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := mutableChannel(ctx, tx, channelID); err != nil {
+			return err
+		}
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, true); err != nil {
 			return err
 		}
@@ -105,6 +108,9 @@ func (r *Repository) DeleteChannel(
 		}
 	}
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := mutableChannel(ctx, tx, channelID); err != nil {
+			return err
+		}
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, true); err != nil {
 			return err
 		}

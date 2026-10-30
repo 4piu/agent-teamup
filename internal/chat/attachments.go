@@ -324,11 +324,13 @@ func scanAttachmentEntry(row rowScanner) (AttachmentEntry, error) {
 }
 
 // GetAttachment returns one attachment and its message, removed or not.
-func (r *Repository) GetAttachment(ctx context.Context, id string) (AttachmentEntry, error) {
+func (r *Repository) GetAttachment(ctx context.Context, viewer EventViewer, id string) (AttachmentEntry, error) {
 	if err := identity.Validate(id, "att"); err != nil {
 		return AttachmentEntry{}, ErrNotFound
 	}
-	entry, err := scanAttachmentEntry(r.store.DB().QueryRowContext(ctx, attachmentEntrySelect+" WHERE a.attachment_id = ?", id))
+	predicate, args := readableChannelSQL("c", viewer)
+	args = append([]any{id}, args...)
+	entry, err := scanAttachmentEntry(r.store.DB().QueryRowContext(ctx, attachmentEntrySelect+" WHERE a.attachment_id = ? AND EXISTS(SELECT 1 FROM channels c WHERE c.channel_id=m.channel_id AND "+predicate+")", args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return AttachmentEntry{}, ErrNotFound
 	}
@@ -339,8 +341,8 @@ func (r *Repository) GetAttachment(ctx context.Context, id string) (AttachmentEn
 }
 
 // OpenAttachment opens a current attachment's file for reading.
-func (r *Repository) OpenAttachment(ctx context.Context, id string) (AttachmentEntry, *os.File, error) {
-	entry, err := r.GetAttachment(ctx, id)
+func (r *Repository) OpenAttachment(ctx context.Context, viewer EventViewer, id string) (AttachmentEntry, *os.File, error) {
+	entry, err := r.GetAttachment(ctx, viewer, id)
 	if err != nil {
 		return AttachmentEntry{}, nil, err
 	}
@@ -350,7 +352,7 @@ func (r *Repository) OpenAttachment(ctx context.Context, id string) (AttachmentE
 	file, err := os.Open(r.attachmentPath(id))
 	if errors.Is(err, fs.ErrNotExist) {
 		// A removal may have unlinked it after the read above.
-		if again, readErr := r.GetAttachment(ctx, id); readErr == nil && again.Removed {
+		if again, readErr := r.GetAttachment(ctx, viewer, id); readErr == nil && again.Removed {
 			return again, nil, ErrAttachmentRemoved
 		}
 		return entry, nil, ErrAttachmentFileMissing
@@ -375,9 +377,6 @@ func (r *Repository) RemoveAttachment(ctx context.Context, actor Actor, id strin
 	}
 	var entry AttachmentEntry
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
-		if err := r.authorizeRoomAdmin(ctx, tx, actor, true); err != nil {
-			return err
-		}
 		var err error
 		entry, err = scanAttachmentEntry(tx.QueryRowContext(ctx, attachmentEntrySelect+" WHERE a.attachment_id = ?", id))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -385,6 +384,12 @@ func (r *Repository) RemoveAttachment(ctx context.Context, actor Actor, id strin
 		}
 		if err != nil {
 			return fmt.Errorf("read attachment: %w", err)
+		}
+		if err := readableMessage(ctx, tx, viewerFromActor(actor), entry.MessageID); err != nil {
+			return err
+		}
+		if err := r.authorizeRoomAdmin(ctx, tx, actor, true); err != nil {
+			return err
 		}
 		if entry.Removed {
 			return nil
@@ -417,6 +422,7 @@ WHERE attachment_id = ?`, r.now().UnixMicro(), removedBy, id); err != nil {
 
 // AttachmentFilter selects the operator's file list.
 type AttachmentFilter struct {
+	Viewer    EventViewer
 	Order     string
 	ChannelID string
 	Limit     int
@@ -472,8 +478,8 @@ func (r *Repository) ListAttachments(ctx context.Context, filter AttachmentFilte
 	if filter.Order == attachmentOrderNewer {
 		key = "m.accepted_sequence"
 	}
-	where := " WHERE a.removed_at_us IS NULL"
-	var args []any
+	predicate, args := readableChannelSQL("c", filter.Viewer)
+	where := " WHERE a.removed_at_us IS NULL AND EXISTS(SELECT 1 FROM channels c WHERE c.channel_id=m.channel_id AND " + predicate + ")"
 	if filter.ChannelID != "" {
 		where += " AND m.channel_id = ?"
 		args = append(args, filter.ChannelID)

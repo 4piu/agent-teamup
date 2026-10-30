@@ -12,7 +12,7 @@ import (
 // view. It excludes message history and logical-session rows. Member is an
 // internal domain type; transport projection must remove its continuity and
 // session-derived fields and compose lease-aware live state separately.
-func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, error) {
+func (r *Repository) ReadDurableSnapshot(ctx context.Context, viewer EventViewer) (DurableSnapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -35,7 +35,7 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 		return DurableSnapshot{}, err
 	}
 
-	memberRows, err := tx.QueryContext(ctx, memberSelect+" WHERE m.status='active' ORDER BY m.created_at_us, m.member_id")
+	memberRows, err := tx.QueryContext(ctx, memberSelect+" WHERE m.status='active' AND m.kind<>'system' ORDER BY m.created_at_us, m.member_id")
 	if err != nil {
 		return DurableSnapshot{}, fmt.Errorf("read snapshot members: %w", err)
 	}
@@ -61,7 +61,8 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 		}
 	}
 
-	channelRows, err := tx.QueryContext(ctx, channelSelect+" ORDER BY is_global DESC, name, channel_id")
+	predicate, args := readableChannelSQL("channels", viewer)
+	channelRows, err := tx.QueryContext(ctx, channelSelect+" WHERE "+predicate+" ORDER BY is_global DESC, name, channel_id", args...)
 	if err != nil {
 		return DurableSnapshot{}, fmt.Errorf("read snapshot channels: %w", err)
 	}
@@ -77,9 +78,10 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 		return DurableSnapshot{}, err
 	}
 
+	predicate, args = readableChannelSQL("c", viewer)
 	cohortRows, err := tx.QueryContext(ctx, `SELECT c.channel_id, cm.member_id
 FROM channels c LEFT JOIN channel_cohort_members cm ON cm.channel_id = c.channel_id
-ORDER BY c.is_global DESC, c.name, c.channel_id, cm.member_id`)
+WHERE `+predicate+` AND (cm.member_id IS NULL OR cm.member_id IN (SELECT member_id FROM members WHERE kind<>'system')) ORDER BY c.is_global DESC, c.name, c.channel_id, cm.member_id`, args...)
 	if err != nil {
 		return DurableSnapshot{}, fmt.Errorf("read snapshot cohorts: %w", err)
 	}
@@ -104,7 +106,8 @@ ORDER BY c.is_global DESC, c.name, c.channel_id, cm.member_id`)
 		return DurableSnapshot{}, err
 	}
 
-	instructionRows, err := tx.QueryContext(ctx, instructionSelect+" ORDER BY channel_id")
+	predicate, args = readableChannelSQL("c", viewer)
+	instructionRows, err := tx.QueryContext(ctx, instructionSelect+" WHERE EXISTS(SELECT 1 FROM channels c WHERE c.channel_id=channel_instructions.channel_id AND "+predicate+") ORDER BY channel_id", args...)
 	if err != nil {
 		return DurableSnapshot{}, fmt.Errorf("read snapshot instructions: %w", err)
 	}
