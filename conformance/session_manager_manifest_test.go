@@ -43,15 +43,15 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	// §3 Registration): the session manager is a worker host reached through
 	// the /v1/hosts routes. The 26 operations of the old host stack are
 	// deleted, so the manifest declares none; it declares exactly the Claude
-	// Code, Codex and OpenCode adapters, in sorted order, and owns templates.json.
+	// Code, Codex, Copilot and OpenCode adapters, in sorted order, and owns templates.json.
 	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 0 {
 		t.Fatalf("session-manager plugin=%q operations=%d, want teamup.session-manager with none", manifest.PluginID, len(manifest.Operations))
 	}
 	adapters, _ := document["managed_adapters"].([]any)
-	if len(adapters) != 3 {
-		t.Fatalf("managed_adapters = %v, want exactly claude-stream-json, codex-app-server and opencode-service in P6-3", document["managed_adapters"])
+	if len(adapters) != 4 {
+		t.Fatalf("managed_adapters = %v, want exactly claude-stream-json, codex-app-server, copilot-acp and opencode-service in P6-2b", document["managed_adapters"])
 	}
-	for i, want := range [][3]string{{"claude-stream-json", "1", "claude-code-session-v1"}, {"codex-app-server", "1", "codex"}, {"opencode-service", "1", "opencode"}} {
+	for i, want := range [][3]string{{"claude-stream-json", "1", "claude-code-session-v1"}, {"codex-app-server", "1", "codex"}, {"copilot-acp", "1", "copilot"}, {"opencode-service", "1", "opencode"}} {
 		if a, _ := adapters[i].(map[string]any); a["adapter_id"] != want[0] || a["adapter_version"] != want[1] || a["subject_namespace"] != want[2] {
 			t.Fatalf("managed_adapters[%d] = %v, want %v", i, adapters[i], want)
 		}

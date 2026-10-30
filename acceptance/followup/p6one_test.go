@@ -79,7 +79,7 @@ func (f *fixture) installFakeHost(pluginID, name string, adapters ...string) *fa
 	if len(adapters) > 0 {
 		var list []map[string]any
 		for _, a := range adapters {
-			ns := map[string]string{"claude-stream-json": "claude-code-session-v1", "codex-app-server": "codex", "opencode-service": "opencode"}[a]
+			ns := map[string]string{"claude-stream-json": "claude-code-session-v1", "codex-app-server": "codex", "opencode-service": "opencode", "copilot-acp": "copilot"}[a]
 			list = append(list, map[string]any{"adapter_id": a, "adapter_version": "1", "subject_namespace": ns})
 		}
 		doc["managed_adapters"] = list

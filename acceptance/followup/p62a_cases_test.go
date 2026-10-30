@@ -464,12 +464,13 @@ func TestP62aK11Autocompact(t *testing.T) {
 
 // K-12: the capability report lists the Claude and Codex adapters with exactly
 // the values of interfaces/p6-2a.yaml (unchanged by P6-3, which adds the third
-// adapter, opencode-service, covered by O-14).
+// adapter, opencode-service, covered by O-14, and P6-2b the fourth, copilot-acp,
+// covered by CP-1).
 func TestP62aK12CapabilityReport(t *testing.T) {
 	r := newP62Room(t)
 	got := r.adapters()
-	if len(got) != 3 {
-		t.Fatalf("GET /v1/hosts lists claude-stream-json, codex-app-server and opencode-service: %+v", got)
+	if len(got) != 4 {
+		t.Fatalf("GET /v1/hosts lists claude-stream-json, codex-app-server, copilot-acp and opencode-service: %+v", got)
 	}
 	want := map[string][3]bool{"claude-stream-json": {false, false, true}, "codex-app-server": {true, true, true}}
 	for id, caps := range want {
@@ -495,7 +496,7 @@ func TestP62aK12CapabilityReport(t *testing.T) {
 		} `json:"hosts"`
 	}
 	r.f.do(http.MethodGet, "/v1/hosts", r.owner, nil).decode(t, &raw)
-	if len(raw.Hosts) == 1 && len(raw.Hosts[0].Report.Adapters) == 3 && (raw.Hosts[0].Report.Adapters[0].Adapter != "claude-stream-json" || raw.Hosts[0].Report.Adapters[1].Adapter != "codex-app-server" || raw.Hosts[0].Report.Adapters[2].Adapter != "opencode-service") {
+	if len(raw.Hosts) == 1 && len(raw.Hosts[0].Report.Adapters) == 4 && (raw.Hosts[0].Report.Adapters[0].Adapter != "claude-stream-json" || raw.Hosts[0].Report.Adapters[1].Adapter != "codex-app-server" || raw.Hosts[0].Report.Adapters[2].Adapter != "copilot-acp" || raw.Hosts[0].Report.Adapters[3].Adapter != "opencode-service") {
 		t.Errorf("adapters are in adapter_id order: %+v", raw.Hosts[0].Report.Adapters)
 	}
 }

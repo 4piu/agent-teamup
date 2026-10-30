@@ -1014,12 +1014,12 @@ func TestP63O13NoAutocompactLimit(t *testing.T) {
 	}
 }
 
-// O-14: the capability report lists all three adapters with p6-3.yaml's values.
+// O-14: the capability report lists all four adapters (Copilot added by P6-2b, see CP-1) with the interfaces' values.
 func TestP63O14CapabilityReport(t *testing.T) {
 	r := newP63Room(t)
 	got := r.adapters()
-	if len(got) != 3 {
-		t.Fatalf("GET /v1/hosts lists claude-stream-json, codex-app-server and opencode-service: %+v", got)
+	if len(got) != 4 {
+		t.Fatalf("GET /v1/hosts lists claude-stream-json, codex-app-server, copilot-acp and opencode-service: %+v", got)
 	}
 	type want struct {
 		compact, stop, model bool
@@ -1029,6 +1029,7 @@ func TestP63O14CapabilityReport(t *testing.T) {
 	for id, w := range map[string]want{
 		"claude-stream-json": {false, false, true, true, []string{"keep"}},
 		"codex-app-server":   {true, true, true, true, []string{"keep", "archive", "delete"}},
+		"copilot-acp":        {false, true, false, false, []string{"keep"}},
 		"opencode-service":   {true, true, true, false, []string{"keep", "delete"}},
 	} {
 		a := got[id]
