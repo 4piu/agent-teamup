@@ -122,7 +122,8 @@ test("P6 R-47: reconnect re-reads open commands without a worker.command hint", 
     const before = state.reads.length;
     state.items = [command("change_model")];
     await request.post(`${mock}/test/core-up`);
-    await page.getByRole("alert").filter({ hasText: "Disconnected." }).getByRole("button", { name: /Reconnect|Try again|Retry/ }).click();
+    // The core-up fixture restores the stream automatically; the disconnected
+    // alert can already be gone before a manual retry click.
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", { timeout: 15000 });
     await expect.poll(() => state.reads.length).toBeGreaterThan(before);
     const card = await openMemberCard(page, personRow(page, name));

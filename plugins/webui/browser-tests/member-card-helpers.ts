@@ -7,7 +7,11 @@ export const memberCard = (page: Page) => page.locator(".member-card, .member-sh
 export async function openMemberCard(page: Page, row: Locator): Promise<Locator> {
   const trigger = row.locator(".member-avatar-button");
   // Below 640 px the card is a sheet, which a tap or click opens; above it, hover opens a popover.
-  if (page.viewportSize()!.width < 640) await trigger.click(); else if (await page.evaluate(() => matchMedia("(hover: none)").matches)) await trigger.tap(); else await trigger.hover();
+  if (page.viewportSize()!.width < 640) await trigger.click(); else if (await page.evaluate(() => matchMedia("(hover: none)").matches)) await trigger.tap(); else {
+    // Escape leaves the pointer over the old trigger. Re-enter it deliberately.
+    await page.mouse.move(0, 0);
+    await trigger.hover();
+  }
   await expect(memberCard(page)).toBeVisible();
   if (page.viewportSize()!.width >= 640) await expect(memberCard(page)).toHaveAttribute("data-side", /./);
   return memberCard(page);
