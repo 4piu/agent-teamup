@@ -1,6 +1,6 @@
-// Package claudedriver serves host.md §8's authenticated managed link. Native
+// Package managedlink serves host.md §8's authenticated managed link. Native
 // calls and worker state stay in the actor reached through Handler.
-package claudedriver
+package managedlink
 
 import (
 	"bufio"

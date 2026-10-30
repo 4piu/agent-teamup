@@ -16,8 +16,11 @@ type Capabilities struct {
 	DefaultEffort      Effort
 	RemoveOptions      []string
 	Compact, AbortTurn bool
+	ChangeModel        bool
+	Autocompact        *AutocompactRange
 	Candidates         []Candidate
 }
+type AutocompactRange struct{ Min, Max int64 }
 type ModelChoice struct {
 	Model   string
 	Efforts []string
@@ -25,12 +28,13 @@ type ModelChoice struct {
 type Candidate struct{ Conversation, Title, Folder string }
 
 type Launch struct {
-	Subject  Subject
-	Folder   string
-	Template map[string]json.RawMessage
-	Model    string
-	Effort   Effort
-	Env      []string
+	Subject     Subject
+	Folder      string
+	Template    map[string]json.RawMessage
+	Model       string
+	Effort      Effort
+	Env         []string
+	Autocompact *int64
 }
 
 type EventKind int

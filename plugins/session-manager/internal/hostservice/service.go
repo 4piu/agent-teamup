@@ -16,7 +16,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudedriver"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/managedlink"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/worker"
@@ -99,19 +99,19 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	}
 	defer host.Close()
 	host.EnableAsyncDispatch()
-	link, err := claudedriver.Listen(ctx, socket, func(ctx context.Context, f claudedriver.Frame) claudedriver.Frame {
+	link, err := managedlink.Listen(ctx, socket, func(ctx context.Context, f managedlink.Frame) managedlink.Frame {
 		if f.Type == "hello" {
 			return helloResponse(ctx, host.Link, f)
 		}
 		if f.Type == "joined" {
 			_, _ = host.Link(ctx, f.MemberID, worker.ActorEvent{Connector: &worker.ConnectorState{Nonce: f.LaunchNonce, RoomJoined: true, Reachable: true}})
-			return claudedriver.Frame{}
+			return managedlink.Frame{}
 		}
 		if f.Type == "status" {
-			return claudedriver.Frame{}
+			return managedlink.Frame{}
 		}
 		_, e := host.Link(ctx, f.MemberID, worker.ActorEvent{Landing: &worker.Landing{Nonce: f.LaunchNonce, RequestID: f.RequestID, Prompt: f.Prompt}})
-		result := claudedriver.Frame{Type: "land_result", RequestID: f.RequestID, ReceiptState: "queued"}
+		result := managedlink.Frame{Type: "land_result", RequestID: f.RequestID, ReceiptState: "queued"}
 		if e != nil {
 			result.ReceiptState = "refused"
 			result.Reason = e.Error()
@@ -409,18 +409,18 @@ func claudeConfigDir() string {
 	return filepath.Join(home, ".claude")
 }
 
-func helloResponse(ctx context.Context, link func(context.Context, string, worker.ActorEvent) (worker.ActorView, error), f claudedriver.Frame) claudedriver.Frame {
+func helloResponse(ctx context.Context, link func(context.Context, string, worker.ActorEvent) (worker.ActorView, error), f managedlink.Frame) managedlink.Frame {
 	v, e := link(ctx, f.MemberID, worker.ActorEvent{})
 	if errors.Is(e, worker.ErrUnknownMember) {
-		return claudedriver.Frame{Type: "refused", Reason: "unknown_member"}
+		return managedlink.Frame{Type: "refused", Reason: "unknown_member"}
 	}
 	if e != nil {
 		log.Printf("Managed link closed: %v.", e)
-		return claudedriver.Frame{}
+		return managedlink.Frame{}
 	}
 	if v.Worker.LaunchNonce == nil || *v.Worker.LaunchNonce != f.LaunchNonce {
 		log.Print("Managed link refused: stale launch.")
-		return claudedriver.Frame{Type: "refused", Reason: "stale_launch"}
+		return managedlink.Frame{Type: "refused", Reason: "stale_launch"}
 	}
-	return claudedriver.Frame{Type: "welcome", Protocol: 1}
+	return managedlink.Frame{Type: "welcome", Protocol: 1}
 }

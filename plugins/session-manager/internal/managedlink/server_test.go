@@ -1,4 +1,4 @@
-package claudedriver
+package managedlink
 
 import (
 	"bufio"

@@ -1,6 +1,6 @@
 //go:build !linux
 
-package claudedriver
+package managedlink
 
 import (
 	"errors"

@@ -18,7 +18,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudedriver"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/managedlink"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/worker"
 	"github.com/google/uuid"
@@ -524,7 +524,7 @@ func TestHelloOperationalFailureDoesNotClaimUnknownMember(t *testing.T) {
 	logs := captureLog(t)
 	result := helloResponse(context.Background(), func(context.Context, string, worker.ActorEvent) (worker.ActorView, error) {
 		return worker.ActorView{}, context.Canceled
-	}, claudedriver.Frame{Type: "hello", MemberID: "member"})
+	}, managedlink.Frame{Type: "hello", MemberID: "member"})
 	if result.Type != "" {
 		t.Fatal("operational error generated protocol refusal", result)
 	}
@@ -541,7 +541,7 @@ func TestHelloOperationalFailureClosesSocketWithoutFrame(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "link.sock")
-	server, err := claudedriver.Listen(context.Background(), socket, func(ctx context.Context, f claudedriver.Frame) claudedriver.Frame {
+	server, err := managedlink.Listen(context.Background(), socket, func(ctx context.Context, f managedlink.Frame) managedlink.Frame {
 		return helloResponse(ctx, func(context.Context, string, worker.ActorEvent) (worker.ActorView, error) {
 			return worker.ActorView{}, errors.New("worker actor is closed")
 		}, f)
@@ -556,7 +556,7 @@ func TestHelloOperationalFailureClosesSocketWithoutFrame(t *testing.T) {
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(time.Second))
-	if err = json.NewEncoder(c).Encode(claudedriver.Frame{Type: "hello", Protocol: 1, MemberID: "member", LaunchNonce: strings.Repeat("a", 64)}); err != nil {
+	if err = json.NewEncoder(c).Encode(managedlink.Frame{Type: "hello", Protocol: 1, MemberID: "member", LaunchNonce: strings.Repeat("a", 64)}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := bufio.NewReader(c).ReadString('\n')
@@ -602,11 +602,11 @@ func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(time.Second))
-	json.NewEncoder(c).Encode(claudedriver.Frame{Type: "hello", Protocol: 1, MemberID: "member", LaunchNonce: nonce})
+	json.NewEncoder(c).Encode(managedlink.Frame{Type: "hello", Protocol: 1, MemberID: "member", LaunchNonce: nonce})
 	if _, err = bufio.NewReader(c).ReadString('\n'); err != nil {
 		t.Fatal(err)
 	}
-	json.NewEncoder(c).Encode(claudedriver.Frame{Type: "joined"})
+	json.NewEncoder(c).Encode(managedlink.Frame{Type: "joined"})
 	if result := receive(t, room.results); result.Outcome != "done" {
 		t.Fatal(result)
 	}
