@@ -123,5 +123,5 @@ for (const context of [null, {used_tokens:5000,window_tokens:null}]) test(`P6 R-
  await request.post(`${mock}/test/worker`,{data:{member_id:member,worker:{...record.worker,context},runtime:{...record.runtime,context:{used_tokens:160000,window_tokens:200000,historical:false,source:"fixture.report",observed_at:new Date().toISOString()}}}});
  await load(page);const card=await openMemberCard(page,personRow(page,name));
  if(context===null)await expect(fact(page,card,"Context")).toHaveCount(0);
- else {await expect(fact(page,card,"Context")).toContainText("5000 tokens");await expect(fact(page,card,"Context")).not.toContainText("80%");}
+ else {await expect(fact(page,card,"Context")).toContainText("5k tokens");await expect(fact(page,card,"Context")).not.toContainText("80%");}
 });
