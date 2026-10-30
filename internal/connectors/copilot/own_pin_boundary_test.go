@@ -19,6 +19,14 @@ import (
 // JavaScript imitation of the connector. The fake SDK exercises the generated
 // extension's actual pre-tool hook, chat.join request and native enqueue.
 func TestOwnPinBoundary(t *testing.T) {
+	testOwnPinModes(t, []string{"join_land", "same_pin", "changed_fresh", "changed_stale", "extra_epoch", "bad_generation", "invalid_id", "missing_fresh", "wrong_fresh", "stop_stderr", "stop_empty", "stop_late_stderr"})
+}
+
+func TestOwnSignalStopBoundary(t *testing.T) {
+	testOwnPinModes(t, []string{"stop_signal_term", "stop_signal_empty", "stop_signal_int", "stop_signal_async", "stop_signal_hunglog"})
+}
+
+func testOwnPinModes(t *testing.T, modes []string) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +35,7 @@ func TestOwnPinBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"join_land", "same_pin", "changed_fresh", "changed_stale", "extra_epoch", "bad_generation", "invalid_id", "missing_fresh", "wrong_fresh", "stop_stderr", "stop_empty", "stop_late_stderr"} {
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			trace := filepath.Join(root, "bridge.json")
@@ -49,7 +57,8 @@ const state={calls:[],logs:[]};
 const save=()=>fs.writeFileSync(process.env.P4E_PIN_RESULT,JSON.stringify(state)); save();
 export async function joinSession(options){
  const id="SESSION";
- const session={sessionId:id,on:()=>()=>{},log:async(text,options)=>{state.logs.push({text,...options});save();},send:async(input)=>{state.calls.push(input);save();}};
+ const session={sessionId:id,on:()=>()=>{},log:async(text,options)=>{if(process.env.P4E_PIN_MODE==="stop_signal_async")await new Promise(r=>setTimeout(r,40));state.logs.push({text,...options});save();if(process.env.P4E_PIN_MODE==="stop_signal_hunglog")await new Promise(()=>{});},send:async(input)=>{state.calls.push(input);save();}};
+ if(process.env.P4E_PIN_MODE.startsWith("stop_signal_"))setTimeout(()=>process.kill(process.pid,process.env.P4E_PIN_MODE==="stop_signal_int"?"SIGINT":"SIGTERM"),100);
  if(!process.env.P4E_PIN_MODE.startsWith("stop_")) setTimeout(async()=>{
   try{
    let permission;
@@ -82,8 +91,12 @@ export async function joinSession(options){
 			cmd := exec.CommandContext(ctx, node, plan.Changes[0].Path)
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(), "P4E_PIN_CHILD=1", "P4E_PIN_MODE="+mode, "P4E_PIN_TRACE="+trace, "P4E_PIN_RESULT="+result)
+			started := time.Now()
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("extension=%v %s", err, output)
+			}
+			if strings.HasPrefix(mode, "stop_signal_") && time.Since(started) > 3*time.Second {
+				t.Fatal("signal-driven shutdown exceeded bounded termination allowance")
 			}
 			raw, err := os.ReadFile(result)
 			if err != nil {
@@ -151,7 +164,7 @@ export async function joinSession(options){
 				if !containsLog("Teamup connector sent an invalid frame") {
 					t.Fatalf("invalid frame log=%s", raw)
 				}
-			case "stop_empty":
+			case "stop_empty", "stop_signal_empty":
 				if !containsLog("Teamup connector output closed unexpectedly") {
 					t.Fatalf("empty stop log=%s", raw)
 				}
@@ -194,11 +207,17 @@ func ownPinBridgeProcess() int {
 		return 2
 	}
 	if strings.HasPrefix(mode, "stop_") {
+		if strings.HasPrefix(mode, "stop_signal_") {
+			var goodbye Frame
+			if err := decoder.Decode(&goodbye); err != nil || goodbye.Kind != "goodbye" {
+				return 2
+			}
+		}
 		if mode == "stop_late_stderr" {
 			os.Stdout.Close()
 			time.Sleep(20 * time.Millisecond)
 		}
-		if mode != "stop_empty" {
+		if mode != "stop_empty" && mode != "stop_signal_empty" {
 			fmt.Fprintln(os.Stderr, "pin boundary diagnostic")
 		}
 		return 1

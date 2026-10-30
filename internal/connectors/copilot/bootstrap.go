@@ -461,14 +461,22 @@ function queueLanding(payload) {
 	output.WriteString("  }, canSayGoodbye ? 750 : 0);\n")
 	output.WriteString("  terminateTimer.unref();\n")
 	output.WriteString("}\n\n")
+	output.WriteString("let bridgeStopLog;\n")
+	output.WriteString("function reportBridgeStop() {\n")
+	output.WriteString("  if (!bridgeStopLog) bridgeStopLog = logError(bridgeDiagnostic ? \"Teamup connector stopped: \" + bridgeDiagnostic : \"Teamup connector output closed unexpectedly\");\n")
+	output.WriteString("  return bridgeStopLog;\n")
+	output.WriteString("}\n\n")
 	output.WriteString("function terminateExtension() {\n")
 	output.WriteString("  stopBridge();\n")
 	output.WriteString("  const forceExit = setTimeout(() => {\n")
 	output.WriteString("    bridge.kill(\"SIGKILL\");\n")
+	output.WriteString("    void reportBridgeStop();\n")
 	output.WriteString("    process.exit(0);\n")
 	output.WriteString("  }, 1500);\n")
-	output.WriteString("  forceExit.unref();\n")
-	output.WriteString("  bridge.once(\"exit\", () => process.exit(0));\n")
+	// Keep this bound referenced while a remote session.log is pending.
+	output.WriteString("  bridge.once(\"close\", () => {\n")
+	output.WriteString("    void reportBridgeStop().finally(() => { clearTimeout(forceExit); process.exit(0); });\n")
+	output.WriteString("  });\n")
 	output.WriteString("}\n\n")
 	output.WriteString("writeFrame({\n")
 	output.WriteString("  version: 2,\n")
@@ -574,7 +582,7 @@ function queueLanding(payload) {
 	// Child close follows exit and closure of every stdio stream. Collect stderr
 	// through that boundary, including bytes arriving after stdout EOF.
 	output.WriteString("bridge.once(\"close\", () => {\n")
-	output.WriteString("  void logError(bridgeDiagnostic ? \"Teamup connector stopped: \" + bridgeDiagnostic : \"Teamup connector output closed unexpectedly\");\n")
+	output.WriteString("  void reportBridgeStop();\n")
 	output.WriteString("});\n\n")
 
 	output.WriteString("session.on(\"assistant.turn_start\", (event) => { if (event?.type === \"assistant.turn_start\" && event.agentId === undefined) publishNativeSignal(\"working\"); });\n")
