@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -133,14 +132,14 @@ type inboxPageDocument struct {
 func TestInboxObserveFalseIsNeutralAndHasOrdinaryResponseShape(t *testing.T) {
 	f := newMailboxAPIFixture(t)
 	message := admitMailboxMessage(t, f, "observe-false")
-	coverage := func() sql.NullInt64 {
-		var value sql.NullInt64
-		if err := f.api.store.DB().QueryRow(`SELECT wake_covered_at_us FROM mailbox_entries WHERE message_id=? AND recipient_member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
+	mailboxState := func() string {
+		var value string
+		if err := f.api.store.DB().QueryRow(`SELECT state FROM mailbox_entries WHERE message_id=? AND recipient_member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
 	}
-	before := coverage()
+	before := mailboxState()
 	response := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?limit=100&observe=false", "", f.agentHandle, nil)
 	var raw map[string]json.RawMessage
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &raw) != nil {
@@ -149,30 +148,30 @@ func TestInboxObserveFalseIsNeutralAndHasOrdinaryResponseShape(t *testing.T) {
 	if _, present := raw["wake_budget"]; present {
 		t.Fatalf("retired wake_budget returned: %s", response.Body.String())
 	}
-	if coverage() != before {
-		t.Fatalf("non-observing read changed coverage: before=%+v after=%+v", before, coverage())
+	if mailboxState() != before {
+		t.Fatalf("non-observing read changed mailbox state: before=%+v after=%+v", before, mailboxState())
 	}
 	ordinary := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?observe=true", "", f.agentHandle, nil)
-	if ordinary.Code != http.StatusOK || coverage() != before {
-		t.Fatalf("ordinary observation changed: %d %s coverage=%+v", ordinary.Code, ordinary.Body.String(), coverage())
+	if ordinary.Code != http.StatusOK || mailboxState() != before {
+		t.Fatalf("ordinary observation changed: %d %s state=%+v", ordinary.Code, ordinary.Body.String(), mailboxState())
 	}
 }
 
 func TestInboxObserveValidationHasNoEffect(t *testing.T) {
 	f := newMailboxAPIFixture(t)
 	message := admitMailboxMessage(t, f, "observe-invalid")
-	coverage := func() sql.NullInt64 {
-		var value sql.NullInt64
-		if err := f.api.store.DB().QueryRow(`SELECT wake_covered_at_us FROM mailbox_entries WHERE message_id=? AND recipient_member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
+	mailboxState := func() string {
+		var value string
+		if err := f.api.store.DB().QueryRow(`SELECT state FROM mailbox_entries WHERE message_id=? AND recipient_member_id=?`, message.Message.ID, f.agentMember).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
 	}
-	before := coverage()
+	before := mailboxState()
 	for _, value := range []string{"0", "TRUE", "false&observe=false"} {
 		response := f.api.request(http.MethodGet, "/v1/members/"+f.agentMember+"/inbox?observe="+value, "", f.agentHandle, nil)
-		if response.Code != http.StatusBadRequest || coverage() != before {
-			t.Fatalf("observe=%q status=%d body=%s coverage=%+v", value, response.Code, response.Body.String(), coverage())
+		if response.Code != http.StatusBadRequest || mailboxState() != before {
+			t.Fatalf("observe=%q status=%d body=%s state=%+v", value, response.Code, response.Body.String(), mailboxState())
 		}
 	}
 }

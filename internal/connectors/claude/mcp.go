@@ -106,7 +106,6 @@ type Connector struct {
 	managedDeliveryRoom Room
 	managedLink         *managedLink
 	ownPort             *ownDeliveryPort
-	deliveryMethod      string
 	deliver             context.CancelFunc
 	deliverWG           sync.WaitGroup
 	byoc                bool

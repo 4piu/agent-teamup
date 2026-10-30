@@ -190,5 +190,5 @@ func TestP4dOwnRemovedWakeAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = body // Managed wake/drain source remains valid behind managedMode (§4.2).
+	_ = body // The generated plugin remains valid in both modes.
 }

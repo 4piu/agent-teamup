@@ -105,28 +105,6 @@ func runWakeFixture(t *testing.T, wakes string, expectedCalls int, env ...string
 	return runWakeSourceFixture(t, wakeFakeConnector, wakeDriver, wakes, expectedCalls, env...)
 }
 
-// The managed host still uses the predecessor wake route until P6-3. These
-// fixtures deliberately attach through its managed RPC rather than own join.
-func managedWakeSources(connector, driver string) (string, string) {
-	connector = strings.Replace(connector, `else if (frame.method === "chat.join") {`, `else if (frame.method === "bridge.identity") {`, 1)
-	connector = strings.Replace(connector, `reply(frame.id, { outcome: "joined_ready", member_id: "mem_open", authority_epoch: 1, enrollment_revision: 1, replayed: false, access: "push", presence_scope: "extension_instance" });`, `reply(frame.id, { member_id: "mem_open", authority_epoch: 1, native_subject: "ses_0123456789abcdefghijklmnop" });`, 1)
-	driver = strings.Replace(driver, `let releaseEvent;`, `let releaseEvent, rpc;`, 1)
-	driver = strings.Replace(driver, `  event: { subscribe:`, `  rpc: { register: async (_, handlers) => { rpc = handlers; return {dispose:async()=>{}}; } },
-  event: { subscribe:`, 1)
-	driver = strings.Replace(driver, `const joined = JSON.parse(await call("join", { idempotency_key: "join-1" }));`, `
-const managed = { subject_namespace: "opencode", subject_value: sessionID, session_handle: "test-handle", owner: { control_mode: "managed", service_id: "manager", enablement_revision: 1, binding_id: "binding", acquisition_id: "acquisition", revision: 1 } };
-const identity = await rpc.attach({session_id:sessionID,managed_context:managed});
-if(identity.native_subject!==sessionID) throw Error("managed attachment failed");
-const joined = {outcome:"managed_attached"};`, 1)
-	return connector, driver
-}
-
-func runManagedWakeFixture(t *testing.T, wakes string, expectedCalls int, env ...string) wakeFixtureResult {
-	t.Helper()
-	connector, driver := managedWakeSources(wakeFakeConnector, wakeDriver)
-	return runWakeSourceFixture(t, connector, driver, wakes, expectedCalls, append(env, "TEAMUP_OPENCODE_MANAGED=1")...)
-}
-
 func runWakeSourceFixture(t *testing.T, connectorSource, driverSource, wakes string, expectedCalls int, env ...string) wakeFixtureResult {
 	t.Helper()
 	node, err := exec.LookPath("node")
@@ -188,9 +166,7 @@ func runWakeSourceFixture(t *testing.T, connectorSource, driverSource, wakes str
 	return result
 }
 
-// A wake-up becomes exactly one native prompt carrying only the unread
-// summary: priority steers, normal queues, both resume. The plugin reports
-// nothing back to Teamup and keeps no native message identity.
+// Own sessions reject obsolete hint frames without native input.
 func TestP4dOwnPluginRejectsLegacyWake(t *testing.T) {
 	for _, method := range []string{"mailbox.wake", "room.instructions.changed"} {
 		t.Run(method, func(t *testing.T) {

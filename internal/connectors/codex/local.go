@@ -34,8 +34,6 @@ type localRoom struct {
 	nativeActivity nativeActivity
 	rollout        *rolloutObserver
 	runtimeWarned  bool
-
-	projectRoot string
 }
 
 var errLocalRoomClosed = errors.New("Codex room is closed")
@@ -100,7 +98,7 @@ func newCodexRoom(lifetime, setup context.Context, codexBinary string, driver Ma
 	if err != nil {
 		return nil, err
 	}
-	room := &localRoom{Room: shared, subject: options.Subject, codexBinary: resolved, managedDriver: driver, projectRoot: options.ProjectRoot}
+	room := &localRoom{Room: shared, subject: options.Subject, codexBinary: resolved, managedDriver: driver}
 	if !deferPush {
 		if err := room.startPush(); err != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)

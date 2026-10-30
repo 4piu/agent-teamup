@@ -156,7 +156,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	schemas := components["schemas"].(map[string]any)
 	for _, name := range []string{
 		"ErrorDetails", "Reason", "Message", "ReadState", "Notice", "DeliveryClosedNotice", "InboxPage", "InboxSummary",
-		"AcknowledgeResponse", "MailboxWake", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
+		"AcknowledgeResponse", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse",
 		"PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceContext", "ServiceView",
 		"ServiceChange", "ServiceChangesRequest", "ServiceChangeResult", "ServiceChangesResponse",
