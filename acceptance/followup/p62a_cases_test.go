@@ -245,7 +245,9 @@ func TestP62aK10AddExisting(t *testing.T) {
 	r := newP62Room(t)
 	model, effort := r.cheapModel()
 	n := r.native(r.work)
-	res := n.call("thread/start", map[string]any{"cwd": r.work, "model": model, "reasoningEffort": effort, "sandbox": "read-only", "approvalPolicy": "never", "ephemeral": false})
+	// The host lists adoptable threads under its project root (ListThreads(project)):
+	// the thread is made in the room's project folder, a scratch directory.
+	res := n.call("thread/start", map[string]any{"cwd": r.f.project, "model": model, "reasoningEffort": effort, "sandbox": "read-only", "approvalPolicy": "never", "ephemeral": false})
 	var started struct {
 		Thread struct {
 			ID string `json:"id"`
