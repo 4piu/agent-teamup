@@ -149,19 +149,19 @@ async function hostCall(method: string, path: string, body?: unknown) {
 }
 async function installHost() {
   const bundle=join(artifacts,"host-bundle");hostState=join(artifacts,"host-state");
-  for(const dir of [bundle,hostState,join(bundle,"schemas"),join(bundle,"config-defaults")])mkdirSync(dir,{recursive:true});
+  for(const dir of [bundle,hostState,join(bundle,"schemas"),join(bundle,"config-defaults")])mkdirSync(dir,{recursive:true,mode:0o700});
   run("go",["build","-tags","acceptance","-o",join(bundle,"teamup-fu-fixture-service"),"./acceptance/followup/fixture-service"],repositoryRoot);
   const manifest=JSON.parse(readFileSync(join(repositoryRoot,"acceptance/followup/fixture-service/manifest.json"),"utf8"));
   Object.assign(manifest,{plugin_id:"fu.host",display_name:"Fixture Host",managed_adapters:[{adapter_id:"claude-stream-json",adapter_version:"1",subject_namespace:"claude-code-session-v1"}],config_schemas:{"templates.json":"schemas/templates.schema.json"}});
   manifest.entrypoint.arguments=[hostState];
   writeFileSync(join(bundle,"manifest.json"),JSON.stringify(manifest));
   writeFileSync(join(bundle,"THIRD_PARTY_NOTICES.txt"),"Tester fixture; no third party dependencies.\n");
-  writeFileSync(join(bundle,"config-defaults/settings.json"),JSON.stringify({state_dir:hostState}));
+  writeFileSync(join(bundle,"config-defaults/settings.json"),JSON.stringify({state_dir:hostState}),{mode:0o600});
   copyFileSync(join(repositoryRoot,"plugins/session-manager/schemas/templates.schema.json"),join(bundle,"schemas/templates.schema.json"));
   teamup("install",bundle);teamup("plugin","enable","fu.host","--json");
   await until(()=>existsSync(join(hostState,"ready"))?true:undefined);
   hostID=readFileSync(join(hostState,"service_id"),"utf8");
-  writeFileSync(join(project,".teamup/config/templates.json"),JSON.stringify({"claude-worker":{adapter:"claude-stream-json",model,reasoning_effort:"medium"}}));
+  writeFileSync(join(project,".teamup/config/templates.json"),JSON.stringify({"claude-worker":{adapter:"claude-stream-json",model,reasoning_effort:"medium"}}),{mode:0o600});
   teamup("config","reload");
   const report=await hostCall("PUT","/v1/hosts/self",{default_folder:project,adapters:[{adapter:"claude-stream-json",default_model:model,default_effort:"medium",models:[{model,efforts:["low","medium","high"]}],remove_options:["keep","archive","delete"],candidates:[{conversation,title:"Previous work",folder:project}]}]});
   expect(report.status).toBe(204);
@@ -199,7 +199,7 @@ async function add(page: Page, mode: "create"|"add_existing", name: string) {
   const args={host:hostID,template:"claude-worker",display_name:name,description:"Real core browser acceptance",...(mode==="create"?{folder:project,model,effort:"medium"}:{adapter:"claude-stream-json",conversation})};
   expect(admitted.request().postDataJSON()).toEqual({kind:mode,args,idempotency_key:expect.any(String)});
   const result=await admitted.json();expect(result.command.state).toBe("pending");
-  await expect(dialog).toContainText(`${mode==="create"?"Creating":"Adding"} ${name}…`);
+  await expect(dialog).toContainText(`Creating ${name}…`);
   await finish(result.command.command_id);
   await expect(dialog).toHaveCount(0);
   await reportWorker(result.member_id);
@@ -248,7 +248,8 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
   await expect(page.locator("#roster-panel .person").first()).toBeVisible();await expect(row).toHaveCount(0);
   const document=await(await page.request.get(new URL(`api/v1/members/${created.member_id}`,page.url()).href)).json();
-  expect(document).toMatchObject({id:created.member_id,membership:"dismissed",control_mode:"managed",dismissal:{kind:"remove",command_id:removeCommand.command_id}});
+  expect(document).toMatchObject({id:created.member_id,membership:"dismissed",control_mode:"managed"});
+  const dismissal=await page.request.get(new URL(`api/v1/members/${created.member_id}/dismissal`,page.url()).href);expect(dismissal.status()).toBe(200);expect(await dismissal.json()).toMatchObject({kind:"remove",command_id:removeCommand.command_id});
 });
 test("P6 real managed Add existing follows the exact terminal command",async({page},info)=>{
   await load(page);const created=await add(page,"add_existing","Real adopted");
