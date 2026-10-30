@@ -16,7 +16,7 @@ import (
 // room_snapshot call.
 //
 //	channel item:  — <msg id> · #<channel name> (<channel id>) · <name> (<member id>) · <time>
-//	private item:  — <msg id> · private · <name> (<member id>) · <time>
+//	room mail:     — <msg id> · private · Teamup · <time>   (no ID: not a reply target)
 //
 // The route is a real server and two real Pi holds (the same landing prompt
 // reaches every app, P4 R-31). A (sender) sends B (recipient) a message with a
@@ -129,16 +129,18 @@ func TestMailHeadingIDsBlackBox(t *testing.T) {
 
 	t.Run("HD-2 private item", func(t *testing.T) {
 		line := itemLine(reminderLanding, reminderID)
-		private := regexp.MustCompile(`^— ` + reminderID + ` · private · [^()\n]+ \(mem_[0-9a-z]{26}\) · `)
-		if !private.MatchString(line) || strings.Contains(line, "#") {
-			t.Fatalf("private item heading = %q, want `— <id> · private · <name> (<member id>) · `", line)
+		if !strings.HasPrefix(line, "— "+reminderID+" · private · ") || strings.Contains(line, "#") {
+			t.Fatalf("private item heading = %q, want `— <id> · private · ` and no `#`", line)
 		}
 	})
 
+	// The room's sender is named by its sender label and has no ID: it is not
+	// a reply target (the room refuses system members as recipients).
 	t.Run("HD-3 room mail", func(t *testing.T) {
-		want := "— " + reminderID + " · private · Teamup (" + mailHeadingTeamupSenderID + ") · "
-		if line := itemLine(reminderLanding, reminderID); !strings.HasPrefix(line, want) {
-			t.Fatalf("room mail heading = %q, want prefix %q", line, want)
+		want := "— " + reminderID + " · private · Teamup · "
+		line := itemLine(reminderLanding, reminderID)
+		if !strings.HasPrefix(line, want) || strings.Contains(line, mailHeadingTeamupSenderID) {
+			t.Fatalf("room mail heading = %q, want prefix %q and no member ID", line, want)
 		}
 	})
 
