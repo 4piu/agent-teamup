@@ -40,6 +40,7 @@ type LandingSettings struct {
 	SelfMemberID, App                       string
 	Members                                 []Member
 	ChannelNames                            map[string]string
+	PrivateMailChannels                     map[string]bool
 }
 type Prompt struct {
 	BatchID string
@@ -266,7 +267,7 @@ func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, inc
 			return Prompt{}, err
 		}
 		channel := "private"
-		if m.ChannelID != "" {
+		if m.ChannelID != "" && !cfg.PrivateMailChannels[m.ChannelID] {
 			channel = "#" + singleLine(cfg.ChannelNames[m.ChannelID])
 			if channel == "#" {
 				channel = "#" + m.ChannelID
@@ -325,6 +326,9 @@ func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, inc
 }
 
 func landingSenderName(cfg LandingSettings, msg Message) string {
+	if msg.SenderLabel != "" {
+		return msg.SenderLabel
+	}
 	for _, m := range cfg.Members {
 		if m.ID == msg.SenderMemberID && m.DisplayName != "" {
 			return singleLine(m.DisplayName) + " (" + msg.SenderMemberID + ")"

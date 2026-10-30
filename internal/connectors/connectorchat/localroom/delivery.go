@@ -279,9 +279,12 @@ func (a *deliveryActor) settings() connectorchat.LandingSettings {
 	s := a.room.deliverySettings()
 	a.room.mu.RLock()
 	cfg := connectorchat.LandingSettings{MessageCount: int(s.LandMessageCount), MessageBytes: s.LandMessageBytes, BatchBytes: s.LandBatchBytes,
-		SelfMemberID: a.room.attachment.MemberID, Members: append([]connectorchat.Member(nil), a.room.contextSnapshot.Members...), ChannelNames: map[string]string{}}
+		SelfMemberID: a.room.attachment.MemberID, Members: append([]connectorchat.Member(nil), a.room.contextSnapshot.Members...), ChannelNames: map[string]string{}, PrivateMailChannels: map[string]bool{}}
 	for _, c := range a.room.contextSnapshot.Channels {
 		cfg.ChannelNames[c.ID] = c.Name
+		if c.Kind == "private_mail" {
+			cfg.PrivateMailChannels[c.ID] = true
+		}
 	}
 	a.room.mu.RUnlock()
 	if a.port != nil {

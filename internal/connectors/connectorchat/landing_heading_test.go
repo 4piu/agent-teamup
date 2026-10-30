@@ -57,3 +57,36 @@ func TestLandingHeadingIDsCountTowardBatchFit(t *testing.T) {
 		}
 	}
 }
+
+func TestLandingHeadingPrivateAndSystemSender(t *testing.T) {
+	for _, private := range []bool{false, true} {
+		for _, named := range []bool{false, true} {
+			for _, label := range []string{"", "Teamup"} {
+				t.Run(fmt.Sprintf("private=%t/named=%t/label=%s", private, named, label), func(t *testing.T) {
+					cfg := landingTestSettings()
+					cfg.PrivateMailChannels = map[string]bool{"channel": private}
+					if !named {
+						cfg.Members = nil
+					}
+					msg := landingTestMessage(1)
+					msg.SenderLabel = label
+					where, who := "#general (channel)", "sender"
+					if private {
+						where = "private"
+					}
+					if named {
+						who = "Sender (sender)"
+					}
+					if label != "" {
+						who = label
+					}
+					plan := PlanLanding(LandingSummary{ThroughSequence: 1, Count: 1}, []Message{msg}, EmptyDeliveryRecord(), cfg, landingTestSize)
+					want := fmt.Sprintf("— %s · %s · %s · 02:00\nbody1", msg.ID, where, who)
+					if plan.Err != nil || !strings.HasSuffix(plan.Prompt.Text, want) {
+						t.Fatalf("heading: %q, error %v; want suffix %q", plan.Prompt.Text, plan.Err, want)
+					}
+				})
+			}
+		}
+	}
+}

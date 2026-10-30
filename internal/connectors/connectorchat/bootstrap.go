@@ -27,7 +27,7 @@ type BootstrapResponse struct {
 	// ConnectorProtocol is the room's protocol. A room that predates the field
 	// omits it, which means protocol 1; read it with connectorprotocol.RoomProtocol.
 	ConnectorProtocol *int `json:"connector_protocol"`
-	Session          struct {
+	Session           struct {
 		ID string `json:"id"`
 	} `json:"session"`
 	Member struct {
@@ -48,6 +48,7 @@ type ContextSnapshot struct {
 	Channels         []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
+		Kind string `json:"kind"`
 	} `json:"channels"`
 	ThroughSequence int64 `json:"through_sequence"`
 	Cohorts         []struct {
