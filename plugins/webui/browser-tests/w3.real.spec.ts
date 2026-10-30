@@ -121,7 +121,9 @@ async function assertHistory(card:Locator,items:any[],senders:Record<string,stri
   const item=lines.nth(i).locator("..");
   await expect(item.locator("time")).toHaveAttribute("datetime",new Date(items[i].created_at).toISOString());
   await expect(item).toContainText(` · ${senders[items[i].command_id]??"by the command line"}`);
-  if(items[i].result_text!==null)await expect(item.getByText(items[i].result_text,{exact:true})).toBeVisible();
+  // R-21/W3-13, Alice dev-notes b5b112c: blank results have no third line.
+  if(items[i].result_text?.trim())await expect(item.getByText(items[i].result_text,{exact:true})).toBeVisible();
+  else await expect(item.locator(":scope > *")).toHaveCount(2);
  }
 }
 test("W3-13 R-21: 25 commands page newest-first, 20 then 5 with exact lines",async({page})=>{
