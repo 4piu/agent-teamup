@@ -588,32 +588,81 @@ func (n *p62Native) waitMethod(method string, within time.Duration) {
 	}
 }
 
+// deleteNativeThreads deletes the threads this run created and checks it: the
+// room is taken down first (a worker's app-server holds its thread open), each
+// thread/delete reply is read, and the rollout file must be gone. A thread that
+// is still there after three tries is a cleanup failure and fails the case.
 func (r *p62Room) deleteNativeThreads() {
 	if len(r.threads) == 0 {
 		return
 	}
-	n := &p62Native{}
-	defer func() { _ = recover() }()
-	_ = n
-	cmd := exec.Command("codex", "app-server", "--listen", "stdio://")
-	cmd.Dir, cmd.Env = r.work, r.f.env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	if cmd.Start() != nil {
-		return
+	_, _, _ = r.f.run("server", "down")
+	rolloutGone := func(thread string) bool {
+		files, _ := filepath.Glob(filepath.Join(r.codexHome, "sessions", "*", "*", "*", "rollout-*-"+thread+".jsonl"))
+		return len(files) == 0
 	}
-	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() }()
-	go func() { _, _ = bufio.NewReader(stdout).WriteTo(discard{}) }()
-	enc := json.NewEncoder(stdin)
-	_ = enc.Encode(map[string]any{"id": 1, "method": "initialize", "params": map[string]any{"clientInfo": map[string]any{"name": "p62a-cleanup", "version": "1"}, "capabilities": map[string]any{"experimentalApi": true}}})
-	_ = enc.Encode(map[string]any{"method": "initialized"})
-	id := 10
+	pending := map[string]bool{}
 	for thread := range r.threads {
-		id++
-		_ = enc.Encode(map[string]any{"id": id, "method": "thread/delete", "params": map[string]any{"threadId": thread}})
+		if !rolloutGone(thread) {
+			pending[thread] = true
+		}
 	}
-	time.Sleep(3 * time.Second)
+	for try := 0; try < 3 && len(pending) > 0; try++ {
+		func() {
+			cmd := exec.Command("codex", "app-server", "--listen", "stdio://")
+			cmd.Dir, cmd.Env = r.work, r.f.env
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+			stdin, _ := cmd.StdinPipe()
+			stdout, _ := cmd.StdoutPipe()
+			if cmd.Start() != nil {
+				return
+			}
+			defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() }()
+			replies := make(chan string, 64)
+			go func() {
+				sc := bufio.NewScanner(stdout)
+				sc.Buffer(make([]byte, 1<<20), 1<<24)
+				for sc.Scan() {
+					replies <- sc.Text()
+				}
+				close(replies)
+			}()
+			enc := json.NewEncoder(stdin)
+			_ = enc.Encode(map[string]any{"id": 1, "method": "initialize", "params": map[string]any{"clientInfo": map[string]any{"name": "p62a-cleanup", "version": "1"}, "capabilities": map[string]any{"experimentalApi": true}}})
+			_ = enc.Encode(map[string]any{"method": "initialized"})
+			want := 0
+			for thread := range pending {
+				want++
+				_ = enc.Encode(map[string]any{"id": 100 + want, "method": "thread/delete", "params": map[string]any{"threadId": thread}})
+			}
+			deadline := time.After(15 * time.Second)
+			for got := 0; got < want; {
+				select {
+				case line, ok := <-replies:
+					if !ok {
+						return
+					}
+					var m struct {
+						ID int `json:"id"`
+					}
+					if json.Unmarshal([]byte(line), &m) == nil && m.ID > 100 {
+						got++
+					}
+				case <-deadline:
+					return
+				}
+			}
+		}()
+		time.Sleep(500 * time.Millisecond)
+		for thread := range pending {
+			if rolloutGone(thread) {
+				delete(pending, thread)
+			}
+		}
+	}
+	for thread := range pending {
+		r.f.t.Errorf("cleanup failure: native thread %s is still present after three delete attempts", thread)
+	}
 }
 
 type discard struct{}
