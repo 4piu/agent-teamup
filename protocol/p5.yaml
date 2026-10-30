@@ -41,6 +41,7 @@ routes:
               state: {enum: [seen, not_found], description: "seen: the caller's receipt now has seen_at (set by this call or earlier; never moved); not_found: no receipt for the caller, or the message is hidden from it"}
               seen_at: {type: string, format: date-time, description: "present exactly when state is seen"}
     rule: "only the member itself (its own session, or a person's operator session acting as that member) may call it; anyone else 403 forbidden. Idempotent: a second call returns the first seen_at"
+  "GET /v1/members/{member_id}": "kept, unchanged; the Web UI reads a read_state member missing from the snapshot here (R-14): 200 with membership dismissed and the name, or 404"
   "GET /v1/members/{member_id}/inbox":   # P5-2
     parameters: "unchanged (after_sequence, channel_id, limit 1-100)"
     response: "system/documents.yaml#/InboxPage"
