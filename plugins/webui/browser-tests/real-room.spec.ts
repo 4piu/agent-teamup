@@ -385,17 +385,16 @@ test("real core preserves exact browser admission and shows live read state", as
     await page.getByRole("button",{name:"Add recipient",exact:true}).click();
     await expect(page.getByRole("dialog",{name:"Add recipient",exact:true}).getByRole("button",{name:"Protocol Worker",exact:true})).toHaveCount(1);await page.keyboard.press("Escape");
     const person = page.locator("#roster-panel .person").filter({hasText: "Protocol Worker"});
-    await expect(person.getByText("Busy", {exact: true})).toBeVisible();
-    const proxyURL = (path: string) => new URL(`api${path}`, page.url()).href;
-    const memberResponse = await page.request.get(proxyURL(`/v1/members/${memberID}`));
+    await expect(person.getByText("Working", {exact: true})).toBeVisible();
+    const memberResponse = await page.request.get(await browserAPI(page, `/members/${memberID}`));
     expect(memberResponse.status()).toBe(200);
     const member = await memberResponse.json() as Member;
-    const snapshotResponse = await page.request.get(proxyURL("/v1/snapshot"));
+    const snapshotResponse = await page.request.get(await browserAPI(page, "/snapshot"));
     expect(snapshotResponse.status()).toBe(200);
     const snapshot = await snapshotResponse.json() as RoomSnapshot;
     expect(snapshot.members.find(value => value.id === memberID)).toEqual(member);
     expect(snapshot.live.members.find(value => value.id === memberID)).toEqual(member);
-    expect(member).toMatchObject({membership: "active", presence: "online", delivery_paused: false, control_mode: "byoc",
+    expect(member).toMatchObject({membership: "active", presence: "online", mail_paused: false, control_mode: "byoc",
       activity: {status: "busy", reason: null, historical: false}});
     for (const field of ["status", "reason", "observed_at", "online", "work_state", "agent_status", "delivery_methods", "native_support"]) expect(member).not.toHaveProperty(field);
 
@@ -422,15 +421,17 @@ test("real core preserves exact browser admission and shows live read state", as
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     await expect(page.getByRole("article", {name: /Message from/}).filter({hasText: readText}).getByLabel("Read by Protocol Worker")).toBeVisible();
     for (const removed of ["Queued in Teamup", "Steered", "Redeliver", "Clear pending queue"]) await expect(page.getByText(removed)).toHaveCount(0);
-    // When the agent's session ends, the roster keeps its last activity as
-    // history next to its presence and last-online time.
+    // P7 P-5 / R-15 (57cdc265): offline rows use a dot and last-seen
+    // detail; historical activity remains an exact member-document fact.
     const ended = await coreCall(roomID, "DELETE", "/v1/session", undefined, handle);
     expect(ended.status).toBe(204);
     closed = true;
     const offline = page.locator(".person").filter({hasText: "Protocol Worker"});
-    await expect(offline.locator(".presence")).toContainText(/^Offline · last online /);
-    await expect(offline.locator('.activity[data-historical="true"]')).toHaveText("Busy");
-    await expect(offline.locator(".presence")).toHaveText(/^Offline · last online .+/);
+    await expect(offline.locator(".person-presence-dot")).toHaveCount(1);
+    await expect(offline.locator(".member-presence")).toHaveText(/^Offline · last seen .+/);
+    const historicalResponse = await page.request.get(await browserAPI(page, `/members/${memberID}`));
+    expect(historicalResponse.status()).toBe(200);
+    expect((await historicalResponse.json()).activity).toMatchObject({status: "busy", reason: null, historical: true});
   } finally {
     if (!closed) {
       const closedResponse = await coreCall(roomID, "DELETE", "/v1/session", undefined, handle);
