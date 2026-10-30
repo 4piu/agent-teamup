@@ -313,9 +313,9 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	if inbox.Error != nil || !bytes.Contains(inbox.Payload, []byte("for Copilot inbox")) {
 		t.Fatalf("inbox=%s error=%+v", inbox.Payload, inbox.Error)
 	}
-	ack := resumed.request(t, "chat.acknowledge", map[string]any{"ids": []string{operatorMessage.Message.ID}})
-	if ack.Error != nil || !bytes.Contains(ack.Payload, []byte(`\"acknowledged\"`)) {
-		t.Fatalf("acknowledge = %s, %+v", ack.Payload, ack.Error)
+	// R-22: the acknowledge tool is gone.
+	if ack := resumed.request(t, "chat.acknowledge", map[string]any{"ids": []string{operatorMessage.Message.ID}}); ack.Error == nil {
+		t.Fatalf("the acknowledge tool still answers: %s", ack.Payload)
 	}
 
 	code, currentBody := api.request(t, http.MethodGet, "/v1/channels/"+channelID+"/instructions", "", operator, nil)
@@ -377,7 +377,7 @@ func TestCopilotBridgePushesMailboxWakeBlackBox(t *testing.T) {
 		t.Fatalf("wake prompt = %q, want %q", prompt, summary)
 	}
 	peer.assertNoWake(t)
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unseen" {
 		t.Fatalf("read state after wake-up = %q", state)
 	}
 
@@ -390,7 +390,7 @@ func TestCopilotBridgePushesMailboxWakeBlackBox(t *testing.T) {
 		t.Fatalf("status after restart: %+v", status.Error)
 	}
 	peer.assertNoWake(t)
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unseen" {
 		t.Fatalf("read state after restart = %q", state)
 	}
 	next := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
@@ -455,7 +455,7 @@ func TestCopilotBridgeWakeLifecycleBlackBox(t *testing.T) {
 	// covered: the replacement session is not woken for it, and the next
 	// batch announces both messages.
 	first.assertNoWake(t)
-	if state := blackboxReadState(t, harness, projectPath, replaced.Message.ID, firstMember); state != "unread" {
+	if state := blackboxReadState(t, harness, projectPath, replaced.Message.ID, firstMember); state != "unseen" {
 		t.Fatalf("read state across replacement = %q", state)
 	}
 	_, replacementOne := send(firstMember, "Wake the replacement session.")
@@ -485,7 +485,7 @@ func TestCopilotBridgeWakeLifecycleBlackBox(t *testing.T) {
 		t.Fatalf("process-loss resume member=%s want=%s", resumedMember, lostMember)
 	}
 	resumed.assertNoWake(t)
-	if state := blackboxReadState(t, harness, projectPath, lostMessage.Message.ID, lostMember); state != "unread" {
+	if state := blackboxReadState(t, harness, projectPath, lostMessage.Message.ID, lostMember); state != "unseen" {
 		t.Fatalf("read state after process loss = %q", state)
 	}
 	_, resumedOne := send(lostMember, "Wake the resumed bridge.")
@@ -520,7 +520,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	fakeSDK := strings.Join([]string{
 		"import { writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  const expectedTools = ['teamup_join', 'teamup_status', 'teamup_read_instructions', 'teamup_room_snapshot', 'teamup_history', 'teamup_inbox', 'teamup_message', 'teamup_send', 'teamup_acknowledge', 'teamup_leave', 'teamup_create_channel', 'teamup_update_channel', 'teamup_set_instruction', 'teamup_set_channel_agents', 'teamup_archive_channel', 'teamup_hosts', 'teamup_worker_create', 'teamup_worker_command', 'teamup_worker_history', 'teamup_set_room_instructions', 'teamup_react_add', 'teamup_react_remove', 'teamup_reactions', 'teamup_question_batch_submit', 'teamup_question_batch_withdraw', 'teamup_question_batches'].sort();",
+		"  const expectedTools = ['teamup_join', 'teamup_status', 'teamup_read_instructions', 'teamup_room_snapshot', 'teamup_history', 'teamup_inbox', 'teamup_message', 'teamup_send', 'teamup_leave', 'teamup_create_channel', 'teamup_update_channel', 'teamup_set_instruction', 'teamup_set_channel_agents', 'teamup_archive_channel', 'teamup_hosts', 'teamup_worker_create', 'teamup_worker_command', 'teamup_worker_history', 'teamup_set_room_instructions', 'teamup_react_add', 'teamup_react_remove', 'teamup_reactions', 'teamup_question_batch_submit', 'teamup_question_batch_withdraw', 'teamup_question_batches'].sort();",
 		"  if (!Array.isArray(options.tools) || JSON.stringify(options.tools.map((tool) => tool.name).sort()) !== JSON.stringify(expectedTools)) throw new Error('missing or unexpected Teamup tools');",
 		"  const listeners = new Map();",
 		"  const session = {",
@@ -644,12 +644,12 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 		t.Fatalf("generated extension did not enter session.send: %v\n%s", err, processOutput.String())
 	}
 	// The extension enqueues the content-free summary; the message itself is
-	// read from the inbox and stays unread until the agent acknowledges it.
+	// read from the inbox and is Seen only when the agent reads its whole body.
 	var send map[string]any
 	if json.Unmarshal(sendData, &send) != nil || len(send) != 3 || send["mode"] != "enqueue" || send["source"] != "agent-teamup" || send["prompt"] != summary {
 		t.Fatalf("composed SDK send=%s, want prompt %q", sendData, summary)
 	}
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unseen" {
 		t.Fatalf("read state after composed wake-up = %q", state)
 	}
 	_ = stdin.Close()

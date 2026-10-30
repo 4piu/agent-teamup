@@ -240,10 +240,7 @@ func (r *p4eRoom) seen(id string, want bool) {
 	r.t.Helper()
 	end := time.Now().Add(5 * time.Second)
 	for {
-		state, got := blackboxSeen(r.t, r.h, r.path, id, r.member)
-		if state == "acknowledged" {
-			r.t.Fatal("landing acknowledged mail")
-		}
+		got := blackboxSeen(r.t, r.h, r.path, id, r.member)
 		if got == want {
 			return
 		}

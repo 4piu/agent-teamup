@@ -121,12 +121,11 @@ func TestFourHarnessHistorySearchBlackBox(t *testing.T) {
 			code, data := api.request(t, http.MethodGet, "/v1/messages/"+ids[0], "", operator, nil)
 			var stored struct {
 				ReadState []struct {
-					State  string  `json:"state"`
 					SeenAt *string `json:"seen_at"`
 				} `json:"read_state"`
 			}
-			if code != http.StatusOK || json.Unmarshal(data, &stored) != nil || len(stored.ReadState) != 1 || stored.ReadState[0].State != "unread" || stored.ReadState[0].SeenAt == nil {
-				t.Fatalf("search/read must report seen without ack: %d %s", code, data)
+			if code != http.StatusOK || json.Unmarshal(data, &stored) != nil || len(stored.ReadState) != 1 || stored.ReadState[0].SeenAt == nil {
+				t.Fatalf("search/read must report seen: %d %s", code, data)
 			}
 			if _, failure := call("history", map[string]any{"query": strings.Repeat(" ", 8193)}); !strings.Contains(failure, "8192") {
 				t.Fatalf("raw query byte bound: %s", failure)

@@ -131,10 +131,7 @@ func (r *p4dOwnRoom) seen(id string, want bool) {
 	r.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		state, seen := blackboxSeen(r.t, r.h, r.path, id, r.member)
-		if state == "acknowledged" {
-			r.t.Fatal("landing acknowledged mail")
-		}
+		seen := blackboxSeen(r.t, r.h, r.path, id, r.member)
 		if seen == want {
 			return
 		}

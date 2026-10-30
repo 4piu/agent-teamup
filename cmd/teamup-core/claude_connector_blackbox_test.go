@@ -288,8 +288,8 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	if err != nil || inbox.IsError || !strings.Contains(inboxText, "pull-only instruction") {
 		t.Fatalf("pull-only inbox = %s, %v", inboxText, err)
 	}
-	// Reading is not acknowledging.
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+	// A whole-body inbox read marks the message Seen (P4 R-42, P5 R-35).
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "seen" {
 		t.Fatalf("pull-only read state after inbox read = %q", state)
 	}
 
@@ -393,8 +393,8 @@ type blackboxAdmission struct {
 		AcceptedSequence int64  `json:"accepted_sequence"`
 		SenderMemberID   string `json:"sender_member_id"`
 		ReadState        []struct {
-			MemberID string `json:"member_id"`
-			State    string `json:"state"`
+			MemberID string  `json:"member_id"`
+			SeenAt   *string `json:"seen_at"`
 		} `json:"read_state"`
 	} `json:"message"`
 }
@@ -407,7 +407,7 @@ func decodeBlackboxAdmission(t *testing.T, output, recipientID string) blackboxA
 	if err := json.Unmarshal([]byte(output), &admission); err != nil || admission.Message.ID == "" ||
 		admission.Message.AcceptedSequence < 1 || admission.Message.SenderMemberID == "" ||
 		len(admission.Message.ReadState) != 1 || admission.Message.ReadState[0].MemberID != recipientID ||
-		admission.Message.ReadState[0].State != "unread" ||
+		admission.Message.ReadState[0].SeenAt != nil ||
 		strings.Contains(output, `"recipient_results"`) || strings.Contains(output, `"delivery_id"`) {
 		t.Fatalf("admission = %s, %v", output, err)
 	}
@@ -419,8 +419,8 @@ func blackboxReadState(t *testing.T, harness *runtimeHarness, projectPath, messa
 	t.Helper()
 	output := harness.mustRun(t, projectPath, "chat", "show", messageID, "--json")
 	type readState struct {
-		MemberID string `json:"member_id"`
-		State    string `json:"state"`
+		MemberID string  `json:"member_id"`
+		SeenAt   *string `json:"seen_at"`
 	}
 	var shown struct {
 		ReadState []readState `json:"read_state"`
@@ -437,7 +437,10 @@ func blackboxReadState(t *testing.T, harness *runtimeHarness, projectPath, messa
 	}
 	for _, state := range states {
 		if state.MemberID == memberID {
-			return state.State
+			if state.SeenAt != nil {
+				return "seen"
+			}
+			return "unseen"
 		}
 	}
 	t.Fatalf("message %s has no read state for %s: %s", messageID, memberID, output)

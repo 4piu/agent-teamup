@@ -253,8 +253,7 @@ func (r *room) send(to, text, priority string) string {
 }
 
 type readState struct {
-	MemberID string `json:"member_id"`
-	State    string
+	MemberID string  `json:"member_id"`
 	SeenAt   *string `json:"seen_at"`
 }
 
@@ -535,9 +534,6 @@ func (h *host) quiet() {
 		h.t.Fatal(err)
 	case <-time.After(2 * time.Second):
 	}
-}
-func (h *host) ack(ids ...string) {
-	h.call("acknowledge", map[string]any{"session_id": h.id, "ids": ids})
 }
 func (h *host) inbox() string {
 	return h.call("inbox", map[string]any{"session_id": h.id, "after_sequence": 0, "limit": 100})

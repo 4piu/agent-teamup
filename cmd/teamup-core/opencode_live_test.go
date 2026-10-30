@@ -310,7 +310,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 		admission := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
 			"--to", memberID, "--text", deliveryTest.marker, "--priority", deliveryTest.priority, "--json"), memberID)
 		deadline = time.Now().Add(4 * time.Minute)
-		for blackboxReadState(t, harness, projectPath, admission.Message.ID, memberID) != "acknowledged" {
+		for blackboxReadState(t, harness, projectPath, admission.Message.ID, memberID) != "seen" {
 			if time.Now().After(deadline) {
 				serveLog, _ := os.ReadFile(logFile.Name())
 				// OpenCode's own view of the session: what its inbox holds,

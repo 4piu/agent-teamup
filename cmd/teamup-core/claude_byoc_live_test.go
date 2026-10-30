@@ -187,7 +187,7 @@ func waitForClaudeBYOCOffline(t *testing.T, harness *runtimeHarness, projectPath
 // phase cannot join again by any key.
 func runClaudeBYOCLive(t *testing.T, binary, projectPath string, environment []string, observedSessionID *string, allowJoin bool, prompt string, prefix ...string) claudeStreamRun {
 	t.Helper()
-	allowed := "mcp__teamup__status,mcp__teamup__room_snapshot,mcp__teamup__inbox,mcp__teamup__acknowledge,mcp__teamup__send"
+	allowed := "mcp__teamup__status,mcp__teamup__room_snapshot,mcp__teamup__inbox,mcp__teamup__send"
 	arguments := append([]string{}, prefix...)
 	if allowJoin {
 		allowed = "mcp__teamup__join," + allowed

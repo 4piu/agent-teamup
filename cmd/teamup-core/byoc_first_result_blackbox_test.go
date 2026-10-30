@@ -18,7 +18,7 @@ import (
 // the instructions loaded at bootstrap.
 func TestCodexAndCopilotFirstToolPresentsChannelInstructions(t *testing.T) {
 	for _, harnessName := range []string{"codex", "copilot"} {
-		for _, first := range []string{"status", "send", "acknowledge"} {
+		for _, first := range []string{"status", "send"} {
 			t.Run(harnessName+"/"+first, func(t *testing.T) {
 				harness := newRuntimeHarness(t)
 				projectPath := harness.newProject(t, harnessName+"-first-"+first)
@@ -47,8 +47,6 @@ func TestCodexAndCopilotFirstToolPresentsChannelInstructions(t *testing.T) {
 				switch first {
 				case "send":
 					arguments = map[string]any{"idempotency_key": "first-send", "channel_id": roster.globalID, "recipient_member_ids": []string{roster.humanID}, "text": "first"}
-				case "acknowledge":
-					arguments = map[string]any{"ids": []string{"msg_00000000000000000000000000"}}
 				default:
 					arguments = map[string]any{}
 				}
@@ -88,7 +86,7 @@ func TestCodexAndCopilotFirstToolPresentsChannelInstructions(t *testing.T) {
 				if len(updates) != 1 || updates[0].ChannelID != roster.globalID || updates[0].Text != instruction || updates[0].Revision != 1 || updates[0].State != "current" {
 					t.Fatalf("first result missing current context: %s", raw)
 				}
-				raw = call("acknowledge", map[string]any{"ids": []string{"msg_00000000000000000000000000"}})
+				raw = call("status", map[string]any{})
 				if len(externalMailboxInstructionUpdates(t, raw)) != 0 {
 					t.Fatalf("initial context repeated: %s", raw)
 				}

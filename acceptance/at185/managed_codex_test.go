@@ -259,8 +259,8 @@ func TestManagedCodexIdleStartAndBusySteerKeepTheirDistinctPayloads(t *testing.T
 	resumed := awaitNativeInput(t, ledger, "turn_durable", 4)
 	containsAll(t, resumed, normal, normalBody)
 	for _, id := range []string{first, normal, urgent} {
-		if state := r.state(id, member); state.State != "unread" {
-			t.Fatalf("native fixture read unexpectedly acknowledged %s: %+v", id, state)
+		if state := r.state(id, member); state.SeenAt != nil {
+			t.Fatalf("native fixture read unexpectedly marked %s Seen: %+v", id, state)
 		}
 	}
 }

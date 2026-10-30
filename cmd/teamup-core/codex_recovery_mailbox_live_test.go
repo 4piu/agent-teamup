@@ -739,14 +739,14 @@ func codexRecoverySendPaused(t *testing.T, harness *runtimeHarness, projectPath,
 			ID        string `json:"id"`
 			CreatedAt string `json:"created_at"`
 			ReadState []struct {
-				MemberID string `json:"member_id"`
-				State    string `json:"state"`
+				MemberID string  `json:"member_id"`
+				SeenAt   *string `json:"seen_at"`
 			} `json:"read_state"`
 		} `json:"message"`
 	}
 	if err := json.Unmarshal([]byte(output), &admission); err != nil || admission.Message.ID == "" || admission.Message.CreatedAt == "" ||
-		len(admission.Message.ReadState) != 1 || admission.Message.ReadState[0].MemberID != memberID || admission.Message.ReadState[0].State != "unread" {
-		t.Fatalf("paused message was not admitted unread: err=%v output=%s", err, output)
+		len(admission.Message.ReadState) != 1 || admission.Message.ReadState[0].MemberID != memberID || admission.Message.ReadState[0].SeenAt != nil {
+		t.Fatalf("paused message was not admitted unseen: err=%v output=%s", err, output)
 	}
 	return codexRecoveryMailboxMessage{Marker: marker, Text: text, MessageID: admission.Message.ID, CreatedAt: admission.Message.CreatedAt}
 }
@@ -761,8 +761,8 @@ func codexRecoveryWaitAcknowledged(t *testing.T, harness *runtimeHarness, projec
 		if err == nil {
 			var message struct {
 				ReadState []struct {
-					MemberID string `json:"member_id"`
-					State    string `json:"state"`
+					MemberID string  `json:"member_id"`
+					SeenAt   *string `json:"seen_at"`
 				} `json:"read_state"`
 			}
 			if json.Unmarshal([]byte(output), &message) == nil {
@@ -770,18 +770,15 @@ func codexRecoveryWaitAcknowledged(t *testing.T, harness *runtimeHarness, projec
 					if state.MemberID != memberID {
 						continue
 					}
-					if state.State == "acknowledged" {
+					if state.SeenAt != nil {
 						return
-					}
-					if state.State == "closed" {
-						t.Fatalf("entry closed before acknowledgment: %s", output)
 					}
 				}
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("message %s was not acknowledged by %s: %s", messageID, memberID, last)
+	t.Fatalf("message %s was not marked Seen by %s: %s", messageID, memberID, last)
 }
 
 func codexRecoveryAssertMailboxEntries(t *testing.T, roomPath, memberID string, messages []codexRecoveryMailboxMessage) {

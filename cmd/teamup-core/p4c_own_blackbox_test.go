@@ -325,11 +325,7 @@ func (r *p4cOwnRoom) checkHandOver(c p4cOwnCall) string {
 
 func (r *p4cOwnRoom) seen(id string) bool {
 	r.t.Helper()
-	state, seen := blackboxSeen(r.t, r.harness, r.project, id, r.member)
-	if state == "acknowledged" {
-		r.t.Fatalf("%s was acknowledged; only the acknowledge tool acknowledges", id)
-	}
-	return seen
+	return blackboxSeen(r.t, r.harness, r.project, id, r.member)
 }
 
 func (r *p4cOwnRoom) waitSeen(id string, within time.Duration) {
@@ -816,7 +812,7 @@ func TestP4cOwnStatusRecentProblems(t *testing.T) {
 // R-42 on this route, replacing the withdrawn wake tests
 // TestCodexNormalWakeAfterAcknowledgedHeldHintBlackBox and
 // TestCodexBYOCNormalWakeAfterDroppedStaleHintBlackBox: mail the agent reads
-// whole (message tool) and acknowledges before its window closes is never
+// whole (message tool, which marks it Seen) before its window closes is never
 // handed to codex; the next message is still handed over once; server.log
 // holds no message body.
 func TestP4cOwnReadAheadNeverLands(t *testing.T) {
@@ -825,7 +821,6 @@ func TestP4cOwnReadAheadNeverLands(t *testing.T) {
 	if text := r.tool("message", map[string]any{"id": first}); !strings.Contains(text, "p4c-ahead-read-first") {
 		t.Fatalf("fixture precondition: the message tool shows the whole body: %.300s", text)
 	}
-	r.tool("acknowledge", map[string]any{"ids": []string{first}})
 	time.Sleep(8 * time.Second)
 	if n := len(r.queueCalls()); n != 0 {
 		t.Fatalf("mail read whole before its landing must never be handed over; %d codex calls: %.300q", n, r.queueCalls()[0].message)

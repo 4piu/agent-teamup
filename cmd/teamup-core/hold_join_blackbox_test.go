@@ -229,8 +229,8 @@ func TestSharedHoldExplicitJoinAndResumeBlackBox(t *testing.T) {
 //     5a92774).
 //
 // Kept: idle mail uses the start route with an inp_ input; an inbox read
-// does not acknowledge; only the explicit acknowledge tool does; and each
-// message lands exactly once (R-39).
+// marks content Seen only when the whole body was shown, there is no
+// acknowledge tool (P5 R-22), and each message lands exactly once (R-39).
 func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process fixture")
@@ -298,19 +298,19 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 			if !strings.HasPrefix(inputID, "inp_") {
 				t.Fatalf("wake input = %v", wake)
 			}
-			if state, seen := blackboxSeen(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" || seen {
-				t.Fatalf("before the app accepted it: state %s seen %v, want unread and not Seen", state, seen)
+			if seen := blackboxSeen(t, harness, projectPath, sent.Message.ID, memberID); seen {
+				t.Fatalf("before the app accepted it: seen %v, want not Seen", seen)
 			}
 			hold.write(map[string]any{"kind": "delivery_response", "id": wake["id"], "input_id": inputID,
 				"outcome": "succeeded", "code": "native_message_queued"})
 			deadline := time.Now().Add(10 * time.Second)
 			for {
-				state, seen := blackboxSeen(t, harness, projectPath, sent.Message.ID, memberID)
-				if state == "unread" && seen {
+				seen := blackboxSeen(t, harness, projectPath, sent.Message.ID, memberID)
+				if seen {
 					break
 				}
 				if time.Now().After(deadline) {
-					t.Fatalf("an accepted landing must set Seen without acknowledging: state %s seen %v", state, seen)
+					t.Fatalf("an accepted landing must set Seen: seen %v", seen)
 				}
 				time.Sleep(200 * time.Millisecond)
 			}
@@ -321,32 +321,18 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 			if message != "" || !ok || !strings.Contains(text, body) || !strings.Contains(text, sent.Message.ID) {
 				t.Fatalf("inbox = %v %q", result, message)
 			}
-			if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
-				t.Fatalf("inbox read acknowledged content: %s", state)
+			if !blackboxSeen(t, harness, projectPath, sent.Message.ID, memberID) {
+				t.Fatalf("a whole-body inbox read leaves the message Seen")
 			}
-			ack, message := hold.tool("acknowledge", `{"ids":["`+sent.Message.ID+`"]}`)
-			if message != "" || ack == nil {
-				t.Fatalf("acknowledge = %v %q", ack, message)
-			}
-			if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "acknowledged" {
-				t.Fatalf("explicit acknowledge = %s", state)
+			// R-22: there is no acknowledge tool any more.
+			if ack, message := hold.tool("acknowledge", `{"ids":["`+sent.Message.ID+`"]}`); message == "" && ack != nil {
+				t.Fatalf("the acknowledge tool still answers: %v", ack)
 			}
 		})
 	}
 	seenNow := func(t *testing.T, id string) bool {
 		t.Helper()
-		state, seen := blackboxSeen(t, harness, projectPath, id, memberID)
-		if state != "unread" {
-			t.Fatalf("%s: state %s, want unread (only acknowledge acknowledges)", id, state)
-		}
-		return seen
-	}
-	acknowledge := func(t *testing.T, ids ...string) {
-		t.Helper()
-		ack, message := hold.tool("acknowledge", `{"ids":["`+strings.Join(ids, `","`)+`"]}`)
-		if message != "" || ack == nil {
-			t.Fatalf("acknowledge = %v %q", ack, message)
-		}
+		return blackboxSeen(t, harness, projectPath, id, memberID)
 	}
 	// R-42, DT-40: a tool read containing the whole body sets Seen; a summary
 	// (status) or an excerpt never does; mail read ahead in full never lands.
@@ -385,7 +371,6 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 		}
 		hold.write(map[string]any{"kind": "native_status", "status": "idle", "observed_at": time.Now().UTC()})
 		hold.quiet(3 * time.Second) // both read ahead: nothing lands (R-42)
-		acknowledge(t, short.Message.ID, long.Message.ID)
 	})
 	// R-32, DT-40: a body cut in the landing is not Seen when the landing is
 	// accepted; reading it whole through the message tool sets Seen.
@@ -420,7 +405,6 @@ func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
 		if !seenNow(t, cut.Message.ID) {
 			t.Error("reading the cut message whole must set Seen")
 		}
-		acknowledge(t, cut.Message.ID)
 	})
 	hold.stop()
 }
@@ -447,12 +431,11 @@ func (hold *holdProcess) quiet(d time.Duration) {
 
 // blackboxSeen returns the member's read state for the message and whether
 // its Seen is set.
-func blackboxSeen(t *testing.T, harness *runtimeHarness, projectPath, messageID, memberID string) (string, bool) {
+func blackboxSeen(t *testing.T, harness *runtimeHarness, projectPath, messageID, memberID string) bool {
 	t.Helper()
 	output := harness.mustRun(t, projectPath, "chat", "show", messageID, "--json")
 	type readState struct {
 		MemberID string  `json:"member_id"`
-		State    string  `json:"state"`
 		SeenAt   *string `json:"seen_at"`
 	}
 	var shown struct {
@@ -470,9 +453,9 @@ func blackboxSeen(t *testing.T, harness *runtimeHarness, projectPath, messageID,
 	}
 	for _, state := range states {
 		if state.MemberID == memberID {
-			return state.State, state.SeenAt != nil
+			return state.SeenAt != nil
 		}
 	}
 	t.Fatalf("message %s has no read state for %s: %s", messageID, memberID, output)
-	return "", false
+	return false
 }

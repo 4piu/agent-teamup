@@ -323,26 +323,24 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	// §4.2 retires the summary-wake/drain oracle for own sessions. Delivery,
 	// Seen and replay are now the tagged P4dOwn cases. This case retains only
 	// explicit enrollment, startup resume and distinct-session isolation.
-	// Explicit read, acknowledge and agent-send properties remain independent
+	// Explicit read, Seen and agent-send properties remain independent
 	// of the retired summary-wake protocol; delivery is tested in P4dOwn.
 	channelID := blackboxChannelID(t, harness, projectPath, "global")
 	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
 		"--to", memberID, "--text", "Run the OpenCode mailbox fixture.", "--priority", "normal", "--json"), memberID)
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unseen" {
 		t.Fatalf("read state before an accepted landing = %q", state)
 	}
 	inbox, message := openCodeIdentityTool(first, "chat.inbox", `{}`)
 	if message != "" || !strings.Contains(inbox, sent.Message.ID) || !strings.Contains(inbox, "Run the OpenCode mailbox fixture.") {
 		t.Fatalf("inbox = %q %q", inbox, message)
 	}
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
-		t.Fatalf("reading the inbox changed the read state to %q", state)
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "seen" {
+		t.Fatalf("a whole-body inbox read left the read state at %q, want seen", state)
 	}
-	if receipt, message := openCodeIdentityTool(first, "chat.acknowledge", `{"ids":["`+sent.Message.ID+`"]}`); message != "" || !strings.Contains(receipt, sent.Message.ID) {
-		t.Fatalf("acknowledge = %q %q", receipt, message)
-	}
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "acknowledged" {
-		t.Fatalf("read state after acknowledge = %q", state)
+	// R-22: the acknowledge tool is gone.
+	if receipt, message := openCodeIdentityTool(first, "chat.acknowledge", `{"ids":["`+sent.Message.ID+`"]}`); message == "" && receipt != "" {
+		t.Fatalf("the acknowledge tool still answers: %q", receipt)
 	}
 
 	// The agent's own send is admitted without waiting for its recipient.

@@ -270,21 +270,12 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if !strings.Contains(inboxText, sent.Message.ID) || !strings.Contains(inboxText, "Review the current change.") {
 		t.Fatalf("agent inbox omitted message content: %s", inboxText)
 	}
-	// A read does not acknowledge. The same entry is returned until explicit ack.
-	repeatedInbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "inbox", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"limit": 10},
-	})
-	if err != nil || repeatedInbox == nil || repeatedInbox.IsError || !strings.Contains(externalMailboxMCPText(t, repeatedInbox), sent.Message.ID) {
-		t.Fatalf("read consumed unread entry: %v %+v", err, repeatedInbox)
-	}
-	acknowledged, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+	// R-22: there is no acknowledge tool; the whole-body read above marked
+	// the message Seen, and the next inbox read does not list it again.
+	if acknowledged, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "acknowledge", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"ids": []string{sent.Message.ID}},
-	})
-	if err != nil || acknowledged.IsError {
-		t.Fatalf("acknowledge failed: err=%v result=%+v", err, acknowledged)
-	}
-	if text := externalMailboxMCPText(t, acknowledged); !strings.Contains(text, sent.Message.ID) || !strings.Contains(text, `"state":"acknowledged"`) {
-		t.Fatalf("acknowledge omitted per-entry truth: %s", text)
+	}); err == nil && acknowledged != nil && !acknowledged.IsError {
+		t.Fatalf("the acknowledge tool still answers: %+v", acknowledged)
 	}
 	replied, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "send", Meta: mcp.Meta{"threadId": threadID},
