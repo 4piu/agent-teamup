@@ -6,6 +6,8 @@ import { WorkerCommandForm, WorkerCommandStatus, workerFailure } from "./worker-
 import { RoomController } from "./state";
 import { HTTPError, TransportResponseLostError, type RoomTransport } from "./transport";
 import type { WorkerCommand } from "./types";
+import { WorkerCardCommands } from "./member-runtime";
+import type { Member } from "./types";
 let cleanup = () => { };
 afterEach(() => cleanup());
 const command: WorkerCommand = { command_id: "wcmd_r", member_id: "mem_a", kind: "remove", args: { conversation: "keep" }, sender: { kind: "operator", member_id: null }, state: "failed", result_text: "Could not stop the process.", created_at: "2026-10-29T14:00:00Z", finished_at: "2026-10-29T14:00:01Z" };
@@ -76,4 +78,82 @@ it.each(["create","add_existing","remove","clear","compact","change_model","paus
  const result_text="Host says: inspect session α.";
  await act(async()=>root.render(<WorkerCommandStatus command={{...command,kind,state:"unknown",result_text}} removing={kind==="remove"?"Ada":undefined}/>));
  expect(element.textContent).toBe(result_text);
+});
+
+it("W3 card expires a hinted result after ten seconds and clears its timer on unmount", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    let current = {...command, kind: "start" as const, state: "pending" as const} as WorkerCommand;
+    const fetchJSON = vi.fn(async (path: string) => ({items: path.includes("open-commands") ? [] : [current], has_more: false}));
+    const controller = new RoomController({fetchJSON, cancelLater: () => {}} as unknown as RoomTransport);
+    const element = document.createElement("div"), root = createRoot(element);
+    document.body.append(element);
+    let unmounted = false;
+    cleanup = () => {if (!unmounted) act(() => root.unmount()); controller.stop(); element.remove(); vi.useRealTimers();};
+    await controller.workers.refreshLatest("mem_a");
+    await act(async () => root.render(<WorkerCardCommands member={{id: "mem_a"} as Member} controller={controller}/>));
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    current = {...current, state: "refused", result_text: "The worker is already running."};
+    await act(async () => {controller.workers.commandEvent("mem_a", current.command_id); await controller.workers.refreshLatest("mem_a");});
+    expect(element.querySelector('[role="alert"]')?.textContent).toBe("Start · Refused: The worker is already running.");
+    await act(async () => vi.advanceTimersByTime(9999));
+    expect(element.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    current = {...current, command_id: "wcmd_next", state: "unknown"};
+    await act(async () => {controller.workers.commandEvent("mem_a", current.command_id); await controller.workers.refreshLatest("mem_a");});
+    expect(element.querySelector('[role="alert"]')?.getAttribute("data-tone")).toBe("warning");
+    expect(vi.getTimerCount()).toBe(1);
+    await act(async () => root.unmount()); unmounted = true;
+    expect(vi.getTimerCount()).toBe(0);
+});
+
+it("W3 history pages twenty at a time, retains older commands on hints and renders undo lines", async () => {
+    const items: WorkerCommand[] = Array.from({length: 25}, (_, index) => ({...command, command_id: `wcmd_${25 - index}`, kind: "clear", result_text: `Result ${25 - index}`}));
+    items[0] = {...items[0], result: {type: "undo", undone: [], not_undone: [{step: "retire old conversation", reason: "app refused", detail: "diagnostics only"}]}};
+    let newest: WorkerCommand | undefined;
+    const fetchJSON = vi.fn(async (path: string) => {
+        if (path.includes("open-commands")) return {items: [], has_more: false};
+        if (path.endsWith("?limit=1")) return {items: [newest ?? items[0]], has_more: false};
+        if (path.includes("&before=")) return {items: items.slice(20), has_more: false};
+        return {items: newest ? [newest, ...items.slice(0, 19)] : items.slice(0, 20), has_more: true};
+    });
+    const controller = new RoomController({fetchJSON, cancelLater: () => {}} as unknown as RoomTransport);
+    const element = document.createElement("div"), root = createRoot(element);
+    document.body.append(element);
+    cleanup = () => {act(() => root.unmount()); controller.stop(); element.remove();};
+    await act(async () => root.render(<WorkerCardCommands member={{id: "mem_a"} as Member} controller={controller}/>));
+    expect(fetchJSON).not.toHaveBeenCalled();
+    await act(async () => element.querySelector("button")!.click());
+    expect(element.querySelectorAll("li")).toHaveLength(20);
+    expect(element.textContent).toContain("Clear conversation · Failed");
+    expect(element.textContent).toContain("by the command line");
+    expect(element.textContent).toContain("Couldn't undo: retire old conversation (app refused).");
+    expect(element.textContent).not.toContain("diagnostics only");
+    await act(async () => [...element.querySelectorAll("button")].find(button => button.textContent === "Show more")!.click());
+    expect(element.querySelectorAll("li")).toHaveLength(25);
+    expect(element.textContent).not.toContain("Show more");
+    expect(fetchJSON.mock.calls.some(([path]) => path.endsWith("?limit=20&before=wcmd_6"))).toBe(true);
+    newest = {...command, command_id: "wcmd_26", kind: "start", state: "done", sender: {kind: "member", member_id: "mem_removed"}};
+    await act(async () => {controller.workers.commandEvent("mem_a", newest!.command_id); await controller.workers.refreshLatest("mem_a");});
+    expect(element.querySelectorAll("li")).toHaveLength(26);
+    expect(element.querySelector("li")!.textContent).toContain("Start · Done");
+    expect(element.querySelector("li")!.textContent).toContain("by a removed member");
+    expect(element.textContent).toContain("Result 1");
+});
+
+it("W3 history keeps its button after a failed read and can reopen an empty history", async () => {
+    const fetchJSON = vi.fn().mockRejectedValueOnce(new Error("Read failed")).mockResolvedValue({items: [], has_more: false});
+    const controller = new RoomController({fetchJSON, cancelLater: () => {}} as unknown as RoomTransport);
+    const element = document.createElement("div"), root = createRoot(element);
+    document.body.append(element);
+    cleanup = () => {act(() => root.unmount()); controller.stop(); element.remove();};
+    await act(async () => root.render(<WorkerCardCommands member={{id: "mem_a"} as Member} controller={controller}/>));
+    await act(async () => element.querySelector("button")!.click());
+    expect(element.querySelector('[role="alert"]')?.textContent).toBe("Couldn't load the history. Something went wrong on this page. Reload it.");
+    expect(element.querySelector("button")!.textContent).toBe("History");
+    await act(async () => element.querySelector("button")!.click());
+    await act(async () => element.querySelector("button")!.click());
+    expect(element.textContent).toContain("No commands yet.");
+    expect(element.querySelector('[role="alert"]')).toBeNull();
 });

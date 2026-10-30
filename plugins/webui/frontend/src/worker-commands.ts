@@ -9,14 +9,17 @@ export interface WorkerView {
     commands: Record<string, WorkerCommand>;
     latest: Record<string, string>;
     openCommands: OpenCommand[];
+    results: Record<string, {command: WorkerCommand; expiresAt: number}>;
+    commandHints: Record<string, number>;
 }
+export interface CommandHistoryPage {items: WorkerCommand[]; has_more: boolean}
 type Reading = {
     dirty: boolean;
     promise?: Promise<void>;
 };
 /** The P6 room-command owner. Reads follow hints and explicit actions; there is no worker polling loop. */
 export class WorkerCommands {
-    private view: WorkerView = { hosts: [], hostsLoaded: false, commands: {}, latest: {}, openCommands: [] };
+    private view: WorkerView = { hosts: [], hostsLoaded: false, commands: {}, latest: {}, openCommands: [], results: {}, commandHints: {} };
     private listeners = new Set<() => void>();
     private generation = 0;
     private stopped = false;
@@ -24,16 +27,21 @@ export class WorkerCommands {
     private serial = 0;
     private versions = new Map<string, number>();
     private latestVersions = new Map<string, number>();
+    private resultHints = new Set<string>();
     private held = new Map<string, {
         member: string;
         count: number;
     }>();
     constructor(private readonly transport: RoomTransport,
         private readonly readFailed: (key: string, error: unknown) => void = () => {},
-        private readonly readSucceeded: (key: string) => void = () => {}) { }
+        private readonly readSucceeded: (key: string) => void = () => {},
+        readonly now: () => number = Date.now) { }
     current = () => this.view;
     subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-    stop() { this.stopped = true; ++this.generation; this.reads.clear(); }
+    stop() { this.stopped = true; ++this.generation; this.reads.clear(); this.resultHints.clear(); }
+    history(member: string, before?: string): Promise<CommandHistoryPage> {
+        return this.transport.fetchJSON<CommandHistoryPage>(`/api/v1/workers/${encodeURIComponent(member)}/commands?limit=20${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+    }
     async create(kind: "create", args: CreateWorkerArgs, key: string): Promise<{
         member_id: string;
         command: WorkerCommand;
@@ -86,12 +94,19 @@ export class WorkerCommands {
     refreshLatest(member: string): Promise<void> {
         return this.read(`latest:${member}`, async (generation) => {
             const version = ++this.serial;
+            const hinted = this.resultHints.delete(member);
+            const previous = this.view.commands[this.view.latest[member]];
             const result = await this.transport.fetchJSON<{
                 items: WorkerCommand[];
                 has_more: boolean;
             }>(`/api/v1/workers/${encodeURIComponent(member)}/commands?limit=1`);
-            if (this.currentGeneration(generation) && result.items[0])
-                this.accept(result.items[0], true, version);
+            const command = result.items[0];
+            if (this.currentGeneration(generation) && command) {
+                const accepted = version >= (this.versions.get(command.command_id) ?? 0) && version >= (this.latestVersions.get(member) ?? 0);
+                if (accepted && hinted && ["refused", "failed", "unknown"].includes(command.state) && (previous?.command_id !== command.command_id || previous.state === "pending"))
+                    this.publish({results: {...this.view.results, [member]: {command, expiresAt: this.now() + 10_000}}});
+                this.accept(command, true, version);
+            }
         });
     }
     refreshExact(member: string, id: string): Promise<void> {
@@ -103,6 +118,8 @@ export class WorkerCommands {
         });
     }
     commandEvent(member: string, id: string) {
+        this.resultHints.add(member);
+        this.publish({commandHints: {...this.view.commandHints, [member]: (this.view.commandHints[member] ?? 0) + 1}});
         void this.refreshOpen();
         void this.refreshLatest(member);
         if (this.held.has(id))
@@ -122,7 +139,12 @@ export class WorkerCommands {
     }
     refreshWatched() { for (const [id, { member }] of this.held)
         void this.refreshExact(member, id); }
-    reconcileMembers(ids: Set<string>) { const latest = Object.fromEntries(Object.entries(this.view.latest).filter(([member]) => ids.has(member))); this.publish({ latest }); this.prune(); }
+    reconcileMembers(ids: Set<string>) {
+        const retain = <T,>(items: Record<string, T>) => Object.fromEntries(Object.entries(items).filter(([member]) => ids.has(member)));
+        for (const member of this.resultHints) if (!ids.has(member)) this.resultHints.delete(member);
+        this.publish({latest: retain(this.view.latest), results: retain(this.view.results), commandHints: retain(this.view.commandHints)});
+        this.prune();
+    }
     private body(kind: string, args: unknown, key: string) { return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, args, idempotency_key: key }) }; }
     private currentGeneration(generation: number) { return !this.stopped && generation === this.generation; }
     private accept(command: WorkerCommand, latest: boolean, version: number) {

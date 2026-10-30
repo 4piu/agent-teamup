@@ -8,6 +8,16 @@ export interface RowBadge {
 const humanBadges = { available: { label: "Available", tone: "success" }, busy: { label: "Busy", tone: "danger" }, away: { label: "Away", tone: "warning" } } as const;
 export const isManaged = (member: Pick<Member, "control_mode">) => member.control_mode === "managed";
 export const hostOffline = (member: Member, hosts: WorkerHost[]) => isManaged(member) && Boolean(member.worker) && !hosts.some(host => host.host_id === member.worker!.host_id);
+/** W3 D-R21: actions use only the reported lifecycle state and host presence. */
+export function workerActions(member: Member, hostOffline: boolean): Array<"start" | "stop" | "clear" | "change_model"> {
+    if (!isManaged(member) || !member.worker || hostOffline) return [];
+    switch (member.worker.state) {
+        case "starting": case "recovering": return ["stop"];
+        case "running": return member.worker.sub_state === "busy" ? ["stop"] : ["stop", "clear", "change_model"];
+        case "stopped": return ["start"];
+        case "needs_you": return ["start", "stop", "clear"];
+    }
+}
 /** Managed state comes only from the host's member report; mail pause does not stop the app. */
 export function memberBadge(member: Member, pending?: Pick<WorkerCommand, "kind" | "state">): RowBadge {
     if (member.kind === "human")

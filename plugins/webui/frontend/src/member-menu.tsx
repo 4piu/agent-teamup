@@ -6,7 +6,8 @@ import { Alert, Dialog, Menu, type MenuItem } from "./ui";
 import type { RoomController } from "./state";
 import type { Member, RoomView, WorkerHost, WorkerKind } from "./types";
 import { failureText } from "./failure";
-import { WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
+import { adapterName, WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
+import { hostOffline as workerHostOffline, workerActions } from "./member-row-state";
 import "./dialog-results.css";
 type MenuDialog = {
     kind: "confirm";
@@ -41,11 +42,10 @@ export interface MenuOrder {
 }
 export const orderActions = (order: MenuOrder): MenuAction[] => [{ icon: "up", label: "Move up", unavailable: order.upUnavailable, run: order.up }, { icon: "down", label: "Move down", unavailable: order.downUnavailable, run: order.down }];
 export const profileChangeExplanation = (currentlyCoordinator: boolean) => currentlyCoordinator ? "It can no longer manage channels, members, room instructions or workers." : "It can then manage channels, members, room instructions and workers. Plugins remain under the room owner's control.";
-/** The host decides state and capability; only host presence restricts which lifecycle controls are offered. */
+/** Offer precisely the W3 D-R21 lifecycle cells, in the existing menu order. */
 export function managedActions(member: Member, hosts: WorkerHost[], choose: (operation: WorkerKind, label: string) => void): MenuAction[] {
-    if (member.control_mode !== "managed" || !member.worker || !hosts.some(host => host.host_id === member.worker!.host_id))
-        return [];
-    return ([["play", "Start", "start"], ["stop", "Stop", "stop"], ["conversation", "Clear conversation", "clear"], ["conversation", "Compact", "compact"], ["model", "Change model", "change_model"], ["stop", "Stop current task", "stop_task"]] as const).map(([icon, label, operation]) => ({ icon, label, run: () => choose(operation, label) }));
+    const allowed = workerActions(member, workerHostOffline(member, hosts));
+    return ([["play", "Start", "start"], ["stop", "Stop", "stop"], ["conversation", "Clear conversation", "clear"], ["model", "Change model", "change_model"]] as const).filter(([, , operation]) => allowed.includes(operation)).map(([icon, label, operation]) => ({ icon, label, run: () => choose(operation, label) }));
 }
 export function MemberMenu({ member, room, controller, onMessage, onRemove, channelName, order }: {
     member: Member;
@@ -95,10 +95,10 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
   {dialog?.kind === "confirm" && <ConfirmDialog dialog={dialog} returnTo={opener} onClose={close}/>}
   {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={close} actions="none"><MemberDetailsForm member={member} controller={controller} onDone={close}/></Dialog>}
   {dialog?.kind === "model" && <Dialog open returnTo={opener} title={`Change ${member.display_name}'s model`} onClose={close} actions="none"><ChangeModelForm member={member} controller={controller} onDone={close}/></Dialog>}
-  {dialog?.kind === "worker" && <Dialog open returnTo={opener} title={`${dialog.label} for ${member.display_name}?`} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.label}>
+  {dialog?.kind === "worker" && <Dialog open returnTo={opener} title={dialog.operation === "clear" ? `Clear ${member.display_name}?` : dialog.operation === "compact" ? `Compact ${member.display_name}'s conversation?` : `${dialog.label} for ${member.display_name}?`} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.operation === "clear" ? "Clear" : dialog.label}>
    {dialog.operation === "pause" && <><p>It is not woken for new messages, which stay unread in its mailbox until you resume.</p><p>Work it is already doing is not stopped, and room history is kept.</p></>}
-   {dialog.operation === "clear" && <p>Start a new conversation for this worker. Its name, settings and room history are kept.</p>}
-   {dialog.operation === "compact" && <p>Ask the worker's app to compact its current conversation once. Apps that cannot compact will refuse; use Clear instead. Nothing is retried automatically.</p>}
+   {dialog.operation === "clear" && <p>{member.display_name} starts a new conversation. The old conversation is kept by {adapterName(member.worker!.adapter)}.</p>}
+   {dialog.operation === "compact" && <p>{adapterName(member.worker!.adapter)} shortens it to save space.</p>}
   </WorkerCommandForm></Dialog>}
  </div>;
 }

@@ -105,3 +105,17 @@ it("quota greys only the account older than fifteen minutes, including the exact
   const facts=label(agent(null,{control_mode:"managed",worker}));expect(facts.Quota.historical).toBe(false);expect(facts["Quota 2"].historical).toBe(true);
  } finally {vi.restoreAllMocks();}
 });
+
+it("W3 appends the host reason in the card badge and replaces the Reason fact", async () => {
+  const {MemberCardHeader} = await import("./member-runtime");
+  const worker = {adapter:"claude-stream-json" as const,state:"recovering" as const,sub_state:null,reason:"Can't reach Claude Code. Still trying.",host_id:"svc_h",model:null,effort:null,context:null,quota:[],reported_at:at};
+  const member = agent(null, {control_mode:"managed",worker});
+  const markup = renderToStaticMarkup(<MemberCardHeader member={member} hosts={[]}/>);
+  expect(markup).toContain("Recovering · Can&#x27;t reach Claude Code. Still trying.");
+  expect(markup).toContain('data-historical="true"');
+  expect(markup).toContain("Host offline · last reported ");
+  expect(markup).toContain(`dateTime="${new Date(at).toISOString()}"`);
+  expect(label(member).Reason).toBeUndefined();
+  const recovered = renderToStaticMarkup(<MemberCardHeader member={{...member,worker:{...worker,reason:null}}}/>);
+  expect(recovered).not.toContain("Still trying.");
+});

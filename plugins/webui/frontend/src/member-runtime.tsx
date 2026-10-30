@@ -1,7 +1,8 @@
 import {memberContext} from "./composition";
 import {adapterName, newestPendingCommand, PendingWorkerStatus} from "./worker-ui";
 import {MemberPresence} from "./member-presence";
-import {useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode} from "react";
+import {useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
+import {failureText} from "./failure";
 import {Avatar} from "./avatar";
 import {connectorBuildDiffers, connectorBuildNote} from "./composition";
 import {limitHue} from "./member-card-state";
@@ -31,7 +32,83 @@ export function BoundMemberCard({member, controller, titleID, onClose, part = "a
   useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
   const pending = newestPendingCommand(workers.openCommands, member.id);
   return <>{part !== "rest" && <MemberCardHeader member={member} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
-    {part !== "header" && <>{pending && <PendingWorkerStatus item={pending}/>}<MemberCardBody member={member} /></>}</>;
+    {part !== "header" && <>{pending && <PendingWorkerStatus item={pending}/>}<MemberCardBody member={member} />{isManaged(member) && <WorkerCardCommands key={member.id} member={member} controller={controller}/>}</>}</>;
+}
+
+const commandKinds: Record<string, string> = {create: "Create", add_existing: "Add existing conversation", pause: "Pause room delivery", resume: "Resume room delivery", start: "Start", stop: "Stop", clear: "Clear conversation", compact: "Compact", change_model: "Change model", change_autocompact: "Change auto-compact limit", stop_task: "Stop current task", remove: "Remove from room"};
+const commandStates = {pending: "Waiting for the host", done: "Done", refused: "Refused", failed: "Failed", unknown: "Result unknown"};
+const undoLines = (command: WorkerCommand) => command.result?.type === "undo" ? command.result.not_undone.map(item => `Couldn't undo: ${item.step} (${item.reason}).`) : [];
+
+/** The result lifetime starts at its hint's read, even if the card opens later. */
+export function WorkerCardCommands({member, controller}: {member: Member; controller: RoomController}) {
+  const workers = useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
+  const subscribeRoom = useCallback((listener: () => void) => controller.subscribe(listener), [controller]);
+  const readRoom = useCallback(() => controller.current(), [controller]);
+  const room = useSyncExternalStore(subscribeRoom, readRoom, readRoom);
+  const result = workers.results[member.id];
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!result) return;
+    const remaining = result.expiresAt - controller.workers.now();
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => tick(value => value + 1), remaining);
+    return () => window.clearTimeout(timer);
+  }, [result, controller]);
+  const [expanded, setExpanded] = useState(false);
+  const [history, setHistory] = useState<{items: WorkerCommand[]; hasMore: boolean; older: boolean}>({items: [], hasMore: false, older: false});
+  const [error, setError] = useState<string>();
+  const [loading, setLoading] = useState(false);
+  const alive = useRef(true), firstRead = useRef(0);
+  useEffect(() => {alive.current = true; return () => {alive.current = false;};}, []);
+  const hint = workers.commandHints[member.id];
+  useEffect(() => {
+    if (!expanded) return;
+    const version = ++firstRead.current;
+    let active = true;
+    setLoading(true);
+    void controller.workers.history(member.id).then(page => {
+      if (!active || !alive.current || version !== firstRead.current) return;
+      setHistory(previous => {
+        const ids = new Set(page.items.map(item => item.command_id));
+        return {items: [...page.items, ...(previous.older ? previous.items.filter(item => !ids.has(item.command_id)) : [])], hasMore: previous.older ? previous.hasMore : page.has_more, older: previous.older};
+      });
+      setError(undefined);
+    }, cause => {if (active && alive.current && version === firstRead.current) setError(failureText(cause));})
+      .finally(() => {if (active && alive.current && version === firstRead.current) setLoading(false);});
+    return () => {active = false;};
+  }, [expanded, hint, controller, member.id]);
+  async function more() {
+    if (loading) return;
+    const version = firstRead.current;
+    const before = history.items.at(-1)?.command_id;
+    setLoading(true);
+    try {
+      const page = await controller.workers.history(member.id, before);
+      if (!alive.current || version !== firstRead.current) return;
+      setHistory(previous => {const ids = new Set(previous.items.map(item => item.command_id)); return {items: [...previous.items, ...page.items.filter(item => !ids.has(item.command_id))], hasMore: page.has_more, older: true};});
+      setError(undefined);
+    } catch (cause) {if (alive.current && version === firstRead.current) setError(failureText(cause));}
+    finally {if (alive.current && version === firstRead.current) setLoading(false);}
+  }
+  const shown = result && result.expiresAt > controller.workers.now() ? result.command : undefined;
+  const sender = (command: WorkerCommand) => command.sender.kind === "operator" ? "by the command line" : room.snapshot?.members.find(item => item.id === command.sender.member_id && item.membership !== "dismissed" && !item.dismissed_at)?.display_name;
+  return <>
+    {shown && <Alert tone={shown.state === "unknown" ? "warning" : "error"} title={`${commandKinds[shown.kind]} · ${commandStates[shown.state]}: ${shown.result_text ?? ""}`} detail={undoLines(shown).length ? undoLines(shown).map((line, index) => <span className="worker-undo-line" key={index}>{line}</span>) : undefined}/>}
+    <section className="worker-history">
+      <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => {setExpanded(value => !value); if (expanded) {++firstRead.current; setHistory({items: [], hasMore: false, older: false}); setError(undefined);}}}>History</Button>
+      {expanded && <>
+        {error && <p role="alert">Couldn't load the history. {error}</p>}
+        {!error && !loading && history.items.length === 0 && <p>No commands yet.</p>}
+        <ol>{history.items.map(command => <li key={command.command_id}>
+          <p>{commandKinds[command.kind]} · {commandStates[command.state]}</p>
+          <p><Time value={command.created_at}/> · {command.sender.kind === "operator" ? sender(command) : sender(command) ? `by ${sender(command)}` : "by a removed member"}</p>
+          {command.result_text !== null && <p>{command.result_text}</p>}
+          {undoLines(command).map((line, index) => <p key={index}>{line}</p>)}
+        </li>)}</ol>
+        {history.hasMore && <Button variant="outline" size="sm" disabled={loading} onClick={() => void more()}>Show more</Button>}
+      </>}
+    </section>
+  </>;
 }
 
 /** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */
@@ -45,8 +122,8 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
       <strong id={titleID} className="member-card-name" data-detect-ignore>{member.display_name}</strong>
       {member.description && <p className="member-card-description">{member.description}</p>}
       <div className="member-card-chips">
-        {member.kind !== "human" && <Badge tone={badge.tone} dot={badge.label.startsWith("Working")} data-historical={hosts && hostOffline(member, hosts) || undefined}>{badge.label}</Badge>}
-        {hosts && hostOffline(member, hosts) && <Badge tone="outline">{member.kind === "agent" && member.mail_paused ? "Host offline · mail paused" : "Host offline"}</Badge>}
+        {member.kind !== "human" && <Badge tone={badge.tone} dot={badge.label.startsWith("Working")} data-historical={hosts && hostOffline(member, hosts) || undefined}>{badge.label}{isManaged(member) && member.worker?.reason !== null && member.worker?.reason !== undefined ? ` · ${member.worker.reason}` : ""}</Badge>}
+        {hosts && hostOffline(member, hosts) && <Badge tone="outline">Host offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
         <MemberPresence member={member}/>
         {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}
       </div>
@@ -84,7 +161,6 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
     const quota = member.worker.quota;
     if (quota.length) quota.forEach((entry,index) => facts.push({label:index ? `Quota ${index+1}` : "Quota",historical:Date.now()-Date.parse(entry.as_of)>15*60_000,value:<>{entry.account} · {entry.figure} · as of {time(entry.as_of)}</>}));
     else facts.push({label:"Quota",value:`not reported by ${adapterName(member.worker.adapter)}`});
-    if (member.worker.reason) facts.push({label:"Reason",value:member.worker.reason});
   }
   const context = memberContext(member);
   if (context) {

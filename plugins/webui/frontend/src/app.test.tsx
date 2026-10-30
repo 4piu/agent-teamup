@@ -14,7 +14,7 @@ const testStore = () => new BrowserPreferenceStore({projectID:"prj_test",publicP
 const TestApp = ({controller}: {controller: RoomController}) => <BrowserStorageProvider store={testStore()}><App controller={controller}/></BrowserStorageProvider>;
 
 // Member rows read the room worker/host owner in addition to the room itself.
-const workerView: WorkerView={hosts:[],hostsLoaded:true,commands:{},latest:{},openCommands:[]};
+const workerView: WorkerView={hosts:[],hostsLoaded:true,commands:{},latest:{},openCommands:[],results:{},commandHints:{}};
 const rowStubs = {workers:{current:()=>workerView,subscribe:()=>()=>undefined}};
 
 describe("room shell", () => {
