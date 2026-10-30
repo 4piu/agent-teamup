@@ -16,18 +16,19 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/google/uuid"
 )
 
 const (
-	AdapterID          = "teamup.copilot"
-	AdapterVersion     = "1"
-	SubjectNamespace   = "copilot"
-	EnqueueWakeRouteID = "copilot/enqueue-wake"
+	AdapterID        = "teamup.copilot"
+	AdapterVersion   = "1"
+	SubjectNamespace = "copilot"
+	EnqueueRouteID   = "copilot/enqueue"
 
-	BridgeProtocolVersion = 1
+	BridgeProtocolVersion = 2
 	// The bridge carries whole model-facing results, so its frames are sized
 	// from the largest configurable result, not a separate fixed limit.
 	MaxBridgeFrameBytes   = settings.MaxToolResultBytesCeiling + 64<<10
@@ -35,6 +36,7 @@ const (
 )
 
 var (
+	errOutdatedExtension      = errors.New("The Teamup extension for Copilot is out of date. Run `teamup-core connector copilot install` in this project again.")
 	ErrFrameTooLarge          = errors.New("Copilot bridge frame exceeds the size limit")
 	ErrTruncatedFrame         = errors.New("Copilot bridge frame is missing its newline terminator")
 	errBridgeResponseTooLarge = errors.New("Teamup response is too large; narrow or paginate the request")
@@ -77,7 +79,7 @@ func NewFrame(kind string) Frame {
 
 func (frame Frame) Validate() error {
 	if frame.Version != BridgeProtocolVersion {
-		return fmt.Errorf("unsupported Copilot bridge protocol version %d", frame.Version)
+		return errOutdatedExtension
 	}
 	if len(frame.Payload) > MaxBridgePayloadBytes {
 		return ErrFrameTooLarge
@@ -323,6 +325,9 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 		if errors.Is(err, io.EOF) {
 			return errors.New("Copilot bridge closed before hello")
 		}
+		if errors.Is(err, errOutdatedExtension) {
+			(&localroom.Room{}).LogDiagnostic(err.Error())
+		}
 		return err
 	}
 	if first.Kind != "hello" {
@@ -361,17 +366,12 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 	}
 	bridgeCtx = connectorchat.WithPinOwner(bridgeCtx, pins)
 	owner := newBridgeOwner(bridgeCtx, hello)
-	owner.onWake = func(prompt connectorchat.WakePrompt) {
-		payload, err := json.Marshal(map[string]any{"prompt": prompt.Summary, "content": prompt.Content})
-		if err == nil {
-			err = encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "mailbox.wake", Payload: payload})
-		}
+	owner.onLand = func(land landPayload) error {
+		payload, err := json.Marshal(land)
 		if err != nil {
-			cancelBridge()
-			if closer, ok := input.(io.Closer); ok {
-				_ = closer.Close()
-			}
+			return err
 		}
+		return encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "mail.land", Payload: payload})
 	}
 	owner.onPin = func(pin connectorchat.PinnedMember, fresh bool) error {
 		payload, err := json.Marshal(map[string]any{"child_generation": hello.ChildGeneration, "pinned_member": pin, "fresh_join": fresh})
@@ -379,18 +379,6 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 			return err
 		}
 		return encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "bridge.membership", Payload: payload})
-	}
-	owner.onPolicyHint = func(prompt string) {
-		payload, err := json.Marshal(map[string]any{"prompt": prompt})
-		if err == nil {
-			err = encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "room.instructions.changed", Payload: payload})
-		}
-		if err != nil {
-			cancelBridge()
-			if closer, ok := input.(io.Closer); ok {
-				_ = closer.Close()
-			}
-		}
 	}
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
@@ -428,6 +416,15 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 		switch frame.Kind {
 		case "goodbye":
 			return nil
+		case "event":
+			if frame.Method != "mail.land_result" {
+				return fmt.Errorf("unexpected Copilot bridge event %s", frame.Method)
+			}
+			result, err := decodeLandResult(frame.Payload)
+			if err != nil {
+				return err
+			}
+			owner.observeLand(result)
 		case "request":
 			requests.Add(1)
 			go func(frame Frame) {

@@ -32,23 +32,6 @@ func ownerFixture(t *testing.T) *bridgeOwner {
 	return o
 }
 
-type copilotOwnMemberFunc func() connectorchat.Member
-
-func (fn copilotOwnMemberFunc) OwnMember() connectorchat.Member { return fn() }
-
-func TestCopilotRetiredDuringOwnMemberPauseReadNeverSubmits(t *testing.T) {
-	o := ownerFixture(t)
-	calls := 0
-	o.onWake = func(connectorchat.WakePrompt) { calls++ }
-	r, _, _ := ownerRoom(t, o.ctx)
-	read := false
-	member := copilotOwnMemberFunc(func() connectorchat.Member { read = true; r.Fence(); return connectorchat.Member{Membership: "active"} })
-	o.handoverWake(context.Background(), r, member, connectorchat.MailboxWake{Generation: r.SessionGeneration(), MailboxSummary: connectorchat.MailboxSummary{UnreadTotal: 1}})
-	if !read || calls != 0 {
-		t.Fatalf("pause read=%v native calls=%d", read, calls)
-	}
-}
-
 func ownerRoom(t *testing.T, parent context.Context) (*copilotRoom, *instructionTransport, []instruction) {
 	t.Helper()
 	initial := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "Use exact evidence.", Revision: 1}}
@@ -336,93 +319,6 @@ func TestCopilotBridgeOwnerPresentationRetainsContextOnFailuresAndOverflow(t *te
 	if len(value) != 1 || o.retired[0].reported {
 		t.Fatal("overflow changed success or consumed the cleanup diagnostic")
 	}
-}
-
-// The attachment passes each wake-up of its current session to the
-// extension as the unread summary, and stops with its room.
-func TestCopilotBridgePassesWakeUpsAsTheUnreadSummary(t *testing.T) {
-	o := ownerFixture(t)
-	prompts := make(chan connectorchat.WakePrompt, 4)
-	o.onWake = func(prompt connectorchat.WakePrompt) { prompts <- prompt }
-	r, _, _ := ownerRoom(t, o.ctx)
-	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
-	a, err := o.borrow(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.operations.Done()
-	fixtureOf(t, r).sendWake(t, r.Attachment().MemberID, "normal", "Alice")
-	select {
-	case prompt := <-prompts:
-		if !strings.Contains(prompt.Summary, "1 unread") || !strings.Contains(prompt.Summary, "Alice") {
-			t.Fatalf("wake prompt = %+v", prompt)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no wake-up reached the extension")
-	}
-	o.mu.Lock()
-	o.retireLocked(a)
-	o.mu.Unlock()
-	ownerAwait(t, a.done)
-	select {
-	case <-a.wakesDone:
-	default:
-		t.Fatal("a retired attachment kept its wake-ups running")
-	}
-}
-
-func TestCopilotBridgeRetiredDuringWakePreparationNeverSubmits(t *testing.T) {
-	o := ownerFixture(t)
-	prompts := make(chan connectorchat.WakePrompt, 1)
-	o.onWake = func(prompt connectorchat.WakePrompt) { prompts <- prompt }
-	r, transport, _ := ownerRoom(t, o.ctx)
-	transport.onInbox = r.Fence
-	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
-	a, err := o.borrow(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.operations.Done()
-	fixtureOf(t, r).sendWake(t, r.Attachment().MemberID, "normal", "Alice")
-	select {
-	case prompt := <-prompts:
-		t.Fatalf("retired room submitted after preparation: %+v", prompt)
-	case <-time.After(100 * time.Millisecond):
-	}
-	o.mu.Lock()
-	o.retireLocked(a)
-	o.mu.Unlock()
-	ownerAwait(t, a.done)
-}
-
-func TestCopilotBridgePausedOwnMemberNeverReadsLegacyFenceOrSubmits(t *testing.T) {
-	o := ownerFixture(t)
-	prompts := make(chan connectorchat.WakePrompt, 1)
-	o.onWake = func(prompt connectorchat.WakePrompt) { prompts <- prompt }
-	r, transport, _ := ownerRoom(t, o.ctx)
-	transport.mu.Lock()
-	transport.mailPaused = true
-	transport.onFence = func() { t.Error("legacy delivery-fence read") }
-	transport.mu.Unlock()
-	if err := r.RefreshContext(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
-	a, err := o.borrow(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.operations.Done()
-	fixtureOf(t, r).sendWake(t, r.Attachment().MemberID, "normal", "Alice")
-	select {
-	case prompt := <-prompts:
-		t.Fatalf("paused member submitted: %+v", prompt)
-	case <-time.After(100 * time.Millisecond):
-	}
-	o.mu.Lock()
-	o.retireLocked(a)
-	o.mu.Unlock()
-	ownerAwait(t, a.done)
 }
 
 type ownerRoundTrip func(*http.Request) (*http.Response, error)

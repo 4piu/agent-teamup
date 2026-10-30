@@ -13,12 +13,12 @@ func TestEvidenceReturnsExactIndependentProfile(t *testing.T) {
 		got.Surface != "foreground root sessions with content-free mailbox wake-ups" || got.EvidenceStatus != "historical native profile only; mailbox wake-up not live-verified" || got.EvidenceDate != "2026-09-21" {
 		t.Fatalf("unexpected evidence: %#v", got)
 	}
-	if len(got.NativeRoutes) != 1 || got.NativeRoutes[0].Route != "copilot/enqueue-wake" ||
-		got.NativeRoutes[0].SuccessBoundary != "The extension submits a content-free wake-up through session.send in enqueue mode. Submission is not proof the agent read its inbox; no native message receipt is reported." {
+	if len(got.NativeRoutes) != 1 || got.NativeRoutes[0].Route != "copilot/enqueue" ||
+		got.NativeRoutes[0].SuccessBoundary != "Mail is queued in Copilot with session.send; the extension reports when Copilot takes it." {
 		t.Fatalf("unexpected native routes: %#v", got.NativeRoutes)
 	}
 	got.NativeRoutes[0].Route = "changed"
-	if fresh := Evidence(); fresh.NativeRoutes[0].Route != EnqueueWakeRouteID {
+	if fresh := Evidence(); fresh.NativeRoutes[0].Route != EnqueueRouteID {
 		t.Fatalf("Evidence returned shared route storage: %#v", fresh.NativeRoutes)
 	}
 }

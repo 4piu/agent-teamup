@@ -252,8 +252,6 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("let membershipPin;\nconst childGeneration = 1; // One child for this extension lifetime.\n")
 	output.WriteString("let closing = false;\n")
 	output.WriteString("let ready = false;\n")
-	output.WriteString("let nativeIdle = false;\n")
-	output.WriteString("let nativeUnavailable = false;\n")
 	output.WriteString("let outputBuffer = Buffer.alloc(0);\n")
 	output.WriteString("let terminateTimer;\n")
 	output.WriteString("let killTimer;\n")
@@ -322,7 +320,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("    }, timeout);\n")
 	output.WriteString("    timer.unref();\n")
 	output.WriteString("    pendingRequests.set(id, { resolve, reject, timer });\n")
-	output.WriteString("    writeFrame({ version: 1, kind: \"request\", id, method, payload });\n")
+	output.WriteString("    writeFrame({ version: 2, kind: \"request\", id, method, payload });\n")
 	output.WriteString("  });\n")
 	output.WriteString("}\n\n")
 	output.WriteString("function failPendingRequests(message) {\n")
@@ -392,7 +390,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  pingTimer = setInterval(() => {\n")
 	output.WriteString("    if (pendingPingID !== undefined) return;\n")
 	output.WriteString("    pendingPingID = \"ping-\" + (++pingSequence);\n")
-	output.WriteString("    writeFrame({ version: 1, kind: \"request\", id: pendingPingID, method: \"bridge.ping\", payload: {} });\n")
+	output.WriteString("    writeFrame({ version: 2, kind: \"request\", id: pendingPingID, method: \"bridge.ping\", payload: {} });\n")
 	output.WriteString("    pingDeadlineTimer = setTimeout(() => {\n")
 	output.WriteString("      void logError(\"Teamup connector heartbeat timed out\");\n")
 	output.WriteString("      stopBridge();\n")
@@ -401,17 +399,39 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  }, 5000);\n")
 	output.WriteString("  pingTimer.unref();\n")
 	output.WriteString("}\n\n")
-	output.WriteString("// A wake-up is a content-free unread summary; each one is enqueued once and\n")
-	output.WriteString("// never repeated. The server sends the next one when more mail arrives.\n")
-	output.WriteString("function submitWake(prompt) {\n")
-	output.WriteString("  if (typeof session.send !== \"function\") { void logError(\"Teamup wake-up failed: session.send is unavailable\"); return; }\n")
-	output.WriteString("  void Promise.resolve().then(() => session.send({ prompt, source: \"agent-teamup\", mode: \"enqueue\" })).catch((error) => { if (!closing) void logError(\"Teamup wake-up failed: \" + boundedText(error?.message)); });\n")
-	output.WriteString("}\n\n")
+	output.WriteString(`// Serialize native hand-overs in bridge arrival order. A timeout has no receipt;
+// a late resolution is ignored and the shared room actor owns replay.
+let landingQueue = Promise.resolve();
+function queueLanding(payload) {
+  landingQueue = landingQueue.then(async () => {
+    if (closing) return;
+    let timer;
+    const expired = Symbol("expired");
+    let outcome, reason;
+    try {
+      if (typeof session.send !== "function") throw new Error("session.send is unavailable");
+      const result = await Promise.race([
+        Promise.resolve().then(() => session.send({ prompt: payload.prompt, source: "agent-teamup", mode: "enqueue" })).then(() => undefined),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(expired), 30000); }),
+      ]);
+      if (result === expired) return;
+      outcome = "accepted";
+    } catch (error) {
+      outcome = "refused";
+      const text = typeof error?.message === "string" ? error.message : String(error);
+      reason = text.slice(0, 512);
+      while (Buffer.byteLength(reason, "utf8") > 512) reason = reason.slice(0, -1);
+    } finally { clearTimeout(timer); }
+    if (closing) return;
+    const result = { batch_id: payload.batch_id, outcome };
+    if (outcome === "refused") result.reason = reason;
+    writeFrame({ version: 2, kind: "event", method: "mail.land_result", payload: result });
+  });
+}
+
+`)
 	output.WriteString("function publishNativeSignal(kind, errorType) {\n")
 	output.WriteString("  if (!ready || closing) return;\n")
-	output.WriteString("  if (kind === \"error\") nativeUnavailable = true;\n")
-	output.WriteString("  if (kind === \"working\") nativeUnavailable = false;\n")
-	output.WriteString("  nativeIdle = kind === \"idle\" && !nativeUnavailable;\n")
 	output.WriteString("  const payload = { kind };\n")
 	output.WriteString("  if (errorType !== undefined) payload.error_type = errorType;\n")
 	output.WriteString("  void requestBridge(\"session.signal\", payload).catch(() => {});\n")
@@ -430,7 +450,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  if (pingDeadlineTimer) clearTimeout(pingDeadlineTimer);\n")
 	output.WriteString("  const canSayGoodbye = !bridge.stdin.destroyed && bridge.stdin.writable;\n")
 	output.WriteString("  if (canSayGoodbye) {\n")
-	output.WriteString("    bridge.stdin.end(JSON.stringify({ version: 1, kind: \"goodbye\" }) + \"\\n\");\n")
+	output.WriteString("    bridge.stdin.end(JSON.stringify({ version: 2, kind: \"goodbye\" }) + \"\\n\");\n")
 	output.WriteString("  } else {\n")
 	output.WriteString("    bridge.kill(\"SIGTERM\");\n")
 	output.WriteString("  }\n")
@@ -451,7 +471,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  bridge.once(\"exit\", () => process.exit(0));\n")
 	output.WriteString("}\n\n")
 	output.WriteString("writeFrame({\n")
-	output.WriteString("  version: 1,\n")
+	output.WriteString("  version: 2,\n")
 	output.WriteString("  kind: \"hello\",\n")
 	output.WriteString("  payload: {\n")
 	output.WriteString("    session_id: session.sessionId,\n")
@@ -478,7 +498,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("      const frame = JSON.parse(line.toString(\"utf8\"));\n")
 	output.WriteString("      if (line.length + 1 > maxFrameBytes || frame?.payload !== undefined && Buffer.byteLength(JSON.stringify(frame.payload), \"utf8\") > maxPayloadBytes) throw new Error(\"oversized bridge payload\");\n")
 	output.WriteString("      if (!ready && hasExactKeys(frame, [\"version\", \"kind\", \"method\", \"payload\"]) &&\n")
-	output.WriteString("          frame.version === 1 && frame.kind === \"event\" && frame.method === \"bridge.ready\" &&\n")
+	output.WriteString("          frame.version === 2 && frame.kind === \"event\" && frame.method === \"bridge.ready\" &&\n")
 	output.WriteString("          hasExactKeys(frame.payload, [\"adapter_id\", \"adapter_version\", \"native_subject\", \"chat_enabled\"]) &&\n")
 	output.WriteString("          frame.payload.adapter_id === \"teamup.copilot\" && frame.payload.adapter_version === \"1\" &&\n")
 	output.WriteString("          frame.payload.chat_enabled === true && frame.payload.native_subject === session.sessionId) {\n")
@@ -486,7 +506,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("        clearTimeout(startupTimer);\n")
 	output.WriteString("        resolveBridgeReady();\n")
 	output.WriteString("        startHeartbeat();\n")
-	output.WriteString(`      } else if (ready && hasExactKeys(frame, ["version", "kind", "method", "payload"]) && frame.version === 1 && frame.kind === "event" && frame.method === "bridge.membership") {
+	output.WriteString(`      } else if (ready && hasExactKeys(frame, ["version", "kind", "method", "payload"]) && frame.version === 2 && frame.kind === "event" && frame.method === "bridge.membership") {
         const value = frame.payload, pin = value?.pinned_member;
         if (!hasExactKeys(value, ["child_generation", "pinned_member", "fresh_join"]) || value.child_generation !== childGeneration ||
             typeof value.fresh_join !== "boolean" || !hasExactKeys(pin, ["member_id", "authority_epoch"]) ||
@@ -495,18 +515,19 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
         if (membershipPin && (membershipPin.member_id !== pin.member_id || membershipPin.authority_epoch !== pin.authority_epoch) && !value.fresh_join) throw new Error("membership changed without a fresh explicit join");
         membershipPin = { ...pin };
 `)
-	output.WriteString("      } else if (ready && hasExactKeys(frame, [\"version\", \"kind\", \"method\", \"payload\"]) && frame.version === 1 && frame.kind === \"event\" && frame.method === \"mailbox.wake\") {\n")
-	output.WriteString("        if (!(hasExactKeys(frame.payload, [\"prompt\"]) || hasExactKeys(frame.payload, [\"prompt\", \"content\"])) || typeof frame.payload.prompt !== \"string\" || frame.payload.prompt.length === 0 || (frame.payload.content !== undefined && typeof frame.payload.content !== \"string\")) throw new Error(\"invalid mailbox wake-up\");\n")
-	output.WriteString("        submitWake(frame.payload.prompt);\n")
+	output.WriteString(`      } else if (ready && hasExactKeys(frame, ["version", "kind", "method", "payload"]) && frame.version === 2 && frame.kind === "event" && frame.method === "mail.land") {
+        if (!hasExactKeys(frame.payload, ["batch_id", "prompt"]) || typeof frame.payload.batch_id !== "string" || frame.payload.batch_id.length === 0 || typeof frame.payload.prompt !== "string" || frame.payload.prompt.length === 0) throw new Error("invalid mail landing");
+        queueLanding(frame.payload);
+`)
 	output.WriteString("      } else if (ready && pendingPingID !== undefined &&\n")
 	output.WriteString("          hasExactKeys(frame, [\"version\", \"kind\", \"id\", \"payload\"]) &&\n")
-	output.WriteString("          frame.version === 1 && frame.kind === \"response\" && frame.id === pendingPingID &&\n")
+	output.WriteString("          frame.version === 2 && frame.kind === \"response\" && frame.id === pendingPingID &&\n")
 	output.WriteString("          hasExactKeys(frame.payload, [\"ok\", \"chat_enabled\"]) &&\n")
 	output.WriteString("          frame.payload.ok === true && frame.payload.chat_enabled === true) {\n")
 	output.WriteString("        if (pingDeadlineTimer) clearTimeout(pingDeadlineTimer);\n")
 	output.WriteString("        pingDeadlineTimer = undefined;\n")
 	output.WriteString("        pendingPingID = undefined;\n")
-	output.WriteString("      } else if (ready && frame?.version === 1 && frame?.kind === \"response\" && typeof frame.id === \"string\" && pendingRequests.has(frame.id) &&\n")
+	output.WriteString("      } else if (ready && frame?.version === 2 && frame?.kind === \"response\" && typeof frame.id === \"string\" && pendingRequests.has(frame.id) &&\n")
 	output.WriteString("          (hasExactKeys(frame, [\"version\", \"kind\", \"id\", \"payload\"]) || hasExactKeys(frame, [\"version\", \"kind\", \"id\", \"error\"]))) {\n")
 	output.WriteString("        if (frame.error !== undefined && (!hasExactKeys(frame.error, [\"code\", \"message\"]) || typeof frame.error.code !== \"string\" || !/^[a-z][a-z0-9_]{0,63}$/.test(frame.error.code) || typeof frame.error.message !== \"string\" || frame.error.message.trim() !== frame.error.message || Buffer.byteLength(frame.error.message, \"utf8\") > 512)) throw new Error(\"invalid bridge error\");\n")
 	output.WriteString("        const pending = pendingRequests.get(frame.id);\n")

@@ -24,7 +24,7 @@ type attachment = connectorchat.Attachment
 // copilotRoom adds only Copilot's own behaviour to the shared session engine:
 // the bound project root and its room check, native status, the bridge
 // result budget, and the bridge's
-// mailbox wake-ups. Lease, pin, epoch, generation, reconnect,
+// mail delivery. Lease, pin, epoch, generation, reconnect,
 // dormant recovery, events and cleanup have one owner: localroom.Room.
 type copilotRoom struct {
 	*localroom.Room

@@ -240,9 +240,9 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 		"if [ \"$1\" != \"connector\" ] || [ \"$2\" != \"copilot\" ] || [ \"$3\" != \"bridge\" ]; then exit 20; fi",
 		"IFS= read -r hello || exit 21",
 		"printf '%s\\n' \"$hello\" > \"$TEAMUP_FAKE_CAPTURE\"",
-		"printf '%s\\n' '{\"version\":1,\"kind\":\"event\",\"method\":\"bridge.ready\",\"payload\":{\"adapter_id\":\"teamup.copilot\",\"adapter_version\":\"1\",\"native_subject\":\"" + testCopilotSession + "\",\"chat_enabled\":true}}'",
+		"printf '%s\\n' '{\"version\":2,\"kind\":\"event\",\"method\":\"bridge.ready\",\"payload\":{\"adapter_id\":\"teamup.copilot\",\"adapter_version\":\"1\",\"native_subject\":\"" + testCopilotSession + "\",\"chat_enabled\":true}}'",
 		"padding=$(head -c 143360 /dev/zero | tr '\\000' x)",
-		"printf '{\"version\":1,\"kind\":\"event\",\"method\":\"bridge.padding\",\"payload\":{\"text\":\"%s\"}}\\n{\"version\":1,\"kind\":\"event\",\"method\":\"bridge.padding\",\"payload\":{\"text\":\"%s\"}}\\n' \"$padding\" \"$padding\"",
+		"printf '{\"version\":2,\"kind\":\"event\",\"method\":\"bridge.padding\",\"payload\":{\"text\":\"%s\"}}\\n{\"version\":2,\"kind\":\"event\",\"method\":\"bridge.padding\",\"payload\":{\"text\":\"%s\"}}\\n' \"$padding\" \"$padding\"",
 		"IFS= read -r goodbye || exit 22",
 		"printf '%s\\n' \"$goodbye\" >> \"$TEAMUP_FAKE_CAPTURE\"",
 	}, "\n") + "\n"
@@ -382,7 +382,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"  const frame = JSON.parse(line);",
 		"  if (frame.kind === 'hello') {",
 		"    subject = frame.payload.session_id;",
-		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'event', method: 'bridge.ready', payload: { adapter_id: 'teamup.copilot', adapter_version: '1', native_subject: subject, chat_enabled: true } }) + '\\n');",
+		"    process.stdout.write(JSON.stringify({ version: 2, kind: 'event', method: 'bridge.ready', payload: { adapter_id: 'teamup.copilot', adapter_version: '1', native_subject: subject, chat_enabled: true } }) + '\\n');",
 		"  } else if (frame.kind === 'request') {",
 		"    let payload;",
 		"    if (frame.method === 'bridge.ping') {",
@@ -395,7 +395,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"      const concurrent = applicationRequests > 1;",
 		"      setTimeout(() => {",
 		"        applicationRequests--;",
-		"        process.stdout.write(JSON.stringify({ version: 1, kind: 'response', id: frame.id, payload: { attached: true, connected: true, concurrent, attachment: { member_id: 'member-root', channel_ids: ['channel-1'], instructions: [] } } }) + '\\n');",
+		"        process.stdout.write(JSON.stringify({ version: 2, kind: 'response', id: frame.id, payload: { attached: true, connected: true, concurrent, attachment: { member_id: 'member-root', channel_ids: ['channel-1'], instructions: [] } } }) + '\\n');",
 		"      }, 75);",
 		"      return;",
 		"    }",
@@ -404,7 +404,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"    else if (frame.method === 'chat.snapshot') process.exit(33); // invisible snapshots must not consume model context",
 		"    else if (frame.method === 'chat.send') payload = { ...frame.payload, instruction_updates: [{ channel_id: 'channel-1', text: 'First-send context.', revision: 2 }] };",
 		"    else payload = {};",
-		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'response', id: frame.id, payload }) + '\\n');",
+		"    process.stdout.write(JSON.stringify({ version: 2, kind: 'response', id: frame.id, payload }) + '\\n');",
 		"  } else if (frame.kind === 'goodbye') process.exit(0);",
 		"});",
 	}, "\n") + "\n"
@@ -589,11 +589,11 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	}
 }
 
-func TestGeneratedCopilotExtensionQueueWakeStaysSummaryAtIdleAndBusy(t *testing.T) {
-	runCopilotNativePolicyFixture(t, false)
+func TestGeneratedCopilotExtensionLandingAtIdleAndBusy(t *testing.T) {
+	runCopilotLandingFixture(t)
 }
 
-func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
+func runCopilotLandingFixture(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is unavailable")
@@ -609,28 +609,24 @@ func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
 		"const rl = readline.createInterface({ input: process.stdin });",
 		"const signals = [];",
 		"const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join(',') === [...keys].sort().join(',');",
-		"const respond = (id, payload) => process.stdout.write(JSON.stringify({ version: 1, kind: 'response', id, payload }) + '\\n');",
-		"const event = (method, payload) => process.stdout.write(JSON.stringify({ version: 1, kind: 'event', method, payload }) + '\\n');",
+		"const respond = (id, payload) => process.stdout.write(JSON.stringify({ version: 2, kind: 'response', id, payload }) + '\\n');",
+		"const event = (method, payload) => process.stdout.write(JSON.stringify({ version: 2, kind: 'event', method, payload }) + '\\n');",
 		"rl.on('line', (line) => {",
 		"  const frame = JSON.parse(line);",
 		"  if (frame.kind === 'hello') {",
 		"    event('bridge.ready', { adapter_id: 'teamup.copilot', adapter_version: '1', native_subject: frame.payload.session_id, chat_enabled: true });",
-		"    event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.', content: 'PRIVATE busy queue body' });",
+		"    event('mail.land', { batch_id: 'bat_busy', prompt: 'Teamup mail busy body' });",
 		"  } else if (frame.kind === 'request' && frame.method === 'session.signal') {",
 		"    if (frame.payload.kind === 'error') { if (!exact(frame.payload, ['kind', 'error_type']) || frame.payload.error_type !== 'quota') process.exit(34); }",
 		"    else if (!exact(frame.payload, ['kind']) || !['working', 'idle'].includes(frame.payload.kind)) process.exit(35);",
 		"    signals.push(frame.payload); respond(frame.id, { recorded: true });",
 		// A later wake-up is enqueued too; an invalid one retires the bridge.
-		"    if (signals.length === 5) { event('mailbox.wake', { prompt: 'Teamup: 2 unread; from Alice. Read inbox.', content: 'PRIVATE idle queue body' }); setTimeout(() => event('mailbox.wake', {}), 100); }",
+		"    if (signals.length === 5) { event('mail.land', { batch_id: 'bat_idle', prompt: 'Teamup mail idle body' }); setTimeout(() => event('mail.land', {}), 100); }",
 		"  } else if (frame.kind === 'request' && frame.method === 'bridge.ping') respond(frame.id, { ok: true, chat_enabled: true });",
 		"  else if (frame.kind === 'goodbye') { writeFileSync(process.env.TEAMUP_BRIDGE_RESULT, JSON.stringify({ signals })); process.exit(0); }",
 		"  else if (frame.kind === 'request') respond(frame.id, {});",
 		"});",
 	}, "\n") + "\n"
-	if policyHints {
-		bridge = strings.Replace(bridge, "event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.', content: 'PRIVATE busy queue body' });", "event('room.instructions.changed', {prompt:'unknown policy hint'}); event('mailbox.wake', { prompt: 'Teamup: 1 unread; from Alice. Read inbox.', content: 'PRIVATE busy queue body' });", 1)
-		bridge = strings.Replace(bridge, "signals.push(frame.payload); respond(frame.id, { recorded: true });", "signals.push(frame.payload); respond(frame.id, { recorded: true }); event('room.instructions.changed', {prompt:'policy hint '+signals.length});", 1)
-	}
 
 	if err := os.WriteFile(fakeTeamup, []byte(bridge), 0o700); err != nil {
 		t.Fatal(err)
@@ -669,10 +665,6 @@ func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
 		"  return session;",
 		"}",
 	}, "\n") + "\n"
-	if policyHints {
-		fakeSDK = strings.Replace(fakeSDK, "return 'native-message-' + sends.length;", "if (input.prompt.startsWith('policy hint')) throw new Error('uncertain policy enqueue'); return 'native-message-' + sends.length;", 1)
-		fakeSDK = strings.Replace(fakeSDK, "}, 0);", "}, 0); if (sends.length===1) setTimeout(()=>{listeners.get('assistant.turn_start')?.({type:'assistant.turn_start'});setTimeout(()=>listeners.get('session.idle')?.({type:'session.idle'}),25);},30);", 1)
-	}
 
 	if err := os.WriteFile(filepath.Join(moduleDirectory, "extension.mjs"), []byte(fakeSDK), 0o644); err != nil {
 		t.Fatal(err)
@@ -703,14 +695,8 @@ func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
 		t.Fatal(err)
 	}
 	wantSends := 2
-	if policyHints {
-		wantSends = 3
-	}
-	if len(sends) != wantSends || sends[0]["prompt"] != "Teamup: 1 unread; from Alice. Read inbox." || sends[1]["prompt"] != "Teamup: 2 unread; from Alice. Read inbox." {
+	if len(sends) != wantSends || sends[0]["prompt"] != "Teamup mail busy body" || sends[1]["prompt"] != "Teamup mail idle body" {
 		t.Fatalf("session.send inputs = %s", sdkData)
-	}
-	if policyHints && sends[2]["prompt"] != "policy hint 5" {
-		t.Fatalf("unknown/busy/unavailable hint submitted or idle hint retried: %s", sdkData)
 	}
 	for _, send := range sends {
 		if send["source"] != "agent-teamup" || send["mode"] != "enqueue" || len(send) != 3 {
@@ -728,9 +714,6 @@ func runCopilotNativePolicyFixture(t *testing.T, policyHints bool) {
 		t.Fatal(err)
 	}
 	wantSignals := 5
-	if policyHints {
-		wantSignals = 7
-	}
 	if len(result.Signals) != wantSignals || result.Signals[0]["kind"] != "working" || result.Signals[1]["error_type"] != "quota" || result.Signals[2]["kind"] != "idle" {
 		t.Fatalf("native signals = %s", bridgeData)
 	}
@@ -752,7 +735,7 @@ func TestGeneratedCopilotExtensionKillsBridgeThatClosesOutput(t *testing.T) {
 		"process.stdin.once(\"data\", (data) => {",
 		"  const hello = JSON.parse(String(data).split(\"\\n\")[0]);",
 		"  writeFileSync(process.env.TEAMUP_FAKE_PID, String(process.pid));",
-		"  process.stdout.write(JSON.stringify({ version: 1, kind: \"event\", method: \"bridge.ready\", payload: { adapter_id: \"teamup.copilot\", adapter_version: \"1\", native_subject: hello.payload.session_id, chat_enabled: true } }) + \"\\n\", () => process.stdout.end());",
+		"  process.stdout.write(JSON.stringify({ version: 2, kind: \"event\", method: \"bridge.ready\", payload: { adapter_id: \"teamup.copilot\", adapter_version: \"1\", native_subject: hello.payload.session_id, chat_enabled: true } }) + \"\\n\", () => process.stdout.end());",
 		"  setInterval(() => {}, 1000);",
 		"});",
 	}, "\n") + "\n"

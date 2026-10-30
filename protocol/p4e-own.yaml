@@ -1,0 +1,46 @@
+# Interface for slice P4e-own (Copilot in a session the person runs, with Teamup's generated extension).
+# Normative; behaviour in system/connector.md §4.4. Evidence: Copilot probes C and E
+# (teamup-work/logs/P4e/probes/RECORD.md, sha256 2ee071fe…; Copilot 1.0.105).
+# Code check at redesign 386e4fdb: internal/connectors/copilot/{bootstrap,protocol,bridge_owner,room,diagnostics}.go.
+version: "2026-10-30"
+bridge:
+  protocol_version: 2   # BridgeProtocolVersion 1 → 2; every frame carries it; Frame and its other kinds are unchanged
+  version_refusal:
+    when: "the first frame from the extension (hello) carries any version other than 2"
+    connector_does: "writes the diagnostic below (system/connector.md §5), sends nothing, and exits with status 1"
+    diagnostic: "The Teamup extension for Copilot is out of date. Run `teamup-core connector copilot install` in this project again."
+bridge_frames:   # on the existing extension ↔ connector stdio bridge (newline-delimited Frame {version, kind, id, method, payload, error})
+  land:
+    direction: connector → extension
+    frame: {version: 2, kind: "event", method: "mail.land", payload: {batch_id: "bat_…", prompt: "FMT-31 text"}}
+    payload_rules: "exactly these two keys; batch_id is the landing's batch ID exactly as the landing record carries it (the same `bat_` ID P4d-own sends); prompt non-empty. Any other shape: the extension stops the bridge, as it does today for an unexpected frame"
+  land_result:
+    direction: extension → connector
+    frame: {version: 2, kind: "event", method: "mail.land_result", payload: {batch_id: "bat_…", outcome: "accepted | refused", reason: "string ≤ 512 bytes, only with refused"}}
+  removed:
+    - "event mailbox.wake {prompt, content} (protocol.go encode, the extension's handler and submitWake)"
+    - "event room.instructions.changed {prompt} and onPolicyHint (no live caller at 386e4fdb)"
+native_call:   # what the extension does for each mail.land, one at a time in arrival order
+  call: "await session.send({ prompt: payload.prompt, source: \"agent-teamup\", mode: \"enqueue\" })"
+  accepted_when: "the call resolves within 30 000 ms; its return value is not read (probe C: it is data.messageId, not the events.jsonl record ID)"
+  refused_when:
+    - "the call rejects within 30 000 ms: reason = the rejection's message (String(error) when it has none), cut to 512 bytes"
+    - "session.send is not a function: reason = \"session.send is unavailable\""
+  uncertain_when: "neither within 30 000 ms: the extension sends no land_result for that batch (a later resolution is ignored)"
+connector_port:   # localroom.DeliveryPort, lr/delivery.go:42-58, started with room.StartDelivery when the bridge is ready
+  Name: "Copilot"
+  ReplayMode: "ReplayNewID"
+  Capacity: 196608        # probe E: 48, 128 and 192 KiB pass byte for byte; 320 KiB crashed Copilot (probe D)
+  EncodedSize: "len(prompt.Text)"
+  State: "{Busy: false, CanSteer: false} (native queue: Copilot delivers at its next turn boundary)"
+  Submit: "send mail.land; wait for the land_result with that batch_id, at most 35 000 ms"
+  Lookup: "DeliveryUncertain at once (no restart check; the shared actor re-renders under a new batch ID, R-38)"
+connector_outcomes:   # Submit's result, in this order
+  - {when: "no ready bridge, or the frame can't be written", outcome: "uncertain", note: "returned at once; spaced by fetch_interval_ms (system/connector.md §4)"}
+  - {when: "land_result accepted", outcome: "accepted (DT-37)"}
+  - {when: "land_result refused", outcome: "refused (DT-37)", diagnostic: "Copilot didn't accept the mail: <reason>."}
+  - {when: "no land_result within 35 000 ms, or the bridge closes first", outcome: "uncertain"}
+capacity_diagnostic: "Copilot accepts at most 196608 bytes per batch; batches are split to fit."   # R-35, when land_batch_bytes > 196608
+diagnostics_route:
+  route_id: "copilot/enqueue"          # replaces copilot/enqueue-wake
+  boundary: "Mail is queued in Copilot with session.send; the extension reports when Copilot takes it."

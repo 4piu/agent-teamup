@@ -44,7 +44,6 @@ type roomFixture struct {
 	dismissed  bool
 	statuses   [][]byte
 	sessionID  string
-	wakes      chan string
 }
 
 var roomFixtures sync.Map // *copilotRoom -> *roomFixture
@@ -91,7 +90,7 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 		}
 		return &connectorchat.RoomInstructions{RoomID: roomID}
 	}
-	fixture := &roomFixture{transport: transport, revoked: map[string]bool{}, wakes: make(chan string, 8)}
+	fixture := &roomFixture{transport: transport, revoked: map[string]bool{}}
 	var records roomtest.ClientRecords
 	server := roomtest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -132,15 +131,8 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
-			for {
-				select {
-				case <-r.Context().Done():
-					return
-				case data := <-fixture.wakes:
-					_, _ = fmt.Fprintf(w, "event: mailbox.wake\ndata: %s\n\n", data)
-					w.(http.Flusher).Flush()
-				}
-			}
+			<-r.Context().Done()
+			return
 		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -154,22 +146,27 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 		outgoing := r.Clone(r.Context())
 		outgoing.RequestURI = ""
 		outgoing.Body = io.NopCloser(strings.NewReader(string(body)))
+		// Delivery is shared actor traffic, independent of the tool request
+		// counters in the older presentation fixtures.
+		if recordResponse, handled := records.RoundTrip(outgoing); handled {
+			for name, values := range recordResponse.Header {
+				w.Header()[name] = values
+			}
+			w.WriteHeader(recordResponse.StatusCode)
+			_, _ = io.Copy(w, recordResponse.Body)
+			_ = recordResponse.Body.Close()
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages:summary") {
+			_ = json.NewEncoder(w).Encode(connectorchat.LandingSummary{})
+			return
+		}
 		response, err := transport.RoundTrip(outgoing)
 		if err != nil {
 			panic(http.ErrAbortHandler)
 		}
 		defer response.Body.Close()
 		if response.StatusCode == http.StatusNotFound {
-			outgoing.Body = io.NopCloser(strings.NewReader(string(body)))
-			if recordResponse, handled := records.RoundTrip(outgoing); handled {
-				for name, values := range recordResponse.Header {
-					w.Header()[name] = values
-				}
-				w.WriteHeader(recordResponse.StatusCode)
-				_, _ = io.Copy(w, recordResponse.Body)
-				_ = recordResponse.Body.Close()
-				return
-			}
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/v1/snapshot":
 				document := make(map[string]any, len(fallbackSnapshot)+1)
@@ -285,21 +282,6 @@ func waitFor(t *testing.T, what string, done func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-}
-
-// sendWake streams one wake-up for the current session.
-func (fixture *roomFixture) sendWake(t *testing.T, memberID, kind, sender string) {
-	t.Helper()
-	fixture.mu.Lock()
-	sessionID := fixture.sessionID
-	fixture.mu.Unlock()
-	data, err := json.Marshal(map[string]any{"wake_id": "wke_00000000000000000000000000", "type": "mailbox.wake", "member_id": memberID, "session_id": sessionID, "kind": kind,
-		"reason": "admission", "unread_total": 1, "unread_priority": 0, "unread_notices": 0,
-		"senders": []map[string]any{{"member_id": "mem_sender", "label": sender}}, "priority_ids": []string{}, "more": false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.wakes <- string(data)
 }
 
 func (fixture *roomFixture) bootstrapCount() int {

@@ -29,7 +29,7 @@ func unattachedOwner(t *testing.T) *bridgeOwner {
 
 func TestRetiredReplyReturnsReinstallErrorWithoutRoomUse(t *testing.T) {
 	o := unattachedOwner(t)
-	response := encodeBridgeResult(Frame{Version: 1, Kind: "request", ID: "retired", Method: "chat.reply", Payload: json.RawMessage(`{}`)}, o.dispatch, context.Background())
+	response := encodeBridgeResult(Frame{Version: 2, Kind: "request", ID: "retired", Method: "chat.reply", Payload: json.RawMessage(`{}`)}, o.dispatch, context.Background())
 	if response.Error == nil || response.Error.Code != "unsupported_method" || !strings.Contains(response.Error.Message, "reinstall") || response.ID != "retired" {
 		t.Fatalf("retired method response = %+v", response)
 	}
@@ -44,12 +44,12 @@ func TestBridgeFrameRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	frames := []Frame{
-		{Version: 1, Kind: "hello", Payload: hello},
-		{Version: 1, Kind: "request", ID: "req-1", Method: "chat.status", Payload: json.RawMessage(`{}`)},
-		{Version: 1, Kind: "response", ID: "req-1", Payload: json.RawMessage(`{"connected":true}`)},
-		{Version: 1, Kind: "response", ID: "req-2", Error: &FrameError{Code: "not_ready", Message: "not ready"}},
-		{Version: 1, Kind: "event", Method: "session.idle", Payload: json.RawMessage(`{"aborted":false}`)},
-		{Version: 1, Kind: "goodbye"},
+		{Version: 2, Kind: "hello", Payload: hello},
+		{Version: 2, Kind: "request", ID: "req-1", Method: "chat.status", Payload: json.RawMessage(`{}`)},
+		{Version: 2, Kind: "response", ID: "req-1", Payload: json.RawMessage(`{"connected":true}`)},
+		{Version: 2, Kind: "response", ID: "req-2", Error: &FrameError{Code: "not_ready", Message: "not ready"}},
+		{Version: 2, Kind: "event", Method: "session.idle", Payload: json.RawMessage(`{"aborted":false}`)},
+		{Version: 2, Kind: "goodbye"},
 	}
 	var stream bytes.Buffer
 	encoder := NewEncoder(&stream)
@@ -76,7 +76,7 @@ func TestBridgeFrameRoundTrip(t *testing.T) {
 }
 
 func TestBridgeDecoderRejectsInvalidInput(t *testing.T) {
-	hello := `{"version":1,"kind":"hello","payload":{"session_id":"` + testCopilotSession + `","project_root":"/tmp/project","extension_pid":1}}`
+	hello := `{"version":2,"kind":"hello","payload":{"session_id":"` + testCopilotSession + `","project_root":"/tmp/project","extension_pid":1}}`
 	tests := []struct {
 		name  string
 		input string
@@ -86,11 +86,11 @@ func TestBridgeDecoderRejectsInvalidInput(t *testing.T) {
 		{name: "blank", input: "\n"},
 		{name: "crlf", input: hello + "\r\n"},
 		{name: "unknown field", input: strings.Replace(hello, `"kind":"hello"`, `"kind":"hello","extra":true`, 1) + "\n"},
-		{name: "wrong version", input: strings.Replace(hello, `"version":1`, `"version":2`, 1) + "\n"},
+		{name: "wrong version", input: strings.Replace(hello, `"version":2`, `"version":1`, 1) + "\n"},
 		{name: "trailing json", input: hello + `{}` + "\n"},
-		{name: "missing request id", input: `{"version":1,"kind":"request","method":"chat.status","payload":{}}` + "\n"},
-		{name: "bad method", input: `{"version":1,"kind":"event","method":"Chat Status","payload":{}}` + "\n"},
-		{name: "response both", input: `{"version":1,"kind":"response","id":"req-1","payload":{},"error":{"code":"bad","message":"bad"}}` + "\n"},
+		{name: "missing request id", input: `{"version":2,"kind":"request","method":"chat.status","payload":{}}` + "\n"},
+		{name: "bad method", input: `{"version":2,"kind":"event","method":"Chat Status","payload":{}}` + "\n"},
+		{name: "response both", input: `{"version":2,"kind":"response","id":"req-1","payload":{},"error":{"code":"bad","message":"bad"}}` + "\n"},
 		{name: "noncanonical session", input: strings.Replace(hello, testCopilotSession, strings.ToUpper(testCopilotSession), 1) + "\n"},
 		{name: "relative project", input: strings.Replace(hello, "/tmp/project", "relative", 1) + "\n"},
 		{name: "zero pid", input: strings.Replace(hello, `"extension_pid":1`, `"extension_pid":0`, 1) + "\n"},
@@ -113,7 +113,7 @@ func TestBridgeFrameSizeLimits(t *testing.T) {
 	largeValidPayload := json.RawMessage(`{"text":"` + strings.Repeat("x", 64<<10) + `"}`)
 	var stream bytes.Buffer
 	if err := NewEncoder(&stream).Encode(Frame{
-		Version: 1, Kind: "event", Method: "test.event", Payload: largeValidPayload,
+		Version: 2, Kind: "event", Method: "test.event", Payload: largeValidPayload,
 	}); err != nil {
 		t.Fatalf("large valid encode = %v", err)
 	}
@@ -130,7 +130,7 @@ func TestBridgeFrameSizeLimits(t *testing.T) {
 
 	oversizedPayload := json.RawMessage(`"` + strings.Repeat("x", MaxBridgePayloadBytes) + `"`)
 	err := NewEncoder(io.Discard).Encode(Frame{
-		Version: 1, Kind: "event", Method: "test.event", Payload: oversizedPayload,
+		Version: 2, Kind: "event", Method: "test.event", Payload: oversizedPayload,
 	})
 	if !errors.Is(err, ErrFrameTooLarge) {
 		t.Fatalf("oversized encode = %v", err)
@@ -139,7 +139,7 @@ func TestBridgeFrameSizeLimits(t *testing.T) {
 
 func TestBridgeEncoderCompletesPartialWrites(t *testing.T) {
 	writer := &shortWriter{maximum: 7}
-	frame := Frame{Version: 1, Kind: "event", Method: "test.event", Payload: json.RawMessage(`{"ok":true}`)}
+	frame := Frame{Version: 2, Kind: "event", Method: "test.event", Payload: json.RawMessage(`{"ok":true}`)}
 	if err := NewEncoder(writer).Encode(frame); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestBridgeEncoderKeepsConcurrentFramesWhole(t *testing.T) {
 		go func() {
 			defer group.Done()
 			frame := Frame{
-				Version: 1, Kind: "event", Method: "test.concurrent",
+				Version: 2, Kind: "event", Method: "test.concurrent",
 				Payload: json.RawMessage(`{"index":` + json.Number(string(rune('0'+index%10))).String() + `}`),
 			}
 			if err := encoder.Encode(frame); err != nil {
@@ -200,7 +200,7 @@ func TestRunBridgeRejectsHelloProjectMismatch(t *testing.T) {
 		SessionID: testCopilotSession, ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})
-	if err := inputEncoder.Encode(Frame{Version: 1, Kind: "hello", Payload: helloPayload}); err != nil {
+	if err := inputEncoder.Encode(Frame{Version: 2, Kind: "hello", Payload: helloPayload}); err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
@@ -226,7 +226,7 @@ func TestRunBridgeRejectsNonParentLauncher(t *testing.T) {
 		SessionID: testCopilotSession, ProjectRoot: root, ExtensionPID: os.Getppid() + 1,
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})
-	if err := NewEncoder(&input).Encode(Frame{Version: 1, Kind: "hello", Payload: payload}); err != nil {
+	if err := NewEncoder(&input).Encode(Frame{Version: 2, Kind: "hello", Payload: payload}); err != nil {
 		t.Fatal(err)
 	}
 	if err := RunBridge(context.Background(), &input, io.Discard); err == nil || !strings.Contains(err.Error(), "launcher does not match") {
@@ -248,11 +248,11 @@ func TestBridgePingRequiresEmptyPayload(t *testing.T) {
 func TestRunBridgeRejectsIdentityConflictAndUnexpectedFrames(t *testing.T) {
 	conflict := json.RawMessage(`{"session_id":"` + testCopilotSession + `","invocation_session_id":"c1111111-1111-4111-8111-111111111111","project_root":"/tmp/teamup-project","extension_pid":42}`)
 	var input bytes.Buffer
-	if err := NewEncoder(&input).Encode(Frame{Version: 1, Kind: "hello", Payload: conflict}); err == nil {
+	if err := NewEncoder(&input).Encode(Frame{Version: 2, Kind: "hello", Payload: conflict}); err == nil {
 		t.Fatal("conflicting invocation identity was encoded")
 	}
 
-	request := `{"version":1,"kind":"request","id":"req-1","method":"bridge.ping","payload":{}}` + "\n"
+	request := `{"version":2,"kind":"request","id":"req-1","method":"bridge.ping","payload":{}}` + "\n"
 	if err := RunBridge(context.Background(), strings.NewReader(request), io.Discard); err == nil ||
 		!strings.Contains(err.Error(), "first frame must be hello") {
 		t.Fatalf("first request error = %v", err)
@@ -265,7 +265,7 @@ func TestRunBridgeEOFAndCancellation(t *testing.T) {
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})
 	var input bytes.Buffer
-	if err := NewEncoder(&input).Encode(Frame{Version: 1, Kind: "hello", Payload: helloPayload}); err != nil {
+	if err := NewEncoder(&input).Encode(Frame{Version: 2, Kind: "hello", Payload: helloPayload}); err != nil {
 		t.Fatal(err)
 	}
 	if err := RunBridge(context.Background(), &input, io.Discard); err == nil || !strings.Contains(err.Error(), "project root does not match") {
@@ -273,7 +273,7 @@ func TestRunBridgeEOFAndCancellation(t *testing.T) {
 	}
 
 	input.Reset()
-	if err := NewEncoder(&input).Encode(Frame{Version: 1, Kind: "hello", Payload: helloPayload}); err != nil {
+	if err := NewEncoder(&input).Encode(Frame{Version: 2, Kind: "hello", Payload: helloPayload}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -341,4 +341,16 @@ func (buffer *lockedBuffer) Bytes() []byte {
 	buffer.mu.Lock()
 	defer buffer.mu.Unlock()
 	return append([]byte(nil), buffer.b.Bytes()...)
+}
+
+func TestP4eOwnBridgeVersion(t *testing.T) {
+	if BridgeProtocolVersion != 2 {
+		t.Fatalf("bridge version = %d; want 2", BridgeProtocolVersion)
+	}
+	const diagnostic = "The Teamup extension for Copilot is out of date. Run `teamup-core connector copilot install` in this project again."
+	for _, version := range []int{0, 1, 3} {
+		if err := (Frame{Version: version, Kind: "hello"}).Validate(); err == nil || err.Error() != diagnostic {
+			t.Fatalf("version %d refusal = %v", version, err)
+		}
+	}
 }
