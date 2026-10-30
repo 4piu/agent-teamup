@@ -577,11 +577,55 @@ func TestP63O6HostRestartRecovers(t *testing.T) {
 }
 
 // O-7: model change.
+// waitTurnEnd waits for the next `session.execution.succeeded` in the event
+// stream (count above before); a `session.execution.failed` fails the case.
+func (r *p63Room) waitTurnEnd(get func() string, before int, within time.Duration, what string) {
+	r.f.t.Helper()
+	r.f.waitFor(within, func() bool {
+		ev := get()
+		if strings.Count(ev, "session.execution.failed") > 0 {
+			r.f.t.Fatalf("%s: the turn failed: session.execution.failed in the event stream", what)
+		}
+		return strings.Count(ev, "session.execution.succeeded") > before
+	}, what+": the turn ends with session.execution.succeeded")
+}
+
+// nativeMessages is the session's message list, newest first.
+func nativeMessages(t *testing.T, s *ocServer, ses string) []map[string]any {
+	t.Helper()
+	code, raw := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
+	var doc struct {
+		Data []map[string]any `json:"data"`
+	}
+	if code != http.StatusOK || json.Unmarshal(raw, &doc) != nil {
+		t.Fatalf("GET /api/session/%s/message = %d %.200s", ses, code, raw)
+	}
+	return doc.Data
+}
+
+// O-7 (Alice, 18:48): the method follows harness signals, not a model reply. The
+// oracle is unchanged: the model change shows on the next turn.
 func TestP63O7ChangeModel(t *testing.T) {
 	r := newP63Room(t)
 	m, ses := r.createOC("o7-worker")
-	r.expectReply(m, "O7-BEFORE", 240*time.Second)
-	// The reply is sent from inside the turn; change_model needs the worker idle.
+	s := r.mustWorkerServer(ses)
+	get, stop := s.events()
+	r.say(m, "Reply in the channel with exactly the word O7-BEFORE and nothing else.")
+	r.waitTurnEnd(get, 0, 300*time.Second, "O7-BEFORE")
+	stop()
+	// The landed mail is in the native session, and the turn produced an assistant message.
+	var landed, assistant bool
+	for _, msg := range nativeMessages(t, s, ses) {
+		if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "O7-BEFORE") {
+			landed = true
+		}
+		if msg["type"] == "assistant" {
+			assistant = true
+		}
+	}
+	if !landed || !assistant {
+		t.Fatalf("the mail O7-BEFORE landed in the native session (%v) and the turn has an assistant message (%v)", landed, assistant)
+	}
 	r.waitIdle(m, 60*time.Second)
 	next := r.freeModels()[1]
 	if next == r.freeModels()[0] {
@@ -598,16 +642,31 @@ func TestP63O7ChangeModel(t *testing.T) {
 	if c := r.run(m, "change_model", map[string]any{"model": next, "effort": effort}, 90*time.Second); c.State != "done" {
 		t.Fatalf("change_model: %+v", c)
 	}
-	s := r.mustWorkerServer(ses)
+	s = r.mustWorkerServer(ses)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses, nil)
 	prov, id, _ := strings.Cut(next, "/")
 	if code != http.StatusOK || jsonGet(body, "model", "providerID") != prov || jsonGet(body, "model", "id") != id {
 		t.Errorf("GET /api/session shows the new model %s: %d %.300s", next, code, body)
 	}
-	r.expectReply(m, "O7-AFTER", 240*time.Second)
-	code, msgs := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
-	if code != http.StatusOK || !strings.Contains(string(msgs), id) {
-		t.Errorf("the next turn's assistant message names %s: %d", next, code)
+	get2, stop2 := s.events()
+	defer stop2()
+	r.say(m, "Reply in the channel with exactly the word O7-AFTER and nothing else.")
+	r.waitTurnEnd(get2, 0, 300*time.Second, "O7-AFTER")
+	// Newest first: the assistant messages before the O7-AFTER user message are the next turn's.
+	var after, wrong int
+	for _, msg := range nativeMessages(t, s, ses) {
+		if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "O7-AFTER") {
+			break
+		}
+		if msg["type"] == "assistant" {
+			after++
+			if mdl, _ := msg["model"].(map[string]any); mdl["id"] != id || mdl["providerID"] != prov {
+				wrong++
+			}
+		}
+	}
+	if after == 0 || wrong > 0 {
+		t.Errorf("the next turn's assistant messages name %s: %d messages, %d with another model", next, after, wrong)
 	}
 }
 
