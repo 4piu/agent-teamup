@@ -1,3 +1,4 @@
+import {messageSenderName} from "./composition";
 import {useEffect,useRef,useState} from "react";
 import {Avatar} from "./avatar";
 import {unreadFor} from "./composition";
@@ -15,7 +16,7 @@ export function MentionsView({snapshot,feed,head,controller,memberByID,open,onCh
   <header className="list-page-header"><div><h2>Mentions</h2><p>Messages where someone mentioned you directly.</p></div></header>
   <p role="status" className="field-note">{busy?"Loading…":messages?.length===0?"No one has mentioned you yet.":"Newest first"}</p>
   {error&&<Alert tone="error" title="Couldn’t load mentions" detail={error} action={{label:"Retry",onClick:()=>void load(false)}}/>}
-  <ol className="search-results ui-list">{messages?.map(message=>{const sender=memberByID.get(message.sender_member_id)?.display_name??message.sender_member_id;const channel=snapshot.channels.find(c=>c.id===message.channel_id)?.name??"deleted channel";return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
+  <ol className="search-results ui-list">{messages?.map(message=>{const sender=messageSenderName(message, memberByID);const channel=snapshot.channels.find(c=>c.id===message.channel_id)?.name??"deleted channel";return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
     meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
     time={<Time value={message.created_at}/>} unread={unreadFor(message,id)} summary={message.content.text} onActivate={()=>void open(message)}
     footer={message.reply_to_message_id?"Reply to a message":undefined} body={<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={id} controller={controller} onChannel={onChannel}/>}/>})}</ol>

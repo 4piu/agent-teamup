@@ -11,9 +11,9 @@ const receipt = (reply_state: null | "reminded" | "notified" | "replied", seen_a
 
 describe("P5 receipt state", () => {
   it("uses the room's reply state despite an earlier or later browser deadline", () => {
-    expect(replyRecipientState(receipt(null), "2000-01-01T00:00:00Z", Date.parse(at), "agent")).toBeUndefined();
+    expect(replyRecipientState(receipt(null), "agent")).toBeUndefined();
     for (const state of ["reminded", "notified"] as const)
-      expect(replyRecipientState(receipt(state), "2100-01-01T00:00:00Z", Date.parse(at), "agent")).toBe("Overdue");
+      expect(replyRecipientState(receipt(state), "agent")).toBe("Overdue");
   });
   it("preserves Seen and Replied across an older read-state response", () => {
     expect(mergeReadState([receipt("replied", at)], [receipt(null)])).toEqual([receipt("replied", at)]);

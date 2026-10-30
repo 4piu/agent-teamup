@@ -1,5 +1,5 @@
 import {compileSchema, draft2020, type JsonSchema} from "json-schema-library";
-import type {ClosedReason, Member, MemberActivity, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
+import type {Member, MemberActivity, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
 
 export interface ServiceSchema { label: string; schema: Record<string, unknown>; maximum_bytes: number }
 export interface ArgumentValidation { value?: Record<string, unknown>; errors: string[] }
@@ -111,26 +111,20 @@ export function memberCondition(member: Member): string {
   return [member.presence, activity ? (reported ? `${activity.historical ? "last " : ""}${activity.status}` : "not reported yet") : "", member.kind === "agent" && member.mail_paused ? "delivery paused" : "", connectorBuildDiffers(member) ? "connector build differs" : "",
     activity?.reason?.summary ?? ""].filter(Boolean).join(" · ");
 }
-// readReceipts is what a message shows of its read state: the recipients who
-// acknowledged it and the entries that closed unread. Unread recipients and
-// untracked (pre-cutover, null) messages show nothing.
-/**
- * What a message shows of its read state: who read it (acknowledged), who
- * has only seen it (unread with a seen time: presented, not yet acknowledged),
- * and entries that closed unread. Unread recipients not yet seen show
- * nothing.
- */
-export function readReceipts(message: Message): {readers: ReadState[]; seen: ReadState[]; closed: ReadState[]} {
+/** Receipts with a first presentation time. Membership supplies Removed in the view. */
+export function readReceipts(message: Message): {seen: ReadState[]} {
   const states = Array.isArray(message.read_state) ? message.read_state : [];
-  return {readers: states.filter((item) => item.state === "acknowledged"), seen: states.filter((item) => item.state === "unread" && Boolean(item.seen_at)),
-    closed: states.filter((item) => item.state === "closed")};
+  return {seen: states.filter((item) => item.seen_at !== null)};
 }
-export function closedReasonLabel(reason?: ClosedReason): string {
-  return reason === "recipient_dismissed" ? "recipient dismissed" : reason === "channel_deleted" ? "channel deleted" : "closed";
-}
-// unreadFor reports whether the member's own entry on the message is unread.
+
 export function unreadFor(message: Message, memberID?: string): boolean {
-  return Boolean(memberID) && Array.isArray(message.read_state) && message.read_state.some((item) => item.member_id === memberID && item.state === "unread");
+  return Boolean(memberID) && Array.isArray(message.read_state) && message.read_state.some((item) => item.member_id === memberID && item.seen_at === null);
+}
+
+/** System senders are hidden from rosters; the message carries their label. */
+export function isTeamupMail(message: Message): boolean { return message.sender_label === "Teamup"; }
+export function messageSenderName(message: Message, members: Map<string, Member>): string {
+  return message.sender_label ?? members.get(message.sender_member_id)?.display_name ?? message.sender_member_id;
 }
 
 /** One compact piece of an agent's runtime line, with the item behind it. */

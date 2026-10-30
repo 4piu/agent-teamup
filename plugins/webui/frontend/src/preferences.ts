@@ -34,7 +34,7 @@ export function useRecipientDefault(): {choice: RecipientDefault; set: (choice: 
 
 // Decision: one browser-local display flag, on by default. Serves: the
 // owner's UI-only receipts choice (2026-10-13). Evidence: read/seen indicators
-// are rendered separately from acknowledgment. Alternative: server privacy
+// are rendered separately from the Seen write. Alternative: server privacy
 // settings would change semantics. Cost: one stored boolean; no server write.
 export function useReadReceiptDisplay(): {show: boolean; set: (show: boolean) => void; hideOwn: boolean; setHideOwn: (hide: boolean) => void} {
   const [show, set] = usePreference("show-read-receipts");

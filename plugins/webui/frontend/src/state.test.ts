@@ -1,8 +1,8 @@
 import {describe, expect, it, vi} from "vitest";
-import {readReceipts} from "./composition";
+import {readReceipts, unreadFor} from "./composition";
 import {goneText, lostStreamText, serverText, unreachableText} from "./failure";
 import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
-import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
+import type {SeenResponse, InboxPage, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
 
 describe("attachment limits from the running configuration", () => {
@@ -58,11 +58,11 @@ class FakeTransport implements RoomTransport {
   channelResponses: unknown[] = [];
   // Mailbox routes answer from their own queues so the room's ordered
   // snapshot/history responses stay as written. Empty queues fall back to an
-  // empty inbox, an all-acknowledged response and a recorded use.
+  // empty inbox, an all-Seen response and a recorded use.
   inboxResponses: unknown[] = [];
   messageReads = new Map<string, unknown[]>();
   memberReads = new Map<string, unknown[]>();
-  acknowledgeResponses: unknown[] = [];
+  seenResponses: unknown[] = [];
   activityResponses: unknown[] = [];
   async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     this.requests.push(path);
@@ -80,8 +80,8 @@ class FakeTransport implements RoomTransport {
       return value as T;
     };
     if (/^\/api\/v1\/members\/[^/]+\/inbox\?/.test(path)) return next(this.inboxResponses, () => inbox());
-    if (/^\/api\/v1\/members\/[^/]+\/inbox:acknowledge$/.test(path)) {
-      return next(this.acknowledgeResponses, () => ({items: (JSON.parse(String(init?.body)) as {ids: string[]}).ids.map((id) => ({id, state: "acknowledged", acknowledged_at: "2026-01-01T00:00:09Z"}))}));
+    if (/^\/api\/v1\/members\/[^/]+\/inbox:seen$/.test(path)) {
+      return next(this.seenResponses, () => ({items: (JSON.parse(String(init?.body)) as {ids: string[]}).ids.map((id) => ({id, state: "seen", seen_at: "2026-01-01T00:00:09Z"}))}));
     }
     if (this.memberReads.has(path)) return next(this.memberReads.get(path)!, () => undefined);
     if (path === "/api/v1/session:use") return next(this.activityResponses, () => undefined);
@@ -121,15 +121,15 @@ const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
   project: {project_id: "prj_test"}, through_sequence: through,
   members: [{id: "mem_human", kind: "human", display_name: "Boss", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null,worker:null, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
   channels: [
-    {id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
-    {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}
+    {kind: "room", id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
+    {kind: "room", id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}
   ], cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "mem_human"}, live: live(liveState)
 });
 const page = (sequence: number, hasMore = false, next?: number): MessagePage => ({
   messages: [{id: `msg_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: [], content: {format: "text/plain", text: String(sequence)}, priority: "normal", created_at: "2026-01-01T00:00:00Z"}],
   has_more: hasMore, next_at_or_before_sequence: next
 });
-const inbox = (patch: Partial<InboxPage> = {}): InboxPage => ({messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0, ...patch});
+const inbox = (patch: Partial<InboxPage> = {}): InboxPage => ({messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0, ...patch});
 const settle = async () => { for (let index = 0; index < 12; index++) await Promise.resolve(); };
 
 function deferred<T>() {
@@ -956,15 +956,15 @@ describe("canonical member updates and view-scoped submission",()=>{
 describe("seen read state",()=>{
   const at="2026-01-01T00:00:00Z";
   it("keeps the first seen time when a later read lacks it, and never lets unread replace a final state",()=>{
-    const merged=mergeReadState([{member_id:"a",state:"unread",seen_at:at},{member_id:"b",state:"acknowledged",acknowledged_at:at}],
-      [{member_id:"a",state:"unread"},{member_id:"b",state:"unread"}]);
-    expect(merged).toEqual([{member_id:"a",state:"unread",seen_at:at},{member_id:"b",state:"acknowledged",acknowledged_at:at}]);
+    const merged=mergeReadState([{member_id:"a", seen_at: at, reply_state: null, replied_at: null},{member_id:"b", seen_at: at, reply_state: null, replied_at: null}],
+      [{member_id:"a", seen_at: null, reply_state: null, replied_at: null},{member_id:"b", seen_at: null, reply_state: null, replied_at: null}]);
+    expect(merged).toEqual([{member_id:"a", seen_at: at, reply_state: null, replied_at: null},{member_id:"b", seen_at: at, reply_state: null, replied_at: null}]);
   });
-  it("takes a newly reported seen time and keeps it through acknowledgment",()=>{
-    const seen=mergeReadState([{member_id:"a",state:"unread"}],[{member_id:"a",state:"unread",seen_at:at}]);
-    expect(seen).toEqual([{member_id:"a",state:"unread",seen_at:at}]);
-    expect(mergeReadState(seen,[{member_id:"a",state:"acknowledged",acknowledged_at:"2026-01-01T00:01:00Z"}]))
-      .toEqual([{member_id:"a",state:"acknowledged",acknowledged_at:"2026-01-01T00:01:00Z",seen_at:at}]);
+  it("takes a newly reported seen time and keeps it through Seen write",()=>{
+    const seen=mergeReadState([{member_id:"a", seen_at: null, reply_state: null, replied_at: null}],[{member_id:"a", seen_at: at, reply_state: null, replied_at: null}]);
+    expect(seen).toEqual([{member_id:"a", seen_at: at, reply_state: null, replied_at: null}]);
+    expect(mergeReadState(seen,[{member_id:"a", seen_at: "2026-01-01T00:01:00Z", reply_state: null, replied_at: null}]))
+      .toEqual([{member_id:"a", seen_at: at, reply_state: null, replied_at: null}]);
   });
 });
 
@@ -989,11 +989,11 @@ describe("finding a replied-to message",()=>{
   });
 });
 
-describe("mailbox read state, badges and presentation acknowledgment",()=>{
+describe("mailbox read state, badges and presentation Seen write",()=>{
   const at="2026-01-01T00:00:00Z";
-  it("a refresh's late history never turns an acknowledgment from the open stream back to unread",async()=>{
+  it("a refresh's late history never turns an Seen write from the open stream back to unread",async()=>{
     const transport=new FakeTransport();
-    transport.responses=[snapshot(3),history(tracked("msg_2",2,[["mem_agent","unread"]]))];
+    transport.responses=[snapshot(3),history(tracked("msg_2",2,[["mem_agent","unseen"]]))];
     const controller=new RoomController(transport);await controller.start();
     const source=transport.sources[0];source.emit("live.snapshot",live());
     // A new message starts a refresh; its history response is held back.
@@ -1001,24 +1001,24 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     transport.responses=[snapshot(4),held.promise];
     source.emit("durable.event",{sequence:4,event_type:"message.accepted"});
     transport.runTimer(0);await settle();
-    // Meanwhile the open stream reports the acknowledgment, and it is read.
-    transport.messageReads.set("msg_2",[tracked("msg_2",2,[["mem_agent","acknowledged"]])]);
+    // Meanwhile the open stream reports the Seen write, and it is read.
+    transport.messageReads.set("msg_2",[tracked("msg_2",2,[["mem_agent","seen"]])]);
     source.emit("durable.event",readUpdate(5,"msg_2"));
     transport.runTimer(transport.timers.length-1);await settle();
     expect(readers(controller,"msg_2")).toEqual(["mem_agent"]);
     // The stale history arrives last; the stream will not repeat event 5.
-    held.resolve(history(tracked("msg_2",2,[["mem_agent","unread"]])));await settle();
+    held.resolve(history(tracked("msg_2",2,[["mem_agent","unseen"]])));await settle();
     expect(readers(controller,"msg_2")).toEqual(["mem_agent"]);
     expect(transport.sources).toHaveLength(1);
     expect(controller.current().connection).toBe("connected");
   });
 
-  const tracked=(id:string,sequence:number,states:Array<[string,"unread"|"acknowledged"|"closed"]>,channel="chn_global"):Message=>({id,accepted_sequence:sequence,sender_member_id:"mem_agent",channel_id:channel,
+  const tracked=(id:string,sequence:number,states:Array<[string,"unseen"|"seen"]>,channel="chn_global"):Message=>({id,accepted_sequence:sequence,sender_member_id:"mem_agent",channel_id:channel,
     recipient_member_ids:states.map(([member])=>member),content:{format:"text/plain",text:id},priority:"normal",created_at:at,
-    read_state:states.map(([member_id,state])=>state==="acknowledged"?{member_id,state,acknowledged_at:at}:state==="closed"?{member_id,state,closed_reason:"recipient_dismissed" as const,closed_at:at}:{member_id,state})});
+    read_state:states.map(([member_id,state])=>({member_id,seen_at:state==="seen"?at:null,reply_state:null,replied_at:null}))});
   const history=(...messages:Message[]):MessagePage=>({messages,has_more:false});
   const readUpdate=(sequence:number,id:string)=>({sequence,event_type:"message.read_state.updated",committed_at:at,actor_role:"agent",resource_type:"message",resource_id:id});
-  const readers=(controller:RoomController,id:string)=>readReceipts(controller.current().messages.find(m=>m.id===id)!).readers.map(item=>item.member_id);
+  const readers=(controller:RoomController,id:string)=>readReceipts(controller.current().messages.find(m=>m.id===id)!).seen.map(item=>item.member_id);
   const posts=(transport:FakeTransport,suffix:string)=>transport.calls.filter(c=>c.init?.method==="POST"&&c.path.endsWith(suffix));
 
   describe("a new message is applied where it belongs, without reading the room (AT-134)",()=>{
@@ -1035,8 +1035,8 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     const since=(transport:FakeTransport,from:number)=>transport.requests.slice(from);
 
     it("C-1 reads that one message and nothing else for the open channel, and shows it at its sequence",async()=>{
-      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unread"]]),tracked("msg_9",9,[["mem_agent","unread"]]));
-      transport.messageReads.set("msg_5",[tracked("msg_5",5,[["mem_agent","unread"]])]);
+      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]),tracked("msg_9",9,[["mem_agent","unseen"]]));
+      transport.messageReads.set("msg_5",[tracked("msg_5",5,[["mem_agent","unseen"]])]);
       const before=transport.requests.length;
       source.emit("durable.event",accepted(3,"msg_5"));await fire(transport);
       expect(since(transport,before)).toEqual(["/api/v1/messages/msg_5"]);
@@ -1046,8 +1046,8 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     });
 
     it("C-2 a message in another channel renders nothing, reads only itself, and still moves the feed",async()=>{
-      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unread"]]));
-      transport.messageReads.set("msg_b",[tracked("msg_b",5,[["mem_agent","unread"]],"chn_build")]);
+      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]));
+      transport.messageReads.set("msg_b",[tracked("msg_b",5,[["mem_agent","unseen"]],"chn_build")]);
       const before=transport.requests.length;
       source.emit("durable.event",accepted(3,"msg_b"));await fire(transport);
       expect(since(transport,before)).toEqual(["/api/v1/messages/msg_b"]);
@@ -1057,9 +1057,9 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
 
     it("C-3 the caller as a recipient adds one inbox read, and the channel's unread count rises",async()=>{
       const {transport,controller,source}=await started();
-      const mine=tracked("msg_m",5,[["mem_human","unread"]]);
+      const mine=tracked("msg_m",5,[["mem_human","unseen"]]);
       transport.messageReads.set("msg_m",[mine]);
-      transport.inboxResponses=[inbox({messages:[mine],unread_total:1})];
+      transport.inboxResponses=[inbox({messages:[mine],unseen_total:1})];
       const before=transport.requests.length;
       source.emit("durable.event",accepted(3,"msg_m"));await fire(transport);
       expect(since(transport,before).map((path)=>path.replace(/\?.*/,""))).toEqual(["/api/v1/messages/msg_m","/api/v1/members/mem_human/inbox"]);
@@ -1068,10 +1068,10 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     });
 
     it("C-4 the sender's own copy is shown once, with the newer read state",async()=>{
-      const own=tracked("msg_own",5,[["mem_agent","unread"]]);
+      const own=tracked("msg_own",5,[["mem_agent","unseen"]]);
       const {transport,controller,source}=await started(own);
       expect(readers(controller,"msg_own")).toEqual([]);
-      transport.messageReads.set("msg_own",[tracked("msg_own",5,[["mem_agent","acknowledged"]])]);
+      transport.messageReads.set("msg_own",[tracked("msg_own",5,[["mem_agent","seen"]])]);
       source.emit("durable.event",accepted(3,"msg_own"));await fire(transport);
       expect(idsOf(controller)).toEqual(["msg_own"]);
       expect(readers(controller,"msg_own")).toEqual(["mem_agent"]);
@@ -1079,27 +1079,27 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
 
     it("C-5 a failed read, a different message, or too many at once is one read of the room; a deleted message is dropped without one",async()=>{
       const spy=vi.spyOn(console,"warn").mockImplementation(()=>undefined);
-      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unread"]]));
+      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]));
       const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
       // A 500: the old data stays, the notice says so, and one authoritative read follows.
       transport.messageReads.set("msg_5",[new HTTPError(500)]);
       source.emit("durable.event",accepted(3,"msg_5"));await fire(transport);
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_agent","unread"]]),tracked("msg_5",5,[["mem_agent","unread"]]))];
+      transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_agent","unseen"]]),tracked("msg_5",5,[["mem_agent","unseen"]]))];
       await fire(transport);
       expect(snapshots()).toBe(2);
       expect(controller.current().outOfDate).toBe(false);
       // A different message than the one asked for.
-      transport.messageReads.set("msg_6",[tracked("msg_other",6,[["mem_agent","unread"]])]);
+      transport.messageReads.set("msg_6",[tracked("msg_other",6,[["mem_agent","unseen"]])]);
       source.emit("durable.event",accepted(4,"msg_6"));await fire(transport);
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_agent","unread"]]))];
+      transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_agent","unseen"]]))];
       await fire(transport);
       expect(snapshots()).toBe(3);
       // More than one history page of messages in one window: one read of the room, no message reads.
       const messageReads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_bulk/.test(path)).length;
       for(let index=0;index<41;index++)source.emit("durable.event",accepted(10+index,`msg_bulk_${index}`));
-      transport.responses=[snapshot(60),history(tracked("msg_1",1,[["mem_agent","unread"]]))];
+      transport.responses=[snapshot(60),history(tracked("msg_1",1,[["mem_agent","unseen"]]))];
       await fire(transport);await fire(transport);
       expect(messageReads()).toBe(0);
       expect(snapshots()).toBe(4);
@@ -1114,11 +1114,11 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     });
 
     it("C-6 a re-read whose snapshot is older than a message applied from the stream keeps that message",async()=>{
-      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unread"]]));
-      transport.messageReads.set("msg_5",[tracked("msg_5",5,[["mem_agent","unread"]])]);
+      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]));
+      transport.messageReads.set("msg_5",[tracked("msg_5",5,[["mem_agent","unseen"]])]);
       source.emit("durable.event",accepted(3,"msg_5"));await fire(transport);
       expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
-      transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_agent","unread"]]))];
+      transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_agent","unseen"]]))];
       source.emit("durable.event",{sequence:4,event_type:"room.settings.updated"});await fire(transport);
       expect(transport.requests.filter((path)=>path==="/api/v1/snapshot")).toHaveLength(2);
       expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
@@ -1129,7 +1129,7 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       const reads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_page_/.test(path)).length;
       const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
       for(let index=0;index<40;index++){
-        transport.messageReads.set(`msg_page_${index}`,[tracked(`msg_page_${index}`,10+index,[["mem_agent","unread"]])]);
+        transport.messageReads.set(`msg_page_${index}`,[tracked(`msg_page_${index}`,10+index,[["mem_agent","unseen"]])]);
         source.emit("durable.event",accepted(3+index,`msg_page_${index}`));
       }
       await fire(transport);
@@ -1146,9 +1146,9 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     it("a message already shown keeps its mentions and its newer reactions when the new read lacks them",async()=>{
       const mention={start:0,length:6,kind:"member" as const,id:"mem_human",name:"Boss",state:"active",source:"@Boss"};
       const reactions={sequence:5,items:[{emoji:"👍",count:1,reacted_by_caller:false,member_ids:["mem_agent"],more_members:0}],more_emoji:0,next_cursor:null};
-      const shown={...tracked("msg_kept",4,[["mem_agent","unread"]]),mentions:[mention],reactions};
+      const shown={...tracked("msg_kept",4,[["mem_agent","unseen"]]),mentions:[mention],reactions};
       const {transport,controller,source}=await started(shown);
-      transport.messageReads.set("msg_kept",[{...tracked("msg_kept",4,[["mem_agent","unread"]]),mentions:[],reactions:{sequence:3,items:[],more_emoji:0,next_cursor:null}}]);
+      transport.messageReads.set("msg_kept",[{...tracked("msg_kept",4,[["mem_agent","unseen"]]),mentions:[],reactions:{sequence:3,items:[],more_emoji:0,next_cursor:null}}]);
       source.emit("durable.event",accepted(3,"msg_kept"));await fire(transport);
       const now=controller.current().messages.find((message)=>message.id==="msg_kept")!;
       expect(controller.current().messages).toHaveLength(1);
@@ -1159,12 +1159,12 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     it("the feed head follows the newest message read, so a list that reads again reads up to it (C-7)",async()=>{
       const {transport,controller,source}=await started();
       expect(readBound(snapshot(2),controller.current().messageFeedHead)).toBe(2);
-      transport.messageReads.set("msg_a",[tracked("msg_a",6,[["mem_agent","unread"]],"chn_build")]);
+      transport.messageReads.set("msg_a",[tracked("msg_a",6,[["mem_agent","unseen"]],"chn_build")]);
       source.emit("durable.event",accepted(3,"msg_a"));await fire(transport);
       expect(controller.current().messageFeedHead).toBe(6);
       expect(readBound(snapshot(2),controller.current().messageFeedHead)).toBe(6);
       // An older message never moves it back, and a later snapshot that is newer wins.
-      transport.messageReads.set("msg_b",[tracked("msg_b",4,[["mem_agent","unread"]],"chn_build")]);
+      transport.messageReads.set("msg_b",[tracked("msg_b",4,[["mem_agent","unseen"]],"chn_build")]);
       source.emit("durable.event",accepted(4,"msg_b"));await fire(transport);
       expect(controller.current().messageFeedHead).toBe(6);
       expect(readBound(snapshot(9),controller.current().messageFeedHead)).toBe(9);
@@ -1172,7 +1172,7 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
 
     it("the first page of search, For you and Mentions defaults to the feed head (S2-3)",async()=>{
       const {transport,controller,source}=await started();
-      transport.messageReads.set("msg_a",[tracked("msg_a",12,[["mem_agent","unread"]],"chn_build")]);
+      transport.messageReads.set("msg_a",[tracked("msg_a",12,[["mem_agent","unseen"]],"chn_build")]);
       source.emit("durable.event",accepted(3,"msg_a"));await fire(transport);
       expect(controller.current().messageFeedHead).toBe(12);
       const empty={messages:[],has_more:false,next_at_or_before_sequence:0};
@@ -1201,7 +1201,7 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     const questionPage=(total:number)=>({items:[],next_after_sequence:0,has_more:false,total});
     const started=async(...rest:unknown[])=>{
       const transport=new FakeTransport();
-      transport.responses=[snapshot(2),history(tracked("msg_1",1,[["mem_human","unread"]]),tracked("msg_2",2,[["mem_human","unread"]])),...rest];
+      transport.responses=[snapshot(2),history(tracked("msg_1",1,[["mem_human","unseen"]]),tracked("msg_2",2,[["mem_human","unseen"]])),...rest];
       const controller=new RoomController(transport);await controller.start();
       transport.sources[0].emit("live.snapshot",live());
       return {transport,controller,source:transport.sources[0]};
@@ -1211,13 +1211,13 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     it("#1 says the read marks did not save, and Try again sends the same ones until they do",async()=>{
       const spy=warn();
       const {transport,controller}=await started();
-      transport.acknowledgeResponses=[new HTTPError(500),new HTTPError(500)];
-      await controller.acknowledgePresented(["msg_1","msg_2"]);
+      transport.seenResponses=[new HTTPError(500),new HTTPError(500)];
+      await controller.markPresentedSeen(["msg_1","msg_2"]);
       expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
       await controller.retryReadMarks();
       expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
       await controller.retryReadMarks();
-      expect(posts(transport,"/inbox:acknowledge").map(c=>(JSON.parse(String(c.init?.body)) as {ids:string[]}).ids)).toEqual([["msg_1","msg_2"],["msg_1","msg_2"],["msg_1","msg_2"]]);
+      expect(posts(transport,"/inbox:seen").map(c=>(JSON.parse(String(c.init?.body)) as {ids:string[]}).ids)).toEqual([["msg_1","msg_2"],["msg_1","msg_2"],["msg_1","msg_2"]]);
       expect(controller.current().readMarks).toBeUndefined();
       spy.mockRestore();
     });
@@ -1225,14 +1225,14 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     it("#1 the retry runs once at a time and shows that it is running",async()=>{
       const spy=warn();
       const {transport,controller}=await started();
-      transport.acknowledgeResponses=[new HTTPError(500)];
-      await controller.acknowledgePresented(["msg_1"]);
-      const held=deferred<AcknowledgeResponse>();
-      transport.fetchJSON=(async(path:string,init?:RequestInit)=>path.endsWith("/inbox:acknowledge")?held.promise:FakeTransport.prototype.fetchJSON.call(transport,path,init)) as typeof transport.fetchJSON;
+      transport.seenResponses=[new HTTPError(500)];
+      await controller.markPresentedSeen(["msg_1"]);
+      const held=deferred<SeenResponse>();
+      transport.fetchJSON=(async(path:string,init?:RequestInit)=>path.endsWith("/inbox:seen")?held.promise:FakeTransport.prototype.fetchJSON.call(transport,path,init)) as typeof transport.fetchJSON;
       const first=controller.retryReadMarks();
       expect(controller.current().readMarks?.retrying).toBe(true);
       await controller.retryReadMarks();
-      held.resolve({items:[{id:"msg_1",state:"acknowledged",acknowledged_at:at}]} as AcknowledgeResponse);await first;
+      held.resolve({items:[{id:"msg_1",state:"seen",seen_at:at}]} as SeenResponse);await first;
       expect(controller.current().readMarks).toBeUndefined();
       spy.mockRestore();
     });
@@ -1257,7 +1257,7 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     it("#3 says a message's ticks may be old when its read fails; a later read of it clears; a deleted message says nothing",async()=>{
       const spy=warn();
       const {transport,controller,source}=await started();
-      transport.messageReads.set("msg_1",[new HTTPError(500),tracked("msg_1",1,[["mem_human","acknowledged"]])]);
+      transport.messageReads.set("msg_1",[new HTTPError(500),tracked("msg_1",1,[["mem_human","seen"]])]);
       source.emit("durable.event",readUpdate(3,"msg_1"));transport.runTimer(0);await settle();
       expect(controller.current().outOfDate).toBe(true);
       source.emit("durable.event",readUpdate(4,"msg_1"));transport.runTimer(1);await settle();
@@ -1302,7 +1302,7 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       source.emit("durable.event",readUpdate(3,"msg_1"));transport.runTimer(0);await settle();
       await expect(controller.refreshQuestionMessage("msg_elsewhere")).rejects.toBeInstanceOf(HTTPError);
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_human","unread"]]))];
+      transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_human","unseen"]]))];
       source.emit("durable.event",{sequence:4,event_type:"room.settings.updated"});transport.runTimer(1);await settle();
       expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(2);
       expect(controller.current().outOfDate).toBe(true);
@@ -1322,7 +1322,7 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       transport.messageReads.set("msg_other",[new HTTPError(500)]);
       source.emit("durable.event",reactionsUpdate(3,"msg_other"));await settle();
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))];
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unseen"]]))];
       await controller.refreshOutOfDate();await settle();
       expect(controller.current().outOfDate).toBe(false);
       spy.mockRestore();
@@ -1332,19 +1332,19 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       const spy=warn();
       const {transport,controller,source}=await started();
       // The ticks of msg_1: the room answers with msg_2.
-      transport.messageReads.set("msg_1",[tracked("msg_2",2,[["mem_human","acknowledged"]])]);
+      transport.messageReads.set("msg_1",[tracked("msg_2",2,[["mem_human","seen"]])]);
       source.emit("durable.event",readUpdate(3,"msg_1"));transport.runTimer(0);await settle();
       expect(controller.current().outOfDate).toBe(true);
       expect(controller.current().messages.map((message)=>message.id)).toEqual(["msg_1","msg_2"]);
       await controller.refreshOutOfDate();await settle();
       // The reactions of msg_2: the room answers with msg_1.
-      transport.messageReads.set("msg_2",[tracked("msg_1",1,[["mem_human","unread"]])]);
+      transport.messageReads.set("msg_2",[tracked("msg_1",1,[["mem_human","unseen"]])]);
       source.emit("durable.event",reactionsUpdate(4,"msg_2"));await settle();
       expect(controller.current().outOfDate).toBe(true);
       // A question card: the room answers with another message, which is not "gone".
-      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))];
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unseen"]]))];
       await controller.refreshOutOfDate();await settle();
-      transport.messageReads.set("msg_q",[tracked("msg_1",1,[["mem_human","unread"]])]);
+      transport.messageReads.set("msg_q",[tracked("msg_1",1,[["mem_human","unseen"]])]);
       await expect(controller.refreshQuestionMessage("msg_q")).rejects.toThrow();
       expect(controller.questionGone("msg_q")).toBe(false);
       expect(controller.current().outOfDate).toBe(true);
@@ -1361,7 +1361,7 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       transport.fetchJSON=(async(path:string,init?:RequestInit)=>path==="/api/v1/hosts"?hosts():fetch(path,init)) as typeof transport.fetchJSON;
       await controller.workers.refreshHosts();
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))];
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unseen"]]))];
       await controller.refreshOutOfDate();
       expect(hosts).toHaveBeenCalledTimes(2);
       expect(controller.current().outOfDate).toBe(stillFails);
@@ -1374,12 +1374,12 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       transport.inboxResponses=[new HTTPError(503)];
       await controller.refreshInbox();
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))]; // the order the three reads start in
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unseen"]]))]; // the order the three reads start in
       await controller.refreshOutOfDate();await settle();
       expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(2);
       expect(controller.current().outOfDate).toBe(false);
       transport.inboxResponses=[new HTTPError(503)];
-      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unread"]]))]; // the order the three reads start in
+      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unseen"]]))]; // the order the three reads start in
       await controller.refreshOutOfDate();await settle();
       expect(controller.current().outOfDate).toBe(true);
       spy.mockRestore();
@@ -1397,10 +1397,10 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     });
   });
 
-  it("updates the displayed readers after re-fetching the message an acknowledgment event names, coalescing a burst",async()=>{
+  it("updates the displayed readers after re-fetching the message an Seen write event names, coalescing a burst",async()=>{
     const transport=new FakeTransport();
-    transport.responses=[snapshot(2),history(tracked("msg_1",2,[["mem_agent","unread"],["mem_peer","unread"]]))];
-    transport.messageReads.set("msg_1",[tracked("msg_1",2,[["mem_agent","acknowledged"],["mem_peer","acknowledged"]])]);
+    transport.responses=[snapshot(2),history(tracked("msg_1",2,[["mem_agent","unseen"],["mem_peer","unseen"]]))];
+    transport.messageReads.set("msg_1",[tracked("msg_1",2,[["mem_agent","seen"],["mem_peer","seen"]])]);
     const controller=new RoomController(transport);await controller.start();
     const source=transport.sources[0];source.emit("live.snapshot",live());
     expect(readers(controller,"msg_1")).toEqual([]);
@@ -1415,19 +1415,19 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
 
   it("shows the current read state after a reconnect",async()=>{
     const transport=new FakeTransport();
-    transport.responses=[snapshot(2),history(tracked("msg_1",2,[["mem_agent","unread"],["mem_peer","unread"]])),
-      snapshot(5),history(tracked("msg_1",2,[["mem_agent","acknowledged"],["mem_peer","closed"]]))];
+    transport.responses=[snapshot(2),history(tracked("msg_1",2,[["mem_agent","unseen"],["mem_peer","unseen"]])),
+      snapshot(5),history(tracked("msg_1",2,[["mem_agent","seen"],["mem_peer","unseen"]]))];
     const controller=new RoomController(transport);await controller.start();
     transport.sources[0].emit("live.snapshot",live());
     void controller.retryConnection();await settle();
     expect(transport.requests).toContain("/api/v1/events?after_sequence=5");
     expect(readers(controller,"msg_1")).toEqual(["mem_agent"]);
-    expect(readReceipts(controller.current().messages[0]).closed.map(item=>item.member_id)).toEqual(["mem_peer"]);
+    expect(unreadFor(controller.current().messages[0], "mem_peer")).toBe(true);
   });
 
   it("treats a message purged before its re-fetch as gone and never retries it",async()=>{
     const transport=new FakeTransport();
-    transport.responses=[snapshot(2),history(tracked("msg_gone",1,[["mem_agent","unread"]]),tracked("msg_kept",2,[["mem_agent","unread"]]))];
+    transport.responses=[snapshot(2),history(tracked("msg_gone",1,[["mem_agent","unseen"]]),tracked("msg_kept",2,[["mem_agent","unseen"]]))];
     transport.messageReads.set("msg_gone",[new HTTPError(404,{error:{code:"not_found",message:"resource was not found",details:{}}})]);
     const controller=new RoomController(transport);await controller.start();
     transport.sources[0].emit("live.snapshot",live());
@@ -1440,38 +1440,36 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
   });
 
-  it("shows unread badges from the human's inbox and lists its notices",async()=>{
+  it("shows unseen receipt badges from every inbox page",async()=>{
     const transport=new FakeTransport();
-    const notice={id:"ntc_1",sequence:4,kind:"delivery_closed" as const,created_at:at,state:"unread" as const,body:{message_id:"msg_x",channel_id:"chn_old",channel_name:"old",
-      recipient_member_id:"mem_agent",recipient_label:"Worker",closed_reason:"channel_deleted" as const,excerpt:"hello",excerpt_of_bytes:5}};
     transport.responses=[snapshot(5),history()];
-    transport.inboxResponses=[inbox({messages:[tracked("msg_2",2,[["mem_human","unread"]]),tracked("msg_3",3,[["mem_human","unread"]],"chn_build")],has_more:true,next_after_sequence:3,unread_total:4,unread_notices:1}),
-      inbox({messages:[tracked("msg_5",5,[["mem_human","unread"]],"chn_build")],notices:[notice],next_after_sequence:5,unread_total:4,unread_notices:1})];
+    transport.inboxResponses=[inbox({messages:[tracked("msg_2",2,[["mem_human","unseen"]]),tracked("msg_3",3,[["mem_human","unseen"]],"chn_build")],has_more:true,next_after_sequence:3,unseen_total:3}),
+      inbox({messages:[tracked("msg_5",5,[["mem_human","unseen"]],"chn_build")],next_after_sequence:5,unseen_total:3})];
     const controller=new RoomController(transport);await controller.start();await settle();
     expect(transport.requests.filter(r=>r.includes("/inbox?"))).toEqual(["/api/v1/members/mem_human/inbox?after_sequence=0&limit=100","/api/v1/members/mem_human/inbox?after_sequence=3&limit=100"]);
-    expect(controller.current().inbox).toEqual({unreadTotal:4,unreadPriority:0,unreadNotices:1,byChannel:{chn_global:1,chn_build:2},
-      firstUnread:{chn_global:{id:"msg_2",sequence:2},chn_build:{id:"msg_3",sequence:3}},notices:[notice]});
+    expect(controller.current().inbox).toEqual({unreadTotal:3,unreadPriority:0,byChannel:{chn_global:1,chn_build:2},
+      firstUnread:{chn_global:{id:"msg_2",sequence:2},chn_build:{id:"msg_3",sequence:3}}});
   });
 
   it("captures an older exact unread boundary before asynchronous presentation ack and never retargets it", async () => {
     const transport = new FakeTransport(), pending = deferred<InboxPage>();
-    const oldest = tracked("msg_2", 2, [["mem_human", "unread"]]);
-    const loaded = tracked("msg_20", 20, [["mem_human", "unread"]]);
-    const projection = inbox({messages: [loaded, oldest], unread_total: 2});
+    const oldest = tracked("msg_2", 2, [["mem_human", "unseen"]]);
+    const loaded = tracked("msg_20", 20, [["mem_human", "unseen"]]);
+    const projection = inbox({messages: [loaded, oldest], unseen_total: 2});
     transport.responses = [snapshot(20), {...history(loaded), has_more: true, next_at_or_before_sequence: 10}];
     transport.inboxResponses = [pending.promise, projection];
     const controller = new RoomController(transport);
     await controller.start();
-    const acknowledging = controller.acknowledgePresented(["msg_20"]);
+    const acknowledging = controller.markPresentedSeen(["msg_20"]);
     await settle();
-    expect(posts(transport, "/inbox:acknowledge")).toHaveLength(0);
+    expect(posts(transport, "/inbox:seen")).toHaveLength(0);
     pending.resolve(projection);
     await acknowledging;
     expect(controller.current().unreadEntry).toEqual({channelID: "chn_global", id: "msg_2", sequence: 2, count: 2, reached: false});
-    const post = posts(transport, "/inbox:acknowledge")[0];
+    const post = posts(transport, "/inbox:seen")[0];
     expect(JSON.parse(String(post.init?.body)).ids).toEqual(["msg_20"]);
     expect(transport.requests.filter(path => path.includes("at_or_before_sequence=10"))).toHaveLength(0);
-    transport.inboxResponses = [inbox({messages: [tracked("msg_21", 21, [["mem_human", "unread"]])], unread_total: 1})];
+    transport.inboxResponses = [inbox({messages: [tracked("msg_21", 21, [["mem_human", "unseen"]])], unseen_total: 1})];
     await controller.refreshInbox();
     expect(controller.current().unreadEntry?.id).toBe("msg_2");
     expect(controller.current().unreadEntry?.count).toBe(2);
@@ -1489,7 +1487,7 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     const controller = new RoomController(transport);
     await controller.start();
     controller.clearUnreadEntry(true);
-    pending.resolve(inbox({messages: [tracked("msg_old", 2, [["mem_human", "unread"]])], unread_total: 1}));
+    pending.resolve(inbox({messages: [tracked("msg_old", 2, [["mem_human", "unseen"]])], unseen_total: 1}));
     await settle();
     expect(controller.current().unreadEntry).toBeUndefined();
   });
@@ -1543,66 +1541,50 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
     expect(controller.current().loadingOlder).toBe(false);
   });
 
-  it("an acknowledgment keeps an earlier seen time and takes one the core reports",async()=>{
+  it("an Seen write keeps an earlier seen time and takes one the core reports",async()=>{
     const transport=new FakeTransport();
-    const seenBefore={...tracked("msg_a",1,[["mem_human","unread"]])};
-    seenBefore.read_state=[{member_id:"mem_human",state:"unread",seen_at:"2026-01-01T00:00:01Z"}];
-    transport.responses=[snapshot(5),history(seenBefore,tracked("msg_b",2,[["mem_human","unread"]]))];
+    const seenBefore={...tracked("msg_a",1,[["mem_human","unseen"]])};
+    seenBefore.read_state=[{member_id:"mem_human", seen_at: "2026-01-01T00:00:01Z", reply_state: null, replied_at: null}];
+    transport.responses=[snapshot(5),history(seenBefore,tracked("msg_b",2,[["mem_human","unseen"]]))];
     // The real core also returns msg_a's earlier seen time; leaving it out of
     // this answer checks the merge keeps the time the view already had. For
-    // msg_b it returns the time it set with the acknowledgment.
-    transport.acknowledgeResponses=[{items:[{id:"msg_a",state:"acknowledged",acknowledged_at:at},{id:"msg_b",state:"acknowledged",seen_at:"2026-01-01T00:00:09Z",acknowledged_at:at}]}];
+    // msg_b it returns the time it set with the Seen write.
+    transport.seenResponses=[{items:[{id:"msg_a",state:"seen",seen_at:"2026-01-01T00:00:01Z"},{id:"msg_b",state:"seen",seen_at:"2026-01-01T00:00:09Z"}]}];
     const controller=new RoomController(transport);await controller.start();
-    await controller.acknowledgePresented(["msg_a","msg_b"]);
+    await controller.markPresentedSeen(["msg_a","msg_b"]);
     const entry=(id:string)=>controller.current().messages.find(m=>m.id===id)!.read_state![0];
-    expect(entry("msg_a")).toEqual({member_id:"mem_human",state:"acknowledged",acknowledged_at:at,seen_at:"2026-01-01T00:00:01Z"});
-    expect(entry("msg_b")).toEqual({member_id:"mem_human",state:"acknowledged",acknowledged_at:at,seen_at:"2026-01-01T00:00:09Z"});
+    expect(entry("msg_a")).toEqual({member_id:"mem_human", seen_at: "2026-01-01T00:00:01Z", reply_state: null, replied_at: null});
+    expect(entry("msg_b")).toEqual({member_id:"mem_human", seen_at: "2026-01-01T00:00:09Z", reply_state: null, replied_at: null});
   });
 
-  it("acknowledges only presented unread entries of the open channel, in batches of at most 100, without recording a use",async()=>{
+  it("marks Seen only for presented unread entries of the open channel, in batches of at most 100, without recording a use",async()=>{
     const transport=new FakeTransport();
-    const loaded=Array.from({length:150},(_,index)=>tracked(`msg_${index+10}`,index+10,[["mem_human","unread"],["mem_agent","unread"]]));
-    transport.responses=[snapshot(200),{messages:[tracked("msg_read",1,[["mem_human","acknowledged"]]),tracked("msg_other",2,[["mem_agent","unread"]]),{...tracked("msg_old",3,[["mem_human","unread"]]),read_state:null},...loaded],has_more:true,next_at_or_before_sequence:0}];
+    const loaded=Array.from({length:150},(_,index)=>tracked(`msg_${index+10}`,index+10,[["mem_human","unseen"],["mem_agent","unseen"]]));
+    transport.responses=[snapshot(200),{messages:[tracked("msg_read",1,[["mem_human","seen"]]),tracked("msg_other",2,[["mem_agent","unseen"]]),{...tracked("msg_old",3,[["mem_human","unseen"]]),read_state:null},...loaded],has_more:true,next_at_or_before_sequence:0}];
     const controller=new RoomController(transport);await controller.start();
-    await controller.acknowledgePresented(["msg_10","msg_paged_out","msg_read","msg_other","msg_old"]);
-    expect(posts(transport,"/inbox:acknowledge").map(c=>JSON.parse(String(c.init?.body)))).toEqual([{ids:["msg_10"]}]);
-    expect(posts(transport,"/inbox:acknowledge")[0].path).toBe("/api/v1/members/mem_human/inbox:acknowledge");
+    await controller.markPresentedSeen(["msg_10","msg_paged_out","msg_read","msg_other","msg_old"]);
+    expect(posts(transport,"/inbox:seen").map(c=>JSON.parse(String(c.init?.body)))).toEqual([{ids:["msg_10"]}]);
+    expect(posts(transport,"/inbox:seen")[0].path).toBe("/api/v1/members/mem_human/inbox:seen");
     expect(readers(controller,"msg_10")).toEqual(["mem_human"]);
-    await controller.acknowledgePresented(controller.current().messages.map(m=>m.id));
-    const batches=posts(transport,"/inbox:acknowledge").slice(1).map(c=>(JSON.parse(String(c.init?.body)) as {ids:string[]}).ids);
+    await controller.markPresentedSeen(controller.current().messages.map(m=>m.id));
+    const batches=posts(transport,"/inbox:seen").slice(1).map(c=>(JSON.parse(String(c.init?.body)) as {ids:string[]}).ids);
     expect(batches.map(ids=>ids.length)).toEqual([100,49]);
     expect(batches.flat()).toEqual(loaded.slice(1).map(m=>m.id));
-    await controller.acknowledgePresented(controller.current().messages.map(m=>m.id));
-    expect(posts(transport,"/inbox:acknowledge")).toHaveLength(3);
+    await controller.markPresentedSeen(controller.current().messages.map(m=>m.id));
+    expect(posts(transport,"/inbox:seen")).toHaveLength(3);
     expect(posts(transport,"/activity")).toHaveLength(0);
   });
 
-  it("never acknowledges a message of another channel or one that was not loaded",async()=>{
+  it("never marks Seen for a message of another channel or one that was not loaded",async()=>{
     const transport=new FakeTransport();
-    transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_human","unread"]]))];
-    transport.inboxResponses=[inbox({messages:[tracked("msg_1",1,[["mem_human","unread"]]),tracked("msg_2",2,[["mem_human","unread"]],"chn_build")],unread_total:2})];
+    transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_human","unseen"]]))];
+    transport.inboxResponses=[inbox({messages:[tracked("msg_1",1,[["mem_human","unseen"]]),tracked("msg_2",2,[["mem_human","unseen"]],"chn_build")],unseen_total:2})];
     const controller=new RoomController(transport);await controller.start();await settle();
-    await controller.acknowledgePresented(["msg_2"]);
-    expect(posts(transport,"/inbox:acknowledge")).toHaveLength(0);
+    await controller.markPresentedSeen(["msg_2"]);
+    expect(posts(transport,"/inbox:seen")).toHaveLength(0);
   });
 
-  it("dismisses a notice by recording one use, then acknowledging passively, even when the use is refused",async()=>{
-    const transport=new FakeTransport();
-    const notice=(id:string)=>({id,sequence:4,kind:"delivery_closed" as const,created_at:at,state:"unread" as const,body:{message_id:"msg_x",channel_id:"chn_old",channel_name:"old",
-      recipient_member_id:"mem_agent",recipient_label:"Worker",closed_reason:"recipient_dismissed" as const,excerpt:"hi",excerpt_of_bytes:2}});
-    transport.responses=[snapshot(5),history()];
-    transport.inboxResponses=[inbox({notices:[notice("ntc_1"),notice("ntc_2")],unread_total:2,unread_notices:2}),inbox({notices:[notice("ntc_2")],unread_total:1,unread_notices:1})];
-    transport.activityResponses=[undefined,new HTTPError(503,{error:{code:"not_admitted_draining",message:"draining",details:{}}})];
-    const controller=new RoomController(transport);await controller.start();await settle();
-    await controller.dismissNotice("ntc_1");
-    const mutations=transport.calls.filter(c=>c.init?.method==="POST").map(c=>[c.path,c.init?.body]);
-    expect(mutations).toEqual([["/api/v1/session:use",undefined],["/api/v1/members/mem_human/inbox:acknowledge",JSON.stringify({ids:["ntc_1"]})]]);
-    await settle();
-    expect(controller.current().inbox?.notices.map(n=>n.id)).toEqual(["ntc_2"]);
-    await controller.dismissNotice("ntc_2");
-    expect(transport.calls.filter(c=>c.init?.method==="POST").map(c=>c.path).slice(2)).toEqual(["/api/v1/session:use","/api/v1/members/mem_human/inbox:acknowledge"]);
-    expect(controller.current().noticeActions).toEqual({});
-  });
+
 });
 
 describe("room instruction snapshot and envelope synchronization", () => {

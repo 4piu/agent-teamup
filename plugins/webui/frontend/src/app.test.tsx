@@ -31,7 +31,7 @@ describe("room shell", () => {
     const members = [person("owner", "Owner", "human"), person("a", "A human", "human"), person("b", "B agent", "agent"), person("c", "C human", "human"), person("d", "D agent", "agent"), person("e", "E agent", "agent")];
     const state: RoomView = {connection: "connected", selectedChannelID: "chn_ops", messages: [], hasMore: false, loadingOlder: false,
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members,
-        channels: [{id: "chn_ops", name: "ops", global: false, status: "active", revision: 1, created_at: now, updated_at: now}],
+        channels: [{kind: "room", id: "chn_ops", name: "ops", global: false, status: "active", revision: 1, created_at: now, updated_at: now}],
         cohorts: [{channel_id: "chn_ops", member_ids: ["d"]}], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "owner"}, live: {members, runtime: {state: "ready"}}}};
     const sidebarOrder = {current: () => ({revision: 4, channels: [], members: ["e", "d", "b", "c", "a"]}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => undefined};
     const controller = {current: () => state, subscribe: () => () => undefined, sidebarOrder, ...rowStubs} as unknown as RoomController;
@@ -55,7 +55,7 @@ describe("room shell", () => {
     const state: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false,
       channelCreation: {state: "uncertain", name: "Original channel", description: "Original description", message: "Retry the original request."},
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members: [],
-        channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
+        channels: [{kind: "room", id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
         room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready"}}}};
     // Channel settings live in Channel details; creation in New channel.
     const details = renderToStaticMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} showAttachmentMessage={async () => false} />);
@@ -84,14 +84,13 @@ describe("room shell", () => {
       snapshot: {
         project: {project_id: "prj_test"}, through_sequence: 1,
         members: [{id: "mem_x", kind: "agent", display_name: hostile, avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:{status:"unknown", reason:null, observed_at:null, historical:false}, mail_paused:false,worker:null, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
-        channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}],
+        channels: [{kind: "room", id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}],
         cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [{channel_id: "chn_global", text: hostile, revision: 1, author_role: "operator", updated_at: "2026-01-01T00:00:00Z"}],
         caller: {role: "operator"}, live: {members: [], runtime: {state: "ready"}}
       },
       messages: [{id: "msg_x", accepted_sequence: 1, sender_member_id: "mem_x", channel_id: "chn_global", recipient_member_ids: ["mem_x"], content: {format: "text/markdown", text: hostile}, priority: "normal", created_at: "2026-01-01T00:00:00Z",
-        read_state: [{member_id: "mem_x", state: "acknowledged", acknowledged_at: "2026-01-01T00:00:01Z"}]}],
-      inbox: {unreadTotal: 1, unreadPriority: 0, unreadNotices: 1, byChannel: {}, notices: [{id: "ntc_x", sequence: 2, kind: "delivery_closed", created_at: "2026-01-01T00:00:00Z", state: "unread",
-        body: {message_id: "msg_y", channel_id: "chn_gone", channel_name: hostile, recipient_member_id: "mem_x", recipient_label: hostile, closed_reason: "channel_deleted", excerpt: hostile, excerpt_of_bytes: 60}}]}
+        read_state: [{member_id: "mem_x", seen_at: "2026-01-01T00:00:01Z", reply_state: null, replied_at: null}]}],
+      inbox: {unreadTotal: 1, unreadPriority: 0, byChannel: {}}
     };
     const controller = {current: () => state, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<TestApp controller={controller} />);
@@ -99,7 +98,7 @@ describe("room shell", () => {
     expect(markup).not.toContain("<script>");
     expect(markup).not.toContain("<img src=x");
     expect(markup).toContain('aria-label="Seen by &lt;img');
-    expect(markup).toContain("was not read: channel deleted.");
+    expect(markup).not.toContain("was not read:");
   });
 
   it("shows readers and closed entries, nothing for unread or untracked, and no old delivery UI", () => {
@@ -107,19 +106,19 @@ describe("room shell", () => {
     const person = (id: string, name: string, kind = "agent") => ({id, kind, display_name: name, avatar_seed: null, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
       runtime: null, activity: kind === "agent" ? {status: "busy" as const, reason: null, observed_at: now, historical: false} : null,
       mail_paused:true,worker:null, last_online_at: now, control_mode: kind === "agent" ? "byoc" as const : null, revision: 1, created_at: now, updated_at: now});
-    const members = [person("mem_owner", "Owner", "human"), person("mem_ada", "Ada"), person("mem_bob", "Bob"), person("mem_cyd", "Cyd"), person("mem_dee", "Dee")];
+    const members = [person("mem_owner", "Owner", "human"), person("mem_ada", "Ada"), person("mem_bob", "Bob"), {...person("mem_cyd", "Cyd"), membership: "dismissed" as const}, person("mem_dee", "Dee")];
     const message = (id: string, sequence: number, read_state: Message["read_state"]): Message => ({id, accepted_sequence: sequence, sender_member_id: "mem_owner", channel_id: "chn_global",
       recipient_member_ids: ["mem_ada", "mem_bob", "mem_cyd", "mem_dee"], priority: "normal", content: {format: "text/plain", text: `text ${id}`}, created_at: now, read_state});
     const view: RoomView = {connection: "connected", selectedChannelID: "chn_global", hasMore: false, loadingOlder: false,
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 3, members,
-        channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
+        channels: [{kind: "room", id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
         cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "mem_owner"}, live: {members, runtime: {state: "ready"}}},
-      inbox: {unreadTotal: 3, unreadPriority: 0, unreadNotices: 0, byChannel: {chn_global: 3}, notices: []},
+      inbox: {unreadTotal: 3, unreadPriority: 0, byChannel: {chn_global: 3}},
       messages: [
-        message("msg_group", 1, [{member_id: "mem_ada", state: "acknowledged", acknowledged_at: now}, {member_id: "mem_bob", state: "unread"},
-          {member_id: "mem_cyd", state: "closed", closed_reason: "recipient_dismissed", closed_at: now}, {member_id: "mem_dee", state: "acknowledged", acknowledged_at: now}]),
+        message("msg_group", 1, [{member_id: "mem_ada", seen_at: now, reply_state: null, replied_at: null}, {member_id: "mem_bob", seen_at: null, reply_state: null, replied_at: null},
+          {member_id: "mem_cyd", seen_at: null, reply_state: null, replied_at: null}, {member_id: "mem_dee", seen_at: now, reply_state: null, replied_at: null}]),
         message("msg_untracked", 2, null),
-        {...message("msg_unread", 3, [{member_id: "mem_owner", state: "unread"}]), sender_member_id: "mem_ada", recipient_member_ids: ["mem_owner"], priority: "low"}
+        {...message("msg_unread", 3, [{member_id: "mem_owner", seen_at: null, reply_state: null, replied_at: null}]), sender_member_id: "mem_ada", recipient_member_ids: ["mem_owner"], priority: "low"}
       ]};
     const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<TestApp controller={controller} />);
@@ -130,7 +129,7 @@ describe("room shell", () => {
     // Observation times are diagnostics, not people-panel facts.
     expect(markup).not.toContain("Last observed");
     expect(markup).not.toContain(">Evidence ");
-    expect(markup).toContain("⚠ Cyd: recipient dismissed");
+    expect(markup).toContain("⚠ Cyd: Removed");
     // The channel list carries unread counts; the top bar has no total.
     expect(markup).not.toContain('class="unread-total"');
     // The row keeps the activity line; delivery state lives in the profile card.
@@ -150,7 +149,7 @@ describe("room shell", () => {
     const members = [{...agent("mem_owner", "Owner"), kind: "human", control_mode: null}, agent("mem_a", "Aaa", "different"), agent("mem_b", "Bbb", "same"), agent("mem_c", "Ccc", "unknown"), agent("mem_d", "Ddd")];
     const view: RoomView = {connection: "connected", selectedChannelID: "chn_global", hasMore: false, loadingOlder: false, messages: [],
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members,
-        channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
+        channels: [{kind: "room", id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
         cohorts: [], room_instructions: {room_id: "room_test", text: "", revision: 0, author_role: null, author_member_id: null, updated_at: null}, instructions: [],
         caller: {role: "operator", member_id: "mem_owner"}, live: {members: [], runtime: {state: "ready"}}}};
         const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;

@@ -92,6 +92,7 @@ export interface DismissBody {
 }
 
 export interface Channel {
+  kind: "room" | "private_mail";
   id: string;
   name: string;
   description?: string;
@@ -200,6 +201,8 @@ export interface Message {
   id: string;
   accepted_sequence: number;
   sender_member_id: string;
+  sender_label?: string;
+  regarding_message_id?: string | null;
   channel_id: string;
   recipient_member_ids: string[];
   content: {format: string; text: string};
@@ -359,50 +362,29 @@ export interface MessageAdmissionResponse {
   message: Message;
   idempotency_replayed: boolean;
 }
-export type ClosedReason = "recipient_dismissed" | "channel_deleted";
-/** One recipient's read state. The message's list is null before read tracking began ("not tracked"). */
+/** One recipient's receipt. Null read_state means the message was not tracked. */
 export interface ReadState {
   member_id: string;
-  state: "unread" | "acknowledged" | "closed";
-  /** First time the recipient's client presented the message (metadata, not a state). */
-  seen_at?: string;
-  acknowledged_at?: string;
-  closed_reason?: ClosedReason;
-  closed_at?: string;
-  replied_at?: string | null;
-  reply_state?: "reminded" | "notified" | "replied" | null;
+  seen_at: string | null;
+  reply_state: "reminded" | "notified" | "replied" | null;
+  replied_at: string | null;
 }
-export interface DeliveryClosedNotice {
-  id: string;
-  sequence: number;
-  kind: "delivery_closed";
-  created_at: string;
-  state: "unread" | "acknowledged";
-  acknowledged_at?: string;
-  body: {message_id: string; channel_id: string; channel_name: string; recipient_member_id: string; recipient_label: string;
-    closed_reason: ClosedReason; excerpt: string; excerpt_of_bytes: number};
-}
-export type Notice = DeliveryClosedNotice;
 export interface InboxPage {
   messages: Message[];
-  notices: Notice[];
   has_more: boolean;
   next_after_sequence: number;
-  unread_total: number;
-  unread_priority: number;
-  unread_notices: number;
+  unseen_total: number;
+  unseen_urgent: number;
 }
-export interface AcknowledgeResponse {
-  items: Array<{id: string; state: "acknowledged" | "closed" | "not_found"; seen_at?: string; acknowledged_at?: string; closed_reason?: ClosedReason}>;
+export interface SeenResponse {
+  items: Array<{id: string; state: "seen"; seen_at: string} | {id: string; state: "not_found"}>;
 }
-/** The human's own unread mailbox: totals, per-channel message counts, and unread notices. */
+/** The human's own unseen receipts and per-channel message counts. */
 export interface InboxView {
   unreadTotal: number;
   unreadPriority: number;
-  unreadNotices: number;
   byChannel: Record<string, number>;
   firstUnread?: Record<string, {id: string; sequence: number}>;
-  notices: Notice[];
 }
 
 export interface UnreadEntry {
@@ -441,7 +423,6 @@ export interface RoomView {
   messageChange?: MessageChange;
   inbox?: InboxView;
   unreadEntry?: UnreadEntry;
-  noticeActions?: Record<string, string>;
   channelCreation?: {state: "sending" | "uncertain"; name: string; description?: string; message: string};
   olderCursor?: number;
   hasMore: boolean;

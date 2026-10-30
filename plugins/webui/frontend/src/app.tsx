@@ -6,10 +6,10 @@ import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField} from "./priority-field";
 import {DragHandle, OrderNotice, ReorderActions, useReorder, useSidebarOrder} from "./sidebar-order-ui";
 import {effectiveOrder} from "./sidebar-order";
-import {activityLabel, closedReasonLabel, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
+import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRow} from "./member-row";
 import {WorkerRemovalArea} from "./worker-ui";
-import type {Member, Message, MessageCreateRequest, Notice, ReadState, RoomView, UnreadEntry} from "./types";
+import type {Member, Message, MessageCreateRequest, ReadState, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
 import {HumanProfile} from "./human-status-ui";
 import type {RoomController} from "./state";
@@ -47,7 +47,7 @@ import "./styles.css";
 import {Button, Input, Menu, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
-import {replyRecipientState, scheduleReplyDeadline} from "./reply-deadline";
+import {replyRecipientState} from "./reply-deadline";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
@@ -138,7 +138,7 @@ export function App({controller, browserAccess}: AppProps) {
   const visible = useDocumentVisible();
   const membersVisible = useMembersPaneVisible(rosterOpen) && visible;
   // Acknowledge on presentation: what this view rendered while visible.
-  useEffect(() => { if (visible && !crossView) void controller.acknowledgePresented(room.messages.map((message) => message.id)); }, [controller, room.messages, visible, crossView]);
+  useEffect(() => { if (visible && !crossView) void controller.markPresentedSeen(room.messages.map((message) => message.id)); }, [controller, room.messages, visible, crossView]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -414,6 +414,7 @@ export function App({controller, browserAccess}: AppProps) {
 
   const prepareReply = (message: Message, all: boolean) => {
     if (!snapshot || composeLocked) return;
+    if (isTeamupMail(message)) { setComposeError("Messages from Teamup can\'t be answered."); return; }
     markDraft();
     const reply = replyRecipients(message, snapshot, all);
     // "*" is Everyone in the channel: its audience, shown as the one aggregate pill.
@@ -526,7 +527,7 @@ export function App({controller, browserAccess}: AppProps) {
               // From the phone drawer, focus moves to the conversation it opened.
               if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }
             }}>
-            <span><TruncatedText className="channel-label" text={channel.global ? "# global" : `# ${channel.name}`} />
+            <span><TruncatedText className="channel-label" text={channel.kind === "private_mail" ? "Teamup" : channel.global ? "# global" : `# ${channel.name}`} />
               </span>
           </Button>
           {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <Button variant="ghost" type="button" className="unread-badge channel-unread-action"
@@ -549,7 +550,7 @@ export function App({controller, browserAccess}: AppProps) {
     </nav>
 
     <main className="conversation" id="main-content" aria-labelledby="messages-heading">
-      {(Object.keys(room.messageSubmissions ?? {}).some((channelID) => channelID !== selected?.id) || (room.inbox?.notices.length ?? 0) > 0) &&
+      {(Object.keys(room.messageSubmissions ?? {}).some((channelID) => channelID !== selected?.id)) &&
       <div className="conversation-top" role="region" aria-label="Channel notices" tabIndex={0}>
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
         <div key={channelID} className="notice warning" role="status"><p>Original send in # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
@@ -557,10 +558,9 @@ export function App({controller, browserAccess}: AppProps) {
             try { await controller.retryUncertainMessage(channelID); } catch (cause) { setComposeError(failureText(cause)); }
           }}>Retry exact request in original channel</Button>}
         </div>)}
-      {(room.inbox?.notices.length ?? 0) > 0 && <NoticePanel notices={room.inbox!.notices} room={room} controller={controller} />}
       </div>}
       <div className="conversation-heading">
-        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}><TruncatedText text={view === "for-you" ? "For you" : view === "mentions" ? "Mentions" : view === "questions" ? "Questions" : selected ? `# ${selected.name}` : "Messages"} /></h2>
+        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}><TruncatedText text={view === "for-you" ? "For you" : view === "mentions" ? "Mentions" : view === "questions" ? "Questions" : selected ? selected.kind === "private_mail" ? "Teamup" : `# ${selected.name}` : "Messages"} /></h2>
         {view === "channel" && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
@@ -622,7 +622,7 @@ export function App({controller, browserAccess}: AppProps) {
               return <li key={message.id} data-message-id={message.id}>
                 {newDay && <h3 className="day-separator">{day}</h3>}
                 {room.unreadEntry?.id === message.id && room.unreadEntry.channelID === selected?.id && <div className="unread-divider">New messages</div>}
-                <MessageRow message={message} senderName={memberName(memberByID, message.sender_member_id)}
+                <MessageRow message={message} senderName={messageSenderName(message, memberByID)}
                   recipientNames={message.recipient_member_ids.map((id) => memberName(memberByID, id)).join(", ")}
                   continued={continued} time={formatTime(message.created_at)} fullTime={fullTime(message.created_at)}
                   reply={message.reply_to_message_id ? replyPreviews.get(message.reply_to_message_id) : undefined}
@@ -890,21 +890,16 @@ function useDocumentVisible(): boolean {
 // ReadReceipts (contract UI-2 §2): the footer is one line, "Seen by N", with a stack of up to three pictures. It opens the names and
 // times, in a popover (a sheet on a phone). Entries that closed unread keep their warning on the same line.
 export function ReadReceipts({message, memberByID, showReceipts = true, hideMemberID, now}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean; hideMemberID?: string; now?: number}) {
-  const all = readReceipts(message);
-  const {closed} = all;
   const narrow = useNarrow();
   const [sheet, setSheet] = useState(false);
-  const [deadlineNow, setDeadlineNow] = useState(() => now ?? Date.now());
-  useEffect(() => now === undefined ? scheduleReplyDeadline(message.reply_by, () => setDeadlineNow(Date.now())) : undefined, [message.reply_by, now]);
-  const currentTime = now ?? deadlineNow;
-  const deadlineState = (entry: ReadState) => replyRecipientState(entry, message.reply_by, currentTime, memberByID.get(entry.member_id)?.kind, message.sender_member_id);
-  const visible = [...all.readers.map((entry) => ({entry, state: "Read", at: entry.acknowledged_at})),
-    ...all.seen.map((entry) => ({entry, state: "Seen", at: entry.seen_at}))];
-  if (message.reply_by) for (const entry of message.read_state ?? []) {
-    if (entry.state === "closed" || visible.some((person) => person.entry.member_id === entry.member_id)) continue;
-    if (deadlineState(entry) !== undefined) visible.push({entry, state: "Unread", at: undefined});
+  const removed = (entry: ReadState) => memberByID.get(entry.member_id)?.membership === "dismissed";
+  const closed = (message.read_state ?? []).filter(removed);
+  const deadlineState = (entry: ReadState) => replyRecipientState(entry, memberByID.get(entry.member_id)?.kind, message.sender_member_id);
+  const visible = readReceipts(message).seen.filter(entry => !removed(entry));
+  for (const entry of message.read_state ?? []) {
+    if (!removed(entry) && deadlineState(entry) !== undefined && !visible.some(person => person.member_id === entry.member_id)) visible.push(entry);
   }
-  const people = visible.map(({entry, state, at}) => ({id: entry.member_id, state: deadlineState(entry) ?? state, at,
+  const people = visible.map(entry => ({id: entry.member_id, state: deadlineState(entry) ?? "Seen", at: entry.seen_at,
     deadlineState: deadlineState(entry)}))
     .filter((entry) => entry.id !== hideMemberID && (showReceipts || entry.deadlineState !== undefined));
   if (people.length === 0 && closed.length === 0) return null;
@@ -917,7 +912,7 @@ export function ReadReceipts({message, memberByID, showReceipts = true, hideMemb
     {people.length > 0 && (narrow
       ? <>{trigger}{sheet && <Sheet title="Seen by" onClose={() => setSheet(false)}>{list}</Sheet>}</>
       : <Popover label="Who has seen this message" trigger={trigger}>{list}</Popover>)}
-    {closed.map((entry) => <span key={entry.member_id} className="read-closed">⚠ {memberName(memberByID, entry.member_id)}: {closedReasonLabel(entry.closed_reason)}</span>)}
+    {closed.map((entry) => <span key={entry.member_id} className="read-closed">⚠ {memberName(memberByID, entry.member_id)}: Removed</span>)}
   </div>;
 }
 
@@ -931,22 +926,6 @@ function ChannelRowEdit({name, current, administrator, onEdit}: {name: string; c
   if (touch && current) return pencil;
   return <OverflowActions label={`Actions for # ${name}`} items={[{id: "edit", label: administrator ? "Edit channel" : "Channel details", icon: "edit"}]}
     onSelect={() => onEdit(document.activeElement instanceof HTMLElement ? document.activeElement : undefined)}>{pencil}</OverflowActions>;
-}
-
-function NoticePanel({notices, room, controller}: {notices: Notice[]; room: RoomView; controller: RoomController}) {
-  const [error, setError] = useState<string>();
-  return <section className="notices" aria-labelledby="notices-heading">
-    <h2 id="notices-heading">Notices</h2>
-    {error && <p role="alert">{error}</p>}
-    <ul>{notices.map((notice) => <li key={notice.id}>
-      <p>⚠ Your message in # {notice.body.channel_name} to {notice.body.recipient_label} was not read: {closedReasonLabel(notice.body.closed_reason)}.</p>
-      <blockquote>{notice.body.excerpt}</blockquote>
-      <Button variant="ghost" type="button" disabled={Boolean(room.noticeActions?.[notice.id])} onClick={async () => {
-        setError(undefined);
-        try { await controller.dismissNotice(notice.id); } catch (cause) { setError(failureText(cause)); }
-      }}>{room.noticeActions?.[notice.id] ?? "Dismiss"}</Button>
-    </li>)}</ul>
-  </section>;
 }
 
 // A lost connection never proves the room stopped. Say "stopped" only after
@@ -1015,7 +994,7 @@ function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, 
     const original = loaded.get(id) ?? fetched.get(id);
     if (original === null) return [id, {state: "missing"}];
     if (!original) return [id, {state: "loading"}];
-    return [id, {state: "known", senderName: memberName(memberByID, original.sender_member_id), snippet: snippetOf(original.content.text), message:original, channelID: original.channel_id, attachmentCount: original.attachments?.length ?? 0}];
+    return [id, {state: "known", senderName: messageSenderName(original, memberByID), snippet: snippetOf(original.content.text), message:original, channelID: original.channel_id, attachmentCount: original.attachments?.length ?? 0}];
   })), [wanted, loaded, fetched, memberByID]);
 }
 

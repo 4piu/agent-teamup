@@ -1,3 +1,4 @@
+import {messageSenderName} from "./composition";
 import {useCallback, useEffect, useRef, useState} from "react";
 import type {Member, RoomView} from "./types";
 import {useBrowserStorage, usePreference} from "./browser-storage";
@@ -217,7 +218,7 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     if (toMe.length > 0) chime();
     if (!enabled || document.visibilityState === "visible") return;
     for (const message of toMe.slice(-3)) {
-      const sender = memberByID.get(message.sender_member_id)?.display_name ?? "Someone";
+      const sender = messageSenderName(message, memberByID);
       const text = message.content.text.replace(/\s+/g, " ").trim();
       show(sender, text.length > 140 ? `${text.slice(0, 140)}…` : text, scopedTag(store.entry.projectID, store.entry.publicPrefix, selfID, message.id));
     }

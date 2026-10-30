@@ -1,3 +1,4 @@
+import {messageSenderName} from "./composition";
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
 import {ScrollMore} from "./scroll-more";
@@ -139,7 +140,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       {results.messages.map((message) => {const activate=async()=>{
           setNotice(undefined);
           if (await open(message) === false) setNotice("That message is no longer in the room.");
-        };const sender=memberByID.get(message.sender_member_id)?.display_name??message.sender_member_id;
+        };const sender=messageSenderName(message, memberByID);
         const excerpt=message.search_excerpt?.text??message.content.text;
         return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
           meta={<><TruncatedText text={`# ${channelName(message.channel_id)}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}

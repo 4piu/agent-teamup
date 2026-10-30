@@ -12,7 +12,7 @@ export const activationRetryDelayMs = 1_000;
 export const unreachableMessage = "Can't reach the room.";
 const invalidActivation = "The browser activation response was invalid.";
 // Decision: a gate outside React owns activation, not component effects, and it is never left "activating" for ever.
-// Serves: visible-return activation finishes before acknowledgments/uploads, and a trusted browser goes straight to the app.
+// Serves: visible-return activation finishes before Seen writes/uploads, and a trusted browser goes straight to the app.
 // Evidence: the old gate dropped an answer or failure that arrived while the tab was hidden (case A to C) and had no bound on
 // a POST that never answers (case D), so the "Connecting…" overlay could stay until a reload. Alternative: activating in App
 // races the independent visibility effects. Cost: one generation and shared promise per episode, and an answer can be applied

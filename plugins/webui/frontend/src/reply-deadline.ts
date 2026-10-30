@@ -16,23 +16,10 @@ export function formatReplyDeadline(value: string, options: DeadlineFormatOption
   return `${date}, ${time}`;
 }
 
-export function replyRecipientState(entry: ReadState, replyBy: string | null | undefined, now = Date.now(), recipientKind?: Member["kind"], senderID?: string): string | undefined {
-  if (recipientKind !== "agent" || entry.member_id === senderID) return undefined;
+/** Overdue is room-owned; a browser clock never changes a receipt. */
+export function replyRecipientState(entry: ReadState, recipientKind?: Member["kind"], senderID?: string): string | undefined {
+  if (entry.member_id === senderID) return undefined;
   if (entry.reply_state === "replied") return "Replied";
-  if (replyBy && Date.parse(replyBy) <= now) return "Overdue";
+  if (recipientKind === "agent" && (entry.reply_state === "reminded" || entry.reply_state === "notified")) return "Overdue";
   return undefined;
-}
-
-/** Schedules the one presentation boundary; long platform-limited waits are continued without polling. */
-export function scheduleReplyDeadline(replyBy: string | null | undefined, refresh: () => void): () => void {
-  const due = replyBy ? Date.parse(replyBy) : Number.NaN;
-  if (!Number.isFinite(due) || due <= Date.now()) return () => undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const schedule = () => {
-    const remaining = due - Date.now();
-    if (remaining <= 0) { refresh(); return; }
-    timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
-  };
-  schedule();
-  return () => { if (timer !== undefined) clearTimeout(timer); };
 }

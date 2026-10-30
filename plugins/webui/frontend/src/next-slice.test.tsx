@@ -106,7 +106,7 @@ describe("R-41 actual room composer presentation", () => {
   afterEach(() => vi.unstubAllGlobals());
   const render = (connection: RoomView["connection"], blocked?: RoomView["blocked"]) => {
     const controller = new RoomController(transport());
-    const snapshot = {project: {project_id: "project"}, through_sequence: 0, members: [member()], channels: [{id: "channel", name: "global", description: "", global: true, status: "active", revision: 1}], instructions: [], cohorts: [], room_instructions: {room_id: "room", text: "", revision: 1}, caller: {role: "operator", member_id: "member"}} as unknown as RoomSnapshot;
+    const snapshot = {project: {project_id: "project"}, through_sequence: 0, members: [member()], channels: [{kind: "room", id: "channel", name: "global", description: "", global: true, status: "active", revision: 1}], instructions: [], cohorts: [], room_instructions: {room_id: "room", text: "", revision: 1}, caller: {role: "operator", member_id: "member"}} as unknown as RoomSnapshot;
     Object.assign(controller, {state: {connection, blocked, snapshot, selectedChannelID: "channel", messages: [], hasMore: false, loadingOlder: false}});
     const preferences = new BrowserPreferenceStore({projectID: "project", publicPrefix: "/test/"});
     return renderToStaticMarkup(<BrowserStorageProvider store={preferences}><App controller={controller} /></BrowserStorageProvider>);
@@ -208,7 +208,7 @@ describe("R-41 room composer event guards and retained draft", () => {
     const wire = transport();
     wire.fetchJSON.mockImplementation(async path => path === "/sidebar-order" ? {revision: 0, channels: [], members: []} : {...config("Apollo"), entries: [...config("Apollo").entries, {key: "max_attachment_bytes", running: 4096}, {key: "max_message_bytes", running: 8192}, {key: "max_message_attachments", running: 3}]});
     const controller = new RoomController(wire);
-    const snapshot = {project: {project_id: "project"}, through_sequence: 0, members: [member()], channels: [{id: "channel", name: "global", description: "", global: true, status: "active", revision: 1}], instructions: [], cohorts: [], room_instructions: {room_id: "room", text: "", revision: 1}, caller: {role: "operator", member_id: "member"}} as unknown as RoomSnapshot;
+    const snapshot = {project: {project_id: "project"}, through_sequence: 0, members: [member()], channels: [{kind: "room", id: "channel", name: "global", description: "", global: true, status: "active", revision: 1}], instructions: [], cohorts: [], room_instructions: {room_id: "room", text: "", revision: 1}, caller: {role: "operator", member_id: "member"}} as unknown as RoomSnapshot;
     let view: RoomView = {connection: "connected", snapshot, selectedChannelID: "channel", messages: [], hasMore: false, loadingOlder: false};
     const listeners = new Set<(value: RoomView) => void>();
     vi.spyOn(controller, "current").mockImplementation(() => view);

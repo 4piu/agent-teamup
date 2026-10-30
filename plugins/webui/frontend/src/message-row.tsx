@@ -7,6 +7,7 @@ import type {RoomController} from "./state";
 import {MentionMarkdown, MentionPreview} from "./mentions";
 import {useMessageReactions} from "./reactions";
 import {Badge, Button, OverflowActions, TruncatedText, type MenuItem} from "./ui";
+import {isTeamupMail} from "./composition";
 import {formatReplyDeadline} from "./reply-deadline";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
@@ -71,12 +72,14 @@ export function MessageRow({message, senderName, recipientNames, continued, time
   const bodyID = useId();
   const actionsAnchor = useRef<HTMLDivElement>(null);
   // On a touch device the actions are one overflow button; its sheet lists them with icons leading (contract UI-2 §1).
+  const replyLocked = composeLocked || isTeamupMail(message);
   const actionItems: MenuItem[] = [
-    {id: "reply", label: "Reply", icon: "reply", disabled: composeLocked},
-    {id: "reply-all", label: "Reply all", icon: "replyAll", disabled: composeLocked},
+    {id: "reply", label: "Reply", icon: "reply", disabled: replyLocked},
+    {id: "reply-all", label: "Reply all", icon: "replyAll", disabled: replyLocked},
     ...(reactionUI.openPicker ? [{id: "react", label: "Add reaction", icon: "smile" as const, disabled: reactionUI.pending}] : []),
     {id: "copy", label: "Copy text", icon: "copy"}];
   const selectAction = (id: string) => {
+    if (replyLocked && (id === "reply" || id === "reply-all")) return;
     if (id === "reply") onReply(message, false);
     else if (id === "reply-all") onReply(message, true);
     else if (id === "copy") void copy();
@@ -106,8 +109,8 @@ export function MessageRow({message, senderName, recipientNames, continued, time
       <div className="actions-anchor" ref={actionsAnchor}>
         <OverflowActions label="Message actions" items={actionItems} onSelect={selectAction}>
           {reactionUI.addButton}
-          <IconButton className="actions-toggle" icon="reply" label="Reply" disabled={composeLocked} onClick={() => onReply(message, false)} />
-          <IconButton className="actions-toggle" icon="replyAll" label="Reply all" disabled={composeLocked} onClick={() => onReply(message, true)} />
+          <IconButton className="actions-toggle" icon="reply" label="Reply" disabled={replyLocked} onClick={() => onReply(message, false)} />
+          <IconButton className="actions-toggle" icon="replyAll" label="Reply all" disabled={replyLocked} onClick={() => onReply(message, true)} />
           <IconButton className="actions-toggle" icon="copy" label="Copy message" onClick={() => void copy()} />
         </OverflowActions>
         {copied && <span role="status">{copied}</span>}

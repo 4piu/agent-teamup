@@ -6,7 +6,7 @@ const now = "2026-01-01T00:00:00Z";
 const owner: Member = {id: "mem_owner", kind: "human", display_name: "Owner", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null, mail_paused:false,worker:null, last_online_at:null, control_mode:null, revision:1, created_at: now, updated_at: now};
 const coordinator: Member = {id: "mem_coord", kind: "agent", display_name: "Coordinator", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:{status:"idle", reason:null, observed_at:now, historical:false}, mail_paused:false,worker:null, last_online_at:now, control_mode:"byoc", profile: "coordinator", revision: 3, created_at: now, updated_at: now};
 const worker: Member = {...coordinator, id: "mem_worker", display_name: "Worker", profile: "worker"};
-const channel: Channel = {id: "chn_build", name: "build", description: "old", global: false, status: "active", revision: 7, created_at: now, updated_at: now};
+const channel: Channel = {kind: "room", id: "chn_build", name: "build", description: "old", global: false, status: "active", revision: 7, created_at: now, updated_at: now};
 const snapshot = (caller: RoomSnapshot["caller"]): RoomSnapshot => ({project: {project_id: "prj_test"}, through_sequence: 1, members: [owner, coordinator, worker], channels: [channel], cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller, live: {members: [], runtime: {state: "ready"}}});
 
 describe("room administration", () => {

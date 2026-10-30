@@ -1,4 +1,4 @@
-import type {AcknowledgeResponse, Channel, ConnectionState, Dismissal, DismissBody, InboxPage, InboxView, LiveMember, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
+import type {SeenResponse, Channel, ConnectionState, Dismissal, DismissBody, InboxPage, InboxView, LiveMember, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {WorkerCommands} from "./worker-commands";
@@ -19,7 +19,7 @@ const inboxPageSize = 100;
 // Failed reconnect attempts (250, 500, 1000 ms apart) before a lost stream is
 // shown as disconnected.
 const disconnectAfterAttempts = 3;
-const acknowledgeBatchSize = 100;
+const seenBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
 export const userRetryFeedbackMinimumMilliseconds = 1_000;
 function activeChannels(snapshot: RoomSnapshot): Channel[] {
@@ -115,10 +115,10 @@ export class RoomController {
   // Messages the room announced (message.accepted) and this tab has yet to read, one by one, in a 50 ms collection window (AT-134).
   private acceptedTimer?: number;
   private readonly acceptedPending = new Set<string>();
-  // Entries this view already acknowledged on presentation since the last
-  // resynchronization. A failed acknowledgment is not retried until the next
+  // Entries this view already presented since the last
+  // resynchronization. A failed Seen write is not retried until the next
   // resynchronization reads the authoritative state again.
-  private readonly presentedAcknowledgments = new Set<string>();
+  private readonly presentedSeen = new Set<string>();
   private inboxRead?: Promise<void>;
   private unreadEntryChannel?: string;
   private unreadEntryCaptured = false;
@@ -613,7 +613,7 @@ export class RoomController {
         void this.resynchronize("refresh");
         return;
       }
-      this.presentedAcknowledgments.clear();
+      this.presentedSeen.clear();
       if (this.unreadChannelActive) this.enterUnreadChannel(selectedChannelID ?? "");
       if (selectedChannelID !== this.state.selectedChannelID) { this.pagingError = undefined; this.pagingErrorDismissed = false; }
       const reset = keepStream ? this.pendingReset : undefined;
@@ -626,7 +626,7 @@ export class RoomController {
       } else if (keepStream) {
         // The open stream owns the durable cursor and the live member state;
         // a snapshot read beside it may be older than what it delivered.
-        // Read state the stream already advanced (an acknowledgment that
+        // Read state the stream already advanced (a Seen write that
         // arrived while this history was in flight) only moves forward: the
         // stream will not repeat it.
         const shown = new Map(this.state.messages.map((message) => [message.id, message]));
@@ -1102,7 +1102,7 @@ export class RoomController {
     if (generation !== this.generation || this.stopped) return;
     this.readSucceeded(`message:${messageID}`);
     const found = message;
-    // Responses can arrive out of order and after a local acknowledgment, so
+    // Responses can arrive out of order and after a local Seen write, so
     // read state only moves forward: a final entry is never replaced by unread.
     this.patch({messageChange: this.messageChange("read-state"), messages: found ? this.state.messages.map((item) => item.id === messageID
       ? {...found, read_state: mergeReadState(item.read_state, found.read_state), reactions: newerReactions(item.reactions, found.reactions)} : item)
@@ -1230,7 +1230,7 @@ export class RoomController {
   }
 
   private async readInbox(memberID: string): Promise<InboxView> {
-    const inbox: InboxView = {unreadTotal: 0, unreadPriority: 0, unreadNotices: 0, byChannel: {}, firstUnread: {}, notices: []};
+    const inbox: InboxView = {unreadTotal: 0, unreadPriority: 0, byChannel: {}, firstUnread: {}};
     let after = 0;
     for (;;) {
       const query = new URLSearchParams({after_sequence: String(after), limit: String(inboxPageSize)});
@@ -1240,8 +1240,7 @@ export class RoomController {
         const first = inbox.firstUnread![message.channel_id];
         if (!first || message.accepted_sequence < first.sequence) inbox.firstUnread![message.channel_id] = {id: message.id, sequence: message.accepted_sequence};
       }
-      inbox.notices.push(...page.notices);
-      inbox.unreadTotal = page.unread_total; inbox.unreadPriority = page.unread_priority; inbox.unreadNotices = page.unread_notices;
+      inbox.unreadTotal = page.unseen_total; inbox.unreadPriority = page.unseen_urgent;
       if (!page.has_more) return inbox;
       if (!Number.isSafeInteger(page.next_after_sequence) || page.next_after_sequence <= after) throw new Error("Teamup returned an invalid inbox cursor.");
       after = page.next_after_sequence;
@@ -1249,12 +1248,12 @@ export class RoomController {
   }
 
   /**
-   * Humans acknowledge on presentation: the view passes the messages it
-   * rendered while the document was visible. Only the human's unread entries
-   * among the loaded messages of the open channel are acknowledged, so a
-   * message never paged in is never acknowledged. The request is passive.
+   * Humans mark Seen on presentation: the view passes the messages it
+   * rendered while the document was visible. Only the human's unseen receipts
+   * among the loaded messages of the open channel are marked Seen, so a
+   * message never paged in is never marked Seen. The request is passive.
    */
-  async acknowledgePresented(messageIDs: string[]): Promise<void> {
+  async markPresentedSeen(messageIDs: string[]): Promise<void> {
     const channelID = this.state.selectedChannelID;
     const request = this.channelRequest;
     if (channelID && this.unreadEntryChannel === channelID && !this.unreadEntryCaptured) {
@@ -1268,12 +1267,12 @@ export class RoomController {
     const loaded = new Map(this.state.messages.map((message) => [message.id, message]));
     const ids = [...new Set(messageIDs)].filter((id) => {
       const message = loaded.get(id);
-      return message !== undefined && message.channel_id === this.state.selectedChannelID && unreadFor(message, memberID) && !this.presentedAcknowledgments.has(id);
+      return message !== undefined && message.channel_id === this.state.selectedChannelID && unreadFor(message, memberID) && !this.presentedSeen.has(id);
     });
-    for (const id of ids) this.presentedAcknowledgments.add(id);
-    for (let index = 0; index < ids.length; index += acknowledgeBatchSize) {
-      const batch = ids.slice(index, index + acknowledgeBatchSize);
-      try { await this.acknowledge(memberID, batch); for (const id of batch) this.unsavedReadMarks.delete(id); this.showReadMarks(); }
+    for (const id of ids) this.presentedSeen.add(id);
+    for (let index = 0; index < ids.length; index += seenBatchSize) {
+      const batch = ids.slice(index, index + seenBatchSize);
+      try { await this.markSeen(memberID, batch); for (const id of batch) this.unsavedReadMarks.delete(id); this.showReadMarks(); }
       catch (error) {
         // The entries stay unread. The screen says so, and Try again sends these same ones.
         for (const id of batch) this.unsavedReadMarks.add(id);
@@ -1290,9 +1289,9 @@ export class RoomController {
     this.patch({readMarks: {reason, retrying: true}});
     const ids = [...this.unsavedReadMarks];
     let failed: string | undefined;
-    for (let index = 0; index < ids.length; index += acknowledgeBatchSize) {
-      const batch = ids.slice(index, index + acknowledgeBatchSize);
-      try { await this.acknowledge(memberID, batch); for (const id of batch) this.unsavedReadMarks.delete(id); }
+    for (let index = 0; index < ids.length; index += seenBatchSize) {
+      const batch = ids.slice(index, index + seenBatchSize);
+      try { await this.markSeen(memberID, batch); for (const id of batch) this.unsavedReadMarks.delete(id); }
       catch (error) { failed = failureText(error); }
     }
     this.showReadMarks(failed);
@@ -1327,47 +1326,18 @@ export class RoomController {
     await Promise.all([this.resynchronize("refresh"), this.refreshQuestionCount(), this.sidebarOrder.load(), ...(retryHosts ? [this.workers.refreshHosts()] : []), ...(retryOpen ? [this.workers.refreshOpen()] : [])]);
   }
 
-  /**
-   * Dismissing a notice is an explicit human action: it records one
-   * use, then sends the passive acknowledgment. A refused use (the room may be
-   * draining) does not block the acknowledgment, which the room accepts as a
-   * finalizer.
-   */
-  async dismissNotice(noticeID: string): Promise<void> {
-    const memberID = this.state.snapshot?.caller.member_id;
-    if (!memberID) throw new OwnWording("Only a human member can dismiss notices.");
-    if (this.state.noticeActions?.[noticeID]) return;
-    this.patch({noticeActions: {...this.state.noticeActions, [noticeID]: "Dismissing…"}});
-    try {
-      try { await this.transport.fetchJSON<void>("/api/v1/session:use", {method: "POST"}); }
-      catch { /* see above */ }
-      await this.acknowledge(memberID, [noticeID]);
-    } finally {
-      const actions = {...this.state.noticeActions}; delete actions[noticeID];
-      this.patch({noticeActions: actions});
-    }
-  }
-
-  private async acknowledge(memberID: string, ids: string[]): Promise<AcknowledgeResponse> {
-    const response = await this.transport.fetchJSON<AcknowledgeResponse>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox:acknowledge`, {
+  private async markSeen(memberID: string, ids: string[]): Promise<SeenResponse> {
+    const response = await this.transport.fetchJSON<SeenResponse>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox:seen`, {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ids})
     });
-    const items = new Map((Array.isArray(response?.items) ? response.items : []).map((item) => [item.id, item]));
+    const items = new Map(response.items.map((item) => [item.id, item]));
     const messages = this.state.messages.map((message) => {
       const item = items.get(message.id);
       if (!item || item.state === "not_found" || !Array.isArray(message.read_state)) return message;
-      return {...message, read_state: message.read_state.map((entry) => {
-        if (entry.member_id !== memberID) return entry;
-        // The first seen time is kept; the core's answer may supply it.
-        const seen = entry.seen_at ?? item.seen_at;
-        const outcome = item.state === "acknowledged"
-          ? {member_id: memberID, state: "acknowledged" as const, acknowledged_at: item.acknowledged_at}
-          : {...entry, state: "closed" as const, closed_reason: item.closed_reason ?? entry.closed_reason};
-        return seen ? {...outcome, seen_at: seen} : outcome;
-      })};
+      return {...message, read_state: message.read_state.map((entry) => entry.member_id === memberID
+        ? {...entry, seen_at: entry.seen_at ?? item.seen_at} : entry)};
     });
-    const inbox = this.state.inbox && {...this.state.inbox, notices: this.state.inbox.notices.filter((notice) => !items.has(notice.id))};
-    this.patch({messages, inbox});
+    this.patch({messages});
     void this.refreshInbox();
     return response;
   }
@@ -1440,17 +1410,16 @@ function connectionIssue(error: unknown): NonNullable<RoomView["connectionIssue"
   return error instanceof HTTPError ? "response" : error instanceof TransportResponseLostError || error instanceof TypeError ? "unreachable" : "response";
 }
 
-/** Merges read state forward-only: acknowledged and closed entries are final. */
+/** Receipt transitions are monotone: Seen is immutable, and Replied wins. */
 export function mergeReadState(current: ReadState[] | null | undefined, incoming: ReadState[] | null | undefined): ReadState[] | null | undefined {
   if (!Array.isArray(current) || !Array.isArray(incoming)) return Array.isArray(incoming) ? incoming : current;
   const known = new Map(current.map((entry) => [entry.member_id, entry]));
   return incoming.map((entry) => {
     const previous = known.get(entry.member_id);
     if (!previous) return entry;
-    // A final entry is never replaced by unread, and the first seen time is
-    // never erased by a later read that lacks it.
-    const kept = previous.state !== "unread" && entry.state === "unread" ? previous : entry;
-    const seen = previous.seen_at ?? entry.seen_at;
-    return seen && kept.seen_at !== seen ? {...kept, seen_at: seen} : kept;
+    const keepReply = previous.reply_state === "replied" || previous.reply_state !== null && entry.reply_state === null;
+    return {...entry, seen_at: previous.seen_at ?? entry.seen_at,
+      reply_state: keepReply ? previous.reply_state : entry.reply_state,
+      replied_at: keepReply ? previous.replied_at : entry.replied_at};
   });
 }

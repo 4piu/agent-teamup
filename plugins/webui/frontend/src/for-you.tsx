@@ -1,3 +1,4 @@
+import {messageSenderName} from "./composition";
 import {useEffect, useRef, useState} from "react";
 import {Avatar} from "./avatar";
 import {readBound, type RoomController} from "./state";
@@ -70,7 +71,7 @@ export function ForYou({snapshot, feed, head, controller, memberByID, open, onCh
           setNotice(undefined);
           try { if (await open(message) === false) setNotice("That message is no longer in the room."); }
           catch (cause) { setNotice(failureText(cause)); }
-        };const sender=memberByID.get(message.sender_member_id)?.display_name ?? message.sender_member_id;
+        };const sender=messageSenderName(message, memberByID);
         const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? "deleted channel";
         return <ListRow key={message.id} className="search-result" dataAttributes={{"data-for-you-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
           meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}

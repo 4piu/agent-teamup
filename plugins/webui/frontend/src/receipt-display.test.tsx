@@ -7,15 +7,15 @@ const at = "2026-10-13T20:00:00Z";
 const message: Message = {id: "msg_receipts", accepted_sequence: 1, sender_member_id: "sender", channel_id: "channel",
   recipient_member_ids: ["reader", "viewer", "closed"], content: {format: "text/plain", text: "Hello"},
   priority: "normal", reply_to_message_id: null, created_at: at, read_state: [
-    {member_id: "reader", state: "acknowledged", acknowledged_at: at},
-    {member_id: "viewer", state: "unread", seen_at: at},
-    {member_id: "closed", state: "closed", closed_reason: "recipient_dismissed", closed_at: at}
+    {member_id: "reader", seen_at: at, reply_state: null, replied_at: null},
+    {member_id: "viewer", seen_at: at, reply_state: null, replied_at: null},
+    {member_id: "closed", seen_at: null, reply_state: null, replied_at: null}
   ]};
 const render = (value = message, showReceipts?: boolean) => renderToStaticMarkup(
-  <ReadReceipts message={value} memberByID={new Map()} showReceipts={showReceipts} />);
+  <ReadReceipts message={value} memberByID={new Map([["closed", {membership: "dismissed"}]]) as never} showReceipts={showReceipts} />);
 
 describe("read receipt display", () => {
-  it("shows read and seen indicators by default", () => {
+  it("shows Seen indicators by default", () => {
     // One line for everyone who read or saw it, and one trigger that opens the names.
     expect(render()).toContain('aria-label="Seen by 2; show who"');
     expect(render().match(/class="[^"]*receipt-trigger/g)).toHaveLength(1);
@@ -23,12 +23,12 @@ describe("read receipt display", () => {
   it("names the person when there is one", () => {
     expect(render({...message, read_state: [message.read_state![0]]})).toContain('aria-label="Seen by reader; show who"');
   });
-  it("hides read and seen without hiding failures or changing the message", () => {
+  it("hides Seen without hiding failures or changing the message", () => {
     const before = JSON.stringify(message);
     const markup = render(message, false);
     expect(markup).not.toContain("Seen by");
     expect(markup).not.toContain("receipt-trigger");
-    expect(markup).toContain("⚠ closed: recipient dismissed");
+    expect(markup).toContain("⚠ closed: Removed");
     expect(JSON.stringify(message)).toBe(before);
   });
   it("omits an empty receipts footer when there are no failures", () => {

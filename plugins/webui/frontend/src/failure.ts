@@ -126,6 +126,7 @@ export function describeFailure(failed: unknown): string {
     case "room-too-old": return roomTooOldText;
     case "conflict": {
       const code = errorBody(error as HTTPError).code;
+      if (code === "teamup_mail") return "Messages from Teamup can\'t be answered.";
       if (code === "channel_archived") return "This channel was archived.";
       if (code === "channel_deleted") return "This channel was deleted.";
       if (code === "member_dismissed") return "This member is no longer in the room.";

@@ -78,7 +78,7 @@ describe("W-1 integration R-8/R-9",()=>{
 });
 
 describe("W-1 channel instruction R-4/R-5",()=>{
- const channel={id:"chn_channel",name:"general",description:"",global:false,status:"active",revision:1,created_at:"2026-10-29T00:00:00Z",updated_at:"2026-10-29T00:00:00Z"} as const;
+ const channel={kind: "room", id:"chn_channel",name:"general",description:"",global:false,status:"active",revision:1,created_at:"2026-10-29T00:00:00Z",updated_at:"2026-10-29T00:00:00Z"} as const;
  const room={snapshot:{channels:[channel],members:[person()],instructions:[],cohorts:[],caller:{role:"operator",member_id:"mem_person"}} as unknown as RoomSnapshot} as RoomView;
  const mount=async(controller:object)=>act(async()=>root.render(<ChannelSettings room={room} channel={channel} owner={true} controller={{current:()=>room,channelInstruction:async()=>({channel_id:channel.id,revision:0,text:""}),...controller} as unknown as RoomController} />));
  it("shows first revision 0 and a read-only Saving state until confirmation",async()=>{

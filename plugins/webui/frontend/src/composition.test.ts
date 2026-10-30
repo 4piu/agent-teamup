@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {closedReasonLabel, connectorBuildDiffers, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeDetails, runtimeParts, runtimeTitle, sameRecipients} from "./composition";
+import {connectorBuildDiffers, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeDetails, runtimeParts, runtimeTitle, sameRecipients} from "./composition";
 import type {Member, Message, RoomSnapshot} from "./types";
 const now = "2026-01-01T00:00:00Z";
 const member = (id:string,kind:"human"|"agent",display:string,membership:Member["membership"]="active"):Member => ({
@@ -8,7 +8,7 @@ const member = (id:string,kind:"human"|"agent",display:string,membership:Member[
 });
 const snapshot = (members:Member[],caller:RoomSnapshot["caller"]={role:"operator",member_id:"human_self"}):RoomSnapshot => ({
   project:{project_id:"prj_test"},through_sequence:1,members,
-  channels:[{id:"chn_global",name:"global",global:true,status:"active",revision:1,created_at:now,updated_at:now}],
+  channels:[{kind: "room", id:"chn_global",name:"global",global:true,status:"active",revision:1,created_at:now,updated_at:now}],
   cohorts:[],room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions:[],caller,live:{members:[],runtime:{state:"ready"}}
 });
 const serviceSchema = (id:string,_version=1,schema:Record<string,unknown>={type:"object",additionalProperties:false}) => ({label:id,schema,maximum_bytes:128});
@@ -70,27 +70,16 @@ describe("message priority and canonical recipients",()=>{
     expect(replyRecipients(theirs,room,false)).toEqual(["agent_a"]);
     expect(replyRecipients(theirs,room,true)).toEqual(["agent_a","agent_b"]);
   });
-  it("shows seen only for unread entries with a seen time; read and closed are never seen-only",()=>{
-    const message:Message={id:"msg_s",accepted_sequence:1,sender_member_id:"human_self",channel_id:"chn_global",recipient_member_ids:["a","b","c","d"],
-      content:{format:"text/plain",text:"hi"},priority:"normal",created_at:now,read_state:[{member_id:"a",state:"unread",seen_at:now},{member_id:"b",state:"unread"},
-        {member_id:"c",state:"acknowledged",seen_at:now,acknowledged_at:now},{member_id:"d",state:"closed",seen_at:now,closed_reason:"recipient_dismissed",closed_at:now}]};
-    const receipts=readReceipts(message);
-    expect(receipts.seen.map((item)=>item.member_id)).toEqual(["a"]);
-    expect(receipts.readers.map((item)=>item.member_id)).toEqual(["c"]);
-    expect(receipts.closed.map((item)=>item.member_id)).toEqual(["d"]);
-  });
-  it("projects read state: readers and closed entries only, nothing for untracked messages",()=>{
-    const message:Message={id:"msg_1",accepted_sequence:1,sender_member_id:"agent_sender",channel_id:"chn_global",recipient_member_ids:["human_self","agent_peer","agent_gone"],
-      content:{format:"text/plain",text:"hi"},priority:"normal",created_at:now,read_state:[{member_id:"human_self",state:"unread"},
-        {member_id:"agent_peer",state:"acknowledged",acknowledged_at:now},{member_id:"agent_gone",state:"closed",closed_reason:"channel_deleted",closed_at:now}]};
-    expect(readReceipts(message).readers.map((item)=>item.member_id)).toEqual(["agent_peer"]);
-    expect(readReceipts(message).closed.map((item)=>item.member_id)).toEqual(["agent_gone"]);
-    expect(readReceipts({...message,read_state:null})).toEqual({readers:[],seen:[],closed:[]});
-    expect(unreadFor(message,"human_self")).toBe(true);
-    expect(unreadFor(message,"agent_peer")).toBe(false);
-    expect(unreadFor({...message,read_state:null},"human_self")).toBe(false);
-    expect(closedReasonLabel("recipient_dismissed")).toBe("recipient dismissed");
-    expect(closedReasonLabel("channel_deleted")).toBe("channel deleted");
+  it("projects Seen from receipts, with no stored delivery or acknowledgment state",()=>{
+    const message:Message={id:"msg_s",accepted_sequence:1,sender_member_id:"human_self",channel_id:"chn_global",recipient_member_ids:["a","b"],
+      content:{format:"text/plain",text:"hi"},priority:"normal",created_at:now,read_state:[
+        {member_id:"a",seen_at:now,reply_state:null,replied_at:null},
+        {member_id:"b",seen_at:null,reply_state:null,replied_at:null}]};
+    expect(readReceipts(message).seen.map(item=>item.member_id)).toEqual(["a"]);
+    expect(readReceipts({...message,read_state:null})).toEqual({seen:[]});
+    expect(unreadFor(message,"a")).toBe(false);
+    expect(unreadFor(message,"b")).toBe(true);
+    expect(unreadFor({...message,read_state:null},"b")).toBe(false);
   });
 });
 
