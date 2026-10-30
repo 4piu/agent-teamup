@@ -1048,6 +1048,15 @@ func TestP63O17ToolsReadyOnTheFirstMessage(t *testing.T) {
 // O-18: template rules, refused with their exact texts.
 func TestP63O18TemplateRules(t *testing.T) {
 	r := newP63Room(t)
+	// Alice 696a644: the room accepts the section (200); the host refuses it when it
+	// applies it. On a refresh it logs "Host configuration refresh failed: <text>"
+	// within one heartbeat interval + 2 s, keeps its previous config and keeps
+	// heartbeating; a host started with such a config exits with the text.
+	hostLog := filepath.Join(r.f.project, ".teamup", "logs", "plugins", "teamup.session-manager.stderr.log")
+	readLog := func() string { raw, _ := os.ReadFile(hostLog); return string(raw) }
+	var last struct {
+		want string
+	}
 	for _, c := range []struct {
 		name     string
 		template map[string]any
@@ -1061,10 +1070,142 @@ func TestP63O18TemplateRules(t *testing.T) {
 		}
 		r.f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &doc)
 		put := r.f.do(http.MethodPut, "/v1/config/templates", r.owner, map[string]any{"expected_revision": doc.Revision, "values": map[string]any{"opencode-bad": c.template}})
-		if put.Status != http.StatusUnprocessableEntity || !strings.Contains(string(put.Body), c.want) {
-			t.Errorf("%s: a config with this template is refused with %q: %d %s", c.name, c.want, put.Status, put.Body)
+		if put.Status != http.StatusOK {
+			t.Fatalf("%s: the room accepts the section: %d %s", c.name, put.Status, put.Body)
 		}
+		line := "Host configuration refresh failed: " + c.want
+		r.f.waitFor(32*time.Second, func() bool { return strings.Contains(readLog(), line) }, "the host log line "+line)
+		var hosts struct {
+			Hosts []struct {
+				HostID string          `json:"host_id"`
+				Report json.RawMessage `json:"report"`
+			} `json:"hosts"`
+		}
+		res := r.f.do(http.MethodGet, "/v1/hosts", r.owner, nil)
+		if res.Status != http.StatusOK || json.Unmarshal(res.Body, &hosts) != nil || len(hosts.Hosts) != 1 || string(hosts.Hosts[0].Report) == "null" {
+			t.Errorf("%s: the host stays connected with its report: %d %s", c.name, res.Status, res.Body)
+		}
+		if at, ok := r.hostRenewedAt(); !ok || time.Since(time.UnixMicro(at)) > 32*time.Second {
+			t.Errorf("%s: the host keeps heartbeating (last renewal %d, ok=%v)", c.name, at, ok)
+		}
+		last.want = c.want
 	}
+	// A host started with the refused config exits with the same text (Alice,
+	// 16:04): the restarted host process is gone within 10 s of its own start, its
+	// output carries the text, and its exit status is non-zero. The core reaps the
+	// child, so a bystander can read the status only from the process's zombie
+	// entry (/proc/<pid>/stat, field 52); when the poll sees it, it must be non-zero.
+	mark := len(readLog())
+	pidsOf := func() map[int]bool {
+		out := map[int]bool{}
+		for _, h := range p62Processes(r.f.root, "teamup-session-manager") {
+			pid, _, _ := strings.Cut(h, " ")
+			n := 0
+			for _, ch := range pid {
+				n = n*10 + int(ch-'0')
+			}
+			out[n] = true
+		}
+		return out
+	}
+	old := pidsOf()
+	if len(old) == 0 {
+		t.Fatalf("fixture precondition: find the session-manager process under %s", r.f.root)
+	}
+	for n := range old {
+		_ = syscall.Kill(n, syscall.SIGKILL)
+	}
+	newPID := 0
+	r.f.waitFor(120*time.Second, func() bool {
+		for n := range pidsOf() {
+			if !old[n] {
+				newPID = n
+				return true
+			}
+		}
+		return false
+	}, "the host restarted")
+	// The process's own start: now minus its age (stat field 22, clock ticks).
+	stat := func() (state string, startTicks float64, exitCode int, ok bool) {
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", newPID))
+		if err != nil {
+			return "", 0, 0, false
+		}
+		rest := string(raw[strings.LastIndex(string(raw), ")")+2:])
+		f := strings.Fields(rest)
+		if len(f) < 50 {
+			return "", 0, 0, false
+		}
+		fmt.Sscanf(f[19], "%f", &startTicks)
+		fmt.Sscanf(f[49], "%d", &exitCode)
+		return f[0], startTicks, exitCode, true
+	}
+	_, startTicks, _, _ := stat()
+	up, _ := os.ReadFile("/proc/uptime")
+	var uptime float64
+	fmt.Sscanf(string(up), "%f", &uptime)
+	hostStart := time.Now().Add(-time.Duration((uptime - startTicks/100) * float64(time.Second)))
+	deadline := hostStart.Add(10 * time.Second)
+	exit := -1
+	exited := false
+	for time.Now().Before(deadline) {
+		state, _, code, ok := stat()
+		if ok && state == "Z" {
+			exit, exited = code>>8, true
+			break
+		}
+		if !ok {
+			exited = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !exited {
+		t.Fatalf("P63_PRODUCT_FAILURE: the restarted host (pid %d, started %s) is still running 10 s after its start", newPID, hostStart.Format(time.RFC3339Nano))
+	}
+	if exit == 0 {
+		t.Errorf("the restarted host exited with status 0 (optional zombie evidence)")
+	}
+	t.Logf("O-18 restart arm: host pid %d started %s, gone within %s; zombie-visible exit status = %d (-1: reaped before it could be read)", newPID, hostStart.Format(time.RFC3339Nano), time.Since(hostStart).Round(time.Millisecond), exit)
+	r.f.waitFor(10*time.Second, func() bool {
+		l := readLog()
+		return len(l) > mark && strings.Contains(l[mark:], last.want)
+	}, "the restarted host's output carries "+last.want)
+	// Room side (Alice, 16:09): the core records the failed start.
+	r.f.waitFor(10*time.Second, func() bool {
+		out, _, code := r.f.run("plugin", "status", sessionManagerID, "--json")
+		if code != 0 {
+			return false
+		}
+		var doc any
+		if json.Unmarshal([]byte(out), &doc) != nil {
+			return false
+		}
+		var find func(v any) (string, bool)
+		find = func(v any) (string, bool) {
+			switch x := v.(type) {
+			case map[string]any:
+				if s, ok := x["last_failure"].(string); ok {
+					return s, true
+				}
+				for _, c := range x {
+					if s, ok := find(c); ok {
+						return s, true
+					}
+				}
+			case []any:
+				for _, c := range x {
+					if s, ok := find(c); ok {
+						return s, true
+					}
+				}
+			}
+			return "", false
+		}
+		got, _ := find(doc)
+		return got == "start_failed"
+	}, "the plugin status of the session manager shows last_failure start_failed after the restarted host's start")
+
 }
 
 // O-19: the old managed route is gone, nowhere in the source.
