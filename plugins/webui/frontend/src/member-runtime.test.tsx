@@ -1,9 +1,12 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
-import {appName, MemberCardBody, memberFacts} from "./member-runtime";
+import {autocompactFact, appName, MemberCardBody, memberFacts} from "./member-runtime";
 import type {Member, MemberRuntime} from "./types";
 
 const at = "2026-10-16T12:00:00Z";
+it.each([[null, undefined], ["auto", "Compacts at the app's default"], [200000, "Compacts at 200k tokens"], [1000000, "Compacts at 1000k tokens"], [150500, "Compacts at 150.5k tokens"], [150001, "Compacts at 150.001k tokens"]] as const)("W3b auto-compact fact %s", (value, expected) => {
+  expect(autocompactFact(value)).toBe(expected);
+});
 const item = {observed_at: at, source: "test", historical: false};
 const emptyRuntime: MemberRuntime = {harness: null, model: null, context: null, limits: [], plan: null, credits: null, session_cost: null, cwd: null, branch: null, subagents: null, compaction: null, title: null};
 const agent = (runtime: MemberRuntime | null, patch: Partial<Member> = {}): Member => ({id: "mem_a", kind: "agent", display_name: "Ada", avatar_seed: null, membership: "active", authority_epoch: 1, presence: "online",
@@ -22,6 +25,8 @@ describe("the profile card keeps every detail that left the row", () => {
     title: {...item, text: "Member card work", kind: "custom"}
   };
   it("pins each field", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-20T12:00:00Z"));
+    try {
     const facts = label(agent(full));
     expect(text(facts["Conversation"].value)).toBe("Member card work");
     expect(text(facts["Plan"].value)).toBe("Max");
@@ -37,6 +42,7 @@ describe("the profile card keeps every detail that left the row", () => {
     expect(text(facts["5-hour limit"].value)).toMatch(/^72% used, resets \S+ \d+:\d\d [AP]M$/);
     expect(text(facts["Model"].value)).toBe("claude-opus-5-5 · high");
     expect(facts["Kind"]).toBeUndefined();
+    } finally { clock.mockRestore(); }
   });
   it("gives presence, activity and delivery, with the time observed and never a 'since'", () => {
     const facts = label(agent(null, {mail_paused:true,worker:null}));
@@ -92,7 +98,7 @@ describe("the profile card keeps every detail that left the row", () => {
 
 
 it("P6 managed facts show only the confirmed model and one quota line per account",()=>{
- const now="2026-10-29T14:00:00Z",worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:"confirmed",effort:"high",context:null,quota:[{account:"Work",figure:"72% used",as_of:now}],reported_at:now};
+ const now="2026-10-29T14:00:00Z",worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:"confirmed",effort:"high",autocompact:null,context:null,quota:[{account:"Work",figure:"72% used",as_of:now}],reported_at:now};
  const member=agent(runtime("old-runtime"),{control_mode:"managed",worker});
  const facts=label(member);expect(text(facts.Model.value)).toBe("confirmed · high");expect(text(facts.Quota.value)).toBe(`Work · 72% used · as of ${now}`);
  expect(text(label({...member,worker:{...worker,quota:[]}}).Quota.value)).toBe("not reported by Claude Code");
@@ -101,14 +107,14 @@ it("P6 managed facts show only the confirmed model and one quota line per accoun
 it("quota greys only the account older than fifteen minutes, including the exact boundary",()=>{
  const now=Date.parse("2026-10-29T14:00:00Z");vi.spyOn(Date,"now").mockReturnValue(now);
  try {
-  const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:null,effort:null,context:null,quota:[{account:"Current",figure:"50%",as_of:new Date(now-900000).toISOString()},{account:"Old",figure:"80%",as_of:new Date(now-900001).toISOString()}],reported_at:new Date(now).toISOString()};
+  const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,quota:[{account:"Current",figure:"50%",as_of:new Date(now-900000).toISOString()},{account:"Old",figure:"80%",as_of:new Date(now-900001).toISOString()}],reported_at:new Date(now).toISOString()};
   const facts=label(agent(null,{control_mode:"managed",worker}));expect(facts.Quota.historical).toBe(false);expect(facts["Quota 2"].historical).toBe(true);
  } finally {vi.restoreAllMocks();}
 });
 
 it("W3 appends the host reason in the card badge and replaces the Reason fact", async () => {
   const {MemberCardHeader} = await import("./member-runtime");
-  const worker = {adapter:"claude-stream-json" as const,state:"recovering" as const,sub_state:null,reason:"Can't reach Claude Code. Still trying.",host_id:"svc_h",model:null,effort:null,context:null,quota:[],reported_at:at};
+  const worker = {adapter:"claude-stream-json" as const,state:"recovering" as const,sub_state:null,reason:"Can't reach Claude Code. Still trying.",host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,quota:[],reported_at:at};
   const member = agent(null, {control_mode:"managed",worker});
   const markup = renderToStaticMarkup(<MemberCardHeader member={member} hosts={[]}/>);
   expect(markup).toContain("Recovering · Can&#x27;t reach Claude Code. Still trying.");

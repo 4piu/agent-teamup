@@ -3,7 +3,7 @@ import type { RoomController } from "./state";
 import type { AddExistingWorkerArgs, CreateWorkerArgs, HostAdapter, WorkerCommand, WorkerHost } from "./types";
 import { TransportResponseLostError } from "./transport";
 import { Alert, Button, Dialog, Input, Select } from "./ui";
-import { adapterName, useWorkerCommand, useWorkers, workerFailure, WorkerCommandStatus } from "./worker-ui";
+import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, useWorkerCommand, useWorkers, workerFailure, WorkerCommandStatus } from "./worker-ui";
 import "./dialog-results.css";
 export const memberNameProblem = (name: string) => name.trim() && (Array.from(name.trim()).length > 64 || /\p{Cc}/u.test(name.trim())) ? "Names must be 1–64 characters with no control characters." : undefined;
 export const memberDescriptionProblem = (description: string) => Array.from(description).length > 4096 ? "Descriptions can be at most 4096 characters." : undefined;
@@ -26,6 +26,17 @@ export function availableTemplates(templates: unknown, host: WorkerHost): Array<
     ] => Boolean(entry[1] && typeof entry[1] === "object" && host.report?.adapters.some(adapter => adapter.available === true && adapter.adapter === (entry[1] as WorkerTemplate).adapter))).map(([key, value]) => ({ key, value }));
 }
 export function initialModel(template: WorkerTemplate, adapter: HostAdapter) { const model = adapter.models.find(item => item.model === template.model); return { model: model?.model ?? "", effort: model?.efforts.includes(template.reasoning_effort ?? "") ? template.reasoning_effort! : "" }; }
+export function unavailableApps(templates: unknown, host: WorkerHost): string {
+    if (!templates || typeof templates !== "object" || Array.isArray(templates)) return "";
+    const seen = new Set<string>(), messages: string[] = [];
+    for (const template of Object.values(templates)) {
+        if (!template || typeof template !== "object" || !("adapter" in template) || typeof template.adapter !== "string" || seen.has(template.adapter)) continue;
+        seen.add(template.adapter);
+        const offer = host.report?.adapters.find(item => item.adapter === template.adapter);
+        if (offer?.available === false) messages.push(`${offer.unavailable_reason} Trying again…`);
+    }
+    return messages.join(" ");
+}
 export function AddAgentDialog({ controller, onClose, mode }: {
     controller: RoomController;
     mode: "create" | "add_existing";
@@ -56,6 +67,8 @@ export function AddAgentForm({ controller, onClose, mode }: {
     const [template, setTemplate] = useState(templates[0]?.key ?? "");
     const selected = ready ? templates.find(item => item.key === template) ?? templates[0] : undefined;
     const adapter = host?.report?.adapters.find(item => item.adapter === selected?.value.adapter);
+    const [autocompact, setAutocompact] = useState<AutocompactValue>({selection: "auto", text: ""});
+    const compactChoice = adapter?.autocompact ? autocompactChoice(autocompact.selection, autocompact.text, adapter.autocompact) : {value: "auto" as const};
     const [model, setModel] = useState(""), [effort, setEffort] = useState(""), [folder, setFolder] = useState(""), [conversation, setConversation] = useState(""), [name, setName] = useState(""), [description, setDescription] = useState("");
     const configured = useRef(""), folderHost = useRef("");
     useEffect(() => {
@@ -65,6 +78,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
             configured.current = key;
             const defaults = initialModel(selected.value, adapter);
             setModel(defaults.model); setEffort(defaults.effort); setConversation("");
+            setAutocompact({selection: "auto", text: ""});
         }
         if (folderHost.current !== host.host_id) { folderHost.current = host.host_id; setFolder(host.report!.default_folder); }
     }, [ready, host, selected, adapter]);
@@ -83,16 +97,17 @@ export function AddAgentForm({ controller, onClose, mode }: {
         return () => clearTimeout(timer);
     }, [state, readRound, locked, load]);
     const chosen = adapter?.models.find(item => item.model === model), efforts = chosen?.efforts ?? [], nameProblem = memberNameProblem(name), descriptionProblem = memberDescriptionProblem(description), problem = nameProblem || descriptionProblem;
-    const valid = Boolean(ready && name.trim() && !problem && (mode === "create" ? folder.trim() && chosen && (!efforts.length || efforts.includes(effort)) : adapter?.candidates.some(item => item.conversation === conversation)));
+    const valid = Boolean(ready && name.trim() && !problem && "value" in compactChoice && (mode === "create" ? folder.trim() && chosen && (!efforts.length || efforts.includes(effort)) : adapter?.candidates.some(item => item.conversation === conversation)));
     const placeholder = state === "loading" ? "Loading…" : "Unavailable";
-    const status = state === "failed" ? "Couldn't load the agent choices. Trying again…" : state === "no_host" ? "Managed agents are starting or not running. Check them in Settings." : state === "many_hosts" ? "More than one machine can run agents. Teamup can't choose between them yet." : state === "no_template" ? "No template uses an app on this machine." : "";
+    const unavailable = host ? unavailableApps(config.document?.templates, host) : "";
+    const status = state === "failed" ? "Couldn't load the agent choices. Trying again…" : state === "no_host" ? "Managed agents are starting or not running. Check them in Settings." : state === "many_hosts" ? "More than one machine can run agents. Teamup can't choose between them yet." : state === "no_template" ? unavailable || "No template uses an app on this machine." : ready ? unavailable : "";
     async function submit() {
         if (busy || command && !terminal)
             return;
         if (!uncertain) {
-            if (!host || !selected || !adapter) return;
+            if (!host || !selected || !adapter || !("value" in compactChoice)) return;
             setAdmitted({host, templates});
-            const common = { autocompact: "auto", host: host.host_id, template: selected.key, display_name: name.trim(), description };
+            const common = { autocompact: compactChoice.value, host: host.host_id, template: selected.key, display_name: name.trim(), description };
             request.current = { kind: mode, key: crypto.randomUUID(), args: mode === "create" ? { ...common, folder, model, effort: efforts.length ? effort : null } : { ...common, adapter: selected.value.adapter, conversation } };
         }
         const sent = request.current!;
@@ -123,8 +138,10 @@ export function AddAgentForm({ controller, onClose, mode }: {
   {mode === "create" ? <>
    <label>Model<Select disabled={!ready} value={ready ? model : ""} onChange={event => {setModel(event.target.value);setEffort("");}}>{ready ? <><option value="" disabled>Choose a model</option>{adapter?.models.map(item => <option key={item.model} value={item.model}>{item.model}</option>)}</> : <option value="">{placeholder}</option>}</Select></label>
    <label>Effort<Select disabled={!ready || !efforts.length} value={ready && efforts.length ? effort : ""} onChange={event => setEffort(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : efforts.length ? <><option value="" disabled>Choose effort</option>{efforts.map(value => <option key={value} value={value}>{value}</option>)}</> : <option value="">Not offered by this model</option>}</Select></label>
+   {adapter?.autocompact && <AutocompactFields app={adapterName(adapter.adapter)} range={adapter.autocompact} value={autocompact} onChange={setAutocompact}/>}
    <label>Folder<Input required disabled={!ready} value={ready ? folder : ""} onChange={event => setFolder(event.target.value)}/></label>
   </> : <label>Conversation<Select disabled={!ready || !adapter?.candidates.length} value={ready ? conversation : ""} onChange={event => setConversation(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : adapter?.candidates.length ? <><option value="" disabled>Choose a conversation</option>{adapter.candidates.map(item => <option key={item.conversation} value={item.conversation}>{item.title} · {item.folder}</option>)}</> : <option value="">No conversations to add</option>}</Select></label>}
+  {mode === "add_existing" && adapter?.autocompact && <AutocompactFields app={adapterName(adapter.adapter)} range={adapter.autocompact} value={autocompact} onChange={setAutocompact}/>}
   <label>Name<Input required value={name} aria-invalid={nameProblem ? true : undefined} title={nameProblem || undefined} onChange={event => setName(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={nameProblem || undefined}>{nameProblem}</p><label>Description<Input value={description} aria-invalid={descriptionProblem ? true : undefined} title={descriptionProblem || undefined} onChange={event => setDescription(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={descriptionProblem || undefined}>{descriptionProblem}</p>
  </fieldset><p className="agent-choice-status" role="status" title={status}>{status}</p>{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={name.trim()}/>}
  <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><span className="disabled-reason" title={problem || undefined}><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? "Retry the same change" : mode === "create" ? "Create" : "Add"}</Button></span></div></form>;

@@ -3,7 +3,24 @@ import type { RoomController } from "./state";
 import type { HostAdapter, Member, OpenCommand, WorkerCommand, WorkerKind } from "./types";
 import { HTTPError, TransportResponseLostError } from "./transport";
 import { failureText } from "./failure";
-import { Alert, Button, Select } from "./ui";
+import { Alert, Button, Input, Select } from "./ui";
+export type AutocompactValue = {selection: "" | "auto" | "limit"; text: string};
+type AutocompactRange = NonNullable<HostAdapter["autocompact"]>;
+export function autocompactChoice(selection: string, text: string, range: AutocompactRange): {value: "auto" | number} | {problem: string} {
+    if (selection === "auto") return {value: "auto"};
+    const value = Number(text);
+    return selection === "limit" && /^[0-9]+$/.test(text) && value >= range.min && value <= range.max
+        ? {value} : {problem: `must be between ${range.min} and ${range.max} tokens.`};
+}
+export function AutocompactFields({app, range, value, onChange}: {app: string; range: AutocompactRange; value: AutocompactValue; onChange: (value: AutocompactValue) => void}) {
+    const choice = autocompactChoice(value.selection, value.text, range);
+    const problem = value.selection === "limit" && "problem" in choice ? `The auto-compact limit for ${app} ${choice.problem}` : undefined;
+    return <><label>Auto-compact<Select value={value.selection} onChange={event => onChange({...value, selection: event.target.value as AutocompactValue["selection"]})}>
+        {value.selection === "" && <option value="" disabled>Choose</option>}
+        <option value="auto">At {app}'s default</option><option value="limit">At a set limit</option>
+    </Select></label>
+    {value.selection === "limit" && <><label>Limit (tokens)<Input type="text" inputMode="numeric" value={value.text} aria-invalid={Boolean(problem)} onChange={event => onChange({...value, text: event.target.value})}/></label>{problem && <p role="alert">{problem}</p>}</>}</>;
+}
 export const adapterName = (adapter: string) => ({ "claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode" }[adapter] ?? adapter);
 export function workerFailure(error: unknown): string {
     const message = error instanceof HTTPError ? (error.document as {

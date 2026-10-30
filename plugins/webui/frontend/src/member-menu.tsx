@@ -6,8 +6,8 @@ import { Alert, Dialog, Menu, type MenuItem } from "./ui";
 import type { RoomController } from "./state";
 import type { Member, RoomView, WorkerHost, WorkerKind } from "./types";
 import { failureText } from "./failure";
-import { adapterName, WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
-import { hostOffline as workerHostOffline, workerActions } from "./member-row-state";
+import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
+import { adapterOffer, hostOffline as workerHostOffline, workerActions } from "./member-row-state";
 import "./dialog-results.css";
 type MenuDialog = {
     kind: "confirm";
@@ -23,6 +23,8 @@ type MenuDialog = {
     kind: "details";
 } | {
     kind: "model";
+} | {
+    kind: "autocompact";
 } | {
     kind: "explain";
     title: string;
@@ -44,8 +46,8 @@ export const orderActions = (order: MenuOrder): MenuAction[] => [{ icon: "up", l
 export const profileChangeExplanation = (currentlyCoordinator: boolean) => currentlyCoordinator ? "It can no longer manage channels, members, room instructions or workers." : "It can then manage channels, members, room instructions and workers. Plugins remain under the room owner's control.";
 /** Offer precisely the W3 D-R21 lifecycle cells, in the existing menu order. */
 export function managedActions(member: Member, hosts: WorkerHost[], choose: (operation: WorkerKind, label: string) => void): MenuAction[] {
-    const allowed = workerActions(member, workerHostOffline(member, hosts));
-    return ([["play", "Start", "start"], ["stop", "Stop", "stop"], ["conversation", "Clear conversation", "clear"], ["model", "Change model", "change_model"]] as const).filter(([, , operation]) => allowed.includes(operation)).map(([icon, label, operation]) => ({ icon, label, run: () => choose(operation, label) }));
+    const allowed = workerActions(member, workerHostOffline(member, hosts), adapterOffer(member, hosts));
+    return ([["play", "Start", "start"], ["stop", "Stop", "stop"], ["stop", "Stop current task", "stop_task"], ["conversation", "Clear conversation", "clear"], ["conversation", "Compact", "compact"], ["model", "Change model", "change_model"], ["model", "Change auto-compact limit", "change_autocompact"]] as const).filter(([, , operation]) => allowed.includes(operation)).map(([icon, label, operation]) => ({ icon, label, run: () => choose(operation, label) }));
 }
 export function MemberMenu({ member, room, controller, onMessage, onRemove, channelName, order }: {
     member: Member;
@@ -62,7 +64,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     const workers = useWorkers(controller), snapshot = room.snapshot, permissions = snapshot ? roomPermissions(snapshot) : undefined, self = snapshot?.caller.member_id === member.id;
     useEffect(() => { if (open || dialog)
         void controller.workers.refreshHosts(); }, [controller, open, Boolean(dialog)]);
-    const chooseWorker = (operation: WorkerKind, label: string) => setDialog(operation === "change_model" ? { kind: "model" } : { kind: "worker", operation, label });
+    const chooseWorker = (operation: WorkerKind, label: string) => setDialog(operation === "change_autocompact" ? {kind: "autocompact"} : operation === "change_model" ? { kind: "model" } : { kind: "worker", operation, label });
     const hostOffline = workers.hostsLoaded && member.control_mode === "managed" && Boolean(member.worker) && !workers.hosts.some(host => host.host_id === member.worker!.host_id);
     const actions: MenuAction[] = order && !hostOffline ? orderActions(order) : [];
     if (!self && !hostOffline)
@@ -95,12 +97,25 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
   {dialog?.kind === "confirm" && <ConfirmDialog dialog={dialog} returnTo={opener} onClose={close}/>}
   {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={close} actions="none"><MemberDetailsForm member={member} controller={controller} onDone={close}/></Dialog>}
   {dialog?.kind === "model" && <Dialog open returnTo={opener} title={`Change ${member.display_name}'s model`} onClose={close} actions="none"><ChangeModelForm member={member} controller={controller} onDone={close}/></Dialog>}
+  {dialog?.kind === "autocompact" && <Dialog open returnTo={opener} title={`Change ${member.display_name}'s auto-compact limit`} onClose={close} actions="none"><ChangeAutocompactForm member={member} controller={controller} onDone={close}/></Dialog>}
   {dialog?.kind === "worker" && <Dialog open returnTo={opener} title={dialog.operation === "clear" ? `Clear ${member.display_name}?` : dialog.operation === "compact" ? `Compact ${member.display_name}'s conversation?` : `${dialog.label} for ${member.display_name}?`} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.operation === "clear" ? "Clear" : dialog.label}>
    {dialog.operation === "pause" && <><p>It is not woken for new messages, which stay unread in its mailbox until you resume.</p><p>Work it is already doing is not stopped, and room history is kept.</p></>}
    {dialog.operation === "clear" && <p>{member.display_name} starts a new conversation. The old conversation is kept by {adapterName(member.worker!.adapter)}.</p>}
    {dialog.operation === "compact" && <p>{adapterName(member.worker!.adapter)} shortens it to save space.</p>}
+   {dialog.operation === "stop_task" && <p>{adapterName(member.worker!.adapter)} stops what it's doing now. The conversation is kept.</p>}
   </WorkerCommandForm></Dialog>}
  </div>;
+}
+export function ChangeAutocompactForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
+    const workers = useWorkers(controller), worker = member.worker;
+    const [range] = useState(() => workers.hosts.find(host => host.host_id === worker?.host_id)?.report?.adapters.find(adapter => adapter.adapter === worker?.adapter)?.autocompact);
+    const [value, setValue] = useState<AutocompactValue>(() => ({selection: worker?.autocompact === null ? "" : worker?.autocompact === "auto" ? "auto" : "limit", text: typeof worker?.autocompact === "number" ? String(worker.autocompact) : ""}));
+    if (!range || !worker) return <p role="status">Host offline</p>;
+    const choice = autocompactChoice(value.selection, value.text, range);
+    return <WorkerCommandForm memberID={member.id} kind="change_autocompact" args={"value" in choice ? {autocompact: choice.value} : {}} controller={controller} onDone={onDone} label="Change limit" disabled={!("value" in choice)}>
+        <p>Applies when the worker next starts.</p>
+        <AutocompactFields app={adapterName(worker.adapter)} range={range} value={value} onChange={setValue}/>
+    </WorkerCommandForm>;
 }
 export function ChangeModelForm({ member, controller, onDone }: {
     member: Member;

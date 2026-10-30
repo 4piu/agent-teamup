@@ -1,25 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { cardChipText, hostOffline, isManaged, memberBadge, rowStatus, workerActions } from "./member-row-state";
+import { adapterOffer, cardChipText, hostOffline, isManaged, memberBadge, rowStatus, workerActions } from "./member-row-state";
 import type { Member, Worker, WorkerHost } from "./types";
-const worker: Worker = { adapter: "claude-stream-json", state: "running", sub_state: "busy", reason: null, host_id: "svc_host", model: "m", effort: "high", context: null, quota: [], reported_at: "2026-10-29T14:00:00Z" };
+const worker: Worker = { adapter: "claude-stream-json", state: "running", sub_state: "busy", reason: null, host_id: "svc_host", model: "m", effort: "high", autocompact: null, context: null, quota: [], reported_at: "2026-10-29T14:00:00Z" };
 const agent = { id: "mem_a", kind: "agent", control_mode: "managed", presence: "offline", mail_paused: false, worker, runtime: null } as Member;
-describe("W3 D-R21 worker action table", () => {
+const allOffer = {compact: true, stop_task: true, change_model: true, autocompact: true};
+const noOffer = {compact: false, stop_task: false, change_model: false, autocompact: false};
+describe.each([allOffer, noOffer])("W3b D-R21 worker action table %j", offer => {
     it.each([
         [null, false, []],
         [worker, true, []],
         [{...worker, state: "starting", sub_state: null}, false, ["stop"]],
-        [{...worker, sub_state: "idle"}, false, ["stop", "clear", "change_model"]],
+        [{...worker, sub_state: "idle"}, false, ["stop", "clear"]],
         [worker, false, ["stop"]],
         [{...worker, state: "recovering", sub_state: null}, false, ["stop"]],
         [{...worker, state: "stopped", sub_state: null}, false, ["start"]],
         [{...worker, state: "needs_you", sub_state: null}, false, ["start", "stop", "clear"]],
     ] as const)("report %j offline=%s", (report, offline, actions) => {
-        expect(workerActions({...agent, worker: report}, offline)).toEqual(actions);
+        const expected: string[] = [...actions];
+        if (report && !offline) {
+            if (report.state === "running" && report.sub_state === "busy" && offer.stop_task) expected.push("stop_task");
+            if (report.state === "running" && report.sub_state === "idle") {
+                if (offer.compact) expected.push("compact");
+                if (offer.change_model) expected.push("change_model");
+            }
+            if (offer.autocompact) expected.push("change_autocompact");
+        }
+        expect(workerActions({...agent, worker: report}, offline, offer)).toEqual(expected);
     });
     it("treats null sub_state as idle and excludes BYOC", () => {
-        expect(workerActions({...agent, worker: {...worker, sub_state: null}}, false)).toEqual(["stop", "clear", "change_model"]);
-        expect(workerActions({...agent, control_mode: "byoc"}, false)).toEqual([]);
+        expect(workerActions({...agent, worker: {...worker, sub_state: null}}, false, offer)).toEqual(["stop", "clear", ...(offer.compact ? ["compact"] : []), ...(offer.change_model ? ["change_model"] : []), ...(offer.autocompact ? ["change_autocompact"] : [])]);
+        expect(workerActions({...agent, control_mode: "byoc"}, false, offer)).toEqual([]);
     });
+});
+it("W3b adapter offer uses matching static capabilities even when unavailable", () => {
+    expect(adapterOffer(agent, [])).toEqual(noOffer);
+    expect(adapterOffer(agent, [{host_id: worker.host_id, report: null} as WorkerHost])).toEqual(noOffer);
+    const host = {host_id: worker.host_id, report: {adapters: [{adapter: worker.adapter, available: false, capabilities: {compact: true, stop_task: true, change_model: true}, autocompact: {min: 1, max: 9}}]}} as WorkerHost;
+    expect(adapterOffer(agent, [host])).toEqual(allOffer);
+    expect(adapterOffer({...agent, worker: {...worker, adapter: "codex-app-server"}}, [host])).toEqual(noOffer);
 });
 describe("P6 report-based roster state", () => {
     it.each([["starting", null, "Starting"], ["running", "busy", "Working"], ["running", "idle", "Idle"], ["recovering", null, "Recovering"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]] as const)("%s/%s reads %s regardless of room presence", (state, sub_state, label) => { expect(memberBadge({ ...agent, worker: { ...worker, state, sub_state } }).label).toBe(label); });

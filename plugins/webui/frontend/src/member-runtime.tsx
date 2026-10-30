@@ -132,6 +132,9 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
   </div>;
 }
 
+export function autocompactFact(value: "auto" | number | null): string | undefined {
+  return value === null ? undefined : value === "auto" ? "Compacts at the app's default" : `Compacts at ${Number((value / 1000).toFixed(3))}k tokens`;
+}
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
 /** What shows under the header: the one note about earlier sessions and the facts. */
@@ -158,6 +161,8 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
   const observed = isManaged(member) ? [member.worker?.model, member.worker?.effort].filter(Boolean).join(" · ") : runtime?.model ? [runtime.model.id, runtime.model.effort].filter(Boolean).join(" · ") : undefined;
   if (observed) facts.push({label:"Model", historical:!isManaged(member) && runtime?.model?.historical, value:observed});
   if (isManaged(member) && member.worker) {
+    const compact = autocompactFact(member.worker.autocompact);
+    if (compact) facts.push({label: "Auto-compact", value: compact});
     const quota = member.worker.quota;
     if (quota.length) quota.forEach((entry,index) => facts.push({label:index ? `Quota ${index+1}` : "Quota",historical:Date.now()-Date.parse(entry.as_of)>15*60_000,value:<>{entry.account} · {entry.figure} · as of {time(entry.as_of)}</>}));
     else facts.push({label:"Quota",value:`not reported by ${adapterName(member.worker.adapter)}`});

@@ -170,7 +170,7 @@ export interface PluginStatus {
   health_fresh_until?: string;
 }
 
-export type WorkerKind = "pause" | "resume" | "start" | "stop" | "clear" | "compact" | "change_model" | "stop_task" | "remove";
+export type WorkerKind = "pause" | "resume" | "start" | "stop" | "clear" | "compact" | "change_model" | "change_autocompact" | "stop_task" | "remove";
 export interface WorkerCommand {
   command_id: string; member_id: string; kind: WorkerKind | "create" | "add_existing"; args: Record<string, unknown>;
   sender: {kind: "member" | "operator"; member_id: string | null};
@@ -182,11 +182,13 @@ export interface OpenCommand {command: WorkerCommand; member_name: string}
 export interface Worker {
   state: "starting" | "running" | "recovering" | "stopped" | "needs_you";
   sub_state: "idle" | "busy" | null; context: {used_tokens: number; window_tokens: number | null} | null; reason: string | null; host_id: string; adapter: HostAdapter["adapter"];
-  model: string | null; effort: string | null;
+  model: string | null; effort: string | null; autocompact: "auto" | number | null;
   quota: Array<{account: string; figure: string; as_of: string}>; reported_at: string;
 }
 export interface HostAdapter {
   available: boolean; unavailable_reason?: string;
+  capabilities: {compact: boolean; stop_task: boolean; change_model: boolean};
+  autocompact?: {min: number; max: number};
   adapter: "claude-stream-json" | "codex-app-server" | "copilot-acp" | "opencode-service";
   models: Array<{model: string; efforts: string[]}>;
   default_model: string | null; default_effort: string | null;
@@ -194,8 +196,8 @@ export interface HostAdapter {
   candidates: Array<{conversation: string; title: string; folder: string}>;
 }
 export interface WorkerHost {host_id: string; display_name: string; report: {default_folder: string; adapters: HostAdapter[]} | null; reported_at: string | null}
-export interface CreateWorkerArgs {host: string; template: string; folder: string; model: string; effort: string | null; display_name: string; description: string}
-export interface AddExistingWorkerArgs {host: string; template: string; adapter: HostAdapter["adapter"]; conversation: string; display_name: string; description: string}
+export interface CreateWorkerArgs {host: string; template: string; folder: string; model: string; effort: string | null; autocompact: "auto" | number; display_name: string; description: string}
+export interface AddExistingWorkerArgs {host: string; template: string; adapter: HostAdapter["adapter"]; conversation: string; autocompact: "auto" | number; display_name: string; description: string}
 
 export interface Message {
   id: string;

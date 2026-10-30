@@ -268,7 +268,7 @@ describe("RoomController synchronization", () => {
 
   it("coalesces worker.state member reads and keeps a newer live report over a late read", async () => {
     const transport=new FakeTransport(),room=snapshot(3);
-    const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"busy" as const,reason:null,host_id:"svc_host",model:"m",effort:null,context:null,quota:[],reported_at:"2026-10-29T14:00:00Z"};
+    const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"busy" as const,reason:null,host_id:"svc_host",model:"m",effort:null,autocompact:null,context:null,quota:[],reported_at:"2026-10-29T14:00:00Z"};
     const member={...room.members[0],id:"mem_worker",kind:"agent" as const,mail_paused:false,control_mode:"managed" as const,worker};room.members.unshift(member);
     const first=deferred<Member>(),second=deferred<Member>();transport.memberReads.set("/api/v1/members/mem_worker",[first.promise,second.promise]);transport.responses=[room,page(2)];
     const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",{...live(),members:room.members});

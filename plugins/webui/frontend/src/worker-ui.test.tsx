@@ -2,13 +2,20 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { WorkerCommandForm, WorkerCommandStatus, workerFailure } from "./worker-ui";
+import { autocompactChoice, WorkerCommandForm, WorkerCommandStatus, workerFailure } from "./worker-ui";
 import { RoomController } from "./state";
 import { HTTPError, TransportResponseLostError, type RoomTransport } from "./transport";
 import type { WorkerCommand } from "./types";
 import { WorkerCardCommands } from "./member-runtime";
 import type { Member } from "./types";
 let cleanup = () => { };
+it("W3b auto-compact accepts default and inclusive bounds, rejecting non-integer syntax", () => {
+    const range = {min: 100000, max: 1000000};
+    expect(autocompactChoice("auto", "", range)).toEqual({value: "auto"});
+    for (const value of [range.min, range.max]) expect(autocompactChoice("limit", String(value), range)).toEqual({value});
+    for (const text of ["99999", "1000001", "", "1e5", "100000.5", "-1", "abc"]) expect(autocompactChoice("limit", text, range)).toHaveProperty("problem");
+    expect(autocompactChoice("", "", range)).toHaveProperty("problem");
+});
 afterEach(() => cleanup());
 const command: WorkerCommand = { command_id: "wcmd_r", member_id: "mem_a", kind: "remove", args: { conversation: "keep" }, sender: { kind: "operator", member_id: null }, state: "failed", result_text: "Could not stop the process.", created_at: "2026-10-29T14:00:00Z", finished_at: "2026-10-29T14:00:01Z" };
 it("room refusal wording is verbatim", () => { expect(workerFailure(new HTTPError(409, { error: { code: "host_offline", message: "Host offline" } }))).toBe("Host offline"); });
