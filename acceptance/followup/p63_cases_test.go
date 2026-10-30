@@ -847,7 +847,7 @@ func TestP63O16NoSignIn(t *testing.T) {
 // replacing the tools-not-ready arm). A message sent as soon as create is done
 // lands, and the worker replies through Teamup's send on its first attempt:
 // no `Unknown tool` result in the session, and no `delivering anyway` line in
-// OpenCode's log of the MCP server's stderr.
+// the worker's connector log.
 func TestP63O17ToolsReadyOnTheFirstMessage(t *testing.T) {
 	r := newP63Room(t)
 	began := time.Now()
@@ -859,17 +859,14 @@ func TestP63O17ToolsReadyOnTheFirstMessage(t *testing.T) {
 	if code != http.StatusOK || strings.Contains(string(body), "Unknown tool") {
 		t.Errorf("the session has no `Unknown tool` result: %d", code)
 	}
-	logs, _ := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".local", "share", "opencode", "log", "*"))
-	for _, path := range logs {
-		info, err := os.Stat(path)
-		if err != nil || info.ModTime().Before(began) {
-			continue
-		}
-		data, _ := os.ReadFile(path)
-		if bytes.Contains(data, []byte("delivering anyway")) {
-			t.Errorf("%s holds a `delivering anyway` line: the connector didn't see tools/list in time", path)
-		}
+	// The fallback line is recorded with room.LogDiagnostic (Alice, f80daa0):
+	// <project>/.teamup/logs/connectors/<member_id>.log. OpenCode 2.0.32 keeps an
+	// MCP child's stderr nowhere, so this log is the only place it can appear.
+	logPath := filepath.Join(r.f.project, ".teamup", "logs", "connectors", m+".log")
+	if data, err := os.ReadFile(logPath); err == nil && bytes.Contains(data, []byte("delivering anyway")) {
+		t.Errorf("%s holds a `delivering anyway` line: the connector didn't see tools/list within 10 s", logPath)
 	}
+	_ = began
 }
 
 // O-18: template rules, refused with their exact texts.
