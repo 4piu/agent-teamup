@@ -18,7 +18,7 @@ func TestSeenRenderingListsEverySeenRecipient(t *testing.T) {
 			t.Fatal(got.Text)
 		}
 	}
-	if !strings.Contains(got.Text, "Seen:") || strings.Contains(got.Text, "Read:") || strings.Contains(got.Text, "Closed:") {
+	if !strings.Contains(got.Text, "\nSeen: SeenAgent, ReadAgent, ClosedAgent.\n") || strings.Contains(got.Text, "Read:") || strings.Contains(got.Text, "Closed:") {
 		t.Fatal(got.Text)
 	}
 }

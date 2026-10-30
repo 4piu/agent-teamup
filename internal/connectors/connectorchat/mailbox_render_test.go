@@ -285,3 +285,11 @@ func TestRenderMailboxReadStateAndWholePrivateNotice(t *testing.T) {
 		t.Fatalf("read state: %s, %v", result.Text, err)
 	}
 }
+
+func TestRenderMailboxUnnamedChannelHeading(t *testing.T) {
+	message := renderTestMessage("msg_unnamed", 1, "chn_unknown", "2026-10-11T00:00:00Z", "hi")
+	got, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{message}}, MailboxRequest{}, renderTestPresentation())
+	if err != nil || !strings.Contains(got.Text, "\n#chn_unknown\n") {
+		t.Fatalf("unnamed channel heading: %s, %v", got.Text, err)
+	}
+}
