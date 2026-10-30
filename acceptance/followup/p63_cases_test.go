@@ -1150,121 +1150,75 @@ func TestP63O18TemplateRules(t *testing.T) {
 		last.want = c.want
 	}
 	// A host started with the refused config exits with the same text (Alice,
-	// 16:04): the restarted host process is gone within 10 s of its own start, its
-	// output carries the text, and its exit status is non-zero. The core reaps the
-	// child, so a bystander can read the status only from the process's zombie
-	// entry (/proc/<pid>/stat, field 52); when the poll sees it, it must be non-zero.
+	// 16:04, 16:09, 16:11). The restarted host lives for milliseconds and the core
+	// restarts it again, so a /proc poll cannot see it (attempt 8). The proof is the
+	// host's own output and the core's room-side record of that start: the output
+	// after the kill carries the text, and the plugin status shows last_failure
+	// start_failed with the runtime exit at most 10 s after the runtime start, both
+	// after the kill. The exit code itself is not observable by a bystander.
 	mark := len(readLog())
-	pidsOf := func() map[int]bool {
-		out := map[int]bool{}
-		for _, h := range p62Processes(r.f.root, "teamup-session-manager") {
-			pid, _, _ := strings.Cut(h, " ")
-			n := 0
-			for _, ch := range pid {
-				n = n*10 + int(ch-'0')
-			}
-			out[n] = true
-		}
-		return out
-	}
-	old := pidsOf()
-	if len(old) == 0 {
+	killedAt := time.Now()
+	hosts := p62Processes(r.f.root, "teamup-session-manager")
+	if len(hosts) == 0 {
 		t.Fatalf("fixture precondition: find the session-manager process under %s", r.f.root)
 	}
-	for n := range old {
+	for _, h := range hosts {
+		pid, _, _ := strings.Cut(h, " ")
+		n := 0
+		for _, ch := range pid {
+			n = n*10 + int(ch-'0')
+		}
 		_ = syscall.Kill(n, syscall.SIGKILL)
 	}
-	newPID := 0
-	r.f.waitFor(120*time.Second, func() bool {
-		for n := range pidsOf() {
-			if !old[n] {
-				newPID = n
-				return true
-			}
-		}
-		return false
-	}, "the host restarted")
-	// The process's own start: now minus its age (stat field 22, clock ticks).
-	stat := func() (state string, startTicks float64, exitCode int, ok bool) {
-		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", newPID))
-		if err != nil {
-			return "", 0, 0, false
-		}
-		rest := string(raw[strings.LastIndex(string(raw), ")")+2:])
-		f := strings.Fields(rest)
-		if len(f) < 50 {
-			return "", 0, 0, false
-		}
-		fmt.Sscanf(f[19], "%f", &startTicks)
-		fmt.Sscanf(f[49], "%d", &exitCode)
-		return f[0], startTicks, exitCode, true
-	}
-	_, startTicks, _, _ := stat()
-	up, _ := os.ReadFile("/proc/uptime")
-	var uptime float64
-	fmt.Sscanf(string(up), "%f", &uptime)
-	hostStart := time.Now().Add(-time.Duration((uptime - startTicks/100) * float64(time.Second)))
-	deadline := hostStart.Add(10 * time.Second)
-	exit := -1
-	exited := false
-	for time.Now().Before(deadline) {
-		state, _, code, ok := stat()
-		if ok && state == "Z" {
-			exit, exited = code>>8, true
-			break
-		}
-		if !ok {
-			exited = true
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !exited {
-		t.Fatalf("P63_PRODUCT_FAILURE: the restarted host (pid %d, started %s) is still running 10 s after its start", newPID, hostStart.Format(time.RFC3339Nano))
-	}
-	if exit == 0 {
-		t.Errorf("the restarted host exited with status 0 (optional zombie evidence)")
-	}
-	t.Logf("O-18 restart arm: host pid %d started %s, gone within %s; zombie-visible exit status = %d (-1: reaped before it could be read)", newPID, hostStart.Format(time.RFC3339Nano), time.Since(hostStart).Round(time.Millisecond), exit)
-	r.f.waitFor(10*time.Second, func() bool {
+	r.f.waitFor(60*time.Second, func() bool {
 		l := readLog()
-		return len(l) > mark && strings.Contains(l[mark:], last.want)
-	}, "the restarted host's output carries "+last.want)
-	// Room side (Alice, 16:09): the core records the failed start.
-	r.f.waitFor(10*time.Second, func() bool {
-		out, _, code := r.f.run("plugin", "status", sessionManagerID, "--json")
-		if code != 0 {
-			return false
-		}
-		var doc any
-		if json.Unmarshal([]byte(out), &doc) != nil {
-			return false
-		}
-		var find func(v any) (string, bool)
-		find = func(v any) (string, bool) {
+		return len(l) > mark && strings.Contains(l[mark:], "service stopped: "+last.want)
+	}, "the restarted host's output carries 'service stopped: "+last.want+"'")
+	find := func(v any, key string) (any, bool) {
+		var walk func(v any) (any, bool)
+		walk = func(v any) (any, bool) {
 			switch x := v.(type) {
 			case map[string]any:
-				if s, ok := x["last_failure"].(string); ok {
-					return s, true
+				if got, ok := x[key]; ok {
+					return got, true
 				}
 				for _, c := range x {
-					if s, ok := find(c); ok {
-						return s, true
+					if got, ok := walk(c); ok {
+						return got, true
 					}
 				}
 			case []any:
 				for _, c := range x {
-					if s, ok := find(c); ok {
-						return s, true
+					if got, ok := walk(c); ok {
+						return got, true
 					}
 				}
 			}
-			return "", false
+			return nil, false
 		}
-		got, _ := find(doc)
-		return got == "start_failed"
-	}, "the plugin status of the session manager shows last_failure start_failed after the restarted host's start")
-
+		return walk(v)
+	}
+	var started, exited time.Time
+	r.f.waitFor(30*time.Second, func() bool {
+		out, _, code := r.f.run("plugin", "status", sessionManagerID, "--json")
+		var doc any
+		if code != 0 || json.Unmarshal([]byte(out), &doc) != nil {
+			return false
+		}
+		if lf, _ := find(doc, "last_failure"); lf != "start_failed" {
+			return false
+		}
+		ss, _ := find(doc, "runtime_started_at")
+		es, _ := find(doc, "runtime_exited_at")
+		var err1, err2 error
+		started, err1 = time.Parse(time.RFC3339Nano, fmt.Sprint(ss))
+		exited, err2 = time.Parse(time.RFC3339Nano, fmt.Sprint(es))
+		return err1 == nil && err2 == nil && started.After(killedAt.Add(-time.Second))
+	}, "the plugin status of the session manager shows last_failure start_failed with the restarted host's start and exit")
+	if d := exited.Sub(started); d < 0 || d > 10*time.Second {
+		t.Errorf("P63_PRODUCT_FAILURE: the restarted host ran from %s to %s (%s), want an exit within 10 s of its own start", started.Format(time.RFC3339Nano), exited.Format(time.RFC3339Nano), d)
+	}
+	t.Logf("O-18 restart arm: runtime_started_at %s, runtime_exited_at %s, last_failure start_failed", started.Format(time.RFC3339Nano), exited.Format(time.RFC3339Nano))
 }
 
 // O-19: the old managed route is gone, nowhere in the source.
