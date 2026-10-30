@@ -69,11 +69,11 @@ export function demoRoom() {
   return {snapshot, history, inbox, runtime: demoRuntime()};
 }
 
-// P6 wire fixture, independently authored from interfaces/p6-1.yaml. Native
+// P6 wire fixture, independently authored from interfaces/p6-1.yaml and p6-2a.yaml. Native
 // adapters are capability data only; the demo never starts an app or model.
 export const demoHostID = "svc_00000000000000000000000001";
 export function demoWorker(adapter, state, sub_state) {
-  return {adapter, state, sub_state, reason:null, host_id:demoHostID,
+  return {adapter, state, sub_state, autocompact:state === "stopped" ? null : "auto", reason:null, host_id:demoHostID,
     model:adapter === "claude-stream-json" ? "claude-opus-5-5" : "opencode/big-pickle",
     effort:adapter === "claude-stream-json" ? "high" : null, context:adapter === "opencode-service" ? {used_tokens:40000,window_tokens:null} : null, quota:[], reported_at:now};
 }
@@ -86,11 +86,11 @@ export function demoRuntime() {
       {plugin_id: "teamup.discord-bridge", component_kind: "service", state: "registered", enabled: false, restart_needed: false, managed_adapters: []},
       {plugin_id: "teamup.webui", component_kind: "client", state: "registered", enabled: false, restart_needed: false, managed_adapters: []}],
     hosts:[{host_id:demoHostID, display_name:"Demo host", reported_at:now, report:{default_folder:"/home/foo/Documents/Project/agent-teamup", adapters:[
-      {adapter:"claude-stream-json", default_model:"claude-opus-5-5", default_effort:"high", models:[{model:"claude-opus-5-5", efforts:["low", "medium", "high"]}], remove_options:["keep"],
+      {adapter:"claude-stream-json", available:true, capabilities:{compact:false, stop_task:false, change_model:true}, autocompact:{min:100000,max:1000000}, default_model:"claude-opus-5-5", default_effort:"high", models:[{model:"claude-opus-5-5", efforts:["low", "medium", "high"]}], remove_options:["keep"],
         candidates:[{conversation:"claude-existing-1", title:"Release review", folder:"/project/release"}]},
-      {adapter:"codex-app-server", default_model:"gpt-5.6", default_effort:"medium", models:[{model:"gpt-5.6", efforts:["low", "medium", "high"]}], remove_options:["keep", "archive"],
+      {adapter:"codex-app-server", available:true, capabilities:{compact:true, stop_task:true, change_model:true}, autocompact:{min:100000,max:1000000}, default_model:"gpt-5.6", default_effort:"medium", models:[{model:"gpt-5.6", efforts:["low", "medium", "high"]}], remove_options:["keep", "archive"],
         candidates:[{conversation:"codex-existing-1", title:"Fix the flaky attachment test", folder:"/project/attachments"}]},
-      {adapter:"opencode-service", default_model:"opencode/big-pickle", default_effort:null, models:[{model:"opencode/big-pickle", efforts:[]}, {model:"opencode/canonical", efforts:["low", "high"]}], remove_options:["keep", "delete"], candidates:[]}
+      {adapter:"opencode-service", available:true, default_model:"opencode/big-pickle", default_effort:null, models:[{model:"opencode/big-pickle", efforts:[]}, {model:"opencode/canonical", efforts:["low", "high"]}], remove_options:["keep", "delete"], candidates:[]}
     ]}}],
     templates:{
       claude:{adapter:"claude-stream-json", model:"claude-opus-5-5", reasoning_effort:"high"},

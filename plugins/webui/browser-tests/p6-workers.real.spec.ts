@@ -171,7 +171,7 @@ async function installHost() {
   hostID=readFileSync(join(hostState,"service_id"),"utf8");
   writeFileSync(join(project,".teamup/config/templates.json"),JSON.stringify({"claude-worker":{adapter:"claude-stream-json",model,reasoning_effort:"medium"}}),{mode:0o600});
   teamup("config","reload");
-  const report=await hostCall("PUT","/v1/hosts/self",{default_folder:project,adapters:[{adapter:"claude-stream-json",default_model:model,default_effort:"medium",models:[{model,efforts:["low","medium","high"]}],remove_options:["keep","archive","delete"],candidates:[{conversation,title:"Previous work",folder:project}]}]});
+  const report=await hostCall("PUT","/v1/hosts/self",{default_folder:project,adapters:[{adapter:"claude-stream-json",available:true,capabilities:{compact:false,stop_task:false,change_model:true},autocompact:{min:100000,max:1000000},default_model:model,default_effort:"medium",models:[{model,efforts:["low","medium","high"]}],remove_options:["keep","archive","delete"],candidates:[{conversation,title:"Previous work",folder:project}]}]});
   expect(report.status).toBe(204);
 }
 async function load(page: Page) {
@@ -184,7 +184,7 @@ async function finish(commandID: string, outcome="done", text="") {
   expect(result.status).toBe(204);
 }
 async function reportWorker(id: string, patch: Record<string,unknown>={}) {
-  const reply=await hostCall("PUT",`/v1/hosts/self/workers/${id}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model,effort:"medium",context:{used_tokens:80000,window_tokens:200000},quota:[{account:"Primary account",figure:"37% used",as_of:new Date().toISOString()}],recovering_since:null,...patch});
+  const reply=await hostCall("PUT",`/v1/hosts/self/workers/${id}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model,effort:"medium",autocompact:"auto",context:{used_tokens:80000,window_tokens:200000},quota:[{account:"Primary account",figure:"37% used",as_of:new Date().toISOString()}],recovering_since:null,...patch});
   expect(reply.status).toBe(204);
 }
 async function add(page: Page, mode: "create"|"add_existing", name: string) {
@@ -203,7 +203,7 @@ async function add(page: Page, mode: "create"|"add_existing", name: string) {
   const response=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname.endsWith("/api/v1/workers"));
   await dialog.getByRole("button",{name:mode==="create"?"Create":"Add",exact:true}).click();
   const admitted=await response;expect(admitted.status()).toBe(201);
-  const args={host:hostID,template:"claude-worker",display_name:name,description:"Real core browser acceptance",...(mode==="create"?{folder:project,model,effort:"medium"}:{adapter:"claude-stream-json",conversation})};
+  const args={autocompact:"auto",host:hostID,template:"claude-worker",display_name:name,description:"Real core browser acceptance",...(mode==="create"?{folder:project,model,effort:"medium"}:{adapter:"claude-stream-json",conversation})};
   expect(admitted.request().postDataJSON()).toEqual({kind:mode,args,idempotency_key:expect.any(String)});
   const result=await admitted.json();expect(result.command.state).toBe("pending");
   if(mode==="create") await expect(dialog).toContainText(`Creating ${name}…`);

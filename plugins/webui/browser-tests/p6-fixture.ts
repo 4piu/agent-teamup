@@ -1,12 +1,12 @@
 import {expect, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 
-// Browser-only wire fixture. Shapes come from interfaces/p6-1.yaml, not product
+// Browser-only wire fixture. Shapes come from interfaces/p6-1.yaml and p6-2a.yaml, not product
 // types. Route interception deliberately does not assert proxy conformance.
 export const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 export function p6Host(id = "svc_00000000000000000000000001") {
   return {host_id:id, display_name:"Browser test host", reported_at:new Date().toISOString(), report:{
-    default_folder:"/project/browser", adapters:[{adapter:"claude-stream-json", default_model:"model-a", default_effort:"high",
+    default_folder:"/project/browser", adapters:[{adapter:"claude-stream-json", available:true, capabilities:{compact:false, stop_task:false, change_model:true}, autocompact:{min:100000, max:1000000}, default_model:"model-a", default_effort:"high",
       models:[{model:"model-a", efforts:["low", "high"]}, {model:"model-no-levels", efforts:[]}],
       remove_options:["keep"], candidates:[{conversation:"existing-1", title:"Previous work", folder:"/project/previous"}]}]}};
 }
@@ -71,7 +71,7 @@ export async function p6Fixture(page: Page) {
   return fixture;
 }
 export function p6Worker(state = "stopped", sub_state: string|null = null) {
-  return {adapter:"claude-stream-json", state, sub_state, reason:null, host_id:"svc_00000000000000000000000001", model:"model-a", effort:"high", context:null, quota:[], reported_at:new Date().toISOString()};
+  return {adapter:"claude-stream-json", state, sub_state, reason:null, host_id:"svc_00000000000000000000000001", model:"model-a", effort:"high", autocompact:state === "stopped" ? null : "auto", context:null, quota:[], reported_at:new Date().toISOString()};
 }
 export async function openP6Add(page: Page, mode: "create"|"add_existing" = "create") {
   await openPaired(page);

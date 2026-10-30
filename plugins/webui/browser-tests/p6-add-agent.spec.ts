@@ -19,7 +19,7 @@ test("P6 I9: Create takes templates, model, effort and folder from config and ho
   await dialog.getByRole("textbox", {name:"Description", exact:true}).fill("P6 wire case");
   await dialog.getByRole("button", {name:"Create", exact:true}).click();
   await expect.poll(() => fixture.posts.length).toBe(1);
-  expect(fixture.posts[0]).toEqual({kind:"create", idempotency_key:expect.any(String), args:{host:"svc_00000000000000000000000001", template:"first", model:"model-a", effort:"high", folder:"/project/browser", display_name:"Browser worker", description:"P6 wire case"}});
+  expect(fixture.posts[0]).toEqual({kind:"create", idempotency_key:expect.any(String), args:{autocompact:"auto", host:"svc_00000000000000000000000001", template:"first", model:"model-a", effort:"high", folder:"/project/browser", display_name:"Browser worker", description:"P6 wire case"}});
   await expect(dialog).toContainText("Creating Browser worker…");
   await expect.poll(() => fixture.reads).toContain("/workers/mem_00000000000000000000000001/commands/cmd_00000000000000000000000001");
 });
@@ -61,7 +61,7 @@ test("P6 I9: Add existing requires a candidate and sends its template adapter", 
   await conversation.selectOption("existing-1");
   await dialog.getByRole("button", {name:"Add", exact:true}).click();
   await expect.poll(() => fixture.posts.length).toBe(1);
-  expect(fixture.posts[0]).toEqual({kind:"add_existing", idempotency_key:expect.any(String), args:{host:"svc_00000000000000000000000001", template:"first", adapter:"claude-stream-json", conversation:"existing-1", display_name:"Adopted worker", description:""}});
+  expect(fixture.posts[0]).toEqual({kind:"add_existing", idempotency_key:expect.any(String), args:{autocompact:"auto", host:"svc_00000000000000000000000001", template:"first", adapter:"claude-stream-json", conversation:"existing-1", display_name:"Adopted worker", description:""}});
 });
 
 for (const count of [0, 2]) test(`P6 I9 / R-37: ${count} hosts show the exact host-picking explanation`, async ({page}) => {

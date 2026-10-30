@@ -32,7 +32,7 @@ test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
   const {hosts}=await(await request.get(`${mock}/test/room/api/v1/hosts`)).json();
-  hosts[0].report.adapters.push({adapter:"copilot-acp",default_model:"gpt-5.6",default_effort:null,models:[{model:"gpt-5.6",efforts:[]}],remove_options:["keep"],candidates:[{conversation:"1ab90560-6fa2-4d64-a7d8-ef307056ad7a",title:"Call the status tool from the teamup MCP",folder:"/project/copilot"}]});
+  hosts[0].report.adapters.push({adapter:"copilot-acp",available:true,default_model:"gpt-5.6",default_effort:null,models:[{model:"gpt-5.6",efforts:[]}],remove_options:["keep"],candidates:[{conversation:"1ab90560-6fa2-4d64-a7d8-ef307056ad7a",title:"Call the status tool from the teamup MCP",folder:"/project/copilot"}]});
   await request.post(`${mock}/test/hosts`,{data:{hosts}});
   await request.post(`${mock}/test/templates`,{data:{claude:{adapter:"claude-stream-json",model:"claude-opus-5-5",reasoning_effort:"high"},codex:{adapter:"codex-app-server",model:"gpt-5.6",reasoning_effort:"medium"},opencode:{adapter:"opencode-service",model:"opencode/big-pickle"},copilot:{adapter:"copilot-acp",model:"gpt-5.6"}}});
 });
@@ -74,7 +74,7 @@ const dialog=await add(page, "add_existing");await select(dialog,"Template").sel
 test("P6 R-46: Create admits details atomically and closing loses nothing",async({page,request})=>{
 const dialog=await add(page),empty=(await dialog.boundingBox())!.width;await select(dialog,"Template").selectOption("claude");expect(Math.abs((await dialog.boundingBox())!.width-empty)).toBeLessThanOrEqual(1);
  await field(dialog,"Name").fill("UI checker");await field(dialog,"Description").fill("Reviews landed UI commits");await create(dialog);await dialog.getByRole("button",{name:"Cancel",exact:true}).click();await expect(dialog).toHaveCount(0);
- expect((await commands(request))[0].args).toEqual({host:"svc_00000000000000000000000001",template:"claude",model:"claude-opus-5-5",effort:"high",folder:"/home/foo/Documents/Project/agent-teamup",display_name:"UI checker",description:"Reviews landed UI commits"});expect(await(await request.get(`${mock}/test/last-member-mutation`)).json()).toBeNull();
+ expect((await commands(request))[0].args).toEqual({autocompact:"auto",host:"svc_00000000000000000000000001",template:"claude",model:"claude-opus-5-5",effort:"high",folder:"/home/foo/Documents/Project/agent-teamup",display_name:"UI checker",description:"Reviews landed UI commits"});expect(await(await request.get(`${mock}/test/last-member-mutation`)).json()).toBeNull();
 });
 
 test("P6 R-46: blank Name disables Create and an empty Description is sent explicitly",async({page,request})=>{
@@ -88,7 +88,7 @@ const dialog=await add(page);await select(dialog,"Template").selectOption("claud
 });
 
 test("P6 R-46: Add existing admits details with the conversation",async({page,request})=>{
-const dialog=await add(page, "add_existing");await select(dialog,"Template").selectOption("codex");await select(dialog,"Conversation").selectOption("codex-existing-1");await field(dialog,"Name").fill("Old review thread");await dialog.getByRole("button",{name:"Add",exact:true}).click();await expect.poll(async()=>(await commands(request)).length).toBe(1);expect((await commands(request))[0].args).toEqual({host:"svc_00000000000000000000000001",template:"codex",adapter:"codex-app-server",conversation:"codex-existing-1",display_name:"Old review thread",description:""});
+const dialog=await add(page, "add_existing");await select(dialog,"Template").selectOption("codex");await select(dialog,"Conversation").selectOption("codex-existing-1");await field(dialog,"Name").fill("Old review thread");await dialog.getByRole("button",{name:"Add",exact:true}).click();await expect.poll(async()=>(await commands(request)).length).toBe(1);expect((await commands(request))[0].args).toEqual({autocompact:"auto",host:"svc_00000000000000000000000001",template:"codex",adapter:"codex-app-server",conversation:"codex-existing-1",display_name:"Old review thread",description:""});
 });
 
 test("P6 R-46: Add lists reported candidate titles and folders with explicit selection",async({page,request})=>{

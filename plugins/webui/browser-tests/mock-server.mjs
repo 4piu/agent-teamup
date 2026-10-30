@@ -909,7 +909,7 @@ async function admitWorkerCommand(request, response, memberID) {
     return json(response, previous.body, 201);
   }
   const creating = memberID === undefined;
-  if (creating && !["create", "add_existing"].includes(kind) || !creating && !["pause", "resume", "start", "stop", "clear", "compact", "change_model", "stop_task", "remove"].includes(kind))
+  if (creating && !["create", "add_existing"].includes(kind) || !creating && !["pause", "resume", "start", "stop", "clear", "compact", "change_model", "change_autocompact", "stop_task", "remove"].includes(kind))
     return workerError(response, "invalid_request", "Invalid worker command kind.", 400);
   const member = creating ? null : snapshot.members.find(member => member.id === memberID);
   if (!creating && !member) return workerError(response, "not_found", "No such member.", 404);
