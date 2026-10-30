@@ -105,6 +105,18 @@ func newP62Room(t *testing.T) *p62Room {
 	f.must("plugin", "enable", sessionManagerID, "--json")
 	r.owner = f.operator()
 	r.person = f.sender()
+	// A normal-priority message waits normal_delay_ms (default 60 s) before it
+	// lands; the K cases watch a worker react to mail within seconds, so they
+	// run with no wait. The delay is P4's, not P6-2a's, and has its own cases.
+	{
+		var doc struct {
+			Revision string `json:"revision"`
+		}
+		f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &doc)
+		if put := f.do(http.MethodPut, "/v1/config/settings", r.owner, map[string]any{"expected_revision": doc.Revision, "values": map[string]any{"normal_delay_ms": 0}}); put.Status != http.StatusOK {
+			t.Fatalf("fixture precondition: normal_delay_ms 0: %d %s", put.Status, put.Body)
+		}
+	}
 	r.channel = f.channelID(r.owner)
 	t.Cleanup(r.deleteNativeThreads)
 	f.waitFor(60*time.Second, func() bool {
