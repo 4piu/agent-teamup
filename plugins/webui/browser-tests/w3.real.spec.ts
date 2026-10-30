@@ -14,8 +14,11 @@ const chips=(card:Locator)=>card.locator(".member-card-chips");
 const workerLabels=["Start","Stop","Clear conversation","Change model","Compact","Stop current task"];
 async function menu(page:Page,name:string,expected:string[]) {
   await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
-  const actual=await page.getByRole("menuitem").allTextContents();
-  expect(actual.filter(label=>workerLabels.includes(label.trim())).map(x=>x.trim())).toEqual(expected);
+  // Menu mounting is asynchronous; assert readiness before the exact action set,
+  // including the empty-worker-actions case. Preserve order and every action.
+  const opened=page.getByRole("menu");await expect(opened).toBeVisible();
+  await expect.poll(async()=> (await opened.getByRole("menuitem").allTextContents())
+    .filter(label=>workerLabels.includes(label.trim())).map(x=>x.trim())).toEqual(expected);
   await page.keyboard.press("Escape");
 }
 async function reported(page:Page,name:string,patch:Record<string,unknown>={}) {
