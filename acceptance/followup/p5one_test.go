@@ -70,6 +70,9 @@ type p5Viewer struct {
 	// the marker message arrived (empty when the viewer has no stream).
 	events func(marker string) string
 	id     string // the member the viewer acts as ("" when none)
+	// service marks a service session: its writes are 401 (today's status;
+	// services have no room write credentials), its reads of hidden mail 404.
+	service bool
 }
 
 type p5Room struct {
@@ -229,7 +232,7 @@ func (r *p5Room) session(name, handle, id string) p5Viewer {
 }
 
 func (r *p5Room) serviceViewer() p5Viewer {
-	v := p5Viewer{name: "service (room.read)"}
+	v := p5Viewer{name: "service (room.read)", service: true}
 	v.get = func(method, path string, body any) (int, string) {
 		rep := r.host.call(method, path, body)
 		return rep.Status, rep.Body
@@ -370,8 +373,20 @@ func (r *p5Room) hiddenFrom(v p5Viewer, m p5Mail) {
 	noLeak("the member's message summary", "/v1/members/"+m.ownerID+"/messages:summary")
 	noLeak("the member's question batches", "/v1/members/"+m.ownerID+"/question-batches")
 	// Write paths answer the same 404 (interface p5.yaml, errors.hidden).
-	exact("add a reaction", http.MethodPost, "/v1/messages/"+m.messageID+"/reactions", map[string]any{"emoji": "👍"})
-	exact("post into the channel", http.MethodPost, "/v1/messages", map[string]any{
+	// A service has no room write credentials: authentication comes first and
+	// is unchanged, so its writes are 401 (Alice, dev-notes d66a04f).
+	write := exact
+	if v.service {
+		write = func(what, method, path string, body any) {
+			t.Helper()
+			status, got := v.get(method, path, body)
+			if status != http.StatusUnauthorized || len(leaks(got, m)) > 0 {
+				t.Errorf("R-20 %s: %s %s (%s): want 401 and no content, got %d %.300s", v.name, method, path, what, status, got)
+			}
+		}
+	}
+	write("add a reaction", http.MethodPost, "/v1/messages/"+m.messageID+"/reactions", map[string]any{"emoji": "👍"})
+	write("post into the channel", http.MethodPost, "/v1/messages", map[string]any{
 		"channel_id": m.channelID, "recipient_member_ids": []string{m.ownerID}, "priority": "normal",
 		"content": map[string]any{"format": "text/plain", "text": "p5 intruder"}})
 }
@@ -505,7 +520,11 @@ func TestP5R19PrivateChannelCannotBeChangedOrPostedTo(t *testing.T) {
 		} {
 			status, body := v.get(c.method, c.path, c.body)
 			code, message := errCode(body)
-			if status != http.StatusNotFound || code != "not_found" || message != "resource was not found" {
+			if v.service {
+				if status != http.StatusUnauthorized {
+					t.Errorf("R-19 %s: %s a private channel: a service has no room write credentials, want 401, got %d %.300s", v.name, c.what, status, body)
+				}
+			} else if status != http.StatusNotFound || code != "not_found" || message != "resource was not found" {
 				t.Errorf("R-19 %s: %s a private channel: want 404 not_found `resource was not found`, got %d %.300s", v.name, c.what, status, body)
 			}
 		}
