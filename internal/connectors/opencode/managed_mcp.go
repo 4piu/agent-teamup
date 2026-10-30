@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
@@ -11,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"io"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -165,21 +167,62 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 		defer stop()
 		_ = room.Close(closeCtx)
 	}()
-	if err = room.StartDelivery(link.Port(room, "opencode-service", "OpenCode")); err != nil {
-		return err
-	}
+	server := managedServer(room, selected.Root)
+	catalogued := managedCatalogued(server)
 	ready := make(chan error, 1)
 	go func() {
 		err := room.EnsureConnected(ctx)
+		if err == nil {
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+			err = waitManagedCatalog(ctx, catalogued, timer.C, os.Stderr, func() error {
+				return room.StartDelivery(link.Port(room, "opencode-service", "OpenCode"))
+			})
+		}
 		ready <- err
 		if err != nil {
 			cancel()
 		}
 	}()
-	err = managedServer(room, selected.Root).Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: managedWriter{stdout}, MaxLineLength: 1 << 20})
+	err = server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: managedWriter{stdout}, MaxLineLength: 1 << 20})
 	cancel()
 	if startErr := <-ready; startErr != nil && !errors.Is(startErr, context.Canceled) {
 		return startErr
 	}
 	return err
+}
+
+// OpenCode must receive the tool catalog before the delivery actor can land a turn.
+func managedCatalogued(server *mcp.Server) <-chan struct{} {
+	catalogued := make(chan struct{})
+	var once sync.Once
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+			result, err := next(ctx, method, request)
+			if method == "tools/list" && err == nil {
+				once.Do(func() { close(catalogued) })
+			}
+			return result, err
+		}
+	})
+	return catalogued
+}
+
+func waitManagedCatalog(ctx context.Context, catalogued <-chan struct{}, expired <-chan time.Time, stderr io.Writer, start func() error) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-catalogued:
+	case <-expired:
+		// Prefer a catalog already received at the timer boundary.
+		select {
+		case <-catalogued:
+		default:
+			fmt.Fprintln(stderr, "Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return start()
 }

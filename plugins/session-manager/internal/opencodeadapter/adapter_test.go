@@ -25,6 +25,7 @@ type fakeNative struct {
 	models                                      []opencode.ModelOption
 	pages                                       []opencode.SessionListPage
 	scanned, prompts, deletes, closes, switches int
+	mcpCalls                                    int
 	created                                     opencode.CreateOptions
 	watching                                    chan struct{}
 }
@@ -67,6 +68,7 @@ func (f *fakeNative) Prompt(context.Context, string, string) error    { f.prompt
 func (f *fakeNative) Compact(context.Context, string) error           { return nil }
 func (f *fakeNative) Interrupt(context.Context, string) (bool, error) { return f.interrupted, nil }
 func (f *fakeNative) MCPStatus(context.Context) (map[string]string, error) {
+	f.mcpCalls++
 	return map[string]string{"teamup": "connected"}, nil
 }
 func (f *fakeNative) DeleteSession(context.Context, string) error { f.deletes++; return nil }
@@ -267,5 +269,18 @@ func TestCreateRollbackAndCapabilitiesCandidates(t *testing.T) {
 	}
 	if a.Classify(errors.New("other")) != adapter.Recoverable {
 		t.Fatal("classification")
+	}
+}
+
+func TestP63StartDoesNotWaitForMCPHandshake(t *testing.T) {
+	f := newFake()
+	a := fakeAdapter(f)
+	_, err := a.Start(context.Background(), launch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(context.Background(), launch().Subject)
+	if f.mcpCalls != 0 {
+		t.Fatalf("Start called MCP status %d times while its actor cannot answer hello", f.mcpCalls)
 	}
 }

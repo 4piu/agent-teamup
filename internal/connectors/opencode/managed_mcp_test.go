@@ -1,10 +1,14 @@
 package opencode
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"io"
 	"testing"
+	"time"
 )
 
 func TestP63ManagedToolCatalog(t *testing.T) {
@@ -37,5 +41,88 @@ func TestP63ManagedToolCatalog(t *testing.T) {
 		if !names[name] {
 			t.Errorf("missing %s", name)
 		}
+	}
+}
+
+func TestP63ManagedDeliveryWaitsForCatalog(t *testing.T) {
+	room := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_test", NativeSubject: "ses_0123456789abcdefghijklmnop"})
+	server := managedServer(room, t.TempDir())
+	catalogued := managedCatalogued(server)
+	st, ct := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- server.Run(ctx, st) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "p63-delivery-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { session.Close(); cancel(); <-done }()
+	started := make(chan struct{}, 1)
+	deliveryDone := make(chan error, 1)
+	go func() {
+		deliveryDone <- waitManagedCatalog(ctx, catalogued, make(chan time.Time), io.Discard, func() error { started <- struct{}{}; return nil })
+	}()
+	select {
+	case <-started:
+		t.Fatal("delivery started before tools/list")
+	case <-time.After(20 * time.Millisecond):
+	}
+	if _, err := session.ListTools(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("successful tools/list did not start delivery")
+	}
+	if err := <-deliveryDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestP63ManagedCatalogFallback(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	expired := make(chan time.Time, 1)
+	expired <- time.Now()
+	var warning bytes.Buffer
+	calls := 0
+	err := waitManagedCatalog(ctx, make(chan struct{}), expired, &warning, func() error { calls++; return nil })
+	if err != nil || calls != 1 || warning.String() != "Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.\n" {
+		t.Fatalf("calls=%d warning=%q err=%v", calls, warning.String(), err)
+	}
+}
+
+func TestP63FailedCatalogDoesNotReleaseDelivery(t *testing.T) {
+	room := newPersistentFakeRoom(connectorchat.Attachment{})
+	server := managedServer(room, t.TempDir())
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				return nil, errors.New("injected catalog failure")
+			}
+			return next(ctx, method, request)
+		}
+	})
+	catalogued := managedCatalogued(server)
+	st, ct := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- server.Run(ctx, st) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "p63-failed-catalog", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { session.Close(); cancel(); <-done }()
+	if _, err := session.ListTools(ctx, nil); err == nil {
+		t.Fatal("injected list failure was ignored")
+	}
+	select {
+	case <-catalogued:
+		t.Fatal("failed tools/list released delivery")
+	default:
 	}
 }

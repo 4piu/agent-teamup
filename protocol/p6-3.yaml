@@ -15,7 +15,6 @@ components:
     autocompact_unsupported_opencode: "OpenCode doesn't let Teamup set when it compacts."   # the existing p6-2a key's text for <App> = OpenCode
     opencode_busy_land: "OpenCode is busy."            # land_result reason (method L-2)
     opencode_not_running: "OpenCode is not running."   # L-1
-    opencode_tools_not_ready: "OpenCode didn't start Teamup's tools."   # Start step 2, Recoverable
     opencode_events_not_ready: "OpenCode's event stream didn't open."  # Start step 6, Recoverable
     opencode_no_task: "The worker has no task running."                 # AbortTurn on {"interrupted":false}
     opencode_managed_env_missing: "Managed OpenCode needs the host's launch environment."   # CLI exit
@@ -36,7 +35,7 @@ opencode_native:   # OpenCode 2.0.32, exact calls used
     OPENCODE_DISABLE_PROJECT_CONFIG: "1"
     OPENCODE_CONFIG_CONTENT: '{"mcp":{"teamup":{"type":"local","command":["<project>/.teamup/programs/core/teamup-core","connector","opencode","mcp","--managed"],"cwd":"<project>","environment":{"TEAMUP_MANAGED_LINK":"…","TEAMUP_MANAGED_MEMBER":"…","TEAMUP_MANAGED_NONCE":"…","TEAMUP_MANAGED_SUBJECT":"opencode:<ses>"},"disabled":false}},"permission":{"*":"allow"}}'
   launch_env_temporary: {OPENCODE_DISABLE_PROJECT_CONFIG: "1"}
-  tools_ready: "GET /api/mcp → data[].name teamup, status.status connected; poll 250 ms, ≤ 10 s"
+  tools_ready: "connector side: delivery starts after the first successful tools/list response, or 10 s after the room join (stderr: Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.)"
   models: "GET /api/model → data[] {id, providerID, variants[].id, enabled}; model = providerID/id, efforts = variant ids"
   create: "POST /api/session {model:{id, providerID, variant}}"
   get: "GET /api/session/{id} → model {id, providerID, variant}; 404 → conversation unavailable"

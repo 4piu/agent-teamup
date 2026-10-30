@@ -34,11 +34,6 @@ func TestP63ControlRequests(t *testing.T) {
 			} else {
 				w.Write([]byte(`{"interrupted":false}`))
 			}
-		case "/api/mcp":
-			if r.Method != "GET" {
-				t.Errorf("mcp method %s", r.Method)
-			}
-			w.Write([]byte(`{"data":[{"name":"teamup","status":{"status":"connected"}}]}`))
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -60,8 +55,5 @@ func TestP63ControlRequests(t *testing.T) {
 	interrupted = true
 	if ok, err := c.Interrupt(ctx, id); err != nil || !ok {
 		t.Fatalf("busy interrupt=%v,%v", ok, err)
-	}
-	if statuses, err := c.MCPStatus(ctx); err != nil || statuses["teamup"] != "connected" {
-		t.Fatalf("statuses=%v,%v", statuses, err)
 	}
 }

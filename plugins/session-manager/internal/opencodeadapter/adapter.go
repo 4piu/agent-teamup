@@ -19,7 +19,6 @@ var errSignIn = errors.New("OpenCode sign-in is required.")
 var errConversationUnavailable = errors.New("The conversation can't be opened. Clear it to start a new one, or remove the worker.")
 var eventOpenTimeout = 10 * time.Second
 var errEventOpen = errors.New("OpenCode's event stream didn't open.")
-var errTools = errors.New("OpenCode didn't start Teamup's tools.")
 
 type Native interface {
 	CreateSession(context.Context, opencode.CreateOptions) (opencode.Session, error)
@@ -31,7 +30,6 @@ type Native interface {
 	Prompt(context.Context, string, string) error
 	Compact(context.Context, string) error
 	Interrupt(context.Context, string) (bool, error)
-	MCPStatus(context.Context) (map[string]string, error)
 	DeleteSession(context.Context, string) error
 	WatchExecutions(context.Context, func(), func(opencode.ExecutionEvent)) error
 	Close(context.Context) error
@@ -233,28 +231,6 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			_ = n.Close(context.Background())
 		}
 	}()
-	readyCtx, stop := context.WithTimeout(ctx, 10*time.Second)
-	defer stop()
-	for {
-		status, e := n.MCPStatus(readyCtx)
-		if e != nil {
-			if readyCtx.Err() != nil {
-				return nil, errTools
-			}
-			return nil, e
-		}
-		if status["teamup"] == "connected" {
-			break
-		}
-		if s := status["teamup"]; s != "" && s != "pending" && s != "connecting" {
-			return nil, errTools
-		}
-		select {
-		case <-readyCtx.Done():
-			return nil, errTools
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
 	session, err := n.GetSession(ctx, l.Subject.Value)
 	if err != nil {
 		return nil, err
