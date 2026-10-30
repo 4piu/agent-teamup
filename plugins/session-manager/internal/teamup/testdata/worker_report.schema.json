@@ -1061,7 +1061,8 @@
               "default_effort",
               "remove_options",
               "candidates",
-              "capabilities"
+              "capabilities",
+              "available"
             ],
             "properties": {
               "adapter": {
@@ -1166,6 +1167,12 @@
               },
               "autocompact": {
                 "$ref": "#/$defs/AutocompactRange"
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "unavailable_reason": {
+                "type": "string"
               }
             }
           }

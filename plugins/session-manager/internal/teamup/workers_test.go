@@ -97,7 +97,7 @@ func TestWorkerClientPendingCapabilityAndResult(t *testing.T) {
 	if err != nil || len(commands) != 1 || commands[0].ID != workerTestCommand || commands[0].MemberID != workerTestMember || commands[0].Kind != "clear" || string(commands[0].Args) != "{}" {
 		t.Fatalf("commands=%+v error=%v", commands, err)
 	}
-	capabilities := HostCapabilityReport{DefaultFolder: "/fixture", Adapters: []AdapterCapabilities{{Adapter: "claude-stream-json", Models: []WorkerModelChoice{{Model: "opus", Efforts: []string{"high"}}}, RemoveOptions: []string{"keep"}, Candidates: []WorkerCandidate{}}}}
+	capabilities := HostCapabilityReport{DefaultFolder: "/fixture", Adapters: []AdapterCapabilities{{Available: true, Adapter: "claude-stream-json", Models: []WorkerModelChoice{{Model: "opus", Efforts: []string{"high"}}}, RemoveOptions: []string{"keep"}, Candidates: []WorkerCandidate{}}}}
 	if err := client.PutHostReport(ctx, capabilities); err != nil {
 		t.Fatal(err)
 	}
