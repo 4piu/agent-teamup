@@ -507,7 +507,7 @@ func TestP62aK15OldRouteGone(t *testing.T) {
 	root := f.repoRoot()
 	for _, dir := range []string{"cmd", "internal", "plugins", "protocol", "conformance", "acceptance"} {
 		_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "p62a_cases_test.go") || strings.Contains(path, "/internal/archtest/") {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "p62a_cases_test.go") || strings.HasSuffix(path, "/internal/archtest/p62a_test.go") {
 				return nil
 			}
 			data, _ := os.ReadFile(path)
