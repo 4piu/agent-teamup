@@ -85,19 +85,25 @@ func newP63Room(t *testing.T) *p63Room {
 // "free" in their name, in report order (the free route only, AGENTS §7).
 func (r *p63Room) freeModels() []string {
 	r.f.t.Helper()
-	a, ok := r.adapters()["opencode-service"]
-	if !ok {
-		r.f.t.Fatalf("P63_PRODUCT_FAILURE: the capability report has no opencode-service adapter: %+v", r.adapters())
-	}
+	// Alice (e796b08 thread, P6-2a lines 97-101): a failed read reports the adapter
+	// unavailable with models [] and the host re-reads it on every heartbeat, so an
+	// empty list right after start (a read that failed under load) is the designed
+	// state. The report must show the models within one heartbeat interval (30 s)
+	// plus 16 s of that read; the oracle (two free models listed) is unchanged.
 	var out []string
-	for _, m := range a.Models {
-		if strings.Contains(m.Model, "free") {
-			out = append(out, m.Model)
+	r.f.waitFor(46*time.Second, func() bool {
+		out = nil
+		a, ok := r.adapters()["opencode-service"]
+		if !ok {
+			return false
 		}
-	}
-	if len(out) < 2 {
-		r.f.t.Fatalf("fixture precondition: two free OpenCode models are listed, got %v", out)
-	}
+		for _, m := range a.Models {
+			if strings.Contains(m.Model, "free") {
+				out = append(out, m.Model)
+			}
+		}
+		return len(out) >= 2
+	}, "P63_PRODUCT_FAILURE: the capability report lists two free OpenCode models within one heartbeat + 16 s")
 	return out
 }
 
