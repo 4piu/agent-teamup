@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cardChipText, hostOffline, isManaged, memberBadge, rowStatus } from "./member-row-state";
 import type { Member, Worker, WorkerHost } from "./types";
-const worker: Worker = { adapter: "claude-stream-json", state: "running", sub_state: "busy", reason: null, host_id: "svc_host", model: "m", effort: "high", quota: [], reported_at: "2026-10-29T14:00:00Z" };
+const worker: Worker = { adapter: "claude-stream-json", state: "running", sub_state: "busy", reason: null, host_id: "svc_host", model: "m", effort: "high", context: null, quota: [], reported_at: "2026-10-29T14:00:00Z" };
 const agent = { id: "mem_a", kind: "agent", control_mode: "managed", presence: "offline", mail_paused: false, worker, runtime: null } as Member;
 describe("P6 report-based roster state", () => {
     it.each([["starting", null, "Starting"], ["running", "busy", "Working"], ["running", "idle", "Idle"], ["recovering", null, "Recovering"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]] as const)("%s/%s reads %s regardless of room presence", (state, sub_state, label) => { expect(memberBadge({ ...agent, worker: { ...worker, state, sub_state } }).label).toBe(label); });

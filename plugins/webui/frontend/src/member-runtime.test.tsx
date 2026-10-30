@@ -92,7 +92,7 @@ describe("the profile card keeps every detail that left the row", () => {
 
 
 it("P6 managed facts show only the confirmed model and one quota line per account",()=>{
- const now="2026-10-29T14:00:00Z",worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:"confirmed",effort:"high",quota:[{account:"Work",figure:"72% used",as_of:now}],reported_at:now};
+ const now="2026-10-29T14:00:00Z",worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:"confirmed",effort:"high",context:null,quota:[{account:"Work",figure:"72% used",as_of:now}],reported_at:now};
  const member=agent(runtime("old-runtime"),{control_mode:"managed",worker});
  const facts=label(member);expect(text(facts.Model.value)).toBe("confirmed · high");expect(text(facts.Quota.value)).toBe(`Work · 72% used · as of ${now}`);
  expect(text(label({...member,worker:{...worker,quota:[]}}).Quota.value)).toBe("not reported by Claude Code");
@@ -101,7 +101,7 @@ it("P6 managed facts show only the confirmed model and one quota line per accoun
 it("quota greys only the account older than fifteen minutes, including the exact boundary",()=>{
  const now=Date.parse("2026-10-29T14:00:00Z");vi.spyOn(Date,"now").mockReturnValue(now);
  try {
-  const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:null,effort:null,quota:[{account:"Current",figure:"50%",as_of:new Date(now-900000).toISOString()},{account:"Old",figure:"80%",as_of:new Date(now-900001).toISOString()}],reported_at:new Date(now).toISOString()};
+  const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:null,effort:null,context:null,quota:[{account:"Current",figure:"50%",as_of:new Date(now-900000).toISOString()},{account:"Old",figure:"80%",as_of:new Date(now-900001).toISOString()}],reported_at:new Date(now).toISOString()};
   const facts=label(agent(null,{control_mode:"managed",worker}));expect(facts.Quota.historical).toBe(false);expect(facts["Quota 2"].historical).toBe(true);
  } finally {vi.restoreAllMocks();}
 });

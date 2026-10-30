@@ -140,6 +140,15 @@ function deferred<T>() {
 }
 
 describe("RoomController synchronization", () => {
+  it.each([[null,true],[{used_tokens:0,window_tokens:null},true],[{used_tokens:80000,window_tokens:200000},true],[undefined,false],[{used_tokens:-1,window_tokens:2},false],[{used_tokens:1.5,window_tokens:2},false],[{used_tokens:1,window_tokens:0},false]] as const)("R-36 validates required worker context %j",async(context,accepted)=>{
+    const transport=new FakeTransport(),value=snapshot(3);
+    value.members=[{...value.members[0],kind:"agent",mail_paused:false,control_mode:"managed",worker:{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,host_id:"svc_h",model:null,effort:null,context,quota:[],reported_at:"2026-10-30T00:24:00Z"}} as unknown as Member];
+    value.live.members=value.members;transport.responses=[value,page(2)];
+    const controller=new RoomController(transport);await controller.start();
+    expect(Boolean(controller.current().snapshot)).toBe(accepted);
+    controller.stop();
+  });
+
   it.each([
     ["human", "absent", true], ["human", false, false], ["human", true, false], ["human", null, false],
     ["agent", "absent", false], ["agent", false, true], ["agent", true, true], ["agent", null, false], ["agent", "false", false]
@@ -250,7 +259,7 @@ describe("RoomController synchronization", () => {
 
   it("coalesces worker.state member reads and keeps a newer live report over a late read", async () => {
     const transport=new FakeTransport(),room=snapshot(3);
-    const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"busy" as const,reason:null,host_id:"svc_host",model:"m",effort:null,quota:[],reported_at:"2026-10-29T14:00:00Z"};
+    const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"busy" as const,reason:null,host_id:"svc_host",model:"m",effort:null,context:null,quota:[],reported_at:"2026-10-29T14:00:00Z"};
     const member={...room.members[0],id:"mem_worker",kind:"agent" as const,mail_paused:false,control_mode:"managed" as const,worker};room.members.unshift(member);
     const first=deferred<Member>(),second=deferred<Member>();transport.memberReads.set("/api/v1/members/mem_worker",[first.promise,second.promise]);transport.responses=[room,page(2)];
     const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",{...live(),members:room.members});

@@ -180,7 +180,7 @@ export interface WorkerCommand {
 export interface OpenCommand {command: WorkerCommand; member_name: string}
 export interface Worker {
   state: "starting" | "running" | "recovering" | "stopped" | "needs_you";
-  sub_state: "idle" | "busy" | null; reason: string | null; host_id: string; adapter: HostAdapter["adapter"];
+  sub_state: "idle" | "busy" | null; context: {used_tokens: number; window_tokens: number | null} | null; reason: string | null; host_id: string; adapter: HostAdapter["adapter"];
   model: string | null; effort: string | null;
   quota: Array<{account: string; figure: string; as_of: string}>; reported_at: string;
 }

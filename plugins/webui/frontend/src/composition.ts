@@ -98,6 +98,10 @@ export function activityLabel(activity: MemberActivity): string {
   return humanize(activity.status);
 }
 export function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
+/** Context has one reporter: the host when a worker exists, otherwise the connector. */
+export function memberContext(member: Member) {
+  return member.worker ? member.worker.context === null ? null : {...member.worker.context, historical: false} : member.runtime?.context ?? null;
+}
 /** The one state worth a flag: both builds are known and clean, and they differ. */
 export function connectorBuildDiffers(member: { connector_build_state?: string }): boolean { return member.connector_build_state === "different"; }
 export const connectorBuildNote = "Its Teamup connector build differs from the server's. Reconnect that session's Teamup MCP server.";

@@ -1,3 +1,4 @@
+import {memberContext} from "./composition";
 import {adapterName, newestPendingCommand, PendingWorkerStatus} from "./worker-ui";
 import {MemberPresence} from "./member-presence";
 import {useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode} from "react";
@@ -85,9 +86,10 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
     else facts.push({label:"Quota",value:`not reported by ${adapterName(member.worker.adapter)}`});
     if (member.worker.reason) facts.push({label:"Reason",value:member.worker.reason});
   }
-  if (runtime?.context) {
-    const {used_tokens, window_tokens} = runtime.context;
-    facts.push({label: "Context", historical: runtime.context.historical, value: window_tokens
+  const context = memberContext(member);
+  if (context) {
+    const {used_tokens, window_tokens} = context;
+    facts.push({label: "Context", historical: context.historical, value: window_tokens
       ? <Bar label="Context used" percent={used_tokens / window_tokens * 100} text={`${tokens(used_tokens)} of ${tokens(window_tokens)} tokens (${Math.round(used_tokens / window_tokens * 100)}%)`} />
       : `${tokens(used_tokens)} tokens`});
   }

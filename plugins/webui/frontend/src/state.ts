@@ -56,6 +56,7 @@ function validWorker(value:LiveMember["worker"]):boolean {
   const nullable=(field:unknown)=>field===null||typeof field==="string";
   return value===null || typeof value==="object" && value!==null && ["starting","running","recovering","stopped","needs_you"].includes(value.state) &&
     ["idle","busy",null].includes(value.sub_state) && nullable(value.reason) && nullable(value.model) && nullable(value.effort) &&
+    (value.context === null || typeof value.context === "object" && value.context !== null && Number.isInteger(value.context.used_tokens) && value.context.used_tokens >= 0 && (value.context.window_tokens === null || Number.isInteger(value.context.window_tokens) && value.context.window_tokens >= 1)) &&
     typeof value.host_id==="string" && value.host_id.startsWith("svc_") && ["claude-stream-json","codex-app-server","copilot-acp","opencode-service"].includes(value.adapter) &&
     typeof value.reported_at==="string" && Number.isFinite(Date.parse(value.reported_at)) && Array.isArray(value.quota) && value.quota.every(entry=>typeof entry==="object"&&entry!==null&&typeof entry.account==="string"&&typeof entry.figure==="string"&&typeof entry.as_of==="string"&&Number.isFinite(Date.parse(entry.as_of)));
 }
