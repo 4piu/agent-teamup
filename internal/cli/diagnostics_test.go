@@ -142,7 +142,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		"teamup.codex/1: install installed",
 		"Codex CLI 0.153.4 on linux/amd64", "Native route: codex/queue-wake —",
 		"teamup.copilot/1: install installed",
-		"GitHub Copilot CLI 1.0.86 on linux/amd64", "Native route: copilot/enqueue-wake —",
+		"GitHub Copilot CLI 1.0.86 on linux/amd64", "Native route: copilot/enqueue —",
 		"teamup.opencode/1: install installed",
 		"OpenCode 2.0.22 on linux/amd64", "persistent root-session project plugin",
 		"Native route: opencode/queue-wake —", "Native route: opencode/steer-wake —",

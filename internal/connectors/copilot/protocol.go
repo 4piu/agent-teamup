@@ -237,7 +237,7 @@ type Encoder struct {
 	writer    io.Writer
 	gate      chan struct{}
 	failed    error // protected by gate
-	onFailure func()
+	onFailure func(error)
 }
 
 func NewEncoder(writer io.Writer) *Encoder {
@@ -307,7 +307,7 @@ func (encoder *Encoder) EncodeContext(ctx context.Context, frame Frame) error {
 		if err != nil {
 			encoder.failed = fmt.Errorf("write Copilot bridge frame: %w", err)
 			if encoder.onFailure != nil {
-				encoder.onFailure()
+				encoder.onFailure(encoder.failed)
 			}
 			if closer, ok := encoder.writer.(io.Closer); ok {
 				_ = closer.Close()
@@ -465,12 +465,36 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 	}
 	defer closeOutput()
 	encoder := NewEncoder(output)
-	encoder.onFailure = func() {
+	// A writer can fail after the decoder sees EOF, or as shutdown cancels
+	// an admitted response. Retain the first error until requests and the
+	// delivery actor have drained; closing input must not turn it into success.
+	writeFailure := make(chan error, 1)
+	defer func() {
+		select {
+		case err := <-writeFailure:
+			if !errors.Is(resultErr, err) {
+				resultErr = errors.Join(resultErr, err)
+			}
+		default:
+		}
+	}()
+	failWrite := func(err error) {
+		// The CLI treats caller cancellation as a clean exit. Cancellation of an
+		// admitted response during our own EOF shutdown is an output failure,
+		// not caller cancellation, and must not inherit that classification.
+		if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			err = fmt.Errorf("write Copilot bridge frame: %v", err)
+		}
+		select {
+		case writeFailure <- err:
+		default:
+		}
 		cancelBridge()
 		if closer, ok := input.(io.Closer); ok {
 			_ = closer.Close()
 		}
 	}
+	encoder.onFailure = failWrite
 	encode := func(frame Frame) error { return encoder.EncodeContext(bridgeCtx, frame) }
 	owner.onLand = encoder.land
 	owner.onPin = func(pin connectorchat.PinnedMember, fresh bool) error {
@@ -529,11 +553,8 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 			requests.Add(1)
 			go func(frame Frame) {
 				defer requests.Done()
-				if writePolicyResponse(bridgeCtx, frame, owner.dispatch, encode) != nil {
-					cancelBridge()
-					if closer, ok := input.(io.Closer); ok {
-						_ = closer.Close()
-					}
+				if err := writePolicyResponse(bridgeCtx, frame, owner.dispatch, encode); err != nil {
+					failWrite(err)
 				}
 			}(frame)
 		default:

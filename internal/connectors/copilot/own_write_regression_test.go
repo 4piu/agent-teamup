@@ -208,7 +208,7 @@ func TestOwnInheritedPipeWriteTimeout(t *testing.T) {
 	defer closeOutput()
 	encoder := NewEncoder(output)
 	failed := make(chan struct{})
-	encoder.onFailure = func() { close(failed) }
+	encoder.onFailure = func(error) { close(failed) }
 	port := f1Port(encoder, nil)
 	port.receiptTimeout = 30 * time.Millisecond
 	done := make(chan localroom.DeliveryResult, 1)
