@@ -254,8 +254,15 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   await finish(removeCommand.command_id);
   await expect(page.getByText(`Removing ${name}…`,{exact:true})).toHaveCount(0);
   await page.reload();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
-  if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
-  await expect(page.locator("#roster-panel")).toBeVisible();await expect(page.getByLabel("Your profile",{exact:true})).toBeVisible();await expect(row).toHaveCount(0);
+  // The loaded-profile sentinel lives in Channels, which is hidden while the
+  // phone Members drawer is open. Preserve the assertion in its visible pane.
+  if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Channels",exact:true}).click();
+  await expect(page.getByLabel("Your profile",{exact:true})).toBeVisible();
+  if(page.viewportSize()!.width<640){
+    await page.locator("#channel-panel").getByRole("button",{name:"Close",exact:true}).click();
+    await page.getByRole("button",{name:"Members",exact:true}).click();
+  }
+  await expect(page.locator("#roster-panel")).toBeVisible();await expect(row).toHaveCount(0);
   const document=await(await page.request.get(await browserAPI(page,`/members/${created.member_id}`))).json();
   expect(document).toMatchObject({id:created.member_id,membership:"dismissed",control_mode:"managed"});
   const dismissal=await page.request.get(await browserAPI(page,`/members/${created.member_id}/dismissal`));expect(dismissal.status()).toBe(200);expect(await dismissal.json()).toMatchObject({kind:"remove",command_id:removeCommand.command_id});

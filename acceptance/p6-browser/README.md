@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-10-30: Dave msg_2p31befrw0f46971ny4p07xbn0 authorizes moving the existing loaded-profile sentinel into its visible Channels pane on phone, then restoring Members for roster absence. All assertions retained; original three phone reload failures preserved. One corrected three-case phone run only; full suites keep their original e6f7eeed source pin. Final acceptance harness explicitly uses PLAYWRIGHT_BROWSERS_PATH=/home/foo/.cache/ms-playwright and preflights matching Chromium executable with private HOME.
+
 - 2026-10-30: Alice3327a0a adds required worker.context. Demo and P6 wire builders now carry the host value or null; context cases retain40%→40%→10% and use a conflicting connector80% to prove the sole source, plus null/unknown-window cases. Exact real Keep assertions unchanged. Add-existing helper now asserts its required pending age rather than Create-only dialog text (R-46; R-47 kind line belongs on the card). Post-removal loaded-roster sentinel uses the visible panel/self profile because removing the sole worker legitimately leaves no worker row. No runtime retry; final-head acceptance remains pending.
 
 - 2026-10-30: Dave msg_6vxvc3ytxzphba0yzdqa78nz2r replaces the acceptance deadline with 03:45Z or two hours after the combined head. Old-head runs stopped, no acceptance inferred. Added the new managed real-server suite to the caller configuration exclusion, so its separate real-core gate does not run twice. Resume only on the combined reviewed head with committed assets; blocked 15-minute desktop/phone exploration and full screenshot critique remain required.
