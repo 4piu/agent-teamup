@@ -19,7 +19,8 @@ export class W3Room extends W6RealRoom {
   }
   async setOffers(offers=this.offers) {
     this.offers=offers;
-    expect((await this.host("PUT","/v1/hosts/self",{default_folder:this.project,adapters:offers})).status).toBe(204);
+    const response=await this.host("PUT","/v1/hosts/self",{default_folder:this.project,adapters:offers});
+    expect(response.status,JSON.stringify(response.body)).toBe(204);
   }
   async resetOffers() {
     this.templates();

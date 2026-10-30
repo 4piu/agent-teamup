@@ -150,7 +150,7 @@ test(`W3b-8 R-46: prefill ${value}, ${outcome}, stopped also offers limit`,async
 });
 for(const mode of ["create","add_existing"] as const)for(const mixed of [false,true])
 test(`W3b-9 R-47: ${mode} unavailable Codex, mixed=${mixed}, live recovery`,async({page})=>{
- room.templates(!mixed);await room.setOffers(room.offers.map(offer=>offer.adapter===codex?{...offer,available:false,unavailable_reason:"Couldn't read Codex's models."}:offer));
+ const available=room.offers;room.templates(!mixed);await room.setOffers(available.map(offer=>offer.adapter===codex?{...offer,available:false,models:[],candidates:[],default_model:null,default_effort:null,unavailable_reason:"Couldn't read Codex's models."}:offer));
  await room.load(page);await page.getByRole("button",{name:"Add agent",exact:true}).click();
  const title=mode==="create"?"Create agent":"Add existing conversation";await page.getByRole("menuitem",{name:title,exact:true}).click();
  const dialog=page.getByRole("dialog",{name:title,exact:true}),picker=select(dialog,"Template");
@@ -160,7 +160,7 @@ test(`W3b-9 R-47: ${mode} unavailable Codex, mixed=${mixed}, live recovery`,asyn
  else {await expect(picker).toBeDisabled();await expect(picker.locator('option[value]:not([value=""])')).toHaveCount(0);}
  await field(dialog,"Name").fill("Retained while recovering");
  const refresh=page.waitForResponse(r=>r.request().method()==="GET"&&new URL(r.url()).pathname.endsWith("/hosts"));
- await room.setOffers(room.offers.map(offer=>{const copy:Record<string,any>={...offer,available:true};delete copy.unavailable_reason;return copy;}));await refresh;
+ await room.setOffers(available);await refresh;
  await expect(dialog).toBeVisible();await expect(picker.locator('option[value="w3codex"]')).toHaveText("w3codex");
  await expect(dialog.getByText("Couldn't read Codex's models. Trying again…",{exact:true})).toHaveCount(0);
  await expect(field(dialog,"Name")).toHaveValue("Retained while recovering");

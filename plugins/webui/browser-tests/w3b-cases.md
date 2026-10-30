@@ -2,6 +2,8 @@
 
 Changelog: 2026-10-30 — initial tester-owned cases at product base bf73e6be, from P7 W-3b freeze 3738429 and Ready-requires correction 99a348b. No implementation changes. The final fixture completion also reports OpenCode's capability flags from frozen `p6-3.yaml` (all true, no auto-compact range), so the unchanged Change-model callers retain their precondition after W-3b starts reading flags. This remains a synthetic browser offer.
 
+2026-10-30 — W3b-9 fixture correction: an unavailable adapter reports empty models/candidates and null defaults, retaining static capabilities/range; recovery restores the complete available offer (P6-2a). Initial rejected-report evidence is retained separately.
+
 The normative oracles are P7 R-42–R-47, D-R21, R-24 and `implementation/interfaces/p7-w3b.yaml`. `w3b.real.spec.ts` expands W3b-1–W3b-9 to 25 cases per viewport (1280×800 and 390×844):
 
 | Case | Executions per viewport | Coverage |
