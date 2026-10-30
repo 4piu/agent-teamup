@@ -558,7 +558,15 @@ func TestP63O7ChangeModel(t *testing.T) {
 	if next == r.freeModels()[0] {
 		t.Fatalf("fixture precondition: a second listed free model")
 	}
-	if c := r.run(m, "change_model", map[string]any{"model": next, "effort": nil}, 90*time.Second); c.State != "done" {
+	// A model that lists variants needs one of them chosen; a model without
+	// variants takes none.
+	var effort any
+	for _, mo := range r.adapters()["opencode-service"].Models {
+		if mo.Model == next && len(mo.Efforts) > 0 {
+			effort = mo.Efforts[0]
+		}
+	}
+	if c := r.run(m, "change_model", map[string]any{"model": next, "effort": effort}, 90*time.Second); c.State != "done" {
 		t.Fatalf("change_model: %+v", c)
 	}
 	s := r.mustWorkerServer(ses)
