@@ -124,8 +124,8 @@ export function App({controller, browserAccess}: AppProps) {
   const channelDetailsButtonRef = useRef<HTMLButtonElement>(null);
   const newChannelButtonRef = useRef<HTMLButtonElement>(null);
   const channelDialogRef = useRef<HTMLElement>(null);
-	const channelsPanelRef = useRef<HTMLElement>(null);
-	const rosterPanelRef = useRef<HTMLElement>(null);
+	const channelsPanelRef = useRef<HTMLDivElement>(null);
+	const rosterPanelRef = useRef<HTMLDivElement>(null);
 	const runtimePanelRef = useRef<HTMLElement>(null);
 	const [searchOpen, setSearchOpen] = useState(false);
 	const searchInputRef = useRef<HTMLInputElement>(null);
@@ -497,7 +497,8 @@ export function App({controller, browserAccess}: AppProps) {
 
     {(channelsOpen || rosterOpen) && <Button variant="ghost" className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
 
-	<nav ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-label="Room navigation" role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
+	<nav className="shell-landmark" aria-label="Room navigation">
+	<div ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-label={channelsOpen ? "Room navigation" : undefined} role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
 	  <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} />
 	  <div className="channel-scroller">
       {snapshot?.caller.member_id && <ul className="personal-views">
@@ -543,9 +544,9 @@ export function App({controller, browserAccess}: AppProps) {
         {humanStatus.error && <p className="status-error" role="alert"><span>{humanStatus.error}</span><IconButton icon="close" label="Dismiss status error" onClick={humanStatus.dismissError} /></p>}
         <MemberMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} onRemove={removal.open} />
       </div>}
-    </nav>
-
+    </div>
     <PanelResizer panel="channels" label="Resize channels" width={panels.widths.channels} onResize={(width) => panels.set("channels", width)} />
+    </nav>
 
     <main className="conversation" id="main-content" aria-labelledby="messages-heading">
       {(Object.keys(room.messageSubmissions ?? {}).some((channelID) => channelID !== selected?.id) || (room.inbox?.notices.length ?? 0) > 0) &&
@@ -738,8 +739,9 @@ export function App({controller, browserAccess}: AppProps) {
       </>}
     </main>
 
+	<aside className="shell-landmark" aria-labelledby="roster-heading">
 	<PanelResizer panel="roster" label="Resize members" width={panels.widths.roster} onResize={(width) => panels.set("roster", width)} />
-	<aside ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby="roster-heading" role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
+	<div ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby={rosterOpen ? "roster-heading" : undefined} role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
 	  <div className="region-heading"><h2 id="roster-heading">Members</h2>
 	    {permissions?.managerOperations && <Menu trigger={<IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" />} items={[{id:"create",label:"Create agent"},{id:"add_existing",label:"Add existing conversation"}]} onSelect={id => setAddAgentOpen(id as "create" | "add_existing")} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
       <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
@@ -748,6 +750,7 @@ export function App({controller, browserAccess}: AppProps) {
           reorder={memberOrder} busy={sidebar.busy} onMessage={messageMember} onRemove={removal.open} />)}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
       <WorkerRemovalArea controller={controller} members={members}/>
+    </div>
     </aside>
     {(runtimeOpen || channelDialog) && <Button variant="ghost" type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
       if (channelDialog) closeChannelDialog();
@@ -798,9 +801,13 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 	useEffect(() => {
 		const container = panel.current;
 		if (!active || !container) return;
-		const siblings = container instanceof HTMLDialogElement ? [] : container.parentElement
-			? [...container.parentElement.children].filter((element): element is HTMLElement => element instanceof HTMLElement && element !== container && !element.matches(".panel-scrim, .drawer-scrim"))
+		// A side panel sits in a `display: contents` landmark wrapper; the page around it is what the wrapper's own siblings and
+		// the panel's siblings inside the wrapper (its resizer) make up.
+		const scope = container.parentElement?.matches(".shell-landmark") ? container.parentElement : container;
+		const around = (parent: Element | null, keep: Element) => parent
+			? [...parent.children].filter((element): element is HTMLElement => element instanceof HTMLElement && element !== keep && !element.matches(".panel-scrim, .drawer-scrim"))
 			: [];
+		const siblings = container instanceof HTMLDialogElement ? [] : [...around(scope.parentElement, scope), ...(scope === container ? [] : around(scope, container))];
 		const priorInert = siblings.map((element) => element.inert);
 		for (const sibling of siblings) sibling.inert = true;
 		const focusable = () => [...container.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [href], [tabindex]:not([tabindex='-1'])")]

@@ -673,6 +673,19 @@ describe("message admission", () => {
     idempotency_replayed: false
   });
 
+  it.each(["chn_global", "chn_build"])("a message admitted to %s raises the first-page bound for search (S2-3)", async (channelID) => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(10), page(9), {messages: [], has_more: false, next_at_or_before_sequence: 0}];
+    const sent = admitted();
+    transport.messageResponses = [{...sent, message: {...sent.message, channel_id: channelID, accepted_sequence: 13}}];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await controller.submitMessage({...request, channel_id: channelID});
+    await controller.searchMessages({q: "word"});
+    expect(transport.requests).toContain("/api/v1/messages?q=word&at_or_before_sequence=13&limit=20");
+    expect(controller.current().messageFeedRevision ?? 0).toBe(0);
+  });
+
   it("posts one mixed-recipient body with a fresh idempotency key", async () => {
     const transport = new FakeTransport();
     transport.messageResponses = [admitted()];
@@ -1155,6 +1168,23 @@ describe("mailbox read state, badges and presentation acknowledgment",()=>{
       source.emit("durable.event",accepted(4,"msg_b"));await fire(transport);
       expect(controller.current().messageFeedHead).toBe(6);
       expect(readBound(snapshot(9),controller.current().messageFeedHead)).toBe(9);
+    });
+
+    it("the first page of search, For you and Mentions defaults to the feed head (S2-3)",async()=>{
+      const {transport,controller,source}=await started();
+      transport.messageReads.set("msg_a",[tracked("msg_a",12,[["mem_agent","unread"]],"chn_build")]);
+      source.emit("durable.event",accepted(3,"msg_a"));await fire(transport);
+      expect(controller.current().messageFeedHead).toBe(12);
+      const empty={messages:[],has_more:false,next_at_or_before_sequence:0};
+      transport.responses=[empty,empty,empty,empty];
+      await controller.searchMessages({q:"word"});
+      await controller.involvingMessages("mem_human");
+      await controller.mentionedMessages("mem_human");
+      await controller.searchMessages({q:"word",before:7});
+      expect(transport.requests).toContain("/api/v1/messages?q=word&at_or_before_sequence=12&limit=20");
+      expect(transport.requests).toContain("/api/v1/messages?involving_member_id=mem_human&at_or_before_sequence=12&limit=20");
+      expect(transport.requests).toContain("/api/v1/messages?mentions_member_id=mem_human&at_or_before_sequence=12&limit=20");
+      expect(transport.requests).toContain("/api/v1/messages?q=word&at_or_before_sequence=7&limit=20");
     });
 
     it("a malformed announcement is not trusted: it takes the room-read path like any event the page cannot interpret",async()=>{

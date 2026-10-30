@@ -693,21 +693,27 @@ export class RoomController {
    * history does. Every page repeats the query and scope.
    */
   async searchMessages(input: {q: string; channelID?: string; before?: number; limit?: number}): Promise<MessagePage> {
-    const before = input.before ?? this.state.snapshot?.through_sequence ?? 0;
+    const before = input.before ?? this.firstPageBound();
     const query = new URLSearchParams({q: input.q, at_or_before_sequence: String(before), limit: String(input.limit ?? 20)});
     if (input.channelID) query.set("channel_id", input.channelID);
     const page = await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
     return Array.isArray(page?.messages) ? {...page, messages: this.noteRead(page.messages)} : page;
   }
 
+  /** A first page reads up to the newest message the page has applied, so a message it already shows can be found. */
+  private firstPageBound(): number {
+    const snapshot = this.state.snapshot;
+    return snapshot ? readBound(snapshot, this.state.messageFeedHead) : 0;
+  }
+
   /** One globally paged union: sent by, addressed to, or directly replying to this member. */
-  async involvingMessages(memberID: string, before = this.state.snapshot?.through_sequence ?? 0): Promise<MessagePage> {
+  async involvingMessages(memberID: string, before = this.firstPageBound()): Promise<MessagePage> {
     const query = new URLSearchParams({involving_member_id: memberID, at_or_before_sequence: String(before), limit: "20"});
     const page = await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
     return Array.isArray(page?.messages) ? {...page, messages: this.noteRead(page.messages)} : page;
   }
 
-  async mentionedMessages(memberID: string, before = this.state.snapshot?.through_sequence ?? 0): Promise<MessagePage> {
+  async mentionedMessages(memberID: string, before = this.firstPageBound()): Promise<MessagePage> {
     const query = new URLSearchParams({mentions_member_id: memberID, at_or_before_sequence: String(before), limit: "20"});
     const page = await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
     return Array.isArray(page?.messages) ? {...page, messages: this.noteRead(page.messages)} : page;
@@ -790,7 +796,9 @@ export class RoomController {
     // never turn that successful mutation into an apparently failed send.
     this.pendingMessages.delete(channelID);
     const messages = this.state.selectedChannelID === channelID ? mergeMessages(this.state.messages,[response.message]) : this.state.messages;
-    this.patch({messages, submission:this.messageSubmission(this.state.selectedChannelID)});
+    // The page now knows this message in any channel, and search covers every channel.
+    this.patch({messages, submission:this.messageSubmission(this.state.selectedChannelID),
+      messageFeedHead: Math.max(this.state.messageFeedHead ?? 0, response.message.accepted_sequence)});
     return response;
   }
 
