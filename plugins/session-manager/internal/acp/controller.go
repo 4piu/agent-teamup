@@ -263,6 +263,9 @@ func (controller *Controller) NewSession(ctx context.Context, cwd string, server
 	if err := validateSessionRequest(cwd, servers); err != nil {
 		return Session{}, err
 	}
+	if servers == nil {
+		servers = []MCPServer{}
+	}
 	var result struct {
 		SessionID     string           `json:"sessionId"`
 		ConfigOptions []map[string]any `json:"configOptions"`
@@ -714,8 +717,8 @@ func validateSessionRequest(cwd string, servers []MCPServer) error {
 	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
 		return errors.New("session cwd must be a canonical absolute path")
 	}
-	if len(servers) == 0 || len(servers) > 8 {
-		return errors.New("session requires 1 to 8 MCP servers")
+	if len(servers) > 8 {
+		return errors.New("session requires at most 8 MCP servers")
 	}
 	seen := make(map[string]bool, len(servers))
 	for _, server := range servers {

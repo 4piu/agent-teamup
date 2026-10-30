@@ -1,0 +1,50 @@
+# Interface for slice P6-2b (managed Copilot). Normative; method and rules in
+# implementation/2026-10-30-p6-2b-copilot-contract-claude.md. Frozen at redesign a0eb3ca6 (2026-10-30).
+# Changes relative to interfaces/p6-2a.yaml and p6-3.yaml; everything not named is unchanged. No route, event or stored record changes.
+# Evidence: logs/P6-2b/native/RECORD.md items 1-11 (Copilot 1.0.105); logs/P6/native/p6-probes-20261030/RECORD.md §2, RECORD-2.md §4-5.
+version: "2026-10-30"
+components:
+  schemas:
+    AdapterCapabilities:
+      changes_from: "p6-3.yaml AdapterCapabilities"
+      values_this_slice:
+        copilot-acp: {capabilities: {compact: false, stop_task: true, change_model: false}, autocompact: "omitted", remove_options: [keep], models: [{model: auto, efforts: []}], default_model: auto, default_effort: null}
+  refusals:   # exact text; host results and adapter errors
+    copilot_busy_land: "Copilot is busy."              # land_result reason, method L-2
+    copilot_not_running: "Copilot is not running."     # L-1, and AbortTurn when no process
+    copilot_no_task: "The worker has no task running." # AbortTurn when no prompt is running
+    copilot_tools_not_started: "Teamup's tools for Copilot didn't start."   # Start step 2, Recoverable
+    copilot_create_unfinished: "Copilot didn't finish setting up the conversation."   # Create step 4
+    copilot_conversation_unopenable: "The conversation <id> can't be opened."   # Adopt, as P6 R-19
+    autocompact_unsupported_copilot: "Copilot doesn't let Teamup set when it compacts."   # the existing p6-2a key's text for <App> = Copilot
+    copilot_compact: "Copilot can't compact a conversation from Teamup."      # D-R22, unchanged
+    copilot_change_model: "Copilot doesn't let Teamup change its model."      # D-R22, unchanged
+  config_refusals:   # config.Validate
+    copilot_sandbox: "Copilot requires danger-full-access"          # existing, config.go:78-80
+    copilot_base_instructions: "Copilot doesn't take base_instructions"   # new
+manifest:
+  managed_adapters_adds: {adapter_id: copilot-acp, adapter_version: "1", subject_namespace: copilot}
+managed_link:
+  subject_forms_adds:
+    copilot-acp: "copilot:<session id matching ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$>"
+cli:
+  managed_route: "teamup connector copilot mcp --managed"
+  removed: "teamup connector copilot hold --session-id <id>"
+  mcp_server: {name: teamup-copilot, version: "1", transport: "Streamable HTTP, stateless, loopback", tools: "status + connectorchat.AddMailboxTools (13, Leave included) + connectorchat.AddRoomAdminTools (10) = 24"}
+  managed_http_child:
+    environment: {TEAMUP_MANAGED_LINK: "…", TEAMUP_MANAGED_MEMBER: "…", TEAMUP_MANAGED_NONCE: "…", TEAMUP_MANAGED_SUBJECT: "copilot:<id>", TEAMUP_MANAGED_HTTP_TOKEN: "64 lowercase hex characters, new per launch"}
+    stdout_first_line: '{"url":"http://127.0.0.1:<port>/mcp"}'   # one JSON line, written after listening and before opening the managed link
+    auth: "Host 127.0.0.1:<port>, RemoteAddr 127.0.0.1, Authorization: Bearer <token> (constant-time); anything else 404"
+copilot_native:   # Copilot CLI 1.0.105, exact calls used
+  launch: "copilot --acp --allow-all --disable-builtin-mcps --no-custom-instructions --no-auto-update --no-color (cwd = the conversation folder); JSON-RPC 2.0 over stdio; initialize first (item 1)"
+  mcp_entry: '{"type":"http","name":"teamup","url":"<child url>","headers":[{"name":"Authorization","value":"Bearer <token>"}]}'   # passed on every session/new and session/load (item 2)
+  create: "session/new {cwd, mcpServers: []} then one session/prompt with the fixed setup text; a session without a turn is not durable (item 4)"
+  load: "session/load {cwd, sessionId, mcpServers: [entry]} (item 2)"
+  list: "session/list {cwd, cursor?} → sessions[] {sessionId, cwd, title, updatedAt}, newest first, nextCursor (item 10)"
+  land: "session/prompt {sessionId, prompt:[{type:text,text}]} only when no prompt is running; a second prompt cancels the first (item 5)"
+  stop_task: "session/cancel {sessionId} → the running prompt returns stopReason cancelled (item 6)"
+  models: "only auto is offered (item 7); no model change"
+  delete: "none in ACP; remove keeps the conversation"
+  errors:
+    conversation_unavailable: "session/load → -32002, message starting \"Resource not found\" (item 8)"
+    auth_required: "-32000 \"Authentication required\" (item 9 at session/new; item 11 at session/load, where it wins over a missing session)"

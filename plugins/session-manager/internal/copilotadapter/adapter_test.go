@@ -1,0 +1,280 @@
+package copilotadapter
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestClassify(t *testing.T) {
+	a := &Adapter{}
+	for _, tc := range []struct {
+		code    int64
+		message string
+		kind    acp.ErrorKind
+		want    adapter.Class
+	}{
+		{-32002, "Resource not found: Session missing", acp.ErrorRemote, adapter.ConversationUnavailable},
+		{-32000, "Authentication required", acp.ErrorRemote, adapter.AuthRequired},
+		{-32002, "Authentication required", acp.ErrorRemote, adapter.Recoverable},
+		{-32000, "Authentication required", acp.ErrorProtocol, adapter.Recoverable},
+		{-32000, "Authentication required extra", acp.ErrorRemote, adapter.Recoverable},
+	} {
+		t.Run(fmt.Sprint(tc.code, tc.message, tc.kind), func(t *testing.T) {
+			err := fmt.Errorf("wrapped: %w", &acp.ControllerError{Kind: tc.kind, Code: tc.code, Message: tc.message})
+			if got := a.Classify(err); got != tc.want {
+				t.Fatalf("class=%v want %v", got, tc.want)
+			}
+		})
+	}
+	if a.Classify(errors.New("quota")) != adapter.Recoverable {
+		t.Fatal("unrecorded error classified")
+	}
+}
+func TestStaticAndStopped(t *testing.T) {
+	a := &Adapter{}
+	c := a.Static()
+	if !c.AbortTurn || c.Compact || c.ChangeModel || c.Autocompact != nil || len(c.RemoveOptions) != 1 || c.RemoveOptions[0] != "keep" {
+		t.Fatalf("static=%+v", c)
+	}
+}
+func TestStoppedOperations(t *testing.T) {
+	a := &Adapter{}
+	for _, err := range []error{a.Land(context.Background(), "request", "mail"), a.AbortTurn(context.Background(), adapter.Subject{})} {
+		if err == nil || err.Error() != "Copilot is not running." {
+			t.Fatalf("stopped error=%v", err)
+		}
+	}
+}
+
+type catalogNative struct {
+	Native
+	pages []acp.SessionPage
+	calls int
+}
+
+func (n *catalogNative) ListSessionPage(context.Context, string, *string) (acp.SessionPage, error) {
+	i := n.calls
+	n.calls++
+	if i >= len(n.pages) {
+		return acp.SessionPage{}, errors.New("unexpected extra page")
+	}
+	return n.pages[i], nil
+}
+func TestCandidatesStops(t *testing.T) {
+	cursor := "next"
+	for _, tc := range []struct {
+		name        string
+		pages       []acp.SessionPage
+		want, calls int
+	}{
+		{"last page", []acp.SessionPage{{Sessions: []acp.SessionInfo{{ID: "a", CWD: "/p", Title: "first"}}}}, 1, 1},
+		{"repeat", []acp.SessionPage{{Sessions: []acp.SessionInfo{{ID: "a", CWD: "/p"}}, NextCursor: &cursor}, {Sessions: []acp.SessionInfo{{ID: "a", CWD: "/p"}}, NextCursor: &cursor}}, 1, 2},
+		{"empty last", []acp.SessionPage{{NextCursor: &cursor}, {}}, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := &catalogNative{pages: tc.pages}
+			got, err := (&Adapter{Project: "/p"}).candidates(context.Background(), n)
+			if err != nil || len(got) != tc.want || n.calls != tc.calls {
+				t.Fatalf("got=%v calls=%d err=%v", got, n.calls, err)
+			}
+		})
+	}
+	rows := make([]acp.SessionInfo, 205)
+	for i := range rows {
+		rows[i] = acp.SessionInfo{ID: fmt.Sprint(i), CWD: "/p"}
+	}
+	n := &catalogNative{pages: []acp.SessionPage{{Sessions: rows, NextCursor: &cursor}}}
+	got, err := (&Adapter{Project: "/p"}).candidates(context.Background(), n)
+	if err != nil || len(got) != 200 || n.calls != 1 {
+		t.Fatalf("bound len=%d calls=%d err=%v", len(got), n.calls, err)
+	}
+}
+
+const ownedID = "12345678-1234-1234-1234-123456789abc"
+
+func TestACPHelper(t *testing.T) {
+	if os.Getenv("P62B_HELPER") != "1" {
+		return
+	}
+	reader := bufio.NewScanner(os.Stdin)
+	writer := json.NewEncoder(os.Stdout)
+	var pending json.RawMessage
+	for reader.Scan() {
+		var r struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(reader.Bytes(), &r) != nil {
+			os.Exit(3)
+		}
+		if path := os.Getenv("P62B_LOG"); path != "" {
+			f, _ := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+			f.Write(append(append([]byte{}, reader.Bytes()...), '\n'))
+			f.Close()
+		}
+		reply := func(id json.RawMessage, result any) {
+			_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+		}
+		switch r.Method {
+		case "initialize":
+			reply(r.ID, map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "copilot", "version": "future-unpinned"}})
+		case "session/new":
+			reply(r.ID, map[string]any{"sessionId": ownedID})
+		case "session/load":
+			var p struct {
+				Servers []acp.MCPServer `json:"mcpServers"`
+			}
+			_ = json.Unmarshal(r.Params, &p)
+			if len(p.Servers) != 1 || p.Servers[0].Type != "http" || len(p.Servers[0].Headers) != 1 || !strings.HasPrefix(p.Servers[0].Headers[0].Value, "Bearer ") {
+				os.Exit(4)
+			}
+			reply(r.ID, map[string]any{})
+		case "session/list":
+			reply(r.ID, map[string]any{"sessions": []any{}})
+		case "session/prompt":
+			if os.Getenv("P62B_HOLD") == "1" {
+				pending = r.ID
+			} else {
+				reply(r.ID, map[string]string{"stopReason": "end_turn"})
+			}
+		case "session/cancel":
+			if pending != nil {
+				reply(pending, map[string]string{"stopReason": "cancelled"})
+				pending = nil
+			}
+		default:
+			if len(r.ID) > 0 {
+				reply(r.ID, map[string]any{})
+			}
+		}
+	}
+	os.Exit(0)
+}
+func helperLauncher(t *testing.T, hold bool, log string) Launcher {
+	t.Helper()
+	return func(ctx context.Context, o acp.LaunchOptions) (Native, error) {
+		if !reflect.DeepEqual(o.Args, []string{"--acp", "--allow-all", "--disable-builtin-mcps", "--no-custom-instructions", "--no-auto-update", "--no-color"}) {
+			t.Errorf("launch args=%v", o.Args)
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		env := append(os.Environ(), "P62B_HELPER=1", "P62B_LOG="+log)
+		if hold {
+			env = append(env, "P62B_HOLD=1")
+		}
+		return acp.Launch(ctx, acp.LaunchOptions{Executable: exe, Args: []string{"-test.run=^TestACPHelper$"}, Directory: o.Directory, Environment: env, CloseGrace: 100 * time.Millisecond})
+	}
+}
+func takeEvent(t *testing.T, events <-chan adapter.Event, want adapter.EventKind) {
+	t.Helper()
+	select {
+	case e := <-events:
+		if e.Kind != want {
+			t.Fatalf("event=%+v want=%v", e, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("missing event %v", want)
+	}
+}
+func TestPromptLifecycle(t *testing.T) {
+	project := t.TempDir()
+	bin := filepath.Join(project, ".teamup/programs/core/teamup-core")
+	if err := os.MkdirAll(filepath.Dir(bin), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ntrap 'exit 0' TERM\nprintf '%s\\n' '{\"url\":\"http://127.0.0.1:12345/mcp\"}'\nwhile :; do sleep 0.1; done\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(project, "acp.jsonl")
+	a := &Adapter{Project: project, Executable: "/fake", Launch: helperLauncher(t, true, log)}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	subject := adapter.Subject{Namespace: "copilot", Value: ownedID}
+	events, err := a.Start(ctx, adapter.Launch{Subject: subject, Folder: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(context.Background(), subject)
+	takeEvent(t, events, adapter.Idle)
+	if err = a.AbortTurn(ctx, subject); err == nil || err.Error() != "The worker has no task running." {
+		t.Fatalf("no task error=%v", err)
+	}
+	if err = a.Land(ctx, "r1", "first"); err != nil {
+		t.Fatal(err)
+	}
+	takeEvent(t, events, adapter.Busy)
+	if err = a.Land(ctx, "r2", "second"); err == nil || err.Error() != "Copilot is busy." {
+		t.Fatalf("busy error=%v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		data, _ := os.ReadFile(log)
+		if bytes.Contains(data, []byte(`"method":"session/prompt"`)) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("prompt not submitted")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err = a.AbortTurn(ctx, subject); err != nil {
+		t.Fatal(err)
+	}
+	takeEvent(t, events, adapter.Idle)
+	if err = a.Land(ctx, "r3", "third"); err != nil {
+		t.Fatal(err)
+	}
+	takeEvent(t, events, adapter.Busy)
+	// A process exit is observed independently of any prompt response.
+	if err = a.native.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	found := false
+	for !found {
+		select {
+		case e := <-events:
+			found = e.Kind == adapter.Exited
+		case <-time.After(time.Until(deadline)):
+			t.Fatal("exit not observed")
+		}
+	}
+}
+func TestCreateSetupAndCapabilityRead(t *testing.T) {
+	project := t.TempDir()
+	log := filepath.Join(project, "acp.jsonl")
+	a := &Adapter{Project: project, Executable: "/fake", Launch: helperLauncher(t, false, log)}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := a.Capabilities(ctx)
+	if err != nil || c.DefaultModel == nil || *c.DefaultModel != "auto" {
+		t.Fatalf("caps=%+v err=%v", c, err)
+	}
+	data, _ := os.ReadFile(log)
+	if bytes.Contains(data, []byte("session/new")) {
+		t.Fatal("capability read created a session")
+	}
+	subject, err := a.Create(ctx, project, nil, "auto", nil)
+	if err != nil || subject.Value != ownedID {
+		t.Fatalf("create=%+v err=%v", subject, err)
+	}
+	data, _ = os.ReadFile(log)
+	if !bytes.Contains(data, []byte("Teamup created this conversation. Reply with OK.")) {
+		t.Fatal("setup prompt missing")
+	}
+}

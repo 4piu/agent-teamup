@@ -10,7 +10,6 @@ import (
 
 const (
 	AdapterID        = "copilot-acp"
-	PinnedVersion    = "1.0.86"
 	SubjectNamespace = "copilot"
 )
 
@@ -44,7 +43,8 @@ func (failure *ControllerError) Unwrap() error { return failure.Cause }
 
 func AsControllerError(err error) (*ControllerError, bool) {
 	var target *ControllerError
-	return target, errors.As(err, &target)
+	ok := errors.As(err, &target)
+	return target, ok
 }
 
 type LaunchOptions struct {

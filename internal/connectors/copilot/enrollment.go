@@ -28,3 +28,7 @@ func copilotEnrollmentHint(err error) error {
 		return err
 	}
 }
+
+func managedCopilotProfile() connectorchat.Profile {
+	return connectorchat.Profile{AdapterID: "copilot-acp", AdapterVersion: "1", SubjectNamespace: "copilot", DisplayPrefix: "Copilot", Description: "Managed Copilot conversation"}
+}

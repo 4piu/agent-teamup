@@ -177,6 +177,10 @@ func (link *Link) read(reader *bufio.Reader) {
 func (link *Link) close() {
 	link.closeOnce.Do(func() { close(link.done); _ = link.conn.Close() })
 }
+
+// Done closes when the managed host link ends.
+func (link *Link) Done() <-chan struct{} { return link.done }
+
 func (link *Link) Close() error {
 	link.close()
 	link.stopCancellation()

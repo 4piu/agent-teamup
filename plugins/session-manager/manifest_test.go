@@ -33,7 +33,7 @@ func TestManifestDeclaresOnlyClaudeHost(t *testing.T) {
 	if document.ManifestVersion != 2 || document.PluginID != "teamup.session-manager" || document.ComponentKind != "service" {
 		t.Fatalf("host identity changed: %+v", document)
 	}
-	if len(document.Adapters) != 3 || document.Adapters[0].ID != "claude-stream-json" || document.Adapters[0].Version != "1" || document.Adapters[0].Namespace != "claude-code-session-v1" || document.Adapters[1].ID != "codex-app-server" || document.Adapters[1].Version != "1" || document.Adapters[1].Namespace != "codex" || document.Adapters[2].ID != "opencode-service" || document.Adapters[2].Version != "1" || document.Adapters[2].Namespace != "opencode" {
+	if len(document.Adapters) != 4 || document.Adapters[0].ID != "claude-stream-json" || document.Adapters[0].Version != "1" || document.Adapters[0].Namespace != "claude-code-session-v1" || document.Adapters[1].ID != "codex-app-server" || document.Adapters[1].Version != "1" || document.Adapters[1].Namespace != "codex" || document.Adapters[2].ID != "copilot-acp" || document.Adapters[2].Version != "1" || document.Adapters[2].Namespace != "copilot" || document.Adapters[3].ID != "opencode-service" || document.Adapters[3].Version != "1" || document.Adapters[3].Namespace != "opencode" {
 		t.Fatalf("P6-1 adapter declarations: %+v", document.Adapters)
 	}
 	if document.Operations == nil || len(document.Operations) != 0 {

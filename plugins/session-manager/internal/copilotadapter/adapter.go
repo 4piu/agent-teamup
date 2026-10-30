@@ -1,0 +1,448 @@
+package copilotadapter
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type Native interface {
+	Initialize(context.Context) (acp.Capabilities, error)
+	NewSession(context.Context, string, []acp.MCPServer) (acp.Session, error)
+	LoadSession(context.Context, string, string, []acp.MCPServer) (acp.Session, error)
+	ListSessionPage(context.Context, string, *string) (acp.SessionPage, error)
+	Prompt(context.Context, string, string) (acp.PromptResult, error)
+	StartPrompt(context.Context, string, string, acp.PromptOptions) (*acp.PromptTask, error)
+	Cancel(context.Context, string) (acp.PromptResult, error)
+	Close(context.Context) error
+	Done() <-chan struct{}
+}
+type Launcher func(context.Context, acp.LaunchOptions) (Native, error)
+type Adapter struct {
+	Executable, Project     string
+	Launch                  Launcher
+	mu                      sync.Mutex
+	native                  Native
+	child                   *toolChild
+	subject                 adapter.Subject
+	busy                    bool
+	events                  <-chan adapter.Event
+	publish                 func(adapter.Event)
+	cancel                  context.CancelFunc
+	observerDone, relayDone <-chan struct{}
+	turns                   sync.WaitGroup
+}
+
+var _ adapter.Adapter = (*Adapter)(nil)
+
+func (a *Adapter) ID() string { return acp.AdapterID }
+func (a *Adapter) launch(ctx context.Context, folder string) (Native, error) {
+	binary := a.Executable
+	if binary == "" {
+		binary = "copilot"
+	}
+	if !strings.Contains(binary, "/") {
+		var err error
+		binary, err = exec.LookPath(binary)
+		if err != nil {
+			return nil, err
+		}
+	}
+	o := acp.LaunchOptions{Executable: binary, Args: []string{"--acp", "--allow-all", "--disable-builtin-mcps", "--no-custom-instructions", "--no-auto-update", "--no-color"}, Directory: folder, Environment: os.Environ()}
+	if a.Launch != nil {
+		return a.Launch(ctx, o)
+	}
+	return acp.Launch(ctx, o)
+}
+func (a *Adapter) Static() adapter.Capabilities {
+	return adapter.Capabilities{RemoveOptions: []string{"keep"}, AbortTurn: true}
+}
+func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	n, err := a.launch(ctx, a.Project)
+	if err != nil {
+		return adapter.Capabilities{}, err
+	}
+	defer n.Close(context.Background())
+	if _, err = n.Initialize(ctx); err != nil {
+		return adapter.Capabilities{}, err
+	}
+	candidates, err := a.candidates(ctx, n)
+	if err != nil {
+		return adapter.Capabilities{}, err
+	}
+	c := a.Static()
+	model := "auto"
+	c.DefaultModel = &model
+	c.Models = []adapter.ModelChoice{{Model: model, Efforts: []string{}}}
+	c.Candidates = candidates
+	return c, nil
+}
+func (a *Adapter) candidates(ctx context.Context, n Native) ([]adapter.Candidate, error) {
+	out := []adapter.Candidate{}
+	var cursor *string
+	previous := ""
+	havePrevious := false
+	scanned := 0
+	for scanned < 200 {
+		page, err := n.ListSessionPage(ctx, a.Project, cursor)
+		if err != nil {
+			return nil, err
+		}
+		first := ""
+		if len(page.Sessions) > 0 {
+			first = page.Sessions[0].ID
+		}
+		if havePrevious && first == previous {
+			break
+		}
+		previous = first
+		havePrevious = true
+		for _, s := range page.Sessions {
+			if scanned == 200 {
+				break
+			}
+			scanned++
+			out = append(out, adapter.Candidate{Conversation: s.ID, Title: s.Title, Folder: s.CWD})
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	return out, nil
+}
+func (a *Adapter) Candidates(ctx context.Context) ([]adapter.Candidate, error) {
+	n, err := a.launch(ctx, a.Project)
+	if err != nil {
+		return nil, err
+	}
+	defer n.Close(context.Background())
+	if _, err = n.Initialize(ctx); err != nil {
+		return nil, err
+	}
+	return a.candidates(ctx, n)
+}
+func (a *Adapter) Create(ctx context.Context, folder string, _ map[string]json.RawMessage, model string, effort adapter.Effort) (adapter.Subject, error) {
+	n, err := a.launch(ctx, folder)
+	if err != nil {
+		return adapter.Subject{}, err
+	}
+	defer n.Close(context.Background())
+	if _, err = n.Initialize(ctx); err != nil {
+		return adapter.Subject{}, err
+	}
+	s, err := n.NewSession(ctx, folder, nil)
+	if err != nil {
+		return adapter.Subject{}, err
+	}
+	if model != "auto" || effort != nil {
+		return adapter.Subject{}, adapter.ErrUnsupported
+	}
+	turnCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	if _, err = n.Prompt(turnCtx, s.ID, "Teamup created this conversation. Reply with OK."); err != nil {
+		return adapter.Subject{}, &adapter.UserActionError{Text: "Copilot didn't finish setting up the conversation.", Err: fmt.Errorf("Copilot didn't finish setting up the conversation.: %w", err)}
+	}
+	return adapter.Subject{Namespace: acp.SubjectNamespace, Value: s.ID}, nil
+}
+func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string, error) {
+	cs, err := a.Candidates(ctx)
+	if err != nil {
+		return adapter.Subject{}, "", err
+	}
+	for _, c := range cs {
+		if c.Conversation == id {
+			return adapter.Subject{Namespace: acp.SubjectNamespace, Value: id}, c.Folder, nil
+		}
+	}
+	text := fmt.Sprintf("The conversation %s can't be opened.", id)
+	return adapter.Subject{}, "", &adapter.UserActionError{Text: text, Err: errors.New(text)}
+}
+func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.runningLocked() {
+		return nil, errors.New("Copilot is already running.")
+	}
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return nil, err
+	}
+	token := hex.EncodeToString(tokenBytes)
+	child, url, err := a.startTools(ctx, l, token)
+	if err != nil {
+		return nil, &adapter.UserActionError{Text: "Teamup's tools for Copilot didn't start.", Err: fmt.Errorf("Teamup's tools for Copilot didn't start.: %w", err)}
+	}
+	n, err := a.launch(ctx, l.Folder)
+	if err != nil {
+		child.stop()
+		return nil, err
+	}
+	failed := true
+	defer func() {
+		if failed {
+			_ = n.Close(context.Background())
+			child.stop()
+		}
+	}()
+	if _, err = n.Initialize(ctx); err != nil {
+		return nil, err
+	}
+	entry := acp.MCPServer{Type: "http", Name: "teamup", URL: url, Headers: []acp.HTTPHeader{{Name: "Authorization", Value: "Bearer " + token}}}
+	if _, err = n.LoadSession(ctx, l.Folder, l.Subject.Value, []acp.MCPServer{entry}); err != nil {
+		return nil, err
+	}
+	eventCtx, cancel := context.WithCancel(context.Background())
+	events, publish, relayDone := nativeEvents(eventCtx)
+	done := make(chan struct{})
+	a.native, a.child, a.subject, a.busy = n, child, l.Subject, false
+	a.events, a.publish, a.cancel, a.observerDone, a.relayDone = events, publish, cancel, done, relayDone
+	publish(adapter.Event{Kind: adapter.Idle})
+	go func() {
+		defer close(done)
+		select {
+		case <-eventCtx.Done():
+			return
+		case <-n.Done():
+			child.stop()
+		case <-child.done:
+			_ = n.Close(context.Background())
+		}
+		if eventCtx.Err() == nil {
+			publish(adapter.Event{Kind: adapter.Exited})
+		}
+	}()
+	failed = false
+	return events, nil
+}
+func (a *Adapter) runningLocked() bool {
+	if a.native == nil {
+		return false
+	}
+	select {
+	case <-a.native.Done():
+		return false
+	default:
+	}
+	if a.child != nil {
+		select {
+		case <-a.child.done:
+			return false
+		default:
+		}
+	}
+	return true
+}
+func (a *Adapter) Attach(_ context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.runningLocked() && a.subject == l.Subject {
+		return a.events, nil
+	}
+	return nil, errors.New("Copilot is not running.")
+}
+func (a *Adapter) Land(ctx context.Context, _, prompt string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.runningLocked() {
+		return errors.New("Copilot is not running.")
+	}
+	if a.busy {
+		return errors.New("Copilot is busy.")
+	}
+	task, err := a.native.StartPrompt(ctx, a.subject.Value, prompt, acp.PromptOptions{})
+	if err != nil {
+		return err
+	}
+	a.busy = true
+	a.publish(adapter.Event{Kind: adapter.Busy})
+	a.turns.Add(1)
+	publish := a.publish
+	go func() {
+		defer a.turns.Done()
+		_, err := task.Wait(context.Background())
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.busy = false
+		if err != nil {
+			publish(adapter.Event{Kind: adapter.Error, Err: err})
+		} else {
+			publish(adapter.Event{Kind: adapter.Idle})
+		}
+	}()
+	return nil
+}
+func (a *Adapter) AbortTurn(ctx context.Context, _ adapter.Subject) error {
+	a.mu.Lock()
+	if !a.runningLocked() {
+		a.mu.Unlock()
+		return errors.New("Copilot is not running.")
+	}
+	n, id := a.native, a.subject.Value
+	a.mu.Unlock()
+	_, err := n.Cancel(ctx, id)
+	if e, ok := acp.AsControllerError(err); ok && e.Message == "no active prompt task" {
+		return errors.New("The worker has no task running.")
+	}
+	return err
+}
+func (a *Adapter) Stop(ctx context.Context, _ adapter.Subject) error {
+	a.mu.Lock()
+	n, child, cancel, done, relay := a.native, a.child, a.cancel, a.observerDone, a.relayDone
+	if n == nil {
+		a.mu.Unlock()
+		return nil
+	}
+	a.mu.Unlock()
+	cancel()
+	err := n.Close(ctx)
+	child.stop()
+	<-done
+	a.turns.Wait()
+	<-relay
+	a.mu.Lock()
+	a.native = nil
+	a.child = nil
+	a.events = nil
+	a.busy = false
+	a.mu.Unlock()
+	return err
+}
+func (*Adapter) Compact(context.Context, adapter.Subject) error { return adapter.ErrUnsupported }
+func (*Adapter) SetModel(context.Context, adapter.Subject, string, adapter.Effort) error {
+	return adapter.ErrUnsupported
+}
+func (*Adapter) DeleteSession(context.Context, adapter.Subject) error  { return adapter.ErrUnsupported }
+func (*Adapter) ArchiveSession(context.Context, adapter.Subject) error { return adapter.ErrUnsupported }
+func (*Adapter) ReadModel(context.Context, adapter.Subject) (string, adapter.Effort, error) {
+	return "auto", nil, nil
+}
+func (*Adapter) Classify(err error) adapter.Class {
+	e, ok := acp.AsControllerError(err)
+	if ok && e.Kind == acp.ErrorRemote {
+		if e.Code == -32002 && strings.HasPrefix(e.Message, "Resource not found") {
+			return adapter.ConversationUnavailable
+		}
+		if e.Code == -32000 && e.Message == "Authentication required" {
+			return adapter.AuthRequired
+		}
+	}
+	return adapter.Recoverable
+}
+
+type toolChild struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+	once sync.Once
+}
+
+func (c *toolChild) stop() {
+	if c == nil {
+		return
+	}
+	c.once.Do(func() {
+		select {
+		case <-c.done:
+			return
+		default:
+		}
+		_ = c.cmd.Process.Signal(syscall.SIGTERM)
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-c.done:
+		case <-timer.C:
+			_ = c.cmd.Process.Kill()
+			<-c.done
+		}
+	})
+}
+func (a *Adapter) startTools(ctx context.Context, l adapter.Launch, token string) (*toolChild, string, error) {
+	cmd := exec.Command(filepath.Join(a.Project, ".teamup/programs/core/teamup-core"), "connector", "copilot", "mcp", "--managed")
+	cmd.Dir = a.Project
+	cmd.Stderr = os.Stderr
+	for _, v := range os.Environ() {
+		k, _, _ := strings.Cut(v, "=")
+		if !strings.HasPrefix(k, "TEAMUP_MANAGED_") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	for _, v := range l.Env {
+		k, _, _ := strings.Cut(v, "=")
+		switch k {
+		case "TEAMUP_MANAGED_LINK", "TEAMUP_MANAGED_MEMBER", "TEAMUP_MANAGED_NONCE", "TEAMUP_MANAGED_SUBJECT":
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	cmd.Env = append(cmd.Env, "TEAMUP_MANAGED_HTTP_TOKEN="+token)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, "", err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, "", err
+	}
+	c := &toolChild{cmd: cmd, done: make(chan struct{})}
+	go func() { _ = cmd.Wait(); close(c.done) }()
+	type result struct {
+		url string
+		err error
+	}
+	ready := make(chan result, 1)
+	go func() {
+		reader := bufio.NewReader(io.LimitReader(stdout, 4096))
+		line, err := reader.ReadBytes('\n')
+		var v struct {
+			URL string `json:"url"`
+		}
+		if err == nil {
+			err = json.Unmarshal(line, &v)
+		}
+		if err == nil && !validToolURL(v.URL) {
+			err = errors.New("invalid Copilot tool URL")
+		}
+		ready <- result{v.URL, err}
+	}()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	select {
+	case r := <-ready:
+		if r.err == nil {
+			return c, r.url, nil
+		}
+		c.stop()
+		return nil, "", r.err
+	case <-timer.C:
+		c.stop()
+		return nil, "", errors.New("tool URL timeout")
+	case <-ctx.Done():
+		c.stop()
+		return nil, "", ctx.Err()
+	}
+}
+func validToolURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Path != "/mcp" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	host, port, err := net.SplitHostPort(u.Host)
+	p, e := strconv.Atoi(port)
+	return err == nil && e == nil && host == "127.0.0.1" && p > 0 && p <= 65535
+}

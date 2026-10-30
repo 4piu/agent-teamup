@@ -365,7 +365,7 @@ func TestControlledACPIdleHelperProcess(t *testing.T) {
 			switch request.Method {
 			case "initialize":
 				writeFixtureResult(publicWriter, id, map[string]any{
-					"protocolVersion": 1, "agentInfo": map[string]string{"name": "copilot", "version": PinnedVersion},
+					"protocolVersion": 1, "agentInfo": map[string]string{"name": "copilot", "version": "1.0.105"},
 				})
 			case "session/prompt":
 				if state.Working {

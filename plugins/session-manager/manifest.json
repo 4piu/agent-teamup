@@ -28,6 +28,11 @@
       "subject_namespace": "codex"
     },
     {
+      "adapter_id": "copilot-acp",
+      "adapter_version": "1",
+      "subject_namespace": "copilot"
+    },
+    {
       "adapter_id": "opencode-service",
       "adapter_version": "1",
       "subject_namespace": "opencode"

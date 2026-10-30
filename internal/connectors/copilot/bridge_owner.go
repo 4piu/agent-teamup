@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,29 +15,25 @@ import (
 // One SDK-owned subject per private bridge. The gate serializes setup, not
 // effects or native completion. Identity never comes from a request payload.
 type bridgeOwner struct {
-	mu                  sync.Mutex
-	ctx                 context.Context
-	cancel              context.CancelFunc
-	hello               Hello
-	pins                *connectorchat.PinOwner
-	onPin               func(connectorchat.PinnedMember, bool) error
-	onLand              func(landPayload) error
-	gate                chan struct{}
-	closed              bool
-	active              *bridgeAttachment
-	retired             []*bridgeAttachment
-	operations          sync.WaitGroup
-	drainOnce           sync.Once
-	drained             chan struct{}
-	refusal             error
-	refusalUntil        time.Time
-	currentInstructions []instruction
-	pendingInstructions []instruction
-	instructionsSeen    bool
-	instructionsChanged bool
-	roomPolicy          roomPolicyPresentation
-	factory             func(context.Context, context.Context) (*copilotRoom, error)
-	enroll              func(context.Context, string) (localroom.JoinResult, error)
+	mu           sync.Mutex
+	ctx          context.Context
+	cancel       context.CancelFunc
+	hello        Hello
+	pins         *connectorchat.PinOwner
+	onPin        func(connectorchat.PinnedMember, bool) error
+	onLand       func(landPayload) error
+	gate         chan struct{}
+	closed       bool
+	active       *bridgeAttachment
+	retired      []*bridgeAttachment
+	operations   sync.WaitGroup
+	drainOnce    sync.Once
+	drained      chan struct{}
+	refusal      error
+	refusalUntil time.Time
+	toolPresentation
+	factory func(context.Context, context.Context) (*copilotRoom, error)
+	enroll  func(context.Context, string) (localroom.JoinResult, error)
 }
 
 type bridgeAttachment struct {
@@ -59,6 +54,7 @@ func newBridgeOwner(parent context.Context, hello Hello) *bridgeOwner {
 	ctx, cancel := context.WithCancel(parent)
 	pins, _ := connectorchat.NewPinOwner(connectorchat.PinnedMemberFromContext(parent))
 	o := &bridgeOwner{ctx: ctx, cancel: cancel, hello: hello, pins: pins, gate: make(chan struct{}, 1), drained: make(chan struct{})}
+	o.toolPresentation.decorate = o.decorate
 	o.factory = func(setup, lifetime context.Context) (*copilotRoom, error) {
 		return newCopilotRoomWithSetup(lifetime, setup, hello.ProjectRoot, hello.SessionID, hello.ExpectedRoomID)
 	}
@@ -195,7 +191,10 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 		o.mu.Unlock()
 		return nil, copilotEnrollmentHint(failure)
 	}
-	if err := o.roomPolicy.capture(room); err != nil {
+	o.toolPresentation.mu.Lock()
+	stateErr := o.roomPolicy.capture(room)
+	o.toolPresentation.mu.Unlock()
+	if err := stateErr; err != nil {
 		o.mu.Unlock()
 		_ = room.Close(context.Background())
 		return nil, err
@@ -207,7 +206,9 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 	}
 	o.active = a
 	o.refusal = nil
+	o.toolPresentation.mu.Lock()
 	o.syncInstructionsLocked(value.Instructions)
+	o.toolPresentation.mu.Unlock()
 	a.operations.Add(1)
 	go func() {
 		defer close(a.watchDone)
@@ -241,8 +242,10 @@ func (o *bridgeOwner) retireLocked(a *bridgeAttachment) {
 	if o.active != a {
 		return
 	}
+	o.toolPresentation.mu.Lock()
 	o.syncInstructionsLocked(a.room.Attachment().Instructions)
 	_ = o.roomPolicy.capture(a.room)
+	o.toolPresentation.mu.Unlock()
 	o.active = nil
 	a.room.Fence()
 	if cause := a.room.TerminalCause(); cause != nil {
@@ -312,8 +315,10 @@ func (o *bridgeOwner) join(ctx context.Context, payload json.RawMessage) (any, e
 		if o.active != nil {
 			o.retireLocked(o.active)
 		}
+		o.toolPresentation.mu.Lock()
 		o.currentInstructions, o.pendingInstructions = nil, nil
 		o.instructionsSeen, o.instructionsChanged = false, false
+		o.toolPresentation.mu.Unlock()
 	}
 	if !joined.Replayed {
 		o.refusal = nil
@@ -392,6 +397,8 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 			o.decorate(value)
 			o.mu.Lock()
 			defer o.mu.Unlock()
+			o.toolPresentation.mu.Lock()
+			defer o.toolPresentation.mu.Unlock()
 			if err := presentBridgeOutput(ctx, value); err != nil {
 				return nil, err
 			}
@@ -410,11 +417,13 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 			return nil, err
 		}
 		o.mu.Lock()
+		o.toolPresentation.mu.Lock()
 		if o.active != nil {
 			o.syncInstructionsLocked(o.active.room.Attachment().Instructions)
 		}
 		changed := o.instructionsChanged
 		o.instructionsChanged = false
+		o.toolPresentation.mu.Unlock()
 		o.mu.Unlock()
 		return map[string]any{"changed": changed}, nil
 	case "session.signal":
@@ -443,125 +452,15 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		defer a.operations.Done()
 		return dispatchBridgeOperation(ctx, a.room, method, payload)
 	}
-	switch method {
-	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.message", "chat.send", "chat.leave",
-		"chat.react_add", "chat.react_remove", "chat.reactions",
-		"chat." + connectorchat.ToolQuestionBatchSubmit, "chat." + connectorchat.ToolQuestionBatchWithdraw, "chat." + connectorchat.ToolQuestionBatches:
-	default:
-		if !connectorchat.RoomAdminTool(strings.TrimPrefix(method, "chat.")) || !strings.HasPrefix(method, "chat.") {
-			return nil, connectorchat.ErrUnsupportedToolMethod
-		}
-		if _, err := connectorchat.EncodeRoomAdmin(strings.TrimPrefix(method, "chat."), payload); err != nil {
-			return nil, err
-		}
+	if err := validatePresentedTool(method, payload); err != nil {
+		return nil, err
 	}
-	rendered, mailbox := renderedBridgeMethods[method]
-	if mailbox {
-		// Invalid rendered-tool input never attaches.
-		if err := connectorchat.ValidateRenderedTool(rendered, payload); err != nil {
-			return nil, err
-		}
-	}
-	if method == "chat.leave" {
-		if err := connectorchat.ValidateLeavePayload(payload); err != nil {
-			return nil, err
-		}
-	}
-	admin := connectorchat.RoomAdminTool(strings.TrimPrefix(method, "chat."))
-	var presentation connectorchat.MailboxPresentation
 	a, err := o.borrow(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer a.operations.Done()
-	ctx, resolveSettings := connectorchat.BindOperationSettings(ctx, a.room)
-	if admin {
-		policy, err := a.room.PresentationSettings(ctx)
-		if err != nil {
-			return nil, err
-		}
-		presentation = connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: func(text string) (int, error) { return bridgeResultSize(text) }, ResolveSettings: resolveSettings}
-	}
-	if err := a.room.closedErr(); err != nil {
-		return nil, copilotEnrollmentHint(err)
-	}
-	if !admin {
-		presentation, err = a.room.resultPresentation(ctx)
-		presentation.ResolveSettings = resolveSettings
-		if err != nil {
-			return nil, err
-		}
-	}
-	var base connectorchat.RenderedMailbox
-	if mailbox {
-		if base, err = a.room.mailboxTool(ctx, rendered, payload); err != nil {
-			return nil, err
-		}
-	} else {
-		value, err := dispatchBridgeOperation(ctx, a.room, method, payload)
-		if err != nil {
-			return nil, err
-		}
-		o.decorate(value)
-		if base, err = connectorchat.RenderMailboxReceipt(value, presentation); err != nil {
-			return nil, err
-		}
-	}
-	if method == "chat.status" {
-		if lines := a.room.RecentProblems(); len(lines) > 0 {
-			base.Text += "\n\nRecent problems:\n" + strings.Join(lines, "\n")
-			base.EncodedBytes, err = presentation.EncodedSize(base.Text)
-			if err != nil {
-				return nil, err
-			}
-			if base.EncodedBytes > presentation.MaxBytes && !base.Oversized {
-				base.Oversized = true
-				base.Text = "[oversized result: exceeds max_tool_result_bytes; returned whole]\n" + base.Text
-				base.EncodedBytes, err = presentation.EncodedSize(base.Text)
-				if err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-	// A concurrent event or replacement may be newer than this result. Add
-	// pending changes only where they fit, and clear only those presented.
-	// Selection and consumption share one critical section (decoration is
-	// pure measurement), so concurrent results never present one change twice.
-	o.mu.Lock()
-	if o.active == a {
-		o.syncInstructionsLocked(a.room.Attachment().Instructions)
-	}
-	if err := o.roomPolicy.capture(a.room); err != nil {
-		o.mu.Unlock()
-		return nil, err
-	}
-	result := base
-	if !base.RoomPolicyRead {
-		var withPolicy connectorchat.RenderedMailbox
-		withPolicy, err = connectorchat.DecorateRoomInstructions(base, o.roomPolicy.pending, presentation)
-		if err == nil {
-			result, err = connectorchat.DecorateMailboxInstructions(withPolicy, o.pendingInstructions, presentation)
-		}
-		if err == nil {
-			result, err = connectorchat.DecorateBuildNotice(result, a.room, presentation)
-		}
-	}
-
-	if err != nil {
-		o.mu.Unlock()
-		return nil, err
-	}
-	if err := presentBridgeOutput(ctx, result.Text); err != nil {
-		o.mu.Unlock()
-		return nil, err
-	}
-	o.roomPolicy.consume(a.room, result.PresentedRoomInstructions)
-	connectorchat.ConsumePresentedBuildNotice(a.room, result.PresentedBuildNotice)
-	o.consumeSelectedLocked(result.PresentedInstructions)
-	o.mu.Unlock()
-	connectorchat.ReportMailboxSeen(ctx, a.room, result)
-	return result.Text, nil
+	return runPresentedTool(ctx, a.room, &o.toolPresentation, method, payload)
 }
 
 func validateCopilotSignal(kind, errorType string) error {
@@ -575,61 +474,6 @@ func validateCopilotSignal(kind, errorType string) error {
 		}
 	}
 	return errors.New("unsupported Copilot native signal")
-}
-
-func (o *bridgeOwner) syncInstructionsLocked(current []instruction) {
-	previous := map[string]instruction{}
-	present := map[string]bool{}
-	for _, v := range o.currentInstructions {
-		previous[v.ChannelID] = v
-	}
-	queue := func(v instruction) {
-		for i, p := range o.pendingInstructions {
-			if p.ChannelID == v.ChannelID {
-				o.pendingInstructions[i] = v
-				return
-			}
-		}
-		o.pendingInstructions = append(o.pendingInstructions, v)
-	}
-	for _, v := range current {
-		present[v.ChannelID] = true
-		if old, ok := previous[v.ChannelID]; !ok || old != v {
-			queue(v)
-			if o.instructionsSeen {
-				o.instructionsChanged = true
-			}
-		}
-	}
-	for _, v := range o.currentInstructions {
-		if !present[v.ChannelID] {
-			queue(instruction{ChannelID: v.ChannelID, Revision: v.Revision, Removed: true})
-			o.instructionsChanged = true
-		}
-	}
-	o.currentInstructions = append([]instruction(nil), current...)
-	o.instructionsSeen = true
-}
-
-// consumeSelectedLocked removes pending updates that a partial read
-// presented: the same channel and removal state at the same revision and
-// text, or a newer revision. Channels it did not show stay pending.
-func (o *bridgeOwner) consumeSelectedLocked(shown []instruction) {
-	kept := o.pendingInstructions[:0]
-	for _, update := range o.pendingInstructions {
-		presented := false
-		for _, value := range shown {
-			if value.ChannelID == update.ChannelID && value.Removed == update.Removed && value.Revision >= update.Revision &&
-				(value.Revision > update.Revision || value.Text == update.Text) {
-				presented = true
-				break
-			}
-		}
-		if !presented {
-			kept = append(kept, update)
-		}
-	}
-	o.pendingInstructions = kept
 }
 
 func (o *bridgeOwner) decorate(result any) {

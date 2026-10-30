@@ -323,14 +323,22 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		return ExitOK
 	}
-	if len(args) == 3 && args[0] == "hold" && args[1] == "--session-id" {
+	if len(args) == 2 && args[0] == "mcp" && args[1] == "--managed" {
+		launch, err := managedlink.FromEnvironment(os.Getenv, "copilot", func(s string) bool {
+			return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(s)
+		})
+		token := os.Getenv("TEAMUP_MANAGED_HTTP_TOKEN")
+		if err != nil || launch == nil || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(token) {
+			return usageError(stderr, "Managed Copilot needs the host's launch environment.")
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := copilot.RunManagedHold(ctx, stdin, stdout, args[2]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
-			return commandError(stderr, "hold managed Copilot connector", err)
+		if err := copilot.RunManagedMCP(ctx, stdout, *launch, token); err != nil && !errors.Is(err, context.Canceled) {
+			return commandError(stderr, "run Copilot connector", err)
 		}
 		return ExitOK
 	}
+
 	return connectorHarnessUsage(stderr, "copilot")
 }
 

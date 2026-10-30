@@ -21,6 +21,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/managedlink"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencodeadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -83,6 +84,10 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			}
 			return &codexadapter.Adapter{Executable: binary, Project: d.Workspace}
 		}
+		factories[config.CopilotAdapterID] = func() adapter.Adapter {
+			d := current.Load()
+			return &copilotadapter.Adapter{Executable: d.CopilotBinary, Project: d.Workspace}
+		}
 		factories[config.OpenCodeAdapterID] = func() adapter.Adapter {
 			d := current.Load()
 			return &opencodeadapter.Adapter{Executable: d.OpenCodeBinary, Project: d.Workspace}
@@ -115,6 +120,9 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 				if a.Executable == "" {
 					a.Executable = "codex"
 				}
+			}
+			if a, ok := app.(*copilotadapter.Adapter); ok {
+				a.Executable = current.Load().CopilotBinary
 			}
 			if a, ok := app.(*opencodeadapter.Adapter); ok {
 				a.Executable = current.Load().OpenCodeBinary
@@ -479,6 +487,8 @@ func appName(id string) string {
 		return "Claude Code"
 	case config.CodexAdapterID:
 		return "Codex"
+	case config.CopilotAdapterID:
+		return "Copilot"
 	case config.OpenCodeAdapterID:
 		return "OpenCode"
 	}

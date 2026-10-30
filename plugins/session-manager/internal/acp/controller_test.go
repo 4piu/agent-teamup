@@ -24,7 +24,7 @@ func TestControllerCreateLoadPromptPermissionAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if capabilities.ProtocolVersion != 1 || capabilities.AgentName != "copilot" || capabilities.AgentVersion != PinnedVersion || !capabilities.LoadSession || !capabilities.HTTPMCP || !capabilities.SSEMCP || !capabilities.CloseSession || !capabilities.ListSessions {
+	if capabilities.ProtocolVersion != 1 || capabilities.AgentName != "copilot" || capabilities.AgentVersion != "1.0.105" || !capabilities.LoadSession || !capabilities.HTTPMCP || !capabilities.SSEMCP || !capabilities.CloseSession || !capabilities.ListSessions {
 		t.Fatalf("capabilities = %#v", capabilities)
 	}
 	server := fixtureServer()
@@ -84,7 +84,7 @@ func TestControllerRejectsUnsafeSessionInputBeforeWrite(t *testing.T) {
 		servers []MCPServer
 	}{
 		{"relative cwd", ".", []MCPServer{fixtureServer()}},
-		{"no server", t.TempDir(), nil},
+		{"too many servers", t.TempDir(), make([]MCPServer, 9)},
 		{"non-loopback", t.TempDir(), []MCPServer{{Type: "http", Name: "teamup", URL: "http://localhost:1/mcp", Headers: []HTTPHeader{{Name: "Authorization", Value: "Bearer x"}}}}},
 		{"no auth header", t.TempDir(), []MCPServer{{Type: "http", Name: "teamup", URL: "http://127.0.0.1:1/mcp"}}},
 	} {
@@ -172,7 +172,7 @@ func TestACPHelperProcess(t *testing.T) {
 		case "initialize":
 			writeFixtureResult(writer, id, map[string]any{
 				"protocolVersion": 1,
-				"agentInfo":       map[string]string{"name": "copilot", "version": PinnedVersion},
+				"agentInfo":       map[string]string{"name": "copilot", "version": "1.0.105"},
 				"agentCapabilities": map[string]any{
 					"loadSession": true, "mcpCapabilities": map[string]bool{"http": true, "sse": true},
 					"sessionCapabilities": map[string]any{"close": map[string]any{}, "list": map[string]any{}},
