@@ -62,6 +62,10 @@ func p62Env(base []string, codexHome string) []string {
 	return append(out, "CODEX_HOME="+codexHome)
 }
 
+// p62RoomHook lets another slice's cases add to the room's host section and
+// templates before the room starts (P6-3 adds the OpenCode binary and template).
+var p62RoomHook func(f *fixture, r *p62Room, section, templates map[string]any)
+
 func newP62Room(t *testing.T) *p62Room {
 	t.Helper()
 	realCodex, err := exec.LookPath("codex")
@@ -93,13 +97,18 @@ func newP62Room(t *testing.T) *p62Room {
 	if err := os.WriteFile(filepath.Join(r.wrapper, "real-codex"), []byte(realCodex), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	section, _ := json.Marshal(map[string]any{"claude_binary": filepath.Join(r.claudeDir, "claude"), "codex_binary": filepath.Join(r.wrapper, "codex")})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
-	tpl, _ := json.Marshal(map[string]any{
+	sectionDoc := map[string]any{"claude_binary": filepath.Join(r.claudeDir, "claude"), "codex_binary": filepath.Join(r.wrapper, "codex")}
+	templateDoc := map[string]any{
 		"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": "sonnet", "reasoning_effort": "medium"},
 		"codex-worker": map[string]any{"adapter": "codex-app-server", "sandbox": "read-only", "approval_policy": "never",
 			"base_instructions": "You are a Teamup test worker. Answer exactly what a message asks and nothing more."},
-	})
+	}
+	if p62RoomHook != nil {
+		p62RoomHook(f, r, sectionDoc, templateDoc)
+	}
+	section, _ := json.Marshal(sectionDoc)
+	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	tpl, _ := json.Marshal(templateDoc)
 	f.writeCfg("templates.json", string(tpl))
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
@@ -158,6 +167,9 @@ type p62Adapter struct {
 		Conversation string `json:"conversation"`
 		Folder       string `json:"folder"`
 	} `json:"candidates"`
+	RemoveOptions []string `json:"remove_options"`
+	DefaultModel  string   `json:"default_model"`
+	DefaultEffort string   `json:"default_effort"`
 }
 
 func (r *p62Room) adapters() map[string]p62Adapter {
