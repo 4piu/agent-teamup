@@ -142,6 +142,7 @@ const dialog=await add(page, "add_existing");await select(dialog,"Template").sel
 test("P6 R-46a: a refused choices read retries after 5 seconds with its form intact",async({page,request})=>{
 // R-46a dialog reads only; startup config consumers complete before injection.
 // Dave msg_fe9rzqtqdfjzdax6p02bhamaj8; original four-read failure retained.
+// Alice confirms this precondition in msg_pbpqe5nqstht0apy9pj4cpyebw.
 await loadDemo(page);
 await page.getByRole("button",{name:"Add agent",exact:true}).click();
 await expect(page.getByRole("menu")).toBeVisible();
@@ -150,6 +151,7 @@ await page.route(url=>url.pathname.endsWith("/api/v1/config"),route=>{reads++;re
 await page.getByRole("menuitem",{name:"Create agent",exact:true}).click();
 const dialog=page.getByRole("dialog",{name:"Create agent",exact:true});
 await expect(dialog.getByRole("status")).toHaveText("Couldn't load the agent choices. Trying again…");
+expect(reads).toBe(1);
 await page.waitForTimeout(800);expect(reads).toBe(1);
 refuse=false;await expect(select(dialog,"Template")).toHaveValue("claude",{timeout:7000});expect(reads).toBe(2);
 });
