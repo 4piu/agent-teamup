@@ -158,10 +158,11 @@ func assertClaudeDiagnosticState(t *testing.T, output, installState string) {
 		if connector.AdapterID != claude.AdapterID {
 			continue
 		}
+		// P4f / P6-1: the diagnostic wake-route evidence is retired. The
+		// profile reports landing verified and carries no native routes
+		// (dev-notes b5b112c).
 		if connector.InstallState != installState ||
-			!strings.Contains(connector.EvidenceStatus, "no live wake-up run") || len(connector.NativeRoutes) != 3 ||
-			connector.NativeRoutes[0].Route != claude.CompatibilityMethodID || connector.NativeRoutes[1].Route != claude.QueueMethodID ||
-			connector.NativeRoutes[2].Route != claude.SessionMessageMethodID {
+			connector.EvidenceStatus != "landing verified (P4a-2, P6-1)" || len(connector.NativeRoutes) != 0 {
 			t.Fatalf("Claude diagnostics = %+v", connector)
 		}
 		return
