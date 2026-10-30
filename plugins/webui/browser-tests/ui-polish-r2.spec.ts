@@ -106,7 +106,12 @@ test("C-4: General has no help text, and its options explain themselves", async 
   await load(page, false);
   const panel = await settingsTab(page, "General");
   await expect(panel.getByRole("radio", {name: "System", exact: true})).toBeVisible();
-  await expect(panel.locator(".ui-form-help")).toHaveCount(0);
+  // P7 R-1/R-9: Room entry meanings and display-name help remain.
+  for (const name of ["Appearance", "Notifications", "Messages"]) {
+    const section=panel.locator("section.ui-form-section").filter({has:page.getByRole("heading",{name,exact:true})});
+    await expect(section).toHaveCount(1);
+    await expect(section.locator(".ui-form-help")).toHaveCount(0);
+  }
   const labelsOf = (group: string) => panel.getByRole("radiogroup", {name: group, exact: true}).getByRole("radio").evaluateAll((radios) => radios.map((radio) => radio.closest("label")!.textContent!.trim()));
   expect(await labelsOf("Theme")).toEqual(["System", "Light", "Dark"]);
   expect((await labelsOf("Managed agents after server restart")).map((label) => label.replace(" (default)", ""))).toEqual(["Keep agents stopped", "Restart agents that were running", "Restart all unpaused agents"]);

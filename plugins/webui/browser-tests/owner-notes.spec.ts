@@ -33,7 +33,7 @@ test("the top bar shows no project ID or connection dot, and connection changes 
   await expect(page.locator(".topbar")).not.toContainText("prj_");
   const connection = page.locator(".connection");
   await expect(connection).toHaveClass(/visually-hidden/);
-  await expect(connection).toHaveText("Connected");
+  await expect(connection).toHaveText("");
   await expect(page.locator(".topbar .status-dot")).toHaveCount(0);
   await expect(page.getByRole("button", {name: "Settings"})).toHaveAttribute("data-tooltip", "Settings");
 });
@@ -42,11 +42,11 @@ test("a lost connection is one notice in the page flow above the messages, never
   await loadDemo(page);
   await request.post(`${mock}/test/core-down`);
   const notice = page.locator(".ui-notice-stack .ui-alert");
-  await expect(notice).toContainText("Disconnected", {timeout: 15_000});
+  await expect(notice).toContainText("Lost the live connection. Reconnecting…", {timeout: 15_000});
   expect(await notice.evaluate((element) => getComputedStyle(element).position)).toBe("static");
   const box = (await notice.boundingBox())!;
   expect((await page.locator("#message-scroller").boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
-  await expect(page.getByRole("button", {name: "Retry", exact: true})).toHaveCount(1);
+  await expect(notice.getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);
   await request.post(`${mock}/test/core-up`);
 });
 

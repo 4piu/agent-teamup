@@ -138,9 +138,11 @@ test("Reply is one direct click; Send shows a spinner, not a notice, while sendi
   // Hold the send so its in-flight state is visible.
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/v1/messages", async (route) => { if (route.request().method() === "POST") await held; return route.continue(); });
+  let intercepted = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/messages"), async (route) => { if (route.request().method() === "POST") {intercepted++; await held;} return route.continue(); });
   await page.getByRole("textbox", {name: "Message"}).fill("Spinner check");
   await page.getByRole("button", {name: "Send message"}).click();
+  await expect.poll(()=>intercepted).toBe(1);
   await expect(page.getByRole("button", {name: "Sending…"})).toBeDisabled();
   await expect(page.locator(".composer .notice")).toHaveCount(0);
   release();

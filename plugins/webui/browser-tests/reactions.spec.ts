@@ -152,6 +152,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   snapshot.channels[0] = {...snapshot.channels[0], status: "archived", archived_at: "2026-10-15T01:00:00Z"};
   snapshot.through_sequence++;
   await request.post(`${mock}/test/snapshot`, {data: snapshot});
+  await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.updated",resource_type:"channel",resource_id:snapshot.channels[0].id}});
   await expect(chip(page)).toBeDisabled();
   if (await touchDevice(page)) {
     // On touch the archived message's sheet offers no Add reaction.

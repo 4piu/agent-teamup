@@ -4,7 +4,7 @@ async function fixture(page:Page,p=prefix){return (await page.request.get(`${moc
 async function pair(page:Page,name="My browser",p=prefix){
  const state=await fixture(page,p);await page.goto(`${mock}${p}`);
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);
- await page.getByRole("button",{name:"Verify",exact:true}).click();
+ await page.getByRole("button",{name:"Pair browser",exact:true}).click();
  await page.getByRole("textbox",{name:"Browser name",exact:true}).fill(name);
  await page.getByRole("button",{name:"Save and continue",exact:true}).click();
  await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");return state;
@@ -14,7 +14,7 @@ async function visibility(page:Page,value:"hidden"|"visible"){await page.evaluat
 test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 test("public entry pairs once and returns with only a locator, no legacy request or bearer storage",async({page})=>{
  const paths:string[]=[];page.on("request",request=>paths.push(new URL(request.url()).pathname));
- await page.goto(`${mock}${prefix}#old-secret`);await expect(page.getByRole("button",{name:"Verify",exact:true})).toBeVisible();
+ await page.goto(`${mock}${prefix}#old-secret`);await expect(page.getByRole("button",{name:"Pair browser",exact:true})).toBeVisible();
  expect(paths.some(path=>path.includes("/api/")||path.endsWith("/bootstrap"))).toBe(false);expect(new URL(page.url()).hash).toBe("");
  const state=await pair(page);const path=new URL(page.url()).pathname;expect(path).toBe(prefix);
  const storage=await page.evaluate(()=>({local:{...localStorage},session:{...sessionStorage},cookies:document.cookie}));
@@ -38,8 +38,8 @@ test("two browsers rename, conflict, revoke another browser and self-revoke",asy
 test("uncertain pair does not resubmit and retains exact manual repair",async({page})=>{
  await page.goto(`${mock}${prefix}`);const state=await fixture(page);let attempts=0;
  await page.route("**/pair",async route=>{attempts++;await route.fetch();await route.abort("failed");});
- await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Verify",exact:true}).click();
- await expect(page.getByRole("alert")).toHaveText("Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);await expect(page.getByRole("button",{name:"Verify",exact:true})).toBeEnabled();expect(attempts).toBe(1);
+ await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Pair browser",exact:true}).click();
+ await expect(page.getByRole("alert")).toHaveText("Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);await expect(page.getByRole("button",{name:"Pair browser",exact:true})).toBeEnabled();expect(attempts).toBe(1);
 });
 test("visible return gates acknowledgments, resync and uploads behind activation while retaining draft",async({page})=>{
  await pair(page);
@@ -84,7 +84,7 @@ test("stale remembered path and wrong-project proof stay manual without activati
 test("unavailable storage gives honest manual pairing and in-memory continuation",async({page})=>{
  await page.addInitScript(()=>Object.defineProperty(window,"localStorage",{configurable:true,get(){throw new DOMException("blocked","SecurityError");}}));
  const state=await fixture(page);await page.goto(`${mock}${prefix}`);await expect(page.getByRole("alert")).toHaveText("Browser storage is unavailable. Enter the current code to pair.");
- await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Verify",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Manual browser");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await expect(page.getByRole("status").filter({hasText:"reloading may require pairing again"})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
+ await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Pair browser",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Manual browser");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await expect(page.getByRole("status").filter({hasText:"reloading may require pairing again"})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
 });
 test("rapid hidden returns coalesce into one activation and never remount the draft or show the overlay (AT-122 A1)",async({page})=>{
  await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Same draft node");const identity=await draft.elementHandle();

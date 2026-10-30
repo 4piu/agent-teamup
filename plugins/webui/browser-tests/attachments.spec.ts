@@ -118,9 +118,11 @@ test("a file over the old proxy JSON cap uploads with request progress", async (
   await picker(page).setInputFiles({name: "large.bin", mimeType: "application/octet-stream", buffer: Buffer.alloc(9 * 1024 * 1024, 97)});
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/v1/messages", async (route) => { const response = await route.fetch(); await gate; await route.fulfill({response}); });
+  let intercepted = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/messages"), async (route) => { if(route.request().method()!=="POST")return route.continue();intercepted++; const response = await route.fetch(); await gate; await route.fulfill({response}); });
   try {
     await send(page);
+    await expect.poll(()=>intercepted).toBe(1);
     await expect(page.getByRole("progressbar", {name: "Upload progress"})).toBeVisible();
     release();
     await expect(page.locator('[data-message-id="msg_upload_1"] .attachment-item')).toContainText("9 MB");
@@ -274,7 +276,7 @@ test("byte totals above the JavaScript integer range retain their exact decimal 
   await request.post(`${mock}/test/attachments`, {data: {entries}});
   await load(page);
   const panel = await settings(page);
-  await expect(panel.locator('[title="9007199254740993 bytes"]')).toHaveText("2 files · 8.0 PiB");
+  await expect(panel.locator('[title="9007199254740993 bytes"]')).toHaveText("2 files · 8 PB");
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

@@ -8,7 +8,7 @@ test("one raw code verification precedes naming and retains the ordinary URL thr
   await expect(page.getByRole("textbox", {name:"Browser name",exact:true})).toHaveCount(0);
   await code.fill(state.code.toLowerCase());await expect(code).toHaveValue(state.code.toLowerCase());
   expect((await fixture(request)).view.clients).toHaveLength(0);
-  await page.getByRole("button", {name:"Verify",exact:true}).click();
+  await page.getByRole("button", {name:"Pair browser",exact:true}).click();
   const name = page.getByRole("textbox", {name:"Browser name",exact:true});await expect(name).toBeFocused();
   expect(new URL(page.url()).pathname).toBe(prefix);expect((await fixture(request)).view.clients).toHaveLength(1);
   await name.fill("My verified browser");await page.getByRole("button", {name:"Save and continue",exact:true}).click();
@@ -26,7 +26,7 @@ for (const theme of ["light","dark"] as const) test(`code and verified device na
   await page.setViewportSize({width:info.project.name === "phone" ? 320 : 1280,height:700});await page.emulateMedia({colorScheme:theme});
   const state = await fixture(request);await page.goto(`${mock}${prefix}`);
   await page.getByRole("textbox", {name:"Enter code",exact:true}).focus();await page.screenshot({path:info.outputPath(`code-${theme}.png`)});
-  await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Verify",exact:true}).click();
+  await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Pair browser",exact:true}).click();
   await expect(page.getByRole("textbox", {name:"Browser name",exact:true})).toBeFocused();await page.screenshot({path:info.outputPath(`name-${theme}.png`)});
   await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   expect(new URL(page.url()).pathname).toBe(prefix);
@@ -35,7 +35,7 @@ for (const theme of ["light","dark"] as const) test(`code and verified device na
 test("denied explicit legacy entry shows the public address throughout repair and verified naming", async ({page, request}) => {
   const state = await fixture(request);await page.goto(`${mock}${state.path}`);
   await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
-  await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Verify",exact:true}).click();
+  await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Pair browser",exact:true}).click();
   await expect(page.getByRole("textbox", {name:"Browser name",exact:true})).toBeFocused();expect(new URL(page.url()).pathname).toBe(prefix);
   expect((await fixture(request)).view.clients).toHaveLength(1);
   await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
@@ -62,14 +62,14 @@ for (const failure of ["getter","setItem"] as const) test(`explicit trusted entr
   expect((await fixture(page.request)).view.clients).toHaveLength(1);
 });
 test("remembered public entry retries a lost proof without offering another pair", async ({page}) => {
-  const state = await fixture(page.request);await page.goto(`${mock}${prefix}`);await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Verify",exact:true}).click();await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+  const state = await fixture(page.request);await page.goto(`${mock}${prefix}`);await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Pair browser",exact:true}).click();await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   let proofs=0,pairs=0;page.on("request",request=>{const path=new URL(request.url()).pathname;if(path.endsWith("/pair"))pairs++;});
   await page.route("**/browser-session",async route=>{if(++proofs===1)await route.abort("failed");else await route.continue();});
   await page.reload();await expect(page.getByRole("button",{name:"Try again",exact:true})).toBeVisible();await expect(page.getByRole("textbox",{name:"Enter code",exact:true})).toHaveCount(0);expect(new URL(page.url()).pathname).toBe(prefix);expect(proofs).toBe(1);expect(pairs).toBe(0);
   await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");expect(proofs).toBe(2);expect(pairs).toBe(0);expect(new URL(page.url()).pathname).toBe(prefix);
 });
 test("a definitive retry denial leaves proof-only mode for current-code pairing", async ({page}) => {
-  const state = await fixture(page.request);await page.goto(`${mock}${prefix}`);await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Verify",exact:true}).click();await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
+  const state = await fixture(page.request);await page.goto(`${mock}${prefix}`);await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Pair browser",exact:true}).click();await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   let proofs=0,pairs=0;page.on("request",request=>{if(new URL(request.url()).pathname.endsWith("/pair"))pairs++;});await page.route("**/browser-session",async route=>{if(++proofs===1)await route.abort("failed");else await route.fulfill({status:401,contentType:"application/json",body:JSON.stringify({error:{message:"Pair this browser again."}})});});
   await page.reload();await expect(page.getByRole("button",{name:"Try again",exact:true})).toBeVisible();await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.getByRole("textbox",{name:"Enter code",exact:true})).toBeVisible();await expect(page.getByRole("button",{name:"Try again",exact:true})).toHaveCount(0);expect(new URL(page.url()).pathname).toBe(prefix);expect(proofs).toBe(2);expect(pairs).toBe(0);
 });
@@ -82,6 +82,6 @@ test("explicit authenticated entry retries its lost proof at the public address 
 });
 test("post-pair proof loss retries the receipt without a second pair and reaches naming", async ({page}) => {
   const state=await fixture(page.request);let proofs=0,pairs=0;page.on("request",request=>{if(new URL(request.url()).pathname.endsWith("/pair"))pairs++;});await page.route("**/browser-session",async route=>{if(++proofs===1)await route.abort("failed");else await route.continue();});
-  await page.goto(`${mock}${prefix}`);await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Verify",exact:true}).click();await expect(page.getByRole("button",{name:"Try again",exact:true})).toBeVisible();expect(proofs).toBe(1);expect(pairs).toBe(1);expect((await fixture(page.request)).view.clients).toHaveLength(1);
+  await page.goto(`${mock}${prefix}`);await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Pair browser",exact:true}).click();await expect(page.getByRole("button",{name:"Try again",exact:true})).toBeVisible();expect(proofs).toBe(1);expect(pairs).toBe(1);expect((await fixture(page.request)).view.clients).toHaveLength(1);
   await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.getByRole("textbox",{name:"Browser name",exact:true})).toBeFocused();expect(proofs).toBe(2);expect(pairs).toBe(1);expect(new URL(page.url()).pathname).toBe(prefix);
 });

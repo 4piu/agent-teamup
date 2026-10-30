@@ -177,7 +177,7 @@ test("Mentions handles empty, error Retry, paging, live refresh, and opening", a
   await request.post(`${mock}/test/mention-pages`, {data: {fail_reads: 1}});
   const snap = await (await request.get(`${mock}/test/snapshot`)).json(); snap.through_sequence++;
   await request.post(`${mock}/test/snapshot`, {data: snap});
-  await expect(page.getByRole("alert")).toContainText("mentions unavailable");
+  await expect(page.getByRole("alert")).toContainText("The room had a problem with this. Try again; if it keeps happening, restart the room.");
   await page.getByRole("button", {name: "Retry"}).click();
   await expect(page.getByText("No one has mentioned you yet.")).toBeVisible();
 

@@ -100,6 +100,8 @@ test("T-2 a sidebar-order failure keeps the default order, shows one warning and
   await page.route("**/sidebar-order", route => route.request().method() === "GET" && ++reads === 1
     ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw order cause"}}}) : route.continue());
   await connected(page);
+  const drawer = page.getByRole("button", {name: "Channels", exact: true});
+  if (await drawer.isVisible() && await drawer.getAttribute("aria-expanded") !== "true") await drawer.click();
   await expect(page.locator(".channel-button").first()).toBeVisible();
   await refreshStale(page);
 });
@@ -153,7 +155,7 @@ test("T-4 a failed Retry exact request reports its plain error beside the retry"
   const retry = page.getByRole("button", {name: "Retry exact request", exact: true});
   await expect(retry).toBeVisible();
   let retries = 0;
-  await page.route("**/api/v1/messages", route => {
+  await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => {
     if (route.request().method() !== "POST") return route.continue();
     retries++;
     return route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw retry cause"}}});
@@ -209,11 +211,13 @@ for (const failure of visibleFailures) test(`T-7 ${failure.name} uses only its r
   const warnings: string[] = [];
   page.on("console", message => { if (message.type() === "warning") warnings.push(message.text()); });
   await connected(page);
-  await page.route("**/api/v1/messages", route => route.request().method() === "POST" ? route.fulfill({status: failure.status,
+  let intercepted = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => {if(route.request().method() !== "POST") return route.continue();intercepted++;return route.fulfill({status: failure.status,
     headers: {"X-Teamup-Proxy-Admission": "not-sent"}, contentType: "application/json",
-    body: JSON.stringify({error: {code: failure.code, message: failure.message ?? `fixture_secret raw cause ${failure.status}`, details: failure.details}})}) : route.continue());
+    body: JSON.stringify({error: {code: failure.code, message: failure.message ?? `fixture_secret raw cause ${failure.status}`, details: failure.details}})});});
   await page.getByRole("textbox", {name: "Message", exact: true}).fill(`Show the ${failure.name} failure`);
   await page.getByRole("button", {name: "Send message", exact: true}).click();
+  await expect.poll(() => intercepted).toBe(1);
   const error = page.locator(".composer").getByRole("alert");
   await expect(error).toContainText(failure.expected);
   await expect(error).not.toContainText(raw);
@@ -221,15 +225,22 @@ for (const failure of visibleFailures) test(`T-7 ${failure.name} uses only its r
   await expect.poll(() => warnings.some(value => value.includes(failure.message ?? "fixture_secret"))).toBe(true);
 });
 
-test("T-7 an unreadable reply uses only the reviewed server-problem sentence", async ({page}) => {
+test("T-7 an unreadable reply keeps the exact request and retries without a duplicate key", async ({page}) => {
   await connected(page);
-  await page.route("**/api/v1/messages", route => route.request().method() === "POST" ? route.fulfill({status: 200,
-    contentType: "application/json", body: "{not valid json"}) : route.continue());
+  const keys:string[]=[];
+  await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => {
+    if(route.request().method()!=="POST")return route.continue();
+    keys.push(route.request().headers()["idempotency-key"]);
+    return keys.length===1 ? route.fulfill({status:200,contentType:"application/json",body:"{not valid json"}) : route.continue();
+  });
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Show the unreadable-reply failure");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
-  const error = page.locator(".composer").getByRole("alert");
-  await expect(error).toContainText("The room had a problem with this. Try again; if it keeps happening, restart the room.");
-  await expect(error).not.toContainText(raw);
+  await expect.poll(()=>keys.length).toBe(1);
+  const status=page.locator(".composer").getByRole("status").filter({hasText:"The message may have been sent."});
+  await expect(status).toContainText("The message may have been sent. Retry sends the same message; it won't arrive twice.");
+  await expect(status).not.toContainText(raw);
+  await page.locator(".composer").getByRole("button", {name:"Retry",exact:true}).click();
+  await expect.poll(()=>keys.length).toBe(2);expect(keys[1]).toBe(keys[0]);expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
 });
 
 test("T-7 an invalid stream document shows only the reconnecting sentence", async ({page, request}) => {
@@ -248,12 +259,13 @@ test("T-8 Disconnected hides an unresolved stale notice, and reconnect without a
   await connected(page);
   await expect(staleNotice(page)).toBeVisible();
   await request.post(`${origin()}/test/core-down`);
-  const disconnected = page.getByRole("alert").filter({hasText: "Disconnected."});
+  const disconnected = page.getByRole("alert").filter({hasText: "Lost the live connection. Reconnecting…"});
   await expect(disconnected).toBeVisible();
   await expect(staleNotice(page)).toBeHidden();
   await request.post(`${origin()}/test/core-up`);
-  await disconnected.getByRole("button", {name: /Reconnect|Try again|Retry/}).click();
-  await expectPageConnected(page);
+  await expect(disconnected.getByRole("button", {name: /Reconnect|Try again|Retry/})).toHaveCount(0);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 11000});
+  await expect(disconnected).toHaveCount(0);
   await expect(staleNotice(page)).toBeVisible();
   failInbox = false;
   await refreshStale(page);

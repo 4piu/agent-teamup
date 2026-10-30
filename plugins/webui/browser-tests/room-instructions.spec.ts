@@ -33,14 +33,14 @@ for(const theme of ["light","dark"]){
   await policy.screenshot({path:info.outputPath("default.png")});await page.screenshot({path:info.outputPath("settings-frame.png")});
   await edit(page);await expect(save(page)).toHaveCount(0);await expect(editor(page).getByRole("button",{name:"Cancel",exact:true})).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(0);
   await edit(page);await draft(page).press("End");await draft(page).press("Enter");await expect(editor(page)).toBeVisible();expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(0);await draft(page).fill("All channels: preserve exact text.\n  Policy 🚀  ");await expect(save(page)).toBeVisible();await save(page).click();
-  await expect(save(page)).toHaveCount(0);await expect(draft(page)).toHaveValue("All channels: preserve exact text.\n  Policy 🚀  ");await expect(policy).not.toContainText(/Revision/);
+  await expect(save(page)).toHaveCount(0);await expect(draft(page)).toHaveValue("All channels: preserve exact text.\n  Policy 🚀  ");await expect(policy).toContainText("Revision 2");
   expect((await calls(page)).filter(c=>c.method==="PUT").at(-1)!.body!.expected_revision).toBe(1);
   const snapshot=await(await page.request.get(origin()+"/test/snapshot")).json();expect(snapshot.instructions[0].text).toBe("Coordinate clearly.");
   await edit(page);await expect(editor(page).getByRole("button",{name:"Clear",exact:true})).toHaveCount(0);await draft(page).fill("");await expect(draft(page)).toHaveValue("");await expect(editor(page).getByRole("button",{name:"Clear",exact:true})).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);
   await fit(page);await editor(page).screenshot({path:info.outputPath("clear-draft.png")});await save(page).click();await expect(save(page)).toHaveCount(0);await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
   await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();await expect(draft(page)).toHaveValue("");await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
   await page.request.post(origin()+"/test/room-instructions",{data:{value:{text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},notify:false}});
-  await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();await expect(draft(page)).toHaveAttribute("placeholder","Not yet set");await policy.screenshot({path:info.outputPath("uninitialized.png")});
+  await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();await expect(draft(page)).toHaveAttribute("placeholder","Not yet set");await expect(policy).toContainText("Revision 0");await policy.screenshot({path:info.outputPath("uninitialized.png")});
   await edit(page);await draft(page).fill("First human policy");await save(page).click();await expect(save(page)).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT").at(-1)!.body!.expected_revision).toBe(0);
  });
  test("a remote update refreshes an unedited box and is reviewed explicitly against an edited draft",async({page},info)=>{
@@ -48,23 +48,26 @@ for(const theme of ["light","dark"]){
   await edit(page);await remote(page,"Remote early",2);
   await expect(draft(page)).toHaveValue("Remote early");await expect(editor(page).getByRole("region",{name:"Review current room instructions"})).toHaveCount(0);await expect(save(page)).toHaveCount(0);
   await draft(page).fill("My draft");await remote(page,"Remote " + "long-policy-".repeat(80),3);
-  await expect(editor(page).getByRole("region",{name:"Review current room instructions"})).toBeVisible();await expect(draft(page)).toHaveValue("My draft");
+  await expect(editor(page)).toContainText("Changed elsewhere. Your edit is kept. Reload to see the new value.");await expect(draft(page)).toHaveValue("My draft");
   await fit(page);
   expect(await page.locator(".room-policy").evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);await editor(page).screenshot({path:info.outputPath("remote-long.png")});await page.screenshot({path:info.outputPath("remote-long-frame.png")});
   expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(0);
-  await editor(page).getByRole("button",{name:"Keep mine",exact:true}).click();await expect(draft(page)).toHaveValue("My draft");
-  await save(page).click();await expect(save(page)).toHaveCount(0);
-  const writes=(await calls(page)).filter(c=>c.method==="PUT");expect(writes[0].body).toEqual({expected_revision:3,text:"My draft"});
-  await expect(page.getByText("Changed elsewhere",{exact:true})).not.toBeVisible();
+  await expect(editor(page).getByRole("button",{name:/^(Keep mine|Use theirs)$/})).toHaveCount(0);
+  await editor(page).getByRole("button",{name:"Reload",exact:true}).click();
+  await expect(draft(page)).toHaveValue("Remote " + "long-policy-".repeat(80));
+  await expect(page.locator(".room-policy")).toContainText("Revision 3");
+  await expect(save(page)).toHaveCount(0);
+  expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(0);
+
  });
  test("stale CAS shows full current state and keeps draft until user chooses",async({page},info)=>{
   await edit(page);await draft(page).fill("Mine");await remote(page,"Current authoritative state",2,false);
   await save(page).click();await expect(editor(page).getByRole("alert")).toContainText("Changed elsewhere");
-  await expect(draft(page)).toHaveValue("Mine");await expect(editor(page)).toContainText("Current authoritative state");await fit(page);
+  await expect(draft(page)).toHaveValue("Mine");await expect(editor(page)).toContainText("Changed elsewhere. Your edit is kept. Reload to see the new value.");await fit(page);
   await editor(page).screenshot({path:info.outputPath("conflict.png")});await page.screenshot({path:info.outputPath("conflict-frame.png")});
   const violations=(await new AxeBuilder({page}).include(".room-policy-editor").analyze()).violations;expect(violations).toEqual([]);
   expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);
-  await editor(page).getByRole("button",{name:"Use theirs",exact:true}).click();await expect(draft(page)).toHaveValue("Current authoritative state");
+  await expect(editor(page).getByRole("button",{name:/^(Keep mine|Use theirs)$/})).toHaveCount(0);await editor(page).getByRole("button",{name:"Reload",exact:true}).click();await expect(page.locator(".room-policy")).toContainText("Revision 2");await expect(draft(page)).toHaveValue("Current authoritative state");
   await expect(save(page)).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);
  });
  test("byte validation preserves full draft, exact-limit Unicode saves",async({page},info)=>{
@@ -78,15 +81,24 @@ for(const theme of ["light","dark"]){
   await page.request.post(origin()+"/test/snapshot",{data:snapshot});await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();
   await expect(page.locator(".room-policy")).toContainText("Work together clearly.");await expect(page.getByRole("textbox",{name:"Room instructions",exact:true})).toHaveCount(0);
  });
- test("denied and uncertain saves stay visible without retry",async({page},info)=>{
-  await edit(page);await draft(page).fill("My policy");let writes=0;
-  await page.route("**/api/v1/room/instructions",async route=>{if(route.request().method()!=="PUT")return route.continue();writes++;await route.fulfill({status:403,contentType:"application/json",body:JSON.stringify({error:{message:"Operator permission required."}})});});
-  await save(page).click();await expect(editor(page).getByRole("alert")).toContainText("Operator permission");await fit(page);await editor(page).screenshot({path:info.outputPath("denied.png")});expect(writes).toBe(1);
-  await page.unroute("**/api/v1/room/instructions");await page.route("**/api/v1/room/instructions",async route=>{if(route.request().method()!=="PUT")return route.continue();writes++;await route.abort("failed");});
-  await save(page).click();await expect(editor(page).locator(".validation-error").filter({hasText:"Save outcome is unknown"})).toBeVisible();await expect(draft(page)).toHaveValue("My policy");await expect(save(page)).toBeDisabled();expect(writes).toBe(2);
-  await expect(editor(page).getByRole("button",{name:"Keep mine",exact:true})).toHaveCount(0);
-  await editor(page).getByRole("button",{name:"Check saved instructions",exact:true}).click();await expect(editor(page).getByRole("button",{name:"Keep mine",exact:true})).toBeEnabled();
-  await editor(page).getByRole("button",{name:"Keep mine",exact:true}).click();await expect(draft(page)).toHaveValue("My policy");expect(writes).toBe(2);
+ test("denied saves name the owner restriction; a lost answer retries the exact edit",async({page},info)=>{
+  await edit(page);await draft(page).fill("My policy");
+  const routePath=(url:URL)=>url.pathname.endsWith("/api/v1/room/instructions");
+  const writes:unknown[]=[];
+  await page.route(routePath,async route=>{if(route.request().method()!=="PUT")return route.continue();writes.push(route.request().postDataJSON());await route.fulfill({status:403,json:{error:{code:"forbidden",message:"Operator permission required."}}});});
+  await save(page).click();await expect.poll(()=>writes.length).toBe(1);
+  await expect(editor(page).getByRole("alert")).toHaveText("Only the room's owner can change instructions.");
+  await expect(editor(page).getByRole("button",{name:"Retry",exact:true})).toHaveCount(0);
+  await fit(page);await editor(page).screenshot({path:info.outputPath("denied.png")});
+  await page.unroute(routePath);
+  await page.route(routePath,async route=>{if(route.request().method()!=="PUT")return route.continue();writes.push(route.request().postDataJSON());await route.abort("failed");});
+  await save(page).click();await expect.poll(()=>writes.length).toBe(2);
+  await expect(editor(page).getByRole("alert")).toHaveText("The request may have reached Teamup, but its response was lost.");
+  await expect(draft(page)).toHaveValue("My policy");
+  await expect(editor(page).getByRole("button",{name:/^(Keep mine|Use theirs|Check saved instructions)$/})).toHaveCount(0);
+  await editor(page).getByRole("button",{name:"Retry",exact:true}).click();await expect.poll(()=>writes.length).toBe(3);
+  expect(writes).toEqual(Array.from({length:3},()=>({expected_revision:1,text:"My policy"})));
+  await expect(draft(page)).toHaveValue("My policy");
  });
  });
 }

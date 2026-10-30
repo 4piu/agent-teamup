@@ -183,7 +183,7 @@ test("a refusal leaves the batch open with the draft kept and Submit available",
   await form.getByRole("checkbox", {name: "Linux"}).first().check();
   await form.getByRole("textbox", {name: "Answer to question 3"}).fill("kept");
   await form.getByRole("button", {name: "Submit answers", exact: true}).click();
-  await expect(form.getByRole("alert")).toContainText("channel_archived");
+  await expect(form.getByRole("alert")).toContainText("This channel was archived.");
   await expect(form.getByRole("textbox", {name: "Answer to question 3"})).toHaveValue("kept");
   await expect(form.getByRole("button", {name: "Submit answers", exact: true})).toBeEnabled();
   expect((await stored(page)).filter((key) => key.startsWith("qa-pending:"))).toEqual([]);

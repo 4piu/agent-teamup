@@ -262,10 +262,10 @@ test("a failed save puts the previous order back with a notice", async ({page, r
   await position.controls.getByRole("button", {name: "Move down", exact: true}).click();
   await closeChannelDetails(page, position.dialog);
   await showChannels(page);
-  await expect(page.getByRole("alert").filter({hasText: "cannot save the order"})).toBeVisible();
+  await expect(page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();
   await expect(channelNames(page)).toHaveText(demoChannels);
-  await page.getByRole("alert").filter({hasText: "cannot save the order"}).getByRole("button", {name: "Dismiss"}).click();
-  await expect(page.getByRole("alert").filter({hasText: "cannot save the order"})).toHaveCount(0);
+  await page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."}).getByRole("button", {name: "Dismiss"}).click();
+  await expect(page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toHaveCount(0);
 });
 
 test("the window gaining focus refreshes the order", async ({browser, page, request}) => {
@@ -310,7 +310,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await position.controls.getByRole("button", {name: "Move down", exact: true}).click();
     await closeChannelDetails(page, position.dialog);
     await showChannels(page);
-    await expect(page.getByRole("alert").filter({hasText: "cannot save the order"})).toBeVisible();
+    await expect(page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();
     await page.screenshot({path: testInfo.outputPath(`order-notice-${colorScheme}-${testInfo.project.name}.png`)});
     if (phone(page)) await page.keyboard.press("Escape");
     await showMembers(page);

@@ -13,6 +13,10 @@ const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179);
 const origin = `http://127.0.0.1:${port}`;
 const prefix = "/test-launch";
 const now = "2026-09-21T12:00:00Z";
+// S-3: catalog's server timestamps and pairing issue/expiry share its page clock.
+let fixtureClock;
+const clockNow = () => fixtureClock ?? Date.now();
+const clockStamp = () => new Date(clockNow()).toISOString();
 const defaultAttachmentLimits = {max_message_bytes: 16384, max_attachment_bytes: 25 * 1024 * 1024, max_message_attachments: 10};
 let attachmentLimits = {...defaultAttachmentLimits};
 let attachmentFiles = new Map();
@@ -36,6 +40,7 @@ let recovery = {quiet:false,duplicate:false,recording:false,events:[]};
 let coreDown = false;
 function stopCore(runtimeState) {
   coreDown = true;
+  recovery.recording = true;
   for (const response of roomStreams) {
     if (runtimeState) response.end(`event: live.runtime\ndata: ${JSON.stringify({state: runtimeState})}\n\n`);
     else response.destroy();
@@ -131,7 +136,7 @@ let authCalls = [];
 let authProjects = new Map();
 function authProject(publicPrefix = "/test-launch/") {
   if (!authProjects.has(publicPrefix)) authProjects.set(publicPrefix, {project_id: publicPrefix === "/test-launch/" ? "prj_browser_test" : "prj_" + Buffer.from(publicPrefix).toString("hex"), public_prefix: publicPrefix,
-    path: `${publicPrefix}c/${authNamespace}/`, clients: [], revision: 1, default_expire_after_days: null, failures: 0, code: "ABCD1234", expires_at: new Date(Date.now() + 600000).toISOString()});
+    path: `${publicPrefix}c/${authNamespace}/`, clients: [], revision: 1, default_expire_after_days: null, failures: 0, code: "ABCD1234", expires_at: new Date(clockNow() + 600000).toISOString()});
   return authProjects.get(publicPrefix);
 }
 function authExpiresAt(row) {return row.expire_after_days === null ? null : new Date(Date.parse(row.last_activated_at) + row.expire_after_days * 86400000).toISOString();}
@@ -140,6 +145,12 @@ function authError(response, code, status = 401, extra = {}) {return json(respon
 function authDrop(project, client, except) {project.clients = project.clients.filter(row => row !== client);project.revision++;for (const stream of client.streams) if (stream !== except) stream.end();}
 createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", origin);
+  if (url.pathname === "/test/clock" && request.method === "POST") {
+    const input = await body(request);
+    const time = Date.parse(input.time);
+    if (!Number.isFinite(time)) return json(response, {error:"invalid fixture clock"}, 400);
+    fixtureClock = time; return json(response, {time:clockStamp()});
+  }
   if (url.pathname === "/test/auth") {
     const project = authProject(url.searchParams.get("prefix") ?? undefined);
     if (request.method === "POST") {
@@ -147,18 +158,18 @@ createServer(async (request, response) => {
       if (change.prefix) authProject(change.prefix);
       if (change.restart) for (const client of project.clients) {client.activated = false;for (const stream of client.streams) stream.end();}
       if (change.expire) {const client = project.clients.find(row => row.id === change.expire);if (client) {client.last_activated_at = "2000-01-01T00:00:00Z";client.expire_after_days = 1;}}
-      if (change.code_remaining_ms !== undefined) project.expires_at = new Date(Date.now() + change.code_remaining_ms).toISOString();
+      if (change.code_remaining_ms !== undefined) project.expires_at = new Date(clockNow() + change.code_remaining_ms).toISOString();
     }
     return json(response, {project_id: project.project_id, public_prefix: project.public_prefix, path: project.path, code: project.code, calls: authCalls, view: authView(project, "")});
   }
-  if (url.pathname === "/test/reset" && request.method === "POST") {for (const project of authProjects.values()) for (const client of project.clients) for (const stream of client.streams) stream.end();authProjects = new Map();authCalls = [];authCounter = 0;}
+  if (url.pathname === "/test/reset" && request.method === "POST") {fixtureClock = undefined;for (const project of authProjects.values()) for (const client of project.clients) for (const stream of client.streams) stream.end();authProjects = new Map();authCalls = [];authCounter = 0;}
   let fixtureRoom = false;
   if (url.pathname.startsWith("/test/room/")) {fixtureRoom = true;url.pathname = "/test-launch/" + url.pathname.slice("/test/room/".length);}
   if (!url.pathname.startsWith("/test/") && url.pathname !== "/health" && !fixtureRoom) {
     const project = [...authProjects.values(), authProject()].sort((a,b) => b.public_prefix.length - a.public_prefix.length).find(item => url.pathname.startsWith(item.public_prefix));
     if (!project) {response.writeHead(404, securityHeaders);return response.end();}
     const publicRoute = url.pathname.slice(project.public_prefix.length);
-    authCalls.push({method: request.method, path: url.pathname, time: new Date().toISOString()});
+    authCalls.push({method: request.method, path: url.pathname, time: clockStamp()});
     if (request.method === "GET" && publicRoute === "entry") return json(response, {project_id: project.project_id, public_prefix: project.public_prefix});
     if (request.method === "GET" && ["", "app.js", "app.css"].includes(publicRoute)) return asset(response, publicRoute || "index.html", publicRoute === "app.js" ? "text/javascript; charset=utf-8" : publicRoute === "app.css" ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
     if (request.method === "POST" && publicRoute === "pair") {
@@ -167,7 +178,7 @@ createServer(async (request, response) => {
       if (!trimAuthName(input.name) || [...trimAuthName(input.name)].length > 128 || /\p{Cc}/u.test(input.name)) return json(response, {error:{code:"invalid_request",message:"Enter a browser name of 1–128 characters."}},400);
       if (project.failures >= 10) return authError(response,"pairing_locked",429,{reset_at:project.expires_at});
       if (String(input.code).replace(/[ -]/g, "").toUpperCase() !== project.code) {project.failures++;return json(response,{error:{code:"pairing_code_invalid",message:"That pairing code is not correct."}},403);}
-      const n = ++authCounter, id = `wcl_${n.toString(16).padStart(32,"0")}`, credential = `fixture-credential-${n}`, stamp = new Date().toISOString();
+      const n = ++authCounter, id = `wcl_${n.toString(16).padStart(32,"0")}`, credential = `fixture-credential-${n}`, stamp = clockStamp();
       project.clients.push({id,name:trimAuthName(input.name),credential,csrf:`csrf-${n}`,activated:false,streams:new Set(),created_at:stamp,last_activated_at:stamp,last_used_at:stamp,expire_after_days:project.default_expire_after_days});project.revision++;
       project.code = String(n).padStart(8,"0");
       return json(response,{client_id:id,authenticated_path:project.path},200,{"Set-Cookie":`teamup_fixture=${id}.${credential}; Path=${project.path}; HttpOnly; SameSite=Strict; Max-Age=34560000`});
@@ -182,13 +193,13 @@ createServer(async (request, response) => {
     if (local === "browser-session" && request.method === "GET") return json(response,{project_id:project.project_id,client_id:client.id,activation_required:true});
     if (local === "browser-session:activate" && request.method === "POST") {
       if (request.headers.origin !== origin || !request.headers["content-type"]?.startsWith("application/json")) return authError(response,"forbidden",403);
-      if (client.expire_after_days !== null && Date.now() - Date.parse(client.last_activated_at) >= client.expire_after_days * 86400000) {authDrop(project,client);return authError(response,"expired");}
-      client.activated = true;client.last_activated_at = new Date().toISOString();client.last_used_at = client.last_activated_at;
+      if (client.expire_after_days !== null && clockNow() - Date.parse(client.last_activated_at) >= client.expire_after_days * 86400000) {authDrop(project,client);return authError(response,"expired");}
+      client.activated = true;client.last_activated_at = clockStamp();client.last_used_at = client.last_activated_at;
       return json(response,{project_id:project.project_id,client_id:client.id,csrf_token:client.csrf});
     }
     if (!client.activated) return authError(response,"activation_required");
     if (!["GET","HEAD"].includes(request.method) && (request.headers.origin !== origin || request.headers["x-teamup-csrf"] !== client.csrf)) return authError(response,"forbidden",403);
-    client.last_used_at = new Date().toISOString();
+    client.last_used_at = clockStamp();
     if (local === "browser-session:alive" && request.method === "POST") {
       const input = await body(request);
       // Follow-up A31 Q3: the lease belongs to this tab and this page load.
@@ -196,8 +207,8 @@ createServer(async (request, response) => {
       return json(response,{renew_after_ms:30000});
     }
     client.streams.add(response);request.on("close",()=>client.streams.delete(response));
-    if (local === "pairing-code" && Date.now() >= Date.parse(project.expires_at)) {project.expires_at = new Date(Date.now() + 600000).toISOString();project.failures = 0;}
-    if (local === "pairing-code") return json(response,{code:project.failures>=10?null:project.code.slice(0,4)+"-"+project.code.slice(4),expires_at:project.expires_at,reset_at:project.expires_at,window_ms:600000,remaining_ms:Math.max(0,Date.parse(project.expires_at)-Date.now()),failed_attempts:project.failures,attempts_remaining:10-project.failures,locked:project.failures>=10});
+    if (local === "pairing-code" && clockNow() >= Date.parse(project.expires_at)) {project.expires_at = new Date(clockNow() + 600000).toISOString();project.failures = 0;}
+    if (local === "pairing-code") return json(response,{code:project.failures>=10?null:project.code.slice(0,4)+"-"+project.code.slice(4),expires_at:project.expires_at,reset_at:project.expires_at,window_ms:600000,remaining_ms:Math.max(0,Date.parse(project.expires_at)-clockNow()),failed_attempts:project.failures,attempts_remaining:10-project.failures,locked:project.failures>=10});
     if (local === "trusted-clients") return json(response,authView(project,client.id));
     if (local.startsWith("trusted-clients/")) {
       const input = await body(request);
@@ -398,9 +409,9 @@ createServer(async (request, response) => {
     const command = workerRoom?.commands.find(item => item.command_id === command_id);
     if (!command) return json(response, {error:"unknown command"}, 404);
     if (!["pending", "done", "refused", "failed", "unknown"].includes(state)) return json(response, {error:"invalid command state"}, 400);
-    Object.assign(command, {state, result_text:result_text ?? null, finished_at:state === "pending" ? null : new Date().toISOString(), ...(result === undefined ? {} : {result})});
+    Object.assign(command, {state, result_text:result_text ?? null, finished_at:state === "pending" ? null : clockStamp(), ...(result === undefined ? {} : {result})});
     storeAutocompact(command);
-    if (["create","add_existing"].includes(command.kind) && ["failed","refused"].includes(state)) patchWorkerMember(command.member_id,{membership:"dismissed",presence:"offline",dismissed_at:new Date().toISOString()});
+    if (["create","add_existing"].includes(command.kind) && ["failed","refused"].includes(state)) patchWorkerMember(command.member_id,{membership:"dismissed",presence:"offline",dismissed_at:clockStamp()});
     workerHint("worker.command", "member", command.member_id, command.command_id);
     return json(response, {command});
   }
@@ -696,7 +707,7 @@ createServer(async (request, response) => {
       const receipt = message?.read_state?.find(entry => entry.member_id === "human_self");
       if (!receipt) return {id, state: "not_found"};
       const changed = receipt.seen_at === null;
-      const seen_at = receipt.seen_at ?? new Date().toISOString();
+      const seen_at = receipt.seen_at ?? clockStamp();
       message.read_state = message.read_state.map(entry => entry.member_id === "human_self"
         ? {member_id: entry.member_id, seen_at, reply_state: entry.reply_state ?? null, replied_at: entry.replied_at ?? null} : entry);
       if (changed) {
@@ -721,7 +732,7 @@ createServer(async (request, response) => {
     let next = current;
     if (!choice.automatic || (choice.state === "away" && current.state === "available") ||
       (choice.state === "available" && current.state === "away" && current.automatic)) {
-      next = {state: choice.state, automatic: choice.state === "away" && choice.automatic, updated_at: new Date().toISOString()};
+      next = {state: choice.state, automatic: choice.state === "away" && choice.automatic, updated_at: clockStamp()};
     }
     const value = structuredClone(snapshot); value.through_sequence++;
     for (const list of [value.members, value.live.members]) for (const member of list) if (member.id === value.caller.member_id) member.human_status = next;
@@ -951,7 +962,7 @@ async function admitWorkerCommand(request, response, memberID) {
   const index = workerRoom.commands.length + 1;
   const command = {command_id:`cmd_${String(index).padStart(26, "0")}`, member_id:memberID ?? `mem_${String(index).padStart(26, "0")}`, kind, args,
     sender:{kind:"operator", member_id:null}, state:step.state ?? (["pause", "resume"].includes(kind) ? "done" : "pending"), result_text:step.result_text ?? null,
-    created_at:new Date().toISOString(), finished_at:null};
+    created_at:clockStamp(), finished_at:null};
   if (command.state !== "pending") command.finished_at = command.created_at;
   if (creating) {
     workerRoom.assignedHosts.set(command.member_id, args.host);

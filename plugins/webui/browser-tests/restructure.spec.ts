@@ -181,6 +181,8 @@ test("an open action menu floats above everything, fully on screen", async ({pag
 });
 
 test("a managed worker's actions stay steady while the runtime refreshes", async ({page}) => {
+  // P7 D-R21: this action requires an idle, capable worker.
+  await seedDemoWorker(page, "mem_worker2", "idle");
   // Owner, 2026-10-14: Pause and Change model flickered every 2 s.
   await page.route(url=>url.pathname.endsWith("/api/v1/hosts"), async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 400));

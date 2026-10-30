@@ -71,10 +71,9 @@ test("an archived channel cannot silently retarget an unsent draft", async ({pag
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: "Remote Boss"});
   await page.getByRole("textbox", {name: "Message"}).fill("Keep this exact draft");
-  const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, through_sequence: 2,
     channels: [...original.channels, {...build, status: "archived", archived_at: "2026-09-21T12:00:01Z", revision: 2}]}});
-  await refreshed;
+  await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.updated",resource_type:"channel",resource_id:"chn_build"}});
   await expect(page.getByText(/This draft was started in # build/)).toBeVisible();
   await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("Keep this exact draft");
   await expect(page.locator(".recipient-chips")).toContainText("Remote Boss");
@@ -90,7 +89,7 @@ test("lost channel creation retries its exact request after refresh and navigati
   const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const attempts: Array<{key: string; body: string | null}> = [];
   let admissions = 0;
-  await page.route("**/api/v1/channels", async (route) => {
+  await page.route(url => url.pathname.endsWith("/api/v1/channels"), async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     attempts.push({key: route.request().headers()["idempotency-key"], body: route.request().postData()});
     const body = route.request().postDataJSON();
@@ -139,11 +138,11 @@ test("empty instruction submits one ordinary update and refreshes its announceme
   const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const updates: unknown[] = [];
   let messagePosts = 0;
-  await page.route("**/api/v1/messages", async (route) => {
+  await page.route(url => url.pathname.endsWith("/api/v1/messages"), async (route) => {
     if (route.request().method() === "POST") messagePosts++;
     return route.continue();
   });
-  await page.route("**/api/v1/channels/chn_global/instructions", async (route) => {
+  await page.route(url => url.pathname.endsWith("/api/v1/channels/chn_global/instructions"), async (route) => {
     expect(route.request().method()).toBe("PUT");
     const body = route.request().postDataJSON();
     updates.push(body);
@@ -160,6 +159,7 @@ test("empty instruction submits one ordinary update and refreshes its announceme
   await card.getByRole("textbox", {name: "Instruction", exact: true}).fill("");
   await expect(card.getByRole("button", {name: "Save", exact: true})).toBeEnabled();
   await card.getByRole("button", {name: "Save", exact: true}).click();
+  await expect.poll(() => updates.length).toBe(1);
   await expect.poll(async () => (await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json()).instructions[0]).toMatchObject({text: "", revision: 2});
   await expect(card.getByRole("textbox", {name: "Instruction", exact: true})).toHaveValue("");
   await page.keyboard.press("Escape");
@@ -173,7 +173,7 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
-  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"offline",runtime: null, activity:null,mail_paused:false,last_online_at:null,control_mode:"byoc",revision:1, created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
+  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"offline",runtime: null, activity:null,worker:null,mail_paused:false,last_online_at:null,control_mode:"byoc",revision:1, created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
   const prepared = {...original, through_sequence: 1, channels: [...original.channels, build], members: [...original.members, worker]};
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: prepared});
   await loadRoom(page);
@@ -181,11 +181,11 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   await page.getByRole("button", {name: "Edit channel", exact: true}).click();
   const card = page.getByRole("dialog", {name: "# build"});
   await card.getByRole("checkbox", {name: "Worker"}).check();
-  const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
+  const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/api/v1/snapshot") && response.status() === 200);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...prepared, through_sequence: 2}});
   await refreshed;
   await expect(card.getByRole("checkbox", {name: "Worker"})).toBeChecked();
-  const changed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
+  const changed = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/api/v1/snapshot") && response.status() === 200);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...prepared, through_sequence: 3,
     channels: [...original.channels, {...build, revision: 2}]}});
   await changed;
@@ -341,8 +341,8 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   const original=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const now="2026-09-21T12:00:00Z";
   const agents=[
-    {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",presence:"online",runtime:{harness:null,plan:null,credits:null,session_cost:null,cwd:null,model:{id:"gpt-x",effort:"high",observed_at:now,source:"codex.rollout.turn_context",historical:false},context:{used_tokens:103360,window_tokens:258400,observed_at:now,source:"codex.rollout.token_count",historical:false},limits:[{bucket_id:"codex",bucket_label:null,slot:"primary",kind:"weekly",window_minutes:10080,used_percent:87,resets_at:now,observed_at:now,source:"codex.rollout.token_count",historical:false}],branch:{name:"main",observed_at:now,source:"codex.rollout.session_meta",historical:false},subagents:{running:2,observed_at:now,source:"claude.hook.subagent",historical:false},compaction:{in_progress:true,last_finished_at:null,observed_at:now,source:"claude.hook.compact",historical:false},title:{text:"Release review",kind:"custom",observed_at:now,source:"claude.hook.session_start",historical:false}}, activity:{status:"busy",reason:null,observed_at:now,historical:false},mail_paused:true,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
-    {id:"agent_offline",kind:"agent",display_name:"Offline worker",membership:"active",presence:"offline",runtime: null, activity:{status:"idle",reason:null,observed_at:now,historical:true},mail_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
+    {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",presence:"online",runtime:{harness:null,plan:null,credits:null,session_cost:null,cwd:null,model:{id:"gpt-x",effort:"high",observed_at:now,source:"codex.rollout.turn_context",historical:false},context:{used_tokens:103360,window_tokens:258400,observed_at:now,source:"codex.rollout.token_count",historical:false},limits:[{bucket_id:"codex",bucket_label:null,slot:"primary",kind:"weekly",window_minutes:10080,used_percent:87,resets_at:now,observed_at:now,source:"codex.rollout.token_count",historical:false}],branch:{name:"main",observed_at:now,source:"codex.rollout.session_meta",historical:false},subagents:{running:2,observed_at:now,source:"claude.hook.subagent",historical:false},compaction:{in_progress:true,last_finished_at:null,observed_at:now,source:"claude.hook.compact",historical:false},title:{text:"Release review",kind:"custom",observed_at:now,source:"claude.hook.session_start",historical:false}}, activity:{status:"busy",reason:null,observed_at:now,historical:false},mail_paused:true,last_online_at:now,worker:null,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
+    {id:"agent_offline",kind:"agent",display_name:"Offline worker",membership:"active",presence:"offline",runtime: null, activity:{status:"idle",reason:null,observed_at:now,historical:true},mail_paused:false,last_online_at:now,worker:null,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
     {id:"agent_unavailable",kind:"agent",display_name:"Quota worker",membership:"active",presence:"online",runtime: null, activity:{status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,historical:false},mail_paused:false,worker:null,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now}
   ];
   const members=[...original.members,...agents];
@@ -474,7 +474,8 @@ test("late send receipt stays in its original channel and preserves a newer draf
   let entered=false;
   let release!:()=>void;
   const barrier=new Promise<void>(resolve=>{release=resolve;});
-  await page.route("**/api/v1/messages",async route=>{
+  await page.route(url => url.pathname.endsWith("/api/v1/messages"),async route=>{
+    if(route.request().method()!=="POST")return route.continue();
     const input=route.request().postDataJSON();
     if(input.channel_id==="chn_global"){entered=true;await barrier;}
     return route.fulfill({status:201,contentType:"application/json",body:JSON.stringify({
@@ -504,19 +505,19 @@ test("a stopped room shows the disconnected banner and reconnects when it return
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/core-down`);
-  const banner = page.getByRole("alert").filter({hasText: "Disconnected."});
-  await expect(banner).toBeVisible();
-  await expect(banner).toContainText("The room returned an error.");
-  await expect(banner.getByRole("button", {name: "Retry", exact: true})).toBeVisible();
+  const banner = page.getByRole("alert").filter({hasText: "Lost the live connection. Reconnecting…"});
+  await expect(banner).toHaveText("Lost the live connection. Reconnecting…", {timeout: 1000});
+  await expect(banner.getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);
   await expect(page.getByText("The room stopped.")).toHaveCount(0);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/core-up`);
-  await expect(page.locator('.connection[data-state="connected"]')).toBeVisible({timeout: 15_000});
-  await expect(banner).toHaveCount(0);
+  await expect(page.locator('.connection[data-state="connected"]')).toHaveCount(1, {timeout: 11_000});
+  await expect(banner).toHaveCount(0, {timeout: 11_000});
 });
 
-test("an observed stop says the room stopped", async ({page, request}, testInfo) => {
+test("an observed stop shows the single loss notice", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/core-stopping`);
-  await expect(page.getByRole("alert").filter({hasText: "The room stopped."})).toBeVisible();
+  await expect(page.getByRole("alert").filter({hasText: "Lost the live connection. Reconnecting…"})).toBeVisible({timeout: 1000});
+  await expect(page.getByText("The room stopped.")).toHaveCount(0);
 });

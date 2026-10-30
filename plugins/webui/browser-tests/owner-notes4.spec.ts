@@ -69,7 +69,7 @@ test("one Save sends only the changed channel parts", async ({page}) => {
   await dialog.getByRole("textbox", {name: "Description", exact: true}).fill("Updated description");
   await expect(save).toBeEnabled();
   await save.click();
-  await expect(dialog.getByRole("status")).toHaveText("Saved.");
+  await expect(dialog.getByRole("status")).toHaveText("Saved");
   expect(writes.splice(0)).toEqual([{method: "PATCH", path: "/api/v1/channels/chn_webui", body: {
     expected_revision: 1, name: "webui", description: "Updated description"
   }}]);
@@ -95,7 +95,7 @@ test("one Save sequences metadata, instruction and cohort with the new revision"
   await dialog.getByRole("textbox", {name: "Instruction", exact: true}).fill("Keep the evidence.");
   await dialog.getByRole("checkbox", {name: "Codex 01a0b89d"}).check();
   await dialog.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(dialog.getByRole("status")).toHaveText("Saved.");
+  await expect(dialog.getByRole("status")).toHaveText("Saved");
   expect(writes).toEqual([
     {method: "PATCH", path: "/api/v1/channels/chn_webui", body: {expected_revision: 1, name: "webui", description: "All three parts"}},
     {method: "PUT", path: "/api/v1/channels/chn_webui/instructions", body: {expected_revision: 0, text: "Keep the evidence."}},

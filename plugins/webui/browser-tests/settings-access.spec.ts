@@ -9,7 +9,7 @@ async function pair(page: Page, name = "My browser") {
   const state = await (await page.request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
   await page.goto(`${mock}${prefix}`);
   await page.getByRole("textbox", {name: "Enter code", exact: true}).fill(state.code);
-  await page.getByRole("button", {name: "Verify", exact: true}).click();
+  await page.getByRole("button", {name: "Pair browser", exact: true}).click();
   await page.getByRole("textbox", {name: "Browser name", exact: true}).fill(name);
   await page.getByRole("button", {name: "Save and continue", exact: true}).click();
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");

@@ -1,3 +1,4 @@
+import {seedDemoWorker} from "./worker-preconditions";
 import {expect, test, type Locator, type Page, type TestInfo} from "@playwright/test";
 import {mkdirSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
@@ -41,8 +42,8 @@ const card = async (page: Page, name: string) => { await members(page); await op
 const roomMessages = async (page: Page) => { await expect(page.locator("[data-message-id]").first()).toBeVisible(); };
 /** Scrolls one of the seed's awkward messages into view. */
 const message = (id: string) => async (page: Page) => { const row = page.locator(`[data-message-id="${id}"]`); await row.scrollIntoViewIfNeeded(); await expect(row).toBeVisible(); await page.waitForTimeout(200); };
-const workerMenu = async (page: Page) => { await members(page); await page.getByRole("button", {name: `Actions for ${worker}`}).click(); };
-const workerDialog = (item: string) => async (page: Page) => { await workerMenu(page); await page.getByRole("menuitem", {name: item}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); };
+const workerMenu = async (page: Page, name = worker) => { await members(page); await page.getByRole("button", {name: `Actions for ${name}`}).click(); };
+const workerDialog = (item: string, name = worker) => async (page: Page) => { await workerMenu(page, name); await page.getByRole("menuitem", {name: item}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); };
 const channelDestructiveDialog = (action: "Archive channel" | "Delete channel") => async (page: Page) => {
   await channels(page);
   await page.getByRole("button", {name: "# release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", exact: true}).click();
@@ -96,8 +97,8 @@ export const surfaces: Surface[] = [
   {id: "member-menu", scope: ".ui-popup", open: workerMenu},
   {id: "human-status-popover", scope: ".status-popover", open: async (page) => { if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click(); await page.getByRole("button", {name: "Your status", exact: true}).click(); await expect(page.locator(".status-popover")).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-remove-worker", scope: actionDialogScope, open: workerDialog("Remove from room")},
-  {id: "dialog-dismiss-member", scope: actionDialogScope, open: workerDialog("Remove from room")},
-  {id: "dialog-change-model", scope: actionDialogScope, open: workerDialog("Change model")},
+  {id: "dialog-dismiss-member", scope: actionDialogScope, open: workerDialog("Remove from room", "Reviewer")},
+  {id: "dialog-change-model", scope: actionDialogScope, open: async page => {await seedDemoWorker(page, "mem_worker1", "idle");await workerDialog("Change model")(page);}},
   {id: "dialog-add-agent", scope: actionDialogScope, open: async (page) => { await members(page); await page.getByRole("button", {name: "Add agent"}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click(); await expect(dialog(page, /Create agent/)).toBeVisible(); await page.waitForTimeout(500); }},
   {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "Edit # global"}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-archive-channel", scope: actionDialogScope, open: channelDestructiveDialog("Archive channel")},
@@ -114,10 +115,19 @@ export const surfaces: Surface[] = [
 
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
+  const time = "2026-10-12T12:30:00Z";
+  await request.post(`${mock}/test/clock`, {data:{time}});
   await request.post(`${mock}/test/seed-real`);
+  // C-020: OpenCode's runtime label must agree with its adapter and model.
+  const room = await (await request.get(`${mock}/test/snapshot`)).json();
+  for (const list of [room.members, room.live.members]) {
+    const member = list.find((m:{id:string}) => m.id === "mem_worker1");
+    if (member?.runtime?.harness) member.runtime.harness = {...member.runtime.harness, id:"opencode", version:null};
+  }
+  await request.post(`${mock}/test/snapshot`, {data:room});
   // A fixed clock, so "2 min" and "Mon 14:02" are the same in every run and the baselines hold.
   await page.clock.install({time: new Date("2026-10-12T12:30:00Z")});
-  await page.clock.resume();
+  await page.clock.setFixedTime(new Date("2026-10-12T12:30:00Z"));
 });
 
 /** Waits until no scroll position has moved for eight frames, so a smooth scroll into view cannot make a baseline differ. */

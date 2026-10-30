@@ -27,7 +27,8 @@ test("an agent row shows the presence dot and an activity line; the details are 
   await expect(claude.getByRole("button", {name: "Claude 98d7fe32, online"})).toBeVisible();
   await expect(claude.locator('.presence-dot[data-online="true"]')).toBeVisible();
   // The row keeps the avatar, name, one status badge and one fact line; everything else is in the card.
-  for (const moved of ["claude-opus-5-5", "2 subagents", "Online", "context"]) await expect(claude).not.toContainText(moved);
+  for (const moved of ["claude-opus-5-5", "2 subagents", "context"]) await expect(claude).not.toContainText(moved);
+  await expect(claude).toContainText("Online");
   await expect(claude.locator(".person-fact")).toContainText("Web UI accessibility review");
   const card = await openMemberCard(page, claude);
   await expect(card.locator("dd", {hasText: "claude-opus-5-5 · high"})).toHaveCount(1);
@@ -67,7 +68,7 @@ test("an offline member shows a hollow dot and no fact line; its retained state 
   const offline = person(page, "claude-live 6b4ffc41");
   await expect(offline.getByRole("button", {name: "claude-live 6b4ffc41, offline"})).toBeVisible();
   await expect(offline.locator('.presence-dot[data-online="false"]')).toBeVisible();
-  await expect(offline.locator(".person-badge")).toHaveText("Paused");
+  await expect(offline.locator(".person-badge")).toHaveText("Stopped");
   const card = await openMemberCard(page, offline);
   await expect(card.locator(".member-card-note")).toContainText(/^Last seen online .* values below are from that session$/);
   const activity = card.locator(".fact").filter({has: page.locator("dt", {hasText: /^Activity$/})});

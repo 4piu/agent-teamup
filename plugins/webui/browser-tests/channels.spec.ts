@@ -129,17 +129,24 @@ test("New channel has a Cancel that closes it, and a refusal is explained in the
   await expect(page.getByRole("button", {name: page.viewportSize()!.width < 600 ? "Channels" : "New channel", exact: true})).toBeFocused();
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await newChannel.click();
+  let posts = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/channels"), route => { if (route.request().method() === "POST") posts++; return route.continue(); });
   await page.request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reject-next-channel-create`);
   await dialog.getByRole("textbox", {name: "Name"}).fill("global");
   await dialog.getByRole("button", {name: "Create", exact: true}).click();
   const alert = dialog.getByRole("alert");
+  await expect(alert).toHaveText("The name “global” is reserved. Choose another name.");
+  expect(posts).toBe(0);
+  await dialog.getByRole("textbox", {name: "Name"}).fill("refused-name");
+  await dialog.getByRole("button", {name: "Create", exact: true}).click();
+  await expect.poll(() => posts).toBe(1);
   await expect(alert).toHaveCount(1);
   // Contract A5: exactly this wording; the server's own message goes to the console only.
   await expect(alert).toHaveText("Couldn't save the channel. Try again.");
   await expect(dialog.getByRole("button", {name: "Create", exact: true})).toBeEnabled();
   // After a refusal the cursor is back in Name, under the Alert (UI round 2, C-8).
   await expect(dialog.getByRole("textbox", {name: "Name"})).toBeFocused();
-  await expect(dialog.getByRole("textbox", {name: "Name"})).toHaveValue("global");
+  await expect(dialog.getByRole("textbox", {name: "Name"})).toHaveValue("refused-name");
 });
 
 test("a blank channel name asks for one, and a refused rename or Save keeps focus in the form", async ({page}) => {
@@ -149,7 +156,7 @@ test("a blank channel name asks for one, and a refused rename or Save keeps focu
   const create = page.getByRole("dialog", {name: "New channel"});
   // A missing and a blank name take the same path: one alert, no request, focus still inside the dialog (contract A5).
   let creates = 0;
-  await page.route("**/api/v1/channels", (route) => { if (route.request().method() === "POST") creates++; return route.continue(); });
+  await page.route(url => url.pathname.endsWith("/api/v1/channels"), (route) => { if (route.request().method() === "POST") creates++; return route.continue(); });
   for (const entered of ["", "   "]) {
     await create.getByRole("textbox", {name: "Name"}).fill(entered);
     await create.getByRole("button", {name: "Create", exact: true}).click();
@@ -161,18 +168,22 @@ test("a blank channel name asks for one, and a refused rename or Save keeps focu
     await create.getByRole("textbox", {name: "Name"}).focus();
   }
   expect(creates).toBe(0);
-  await page.unroute("**/api/v1/channels");
   await create.getByRole("button", {name: "Cancel", exact: true}).click();
   await openChannel(page, "webui");
   const details = await openDetails(page);
-  await page.route("**/api/v1/channels/*", (route) => route.request().method() === "PATCH"
-    ? route.fulfill({status: 400, contentType: "application/json", body: JSON.stringify({error: {code: "invalid_request", message: "invalid chat request: raw server text"}})}) : route.continue());
+  let patches = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/channels/chn_webui"), route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    patches++;
+    return patches === 1 ? route.fulfill({status: 400, contentType: "application/json", body: JSON.stringify({error: {code: "invalid_request", message: "invalid chat request: raw server text"}})}) : route.continue();
+  });
   await details.getByRole("textbox", {name: "Name"}).fill("webui-renamed");
   await details.getByRole("button", {name: "Save", exact: true}).click();
+  await expect.poll(() => patches).toBe(1);
   await expect(details.getByRole("alert")).toHaveText("Couldn't save the channel. Try again.");
-  await page.unroute("**/api/v1/channels/*");
   await details.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(details.getByRole("status")).toHaveText("Saved.");
+  await expect.poll(() => patches).toBe(2);
+  await expect(details.getByRole("status")).toHaveText("Saved");
   // Save left with its button; focus stays in the form, never on the page.
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
   await expect(details.locator(":focus")).toHaveCount(1);

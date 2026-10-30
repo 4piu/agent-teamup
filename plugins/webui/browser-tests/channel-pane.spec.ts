@@ -122,7 +122,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme});
     await request.post(`${mock}/test/core-down`);
     const notice = page.locator(".ui-notice-stack .ui-alert");
-    await expect(notice).toContainText("Disconnected", {timeout: 15000});
+    await expect(notice).toContainText("Lost the live connection. Reconnecting…", {timeout: 15000});
     await expect(notice).toHaveAttribute("data-tone", "warning");
     await expect(notice).toHaveAttribute("role", "alert");
     const colors = await notice.evaluate(element => ({background: getComputedStyle(element).backgroundColor, position: getComputedStyle(element).position,

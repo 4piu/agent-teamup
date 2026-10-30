@@ -201,7 +201,8 @@ test("file auto-paging stops on failure and retries explicitly without losing ro
   await page.getByRole("tab", {name: "Attachments", exact: true}).click();
   const list = page.getByRole("region", {name: "Room attachments", exact: true});
   await expect(list.locator(".attachment-item")).toHaveCount(50);
-  await list.evaluate((element) => { const panel = element.closest(".details-panel")!; panel.scrollTop = panel.scrollHeight; });
+  await list.evaluate((element) => { const panel = element.closest(".settings-body")!; panel.scrollTop = panel.scrollHeight; });
+  await expect.poll(() => continuations).toBe(1);
   await expect(list.getByRole("alert")).toContainText("Couldn’t load more files.");
   await expect(list.getByRole("button", {name: "Retry", exact: true})).toBeInViewport();
   const last = (await list.locator(".attachment-item").last().boundingBox())!;
@@ -210,7 +211,7 @@ test("file auto-paging stops on failure and retries explicitly without losing ro
   await page.screenshot({path: info.outputPath("followup-file-error.png")});
   fail = false; await list.getByRole("button", {name: "Retry", exact: true}).click();
   await expect(list).not.toHaveAttribute("aria-busy", "true");
-  await list.evaluate((element) => { const panel = element.closest(".details-panel")!; panel.scrollTop = panel.scrollHeight; });
+  await list.evaluate((element) => { const panel = element.closest(".settings-body")!; panel.scrollTop = panel.scrollHeight; });
   await expect(list.locator(".attachment-item")).toHaveCount(55);
   const ids = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
   expect(new Set(ids).size).toBe(55);
