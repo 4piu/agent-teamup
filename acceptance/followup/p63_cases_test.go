@@ -645,7 +645,7 @@ func TestP63O7ChangeModel(t *testing.T) {
 	s = r.mustWorkerServer(ses)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses, nil)
 	prov, id, _ := strings.Cut(next, "/")
-	if code != http.StatusOK || jsonGet(body, "model", "providerID") != prov || jsonGet(body, "model", "id") != id {
+	if code != http.StatusOK || jsonGet(body, "data", "model", "providerID") != prov || jsonGet(body, "data", "model", "id") != id {
 		t.Errorf("GET /api/session shows the new model %s: %d %.300s", next, code, body)
 	}
 	get2, stop2 := s.events()
