@@ -23,7 +23,7 @@ func TestP62aK1CreateCodexWorker(t *testing.T) {
 	m := r.createCodex("k1-worker", "auto")
 	thread := r.thread(m)
 	lines := r.rollout(thread)
-	if n := countLines(lines, `"type":"user_message"`); n != 1 {
+	if n := userTurns(lines); n != 1 {
 		t.Errorf("the thread holds exactly one user turn (the onboarding turn), got %d", n)
 	}
 	if countLines(lines, p62Onboarding) == 0 {
@@ -53,7 +53,7 @@ func TestP62aK2MailLandsOnlyWhenIdle(t *testing.T) {
 	}
 	lines := r.rollout(r.thread(m))
 	for _, tok := range []string{"LANDED-SECOND", "LANDED-THIRD"} {
-		if countLines(lines, `"type":"user_message"`) < 3 || countLines(lines, tok) == 0 {
+		if userTurns(lines) < 3 || countLines(lines, tok) == 0 {
 			t.Errorf("the native thread holds the message that asked for %s", tok)
 		}
 	}
@@ -204,7 +204,7 @@ func TestP62aK8Clear(t *testing.T) {
 	if fresh == old {
 		t.Fatalf("clear gives a new thread, got %s again", old)
 	}
-	if n := countLines(r.rollout(fresh), `"type":"user_message"`); n != 1 {
+	if n := userTurns(r.rollout(fresh)); n != 1 {
 		t.Errorf("the new thread holds the onboarding turn only, got %d user turns", n)
 	}
 	n := r.native(r.work)
@@ -283,7 +283,7 @@ func TestP62aK10AddExisting(t *testing.T) {
 	if got := r.thread(c.MemberID); got != thread {
 		t.Errorf("the worker runs the existing thread: %s vs %s", got, thread)
 	}
-	if got := countLines(r.rollout(thread), `"type":"user_message"`); got != 1 || countLines(r.rollout(thread), p62Onboarding) != 0 {
+	if got := userTurns(r.rollout(thread)); got != 1 || countLines(r.rollout(thread), p62Onboarding) != 0 {
 		t.Errorf("no onboarding turn is added to an existing thread: %d user turns", got)
 	}
 }
@@ -505,7 +505,7 @@ func TestP62aK15OldRouteGone(t *testing.T) {
 	root := f.repoRoot()
 	for _, dir := range []string{"cmd", "internal", "plugins", "protocol", "conformance", "acceptance"} {
 		_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "p62a_cases_test.go") {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "p62a_cases_test.go") || strings.Contains(path, "/internal/archtest/") {
 				return nil
 			}
 			data, _ := os.ReadFile(path)

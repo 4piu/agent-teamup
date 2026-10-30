@@ -40,7 +40,8 @@ var p62UUID = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 
 type p62Room struct {
 	f         *fixture
-	owner     string
+	owner     string // operator session, not acting as a member: commands
+	person    string // operator session attached as the person: sends
 	channel   string
 	hostID    string
 	codexHome string
@@ -103,6 +104,7 @@ func newP62Room(t *testing.T) *p62Room {
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
 	r.owner = f.operator()
+	r.person = f.sender()
 	r.channel = f.channelID(r.owner)
 	t.Cleanup(r.deleteNativeThreads)
 	f.waitFor(60*time.Second, func() bool {
@@ -344,7 +346,7 @@ func (r *p62Room) noteThread(member string) {
 // say sends one message to the worker as the owner.
 func (r *p62Room) say(member, text string) {
 	r.f.t.Helper()
-	r.f.post(r.owner, r.channel, member, text, nil)
+	r.f.post(r.person, r.channel, member, text, nil)
 }
 
 func (r *p62Room) sawText(token string) bool {
@@ -383,6 +385,38 @@ func (r *p62Room) rollout(thread string) []string {
 		lines = append(lines, sc.Text())
 	}
 	return lines
+}
+
+// userTurns counts the user turns in a native rollout. Older Codex wrote an
+// event_msg user_message per turn; Codex 0.164 records each turn as a
+// response_item message with role user, and also writes its own
+// <environment_context> message under that role, which is not a turn.
+func userTurns(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		var e struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Type    string `json:"type"`
+				Role    string `json:"role"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal([]byte(l), &e) != nil {
+			continue
+		}
+		switch {
+		case e.Type == "event_msg" && e.Payload.Type == "user_message":
+			n++
+		case e.Type == "response_item" && e.Payload.Type == "message" && e.Payload.Role == "user":
+			if len(e.Payload.Content) > 0 && !strings.HasPrefix(strings.TrimSpace(e.Payload.Content[0].Text), "<environment_context>") {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func countLines(lines []string, sub string) int {
