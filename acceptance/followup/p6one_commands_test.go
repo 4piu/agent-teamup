@@ -278,7 +278,8 @@ func TestP6C14CommandFromSomeoneNotAllowed(t *testing.T) {
 }
 
 // I1 (R-36): the worker object is null until the first report, then carries
-// exactly the interface's fields.
+// exactly the interface's fields; its context is the latest report's
+// (null when the report has none; Alice dev-notes 3327a0a).
 func TestP6I1WorkerObject(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("i1-worker")
@@ -294,12 +295,37 @@ func TestP6I1WorkerObject(t *testing.T) {
 	if json.Unmarshal(after["worker"], &worker) != nil {
 		t.Fatalf("after the report the member has a worker object: %s", after["worker"])
 	}
-	want := []string{"adapter", "effort", "host_id", "model", "quota", "reason", "reported_at", "state", "sub_state"}
+	want := []string{"adapter", "context", "effort", "host_id", "model", "quota", "reason", "reported_at", "state", "sub_state"}
 	var got []string
 	for k := range worker {
 		got = append(got, k)
 	}
 	if strings.Join(sorted(got), ",") != strings.Join(want, ",") {
 		t.Errorf("the worker object has exactly %v, got %v", want, sorted(got))
+	}
+	if string(worker["context"]) != "null" {
+		t.Errorf("a report without context gives worker.context null: %s", worker["context"])
+	}
+	for _, ctx := range []map[string]any{{"used_tokens": 12000, "window_tokens": 200000}, {"used_tokens": 500, "window_tokens": nil}} {
+		rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
+			"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
+			"context": ctx, "quota": []any{}, "recovering_since": nil,
+		})
+		if rep.Status != http.StatusNoContent {
+			t.Fatalf("worker report with context = %d %s", rep.Status, rep.Body)
+		}
+		var doc struct {
+			Worker struct {
+				Context json.RawMessage `json:"context"`
+			} `json:"worker"`
+		}
+		r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &doc)
+		wantCtx, _ := json.Marshal(ctx)
+		var gotCtx, expCtx any
+		_ = json.Unmarshal(doc.Worker.Context, &gotCtx)
+		_ = json.Unmarshal(wantCtx, &expCtx)
+		if fmt.Sprint(gotCtx) != fmt.Sprint(expCtx) {
+			t.Errorf("worker.context is the latest report's %s, got %s", wantCtx, doc.Worker.Context)
+		}
 	}
 }
