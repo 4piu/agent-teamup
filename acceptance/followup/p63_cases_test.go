@@ -605,10 +605,23 @@ func TestP63O9Compact(t *testing.T) {
 	if c := r.run(m, "compact", nil, 240*time.Second); c.State != "done" {
 		t.Fatalf("compact: %+v", c)
 	}
+	// Alice (O-9): both frames for this session, in this order, after the
+	// command, each with reason "manual".
 	r.f.waitFor(120*time.Second, func() bool {
-		e := events()
-		return strings.Contains(e, "session.compaction.started") && strings.Contains(e, "session.compaction.ended") && strings.Contains(e, `"reason":"manual"`)
-	}, "session.compaction.started and ended with reason manual")
+		started, ended := -1, -1
+		for i, line := range strings.Split(events(), "\n") {
+			if !strings.Contains(line, ses) || !strings.Contains(line, `"manual"`) {
+				continue
+			}
+			if started < 0 && strings.Contains(line, "session.compaction.started") {
+				started = i
+			}
+			if started >= 0 && i > started && strings.Contains(line, "session.compaction.ended") {
+				ended = i
+			}
+		}
+		return started >= 0 && ended > started
+	}, "session.compaction.started then session.compaction.ended, each with reason manual, for this session")
 }
 
 // O-10: clear starts a new session through Create; the old one stays.
