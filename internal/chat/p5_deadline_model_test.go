@@ -161,11 +161,15 @@ func TestP5DeadlineModel(t *testing.T) {
 						state[id] = "notified"
 					}
 				}
-				repo, err := New(room.ctx, room.store, room.sessions, Config{Clock: room.clock, Instructions: room.files, Live: LiveConfig{AfterFunc: after}})
+				manager, err := session.NewManager(fmt.Sprintf("deadline-restart-%d", seed), session.Config{Clock: room.clock})
 				if err != nil {
 					t.Fatal(err)
 				}
-				room.repo = repo
+				repo, err := New(room.ctx, room.store, manager, Config{Clock: room.clock, Instructions: room.files, Live: LiveConfig{AfterFunc: after}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				room.repo, room.sessions = repo, manager
 				op, err := repo.IssueOperatorSession(room.ctx, true)
 				if err != nil {
 					t.Fatal(err)

@@ -39,6 +39,11 @@ func (hub *liveHub) memberActivityLocked(member Member, currentSessionID string)
 }
 
 func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, member *Member) error {
+	online, err := r.onlineMemberIDsLocked(ctx, database)
+	if err != nil {
+		return err
+	}
+	member.Online = online[member.ID]
 	member.Presence = "offline"
 	if member.Online {
 		member.Presence = "online"
@@ -56,7 +61,6 @@ func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, 
 	if err := database.QueryRowContext(ctx, `SELECT mail_paused, control_mode FROM agent_members WHERE member_id=?`, member.ID).Scan(&member.MailPaused, &member.ControlMode); err != nil {
 		return fmt.Errorf("project member delivery state: %w", err)
 	}
-	var err error
 	member.Worker, err = projectWorker(ctx, database, member.ID)
 	return err
 }
