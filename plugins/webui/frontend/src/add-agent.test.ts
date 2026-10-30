@@ -202,6 +202,9 @@ it.each(["create","add_existing"] as const)("seam %s Description counts code poi
  const primary=element.querySelector<HTMLButtonElement>('button[type="submit"]')!;
  await input(element,"Description","😀".repeat(4096));expect(primary.disabled).toBe(false);
  await input(element,"Description","😀".repeat(4097));expect(primary.disabled).toBe(true);
+ const description=label(element,"Description").querySelector("input")!;
+ expect(description.getAttribute("aria-invalid")).toBe("true");
+ expect(description.title).toBe("Descriptions can be at most 4096 characters.");
  expect(element.querySelector('[role="alert"]')?.textContent).toBe("Descriptions can be at most 4096 characters.");
  await act(async()=>element.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
  expect(fetchJSON.mock.calls.filter(([path])=>path==="/api/v1/workers")).toEqual([]);
