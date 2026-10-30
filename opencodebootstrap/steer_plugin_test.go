@@ -183,6 +183,13 @@ func TestP4dOwnPluginRejectsLegacyWake(t *testing.T) {
 	}
 }
 
+func TestGeneratedPluginPreservesToolResults(t *testing.T) {
+	result := runWakeFixture(t, `[]`, 0)
+	if result.Status != "Teamup status <rendered> & \"verbatim\"" || result.Inbox != "Teamup inbox: 1 unread [msg_one]" || result.Sent != `{"message_id":"msg_sent"}` {
+		t.Fatalf("tool results: status=%q inbox=%q sent=%q error=%q", result.Status, result.Inbox, result.Sent, result.ToolError)
+	}
+}
+
 // The model-facing schemas are the mailbox surface: forward-only inbox,
 // message by ID, acknowledgment of explicit IDs, cursor-paged snapshot and
 // instructions, bounded recipients.
