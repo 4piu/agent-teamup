@@ -63,7 +63,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     useEffect(() => { if (open || dialog)
         void controller.workers.refreshHosts(); }, [controller, open, Boolean(dialog)]);
     const chooseWorker = (operation: WorkerKind, label: string) => setDialog(operation === "change_model" ? { kind: "model" } : { kind: "worker", operation, label });
-    const hostOffline = member.control_mode === "managed" && Boolean(member.worker) && !workers.hosts.some(host => host.host_id === member.worker!.host_id);
+    const hostOffline = workers.hostsLoaded && member.control_mode === "managed" && Boolean(member.worker) && !workers.hosts.some(host => host.host_id === member.worker!.host_id);
     const actions: MenuAction[] = order && !hostOffline ? orderActions(order) : [];
     if (!self && !hostOffline)
         actions.push({ icon: "message", label: channelName ? `Message ${member.display_name} in # ${channelName}` : `Message ${member.display_name}`, run: () => onMessage(member) });

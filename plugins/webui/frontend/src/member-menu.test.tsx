@@ -22,3 +22,16 @@ it("an offline host leaves only room delivery and Remove in the actual menu", as
     await act(async () => element.querySelector("button")!.click());
     await vi.waitFor(() => expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(["Pause room delivery", "Remove from room"]));
 });
+
+it("seam menu waits for the first host read before applying offline restrictions",async()=>{
+ let resolve!: (value: unknown)=>void;const pending=new Promise(accept=>{resolve=accept;});
+ const controller=new RoomController({fetchJSON:()=>pending,cancelLater:()=>{}} as unknown as RoomTransport);
+ const element=document.createElement("div"),root=createRoot(element);document.body.append(element);
+ cleanup=()=>{act(()=>root.unmount());controller.stop();element.remove();};
+ const snapshot={members:[],caller:{role:"operator",member_id:"mem_h"}} as unknown as RoomSnapshot;
+ await act(async()=>root.render(<MemberMenu member={{...member,display_name:"Ada",membership:"active",profile:"worker"}} room={{...controller.current(),snapshot}} controller={controller} onMessage={()=>{}} onRemove={()=>{}}/>));
+ await act(async()=>element.querySelector("button")!.click());
+ expect([...document.querySelectorAll('[role="menuitem"]')].map(item=>item.textContent)).toContain("Edit details");
+ await act(async()=>resolve({hosts:[]}));
+ await vi.waitFor(()=>expect([...document.querySelectorAll('[role="menuitem"]')].map(item=>item.textContent)).toEqual(["Pause room delivery","Remove from room"]));
+});

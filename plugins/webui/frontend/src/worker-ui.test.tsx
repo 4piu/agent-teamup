@@ -41,12 +41,12 @@ it("a lost Pause admission retries the same body and key", async () => {
     expect(posts).toHaveLength(2);
     expect(posts[1][1]).toEqual(posts[0][1]);
 });
-it("Remove unknown retains its pending display and model changes show their pending operation", async () => {
+it("Remove unknown shows its result and model changes show their pending operation", async () => {
     const element = document.createElement("div"), root = createRoot(element);
     document.body.append(element);
     cleanup = () => { act(() => root.unmount()); element.remove(); };
     await act(async () => root.render(<WorkerCommandStatus command={{ ...command, state: "unknown" }} removing="Ada"/>));
-    expect(element.textContent).toContain("Removing Ada… Waiting for the host ·");
+    expect(element.textContent).toBe(command.result_text);
     expect(element.textContent).not.toContain("unknown");
     await act(async () => root.render(<WorkerCommandStatus command={{ ...command, kind: "change_model", state: "pending" }}/>));
     expect(element.textContent).toContain("Changing model… Waiting for the host ·");
@@ -68,4 +68,12 @@ it.each(["remove", "start"] as const)("%s initial focus keeps the safe Remove ta
     const cancel = Array.from(element.querySelectorAll("button")).find(button => button.textContent === "Cancel")!;
     expect(cancel.autofocus).toBe(kind === "remove");
     expect(document.activeElement).toBe(kind === "remove" ? cancel : element.querySelector("input"));
+});
+
+it.each(["create","add_existing","remove","clear","compact","change_model","pause","resume","start","stop","stop_task"] as const)("seam unknown %s shows exact result_text",async kind=>{
+ const element=document.createElement("div"),root=createRoot(element);document.body.append(element);
+ cleanup=()=>{act(()=>root.unmount());element.remove();};
+ const result_text="Host says: inspect session α.";
+ await act(async()=>root.render(<WorkerCommandStatus command={{...command,kind,state:"unknown",result_text}} removing={kind==="remove"?"Ada":undefined}/>));
+ expect(element.textContent).toBe(result_text);
 });

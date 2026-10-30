@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {renderToStaticMarkup} from "react-dom/server";
-import {expect, it} from "vitest";
+import {expect, it, vi} from "vitest";
 import {MemberRow} from "./member-row";
 import type {Reorder} from "./sidebar-order-ui";
 import {RoomController, type RoomTransport} from "./state";
@@ -28,4 +28,19 @@ it("P-5 keeps presence words in the detail line and preserves every other badge 
       expect(head.nextElementSibling?.querySelector(".member-presence")?.textContent).toBe(detailText);
     }
   } finally { controller.stop(); }
+});
+
+import {act} from "react";
+import {createRoot} from "react-dom/client";
+it("seam pending row age ticks even when preload is false",async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date("2026-10-30T03:00:00Z"));
+ const member={id:"mem_a",kind:"agent",control_mode:"managed",display_name:"Ada",presence:"offline",membership:"active",worker:null,mail_paused:false,runtime:null,activity:null} as Member;
+ const controller=new RoomController({} as RoomTransport),view=controller.workers.current();
+ vi.spyOn(controller.workers,"current").mockReturnValue({...view,openCommands:[{member_name:"Ada",command:{command_id:"wcmd_a",member_id:"mem_a",kind:"add_existing",state:"pending",created_at:new Date().toISOString()}} as never]});
+ const reorder:Reorder={sorted:items=>items,rowProps:id=>({"data-order-id":id}),handleProps:()=>({draggable:true}),menuOrder:()=>({up:()=>{},down:()=>{}})};
+ const element=document.createElement("div"),root=createRoot(element);document.body.append(element);
+ try{await act(async()=>root.render(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={()=>{}} onRemove={()=>{}}/>));
+ expect(element.textContent).toContain("Creating…");expect(element.textContent).toContain("Waiting for the host · 0s");
+ await act(async()=>vi.advanceTimersByTime(1000));expect(element.textContent).toContain("Waiting for the host · 1s");
+ }finally{act(()=>root.unmount());controller.stop();element.remove();vi.restoreAllMocks();vi.useRealTimers();}
 });

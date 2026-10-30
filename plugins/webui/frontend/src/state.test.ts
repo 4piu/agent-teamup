@@ -154,7 +154,7 @@ describe("RoomController synchronization", () => {
     ["agent", "absent", false], ["agent", false, true], ["agent", true, true], ["agent", null, false], ["agent", "false", false]
   ] as const)("Member schema: %s mail_paused=%s accepted=%s", async(kind, paused, accepted)=>{
     const transport=new FakeTransport(), value=snapshot(3);
-    const member={...value.members[0],kind} as Record<string,unknown>;
+    const member={...value.members[0],kind,control_mode:kind === "agent" ? "byoc" : null} as Record<string,unknown>;
     if(paused==="absent") delete member.mail_paused; else member.mail_paused=paused;
     value.members=[member as unknown as Member];
     value.live.members=value.members;
@@ -164,6 +164,15 @@ describe("RoomController synchronization", () => {
     if(accepted) expect(controller.current().snapshot?.members[0]).toEqual(member);
     else { expect(controller.current().snapshot).toBeUndefined(); expect(transport.sources).toHaveLength(0); }
     controller.stop();
+  });
+
+  it.each([["agent", "byoc", true], ["agent", "managed", true], ["agent", null, false], ["agent", "other", false], ["agent", undefined, false], ["human", null, true], ["human", "byoc", false], ["human", "managed", false], ["human", undefined, false]] as const)("seam Member control_mode %s/%s accepted=%s", async (kind, mode, accepted) => {
+    const transport = new FakeTransport(), value = snapshot(3);
+    const member = {...value.members[0], kind, control_mode: mode, ...(kind === "agent" ? {mail_paused: false} : {})} as unknown as Member;
+    value.members = [member]; value.live.members = value.members;
+    transport.responses = [value, page(2)];
+    const controller = new RoomController(transport); await controller.start();
+    expect(Boolean(controller.current().snapshot)).toBe(accepted); controller.stop();
   });
 
   it("keeps an open channel visible when it becomes archived", () => {

@@ -20,22 +20,21 @@ it.each(["界".repeat(50), "界".repeat(64), "😀".repeat(64)])("D-R8 accepts v
 it.each(["a".repeat(65), "a\u0000b", "a\u0085b"])("D-R8 refuses invalid worker names with its exact text: %s", name => {
     expect(memberDetailsProblem(name, "")).toBe("Names must be 1–64 characters with no control characters.");
 });
-async function mount(hosts = [host], pending: {hostResult?: Promise<unknown>; configResult?: Promise<unknown>} = {}) {
+async function mount(hosts = [host], pending: {hostResult?: Promise<unknown>; configResult?: Promise<unknown>} = {}, mode: "create" | "add_existing" = "create") {
     const fetchJSON = vi.fn(async (path: string, init?: RequestInit): Promise<unknown> => path === "/api/v1/hosts" ? pending.hostResult ?? { hosts } : path === "/api/v1/config" ? pending.configResult ?? { revision: "r1", entries: [], templates, plugins: {}, problems: [] } : path === "/api/v1/workers" ? { member_id: "mem_a", command } : command);
     const controller = new RoomController({ fetchJSON, later: () => 1, cancelLater: () => { } } as unknown as RoomTransport), element = document.createElement("div");
     document.body.append(element);
     const root = createRoot(element), done = vi.fn();
     cleanup = () => { act(() => root.unmount()); controller.stop(); element.remove(); };
-    await act(async () => root.render(createElement(AddAgentForm, { controller, onClose: done })));
+    await act(async () => root.render(createElement(AddAgentForm, { controller, onClose: done, mode })));
     return { fetchJSON, controller, element, done };
 }
 const label = (element: HTMLElement, text: string) => Array.from(element.querySelectorAll("label")).find(item => item.firstChild?.textContent === text)!;
 async function input(element: HTMLElement, text: string, value: string) { const node = label(element, text).querySelector("input")!; await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(node, value); node.dispatchEvent(new Event("input", { bubbles: true })); }); }
 for (const mode of ["create", "add_existing"] as const) {
     async function readyForm() {
-        const result = await mount();
+        const result = await mount([host], {}, mode);
         if (mode === "add_existing") {
-            await act(async () => { const select = label(result.element, "Add").querySelector("select")!; select.value = mode; select.dispatchEvent(new Event("change", { bubbles: true })); });
             await act(async () => { const select = label(result.element, "Conversation").querySelector("select")!; select.value = "native_1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
         }
         return result;
@@ -92,7 +91,7 @@ it("a lost Create retries identical args and key while template/mode remain lock
     fetchJSON.mockImplementation(async (path, init) => path === "/api/v1/workers" ? Promise.reject(new TransportResponseLostError()) : original(path, init));
     await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(label(element, "Template").querySelector("select")!.disabled).toBe(true);
-    expect(label(element, "Add").querySelector("select")!.disabled).toBe(true);
+    expect(element.textContent).not.toContain("Start new");
     await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     const posts = fetchJSON.mock.calls.filter(([path]) => path === "/api/v1/workers");
     expect(posts).toHaveLength(2);
@@ -153,18 +152,19 @@ it("R-46a retries no-host but never many-host or no-template states",async()=>{
 });
 
 it("R-46a keeps the Effort row for models without efforts and explains empty Conversation choices",async()=>{
-    const {element}=await mount([{...host,report:{...host.report!,adapters:[{...adapter,models:[{model:"listed",efforts:[]}],candidates:[]}]}}]);
+    const hosts = [{...host,report:{...host.report!,adapters:[{...adapter,models:[{model:"listed",efforts:[]}],candidates:[]}]}}];
+    const {element}=await mount(hosts);
     const effort=label(element,"Effort").querySelector("select")!;
     expect(effort.disabled).toBe(true);expect(effort.options[0].text).toBe("Not offered by this model");
     await input(element,"Name","Ada");expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
-    await act(async()=>{const mode=label(element,"Add").querySelector("select")!;mode.value="add_existing";mode.dispatchEvent(new Event("change",{bubbles:true}));});
-    const conversation=label(element,"Conversation").querySelector("select")!;
+    cleanup();
+    const {element: existing} = await mount(hosts, {}, "add_existing");
+    const conversation=label(existing,"Conversation").querySelector("select")!;
     expect(conversation.disabled).toBe(true);expect(conversation.options[0].text).toBe("No conversations to add");
-    expect(label(element,"Name").querySelector("input")!.value).toBe("Ada");
+    expect(label(existing,"Name").querySelector("input")!.value).toBe("");
 });
 it("Add existing requires a reported conversation and sends the template's manifest adapter", async () => {
-    const { element, fetchJSON } = await mount();
-    await act(async () => { const mode = label(element, "Add").querySelector("select")!; mode.value = "add_existing"; mode.dispatchEvent(new Event("change", { bubbles: true })); });
+    const { element, fetchJSON } = await mount([host], {}, "add_existing");
     expect(label(element, "Conversation").textContent).toContain("Existing work · /native");
     await input(element, "Name", "Ada");
     expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
@@ -193,4 +193,27 @@ it("capability replacement cannot unmount an admitted entry",async()=>{
  fetchJSON.mockImplementation((path,init)=>path==="/api/v1/hosts"?Promise.resolve({hosts:[{...host,report:{default_folder:"/new",adapters:[]}}]}):previous(path,init));
  await act(async()=>controller.workers.refreshHosts());
  expect(element.textContent).toContain("Creating Ada… Waiting for the host");expect(label(element,"Folder").querySelector("input")!.value).toBe("/project");
+});
+
+it.each(["create","add_existing"] as const)("seam %s Description counts code points and disables with exact refusal",async mode=>{
+ const {element,fetchJSON}=await mount([host],{},mode);
+ await input(element,"Name","Ada");
+ if(mode==="add_existing") await act(async()=>{const select=label(element,"Conversation").querySelector("select")!;select.value="native_1";select.dispatchEvent(new Event("change",{bubbles:true}));});
+ const primary=element.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+ await input(element,"Description","😀".repeat(4096));expect(primary.disabled).toBe(false);
+ await input(element,"Description","😀".repeat(4097));expect(primary.disabled).toBe(true);
+ expect(element.querySelector('[role="alert"]')?.textContent).toBe("Descriptions can be at most 4096 characters.");
+ await act(async()=>element.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+ expect(fetchJSON.mock.calls.filter(([path])=>path==="/api/v1/workers")).toEqual([]);
+});
+it.each(["create","add_existing"] as const)("seam %s has its fixed fields without a switch",async mode=>{
+ const {element}=await mount([host],{},mode);
+ expect(Array.from(element.querySelectorAll("label")).map(item=>item.firstChild?.textContent)).toEqual(mode==="create"?["Template","Model","Effort","Folder","Name","Description"]:["Template","Conversation","Name","Description"]);
+});
+
+it("seam add_existing pending dialog uses Creating name",async()=>{
+ const {element}=await mount([host],{},"add_existing");await input(element,"Name","Ada");
+ await act(async()=>{const select=label(element,"Conversation").querySelector("select")!;select.value="native_1";select.dispatchEvent(new Event("change",{bubbles:true}));});
+ await act(async()=>element.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+ expect(element.textContent).toContain("Creating Ada…");
 });

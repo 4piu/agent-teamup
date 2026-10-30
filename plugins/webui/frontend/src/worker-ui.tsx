@@ -23,9 +23,9 @@ export function useWorkerCommand(controller: RoomController, submitted: WorkerCo
 export const commandAge = (created: string, now = Date.now()) => { const seconds = Math.max(0, Math.floor((now - Date.parse(created)) / 1000)); return seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`; };
 export const newestPendingCommand = (items: OpenCommand[], member: string) => items.find(item => item.command.member_id === member && item.command.state === "pending");
 /** A page projection of the room's open set, independent of a dialog admission. */
-export function PendingWorkerStatus({item, ticking = true}: {item: OpenCommand; ticking?: boolean}) {
+export function PendingWorkerStatus({item}: {item: OpenCommand}) {
     const [, tick] = useState(0);
-    useEffect(() => { if (!ticking) return; const timer = window.setInterval(() => tick(value => value + 1), 1000); return () => window.clearInterval(timer); }, [ticking]);
+    useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 1000); return () => window.clearInterval(timer); }, []);
     const {command, member_name} = item;
     const kindLine = command.kind === "create" || command.kind === "add_existing" ? `Creating ${member_name}…` : command.kind === "change_model" ? "Changing model…" : undefined;
     return <div className="worker-command-status" role="status">{kindLine && <p>{kindLine}</p>}<p>Waiting for the host · {commandAge(command.created_at)}</p></div>;
@@ -48,12 +48,8 @@ export function WorkerCommandStatus({ command, removing, creating }: {
         return removing ? <p role="status">Removed from the room; its managed worker is stopped. A removed member does not come back.</p> : null;
     if (command.state === "refused" || command.state === "failed")
         return <Alert tone="error" title={removing ? `Removing ${removing}: ${command.result_text ?? ""}` : command.result_text ?? ""}/>;
-    if (command.state === "unknown" && !removing)
-        return <p className="dialog-result result-unknown" role="alert">{command.kind === "clear" || command.kind === "compact"
-            ? "The conversation change result is unknown. Check the agent's card in People before trying again."
-            : command.kind === "change_model"
-                ? "The model change result is unknown; check the agent's card in People before trying again."
-                : command.result_text ?? "The result is unknown; check the agent's card in People before trying again."}</p>;
+    if (command.state === "unknown")
+        return <p className="dialog-result result-unknown" role="alert">{command.result_text}</p>;
     return <p role="status">{removing && <>Removing {removing}… </>}{creating && <>Creating {creating}… </>}{command.kind === "change_model" && <>Changing model… </>}Waiting for the host · {commandAge(command.created_at)}</p>;
 }
 /** One admission per deliberate action. A lost admission retries its identical frozen args and key. */

@@ -44,7 +44,7 @@ import {PanelResizer, usePanelWidths} from "./resizer";
 import "./tokens.css";
 import "./accent-presets.css";
 import "./styles.css";
-import {Button, Input, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
+import {Button, Input, Menu, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {replyRecipientState, scheduleReplyDeadline} from "./reply-deadline";
@@ -80,7 +80,7 @@ export function App({controller, browserAccess}: AppProps) {
   const [unreadError, setUnreadError] = useState<{entry: UnreadEntry; message: string; retry: boolean; hidden: boolean}>();
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [configFocus, setConfigFocus] = useState(0);
-  const [addAgentOpen, setAddAgentOpen] = useState(false);
+  const [addAgentOpen, setAddAgentOpen] = useState<"create" | "add_existing">();
   const removal = useMemberRemoval(controller);
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
   // The channel dialogs: details of the open channel, or a new channel.
@@ -174,7 +174,6 @@ export function App({controller, browserAccess}: AppProps) {
   const memberByID = useMemo(() => new Map((snapshot?.members ?? []).map((value) => [value.id, liveByMember.get(value.id) ?? value])), [snapshot, liveByMember]);
   // R-10: derive pictures from the current canonical member projection.
   const avatars = useMemo<AvatarChoices>(() => Object.fromEntries([...memberByID].map(([id, member]) => [id, member.avatar_seed])), [memberByID]);
-  const memberNames = useMemo(() => new Map([...memberByID].map(([id, member]) => [id, member.display_name])), [memberByID]);
   const sidebar = useSidebarOrder(controller.sidebarOrder, Boolean(snapshot?.caller.member_id));
   // Today's order is the fallback; the owner's saved order puts its channels first, new ones last (AT-29).
   const channels = effectiveOrder((snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
@@ -742,7 +741,7 @@ export function App({controller, browserAccess}: AppProps) {
 	<PanelResizer panel="roster" label="Resize members" width={panels.widths.roster} onResize={(width) => panels.set("roster", width)} />
 	<aside ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby="roster-heading" role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
 	  <div className="region-heading"><h2 id="roster-heading">Members</h2>
-	    {permissions?.managerOperations && <IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" aria-haspopup="dialog" onClick={() => setAddAgentOpen(true)} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
+	    {permissions?.managerOperations && <Menu trigger={<IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" />} items={[{id:"create",label:"Create agent"},{id:"add_existing",label:"Add existing conversation"}]} onSelect={id => setAddAgentOpen(id as "create" | "add_existing")} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
       <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
       <ul>{memberOrder.sorted(rosterMembers.filter((member) => member.id !== self?.id)).map((member) =>
         <MemberRow key={member.id} member={liveByMember.get(member.id) ?? member} controller={controller} room={room} channelName={selected?.name} preload={membersVisible}
@@ -756,7 +755,7 @@ export function App({controller, browserAccess}: AppProps) {
     }} />}
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} order={channelOrder.menuOrder(channelDialog.channelID)} showAttachmentMessage={openAttachmentMessage} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
-	{addAgentOpen && <AddAgentDialog controller={controller} names={memberNames} onClose={() => { setAddAgentOpen(false); restoreFocus(addAgentButtonRef); }} />}
+	{addAgentOpen && <AddAgentDialog controller={controller} mode={addAgentOpen} onClose={() => { setAddAgentOpen(undefined); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           headerActions={<ConfigReload store={controller.configSettings} />}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}

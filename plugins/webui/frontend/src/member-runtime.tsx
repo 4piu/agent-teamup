@@ -8,7 +8,7 @@ import {limitHue} from "./member-card-state";
 import {cardChipText, hostOffline, isManaged, memberBadge} from "./member-row-state";
 import type {RoomController} from "./state";
 import {fullTime, formatTime} from "./time-format";
-import type {Member, RuntimeLimitWindow, WorkerHost} from "./types";
+import type {Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
 import {Alert, Badge, Button, IconButton, Time, TruncatedText} from "./ui";
 
 const harnessNames: Record<string, string> = {"claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", copilot: "Copilot"};
@@ -30,13 +30,13 @@ export function BoundMemberCard({member, controller, titleID, onClose, part = "a
   const [, tick] = useState(0);
   useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
   const pending = newestPendingCommand(workers.openCommands, member.id);
-  return <>{part !== "rest" && <MemberCardHeader member={member} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
+  return <>{part !== "rest" && <MemberCardHeader member={member} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
     {part !== "header" && <>{pending && <PendingWorkerStatus item={pending}/>}<MemberCardBody member={member} /></>}</>;
 }
 
 /** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */
-export function MemberCardHeader({member, hosts, titleID, onClose}: {member: Member; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
-  const badge = memberBadge(member);
+export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {member: Member; pending?: Pick<WorkerCommand, "kind" | "state">; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
+  const badge = memberBadge(member, pending);
   const app = appName(member);
   const chipText = cardChipText(member, app);
   return <div className="member-card-head">
@@ -46,7 +46,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose}: {member: Mem
       {member.description && <p className="member-card-description">{member.description}</p>}
       <div className="member-card-chips">
         {member.kind !== "human" && <Badge tone={badge.tone} dot={badge.label.startsWith("Working")} data-historical={hosts && hostOffline(member, hosts) || undefined}>{badge.label}</Badge>}
-        {hosts && hostOffline(member, hosts) && <Badge tone="outline">Host offline</Badge>}
+        {hosts && hostOffline(member, hosts) && <Badge tone="outline">{member.kind === "agent" && member.mail_paused ? "Host offline · mail paused" : "Host offline"}</Badge>}
         <MemberPresence member={member}/>
         {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}
       </div>

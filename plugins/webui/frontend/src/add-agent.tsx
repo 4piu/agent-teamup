@@ -5,9 +5,8 @@ import { TransportResponseLostError } from "./transport";
 import { Alert, Button, Dialog, Input, Select } from "./ui";
 import { adapterName, useWorkerCommand, useWorkers, workerFailure, WorkerCommandStatus } from "./worker-ui";
 import "./dialog-results.css";
-const byteLength = (value: string) => new TextEncoder().encode(value).length;
 export const memberNameProblem = (name: string) => name.trim() && (Array.from(name.trim()).length > 64 || /\p{Cc}/u.test(name.trim())) ? "Names must be 1–64 characters with no control characters." : undefined;
-export const memberDescriptionProblem = (description: string) => byteLength(description) > 4096 ? "The description is over 4,096 bytes." : undefined;
+export const memberDescriptionProblem = (description: string) => Array.from(description).length > 4096 ? "Descriptions can be at most 4096 characters." : undefined;
 export const memberDetailsProblem = (name: string, description: string) => memberNameProblem(name) || memberDescriptionProblem(description);
 export interface WorkerTemplate {
     adapter: HostAdapter["adapter"];
@@ -27,15 +26,16 @@ export function availableTemplates(templates: unknown, host: WorkerHost): Array<
     ] => Boolean(entry[1] && typeof entry[1] === "object" && host.report?.adapters.some(adapter => adapter.adapter === (entry[1] as WorkerTemplate).adapter))).map(([key, value]) => ({ key, value }));
 }
 export function initialModel(template: WorkerTemplate, adapter: HostAdapter) { const model = adapter.models.find(item => item.model === template.model); return { model: model?.model ?? "", effort: model?.efforts.includes(template.reasoning_effort ?? "") ? template.reasoning_effort! : "" }; }
-export function AddAgentDialog({ controller, onClose }: {
+export function AddAgentDialog({ controller, onClose, mode }: {
     controller: RoomController;
-    names?: Map<string, string>;
+    mode: "create" | "add_existing";
     onClose: () => void;
 }) {
-    return <Dialog open className="add-agent" title="Add agent" onClose={onClose} actions="none"><AddAgentForm controller={controller} onClose={onClose}/></Dialog>;
+    return <Dialog open className="add-agent" title={mode === "create" ? "Create agent" : "Add existing conversation"} onClose={onClose} actions="none"><AddAgentForm controller={controller} mode={mode} onClose={onClose}/></Dialog>;
 }
-export function AddAgentForm({ controller, onClose }: {
+export function AddAgentForm({ controller, onClose, mode }: {
     controller: RoomController;
+    mode: "create" | "add_existing";
     onClose: () => void;
 }) {
     const workers = useWorkers(controller), config = useSyncExternalStore(controller.configSettings.subscribe, controller.configSettings.current, controller.configSettings.current);
@@ -53,7 +53,7 @@ export function AddAgentForm({ controller, onClose }: {
     const state = admitted ? "ready" : !answered ? "loading" : workers.hostsError || config.error ? "failed"
         : workers.hosts.length === 0 ? "no_host" : workers.hosts.length > 1 ? "many_hosts" : templates.length === 0 ? "no_template" : "ready";
     const ready = state === "ready";
-    const [template, setTemplate] = useState(templates[0]?.key ?? ""), [mode, setMode] = useState<"create" | "add_existing">("create");
+    const [template, setTemplate] = useState(templates[0]?.key ?? "");
     const selected = ready ? templates.find(item => item.key === template) ?? templates[0] : undefined;
     const adapter = host?.report?.adapters.find(item => item.adapter === selected?.value.adapter);
     const [model, setModel] = useState(""), [effort, setEffort] = useState(""), [folder, setFolder] = useState(""), [conversation, setConversation] = useState(""), [name, setName] = useState(""), [description, setDescription] = useState("");
@@ -120,13 +120,12 @@ export function AddAgentForm({ controller, onClose }: {
         void submit(); }}><fieldset className="add-agent-entry" disabled={locked}>
   <label>Template<Select disabled={locked || !ready} value={selected?.key ?? ""} onChange={event => setTemplate(event.target.value)}>{ready ? templates.map(item => <option key={item.key} value={item.key}>{item.key}</option>) : <option value="">{placeholder}</option>}</Select></label>
   <p className="agent-app">App: {selected ? adapterName(selected.value.adapter) : placeholder}</p>
-  <label>Add<Select disabled={locked} value={mode} onChange={event => setMode(event.target.value as typeof mode)}><option value="create">Start new</option><option value="add_existing">Add existing</option></Select></label>
   {mode === "create" ? <>
    <label>Model<Select disabled={!ready} value={ready ? model : ""} onChange={event => {setModel(event.target.value);setEffort("");}}>{ready ? <><option value="" disabled>Choose a model</option>{adapter?.models.map(item => <option key={item.model} value={item.model}>{item.model}</option>)}</> : <option value="">{placeholder}</option>}</Select></label>
    <label>Effort<Select disabled={!ready || !efforts.length} value={ready && efforts.length ? effort : ""} onChange={event => setEffort(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : efforts.length ? <><option value="" disabled>Choose effort</option>{efforts.map(value => <option key={value} value={value}>{value}</option>)}</> : <option value="">Not offered by this model</option>}</Select></label>
    <label>Folder<Input required disabled={!ready} value={ready ? folder : ""} onChange={event => setFolder(event.target.value)}/></label>
   </> : <label>Conversation<Select disabled={!ready || !adapter?.candidates.length} value={ready ? conversation : ""} onChange={event => setConversation(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : adapter?.candidates.length ? <><option value="" disabled>Choose a conversation</option>{adapter.candidates.map(item => <option key={item.conversation} value={item.conversation}>{item.title} · {item.folder}</option>)}</> : <option value="">No conversations to add</option>}</Select></label>}
   <label>Name<Input required value={name} aria-invalid={nameProblem ? true : undefined} title={nameProblem || undefined} onChange={event => setName(event.target.value)}/></label><label>Description<Input value={description} onChange={event => setDescription(event.target.value)}/></label>
- </fieldset><p className="agent-choice-status" role="status" title={status}>{status}</p>{problem && <p role="alert">{problem}</p>}{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={mode === "create" ? name.trim() : undefined}/>}
- <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><span className="disabled-reason" title={nameProblem || undefined}><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? "Retry the same change" : mode === "create" ? "Create" : "Add"}</Button></span></div></form>;
+ </fieldset><p className="agent-choice-status" role="status" title={status}>{status}</p>{problem && <p role="alert">{problem}</p>}{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={name.trim()}/>}
+ <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><span className="disabled-reason" title={problem || undefined}><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? "Retry the same change" : mode === "create" ? "Create" : "Add"}</Button></span></div></form>;
 }

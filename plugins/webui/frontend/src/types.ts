@@ -80,7 +80,7 @@ export interface MemberRuntime {
 
 /** A removed member's final dismissal record and associated worker command. */
 export interface Dismissal {
-  dismissal_id: string; member_id: string; kind: "dismiss" | "leave" | "system";
+  dismissal_id: string; member_id: string; kind: "dismiss" | "leave" | "system" | "remove";
   created_at: string; command_id: string | null; delete_native_session: boolean;
 }
 

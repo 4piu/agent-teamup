@@ -51,8 +51,6 @@ it("R-47 pending card age ticks each second and its timer leaves with the line",
  await act(async()=>vi.advanceTimersByTimeAsync(1000));expect(element.textContent).toContain("Waiting for the host · 1m");
  await act(async()=>root.render(<PendingWorkerStatus item={entry("wcmd_start","start")}/>));
  expect(element.textContent).toBe("Waiting for the host · 1m");
- await act(async()=>root.render(<PendingWorkerStatus item={entry("wcmd_start","start")} ticking={false}/>));
- expect(vi.getTimerCount()).toBe(0);
  await act(async()=>root.render(null));expect(vi.getTimerCount()).toBe(0);
 });
 it("R-47 projects newest pending status onto row and profile, and removes finished removal lines on a reread",async()=>{

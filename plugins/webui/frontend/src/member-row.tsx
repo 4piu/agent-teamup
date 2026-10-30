@@ -19,17 +19,17 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   channelName?: string; preload: boolean; reorder: Reorder; busy: boolean; onMessage: (member: Member) => void; onRemove: (member: Member, opener: HTMLElement | null) => void}) {
   const workers = useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
   const touch = useHoverNone();
-  const {badge, fact} = rowStatus(member);
+  const pending = newestPendingCommand(workers.openCommands, member.id);
+  const {badge, fact} = rowStatus(member, pending?.command);
   const offline = workers.hostsLoaded && hostOffline(member, workers.hosts);
   const presenceOnly = badge.label === "Online" || badge.label === "Offline";
-  const pending = newestPendingCommand(workers.openCommands, member.id);
   return <li className="person orderable" {...reorder.rowProps(member.id)}>
     {!touch && <DragHandle label={member.display_name} busy={busy} {...reorder.handleProps(member.id)} />}
     <MemberAvatar member={member} controller={controller} />
     <div className="person-body">
       <div className="person-head">
         <strong className="person-name" title={member.display_name} data-detect-ignore>{member.display_name}</strong>
-        {offline ? <span className="person-badge person-status"><Badge tone={badge.tone} data-historical>{badge.label}</Badge><Badge tone="outline">Host offline</Badge></span>
+        {offline ? <span className="person-badge person-status"><Badge tone={badge.tone} data-historical>{badge.label}</Badge><Badge tone="outline">{member.kind === "agent" && member.mail_paused ? "Host offline · mail paused" : "Host offline"}</Badge></span>
           : <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Working")} busy={badge.busy}
               className={`person-badge${presenceOnly ? " person-presence-dot" : ""}`} aria-hidden={presenceOnly || undefined}>
               {presenceOnly ? null : badge.label}
@@ -37,7 +37,7 @@ export function MemberRow({member, controller, room, channelName, preload, reord
         <MemberMenu member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id)} onMessage={onMessage} onRemove={onRemove} />
       </div>
       <small><MemberPresence member={member}/></small>
-      {pending && <PendingWorkerStatus item={pending} ticking={preload}/>}
+      {pending && <PendingWorkerStatus item={pending}/>}
       {fact && !offline && <p className="person-fact" data-kind={fact.kind} data-warn={fact.warn || undefined} data-stale={fact.stale || undefined}>
         <span className="person-fact-text" title={fact.text}>{fact.text}</span>
         {fact.at && <><span className="person-fact-dot" aria-hidden="true">·</span><Time className="person-fact-time" value={fact.at} /></>}
