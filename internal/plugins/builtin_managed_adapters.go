@@ -11,6 +11,7 @@ var builtInManagedAdapters = [...]struct {
 	subjectNamespace string
 }{
 	{"claude-stream-json", "claude-code-session-v1"},
+	{"codex-app-server", "codex"},
 }
 
 func isBuiltInManagedAdapter(adapter ManagedAdapter) bool {
