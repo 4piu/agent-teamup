@@ -142,6 +142,7 @@ func TestP62aK5ChangeModel(t *testing.T) {
 			}
 		}
 	}
+	turnsBefore := countLines(r.rollout(r.thread(m)), `"type":"turn_context"`)
 	if c := r.run(m, "change_model", map[string]any{"model": model, "effort": next}, 90*time.Second); c.State != "done" {
 		t.Fatalf("change_model: %+v", c)
 	}
@@ -151,10 +152,17 @@ func TestP62aK5ChangeModel(t *testing.T) {
 	}
 	r.expectReply(m, "MODEL-CHANGED", 150*time.Second)
 	var last string
+	turnsAfter := 0
 	for _, l := range r.rollout(r.thread(m)) {
 		if strings.Contains(l, `"type":"turn_context"`) {
 			last = l
+			turnsAfter++
 		}
+	}
+	// The context must come from a turn that began after change_model: the
+	// worker answered, so there is a new native turn (a new turn_context).
+	if turnsAfter <= turnsBefore {
+		t.Fatalf("the worker's reply came from a new native turn after change_model: turn contexts before %d, after %d", turnsBefore, turnsAfter)
 	}
 	if !strings.Contains(last, model) || !strings.Contains(last, `"effort":"`+next+`"`) {
 		t.Errorf("the next turn's turn_context uses %s/%s: %s", model, next, last)
@@ -465,7 +473,18 @@ func TestP62aK14CreateFailureRollsBack(t *testing.T) {
 		Command  p62Cmd `json:"command"`
 	}
 	res.decode(t, &c)
-	cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 240*time.Second)
+	// Timing starts only when the fault is really in place (dev-notes 337b11b):
+	// the host has an operation record for this command and the gate has seen
+	// the onboarding turn's native turn ID.
+	var turnAt time.Time
+	r.f.waitFor(60*time.Second, func() bool {
+		return r.hostOperation(c.Command.CommandID) && func() bool { id, at := r.gateTurn(); turnAt = at; return id != "" }()
+	}, "an operation record and the onboarding turn's native turn ID")
+	budget := 120*time.Second + 15*time.Second
+	cmd := r.waitCmd(c.MemberID, c.Command.CommandID, budget+time.Until(turnAt))
+	if took := time.Since(turnAt); took > budget {
+		t.Errorf("the create gives up at its 120 s onboarding limit, after %s from the onboarding turn", took)
+	}
 	if cmd.State != "failed" || cmd.text() != "Codex didn't finish setting up the conversation." {
 		t.Errorf("the create fails with the codex_create_timeout text: %+v", cmd)
 	}

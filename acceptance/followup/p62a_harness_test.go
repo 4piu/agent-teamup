@@ -628,3 +628,43 @@ func p62ArgValue(args []string, name string) (string, bool) {
 	}
 	return "", false
 }
+
+// gateTurn reads the gate wrapper's record: the native turn ID of the
+// onboarding turn it is withholding the completion of, and when it saw it.
+func (r *p62Room) gateTurn() (string, time.Time) {
+	raw, err := os.ReadFile(filepath.Join(r.wrapper, "gate-record.jsonl"))
+	if err != nil {
+		return "", time.Time{}
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		var e struct {
+			Event  string `json:"event"`
+			At     string `json:"at"`
+			TurnID string `json:"turn_id"`
+		}
+		if json.Unmarshal([]byte(line), &e) == nil && e.Event == "onboarding_turn_id" && e.TurnID != "" {
+			at, _ := time.Parse(time.RFC3339Nano, e.At)
+			return e.TurnID, at
+		}
+	}
+	return "", time.Time{}
+}
+
+// hostOperation reports whether the host store holds an operation record for
+// the command (the host's durable record that it is running it).
+func (r *p62Room) hostOperation(commandID string) bool {
+	files, _ := filepath.Glob(filepath.Join(r.f.teamup(), "data", "host", "svc_*.sqlite3"))
+	for _, file := range files {
+		db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: file, RawQuery: "mode=ro"}).String())
+		if err != nil {
+			continue
+		}
+		var n int
+		err = db.QueryRow("SELECT count(*) FROM operation WHERE command_id = ?", commandID).Scan(&n)
+		db.Close()
+		if err == nil && n > 0 {
+			return true
+		}
+	}
+	return false
+}
