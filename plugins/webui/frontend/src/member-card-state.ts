@@ -19,6 +19,7 @@ export class CardMachine {
   open = false;
   private timer: unknown;
   private overCard = false;
+  private focusWithin = false;
   constructor(private readonly timers: CardTimers, private readonly changed: (open: boolean) => void) {}
   private set(open: boolean): void { if (open !== this.open) { this.open = open; this.changed(open); } }
   private cancel(): void { if (this.timer !== undefined) { this.timers.clear(this.timer); this.timer = undefined; } }
@@ -26,7 +27,9 @@ export class CardMachine {
   hoverEnter(pointer: string): void { if (pointer === "touch") return; if (this.open) this.cancel(); else this.later(true, hoverDelayMs); }
   hoverLeave(pointer: string): void { if (pointer === "touch") return; if (this.open) this.later(false, graceMs); else this.cancel(); }
   cardEnter(): void { this.overCard = true; this.cancel(); }
-  cardLeave(): void { this.overCard = false; this.later(false, graceMs); }
+  cardLeave(): void { this.overCard = false; if (!this.focusWithin) this.later(false, graceMs); }
+  cardFocusIn(): void { this.focusWithin = true; this.cancel(); }
+  cardFocusOut(toAnchor: boolean): void { this.focusWithin = false; if (!this.overCard && !toAnchor) { this.cancel(); this.set(false); } }
   /** Only keyboard-visible focus opens it; a click's focus does not. */
   focus(keyboard: boolean): void { if (keyboard) { this.cancel(); this.set(true); } }
   /** Focus leaving closes it at once (the next Tab stop must not sit under it), unless the pointer rests on the card. */

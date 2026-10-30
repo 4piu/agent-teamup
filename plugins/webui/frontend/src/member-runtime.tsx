@@ -102,7 +102,7 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
         <ol>{history.items.map(command => <li key={command.command_id}>
           <p>{commandKinds[command.kind]} · {commandStates[command.state]}</p>
           <p><Time value={command.created_at}/> · {command.sender.kind === "operator" ? sender(command) : sender(command) ? `by ${sender(command)}` : "by a removed member"}</p>
-          {command.result_text !== null && <p>{command.result_text}</p>}
+          {command.result_text?.trim() && <p>{command.result_text}</p>}
           {undoLines(command).map((line, index) => <p key={index}>{line}</p>)}
         </li>)}</ol>
         {history.hasMore && <Button variant="outline" size="sm" disabled={loading} onClick={() => void more()}>Show more</Button>}

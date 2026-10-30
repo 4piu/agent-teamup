@@ -157,3 +157,17 @@ it("W3 history keeps its button after a failed read and can reopen an empty hist
     expect(element.textContent).toContain("No commands yet.");
     expect(element.querySelector('[role="alert"]')).toBeNull();
 });
+
+it("W3 History omits null, empty and whitespace result lines and preserves nonempty wording", async () => {
+    const values = [null, "", "  \t ", "  Verbatim host result.  "];
+    const fetchJSON = vi.fn(async () => ({items: values.map((result_text, index) => ({...command, command_id: `wcmd_${index}`, result_text})), has_more: false}));
+    const controller = new RoomController({fetchJSON, cancelLater: () => {}} as unknown as RoomTransport);
+    const element = document.createElement("div"), root = createRoot(element);
+    document.body.append(element);
+    cleanup = () => {act(() => root.unmount()); controller.stop(); element.remove();};
+    await act(async () => root.render(<WorkerCardCommands member={{id: "mem_a"} as Member} controller={controller}/>));
+    await act(async () => element.querySelector("button")!.click());
+    const rows = [...element.querySelectorAll("li")];
+    expect(rows.map(row => row.querySelectorAll(":scope > p").length)).toEqual([2, 2, 2, 3]);
+    expect(rows[3].querySelector("p:last-child")!.textContent).toBe(values[3]);
+});

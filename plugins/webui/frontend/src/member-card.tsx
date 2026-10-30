@@ -63,7 +63,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
       : showCard && <Popover anchor={anchor} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" initialFocus={false} finalFocus={false}
           onOpenChange={(next) => { if (!next) machine.outside(); }}>
           <div id={id} className="member-card-content" onPointerEnter={() => machine.cardEnter()} onPointerLeave={() => machine.cardLeave()}
-            onFocus={() => machine.cardEnter()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null) && event.relatedTarget !== anchor) machine.cardLeave(); }}>
+            onFocus={() => machine.cardFocusIn()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) machine.cardFocusOut(event.relatedTarget === anchor); }}>
             <BoundMemberCard member={member} controller={controller} />
           </div>
         </Popover>}
