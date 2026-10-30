@@ -103,10 +103,6 @@ cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/interna
 cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexUnixWebSocketLaunch
 # reason: account-backed Codex relocation gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
 cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveNativeResumeAfterWorkspaceMove
-# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
-cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPExactLoadAfterWorkspaceMove
-# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
-cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPHTTPBridgeExactLoad
 # reason: installed cursoracp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
 cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp	TestLiveCursorACPModelFreeHandshake
 # reason: installed geminiacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
@@ -237,10 +233,6 @@ plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/inter
 plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexUnixWebSocketLaunch
 # reason: account-backed Codex relocation gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
 plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveNativeResumeAfterWorkspaceMove
-# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
-plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPExactLoadAfterWorkspaceMove
-# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
-plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPHTTPBridgeExactLoad
 # reason: installed cursoracp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
 plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp	TestLiveCursorACPModelFreeHandshake
 # reason: installed geminiacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
@@ -371,10 +363,6 @@ race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/intern
 race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveCodexUnixWebSocketLaunch
 # reason: account-backed Codex relocation gate is opt-in; authority: credential/model grant; owner: Codex adapter owner
 race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/codex	TestLiveNativeResumeAfterWorkspaceMove
-# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
-race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPExactLoadAfterWorkspaceMove
-# reason: account-backed Copilot ACP gate is opt-in; authority: credential/model grant; owner: Copilot adapter owner
-race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge	TestLiveCopilotACPHTTPBridgeExactLoad
 # reason: installed cursoracp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
 race	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp	TestLiveCursorACPModelFreeHandshake
 # reason: installed geminiacp probe is opt-in; authority: installed-harness live grant; owner: session-manager live owner
