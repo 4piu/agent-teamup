@@ -39,20 +39,22 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// P6-1 (P6 R-3, R-41; system/room.md §1): the session manager is a worker
-	// host reached through the /v1/hosts routes. The 26 operations of the
-	// old host stack (worker.spawn … controller.stop-task, worker.clear,
-	// worker.compact) are deleted, so the manifest declares none; it
-	// declares exactly the Claude Code adapter and owns templates.json.
+	// P6-2a (P6 R-3, R-41; contract 2026-10-30-p6-2a-codex-contract-claude.md
+	// §3 Registration): the session manager is a worker host reached through
+	// the /v1/hosts routes. The 26 operations of the old host stack are
+	// deleted, so the manifest declares none; it declares exactly the Claude
+	// Code and Codex adapters, in sorted order, and owns templates.json.
 	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 0 {
 		t.Fatalf("session-manager plugin=%q operations=%d, want teamup.session-manager with none", manifest.PluginID, len(manifest.Operations))
 	}
 	adapters, _ := document["managed_adapters"].([]any)
-	if len(adapters) != 1 {
-		t.Fatalf("managed_adapters = %v, want exactly claude-stream-json in P6-1", document["managed_adapters"])
+	if len(adapters) != 2 {
+		t.Fatalf("managed_adapters = %v, want exactly claude-stream-json and codex-app-server in P6-2a", document["managed_adapters"])
 	}
-	if a, _ := adapters[0].(map[string]any); a["adapter_id"] != "claude-stream-json" || a["adapter_version"] != "1" || a["subject_namespace"] != "claude-code-session-v1" {
-		t.Fatalf("managed_adapters[0] = %v, want claude-stream-json/1/claude-code-session-v1", adapters[0])
+	for i, want := range [][3]string{{"claude-stream-json", "1", "claude-code-session-v1"}, {"codex-app-server", "1", "codex"}} {
+		if a, _ := adapters[i].(map[string]any); a["adapter_id"] != want[0] || a["adapter_version"] != want[1] || a["subject_namespace"] != want[2] {
+			t.Fatalf("managed_adapters[%d] = %v, want %v", i, adapters[i], want)
+		}
 	}
 	if schemas, _ := document["config_schemas"].(map[string]any); schemas["templates.json"] == nil {
 		t.Fatalf("the host owns the templates.json schema: config_schemas = %v", document["config_schemas"])
