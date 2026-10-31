@@ -275,9 +275,16 @@ func (a *Adapter) Land(ctx context.Context, _, prompt string) error {
 	a.publish(adapter.Event{Kind: adapter.Busy})
 	a.turns.Add(1)
 	publish := a.publish
+	n := a.native
 	go func() {
 		defer a.turns.Done()
 		_, err := task.Wait(context.Background())
+		// Idle means the next Land is admitted: wait until the controller retires the task (an outgoing cancel may still be
+		// in flight) or has stopped.
+		select {
+		case <-task.Retired():
+		case <-n.Done():
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.busy = false

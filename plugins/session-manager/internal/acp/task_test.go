@@ -255,13 +255,29 @@ func TestPromptTaskCompletionDuringPendingCancelFencesSuccessor(t *testing.T) {
 		controller.writeMu.Unlock()
 		t.Fatal("successor admitted before outgoing cancel settled")
 	}
+	select {
+	case <-task.Retired():
+		controller.writeMu.Unlock()
+		t.Fatal("Retired closed while the cancel write was held")
+	default:
+	}
 	controller.writeMu.Unlock()
 	waitTaskRetired(t, task)
+	select {
+	case <-task.Retired():
+	default:
+		t.Fatal("Retired still open after the task retired")
+	}
+	// The outgoing cancel is settled once the task retires: no frame may be pending before the successor is admitted.
 	select {
 	case frame := <-frames:
 		t.Fatalf("terminal task sent stale cancel: %+v", frame)
 	default:
 	}
+	if _, err := controller.StartPrompt(testContext(t), fixtureSessionID, "after retire", PromptOptions{}); err != nil {
+		t.Fatalf("successor refused after Retired closed: %v", err)
+	}
+	receiveTaskFrame(t, frames, "session/prompt")
 }
 
 func TestPromptTaskInvalidReceiptAndRemoteErrorStillSettleRPC(t *testing.T) {

@@ -64,6 +64,9 @@ func (controller *Controller) StartPrompt(ctx context.Context, sessionID, text s
 	return task, nil
 }
 
+// Retired closes when the session admits its next prompt.
+func (task *PromptTask) Retired() <-chan struct{} { return task.retired }
+
 // Wait limits only this caller's wait; the task and response listener survive.
 func (task *PromptTask) Wait(ctx context.Context) (PromptResult, error) {
 	select {
