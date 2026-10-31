@@ -165,15 +165,51 @@ func (r *p62bRoom) stateDir(id string) string {
 }
 
 // removeOwned removes the conversations this run created (their state
-// directories, the control the contract's CP-13 itself uses) and verifies each
-// is gone from a fresh session/list.
+// directories, the control the contract's CP-13 itself uses). A Copilot that is
+// still running recreates its session directory when it shuts down, so the room
+// is stopped and every Copilot process of this run has exited before anything is
+// removed, and each removal is checked again after a moment.
 func (r *p62bRoom) removeOwned() {
+	_, _, _ = r.f.run("server", "down")
+	r.f.t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for r.copilotUnderRoot() > 0 && time.Now().Before(deadline) {
+		time.Sleep(500 * time.Millisecond)
+	}
+	if n := r.copilotUnderRoot(); n > 0 {
+		r.f.t.Errorf("cleanup failure: %d Copilot process(es) of this run are still running; their conversations are not removed", n)
+		return
+	}
 	for id := range r.owned {
 		_ = os.RemoveAll(r.stateDir(id))
+	}
+	time.Sleep(2 * time.Second)
+	for id := range r.owned {
 		if _, err := os.Stat(r.stateDir(id)); err == nil {
-			r.f.t.Errorf("cleanup failure: conversation %s is still in %s", id, r.stateDir(id))
+			_ = os.RemoveAll(r.stateDir(id))
+			if _, err := os.Stat(r.stateDir(id)); err == nil {
+				r.f.t.Errorf("cleanup failure: conversation %s is still in %s", id, r.stateDir(id))
+			}
 		}
 	}
+}
+
+// copilotUnderRoot counts running Copilot ACP processes whose working folder is
+// inside this run's fixture root.
+func (r *p62bRoom) copilotUnderRoot() int {
+	n := 0
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		if err != nil || !bytes.Contains(raw, []byte("--acp")) || !bytes.Contains(raw, []byte("--allow-all")) {
+			continue
+		}
+		cwd, err := os.Readlink(filepath.Join("/proc", e.Name(), "cwd"))
+		if err == nil && strings.HasPrefix(cwd, r.f.root) {
+			n++
+		}
+	}
+	return n
 }
 
 // subject is the Copilot conversation a member joined under (copilot:<id>), read
