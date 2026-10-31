@@ -132,7 +132,12 @@ test("multiple real wheel inputs toward the boundary issue only one page", async
   await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
   await scroller(page).evaluate(element => { element.scrollTop = 450; }); await paint(page);
   await scroller(page).hover();
-  for (let step = 0; step < 4; step++) { await page.mouse.wheel(0, -200); await paint(page); }
+  // IBF L-001 arm (b), spec09 §13: reach the boundary using bounded native input.
+  // Initial anchor restoration can finish after the setup scroll; four deltas need not reach the top.
+  for (let step = 0; step < 64; step++) {
+    if (step >= 2 && await scroller(page).evaluate(element => element.scrollTop <= 64)) break;
+    await page.mouse.wheel(0, -200); await paint(page);
+  }
   await expect(rows(page)).toHaveCount(80);
   expect(calls).toBe(1);
   const events = await page.evaluate(() => (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents);
