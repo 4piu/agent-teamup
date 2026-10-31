@@ -201,6 +201,13 @@ test("fifty opens and closes return the DOM and listeners to the pre-open baseli
   const baseline = await measure();
   for (let i = 0; i < 50; i++) await cycle();
   const after = await measure();
+  // b3758db I arm: retain raw counters even when the unchanged zero oracle fails.
+  for (let i = 0; i < 3; i++) await cdp.send("HeapProfiler.collectGarbage");
+  await page.waitForTimeout(1000);
+  const afterGCAndOneSecond = await measure();
+  await info.attach("picker-retention-counts.json", {body: JSON.stringify({baseline, after, afterGCAndOneSecond,
+    delta: {nodes: after.nodes - baseline.nodes, listeners: after.listeners - baseline.listeners, elements: after.elements - baseline.elements},
+    settledDelta: {nodes: afterGCAndOneSecond.nodes - baseline.nodes, listeners: afterGCAndOneSecond.listeners - baseline.listeners, elements: afterGCAndOneSecond.elements - baseline.elements}}, null, 2), contentType: "application/json"});
   expect({nodes: Math.max(0, after.nodes - baseline.nodes), listeners: Math.max(0, after.listeners - baseline.listeners), elements: Math.max(0, after.elements - baseline.elements)}).toEqual({nodes: 0, listeners: 0, elements: 0});
   // The cost while open, for the handoff: live elements, DOM nodes and listeners the counters see, and the JS heap.
   await open(page); await page.waitForTimeout(250);

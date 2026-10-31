@@ -23,7 +23,14 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 // formerly took a second line and pencils duplicated row padding. Alternative:
 // hiding controls entirely loses keyboard/touch access. Cost: tooltip checks
 // and a >=24px target pin in both viewport projects.
-test("channel rows are compact with description tooltips and smaller reachable edit controls", async ({page}, testInfo) => {
+test("channel rows are compact with description tooltips and smaller reachable edit controls", async ({page, request}, testInfo) => {
+  // b3758db: a genuinely unread message outside the loaded history page.
+  await expect.poll(async () => (await (await request.get(`${mock}/test/room/api/v1/members/human_self/inbox`)).json()).unseen_total).toBe(0);
+  const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=100`)).json()).messages;
+  const unread = {...history.find((item: {id: string}) => item.id === "msg_000"), read_state: [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]};
+  expect(unread.id).toBe("msg_000");
+  expect((await request.post(`${mock}/test/mailbox`, {data: {history: history.map((item: {id: string}) => item.id === unread.id ? unread : item), inbox: {messages: [unread], has_more: false, next_after_sequence: 1, unseen_total: 1, unseen_urgent: 1}}})).ok()).toBe(true);
+  expect((await request.post(`${mock}/test/update-read-state`, {data: {id: unread.id, read_state: unread.read_state}})).ok()).toBe(true);
   await drawer(page);
   const channel = page.locator(".channel-button").filter({hasText: "# global"});
   const row = channel.locator("..");

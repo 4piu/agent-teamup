@@ -118,9 +118,11 @@ test("native Tab focus leaves the in-flow unread bar in place, before deferred s
 
 test("landscape focus keeps the captured unread action in place even after the live badge clears", async ({page, request}, info) => {
   await page.setViewportSize({width: 640, height: 360});
-  await loadDemo(page);
-  // ca46296 M-018: use receipts from the demo seed that the page just loaded.
+  // b3758db: capture the same initial inbox as the page, before presentation Seen.
   const inbox = await (await request.get(`${mock}/test/room/api/v1/members/human_self/inbox?after_sequence=0&limit=100`)).json();
+  const initialSeenReread = page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith("/api/v1/messages/msg_072"));
+  await loadDemo(page);
+  await (await initialSeenReread).finished();
   const earliest = [...inbox.messages].filter(item => item.channel_id === "chn_global").sort((a, b) => a.accepted_sequence - b.accepted_sequence)[0];
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   await expect(banner).toBeVisible(); const count = await banner.textContent();
@@ -188,8 +190,13 @@ test("landscape focus keeps the captured unread action in place even after the l
   expect(exactReads).toBe(1); expect(olderReads).toBe(0);
 });
 
-test("reading focus does not survive For you remount or channel navigation", async ({page}) => {
+test("reading focus does not survive For you remount or channel navigation", async ({page, request}) => {
   await page.setViewportSize({width: 1280, height: 360});
+  // b3758db: returning to global recaptures an unread message never loaded/Seen.
+  const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=100`)).json()).messages;
+  const unread = {...history.find((item: {id: string}) => item.id === "msg_000"), read_state: [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]};
+  expect(unread.id).toBe("msg_000");
+  expect((await request.post(`${mock}/test/mailbox`, {data: {history: history.map((item: {id: string}) => item.id === unread.id ? unread : item), inbox: {messages: [unread], has_more: false, next_after_sequence: 1, unseen_total: 1, unseen_urgent: 1}}})).ok()).toBe(true);
   await loadDemo(page);
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   const scroller = page.locator("#message-scroller");

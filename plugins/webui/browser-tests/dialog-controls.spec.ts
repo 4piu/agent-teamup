@@ -29,8 +29,14 @@ for (const theme of ["light","dark"] as const) {
     if (info.project.name==="phone") await page.getByRole("button",{name:"Members",exact:true}).click();
     await page.getByRole("button",{name:"Add agent",exact:true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();const dialog=page.getByRole("dialog",{name:"Create agent",exact:true});
     await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("geometry");
+    // P7 P-10 / a33611e: failing Create preserves the choices scroll position.
+    const content=dialog.locator(".add-agent-content"),scrollBeforeCreate=await content.evaluate(node=>node.scrollTop);
     await dialog.getByRole("button",{name:"Create",exact:true}).click();
     await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toContainText("The configured app is temporarily unavailable; try the existing action again.");
+    const alert=dialog.getByRole("alert").filter({hasText:/\S/});
+    expect(await alert.evaluate(node=>node.closest(".add-agent-content")===null)).toBe(true);
+    expect((await alert.boundingBox())!.y+(await alert.boundingBox())!.height).toBeLessThanOrEqual((await dialog.locator(".dialog-actions").boundingBox())!.y);
+    expect(await content.evaluate(node=>node.scrollTop)).toBe(scrollBeforeCreate);
     const cancel=dialog.getByRole("button",{name:"Cancel",exact:true});
     // ca46296 M-008 / P7 P-9: compare with the primitive outline variant.
     for (const control of [cancel]) {

@@ -1,6 +1,6 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page, type Route} from "@playwright/test";
 
 // Q&A in the browser (AT-25, contract §3-§6), against the mock room.
 // Decision: drive the real inline form and the Questions view and count what
@@ -141,15 +141,26 @@ test("a lost response is retried only as itself: one key, one body, one reply", 
   await seed(request, [asked("msg_q1")]);
   await script(request, [{operation: "submit", outcome: "lose"}]);
   await load(page);
+  // b3758db: hold terminal-state/live-reply reads until the exact retry is clicked.
+  const held: Route[] = [];
+  const heldReads = (url: URL) => url.pathname.endsWith("/api/v1/messages") || /\/api\/v1\/messages\/msg_qa_reply_[^/]+$/.test(url.pathname) || url.pathname.endsWith("/api/v1/members/human_self/question-batches");
+  const holdRead = async (route: Route) => { if (route.request().method() === "GET") held.push(route); else await route.continue(); };
+  await page.route(heldReads, holdRead);
   const form = inline(page);
-  await form.getByRole("radio", {name: /off/}).check();
-  await form.getByRole("checkbox", {name: "Linux"}).first().check();
-  await form.getByRole("textbox", {name: "Answer to question 3"}).fill("done");
-  await form.getByRole("button", {name: "Submit answers", exact: true}).click();
-  await expect(form.getByText("Submission outcome unknown.")).toBeVisible();
-  await expect(form.getByRole("textbox")).toHaveCount(0);
-  expect((await stored(page)).filter((key) => key.startsWith("qa-pending:"))).toHaveLength(1);
-  await form.getByRole("button", {name: "Retry exact submission"}).click();
+  try {
+    await form.getByRole("radio", {name: /off/}).check();
+    await form.getByRole("checkbox", {name: "Linux"}).first().check();
+    await form.getByRole("textbox", {name: "Answer to question 3"}).fill("done");
+    await form.getByRole("button", {name: "Submit answers", exact: true}).click();
+    await expect(form.getByText("Submission outcome unknown.")).toBeVisible();
+    await expect(form.getByRole("textbox")).toHaveCount(0);
+    expect((await stored(page)).filter((key) => key.startsWith("qa-pending:"))).toHaveLength(1);
+    await expect.poll(() => held.length, {message: "fault route intercepted the terminal-state/reply reads"}).toBeGreaterThan(0);
+    await form.getByRole("button", {name: "Retry exact submission"}).click();
+  } finally {
+    await page.unroute(heldReads, holdRead);
+    await Promise.all(held.map(route => route.continue()));
+  }
   await expect(page.getByRole("button", {name: /3 questions for you/})).toContainText("answered");
   const sent = await posts(request, "submit");
   expect(sent).toHaveLength(2);
