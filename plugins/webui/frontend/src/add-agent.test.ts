@@ -277,3 +277,34 @@ it("lists templates only for adapters whose current report is available true", (
  current.report.adapters=[{...adapter,available:false},{...codex,available:true}];
  expect(availableTemplates(templates,current).map(t=>t.key)).toEqual(["first"]);
 });
+
+
+it("P-10 pins the failed-create result outside choices and before actions", async () => {
+    const {element, fetchJSON} = await mount();
+    expect(element.querySelector(".add-agent-result")).toBeNull();
+    await input(element, "Name", "Ada");
+    const original = fetchJSON.getMockImplementation()!;
+    fetchJSON.mockImplementation(async (path, init) => path === "/api/v1/workers" ? Promise.reject(new TransportResponseLostError()) : original(path, init));
+    const content = element.querySelector<HTMLElement>(".add-agent-content")!;
+    content.scrollTop = 80;
+    await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
+    const alert = Array.from(element.querySelectorAll('[role="alert"]')).find(node => node.textContent)!;
+    expect(alert).toBeDefined();
+    expect(content.contains(alert)).toBe(false);
+    const result = element.querySelector(".add-agent-result")!;
+    expect(result?.contains(alert)).toBe(true);
+    expect(result?.previousElementSibling).toBe(content);
+    expect(result?.nextElementSibling?.classList.contains("dialog-actions")).toBe(true);
+    expect(element.querySelector("form")!.lastElementChild?.classList.contains("dialog-actions")).toBe(true);
+    expect(content.scrollTop).toBe(80);
+});
+
+it("P-10 pins the command status in the same conditional result region", async () => {
+    const {element} = await mount();
+    await input(element, "Name", "Ada");
+    await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
+    const result = element.querySelector(".add-agent-result");
+    expect(result?.textContent).toContain("Creating Ada…");
+    expect(element.querySelector(".add-agent-content")!.textContent).not.toContain("Creating Ada…");
+    expect(result?.nextElementSibling?.classList.contains("dialog-actions")).toBe(true);
+});

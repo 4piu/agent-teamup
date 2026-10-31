@@ -439,10 +439,11 @@ button.danger:disabled { opacity: .6; }
 /* A long option never widens a dialog past the screen (owner, 2026-10-14). */
 /* Add agent keeps one width as its fields appear (rule 13). */
 .ui-dialog.add-agent { width: min(28rem, calc(100vw - 2rem)); }
-/* C-031: header and actions stay visible; only the form content scrolls. */
+/* C-031/P-10: header, result and actions stay pinned around the scrolling choices. */
 .ui-dialog.add-agent[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: calc(100dvh - var(--space-8)); overflow: hidden; }
-.ui-dialog.add-agent > .compact-form { min-height: 0; margin: 0; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
+.ui-dialog.add-agent > .compact-form { min-height: 0; margin: 0; grid-template-rows: minmax(0, 1fr) auto auto; overflow: hidden; }
 .add-agent-content { min-height: 0; overflow-y: auto; display: grid; gap: var(--space-3); }
+.add-agent-result { max-height: 33dvh; overflow-y: auto; }
 .ui-dialog.add-agent .dialog-actions { align-items: center; }
 .ui-dialog.add-agent > p { font-size: var(--text-sm); white-space: nowrap; }
 .ui-dialog .compact-form, .ui-dialog .compact-form label { grid-template-columns: minmax(0, 1fr); }
