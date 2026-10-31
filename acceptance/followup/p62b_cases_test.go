@@ -650,6 +650,39 @@ func killPIDs(pids ...int) {
 	}
 }
 
+// procDescendants lists the processes below pid, deepest first.
+func procDescendants(pid int) []int {
+	children := map[int][]int{}
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		var self, ppid int
+		text := string(raw)
+		i := strings.LastIndex(text, ")")
+		if i < 0 {
+			continue
+		}
+		fmt.Sscanf(e.Name(), "%d", &self)
+		if f := strings.Fields(text[i+1:]); len(f) > 1 {
+			fmt.Sscanf(f[1], "%d", &ppid)
+		}
+		children[ppid] = append(children[ppid], self)
+	}
+	var out []int
+	var walk func(p int)
+	walk = func(p int) {
+		for _, c := range children[p] {
+			walk(c)
+			out = append(out, c)
+		}
+	}
+	walk(pid)
+	return out
+}
+
 func parsePIDs(lines []string) []int {
 	var pids []int
 	for _, l := range lines {
@@ -845,7 +878,9 @@ func TestP62bCP7Refusals(t *testing.T) {
 	if c := r.run(m, "compact", nil, 60*time.Second); c.State != "refused" || c.text() != p62bCompactText {
 		t.Errorf("compact is refused with %q: %+v", p62bCompactText, c)
 	}
-	if c := r.run(m, "change_model", map[string]any{"model": "auto", "effort": nil}, 60*time.Second); c.State != "refused" || c.text() != p62bChangeModelText {
+	// A request for the model the worker already has is a no-op the host answers
+	// done for every adapter; a refusal needs an actual change.
+	if c := r.run(m, "change_model", map[string]any{"model": "p62b-other-model", "effort": nil}, 60*time.Second); c.State != "refused" || c.text() != p62bChangeModelText {
 		t.Errorf("change_model is refused with %q: %+v", p62bChangeModelText, c)
 	}
 	if c := r.run(m, "change_autocompact", map[string]any{"autocompact": 150000}, 60*time.Second); c.State != "refused" || c.text() != p62bAutocompactText {
@@ -953,7 +988,14 @@ func p62bRecover(t *testing.T, target string) {
 		if pid == 0 {
 			t.Fatalf("fixture precondition: the worker's Copilot process in the ACP record")
 		}
-		killPIDs(pid)
+		// The process the wrapper started is Copilot's launcher; the engine that
+		// holds the ACP stream is below it. Kill the whole subtree, engine first.
+		victims := append(procDescendants(pid), pid)
+		for _, v := range victims {
+			raw, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", v))
+			t.Logf("CP-11 kills pid %d: %.80s", v, strings.ReplaceAll(string(raw), "\x00", " "))
+		}
+		killPIDs(victims...)
 	case "child":
 		pids := parsePIDs(p62Processes(r.f.root, "connector", "copilot", "mcp", "--managed"))
 		if len(pids) == 0 {
