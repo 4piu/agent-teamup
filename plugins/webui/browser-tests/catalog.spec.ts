@@ -55,7 +55,17 @@ const channelDestructiveDialog = (action: "Archive channel" | "Delete channel") 
 
 export const surfaces: Surface[] = [
   {id: "room-global", open: roomMessages},
-  {id: "room-long-channel", open: async (page) => { await channels(page); await page.getByRole("button", {name: "# release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", exact: true}).click(); await roomMessages(page); }},
+  {id: "room-long-channel", open: async (page) => {
+    await channels(page);
+    await page.getByRole("button", {name: "# release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", exact: true}).click();
+    await roomMessages(page);
+    if (phone(page)) {
+      // IBF S-3: closing the channel drawer must not leave the click pointer over a message.
+      // Pin the neutral catalog state with native input; keep hover/focus styling observable.
+      await page.mouse.move(0, 0);
+      await expect(page.locator(".message-row:hover, .message-row:focus-within")).toHaveCount(0);
+    }
+  }},
   {id: "room-for-you", scope: ".for-you", open: async (page) => { await channels(page); await page.getByRole("button", {name: "For you", exact: true}).click(); await page.waitForTimeout(500); }},
   {id: "room-mentions", scope: ".mentions-view", open: async (page) => { await channels(page); await page.getByRole("button", {name: "Mentions", exact: true}).click(); await page.waitForTimeout(500); }},
   {id: "room-questions", scope: ".questions-view", open: async (page) => { await channels(page); await page.getByRole("button", {name: /^Questions/}).click(); await page.waitForTimeout(500); }},
