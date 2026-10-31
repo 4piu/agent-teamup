@@ -20,7 +20,8 @@ components:
     copilot_compact: "Copilot can't compact a conversation from Teamup."      # D-R22, unchanged
     copilot_change_model: "Copilot doesn't let Teamup change its model."      # D-R22, unchanged
   config_refusals:   # config.Validate
-    copilot_sandbox: "Copilot requires danger-full-access"          # existing, config.go:78-80
+    copilot_sandbox: "Copilot requires danger-full-access"          # existing, config.go:78-80; unreachable from the room: the template schema refuses first
+    copilot_sandbox_room: "422 config_invalid, problem: templates.json: /<key>/sandbox: value must be 'danger-full-access'"   # templates.schema.json, unchanged (C-10)
     copilot_base_instructions: "Copilot doesn't take base_instructions"   # new
 manifest:
   managed_adapters_adds: {adapter_id: copilot-acp, adapter_version: "1", subject_namespace: copilot}
