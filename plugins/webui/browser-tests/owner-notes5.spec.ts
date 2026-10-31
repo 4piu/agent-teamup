@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
@@ -247,7 +248,7 @@ test("same-sender messages to different people show a fresh header; reordered id
     await request.post(`${mock}/test/append-message`, {data: {id: `msg_address_group_${index}`, accepted_sequence: 201 + index,
       sender_member_id: "human_self", channel_id: "chn_global", recipient_member_ids, priority: "normal", reply_to_message_id: null,
       content: {format: "text/markdown", text: `Header grouping ${index}`}, created_at: `2026-10-13T16:00:0${index}Z`,
-      read_state: recipient_member_ids.map((member_id: string) => ({member_id, state: "unread"}))}});
+      read_state: recipient_member_ids.map((member_id: string) => p5Receipt(member_id))}});
   }
   await load(page);
   const first = page.locator('[data-message-id="msg_address_group_0"]');

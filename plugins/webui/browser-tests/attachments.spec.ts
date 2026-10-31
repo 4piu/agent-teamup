@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
@@ -102,10 +103,10 @@ test("an uncertain multipart send replays the same files, order, message and key
   await picker(page).setInputFiles([file("one.log", "abc"), file("two.log", "xyz")]);
   await request.post(`${mock}/test/lose-next-message-response`);
   await send(page);
-  await expect(page.getByRole("button", {name: "Retry exact request", exact: true})).toBeVisible();
+  await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
   await expect(picker(page)).toBeDisabled();
   await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 1, max_attachment_bytes: 1, max_message_attachments: 1}}});
-  await page.getByRole("button", {name: "Retry exact request", exact: true}).click();
+  await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
   const result = await (await request.get(`${mock}/test/message-attempts`)).json();
   expect(result.admissions).toBe(1);
@@ -147,7 +148,7 @@ async function seedList(request: APIRequestContext, count = 55) {
   await request.post(`${mock}/test/attachments`, {data: {entries}});
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_ops_files", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_ops",
     recipient_member_ids: ["human_self"], content: {format: "text/plain", text: "Files in operations"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-13T20:00:00Z", read_state: [{member_id: "human_self", state: "unread"}], attachments: [entries.at(-1)]}});
+    created_at: "2026-10-13T20:00:00Z", read_state: [p5Receipt("human_self")], attachments: [entries.at(-1)]}});
   return entries;
 }
 

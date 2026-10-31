@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -19,7 +20,7 @@ async function seed(page: Page) {
       priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T00:00:00Z", read_state: [{member_id: "human_self", state: "acknowledged", acknowledged_at: "2026-10-15T00:01:00Z"}],
       attachments: [], reactions: {sequence: 2, items: reactions, more_emoji: 0, next_cursor: null}, all_reactions: reactions, reactor_pages: {}, question_batch: null},
     {id: "msg_accent_2", accepted_sequence: 2, sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"], content: {format: "text/plain", text: "An unread message"},
-      priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T00:02:00Z", read_state: [{member_id: "human_self", state: "unread"}],
+      priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T00:02:00Z", read_state: [p5Receipt("human_self")],
       attachments: [], reactions: {sequence: 0, items: [], more_emoji: 0, next_cursor: null}, all_reactions: [], reactor_pages: {}, question_batch: null}]}});
 }
 async function load(page: Page) { await openPaired(page); await expectPageConnected(page); }

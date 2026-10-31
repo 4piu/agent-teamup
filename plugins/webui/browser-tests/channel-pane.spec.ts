@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -84,9 +85,9 @@ test("a long channel label and unread badge stay left of the edit control (the p
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const message = {id: "msg_long_channel", accepted_sequence: snapshot.through_sequence + 1,
     sender_member_id: "mem_codex", recipient_member_ids: ["human_self"], channel_id: "chn_webui", priority: "normal",
-    content: {format: "text/plain", text: "Unread in a channel with a long name"}, created_at: "2026-10-13T12:00:00Z", read_state: [{member_id: "human_self", state: "unread"}]};
-  await request.post(`${mock}/test/mailbox`, {data: {history: [message], inbox: {messages: [message], notices: [], has_more: false,
-    next_after_sequence: message.accepted_sequence, unread_total: 1, unread_priority: 0, unread_notices: 0}}});
+    content: {format: "text/plain", text: "Unread in a channel with a long name"}, created_at: "2026-10-13T12:00:00Z", read_state: [p5Receipt("human_self")]};
+  await request.post(`${mock}/test/mailbox`, {data: {history: [message], inbox: {messages: [message], has_more: false,
+    next_after_sequence: message.accepted_sequence, unseen_total: 1, unseen_urgent: 0}}});
   await request.post(`${mock}/test/snapshot`, {data: {...snapshot, through_sequence: message.accepted_sequence,
     channels: snapshot.channels.map((channel: {id: string}) => channel.id === "chn_webui" ? {...channel, name} : channel)}});
   await page.reload();

@@ -267,10 +267,10 @@ test("real core admits browser files once, serves exact bytes, and removes only 
     else { expect(result.idempotency_replayed).toBe(true); expect(result.message.id).toBe(admitted!.message.id); await route.fulfill({response}); retryFinished(); }
   });
   await page.getByRole("button", {name: "Send message"}).click();
-  await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
-  await page.getByRole("button", {name: "Retry exact request"}).click();
+  await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
+  await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   await retryCompletion;
-  await expect(page.getByRole("button", {name: "Retry exact request"})).toHaveCount(0);
+  await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);
   await page.unroute(apiPath("/api/v1/messages"));
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
@@ -347,7 +347,7 @@ test("real core preserves exact browser admission and shows live read state", as
     }
   });
   await page.getByRole("button", {name: "Send message"}).click();
-  await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
+  await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
   // Accepted-message local apply, rather than an obsolete full-snapshot read,
   // is the barrier before retrying the frozen request (AT-134 C-8).
   await expect(page.locator("#message-scroller").getByRole("article").filter({hasText: text})).toHaveCount(1);
@@ -356,7 +356,7 @@ test("real core preserves exact browser admission and shows live read state", as
   const beforeRetry = JSON.parse(teamup("chat", "history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
   expect(beforeRetry.messages.filter((message) => message.content.text === text)).toHaveLength(1);
 
-  await page.getByRole("button", {name: "Retry exact request"}).click();
+  await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByRole("article", {name: /Message from/}).getByText(text)).toBeVisible();
   expect(attempts).toHaveLength(2);
   expect(attempts[0].key).toMatch(/^[0-9a-f-]{36}$/);

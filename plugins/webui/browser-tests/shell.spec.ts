@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -80,7 +81,7 @@ test("a reconnect that brings new history is not announced as a live arrival", a
   await expect(page.locator(".connection").filter({hasText: /Reconnecting|Disconnected/})).toBeVisible();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_while_down", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Sent while the stream was down"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:32:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+    created_at: "2026-10-12T10:32:00Z", read_state: [p5Receipt("human_self")]}});
   await request.post(`${mock}/test/core-up`);
   await expect(page.locator('#message-scroller li[data-message-id="msg_while_down"]')).toHaveCount(1, {timeout: 15_000});
   await expect(page.locator("main .visually-hidden[role=status]")).toHaveText("");
@@ -121,7 +122,7 @@ test("a new message while scrolled up neither moves the reader nor takes focus",
   await page.getByRole("button", {name: "Settings"}).focus();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_new", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "A late arrival"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:30:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+    created_at: "2026-10-12T10:30:00Z", read_state: [p5Receipt("human_self")]}});
   const jump = page.getByRole("button", {name: "Jump to latest: 1 new message"});
   await expect(jump).toBeVisible();
   await expect(page.locator("main .visually-hidden[role=status]")).toHaveText("1 new message in # global");
@@ -138,7 +139,7 @@ test("a new message while at the bottom stays in view", async ({page, request}) 
   await expect.poll(() => atBottom(page)).toBe(true);
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_new2", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Arrives at the bottom"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:31:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+    created_at: "2026-10-12T10:31:00Z", read_state: [p5Receipt("human_self")]}});
   await expect(page.getByText("Arrives at the bottom")).toBeInViewport();
   await expect(page.getByRole("button", {name: /new message/})).toHaveCount(0);
 });
@@ -190,7 +191,7 @@ test("after Load older, a live arrival keeps the older message being read, its p
   const before = await offset();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_after_older", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Arrives after Load older"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:33:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+    created_at: "2026-10-12T10:33:00Z", read_state: [p5Receipt("human_self")]}});
   await expect(page.getByRole("button", {name: "Jump to latest: 1 new message"})).toBeVisible();
   await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(81);
   await expect(row).toHaveCount(1);

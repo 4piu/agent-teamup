@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
@@ -41,7 +42,8 @@ async function append(request: APIRequestContext, id: string, sender = "mem_code
   await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: snapshot.through_sequence + 1,
     sender_member_id: sender, channel_id: "chn_global", recipient_member_ids: recipients,
     priority: "normal", reply_to_message_id: null, content: {format: "text/plain", text: id},
-    created_at: "2026-10-13T16:00:00Z", read_state: recipients.map((member_id) => ({member_id, state: "unread"}))}});
+    attachments: [], question_batch: null, reactions: {sequence: 1, items: [], more_emoji: 0, next_cursor: null},
+    created_at: "2026-10-13T16:00:00Z", read_state: recipients.map((member_id) => p5Receipt(member_id))}});
   return id;
 }
 const starts = (page: Page) => page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.starts.length);
@@ -104,21 +106,26 @@ test("notifications remain background-only and sound is independently enabled", 
 test("the initial unread inbox is quiet; later growth in another channel chimes only once", async ({page, request}) => {
   const message = (id: string, sequence: number) => ({id, accepted_sequence: sequence, sender_member_id: "mem_codex",
     channel_id: "chn_webui", recipient_member_ids: ["human_self"], priority: "normal", reply_to_message_id: null,
-    content: {format: "text/plain", text: id}, created_at: "2026-10-13T16:00:00Z", read_state: [{member_id: "human_self", state: "unread"}]});
-  const mail = (messages: unknown[]) => ({history: [], inbox: {messages, notices: [], has_more: false, next_after_sequence: 300,
-    unread_total: messages.length, unread_priority: 0, unread_notices: 0}});
+    content: {format: "text/plain", text: id}, attachments: [], question_batch: null, reactions: {sequence: 1, items: [], more_emoji: 0, next_cursor: null},
+    created_at: "2026-10-13T16:00:00Z", read_state: [p5Receipt("human_self")]});
+  const mail = (messages: unknown[]) => ({history: [], inbox: {messages, has_more: false, next_after_sequence: 300,
+    unseen_total: messages.length, unseen_urgent: 0}});
   await request.post(`${mock}/test/mailbox`, {data: mail([message("msg_initial_unread", 299)])});
   await recordAudio(page);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
+  let inboxReads = 0;
   await page.route(inboxURL, async (route) => {
-    if (route.request().method() === "GET") await gate;
+    if (route.request().method() !== "GET") return route.continue();
+    inboxReads++;
+    await gate;
     await route.continue();
   });
   try {
     await openPaired(page);
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     await page.getByRole("textbox", {name: "Message", exact: true}).click();
+    await expect.poll(() => inboxReads).toBe(1);
     const initial = page.waitForResponse((response) => response.url().includes("/members/human_self/inbox") && response.request().method() === "GET");
     release(); await initial;
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -126,10 +133,12 @@ test("the initial unread inbox is quiet; later growth in another channel chimes 
     await request.post(`${mock}/test/mailbox`, {data: mail([message("msg_initial_unread", 299), message("msg_later_unread", 300)])});
     const room = await (await request.get(`${mock}/test/snapshot`)).json();
     await request.post(`${mock}/test/snapshot`, {data: {...room, through_sequence: room.through_sequence + 1}});
+    await expect.poll(() => inboxReads).toBe(2);
     await expect.poll(() => starts(page)).toBe(2);
     const reread = page.waitForResponse((response) => response.url().includes("/members/human_self/inbox") && response.request().method() === "GET");
     await request.post(`${mock}/test/snapshot`, {data: {...room, through_sequence: room.through_sequence + 2}});
     await reread;
+    await expect.poll(() => inboxReads).toBe(3);
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     expect(await starts(page)).toBe(2);
     expect(await shown(page)).toEqual([]);

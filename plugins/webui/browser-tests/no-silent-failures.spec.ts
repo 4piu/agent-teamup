@@ -155,7 +155,7 @@ test("T-4 a failed Retry exact request reports its plain error beside the retry"
   await request.post(`${origin()}/test/lose-next-message-response`);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("This exact request must stay visible");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
-  const retry = page.getByRole("button", {name: "Retry exact request", exact: true});
+  const retry = page.locator(".composer").getByRole("button", {name: "Retry", exact: true});
   await expect(retry).toBeVisible();
   let retries = 0;
   await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => {

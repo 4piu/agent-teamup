@@ -49,10 +49,10 @@ test("proxy response loss after admission keeps the exact browser send", async (
   await page.getByRole("textbox", {name: "Message"}).fill("Only one admission");
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/lose-next-message-response`);
   await page.getByRole("button", {name: "Send message"}).click();
-  await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
+  await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
   await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("Only one admission");
   await expect(page.getByRole("button", {name: "Send message"})).toBeDisabled();
-  await page.getByRole("button", {name: "Retry exact request"}).click();
+  await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Only one admission")).toBeVisible();
   const observed = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/message-attempts`)).json();
   expect(observed.admissions).toBe(1);

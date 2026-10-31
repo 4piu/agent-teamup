@@ -60,9 +60,9 @@ test("a lost response keeps the priority for the exact retry, and the success th
   await page.getByRole("textbox", {name: "Message"}).fill("Lost reply");
   await request.post(`${mock}/test/lose-next-message-response`);
   await page.getByRole("button", {name: "Send message"}).click();
-  await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
+  await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
   await expect(priority(page)).toHaveValue("low");
-  await page.getByRole("button", {name: "Retry exact request"}).click();
+  await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
   await expect(priority(page)).toHaveValue("normal");
   const attempts = await (await request.get(`${mock}/test/message-attempts`)).json();

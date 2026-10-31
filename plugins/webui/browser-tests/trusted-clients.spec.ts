@@ -86,7 +86,7 @@ test("stale remembered path and wrong-project proof stay manual without activati
 });
 test("unavailable storage gives honest manual pairing and in-memory continuation",async({page})=>{
  await page.addInitScript(()=>Object.defineProperty(window,"localStorage",{configurable:true,get(){throw new DOMException("blocked","SecurityError");}}));
- const state=await fixture(page);await page.goto(`${mock}${prefix}`);await expect(page.getByRole("alert")).toHaveText("Browser storage is unavailable. Enter the current code to pair.");
+ const state=await fixture(page);await page.goto(`${mock}${prefix}`);await expect(page.getByRole("status")).toHaveText("This browser cannot remember the project address. This tab can continue; reloading may require pairing again.");
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Pair browser",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Manual browser");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await expect(page.getByRole("status").filter({hasText:"reloading may require pairing again"})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
 });
 test("rapid hidden returns coalesce into one activation and never remount the draft or show the overlay (AT-122 A1)",async({page})=>{

@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -65,7 +66,7 @@ test("tabbing to a link below the fold expands the message and shows the link", 
   const text = Array.from({length: 35}, (_, i) => `Paragraph ${i + 1}.`).join("\n\n") + "\n\n[link at end](https://example.com)";
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_folded_link", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:40:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+    created_at: "2026-10-12T10:40:00Z", read_state: [p5Receipt("human_self")]}});
   await loadDemo(page);
   const message = row(page, "msg_folded_link");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));

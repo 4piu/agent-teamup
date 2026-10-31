@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {openMemberCard} from "./member-card-helpers";
@@ -237,7 +238,7 @@ test("the bell turns notifications on, and a message to me in a hidden tab notif
   await page.evaluate(() => (window as unknown as {setHidden: (value: boolean) => void}).setHidden(true));
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_notify", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Ready for review"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:40:00Z", read_state: [{member_id: "human_self", state: "unread"}]}});
+    created_at: "2026-10-12T10:40:00Z", read_state: [p5Receipt("human_self")]}});
   await expect.poll(() => page.evaluate(() => (window as unknown as {shown: Array<{title: string; body?: string}>}).shown))
     .toContainEqual({title: "Codex 01a0b89d", body: "Ready for review"});
 });

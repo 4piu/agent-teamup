@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -30,10 +31,10 @@ test.beforeEach(async ({page, request}) => {
     id: `msg_search_${index + 1}`, accepted_sequence: index + 1, sender_member_id: "mem_codex",
     channel_id: index % 2 === 0 ? "chn_global" : "chn_webui", recipient_member_ids: ["human_self"], priority: "normal", reply_to_message_id: null,
     content: {format: "text/plain", text: `${"irrelevant opening ".repeat(40)}🙂 Café deployment confirmed ${index + 1} <script>window.badSearch=true</script> ${"ending ".repeat(90)}`},
-    created_at: "2026-10-13T12:00:00Z", read_state: [{member_id: "human_self", state: "unread"}],
+    created_at: "2026-10-13T12:00:00Z", read_state: [p5Receipt("human_self")],
   }));
   history.push({...history[0], id: "msg_nonmatch", accepted_sequence: 26, content: {format: "text/plain", text: "cafeteria redeployment confirmed"}});
-  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], notices: [], has_more: false, unread_total: 0, unread_priority: 0, unread_notices: 0, next_after_sequence: 0}}});
+  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, unseen_total: 0, unseen_urgent: 0, next_after_sequence: 0}}});
   await request.post(`${mock}/test/snapshot`, {data: {...snapshot, through_sequence: 26}});
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");

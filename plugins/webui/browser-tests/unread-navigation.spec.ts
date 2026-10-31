@@ -242,6 +242,7 @@ test("an initial channel transport failure retries explicitly without reporting 
     return route.continue();
   });
   await (await badge(page, "ops")).click();
+  await expect.poll(() => intercepted).toBe(1);
   await expect(page.getByRole("alert").filter({hasText: "Couldn't load unread message."})).toBeVisible();
   failed = false;
   await page.getByRole("button", {name: "Retry unread navigation", exact: true}).click();

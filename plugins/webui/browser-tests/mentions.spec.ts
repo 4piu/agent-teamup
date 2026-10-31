@@ -162,7 +162,7 @@ test("dismissed chips use one serialized read, AT-46 card, fallback and Retry", 
   const chip = page.getByRole("button", {name: "Member Former, dismissed"});
   await chip.click();
   await expect(page.getByRole("status").filter({hasText: "Couldn’t load member."})).toBeVisible();
-  await page.getByRole("button", {name: "Retry"}).click();
+  await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   const card = page.locator(".member-card, .member-sheet");
   await expect(card).toContainText("Former Teammate");
   expect(await (await request.get(`${mock}/test/former-member`)).json()).toMatchObject({reads: 2});
@@ -178,7 +178,7 @@ test("Mentions handles empty, error Retry, paging, live refresh, and opening", a
   const snap = await (await request.get(`${mock}/test/snapshot`)).json(); snap.through_sequence++;
   await request.post(`${mock}/test/snapshot`, {data: snap});
   await expect(page.getByRole("alert")).toContainText("The room had a problem with this. Try again; if it keeps happening, restart the room.");
-  await page.getByRole("button", {name: "Retry"}).click();
+  await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByText("No one has mentioned you yet.")).toBeVisible();
 
   for (let index = 0; index < 21; index++) await append(request, mentioned(`msg_page_${index}`, 201 + index, `Mention ${index} @Owner`, [{start: 9 + String(index).length, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}]));
@@ -199,8 +199,8 @@ test("uncertain retry reuses exact mention spans and draft retarget keeps them",
   await page.getByRole("button", {name: /Retarget draft/}).click();
   await request.post(`${mock}/test/lose-next-message-response`);
   await box.press("Control+Enter");
-  await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
-  await page.getByRole("button", {name: "Retry exact request"}).click();
+  await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
+  await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   const result = await (await request.get(`${mock}/test/message-attempts`)).json();
   expect(result.attempts).toHaveLength(2);
   expect(result.attempts[1]).toEqual(result.attempts[0]);

@@ -184,12 +184,17 @@ test("a managed worker's actions stay steady while the runtime refreshes", async
   // P7 D-R21: this action requires an idle, capable worker.
   await seedDemoWorker(page, "mem_worker2", "idle");
   // Owner, 2026-10-14: Pause and Change model flickered every 2 s.
+  let hostReads = 0;
   await page.route(url=>url.pathname.endsWith("/api/v1/hosts"), async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    hostReads++;
     await new Promise((resolve) => setTimeout(resolve, 400));
     return route.continue();
   });
   await loadDemo(page);
+  await expect.poll(() => hostReads).toBeGreaterThanOrEqual(1);
   const row = await openMenu(page, "claude-live 6b4ffc41");
+  const beforeRefresh = hostReads;
   const model = page.getByRole("menuitem", {name: "Change model"});
   await expect(model).toHaveAttribute("aria-disabled", "false");
   await row.evaluate((element) => {
@@ -199,6 +204,7 @@ test("a managed worker's actions stay steady while the runtime refreshes", async
       .observe(element, {subtree: true, attributes: true, attributeFilter: ["aria-disabled"]});
   });
   await page.waitForTimeout(5000);
+  await expect.poll(() => hostReads).toBeGreaterThan(beforeRefresh);
   expect(await page.evaluate(() => (window as unknown as {menuChanges: string[]}).menuChanges)).toEqual([]);
 });
 

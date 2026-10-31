@@ -1,3 +1,4 @@
+import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type Request} from "@playwright/test";
@@ -284,7 +285,7 @@ test("member avatars decode successfully and appear only on the first continued 
   for (const [index, id] of ["msg_avatar_first", "msg_avatar_next"].entries()) {
     await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: 201 + index, sender_member_id: "mem_codex", channel_id: "chn_global",
       recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: `Avatar continuation ${index}`}, priority: "normal",
-      reply_to_message_id: null, created_at: `2026-10-13T14:00:0${index}Z`, read_state: [{member_id: "human_self", state: "unread"}]}});
+      reply_to_message_id: null, created_at: `2026-10-13T14:00:0${index}Z`, read_state: [p5Receipt("human_self")]}});
   }
   const first = page.locator('[data-message-id="msg_avatar_first"]');
   const next = page.locator('[data-message-id="msg_avatar_next"]');
@@ -303,7 +304,7 @@ test("read and seen receipts show the reader's picture", async ({page, request})
     recipient_member_ids: ["mem_codex", "mem_claude"], content: {format: "text/markdown", text: "Receipt pictures"}, priority: "normal",
     reply_to_message_id: null, created_at: "2026-10-13T14:10:00Z", read_state: [
       {member_id: "mem_codex", state: "acknowledged", acknowledged_at: "2026-10-13T14:10:05Z"},
-      {member_id: "mem_claude", state: "unread", seen_at: "2026-10-13T14:10:03Z"}]}});
+      p5Receipt("mem_claude", "2026-10-13T14:10:03Z")]}});
   const row = page.locator('[data-message-id="msg_receipts"]');
   await expect(receiptsTrigger(row)).toBeVisible();
   if (page.viewportSize()!.width < 600) await members(page);
