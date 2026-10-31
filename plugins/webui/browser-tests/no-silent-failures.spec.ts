@@ -36,10 +36,11 @@ async function connected(page: Page) {
   await expectPageConnected(page);
 }
 
-async function retryStale(page: Page) {
+async function retryStale(page: Page, afterClick?: () => void) {
   const notice = staleNotice(page);
   await expect(notice).toHaveCount(1);
   await notice.getByRole("button", {name: "Retry", exact: true}).click();
+  afterClick?.();
   await expect(notice).toHaveCount(0);
 }
 
@@ -75,15 +76,22 @@ test("T-1 a failed read mark is visible and Try again saves that same mark", asy
 
 test("T-2 an inbox-count failure shows one stale warning and Retry clears it", async ({page}) => {
   let reads = 0, failing = true;
-  await page.route(inboxURL, route => {
+  let release!: () => void;
+  const successfulRead = new Promise<void>(resolve => { release = resolve; });
+  await page.route(inboxURL, async route => {
     reads++;
-    return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw inbox cause"}}}) : route.continue();
+    if (failing) return route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw inbox cause"}}});
+    // A background reread must not clear the notice before the user clicks Retry.
+    await successfulRead;
+    return route.continue();
   });
-  await connected(page);
-  await expect(staleNotice(page)).toBeVisible();
-  failing = false;
-  await retryStale(page);
-  expect(reads).toBeGreaterThanOrEqual(2);
+  try {
+    await connected(page);
+    await expect(staleNotice(page)).toBeVisible();
+    failing = false;
+    await retryStale(page, release);
+    expect(reads).toBeGreaterThanOrEqual(2);
+  } finally { release(); }
 });
 
 test("T-2 a reaction re-read failure shows one stale warning and Retry clears it", async ({page, request}) => {

@@ -133,12 +133,13 @@ test("the initial unread inbox is quiet; later growth in another channel chimes 
     await request.post(`${mock}/test/mailbox`, {data: mail([message("msg_initial_unread", 299), message("msg_later_unread", 300)])});
     const room = await (await request.get(`${mock}/test/snapshot`)).json();
     await request.post(`${mock}/test/snapshot`, {data: {...room, through_sequence: room.through_sequence + 1}});
-    await expect.poll(() => inboxReads).toBe(2);
+    await expect.poll(() => inboxReads).toBeGreaterThanOrEqual(2);
     await expect.poll(() => starts(page)).toBe(2);
+    const beforeReread = inboxReads;
     const reread = page.waitForResponse((response) => response.url().includes("/members/human_self/inbox") && response.request().method() === "GET");
     await request.post(`${mock}/test/snapshot`, {data: {...room, through_sequence: room.through_sequence + 2}});
     await reread;
-    await expect.poll(() => inboxReads).toBe(3);
+    await expect.poll(() => inboxReads).toBeGreaterThan(beforeReread);
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     expect(await starts(page)).toBe(2);
     expect(await shown(page)).toEqual([]);

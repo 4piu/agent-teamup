@@ -180,7 +180,7 @@ test("an open action menu floats above everything, fully on screen", async ({pag
   }
 });
 
-test("a managed worker's actions stay steady while the runtime refreshes", async ({page}) => {
+test("a managed worker's actions stay steady while the runtime refreshes", async ({page, request}) => {
   // P7 D-R21: this action requires an idle, capable worker.
   await seedDemoWorker(page, "mem_worker2", "idle");
   // Owner, 2026-10-14: Pause and Change model flickered every 2 s.
@@ -203,8 +203,12 @@ test("a managed worker's actions stay steady while the runtime refreshes", async
     new MutationObserver((records) => { for (const record of records) changes.push(`${(record.target as Element).getAttribute("aria-label")}=${(record.target as Element).getAttribute("aria-disabled")}`); })
       .observe(element, {subtree: true, attributes: true, attributeFilter: ["aria-disabled"]});
   });
-  await page.waitForTimeout(5000);
+  // Exercise the event-driven refresh while the menu observer is active.
+  const {hosts} = await (await request.get(`${mock}/test/room/api/v1/hosts`)).json();
+  const refresh = await request.post(`${mock}/test/hosts`, {data: {hosts}});
+  expect(refresh.ok()).toBe(true);
   await expect.poll(() => hostReads).toBeGreaterThan(beforeRefresh);
+  await page.waitForTimeout(5000);
   expect(await page.evaluate(() => (window as unknown as {menuChanges: string[]}).menuChanges)).toEqual([]);
 });
 
