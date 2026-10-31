@@ -63,7 +63,8 @@ export function demoRoom() {
         seen_at: i > 70 ? null : new Date(Date.parse(at(i)) + 60_000).toISOString(),
         reply_state: null, replied_at: null}))};
   });
-  const inboxMessages = history.slice(-6);
+  // 68ab605 / P5 R-28: only the caller's unseen receipts belong in its inbox.
+  const inboxMessages = history.filter(message => message.read_state.some(receipt => receipt.member_id === "human_self" && receipt.seen_at === null)).slice(-6);
   const inbox = {messages: inboxMessages, has_more: false, next_after_sequence: 80,
     unseen_total: inboxMessages.length, unseen_urgent: inboxMessages.filter((message) => message.priority === "urgent").length};
   return {snapshot, history, inbox, runtime: demoRuntime()};
@@ -176,7 +177,8 @@ export function realRoom() {
   ];
   room.history.push(...messages);
   snapshot.through_sequence = sequence + 120;
-  const inboxMessages = messages.slice(-4);
+  // 68ab605 / P5 R-28: preserve the four-item bound after filtering caller receipts.
+  const inboxMessages = messages.filter(message => message.read_state.some(receipt => receipt.member_id === "human_self" && receipt.seen_at === null)).slice(-4);
   room.inbox = {messages: inboxMessages, has_more: false, next_after_sequence: sequence,
     unseen_total: inboxMessages.length, unseen_urgent: inboxMessages.filter((message) => message.priority === "urgent").length};
   return {...room, attachments: [{...image, message_id: "msg_real_image", channel_id: "chn_global", sender_member_id: "mem_codex", created_at: at2(sequence - 80), accepted_sequence: sequence, base64: png.toString("base64")}]};

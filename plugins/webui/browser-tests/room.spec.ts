@@ -380,7 +380,11 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await closeMemberCard(page);
   // An offline member shows a hollow dot and no activity line; the card has its retained last state and when it was last observed online.
   const offline=roster.locator(".person").filter({hasText:"Offline worker"});
-  await expect(offline.locator(".person-badge")).toHaveText("Offline");
+  // 68ab605 / P7 P-5: presence is a dot in the roster badge and text in the body.
+  await expect(offline.locator(".person-badge")).toHaveClass(/\bperson-presence-dot\b/);
+  await expect(offline.locator(".person-badge")).toHaveAttribute("aria-hidden", "true");
+  await expect(offline.locator(".person-badge")).toHaveText("");
+  await expect(offline.locator(".person-body > small")).toHaveText(/^Offline/);
   await expect(offline.locator('.presence-dot[data-online="false"]')).toBeVisible();
   card=await openMemberCard(page,offline);
   await expect(fact(card,"Activity")).toHaveAttribute("data-historical","true");

@@ -39,7 +39,11 @@ for (const theme of ["light","dark"] as const) {
       const current=await style(control);expect(current.background).toBe(expected.background);expect(current.color).toBe(expected.color);expect(current.padding).toBe(expected.padding);expect(current.radius).toBe(expected.radius);expect(current.border).toBe(expected.border);
       expect((await control.boundingBox())!.height).toBe((await reference.boundingBox())!.height);
       expect(contrast(rgb(current.color),rgb(current.background))).toBeGreaterThanOrEqual(4.5);
-      await control.hover();expect((await style(control)).background).toBe(expected.background);await wrapper.evaluate(node=>node.remove());
+      // 7020ecb: outline hover reaches --accent; leave it before the focus arm.
+      const accent=await wrapper.evaluate(node=>{const probe=document.createElement("span");probe.style.backgroundColor="var(--accent)";node.append(probe);return getComputedStyle(probe).backgroundColor;});
+      await control.hover();await expect.poll(async()=>(await style(control)).background).toBe(accent);
+      await page.mouse.move(0,0);await expect.poll(async()=>(await style(control)).background).toBe(expected.background);
+      await wrapper.evaluate(node=>node.remove());
     }
     await cancel.focus();await cancel.press("Tab");await page.keyboard.press("Shift+Tab");await expect(cancel).toBeFocused();expect(await cancel.evaluate(node=>getComputedStyle(node).outlineStyle)).not.toBe("none");
     const focus=await cancel.evaluate(node=>{const value=getComputedStyle(node);return {outline:value.outlineColor,background:value.backgroundColor};});expect(contrast(rgb(focus.outline),rgb(focus.background))).toBeGreaterThanOrEqual(3);
