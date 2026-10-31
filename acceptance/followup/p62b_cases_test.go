@@ -1101,24 +1101,37 @@ func TestP62bCP15TemplateRules(t *testing.T) {
 	r := newP62bRoom(t)
 	hostLog := filepath.Join(r.f.project, ".teamup", "logs", "plugins", "teamup.session-manager.stderr.log")
 	readLog := func() string { raw, _ := os.ReadFile(hostLog); return string(raw) }
-	var lastWant string
-	for _, c := range []struct {
-		name     string
-		template map[string]any
-		want     string
-	}{
-		{"sandbox", map[string]any{"adapter": "copilot-acp", "sandbox": "workspace-write"}, "Copilot requires danger-full-access"},
-		{"base_instructions", map[string]any{"adapter": "copilot-acp", "sandbox": "danger-full-access", "base_instructions": "be brief"}, "Copilot doesn't take base_instructions"},
-	} {
-		var doc struct {
-			Revision string `json:"revision"`
-		}
+	config := func() (revision string, templates []byte) {
+		var doc map[string]any
 		r.f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &doc)
-		put := r.f.do(http.MethodPut, "/v1/config/templates", r.owner, map[string]any{"expected_revision": doc.Revision, "values": map[string]any{"copilot-bad": c.template}})
+		rev, _ := doc["revision"].(string)
+		tpl, _ := p62bFind(doc, "templates")
+		raw, _ := json.Marshal(tpl)
+		return rev, raw
+	}
+	// Sandbox arm (Alice, dev-notes fa0da5b, reading 1): the room refuses at
+	// once, 422 config_invalid with the schema's exact text, and writes nothing.
+	revBefore, templatesBefore := config()
+	put := r.f.do(http.MethodPut, "/v1/config/templates", r.owner, map[string]any{"expected_revision": revBefore, "values": map[string]any{
+		"copilot-bad": map[string]any{"adapter": "copilot-acp", "sandbox": "workspace-write"}}})
+	wantProblem := "templates.json: /copilot-bad/sandbox: value must be 'danger-full-access'"
+	if put.Status != http.StatusUnprocessableEntity || !strings.Contains(string(put.Body), `"config_invalid"`) || !strings.Contains(string(put.Body), wantProblem) {
+		t.Errorf("sandbox: the room answers 422 config_invalid with %q, got %d %s", wantProblem, put.Status, put.Body)
+	}
+	if revAfter, templatesAfter := config(); revAfter != revBefore || string(templatesAfter) != string(templatesBefore) {
+		t.Errorf("sandbox: nothing is written: revision %s -> %s, templates changed = %v", revBefore, revAfter, string(templatesAfter) != string(templatesBefore))
+	}
+	// base_instructions arm (O-18's shape): the room accepts the section, the host
+	// refuses it when it applies it, keeps its previous config and keeps heartbeating.
+	const want = "Copilot doesn't take base_instructions"
+	{
+		rev, _ := config()
+		put := r.f.do(http.MethodPut, "/v1/config/templates", r.owner, map[string]any{"expected_revision": rev, "values": map[string]any{
+			"copilot-bad": map[string]any{"adapter": "copilot-acp", "sandbox": "danger-full-access", "base_instructions": "be brief"}}})
 		if put.Status != http.StatusOK {
-			t.Fatalf("%s: the room accepts the section: %d %s", c.name, put.Status, put.Body)
+			t.Fatalf("base_instructions: the room accepts the section: %d %s", put.Status, put.Body)
 		}
-		line := "Host configuration refresh failed: " + c.want
+		line := "Host configuration refresh failed: " + want
 		r.f.waitFor(32*time.Second, func() bool { return strings.Contains(readLog(), line) }, "the host log line "+line)
 		var hosts struct {
 			Hosts []struct {
@@ -1128,13 +1141,13 @@ func TestP62bCP15TemplateRules(t *testing.T) {
 		}
 		res := r.f.do(http.MethodGet, "/v1/hosts", r.owner, nil)
 		if res.Status != http.StatusOK || json.Unmarshal(res.Body, &hosts) != nil || len(hosts.Hosts) != 1 || string(hosts.Hosts[0].Report) == "null" {
-			t.Errorf("%s: the host stays connected with its report: %d %s", c.name, res.Status, res.Body)
+			t.Errorf("base_instructions: the host stays connected with its report: %d %s", res.Status, res.Body)
 		}
 		if at, ok := r.hostRenewedAt(); !ok || time.Since(time.UnixMicro(at)) > 32*time.Second {
-			t.Errorf("%s: the host keeps heartbeating (last renewal %d, ok=%v)", c.name, at, ok)
+			t.Errorf("base_instructions: the host keeps heartbeating (last renewal %d, ok=%v)", at, ok)
 		}
-		lastWant = c.want
 	}
+	lastWant := want
 	// A host started with the refused config exits with the same text.
 	mark := len(readLog())
 	killedAt := time.Now()
