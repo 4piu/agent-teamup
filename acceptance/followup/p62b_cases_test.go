@@ -95,7 +95,15 @@ func newP62bRoom(t *testing.T) *p62bRoom {
 		if err := os.WriteFile(realScript, []byte(p62bRealScript(copilot, wrap, f.root)), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		f.env = append(env, "COPILOT_TEE_REAL="+realScript, "COPILOT_TEE_LOG="+filepath.Join(wrap, "acp.jsonl"))
+		// The wrapper's settings are files beside it: the core starts the host with
+		// an allowlisted environment, so ambient variables never reach it.
+		if err := os.WriteFile(filepath.Join(wrap, "tee.real"), []byte(realScript), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wrap, "tee.log"), []byte(filepath.Join(wrap, "acp.jsonl")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.env = env
 		section["copilot_binary"] = filepath.Join(wrap, "copilot")
 		templates["copilot-worker"] = map[string]any{"adapter": "copilot-acp", "sandbox": "danger-full-access"}
 		r = &p62bRoom{copilot: copilot, wrapDir: wrap, teeLog: filepath.Join(wrap, "acp.jsonl"), owned: map[string]bool{}}
@@ -433,13 +441,23 @@ func (r *p62bRoom) acpStartBin(bin, cwd string) *p62bACP {
 	cmd.Dir = cwd
 	var env []string
 	for _, kv := range r.f.env {
-		if strings.HasPrefix(kv, "TEAMUP_") || strings.HasPrefix(kv, "OPENCODE") || strings.HasPrefix(kv, "CLAUDE_CODE_") || strings.HasPrefix(kv, "COPILOT_TEE_") {
+		if strings.HasPrefix(kv, "TEAMUP_") || strings.HasPrefix(kv, "OPENCODE") || strings.HasPrefix(kv, "CLAUDE_CODE_") {
 			continue
 		}
 		env = append(env, kv)
 	}
 	if bin != r.copilot {
-		env = append(env, "COPILOT_TEE_REAL="+filepath.Join(r.wrapDir, "real.sh"), "COPILOT_TEE_LOG="+r.teeLog)
+		// The host launches the wrapper with the core's allowlisted service-plugin
+		// environment (internal/plugins/host.go bootstrapEnvironment), nothing else.
+		allowed := map[string]bool{"HOME": true, "PATH": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "TMPDIR": true,
+			"CODEX_HOME": true, "XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true, "XDG_CACHE_HOME": true, "XDG_RUNTIME_DIR": true}
+		var only []string
+		for _, kv := range env {
+			if name, _, ok := strings.Cut(kv, "="); ok && allowed[name] {
+				only = append(only, kv)
+			}
+		}
+		env = only
 	}
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}

@@ -1,10 +1,12 @@
 //go:build acceptance
 
 // Command copilot-acp-tee stands in for the `copilot` binary a managed worker
-// launches (the host section's copilot_binary). It runs the program named by
-// COPILOT_TEE_REAL with the same arguments and copies the ACP stream both ways
-// unchanged, appending every line to COPILOT_TEE_LOG with its direction and
-// time. The P6-2b cases read stopReason and the order of prompts from that
+// launches (the host section's copilot_binary). It runs the program named in
+// the file tee.real beside it with the same arguments and copies the ACP stream
+// both ways unchanged, appending every line to the file named in tee.log with
+// its direction and time. The settings are files, not environment variables:
+// the core starts a service plugin with an allowlisted environment, so ambient
+// variables never reach the host or this wrapper. The P6-2b cases read stopReason and the order of prompts from that
 // record, so no case depends on what the model chose to say.
 //
 // Log lines are JSON: {"t":RFC3339Nano,"pid":<tee pid>,"ev":"start"|"to"|"from"|"exit", ...}.
@@ -20,15 +22,29 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
 func main() {
-	real, logPath := os.Getenv("COPILOT_TEE_REAL"), os.Getenv("COPILOT_TEE_LOG")
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "copilot-acp-tee:", err)
+		os.Exit(2)
+	}
+	read := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join(filepath.Dir(self), name))
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	real, logPath := read("tee.real"), read("tee.log")
 	if real == "" || logPath == "" {
-		fmt.Fprintln(os.Stderr, "copilot-acp-tee: COPILOT_TEE_REAL and COPILOT_TEE_LOG are required")
+		fmt.Fprintln(os.Stderr, "copilot-acp-tee: tee.real and tee.log are required beside the wrapper")
 		os.Exit(2)
 	}
 	logFile, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
