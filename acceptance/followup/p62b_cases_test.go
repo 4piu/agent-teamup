@@ -1099,8 +1099,6 @@ func TestP62bCP14NoSignIn(t *testing.T) {
 
 func TestP62bCP15TemplateRules(t *testing.T) {
 	r := newP62bRoom(t)
-	hostLog := filepath.Join(r.f.project, ".teamup", "logs", "plugins", "teamup.session-manager.stderr.log")
-	readLog := func() string { raw, _ := os.ReadFile(hostLog); return string(raw) }
 	config := func() (revision string, templates []byte) {
 		var doc map[string]any
 		r.f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &doc)
@@ -1121,64 +1119,21 @@ func TestP62bCP15TemplateRules(t *testing.T) {
 	if revAfter, templatesAfter := config(); revAfter != revBefore || string(templatesAfter) != string(templatesBefore) {
 		t.Errorf("sandbox: nothing is written: revision %s -> %s, templates changed = %v", revBefore, revAfter, string(templatesAfter) != string(templatesBefore))
 	}
-	// base_instructions arm (O-18's shape): the room accepts the section, the host
-	// refuses it when it applies it, keeps its previous config and keeps heartbeating.
-	const want = "Copilot doesn't take base_instructions"
+	// base_instructions arm (AT-223 R-1, contract 91c96f1): the room refuses it too,
+	// 422 config_invalid with the schema's exact text, and writes nothing. The host
+	// never sees the section, so the host-log arm and the host-start-exit arm are
+	// retired.
 	{
-		rev, _ := config()
+		rev, templates := config()
 		put := r.f.do(http.MethodPut, "/v1/config/templates", r.owner, map[string]any{"expected_revision": rev, "values": map[string]any{
 			"copilot-bad": map[string]any{"adapter": "copilot-acp", "sandbox": "danger-full-access", "base_instructions": "be brief"}}})
-		if put.Status != http.StatusOK {
-			t.Fatalf("base_instructions: the room accepts the section: %d %s", put.Status, put.Body)
+		wantProblem := "templates.json: /copilot-bad/base_instructions: value must be ''"
+		if put.Status != http.StatusUnprocessableEntity || !strings.Contains(string(put.Body), `"config_invalid"`) || !strings.Contains(string(put.Body), wantProblem) {
+			t.Errorf("base_instructions: the room answers 422 config_invalid with %q, got %d %s", wantProblem, put.Status, put.Body)
 		}
-		line := "Host configuration refresh failed: " + want
-		r.f.waitFor(32*time.Second, func() bool { return strings.Contains(readLog(), line) }, "the host log line "+line)
-		var hosts struct {
-			Hosts []struct {
-				HostID string          `json:"host_id"`
-				Report json.RawMessage `json:"report"`
-			} `json:"hosts"`
+		if revAfter, templatesAfter := config(); revAfter != rev || string(templatesAfter) != string(templates) {
+			t.Errorf("base_instructions: nothing is written: revision %s -> %s, templates changed = %v", rev, revAfter, string(templatesAfter) != string(templates))
 		}
-		res := r.f.do(http.MethodGet, "/v1/hosts", r.owner, nil)
-		if res.Status != http.StatusOK || json.Unmarshal(res.Body, &hosts) != nil || len(hosts.Hosts) != 1 || string(hosts.Hosts[0].Report) == "null" {
-			t.Errorf("base_instructions: the host stays connected with its report: %d %s", res.Status, res.Body)
-		}
-		if at, ok := r.hostRenewedAt(); !ok || time.Since(time.UnixMicro(at)) > 32*time.Second {
-			t.Errorf("base_instructions: the host keeps heartbeating (last renewal %d, ok=%v)", at, ok)
-		}
-	}
-	lastWant := want
-	// A host started with the refused config exits with the same text.
-	mark := len(readLog())
-	killedAt := time.Now()
-	pids := parsePIDs(p62Processes(r.f.root, "teamup-session-manager"))
-	if len(pids) == 0 {
-		t.Fatalf("fixture precondition: find the session-manager process under %s", r.f.root)
-	}
-	killPIDs(pids...)
-	r.f.waitFor(60*time.Second, func() bool {
-		l := readLog()
-		return len(l) > mark && strings.Contains(l[mark:], "service stopped: "+lastWant)
-	}, "the restarted host's output carries 'service stopped: "+lastWant+"'")
-	var started, exited time.Time
-	r.f.waitFor(30*time.Second, func() bool {
-		out, _, code := r.f.run("plugin", "status", sessionManagerID, "--json")
-		var doc any
-		if code != 0 || json.Unmarshal([]byte(out), &doc) != nil {
-			return false
-		}
-		if lf, _ := p62bFind(doc, "last_failure"); lf != "process_exit_unsuccessful" {
-			return false
-		}
-		ss, _ := p62bFind(doc, "runtime_started_at")
-		es, _ := p62bFind(doc, "runtime_exited_at")
-		var err1, err2 error
-		started, err1 = time.Parse(time.RFC3339Nano, fmt.Sprint(ss))
-		exited, err2 = time.Parse(time.RFC3339Nano, fmt.Sprint(es))
-		return err1 == nil && err2 == nil && started.After(killedAt)
-	}, "the plugin status shows last_failure process_exit_unsuccessful with the restarted host's start and exit")
-	if d := exited.Sub(started); d < 0 || d > 10*time.Second {
-		t.Errorf("P62B_PRODUCT_FAILURE: the restarted host ran from %s to %s (%s), want an exit within 10 s of its own start", started.Format(time.RFC3339Nano), exited.Format(time.RFC3339Nano), d)
 	}
 }
 

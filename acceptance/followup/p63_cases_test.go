@@ -1236,121 +1236,38 @@ func TestP63O17ToolsReadyOnTheFirstMessage(t *testing.T) {
 	_ = began
 }
 
-// O-18: template rules, refused with their exact texts.
+// O-18: template rules, refused with their exact texts. AT-223 (contract 91c96f1,
+// R-1): the room refuses both at once, 422 config_invalid with the schema's text,
+// and writes nothing; the host never sees them. The host-log arm and the arm where
+// a host started with such a config exits are retired.
 func TestP63O18TemplateRules(t *testing.T) {
 	r := newP63Room(t)
-	// Alice 696a644: the room accepts the section (200); the host refuses it when it
-	// applies it. On a refresh it logs "Host configuration refresh failed: <text>"
-	// within one heartbeat interval + 2 s, keeps its previous config and keeps
-	// heartbeating; a host started with such a config exits with the text.
-	hostLog := filepath.Join(r.f.project, ".teamup", "logs", "plugins", "teamup.session-manager.stderr.log")
-	readLog := func() string { raw, _ := os.ReadFile(hostLog); return string(raw) }
-	var last struct {
-		want string
-	}
 	for _, c := range []struct {
-		name     string
-		template map[string]any
-		want     string
+		name        string
+		template    map[string]any
+		wantProblem string
 	}{
-		{"sandbox", map[string]any{"adapter": "opencode-service", "sandbox": "workspace-write"}, "OpenCode requires danger-full-access"},
-		{"base_instructions", map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access", "base_instructions": "be brief"}, "OpenCode doesn't take base_instructions"},
+		{"sandbox", map[string]any{"adapter": "opencode-service", "sandbox": "workspace-write"}, "templates.json: /opencode-bad/sandbox: value must be 'danger-full-access'"},
+		{"base_instructions", map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access", "base_instructions": "be brief"}, "templates.json: /opencode-bad/base_instructions: value must be ''"},
 	} {
-		var doc struct {
-			Revision string `json:"revision"`
+		var before struct {
+			Revision  string          `json:"revision"`
+			Templates json.RawMessage `json:"templates"`
 		}
-		r.f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &doc)
-		put := r.f.do(http.MethodPut, "/v1/config/templates", r.owner, map[string]any{"expected_revision": doc.Revision, "values": map[string]any{"opencode-bad": c.template}})
-		if put.Status != http.StatusOK {
-			t.Fatalf("%s: the room accepts the section: %d %s", c.name, put.Status, put.Body)
+		r.f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &before)
+		put := r.f.do(http.MethodPut, "/v1/config/templates", r.owner, map[string]any{"expected_revision": before.Revision, "values": map[string]any{"opencode-bad": c.template}})
+		if put.Status != http.StatusUnprocessableEntity || !strings.Contains(string(put.Body), `"config_invalid"`) || !strings.Contains(string(put.Body), c.wantProblem) {
+			t.Errorf("%s: the room answers 422 config_invalid with %q, got %d %s", c.name, c.wantProblem, put.Status, put.Body)
 		}
-		line := "Host configuration refresh failed: " + c.want
-		r.f.waitFor(32*time.Second, func() bool { return strings.Contains(readLog(), line) }, "the host log line "+line)
-		var hosts struct {
-			Hosts []struct {
-				HostID string          `json:"host_id"`
-				Report json.RawMessage `json:"report"`
-			} `json:"hosts"`
+		var after struct {
+			Revision  string          `json:"revision"`
+			Templates json.RawMessage `json:"templates"`
 		}
-		res := r.f.do(http.MethodGet, "/v1/hosts", r.owner, nil)
-		if res.Status != http.StatusOK || json.Unmarshal(res.Body, &hosts) != nil || len(hosts.Hosts) != 1 || string(hosts.Hosts[0].Report) == "null" {
-			t.Errorf("%s: the host stays connected with its report: %d %s", c.name, res.Status, res.Body)
+		r.f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &after)
+		if after.Revision != before.Revision || string(after.Templates) != string(before.Templates) {
+			t.Errorf("%s: nothing is written: revision %s -> %s, templates changed = %v", c.name, before.Revision, after.Revision, string(after.Templates) != string(before.Templates))
 		}
-		if at, ok := r.hostRenewedAt(); !ok || time.Since(time.UnixMicro(at)) > 32*time.Second {
-			t.Errorf("%s: the host keeps heartbeating (last renewal %d, ok=%v)", c.name, at, ok)
-		}
-		last.want = c.want
 	}
-	// A host started with the refused config exits with the same text (Alice,
-	// 16:04, 16:09, 16:11). The restarted host lives for milliseconds and the core
-	// restarts it again, so a /proc poll cannot see it (attempt 8). The proof is the
-	// host's own output and the core's room-side record of that start: the output
-	// after the kill carries the text, and the plugin status shows last_failure
-	// process_exit_unsuccessful with the runtime exit at most 10 s after the runtime start, both
-	// after the kill. The exit code itself is not observable by a bystander.
-	mark := len(readLog())
-	killedAt := time.Now()
-	hosts := p62Processes(r.f.root, "teamup-session-manager")
-	if len(hosts) == 0 {
-		t.Fatalf("fixture precondition: find the session-manager process under %s", r.f.root)
-	}
-	for _, h := range hosts {
-		pid, _, _ := strings.Cut(h, " ")
-		n := 0
-		for _, ch := range pid {
-			n = n*10 + int(ch-'0')
-		}
-		_ = syscall.Kill(n, syscall.SIGKILL)
-	}
-	r.f.waitFor(60*time.Second, func() bool {
-		l := readLog()
-		return len(l) > mark && strings.Contains(l[mark:], "service stopped: "+last.want)
-	}, "the restarted host's output carries 'service stopped: "+last.want+"'")
-	find := func(v any, key string) (any, bool) {
-		var walk func(v any) (any, bool)
-		walk = func(v any) (any, bool) {
-			switch x := v.(type) {
-			case map[string]any:
-				if got, ok := x[key]; ok {
-					return got, true
-				}
-				for _, c := range x {
-					if got, ok := walk(c); ok {
-						return got, true
-					}
-				}
-			case []any:
-				for _, c := range x {
-					if got, ok := walk(c); ok {
-						return got, true
-					}
-				}
-			}
-			return nil, false
-		}
-		return walk(v)
-	}
-	var started, exited time.Time
-	r.f.waitFor(30*time.Second, func() bool {
-		out, _, code := r.f.run("plugin", "status", sessionManagerID, "--json")
-		var doc any
-		if code != 0 || json.Unmarshal([]byte(out), &doc) != nil {
-			return false
-		}
-		if lf, _ := find(doc, "last_failure"); lf != "process_exit_unsuccessful" {
-			return false
-		}
-		ss, _ := find(doc, "runtime_started_at")
-		es, _ := find(doc, "runtime_exited_at")
-		var err1, err2 error
-		started, err1 = time.Parse(time.RFC3339Nano, fmt.Sprint(ss))
-		exited, err2 = time.Parse(time.RFC3339Nano, fmt.Sprint(es))
-		return err1 == nil && err2 == nil && started.After(killedAt)
-	}, "the plugin status of the session manager shows last_failure process_exit_unsuccessful with the restarted host's start and exit")
-	if d := exited.Sub(started); d < 0 || d > 10*time.Second {
-		t.Errorf("P63_PRODUCT_FAILURE: the restarted host ran from %s to %s (%s), want an exit within 10 s of its own start", started.Format(time.RFC3339Nano), exited.Format(time.RFC3339Nano), d)
-	}
-	t.Logf("O-18 restart arm: runtime_started_at %s, runtime_exited_at %s, last_failure process_exit_unsuccessful", started.Format(time.RFC3339Nano), exited.Format(time.RFC3339Nano))
 }
 
 // O-19: the old managed route is gone, nowhere in the source.
