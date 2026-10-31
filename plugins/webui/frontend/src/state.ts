@@ -825,8 +825,9 @@ export class RoomController {
       if (!opened) {
         // R-34: retry precisely the reads that failed, once for this stream opening.
         // Keep failed keys until their own success; a failed retry remains visible.
-        const failed = [...this.staleReads.values()];
-        const retryOpen = this.staleReads.has("worker:open");
+        const recoveringLoss = this.state.streamLost === true;
+        const failed = recoveringLoss ? [...this.staleReads.values()] : [];
+        const retryOpen = recoveringLoss && this.staleReads.has("worker:open");
         for (const retry of failed) void retry().catch(() => undefined);
         if (!openReadStarted) { openReadStarted = true; if (!retryOpen) void this.workers.refreshOpen(); }
       }

@@ -11,7 +11,9 @@ export function Popover({trigger, anchor, children, label, open, onOpenChange, s
   align?: "start" | "center" | "end"; className?: string; collisionBoundary?: Element | null; initialFocus?: RefObject<HTMLElement | null> | false; finalFocus?: RefObject<HTMLElement | null> | false}) {
   return <BasePopover.Root open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}>
     {trigger && <BasePopover.Trigger render={trigger} />}
-    <BasePopover.Portal keepMounted><BasePopover.Positioner className="ui-positioner" anchor={anchor} side={side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionPadding={collisionBoundary ? 0 : 8}>
+    {/* Leave one CSS pixel inside a supplied boundary: Floating UI rounds its
+        position to device pixels after collision handling. */}
+    <BasePopover.Portal keepMounted><BasePopover.Positioner className="ui-positioner" anchor={anchor} side={side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionPadding={collisionBoundary ? 1 : 8}>
       <BasePopover.Popup className={`ui-popup ui-popover${className ? ` ${className}` : ""}`} aria-label={label} initialFocus={initialFocus} finalFocus={finalFocus}>{children}</BasePopover.Popup>
     </BasePopover.Positioner></BasePopover.Portal>
   </BasePopover.Root>;

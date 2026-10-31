@@ -53,3 +53,13 @@ it("a code view's countdown starts at the monotonic time it arrived",async()=>{
  let now=1234;const view={code:"ABCD-1234",expires_at:"2026-10-17T12:00:00Z",reset_at:"2026-10-17T12:00:00Z",window_ms:600000,remaining_ms:1000,failed_attempts:0,attempts_remaining:10,locked:false};
  const store=new TrustedClientsStore({fetchJSON:async()=>view}as unknown as RoomTransport,()=>{},()=>now);await store.loadCode();expect(store.codeReceivedAt).toBe(1234);now=9999;await store.loadCode();expect(store.codeReceivedAt).toBe(9999);
 });
+
+it.each([{},null,{...initial,clients:[null]},{...initial,default_expire_after_days:"invalid"}])("IBF M-103 wrong-shaped list is an unreadable room reply: %j",async(answer)=>{
+ const fetchJSON=vi.fn().mockResolvedValueOnce(initial).mockResolvedValueOnce(answer).mockResolvedValueOnce(initial);
+ const store=new TrustedClientsStore({fetchJSON} as unknown as RoomTransport,()=>{});
+ await store.load();const prior=store.value;await store.load();
+ expect(store.value).toBe(prior);
+ expect(store.errors.list?.message).toBe("The room had a problem with this. Try again; if it keeps happening, restart the room.");
+ expect(store.errors.list?.message).not.toContain("Reload it.");
+ await store.load();expect(store.errors.list).toBeUndefined();
+});

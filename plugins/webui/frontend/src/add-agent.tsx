@@ -132,7 +132,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
         }
     }
     return <form className="compact-form" onSubmit={event => { event.preventDefault(); if (valid || uncertain)
-        void submit(); }}><div className="add-agent-content"><fieldset className="add-agent-entry" disabled={locked}>
+        void submit(); }}><div className="add-agent-content" role="region" aria-label="Agent choices" tabIndex={0}><fieldset className="add-agent-entry" disabled={locked}>
   <label>Template<Select disabled={locked || !ready} value={selected?.key ?? ""} onChange={event => setTemplate(event.target.value)}>{ready ? templates.map(item => <option key={item.key} value={item.key}>{item.key}</option>) : <option value="">{placeholder}</option>}</Select></label>
   <p className="agent-app">App: {selected ? adapterName(selected.value.adapter) : placeholder}</p>
   {mode === "create" ? <>

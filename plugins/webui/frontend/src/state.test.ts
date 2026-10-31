@@ -1386,6 +1386,18 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       spy.mockRestore();
     });
 
+    it("IBF M-044 first stream open does not retry an ordinary read without a prior loss",async()=>{
+      const spy=warn();const transport=new FakeTransport();
+      transport.responses=[snapshot(2),history(tracked("msg_1",1,[["mem_human","unseen"]]))];
+      const controller=new RoomController(transport);await controller.start();await settle();const source=transport.sources[0];
+      transport.inboxResponses=[new HTTPError(503)];await controller.refreshInbox();
+      expect(controller.current().outOfDate).toBe(true);
+      const before=transport.requests.length;source.onopen?.();await settle();
+      expect(transport.requests.slice(before).filter(path=>path.includes("/inbox") && !path.includes("inbox:"))).toHaveLength(0);
+      expect(controller.current().outOfDate).toBe(true);
+      controller.stop();spy.mockRestore();
+    });
+
     it.each([false,true])("IBF X-6 retries failed ordinary reads once on stream open, preserving a repeated failure: %s",async(stillFails)=>{
       const spy=warn();const {transport,controller,source}=await started();
       transport.inboxResponses=[new HTTPError(503)];await controller.refreshInbox();

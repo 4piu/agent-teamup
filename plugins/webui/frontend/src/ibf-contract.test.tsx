@@ -69,6 +69,9 @@ it("IBF C-031 keeps the Create agent controls separate from its scrolling conten
   const node=dom(renderToStaticMarkup(<AddAgentForm controller={controller} mode="create" onClose={()=>{}}/>));
   const content=node.querySelector(".add-agent-content");
   expect(content).not.toBeNull();
+  expect(content!.getAttribute("tabindex")).toBe("0");
+  expect(content!.getAttribute("role")).toBe("region");
+  expect(content!.getAttribute("aria-label")).toBe("Agent choices");
   expect(content!.querySelector("fieldset")).not.toBeNull();
   expect(content!.querySelector(".dialog-actions")).toBeNull();
   expect(content!.parentElement?.lastElementChild?.classList.contains("dialog-actions")).toBe(true);

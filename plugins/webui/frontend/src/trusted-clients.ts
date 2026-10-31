@@ -31,12 +31,17 @@ export function exactTrustJSON(text: string): unknown {
   return JSON.parse(output);
 }
 function projection(value: unknown): TrustedClients {
+  try {
   const view = value as TrustedClients;
   if (!view || !/^\d+$/.test(view.revision) || BigInt(view.revision) > largestDayCount ||
       (view.default_expire_after_days !== null && wholeDays(view.default_expire_after_days) !== view.default_expire_after_days) ||
       typeof view.current_client_id !== "string" || !Array.isArray(view.clients) || view.clients.some(client => !/^wcl_[0-9a-f]{32}$/.test(client.id) || typeof client.name !== "string" || typeof client.created_at !== "string" || typeof client.last_used_at !== "string" ||
         (client.expire_after_days !== null && (typeof client.expire_after_days !== "string" || wholeDays(client.expire_after_days) !== client.expire_after_days)) || (client.expires_at !== null && typeof client.expires_at !== "string"))) throw new Error("The trusted browser list is invalid.");
   return view;
+  } catch {
+    // A parseable response with the wrong shape is still an unreadable room reply.
+    throw new SyntaxError("The trusted browser list is invalid.");
+  }
 }
 export function normalizedBrowserName(name: string): string {
   // Match Go strings.TrimSpace / project-alias semantics; ECMAScript trim
