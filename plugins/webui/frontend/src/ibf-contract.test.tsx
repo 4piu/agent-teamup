@@ -47,3 +47,30 @@ it.each(["create","add_existing"] as const)("IBF X-1 %s lays out Auto-compact an
  expect([...node.querySelectorAll("label")].find(label=>label.textContent?.startsWith("Limit (tokens)"))?.querySelector("input")?.disabled).toBe(true);
  controller.stop();
 });
+
+it.each(["default","outline","destructive"])("IBF P-9 legacy dialog styles leave the %s primitive variant intact", variant=>{
+ const css=readFileSync("frontend/src/dialog-controls.css","utf8");
+ const selector=css.slice(css.indexOf(".ui-dialog"),css.indexOf(" {",css.indexOf(".ui-dialog")));
+ const node=dom(`<dialog class="ui-dialog"><div class="dialog-actions"><button class="ui-button" data-variant="${variant}">Action</button><button>Legacy</button></div></dialog>`);
+ expect(node.querySelector(".ui-button")!.matches(selector)).toBe(false);
+ expect(node.querySelector("button:not(.ui-button)")!.matches(selector)).toBe(true);
+});
+it("IBF P-9 the page font reset leaves the primitive's bold label intact",()=>{
+ const css=readFileSync("frontend/src/styles.css","utf8");
+ const selector=css.match(/\n([^{}\n]+)\s*\{ font: inherit; \}/)![1].trim();
+ const node=dom('<button class="ui-button">Restart</button><button>Legacy</button>');
+ expect(node.querySelector(".ui-button")!.matches(selector)).toBe(false);
+ expect(node.querySelector("button:not(.ui-button)")!.matches(selector)).toBe(true);
+});
+
+it("IBF C-031 keeps the Create agent controls separate from its scrolling content",()=>{
+ const controller=new RoomController({fetchJSON:async()=>({})} as unknown as RoomTransport);
+ try {
+  const node=dom(renderToStaticMarkup(<AddAgentForm controller={controller} mode="create" onClose={()=>{}}/>));
+  const content=node.querySelector(".add-agent-content");
+  expect(content).not.toBeNull();
+  expect(content!.querySelector("fieldset")).not.toBeNull();
+  expect(content!.querySelector(".dialog-actions")).toBeNull();
+  expect(content!.parentElement?.lastElementChild?.classList.contains("dialog-actions")).toBe(true);
+ }finally{controller.stop();}
+});

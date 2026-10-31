@@ -132,7 +132,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
         }
     }
     return <form className="compact-form" onSubmit={event => { event.preventDefault(); if (valid || uncertain)
-        void submit(); }}><fieldset className="add-agent-entry" disabled={locked}>
+        void submit(); }}><div className="add-agent-content"><fieldset className="add-agent-entry" disabled={locked}>
   <label>Template<Select disabled={locked || !ready} value={selected?.key ?? ""} onChange={event => setTemplate(event.target.value)}>{ready ? templates.map(item => <option key={item.key} value={item.key}>{item.key}</option>) : <option value="">{placeholder}</option>}</Select></label>
   <p className="agent-app">App: {selected ? adapterName(selected.value.adapter) : placeholder}</p>
   {mode === "create" ? <>
@@ -143,6 +143,6 @@ export function AddAgentForm({ controller, onClose, mode }: {
   </> : <label>Conversation<Select disabled={!ready || !adapter?.candidates.length} value={ready ? conversation : ""} onChange={event => setConversation(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : adapter?.candidates.length ? <><option value="" disabled>Choose a conversation</option>{adapter.candidates.map(item => <option key={item.conversation} value={item.conversation}>{item.title} · {item.folder}</option>)}</> : <option value="">No conversations to add</option>}</Select></label>}
   {mode === "add_existing" && <AutocompactFields app={adapter ? adapterName(adapter.adapter) : "this app"} range={adapter?.autocompact} placeholder={!ready ? placeholder : undefined} value={autocompact} onChange={setAutocompact}/>}
   <label>Name<Input required value={name} aria-invalid={nameProblem ? true : undefined} title={nameProblem || undefined} onChange={event => setName(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={nameProblem || undefined}>{nameProblem}</p><label>Description<Input value={description} aria-invalid={descriptionProblem ? true : undefined} title={descriptionProblem || undefined} onChange={event => setDescription(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={descriptionProblem || undefined}>{descriptionProblem}</p>
- </fieldset><p className="agent-choice-status" role="status" title={status}>{status}</p>{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={name.trim()}/>}
+ </fieldset><p className="agent-choice-status" role="status" title={status}>{status}</p>{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={name.trim()}/>}</div>
  <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><span className="disabled-reason" title={problem || undefined}><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? "Retry the same change" : mode === "create" ? "Create" : "Add"}</Button></span></div></form>;
 }

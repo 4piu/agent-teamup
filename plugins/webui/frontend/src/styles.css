@@ -3,8 +3,8 @@
 html, body { height: 100%; }
 body { margin: 0; min-width: 20rem; background: var(--background); overflow: hidden; overflow: clip; }
 .ui-gallery { min-height: 100dvh; overflow: auto; padding: var(--space-6); display: grid; align-content: start; gap: var(--space-5); background: var(--background); color: var(--foreground); }
-.ui-gallery h1,.ui-gallery h2,.ui-gallery p { margin: 0; }.ui-gallery .ui-button { font-weight: 700; }.ui-gallery section { display: grid; gap: var(--space-2); }.ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-button { font: inherit; }
+.ui-gallery h1,.ui-gallery h2,.ui-gallery p { margin: 0; }.ui-gallery section { display: grid; gap: var(--space-2); }.ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+button:not(.ui-button) { font: inherit; }
 button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
 /* A fixed-height app shell: the document never scrolls; each region does. */
 .app-shell { display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-w, 16rem)) .35rem minmax(20rem, 1fr) .35rem minmax(12.5rem, var(--roster-w, 23.75rem)); height: 100dvh; min-height: 0; }
@@ -439,6 +439,10 @@ button.danger:disabled { opacity: .6; }
 /* A long option never widens a dialog past the screen (owner, 2026-10-14). */
 /* Add agent keeps one width as its fields appear (rule 13). */
 .ui-dialog.add-agent { width: min(28rem, calc(100vw - 2rem)); }
+/* C-031: header and actions stay visible; only the form content scrolls. */
+.ui-dialog.add-agent[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: calc(100dvh - var(--space-8)); overflow: hidden; }
+.ui-dialog.add-agent > .compact-form { min-height: 0; margin: 0; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
+.add-agent-content { min-height: 0; overflow-y: auto; display: grid; gap: var(--space-3); }
 .ui-dialog.add-agent .dialog-actions { align-items: center; }
 .ui-dialog.add-agent > p { font-size: var(--text-sm); white-space: nowrap; }
 .ui-dialog .compact-form, .ui-dialog .compact-form label { grid-template-columns: minmax(0, 1fr); }
