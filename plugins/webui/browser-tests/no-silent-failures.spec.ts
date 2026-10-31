@@ -114,7 +114,7 @@ test("T-2 a sidebar-order failure keeps the default order, shows one warning and
   const drawer = page.getByRole("button", {name: "Channels", exact: true});
   if (await drawer.isVisible() && await drawer.getAttribute("aria-expanded") !== "true") await drawer.click();
   await expect(page.locator(".channel-button").first()).toBeVisible();
-  if (await drawer.isVisible() && await drawer.getAttribute("aria-expanded") === "true") { await drawer.click(); await expect(drawer).toHaveAttribute("aria-expanded", "false"); }
+  if (await drawer.isVisible() && await drawer.getAttribute("aria-expanded") === "true") { await page.getByRole("navigation", {name: "Room navigation", exact: true}).getByRole("button", {name: "Close", exact: true}).click(); await expect(drawer).toHaveAttribute("aria-expanded", "false"); }
   await retryStale(page);
 });
 
