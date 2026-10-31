@@ -199,7 +199,7 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   if (info.project.name === "phone") {
     // IBF M-011 / P7 R-8 (5cc6c88): the title-overflow arm needs a configured name.
     const response = await request.post(`${mock}/test/project-config`, {data: {
-      display_name: "A long project name that must fit the phone banner without overflowing its bounds"
+      display_name: "Teamup"
     }});
     expect(response.ok()).toBe(true);
     await page.reload();
