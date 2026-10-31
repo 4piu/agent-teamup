@@ -66,3 +66,17 @@ it("IBF X-2 a live confirmation after a lost answer still retries the frozen sav
  fetchJSON.mockRejectedValueOnce(new HTTPError(409,{error:{code:"revision_conflict"}}));await click("Retry");
  expect(host.textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
 });
+
+it("IBF F-1 retries the valid frozen request despite an invalid edited draft",async()=>{
+ const {fetchJSON}=await setup();await edit("Frozen valid draft");
+ fetchJSON.mockRejectedValueOnce(new TransportResponseLostError());await click("Save");
+ const original=fetchJSON.mock.calls.at(-1);
+ const draft="x".repeat(65_537);await edit(draft);
+ const before=fetchJSON.mock.calls.length;
+ fetchJSON.mockRejectedValueOnce(new HTTPError(500));await click("Retry");
+ expect(fetchJSON.mock.calls).toHaveLength(before+1);
+ expect(fetchJSON.mock.calls.at(-1)).toEqual(original);
+ expect(JSON.parse(((original as unknown[])[1] as RequestInit).body as string)).toEqual({expected_revision:1,text:"Frozen valid draft"});
+ expect(host.querySelector("textarea")!.value).toBe(draft);
+ expect([...host.querySelectorAll("button")].some(button=>button.textContent==="Retry")).toBe(true);
+});

@@ -59,9 +59,9 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
   const cancel = () => { setText(base.text); setConflict(false); setRetryable(false); setError(undefined); };
   const save = async (retry = false) => {
     if (busy || stale || (!retry && (retryable || !dirty))) return;
-    const invalid = instructionError(text); if (invalid) { setError(invalid); return; }
-    if (!retry) request.current = {expected_revision: base.revision, text};
-    const sent = request.current!;
+    const sent = retry ? request.current! : {expected_revision: base.revision, text};
+    const invalid = instructionError(sent.text); if (invalid) { setError(invalid); return; }
+    if (!retry) request.current = sent;
     setBusy(true); setError(undefined); setSaved(false);setRetryable(false);
     try { const confirmed = await store.save(sent.expected_revision, sent.text); setBase(confirmed); setText(value => value === sent.text ? confirmed.text : value); setSaved(true); }
     catch (cause) {
