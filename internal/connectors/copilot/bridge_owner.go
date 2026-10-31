@@ -55,6 +55,10 @@ func newBridgeOwner(parent context.Context, hello Hello) *bridgeOwner {
 	pins, _ := connectorchat.NewPinOwner(connectorchat.PinnedMemberFromContext(parent))
 	o := &bridgeOwner{ctx: ctx, cancel: cancel, hello: hello, pins: pins, gate: make(chan struct{}, 1), drained: make(chan struct{})}
 	o.toolPresentation.decorate = o.decorate
+	o.toolPresentation.enter = func(room *copilotRoom) (bool, func()) {
+		o.mu.Lock()
+		return o.active != nil && o.active.room == room, o.mu.Unlock
+	}
 	o.factory = func(setup, lifetime context.Context) (*copilotRoom, error) {
 		return newCopilotRoomWithSetup(lifetime, setup, hello.ProjectRoot, hello.SessionID, hello.ExpectedRoomID)
 	}

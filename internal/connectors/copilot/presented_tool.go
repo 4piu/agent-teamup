@@ -16,6 +16,7 @@ type toolPresentation struct {
 	instructionsChanged bool
 	roomPolicy          roomPolicyPresentation
 	decorate            func(value any)
+	enter               func(room *copilotRoom) (current bool, leave func())
 }
 
 func validatePresentedTool(method string, payload json.RawMessage) error {
@@ -129,10 +130,17 @@ func runPresentedTool(ctx context.Context, room *copilotRoom, state *toolPresent
 	// pending changes only where they fit, and clear only those presented.
 	// Selection and consumption share one critical section (decoration is
 	// pure measurement), so concurrent results never present one change twice.
+	current, leave := true, func() {}
+	if state.enter != nil {
+		current, leave = state.enter(room)
+	}
 	state.mu.Lock()
-	state.syncInstructionsLocked(room.Attachment().Instructions)
+	if current {
+		state.syncInstructionsLocked(room.Attachment().Instructions)
+	}
 	if err := state.roomPolicy.capture(room); err != nil {
 		state.mu.Unlock()
+		leave()
 		return "", err
 	}
 	result := base
@@ -149,16 +157,19 @@ func runPresentedTool(ctx context.Context, room *copilotRoom, state *toolPresent
 
 	if err != nil {
 		state.mu.Unlock()
+		leave()
 		return "", err
 	}
 	if err := presentBridgeOutput(ctx, result.Text); err != nil {
 		state.mu.Unlock()
+		leave()
 		return "", err
 	}
 	state.roomPolicy.consume(room, result.PresentedRoomInstructions)
 	connectorchat.ConsumePresentedBuildNotice(room, result.PresentedBuildNotice)
 	state.consumeSelectedLocked(result.PresentedInstructions)
 	state.mu.Unlock()
+	leave()
 	connectorchat.ReportMailboxSeen(ctx, room, result)
 	return result.Text, nil
 }

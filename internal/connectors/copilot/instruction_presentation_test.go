@@ -263,3 +263,49 @@ func TestCopilotWithheldInstructionUpdateCoalescesWithANewerChange(t *testing.T)
 		t.Fatal("presented update stayed pending")
 	}
 }
+
+// A completed send can wait to present while its attachment is replaced. Its
+// stale snapshot must not replace the current attachment's instructions.
+func TestCopilotRetiredResultKeepsReplacementInstructions(t *testing.T) {
+	o, _, _, _ := ownerWithRoom(t)
+	ownerCall(t, o, "chat.status", json.RawMessage(`{}`))
+	newer := []instruction{{ChannelID: "chn_00000000000000000000000040", Revision: 2, Text: "replacement guidance"}}
+	fresh := newTransportRoom(t, &instructionTransport{instructions: newer}, sharedRoomOptions{lifetime: o.ctx, instructions: newer})
+	paused, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	decorate := o.toolPresentation.decorate
+	o.toolPresentation.decorate = func(value any) {
+		decorate(value)
+		close(paused)
+		<-release
+	}
+	result := make(chan error, 1)
+	go func() {
+		_, err := o.dispatch(context.Background(), "chat.send", instructionPayload("chat.send"))
+		result <- err
+	}()
+	ownerAwait(t, paused)
+	o.mu.Lock()
+	o.retireLocked(o.active)
+	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return fresh, nil }
+	o.mu.Unlock()
+	a, err := o.borrow(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.operations.Done()
+	unblock()
+	if err := <-result; err != nil {
+		t.Fatalf("completed retired send: %v", err)
+	}
+	o.mu.Lock()
+	o.toolPresentation.mu.Lock()
+	got := append([]instruction(nil), o.currentInstructions...)
+	o.toolPresentation.mu.Unlock()
+	o.mu.Unlock()
+	if !reflect.DeepEqual(got, newer) {
+		t.Fatalf("retired result replaced current instructions: got=%+v want=%+v", got, newer)
+	}
+}
