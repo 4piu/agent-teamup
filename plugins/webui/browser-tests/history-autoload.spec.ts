@@ -138,6 +138,7 @@ test("multiple real wheel inputs toward the boundary issue only one page", async
     if (step >= 2 && await scroller(page).evaluate(element => element.scrollTop <= 64)) break;
     await page.mouse.wheel(0, -200); await paint(page);
   }
+  await expect.poll(() => calls).toBe(1); // F-ROUTE proof before the row-count oracle.
   await expect(rows(page)).toHaveCount(80);
   expect(calls).toBe(1);
   const events = await page.evaluate(() => (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents);

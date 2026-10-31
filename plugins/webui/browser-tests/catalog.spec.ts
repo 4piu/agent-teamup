@@ -99,7 +99,18 @@ export const surfaces: Surface[] = [
   {id: "dialog-remove-worker", scope: actionDialogScope, open: workerDialog("Remove from room")},
   {id: "dialog-dismiss-member", scope: actionDialogScope, open: workerDialog("Remove from room", "Reviewer")},
   {id: "dialog-change-model", scope: actionDialogScope, open: async page => {await seedDemoWorker(page, "mem_worker1", "idle");await workerDialog("Change model")(page);}},
-  {id: "dialog-add-agent", scope: actionDialogScope, open: async (page) => { await members(page); await page.getByRole("button", {name: "Add agent"}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click(); await expect(dialog(page, /Create agent/)).toBeVisible(); await page.waitForTimeout(500); }},
+  {id: "dialog-add-agent", scope: actionDialogScope, open: async (page) => {
+    await members(page); await page.getByRole("button", {name: "Add agent"}).click();
+    await page.getByRole("menuitem", {name: "Create agent", exact: true}).click();
+    const panel = dialog(page, /Create agent/);
+    await expect(panel).toBeVisible(); await page.waitForTimeout(500);
+    if (phone(page)) {
+      // IBF C-031 / P6 R-46a: only the content area scrolls; header/footer stay visible.
+      await expect(panel.locator("header")).toBeInViewport({ratio: 1});
+      await expect(panel.locator(".dialog-actions")).toBeInViewport({ratio: 1});
+      expect(await panel.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+    }
+  }},
   {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "Edit # global"}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-archive-channel", scope: actionDialogScope, open: channelDestructiveDialog("Archive channel")},
   {id: "dialog-delete-channel", scope: actionDialogScope, open: channelDestructiveDialog("Delete channel")},
