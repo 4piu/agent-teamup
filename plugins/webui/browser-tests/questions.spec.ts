@@ -143,8 +143,9 @@ test("a lost response is retried only as itself: one key, one body, one reply", 
   await load(page);
   // b3758db: hold terminal-state/live-reply reads until the exact retry is clicked.
   const held: Route[] = [];
+  let releasing = false;
   const heldReads = (url: URL) => url.pathname.endsWith("/api/v1/messages") || /\/api\/v1\/messages\/msg_qa_reply_[^/]+$/.test(url.pathname) || url.pathname.endsWith("/api/v1/members/human_self/question-batches");
-  const holdRead = async (route: Route) => { if (route.request().method() === "GET") held.push(route); else await route.continue(); };
+  const holdRead = async (route: Route) => { if (route.request().method() === "GET" && !releasing) held.push(route); else await route.continue(); };
   await page.route(heldReads, holdRead);
   const form = inline(page);
   try {
@@ -158,8 +159,9 @@ test("a lost response is retried only as itself: one key, one body, one reply", 
     await expect.poll(() => held.length, {message: "fault route intercepted the terminal-state/reply reads"}).toBeGreaterThan(0);
     await form.getByRole("button", {name: "Retry exact submission"}).click();
   } finally {
+    releasing = true;
+    for (const route of held) await route.continue();
     await page.unroute(heldReads, holdRead);
-    await Promise.all(held.map(route => route.continue()));
   }
   await expect(page.getByRole("button", {name: /3 questions for you/})).toContainText("answered");
   const sent = await posts(request, "submit");
