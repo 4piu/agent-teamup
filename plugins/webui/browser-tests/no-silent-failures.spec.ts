@@ -11,7 +11,7 @@ const origin = () => new URL(test.info().project.use.baseURL as string).origin;
 /*
 AT-144 cases, in the owner's words:
 T-1 A failed read mark is visible and its one explicit retry saves the same mark.
-T-2 Each stale read (inbox count, reaction, sidebar order and question) shows one shared warning; Refresh clears it.
+T-2 Each stale read (inbox count, reaction, sidebar order and question) shows one shared warning; Retry clears it.
 T-3 A refused agent check replaces the waiting state, and Check again makes one request.
 T-4 A failed exact-request retry reports the failure beside that retry.
 T-5 Browser-denied notifications are visibly off and unavailable in Settings.
@@ -36,10 +36,10 @@ async function connected(page: Page) {
   await expectPageConnected(page);
 }
 
-async function refreshStale(page: Page) {
+async function retryStale(page: Page) {
   const notice = staleNotice(page);
   await expect(notice).toHaveCount(1);
-  await notice.getByRole("button", {name: "Refresh", exact: true}).click();
+  await notice.getByRole("button", {name: "Retry", exact: true}).click();
   await expect(notice).toHaveCount(0);
 }
 
@@ -73,7 +73,7 @@ test("T-1 a failed read mark is visible and Try again saves that same mark", asy
   await expect(notice).toHaveCount(0);
 });
 
-test("T-2 an inbox-count failure shows one stale warning and Refresh clears it", async ({page}) => {
+test("T-2 an inbox-count failure shows one stale warning and Retry clears it", async ({page}) => {
   let reads = 0, failing = true;
   await page.route(inboxURL, route => {
     reads++;
@@ -82,11 +82,11 @@ test("T-2 an inbox-count failure shows one stale warning and Refresh clears it",
   await connected(page);
   await expect(staleNotice(page)).toBeVisible();
   failing = false;
-  await refreshStale(page);
+  await retryStale(page);
   expect(reads).toBeGreaterThanOrEqual(2);
 });
 
-test("T-2 a reaction re-read failure shows one stale warning and Refresh clears it", async ({page, request}) => {
+test("T-2 a reaction re-read failure shows one stale warning and Retry clears it", async ({page, request}) => {
   await request.post(`${origin()}/test/reactions-seed`, {data: {history: [message("msg_stale_reaction")], lose: {POST: 0, DELETE: 0}}});
   await connected(page);
   let reads = 0;
@@ -95,10 +95,10 @@ test("T-2 a reaction re-read failure shows one stale warning and Refresh clears 
   await request.post(`${origin()}/test/reactions-event`, {data: {message_id: "msg_stale_reaction",
     reactions: {sequence: 2, items: [{emoji: "👍", count: 1, reacted_by_caller: false, member_ids: ["human_peer"], more_members: 0}], more_emoji: 0, next_cursor: null}}});
   await expect.poll(() => reads).toBe(1);
-  await refreshStale(page);
+  await retryStale(page);
 });
 
-test("T-2 a sidebar-order failure keeps the default order, shows one warning and Refresh clears it", async ({page}) => {
+test("T-2 a sidebar-order failure keeps the default order, shows one warning and Retry clears it", async ({page}) => {
   let reads = 0;
   await page.route(sidebarOrderURL, route => route.request().method() === "GET" && ++reads === 1
     ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw order cause"}}}) : route.continue());
@@ -106,10 +106,10 @@ test("T-2 a sidebar-order failure keeps the default order, shows one warning and
   const drawer = page.getByRole("button", {name: "Channels", exact: true});
   if (await drawer.isVisible() && await drawer.getAttribute("aria-expanded") !== "true") await drawer.click();
   await expect(page.locator(".channel-button").first()).toBeVisible();
-  await refreshStale(page);
+  await retryStale(page);
 });
 
-test("T-2 a question re-read after an already-answered result shows one warning and Refresh clears it", async ({page, request}) => {
+test("T-2 a question re-read after an already-answered result shows one warning and Retry clears it", async ({page, request}) => {
   const question = {...message("msg_stale_question"), content: {format: "text/plain", text: "Choose one"}, question_batch: {
     answerer_member_id: "human_self", state: "open", questions: [{id: "q1", prompt: "Which?", multi_select: false,
       choices: [{id: "a", label: "A", recommended: true}]}], answers: null, closed_by_member_id: null, closed_at: null,
@@ -139,18 +139,18 @@ test("T-2 a question re-read after an already-answered result shows one warning 
   const notice = staleNotice(page);
   await expect(notice).toBeVisible();
   failing = false;
-  await notice.getByRole("button", {name: "Refresh", exact: true}).click();
+  await notice.getByRole("button", {name: "Retry", exact: true}).click();
   releaseHistory();
   await expect(notice).toHaveCount(0);
 });
 
-test("P6 R-34/R-35: a refused host read shows one stale notice and Refresh retries explicitly", async ({page}) => {
+test("P6 R-34/R-35: a refused host read shows one stale notice and Retry retries explicitly", async ({page}) => {
   let reads=0,refuse=true;
   await page.route(url=>url.pathname.endsWith("/api/v1/hosts"),route=>{reads++;return refuse?route.fulfill({status:403,json:{error:{code:"fixture_secret",message:"raw inspect refusal"}}}):route.continue();});
-  await connected(page);const notice=staleNotice(page);await expect(notice).toHaveCount(1);await expect(notice).not.toContainText(raw);const before=reads;refuse=false;await notice.getByRole("button",{name:"Refresh",exact:true}).click();await expect.poll(()=>reads).toBe(before+1);await expect(notice).toHaveCount(0);
+  await connected(page);const notice=staleNotice(page);await expect(notice).toHaveCount(1);await expect(notice).not.toContainText(raw);const before=reads;refuse=false;await notice.getByRole("button",{name:"Retry",exact:true}).click();await expect.poll(()=>reads).toBe(before+1);await expect(notice).toHaveCount(0);
 });
 
-test("T-4 a failed Retry exact request reports its plain error beside the retry", async ({page, request}) => {
+test("T-4 a failed exact-request Retry reports its plain error beside the retry", async ({page, request}) => {
   await connected(page);
   await request.post(`${origin()}/test/lose-next-message-response`);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("This exact request must stay visible");
@@ -271,5 +271,5 @@ test("T-8 Disconnected hides an unresolved stale notice, and reconnect without a
   await expect(disconnected).toHaveCount(0);
   await expect(staleNotice(page)).toBeVisible();
   failInbox = false;
-  await refreshStale(page);
+  await retryStale(page);
 });

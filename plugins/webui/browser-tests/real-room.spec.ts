@@ -611,7 +611,7 @@ test("AT-134 exploratory: one failed message read warns while one room fallback 
     const admitted = await sendAT134Message(page, `AT-134 failed-read fallback ${Date.now()}`);
     const warning = other.getByRole("alert").filter({hasText: "Some information may be out of date."});
     await expect(warning).toBeVisible();
-    await expect(warning.getByRole("button", {name: "Refresh", exact: true})).toBeVisible();
+    await expect(warning.getByRole("button", {name: "Retry", exact: true})).toBeVisible();
     await expect(other.getByText("internal exploratory detail", {exact: true})).toHaveCount(0);
     releaseFallback();
     await expect(other.locator(`[data-message-id="${admitted.message.id}"]`)).toHaveCount(1);
