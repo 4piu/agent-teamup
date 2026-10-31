@@ -163,7 +163,7 @@ func TestAT223RefusalsOnSaveAndReload(t *testing.T) {
 			}
 		}
 		refuse("codex --x\n", "")
-		refuse(strings.Repeat("a", 1025), "maxLength: got 1025, want 1024")
+		refuse(strings.Repeat("a", 1025), sessionManagerID+".json: /codex_binary: maxLength: got 1,025, want 1,024")
 		doc, _ := json.Marshal(map[string]any{"claude_binary": "claude", "codex_binary": strings.Repeat("a", 1024)})
 		r.f.writeCfg(pluginFile, string(doc))
 		if outcome, problems := r.reload(t); outcome != "applied" {
