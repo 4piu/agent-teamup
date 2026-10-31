@@ -122,15 +122,34 @@ for (const kind of ["config_edited", "config_stale", "config_invalid", "unknown_
   });
 }
 for (const outcome of ["applied", "unchanged", "refused"] as const) test(`W1-4 R-3/R-4: Reload ${outcome} preserves draft`, async ({page}) => {
+  if (outcome === "refused") {
+    // Install the real candidate bundle so the provider owns this schema;
+    // leave the service disabled: this page case needs no worker or model.
+    const bundle = process.env.TEAMUP_W6_SESSION_MANAGER_BUNDLE;
+    expect(bundle, "setup: TEAMUP_W6_SESSION_MANAGER_BUNDLE must name the candidate bundle").toBeTruthy();
+    room.teamup("install", resolve(bundle!));
+  }
   const panel = await open(page), row = entry(panel, "display_name"); await draft(row, "Unsaved draft");
   if (outcome === "applied") editDisk({connection_timeout_ms: 92000});
-  if (outcome === "refused") writeFileSync(settingsFile(), '{"format_version":2,"connection_timeout_ms":"broken"}');
+  if (outcome === "refused") {
+    writeFileSync(settingsFile(), '{"format_version":2,"connection_timeout_ms":"broken"}');
+    // AT223-3/R-2/R-4: the real provider refuses the plugin override and
+    // Settings retains its complete, localized field problem line.
+    const pluginFile = join(room.project, ".teamup", "config", "plugins", "teamup.session-manager.json");
+    mkdirSync(dirname(pluginFile), {recursive: true});
+    writeFileSync(pluginFile, JSON.stringify({codex_binary: "x".repeat(1025)}));
+  }
   let release!: () => void; const gate = new Promise<void>(r => release = r); let result: any;
   await page.route(url => url.pathname.endsWith("/api/v1/config:reload"), async route => {await gate; const response = await route.fetch(); result = await response.json(); await route.fulfill({response});});
   await panel.getByRole("button", {name: "Reload", exact: true}).first().click();
   try {await expect(panel.getByText("Reloading…", {exact: true})).toBeVisible({timeout: 1000});} finally {release();}
   await expect(panel).toContainText(outcome === "applied" ? "Reloaded." : outcome === "unchanged" ? "Nothing changed." : "Reload refused:");
   expect(result.outcome).toBe(outcome); if (outcome === "refused") for (const problem of result.problems) await expect(panel).toContainText(problem);
+  if (outcome === "refused") {
+    const problem = "plugins/teamup.session-manager.json: /codex_binary: maxLength: got 1,025, want 1,024";
+    expect(result.problems, "AT223-3: real reload includes the exact plugin refusal").toContain(problem);
+    await expect(panel).toContainText(problem);
+  }
   await expect(row.getByRole("textbox")).toHaveValue("Unsaved draft");
 });
 test("W1-8 R-4: CLI config.changed keeps one draft and updates the clean field", async ({page}) => {
