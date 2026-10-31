@@ -67,8 +67,27 @@ test.beforeEach(async ({page, request}, testInfo) => {
   }, isolateConversationResize);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reset`);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/seed-demo`);
+  // 6924946: initial Seen and its message/inbox rereads must settle before scrolling.
+  const pending = new Set<import("@playwright/test").Request>();
+  let seenStarted = 0, seenFinished = 0, rereadsFinished = 0;
+  const rereads = new Set<import("@playwright/test").Request>();
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/inbox:seen")) {pending.add(request); seenStarted++;}
+    else if (request.method() === "GET" && (/\/api\/v1\/messages\/[^/]+$/.test(path) || /\/api\/v1\/members\/[^/]+\/inbox$/.test(path))) {
+      pending.add(request); if (seenStarted > 0) rereads.add(request);
+    }
+  });
+  page.on("requestfinished", request => {
+    if (pending.delete(request) && new URL(request.url()).pathname.endsWith("/inbox:seen")) seenFinished++;
+    if (rereads.delete(request)) rereadsFinished++;
+  });
+  page.on("requestfailed", request => {pending.delete(request); rereads.delete(request);});
   await openPaired(page);
   await expect(input(page)).toBeVisible();
+  await expect.poll(async () => {await paint(page); return seenFinished > 0 && rereadsFinished > 0 && pending.size === 0;},
+    {message: "setup: initial Seen and its rereads finished"}).toBe(true);
+  await paint(page);
 });
 
 test.afterEach(async ({page}, testInfo) => {

@@ -82,8 +82,9 @@ test("scope and query changes start fresh and hide stale pagination immediately"
 });
 
 test("Enter does not leave a delayed search that resets already loaded older results", async ({page, request}) => {
-  await open(page);
+  // 6924946: own the debounce timer before opening the search surface.
   await page.clock.install();
+  await open(page);
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   await search(page);
   await panel(page).locator(".scroll-more").scrollIntoViewIfNeeded();

@@ -252,17 +252,12 @@ test("P6 R-30: a BYOC agent gets its mail menu without binding inspection", asyn
   await expect(page.getByRole("menuitem", {name: "Resume"})).toHaveCount(0);
 });
 
-test("a byoc agent gets its delivery menu when no session manager is enabled", async ({page}) => {
-  let intercepted = 0;
-  await page.route(url => url.pathname.endsWith("/api/v1/plugins"), async (route) => {
-    intercepted++;
-    const response = await route.fetch();
-    const body = await response.json() as {plugins: Array<{plugin_id: string; enabled: boolean}>};
-    return route.fulfill({response, json: {...body, plugins: body.plugins.map((plugin) => plugin.plugin_id === "teamup.session-manager" ? {...plugin, enabled: false} : plugin)}});
-  });
+test("a byoc agent's delivery menu works when no host is reported", async ({page, request}) => {
+  // 6924946 / P6 R-30: room delivery is independent of a reported host.
+  const hosts = await request.post(`${mock}/test/hosts`, {data: {hosts: []}});
+  expect(hosts.ok()).toBe(true);
   await loadDemo(page);
   const menu = await openMenu(page, "Codex 01a0b89d");
-  await expect.poll(() => intercepted).toBeGreaterThan(0);
   await expect(page.getByRole("menuitem", {name: "Pause room delivery"})).toHaveAttribute("aria-disabled", "false");
 });
 

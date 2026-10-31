@@ -14,6 +14,12 @@ test.beforeEach(async ({request}) => {
 
 // P7 A26 replaces the seven manual-live-Retry cases; ordinary-read Retry below stays.
 async function recoveryPage(page: import("@playwright/test").Page) {
+  // 6924946: initial Seen events advance the resume cursor; observe them before opening.
+  const seenPending = new Set<import("@playwright/test").Request>();
+  let seenStarted = 0, seenFinished = 0;
+  page.on("request", request => {if (new URL(request.url()).pathname.endsWith("/inbox:seen")) {seenPending.add(request); seenStarted++;}});
+  page.on("requestfinished", request => {if (seenPending.delete(request)) seenFinished++;});
+  page.on("requestfailed", request => seenPending.delete(request));
   await openPaired(page);
   await expect(page.locator(".connection"), "setup: stream opened before loss").toHaveAttribute("data-state", "connected");
   const attempts: Array<{at: number; cursor: string | null}> = [];
@@ -32,8 +38,11 @@ async function recoveryPage(page: import("@playwright/test").Page) {
   });
   page.on("requestfinished", request => active.delete(request));
   page.on("requestfailed", request => active.delete(request));
+  await expect.poll(() => seenFinished > 0 && seenPending.size === 0, {message: "setup: initial Seen completed before cursor capture"}).toBe(true);
+  const seenAtCursor = seenStarted;
   const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();
-  return {attempts, counts, cursor: String(snapshot.through_sequence), maximum: () => maximum};
+  return {attempts, counts, cursor: String(snapshot.through_sequence), maximum: () => maximum,
+    assertSeenSettled: () => expect(seenStarted, "no Seen starts after cursor capture").toBe(seenAtCursor)};
 }
 async function drop(page: import("@playwright/test").Page, duplicate = false) {
   const at = Date.now();
@@ -48,6 +57,7 @@ async function recovered(page: import("@playwright/test").Page) {
   await expect(page.getByText(/Connected(?: again)?/, {exact: true})).toHaveCount(0);
 }
 function resumeOnly(log: Awaited<ReturnType<typeof recoveryPage>>, attempts: number, probes: number) {
+  log.assertSeenSettled();
   expect(log.attempts).toHaveLength(attempts);
   expect(log.attempts.map(a => a.cursor)).toEqual(Array(attempts).fill(log.cursor));
   expect(log.counts).toEqual({snapshot: 0, history: 0, probe: probes});

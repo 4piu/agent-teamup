@@ -428,7 +428,10 @@ for (const size of sizes) {
   });
 }
 
-test("landmarks and headings give screen-reader users a map of the page", async ({page}) => {
+test("landmarks and headings give screen-reader users a map of the page", async ({page, request}) => {
+  // 6924946 / X-7: this heading-map arm needs a configured project title.
+  const configured = await request.post(`${mock}/test/project-config`, {data: {display_name: "Teamup"}});
+  expect(configured.ok()).toBe(true);
   await loadDemo(page);
   await expect(page.getByRole("banner")).toHaveCount(1);
   await expect(page.getByRole("main")).toHaveCount(1);

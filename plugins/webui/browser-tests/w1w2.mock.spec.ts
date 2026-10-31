@@ -40,7 +40,7 @@ test("W1-9 R-8: null read shows none and no header name", async ({page}) => {
   configDocument.entries[0].saved = configDocument.entries[0].running = null as any;
   await openPaired(page); const panel = await settings(page);
   await expect(panel.getByText("Project name: none", {exact: true})).toBeVisible();
-  await expect(page.locator(".topbar h1")).toHaveText("");
+  await expect(page.locator(".topbar h1")).toHaveCount(0);
   await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toBeVisible();
   await panel.getByRole("button", {name: "Change", exact: true}).click();
   await expect(entry(panel, "display_name").getByRole("textbox")).toBeFocused();
