@@ -16,19 +16,29 @@
       "default": 60000
     },
     "codex_binary": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
     },
     "claude_binary": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
     },
     "copilot_binary": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
     },
     "opencode_binary": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
     },
     "teamup_binary": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
     },
     "restart_policy": {
       "type": "object",

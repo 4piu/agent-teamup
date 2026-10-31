@@ -88,6 +88,28 @@
           "properties": {
             "sandbox": {
               "const": "danger-full-access"
+            },
+            "base_instructions": {
+              "const": ""
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "adapter": {
+              "const": "opencode-service"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "sandbox": {
+              "const": "danger-full-access"
+            },
+            "base_instructions": {
+              "const": ""
             }
           }
         }
