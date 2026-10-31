@@ -69,25 +69,40 @@ test.beforeEach(async ({page, request}, testInfo) => {
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/seed-demo`);
   // 6924946: initial Seen and its message/inbox rereads must settle before scrolling.
   const pending = new Set<import("@playwright/test").Request>();
-  let seenStarted = 0, seenFinished = 0, rereadsFinished = 0;
-  const rereads = new Set<import("@playwright/test").Request>();
+  let seenStarted = 0, seenFinished = 0, inboxAfterMessagesFinished = 0;
+  const expectedMessageIDs = new Set<string>();
+  const finishedMessageIDs = new Set<string>();
+  const messageReads = new Map<import("@playwright/test").Request, string>();
+  const inboxAfterMessages = new Set<import("@playwright/test").Request>();
+  const messagesFinished = () => expectedMessageIDs.size > 0 && [...expectedMessageIDs].every(id => finishedMessageIDs.has(id));
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
-    if (path.endsWith("/inbox:seen")) {pending.add(request); seenStarted++;}
-    else if (request.method() === "GET" && (/\/api\/v1\/messages\/[^/]+$/.test(path) || /\/api\/v1\/members\/[^/]+\/inbox$/.test(path))) {
-      pending.add(request); if (seenStarted > 0) rereads.add(request);
+    if (path.endsWith("/inbox:seen")) {
+      pending.add(request); seenStarted++; inboxAfterMessagesFinished = 0;
+      for (const id of request.postDataJSON().ids as string[]) { expectedMessageIDs.add(id); finishedMessageIDs.delete(id); }
+    } else if (request.method() === "GET" && /\/api\/v1\/messages\/[^/]+$/.test(path)) {
+      pending.add(request);
+      const id = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1));
+      if (expectedMessageIDs.has(id)) messageReads.set(request, id);
+    } else if (request.method() === "GET" && /\/api\/v1\/members\/[^/]+\/inbox$/.test(path)) {
+      pending.add(request);
+      // The direct inbox read after Seen cannot stand in for the delayed message reads.
+      if (seenFinished === seenStarted && messagesFinished()) inboxAfterMessages.add(request);
     }
   });
   page.on("requestfinished", request => {
     if (pending.delete(request) && new URL(request.url()).pathname.endsWith("/inbox:seen")) seenFinished++;
-    if (rereads.delete(request)) rereadsFinished++;
+    const id = messageReads.get(request);
+    if (id !== undefined) { finishedMessageIDs.add(id); messageReads.delete(request); }
+    if (inboxAfterMessages.delete(request)) inboxAfterMessagesFinished++;
   });
-  page.on("requestfailed", request => {pending.delete(request); rereads.delete(request);});
+  page.on("requestfailed", request => { pending.delete(request); messageReads.delete(request); inboxAfterMessages.delete(request); });
   await openPaired(page);
   await expect(input(page)).toBeVisible();
-  await expect.poll(async () => {await paint(page); return seenFinished > 0 && rereadsFinished > 0 && pending.size === 0;},
-    {message: "setup: initial Seen and its rereads finished"}).toBe(true);
-  await paint(page);
+  await expect.poll(async () => {
+    await paint(page);
+    return seenFinished > 0 && seenFinished === seenStarted && messagesFinished() && inboxAfterMessagesFinished > 0 && pending.size === 0;
+  }, {message: "setup: every Seen message reread and the following inbox read finished"}).toBe(true);
 });
 
 test.afterEach(async ({page}, testInfo) => {
