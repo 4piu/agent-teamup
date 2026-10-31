@@ -14,7 +14,12 @@ export default defineConfig({
   retries: 0,
   reporter: [["list"]],
   snapshotPathTemplate: "{testDir}/catalog-baselines/{projectName}/{arg}{ext}",
-  use: {baseURL: `${origin}/test-launch/`, browserName: "chromium", timezoneId: "UTC", locale: "en-GB", trace: "retain-on-failure"},
+  use: {
+    baseURL: `${origin}/test-launch/`, browserName: "chromium", timezoneId: "UTC", locale: "en-GB", trace: "retain-on-failure",
+    // IBF S-3: pin the catalog raster path; preserve exact pixels, tolerance and live UI styling.
+    // See GoogleChrome/chrome-launcher docs/chrome-flags-for-tools.md, Rendering & GPU.
+    launchOptions: {args: ["--disable-gpu", "--disable-skia-runtime-opts", "--disable-partial-raster", "--run-all-compositor-stages-before-draw"]}
+  },
   projects: [
     {name: "desktop-1440", use: {viewport: {width: 1440, height: 900}}},
     {name: "phone-390", use: {...devices["Desktop Chrome"], viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true, timezoneId: "UTC", locale: "en-GB"}}
