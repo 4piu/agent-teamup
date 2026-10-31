@@ -195,7 +195,16 @@ test("task walkthrough captures default, empty, long file rows and an oversize e
   await page.screenshot({path: info.outputPath("walkthrough-error.png")});
 });
 
-test("review fixes keep search, phone banner, settings and profile compact", async ({page}, info) => {
+test("review fixes keep search, phone banner, settings and profile compact", async ({page, request}, info) => {
+  if (info.project.name === "phone") {
+    // IBF M-011 / P7 R-8 (5cc6c88): the title-overflow arm needs a configured name.
+    const response = await request.post(`${mock}/test/project-config`, {data: {
+      display_name: "A long project name that must fit the phone banner without overflowing its bounds"
+    }});
+    expect(response.ok()).toBe(true);
+    await page.reload();
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  }
   await search(page).fill("paragraph"); await search(page).press("Enter");
   const dropdown = page.getByRole("dialog", {name: "Search messages", exact: true});
   const excerpt = dropdown.locator(".search-excerpt").first(); await expect(excerpt).toBeVisible();
