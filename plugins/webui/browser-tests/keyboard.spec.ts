@@ -118,9 +118,10 @@ test("native Tab focus leaves the in-flow unread bar in place, before deferred s
 
 test("landscape focus keeps the captured unread action in place even after the live badge clears", async ({page, request}, info) => {
   await page.setViewportSize({width: 640, height: 360});
+  await loadDemo(page);
+  // ca46296 M-018: use receipts from the demo seed that the page just loaded.
   const inbox = await (await request.get(`${mock}/test/room/api/v1/members/human_self/inbox?after_sequence=0&limit=100`)).json();
   const earliest = [...inbox.messages].filter(item => item.channel_id === "chn_global").sort((a, b) => a.accepted_sequence - b.accepted_sequence)[0];
-  await loadDemo(page);
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   await expect(banner).toBeVisible(); const count = await banner.textContent();
   const target = page.locator(`#message-scroller li[data-message-id="${earliest.id}"]`);

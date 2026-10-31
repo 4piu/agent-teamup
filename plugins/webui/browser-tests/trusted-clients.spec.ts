@@ -160,11 +160,23 @@ test("Settings errors dismiss by origin and recover without discarding edits or 
  const captureErrors=async(state:string)=>{for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);await page.screenshot({path:info.outputPath(`settings-error-${state}-${colorScheme}.png`)});}await page.emulateMedia({colorScheme:"light"});};
  await page.setViewportSize({width:info.project.name==="phone"?320:1280,height:800});await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Retained Settings draft");
  let badList=true,badCode=true;
+ // ca46296 M-103: both read origins use the same room-problem wording.
+ // Deliver list first so identical notices remain distinguishable by origin;
+ // retain their nodes to prove Retry removes only the list notice.
+ let releaseCode!:()=>void;const codeGate=new Promise<void>(done=>releaseCode=done);
  await page.route(trustedClientsURL,route=>route.request().method()==="GET"&&badList?route.fulfill({json:{invalid:true}}):route.continue());
- await page.route(pairingCodeURL,route=>badCode?route.fulfill({status:503,json:{error:{message:"Pairing code read failed"}}}):route.continue());
+ await page.route(pairingCodeURL,async route=>{if(!badCode)return route.continue();await codeGate;return route.fulfill({status:503,json:{error:{message:"Pairing code read failed"}}});});
  await settings(page);const region=page.getByRole("region",{name:"Trusted browsers",exact:true});
- const listError=region.getByRole("alert").filter({hasText:"The trusted browser list is invalid."});const codeError=region.getByRole("alert").filter({hasText:"Pairing code read failed"});await expect(listError).toBeVisible();await expect(codeError).toBeVisible();await captureErrors("list-code");
- badList=false;await listError.getByRole("button",{name:"Try again",exact:true}).click();await expect(listError).toHaveCount(0);await expect(codeError).toBeVisible();await expect(region.getByRole("textbox",{name:"Name for My browser",exact:true})).toBeVisible();
+ const roomProblem="The room had a problem with this. Try again; if it keeps happening, restart the room.";
+ const errors=region.getByRole("alert").filter({hasText:roomProblem});
+ await expect(errors).toHaveCount(1);const listError=errors.first(),listNode=await listError.elementHandle();
+ releaseCode();await expect(errors).toHaveCount(2);const codeError=errors.last(),codeNode=await codeError.elementHandle();
+ for(const error of [listError,codeError]){await expect(error).toBeVisible();await expect(error).toContainText("Couldn't update browser access");await expect(error).not.toContainText("Reload it.");}
+ await captureErrors("list-code");
+ badList=false;await listError.getByRole("button",{name:"Try again",exact:true}).click();
+ await expect.poll(()=>listNode!.evaluate(node=>node.isConnected)).toBe(false);
+ await expect(errors).toHaveCount(1);expect(await codeNode!.evaluate(node=>node.isConnected)).toBe(true);
+ await expect(codeError).toBeVisible();await expect(region.getByRole("textbox",{name:"Name for My browser",exact:true})).toBeVisible();
  let readCalls=0;page.on("request",request=>{if(request.method()==="GET"&&/\/(trusted-clients|pairing-code)$/.test(new URL(request.url()).pathname))readCalls++;});
  const beforeClose=readCalls;await codeError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(codeError).toHaveCount(0);expect(readCalls).toBe(beforeClose);
  // Reopen Settings explicitly to obtain the current failed-read notice, then
@@ -172,7 +184,7 @@ test("Settings errors dismiss by origin and recover without discarding edits or 
  await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await settings(page);await expect(codeError).toBeVisible();badCode=false;await codeError.getByRole("button",{name:"Try again",exact:true}).click();await expect(codeError).toHaveCount(0);
  const input=region.getByRole("textbox",{name:"Name for My browser",exact:true});await input.fill("");await input.press("Enter");const rowError=region.getByRole("alert").filter({hasText:"Browser name must"});await expect(rowError).toBeVisible();await captureErrors("row");await rowError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(rowError).toHaveCount(0);await expect(input).toHaveValue("");await input.press("Enter");await expect(rowError).toBeVisible();const cancel=region.getByRole("button",{name:"Cancel",exact:true});const current=region.getByText("This browser",{exact:true});for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});const [cancelBox,currentBox]=await Promise.all([cancel.boundingBox(),current.boundingBox()]);expect(cancelBox).not.toBeNull();expect(currentBox).not.toBeNull();const xOverlap=Math.min(cancelBox!.x+cancelBox!.width,currentBox!.x+currentBox!.width)-Math.max(cancelBox!.x,currentBox!.x),yOverlap=Math.min(cancelBox!.y+cancelBox!.height,currentBox!.y+currentBox!.height)-Math.max(cancelBox!.y,currentBox!.y);expect(xOverlap>0&&yOverlap>0).toBe(false);await page.screenshot({path:info.outputPath(`settings-row-dirty-${colorScheme}.png`)});}await cancel.click();await expect(rowError).toHaveCount(0);
  await page.route(trustedPolicyURL,route=>route.fulfill({status:500,contentType:"application/json",body:'{"error":{"message":"Could not save the policy."}}'}));
- const expiry=region.getByRole("combobox",{name:"Default expiry for new browsers",exact:true});await expiry.selectOption("7");const policyError=region.getByRole("alert").filter({hasText:"The request may have reached Teamup, but its response was lost."});await expect(policyError).toBeVisible();await captureErrors("policy");await policyError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(policyError).toHaveCount(0);await expect(expiry).toHaveValue("never");
+ const expiry=region.getByRole("combobox",{name:"Default expiry for new browsers",exact:true});await expiry.selectOption("7");const policyError=region.getByRole("alert").filter({hasText:roomProblem});await expect(policyError).toBeVisible();await captureErrors("policy");await policyError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(policyError).toHaveCount(0);await expect(expiry).toHaveValue("never");
  for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);await page.screenshot({path:info.outputPath(`settings-errors-recovered-${colorScheme}.png`)});}
  await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expect(draft).toHaveValue("Retained Settings draft");
 });

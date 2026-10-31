@@ -199,8 +199,8 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   // A refused save shows its notice and leaves the stored value selected.
   await page.route(trustedPolicyURL, (route) => route.fulfill({status: 500, contentType: "application/json", body: '{"error":{"message":"Could not save the policy."}}'}));
   await again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).selectOption("30");
-  // A 5xx answer to a mutation is not proof that nothing was saved, so the existing transport reports it as an uncertain mutation, not as the response body.
-  await expect(again.getByRole("alert").filter({hasText: "The request may have reached Teamup, but its response was lost."})).toBeVisible();
+  // ca46296 M-098: the 5xx sentence is shared; raw response text stays hidden.
+  await expect(again.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();
   await expect(again.getByRole("alert")).not.toContainText("Could not save the policy.");
   await expect(again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
 });
@@ -238,7 +238,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const draft = locked.getByRole("textbox", {name: "Room instructions", exact: true});
     await draft.fill("A draft instruction that is not saved yet.");
     await expect(locked.getByRole("button", {name: "Clear", exact: true})).toHaveCount(0);
-    await expect(locked.getByRole("button", {name: "Save", exact: true})).toBeVisible();
+    await expect(locked.getByRole("group", {name: "Room instructions", exact: true}).getByRole("button", {name: "Save", exact: true})).toBeVisible();
     await page.screenshot({path: info.outputPath(`at60-instruction-draft-${colorScheme}-${info.project.name}.png`)});
   });
 }

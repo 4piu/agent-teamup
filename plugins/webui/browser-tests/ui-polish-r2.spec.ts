@@ -114,7 +114,7 @@ test("C-4: General has no help text, and its options explain themselves", async 
   }
   const labelsOf = (group: string) => panel.getByRole("radiogroup", {name: group, exact: true}).getByRole("radio").evaluateAll((radios) => radios.map((radio) => radio.closest("label")!.textContent!.trim()));
   expect(await labelsOf("Theme")).toEqual(["System", "Light", "Dark"]);
-  expect((await labelsOf("Managed agents after server restart")).map((label) => label.replace(" (default)", ""))).toEqual(["Keep agents stopped", "Restart agents that were running", "Restart all unpaused agents"]);
+  // ca46296 M-104 / P7 R-11: restart policy is read-only; radiogroup arm retired.
   for (const gone of ["Shown in this browser and its tab.", "Instructions every agent in this room follows.", "Applies from the next server stop.", "Choose this browser's colour scheme.",
     "Display only; messages are still marked read and failure warnings remain visible.", "Shift+Enter always adds a new line.", "Follow the system", "Managed agents stay stopped.", "Agents that were set to run come back."]) {
     await expect(panel.getByText(gone), gone).toHaveCount(0);

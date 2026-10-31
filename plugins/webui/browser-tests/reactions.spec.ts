@@ -145,9 +145,10 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   // A local failure may predate archival; its exact-request Retry locks too.
   let refusedRemovals = 0;
   await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_reactions/reactions"), route => {
-    if(route.request().method()!=="POST")return route.continue();
+    // ca46296 M-074: removing your reaction is DELETE; reads do not consume the fault.
+    if(route.request().method()!=="DELETE")return route.continue();
     refusedRemovals++;return route.fulfill({status:503,contentType:"application/json",headers:{"X-Teamup-Proxy-Admission":"not-sent"},body:JSON.stringify({error:{code:"upstream_unavailable",message:"offline"}})});
-  }, {times:1});
+  });
   await chip(page).click();
   await expect.poll(() => refusedRemovals).toBe(1);
   await expect(message.getByRole("alert")).toContainText("Couldn't remove 👍");

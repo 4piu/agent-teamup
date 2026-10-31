@@ -3,6 +3,8 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator, type Page} from "@playwright/test";
 import {closeMemberCard, openMemberCard} from "./member-card-helpers";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
+// ca46296 M-090/M-091: event fixtures share this origin in both affected tests.
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadRoom(page: Page) {
   await openPaired(page);
@@ -144,6 +146,8 @@ test("empty instruction submits one ordinary update and refreshes its announceme
     return route.continue();
   });
   await page.route(url => url.pathname.endsWith("/api/v1/channels/chn_global/instructions"), async (route) => {
+    // ca46296 M-092: the editor's GET must reach the ordinary fixture.
+    if (route.request().method() !== "PUT") return route.continue();
     expect(route.request().method()).toBe("PUT");
     const body = route.request().postDataJSON();
     updates.push(body);
@@ -353,8 +357,9 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   const roster=page.locator("#roster-panel");
   const busy=roster.locator(".person").filter({hasText:"Busy worker"});
   // The row is a glance: the avatar with its dot, the name and the activity line;
-  // the model, context, limit, subagents, compaction and pause state are in the card.
-  await expect(busy.locator(".person-badge")).toHaveText("Working");
+  // the model, context, limit, subagents and compaction are in the card.
+  // ca46296 M-093 / P7 R-19: mail pause also qualifies the row badge.
+  await expect(busy.locator(".person-badge")).toHaveText("Working · mail paused");
   await expect(busy).not.toContainText("gpt-x");
   await expect(busy.locator(".session-title")).toHaveCount(0);
   const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});

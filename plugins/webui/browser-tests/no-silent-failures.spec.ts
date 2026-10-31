@@ -207,7 +207,7 @@ const visibleFailures: Failure[] = [
   {name: "deleted channel", status: 409, code: "channel_deleted", expected: "This channel was deleted."},
   {name: "dismissed member", status: 409, code: "member_dismissed", expected: "This member is no longer in the room."},
   {name: "removed file", status: 410, code: "attachment_removed", expected: "This file was removed."},
-  {name: "rate limit with delay", status: 429, code: "rate_limited", expected: "Too many requests. Try again in 2 seconds.", details: {retry_after_ms: 1201}},
+  // ca46296 M-034 / P2-P3 R-11: delayed rate-limit arm retired; undelayed stays.
   {name: "rate limit without delay", status: 429, code: "rate_limited", expected: "Too many requests. Wait a moment and try again."},
   {name: "too large", status: 413, code: "limit_exceeded", expected: /16 KB.*limit/i, details: {setting: "max_message_bytes", limit: 16384}},
   {name: "server", status: 503, code: "internal", expected: "The room had a problem with this. Try again; if it keeps happening, restart the room."},
