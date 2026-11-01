@@ -241,7 +241,7 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   expect(removal.request().postDataJSON()).toMatchObject({kind:"remove",args:{conversation:option}});
   const removeCommand=await removal.json();
   const removalName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  await expect(row).toHaveCount(0);await expect(page.locator('p[role="status"]').filter({hasText:new RegExp(`^Removing ${removalName}… Waiting for the host · \\d+s$`)})).toBeVisible();
+  await expect(row).toHaveCount(0);await expect(page.locator('.worker-removals p[role="status"]').filter({hasText:new RegExp(`^Removing ${removalName}… Waiting for the host · \\d+s$`)})).toBeVisible();
   await page.screenshot({path:info.outputPath("pending-removal.png")});
   await finish(removeCommand.command_id);
   await expect(page.getByText(new RegExp(`^Removing ${removalName}(?:…|:)`))).toHaveCount(0);

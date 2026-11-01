@@ -100,7 +100,7 @@ for (const option of ["keep", "archive", "delete"] as const)
         expect(posts[0]).toMatchObject({ member_id: member, kind: "remove", args: { conversation: option } });
         expect((await current(request)).membership).toBe("dismissed");
         const removalName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        await expect(page.locator('p[role="status"]').filter({ hasText: new RegExp(`^Removing ${name}… Waiting for the host · \\d+s$`) })).toBeVisible();
+        await expect(page.locator('.worker-removals p[role="status"]').filter({ hasText: new RegExp(`^Removing ${removalName}… Waiting for the host · \\d+s$`) })).toBeVisible();
         // D-SM2 / C-9 / C-21: completion must not release an active BYOC remnant.
         const finished = await request.post(`${mock}/test/finish-command`, { data: { command_id: posts[0].command_id, state: "done" } });
         expect(finished.ok()).toBe(true);
