@@ -249,7 +249,7 @@ test("W5-T7 W5-7: Low badge remains and pre-landing wake copy is gone from UI an
   await expect(row(page, "msg_w5_low")).not.toContainText("Shown on your next read or wake.");
   const source = new URL("../frontend/src/", import.meta.url);
   function files(dir: string): string[] {return readdirSync(dir, {withFileTypes: true}).flatMap(item => item.isDirectory() ? files(join(dir, item.name)) : [join(dir, item.name)]);}
-  const texts = files(source.pathname).filter(file => /\.(tsx?|css)$/.test(file)).map(file => readFileSync(file, "utf8"));
+  const texts = files(source.pathname).filter(file => /\.(tsx?|css)$/.test(file) && !/\.test\.tsx?$/.test(file)).map(file => readFileSync(file, "utf8"));
   expect(texts.join("\n")).not.toContain("Shown on your next read or wake.");
   expect(readFileSync(new URL("../frontend/src/composition.ts", import.meta.url), "utf8").match(/priorityExplanations[\s\S]*?(?=\n\};)/)?.[0] ?? "").not.toMatch(/wake/i);
 });

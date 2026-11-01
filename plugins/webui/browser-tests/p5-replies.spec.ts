@@ -126,7 +126,7 @@ test("P5 C-14 R-18/R-29: Teamup mail disables Reply and Reply all", async ({page
   if (await touchDevice(page)) {
     await row.getByRole("button", {name: "Message actions", exact: true}).click();
     for (const label of ["Reply", "Reply all"]) {
-      const action = page.locator('[role="menuitem"], dialog[open] .ui-sheet-action').filter({hasText: new RegExp(`^${label}$`)});
+      const action = page.getByRole("dialog", {name: "Message actions", exact: true}).getByRole("button", {name: label, exact: true});
       await expect(action).toBeVisible();
       await expect(action).toBeDisabled();
       await expect(action).toHaveAccessibleDescription(refusal);
