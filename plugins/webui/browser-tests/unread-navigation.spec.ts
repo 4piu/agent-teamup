@@ -1,4 +1,4 @@
-import {readMessageEnd} from "./seen-helpers";
+import {readMessageEnd, settleSeen} from "./seen-helpers";
 const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
@@ -84,6 +84,7 @@ test("ordinary entry stays at latest; badge reveals an older exact boundary desp
   await expect(draft).toHaveValue("Keep this exact draft");
   expect(await page.locator(".composer-reply").textContent()).toBe(reply);
   expect(await page.locator(".recipient-chips").textContent()).toBe(recipients);
+  await settleSeen(page);
   await channels(page);
   await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
 });
@@ -236,6 +237,7 @@ test("an arrival during held paging cannot erase the captured boundary even when
     await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
     await expect(row(page, "refresh_during_page")).toHaveCount(1);
     await exactRows(1);
+    await settleSeen(page);
     await channels(page);
     await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
     expect(pages).toBe(1); expect(cursors).toEqual([40]); expect(arrivalReads).toBe(1);
@@ -312,6 +314,7 @@ test("initial delayed inbox still captures the older target before any presentat
 
 test("reach hides the banner but retains the divider until explicit latest or leave", async ({page}) => {
   await banner(page).click(); await expect(article(page)).toBeFocused();
+  await settleSeen(page);
   await expect(banner(page)).toHaveCount(0); await expect(page.locator(".unread-divider")).toHaveCount(1);
   await page.getByRole("button", {name: "Jump to latest", exact: true}).click();
   await expect(article(page, "unread_80")).toBeInViewport();

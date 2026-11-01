@@ -341,12 +341,12 @@ for (const leave of [false, true]) test(`W5-T10 W5-10: late inbox ${leave ? "can
     await expect(page.locator("#messages-heading")).toHaveText("# ops");
     await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);
   } else {
-    await expect(page.getByRole("button", {name: "Jump to first unread: 1 unread messages", exact: true})).toBeVisible();
+    await expect(page.getByRole("button", {name: "Jump to first unread: 1 unread message", exact: true})).toBeVisible();
   }
   expect(calls.flat()).not.toContain(target.id);
 });
 
-for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-again"] as const)
+for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-again", "d-real-outage"] as const)
   test(`W5-T11 W5-11: ${arm} automatically resends only unsaved read marks`, async ({page, request}) => {
     const id = `msg_w5_resend_${arm}`;
     await seed(request, [message(id)]);
@@ -364,6 +364,7 @@ for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-agai
     await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), async route => {
       const ids = route.request().postDataJSON().ids as string[];
       sent.push(ids); attempt++;
+      if (arm === "d-real-outage") return route.continue();
       if (attempt === 1 && arm === "a-network-then-save") return route.abort("failed");
       if (attempt === 1 || arm === "c-refused-again") return route.fulfill({status: 500,
         json: {error: {code: "internal", message: "W5 controlled read-mark refusal"}}});
@@ -371,15 +372,17 @@ for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-agai
       return route.continue();
     });
     await load(page); await endInView(page, id);
+    if (arm === "d-real-outage") await request.post(`${mock}/test/core-down`);
     await expect.poll(() => attempt, {timeout: 5000}).toBe(1);
     const notice = page.getByText("Couldn't save your read marks.", {exact: true});
-    if (arm === "a-network-then-save") await expect(notice).toHaveCount(0);
+    if (arm === "a-network-then-save" || arm === "d-real-outage") await expect(notice).toHaveCount(0);
     else {
       await expect(notice).toBeVisible();
       await expect(page.locator(".ui-notice-stack").getByRole("button", {name: "Try again", exact: true})).toBeVisible();
     }
-    await request.post(`${mock}/test/core-down`);
+    if (arm !== "d-real-outage") await request.post(`${mock}/test/core-down`);
     await expect(page.locator(".connection")).not.toHaveAttribute("data-state", "connected");
+    if (arm === "d-real-outage") await expect(page.locator(".ui-notice-stack .ui-alert")).toHaveCount(1);
     reconnected = true;
     await request.post(`${mock}/test/core-up`);
     await expectPageConnected(page);
@@ -390,6 +393,6 @@ for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-agai
     } else await expect(notice).toHaveCount(0);
     const transitions = await page.evaluate(() => (window as unknown as {w5Notices: string[]}).w5Notices);
     expect(transitions.some(text => text.includes("Trying again…"))).toBe(false);
-    if (arm === "a-network-then-save") expect(transitions.some(text => text.includes("Couldn't save your read marks."))).toBe(false);
+    if (arm === "a-network-then-save" || arm === "d-real-outage") expect(transitions.some(text => text.includes("Couldn't save your read marks."))).toBe(false);
     expect(sent.every(ids => ids.length === 1 && ids[0] === id)).toBe(true);
   });
