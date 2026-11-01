@@ -1,3 +1,4 @@
+import {settleSeen} from "./seen-helpers";
 import {seedDemoWorker} from "./worker-preconditions";
 import {expect, test, type Locator, type Page, type TestInfo} from "@playwright/test";
 import {mkdirSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
@@ -74,7 +75,7 @@ export const surfaces: Surface[] = [
   {id: "room-image-attachment", open: message("msg_real_image")},
   {id: "room-urgent-and-low", open: message("msg_real_urgent")},
   {id: "room-reply-chain", open: async (page) => { await channels(page); await page.getByRole("button", {name: "# webui", exact: true}).click(); await roomMessages(page); await page.waitForTimeout(300); }},
-  {id: "room-receipts-popover", scope: ".ui-popup, dialog[open]", open: async (page) => { await message("msg_real_eight")(page); await page.locator('[data-message-id="msg_real_eight"]').getByRole("button", {name: /^Seen by/}).click(); await expect(page.getByRole("dialog", {name: /Who has seen|Seen by/})).toBeVisible(); await page.waitForTimeout(300); }},
+  {id: "room-receipts-popover", scope: ".ui-popup, dialog[open]", open: async (page) => { await message("msg_real_eight")(page); await page.locator('[data-message-id="msg_real_eight"]').getByRole("button", {name: /^(Seen by|Sent)/}).click(); await expect(page.getByRole("dialog", {name: /Who has seen|Seen by/})).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "room-message-actions", scope: ".ui-popup, dialog[open]", open: async (page) => {
     await message("msg_real_urgent")(page);
     const row = page.locator('[data-message-id="msg_real_urgent"]');
@@ -178,6 +179,7 @@ for (const surface of surfaces) for (const theme of themes) {
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     await surface.open(page);
+    await settleSeen(page);
     await page.waitForTimeout(250);
     await settleScroll(page);
     const tag = `${info.project.name}-${theme}-${surface.id}`;

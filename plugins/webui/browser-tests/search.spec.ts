@@ -151,11 +151,11 @@ test("a removed cross-channel result reports its absence and keeps the panel ope
   });
   await results(page).filter({hasText: "confirmed 24 "}).click();
   await expect.poll(() => intercepted).toBeGreaterThan(0);
-  await expect(panel(page).getByRole("alert")).toHaveText("That message is no longer in the room.");
+  await expect(panel(page).getByRole("alert")).toHaveText("This message isn't available.");
   await expect(panel(page)).toBeVisible();
   // Survives the background debounce after the channel switch, too.
   await page.waitForTimeout(500);
-  await expect(panel(page).getByRole("alert")).toHaveText("That message is no longer in the room.");
+  await expect(panel(page).getByRole("alert")).toHaveText("This message isn't available.");
 });
 
 test("slash respects typing and Escape closes the non-modal dropdown with focus on the banner input", async ({page}) => {

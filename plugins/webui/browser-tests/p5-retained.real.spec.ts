@@ -57,9 +57,7 @@ for (const arm of ["dismissed", "missing-document", "active-absent"] as const) {
       if (arm === "active-absent") {
         // A pending lookup cannot invent dismissal merely from snapshot absence.
         await expect(row.locator(".read-closed")).toHaveCount(0);
-        await row.getByRole("button", {name: "Sent; show who", exact: true}).click();
-        await expect(page.locator(".receipt-list:visible .receipt-name")).toHaveText(recipient.id);
-        await page.keyboard.press("Escape");
+        await expect(row.locator(".read-state")).toHaveCount(0);
         release();
       } else {
         await expect(row.locator(".read-closed")).toHaveText(`⚠ ${arm === "missing-document" ? "a removed member" : name}: Removed`);

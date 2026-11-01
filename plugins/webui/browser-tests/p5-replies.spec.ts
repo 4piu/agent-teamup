@@ -104,6 +104,8 @@ test("P5 C-14 R-29: the person's Teamup channel opens their mail and fits", asyn
   await load(page, privateID, [mailID]);
   const row = await openMail(page);
   await expect(row).toContainText("No reply from Codex");
+  await expect(page.locator("form.composer")).toHaveCount(0);
+  await expect(page.locator("p.composer-closed[role=note]")).toHaveText(refusal);
   expect(await row.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({path: info.outputPath("teamup-mail.png")});
@@ -127,11 +129,14 @@ test("P5 C-14 R-18/R-29: Teamup mail disables Reply and Reply all", async ({page
       const action = page.locator('[role="menuitem"], dialog[open] .ui-sheet-action').filter({hasText: new RegExp(`^${label}$`)});
       await expect(action).toBeVisible();
       await expect(action).toBeDisabled();
+      await expect(action).toHaveAccessibleDescription(refusal);
     }
   } else {
     await row.hover();
     await expect(row.getByRole("button", {name: "Reply", exact: true})).toBeDisabled();
+    await expect(row.getByRole("button", {name: "Reply", exact: true})).toHaveAccessibleDescription(refusal);
     await expect(row.getByRole("button", {name: "Reply all", exact: true})).toBeDisabled();
+    await expect(row.getByRole("button", {name: "Reply all", exact: true})).toHaveAccessibleDescription(refusal);
   }
 });
 

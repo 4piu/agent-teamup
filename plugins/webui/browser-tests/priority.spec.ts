@@ -6,8 +6,8 @@ import {expect, test, type Page} from "@playwright/test";
 // returns to Normal after a successful send and is kept for an exact retry.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const texts = {
-  low: "Agents get it after a wait, or sooner if other mail goes first.",
-  normal: "Agents get it after a wait, or sooner if other mail goes first.",
+  low: "Agents get it after about 30 minutes, or sooner if other mail goes first; a busy agent gets it when its task ends.",
+  normal: "Agents get it after about 1 minute, or sooner if other mail goes first; a busy agent gets it when its task ends.",
   urgent: "Agents get it at once; a busy agent gets it mid-task where its app allows."
 };
 
@@ -17,7 +17,15 @@ const lastMessage = async (request: import("@playwright/test").APIRequestContext
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
+  let configReads = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/config"), async route => {
+    configReads++; const response = await route.fetch(), body = await response.json();
+    const delays = [{key: "normal_delay_ms", running: 60000}, {key: "low_delay_ms", running: 1800000}]
+      .map(entry => ({...entry, saved: entry.running, default: entry.running, start_only: false, applies_at_next_start: false, meaning: "Fixture delay"}));
+    return route.fulfill({response, json: {...body, entries: [...body.entries.filter((entry: {key: string}) => !delays.some(delay => delay.key === entry.key)), ...delays]}});
+  });
   await openPaired(page);
+  await expect.poll(() => configReads).toBeGreaterThan(0);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 });

@@ -1,14 +1,31 @@
-import {expect, type Locator, type Page} from "@playwright/test";
+import {expect, type Locator, type Page, type Request} from "@playwright/test";
 
 /** W5-3/R-28: actually read through a message in the channel; no load-based Seen. */
 export async function readMessageEnd(page: Page, row: Locator, pausedClock = false) {
   await page.bringToFront();
   const expand = row.getByRole("button", {name: "Show more", exact: true});
   if (await expand.isVisible()) await expand.click();
-  // Footer follows the body/attachments and end marker; align its bottom so
-  // the preceding 1px marker is in the scroller as well, on either build.
-  await row.locator("footer").evaluate(element => element.scrollIntoView({block: "end"}));
-  await expect(row.locator("footer")).toBeInViewport();
+  const marker = row.locator(".seen-marker");
+  // The base lacks the new marker; its footer occupies the same end area.
+  const end = await marker.count() ? marker : row.locator("footer");
+  await end.scrollIntoViewIfNeeded();
+  await expect(end).toBeInViewport();
   if (pausedClock) await page.clock.runFor(1200);
   else await page.waitForTimeout(1200);
+}
+
+const pendingSeen = new WeakMap<Page, Set<Request>>();
+/** Register before navigation, including reads already in flight when settling begins. */
+export function watchSeen(page: Page) {
+  if (pendingSeen.has(page)) return;
+  const pending = new Set<Request>(); pendingSeen.set(page, pending);
+  page.on("request", request => {if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/inbox:seen")) pending.add(request);});
+  page.on("requestfinished", request => pending.delete(request));
+  page.on("requestfailed", request => pending.delete(request));
+}
+/** W5 existing-case timing ruling: >=1200ms after the last scroll/channel change, no unfinished Seen. */
+export async function settleSeen(page: Page) {
+  expect(pendingSeen.has(page), "Seen tracking registered before navigation").toBe(true);
+  await page.waitForTimeout(1200);
+  await expect.poll(() => pendingSeen.get(page)!.size, {timeout: 5000}).toBe(0);
 }

@@ -1,3 +1,4 @@
+import {readMessageEnd} from "./seen-helpers";
 const sidebarOrderURL = (url: URL) => url.pathname.endsWith("/sidebar-order");
 const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
@@ -64,6 +65,7 @@ test("T-1 a failed read mark is visible and Try again saves that same mark", asy
     return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw cause must stay hidden"}}}) : route.continue();
   });
   await connected(page);
+  await readMessageEnd(page, page.locator('#message-scroller li[data-message-id="msg_read_mark"]'));
   await expect.poll(() => attempts).toBe(1);
   const notice = unsavedNotice(page);
   await expect(notice).toHaveCount(1);

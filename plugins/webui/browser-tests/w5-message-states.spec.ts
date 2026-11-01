@@ -84,7 +84,8 @@ test("W5-T1 W5-1 R-27: every recipient has an ordered main label and independent
   const states = [receipt(ids[0], at, "replied"), receipt(ids[1], null, "replied"), receipt(ids[2], at, "reminded"),
     receipt(ids[3], null, "notified"), receipt(ids[4], at), receipt(ids[5]), receipt(ids[6], null, "reminded")];
   await seed(request, [message("msg_w5_table", {sender_member_id: "human_self", recipient_member_ids: ids, read_state: states,
-    reply_by: "2099-01-01T00:00:00Z", question_batch: {id: "qbt_w5", state: "withdrawn", answerer_member_id: ids[6],
+    reply_by: "2099-01-01T00:00:00Z", question_batch: {state: "withdrawn", answerer_member_id: ids[6], sequence: 200, answers: null,
+      closed_by_member_id: "human_self", closed_at: at, reply_status: null, reply_message_id: null,
       questions: [{id: "q1", prompt: "Choose", choices: [{id: "yes", label: "Yes"}], multi_select: false}]}})]);
   await load(page);
   await expect.poll(() => retainedReads).toBeGreaterThan(0);
@@ -125,14 +126,13 @@ for (const count of [0, 1, 3]) test(`W5-T2 W5-2: footer counts ${count} seen, ex
 });
 
 test("W5-T3a W5-3: a 500 ms end dwell cancelled by scrolling does not mark Seen", async ({page, request}) => {
-  await seed(request, [message("msg_w5_dwell")]);
+  await seed(request, [message("msg_w5_dwell", {accepted_sequence: 160}),
+    ...Array.from({length: 20}, (_, index) => message(`msg_w5_space_${index}`, {accepted_sequence: 161 + index, read_state: [receipt("human_self", at)]}))]);
   const calls = seenRequests(page); await load(page);
   // Fail directly on the old Seen-on-load call before checking the new marker.
   expect(calls.flat()).not.toContain("msg_w5_dwell");
   await endInView(page, "msg_w5_dwell"); await page.waitForTimeout(500);
-  // Channel navigation unmounts the view as well; this arm specifically scrolls the marker out.
-  await page.evaluate(() => {const scroller = document.querySelector("#message-scroller")!;
-    const spacer = document.createElement("div"); spacer.style.height = "2000px"; scroller.append(spacer); scroller.scrollTop = scroller.scrollHeight;});
+  await page.locator("#message-scroller").evaluate(scroller => {scroller.scrollTop = scroller.scrollHeight;});
   await expect(row(page, "msg_w5_dwell").locator(".seen-marker")).not.toBeInViewport();
   await page.waitForTimeout(1200); expect(calls.flat()).not.toContain("msg_w5_dwell");
 });
@@ -282,4 +282,33 @@ test("W5-T4 W5-4: opening an unavailable For you item reports the direct-open te
   await expect.poll(() => reads).toBe(1);
   await expect(page.getByRole("alert").filter({hasText: "This message isn't available."})).toBeVisible();
   await expect(page.locator("#messages-heading")).toHaveText("For you");
+});
+
+test("W5-T1 W5-1/W5-2: pending recipient lookup never flashes and a finished failure falls back to its ID", async ({page, request}) => {
+  const id = "mem_w5_unknown";
+  await seed(request, [message("msg_w5_unknown", {sender_member_id: "human_self", recipient_member_ids: [id], read_state: [receipt(id)]})]);
+  let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
+  let reads = 0, fail = true;
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const member = {...snapshot.members.find((entry: {id: string}) => entry.id === "mem_codex"), id, display_name: "Recovered recipient"};
+  await page.route(url => url.pathname.endsWith(`/api/v1/members/${id}`), async route => {
+    reads++; await held;
+    return fail ? route.fulfill({status: 503, json: {error: {code: "unavailable", message: "Temporarily unavailable."}}}) : route.fulfill({json: member});
+  });
+  try {
+    await load(page); await expect.poll(() => reads).toBe(1);
+    await expect(row(page, "msg_w5_unknown").locator(".read-state")).toHaveCount(0);
+    release();
+    await expect(receiptsTrigger(row(page, "msg_w5_unknown"))).toHaveAccessibleName("Sent; show who");
+    let list = await receiptList(page, row(page, "msg_w5_unknown"));
+    await expect(list.locator(".receipt-name")).toHaveText(id);
+    await expect(list.locator(".receipt-when")).toHaveText("Sent");
+    await expect(row(page, "msg_w5_unknown").locator(".read-closed")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    fail = false; snapshot.through_sequence++;
+    await request.post(`${mock}/test/snapshot`, {data: snapshot});
+    await expect.poll(() => reads).toBe(2);
+    list = await receiptList(page, row(page, "msg_w5_unknown"));
+    await expect(list.locator(".receipt-name")).toHaveText("Recovered recipient");
+  } finally {release();}
 });

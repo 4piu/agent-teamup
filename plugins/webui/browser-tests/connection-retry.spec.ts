@@ -1,3 +1,4 @@
+import {settleSeen} from "./seen-helpers";
 import {createHash} from "node:crypto";
 import {expect, test} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
@@ -22,6 +23,7 @@ async function recoveryPage(page: import("@playwright/test").Page) {
   page.on("requestfailed", request => seenPending.delete(request));
   await openPaired(page);
   await expect(page.locator(".connection"), "setup: stream opened before loss").toHaveAttribute("data-state", "connected");
+  await settleSeen(page);
   const attempts: Array<{at: number; cursor: string | null}> = [];
   const active = new Set<import("@playwright/test").Request>();
   let maximum = 0;

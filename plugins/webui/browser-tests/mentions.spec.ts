@@ -1,3 +1,4 @@
+import {settleSeen} from "./seen-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
@@ -12,6 +13,7 @@ test.beforeEach(async ({request}) => {
 async function ready(page: Page) {
   await openPaired(page);
   await expectPageConnected(page);
+  await settleSeen(page);
 }
 
 async function openPersonal(page: Page, project: string, name: "Mentions" | "For you" | "Questions") {

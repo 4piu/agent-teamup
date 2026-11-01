@@ -1,3 +1,4 @@
+import {settleSeen} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Locator, type Page} from "@playwright/test";
@@ -12,13 +13,13 @@ function fixture() {
   const all = [summary("👍", 1), summary("✅", 1), summary("🎉", 2), summary("😂", 1)];
   return {history: [{id: "msg_reactions", accepted_sequence: 1, sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"],
     content: {format: "text/plain", text: "Reaction browser oracle"}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T00:00:00Z",
-    read_state: [{member_id: "human_self", state: "acknowledged", acknowledged_at: "2026-10-15T00:01:00Z"}],
+    read_state: [{member_id: "human_self", seen_at: "2026-10-15T00:01:00Z", reply_state: null, replied_at: null}],
     attachments: [{id: "att_reactions", file_name: "evidence.txt", media_type: "text/plain", size_bytes: 8, sha256: "0".repeat(64), removed: false}],
     reactions: {sequence: 5, items: all.slice(0, 2), more_emoji: 2, next_cursor: "emoji-2"}, all_reactions: all,
     reactor_pages: {"👍": reactors, "✅": reactors.slice(0, 1), "🎉": reactors.slice(0, 2), "😂": reactors.slice(0, 1)}, question_batch: null},
   {id: "msg_no_reactions", accepted_sequence: 2, sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"],
     content: {format: "text/plain", text: "No reactions yet"}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T00:01:00Z",
-    read_state: [{member_id: "human_self", state: "acknowledged", acknowledged_at: "2026-10-15T00:02:00Z"}], question_batch: null}],
+    read_state: [{member_id: "human_self", seen_at: "2026-10-15T00:02:00Z", reply_state: null, replied_at: null}], question_batch: null}],
     lose: {POST: 1, DELETE: 1}, summary_conflict: true, reactor_conflict: true};
 }
 
@@ -36,15 +37,17 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   const apiMutations: string[] = [];
   page.on("request", (value) => { if (!["GET", "HEAD"].includes(value.method()) && value.url().includes("/api/")) apiMutations.push(new URL(value.url()).pathname); });
   await load(page);
+  await settleSeen(page);
+  apiMutations.length = 0; // count only the actions under test, after initial reading
   const message = row(page);
   await expect(message).toBeVisible();
 
   // Attachments, then reactions, then the receipt footer: the frozen visual order.
   expect(await message.locator(".message-main").evaluate((main) => {
     const children = [...main.children];
-    return [children.findIndex((node) => node.classList.contains("message-attachments")), children.findIndex((node) => node.classList.contains("message-reactions")),
-      children.findIndex((node) => node.tagName === "FOOTER")];
-  })).toEqual([2, 3, 4]);
+    return [children.findIndex((node) => node.classList.contains("message-attachments")), children.findIndex((node) => node.classList.contains("seen-marker")),
+      children.findIndex((node) => node.classList.contains("message-reactions")), children.findIndex((node) => node.tagName === "FOOTER")];
+  })).toEqual([2, 3, 4, 5]);
   await expect(chip(page)).toHaveAttribute("aria-pressed", "false");
   await expect(chip(page)).toHaveAccessibleName("👍, 1 reaction; add your reaction");
   await expect(emptyRow(page).locator(".message-reactions")).toHaveCount(0);

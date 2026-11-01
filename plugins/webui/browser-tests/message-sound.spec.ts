@@ -1,3 +1,4 @@
+import {settleSeen} from "./seen-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
 import {openPaired} from "./auth-helpers";
@@ -128,6 +129,7 @@ test("the initial unread inbox is quiet; later growth in another channel chimes 
     await expect.poll(() => inboxReads).toBe(1);
     const initial = page.waitForResponse((response) => response.url().includes("/members/human_self/inbox") && response.request().method() === "GET");
     release(); await initial;
+    await settleSeen(page);
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     expect(await starts(page)).toBe(0);
     await request.post(`${mock}/test/mailbox`, {data: mail([message("msg_initial_unread", 299), message("msg_later_unread", 300)])});

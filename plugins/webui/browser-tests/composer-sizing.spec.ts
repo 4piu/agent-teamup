@@ -1,3 +1,4 @@
+import {settleSeen} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 
@@ -99,6 +100,7 @@ test.beforeEach(async ({page, request}, testInfo) => {
   page.on("requestfailed", request => { pending.delete(request); messageReads.delete(request); inboxAfterMessages.delete(request); });
   await openPaired(page);
   await expect(input(page)).toBeVisible();
+  await settleSeen(page);
   await expect.poll(async () => {
     await paint(page);
     return seenFinished > 0 && seenFinished === seenStarted && messagesFinished() && inboxAfterMessagesFinished > 0 && pending.size === 0;
