@@ -101,17 +101,22 @@ for (const stateName of ["pending", "failed"] as const)
         const state = await wire(page, [item]);
         await request.post(`${mock}/test/worker`, { data: { member_id: member, display_name: "Saved member name", membership: "dismissed", presence: "offline", dismissed_at: new Date().toISOString() } });
         await load(page);
-        const text = stateName === "pending" ? "Removing Saved member name…" : "Removing Saved member name: Couldn't delete the conversation.";
+        // W4-4 / dev-notes 68ec779: removal area reuses WorkerCommandStatus.
+        const text = stateName === "pending" ? /^Removing Saved member name… Waiting for the host · \d+s$/ : "Removing Saved member name: Couldn't delete the conversation.";
+        const area = page.locator(".worker-removals");
+        const outcome = area.getByRole(stateName === "pending" ? "status" : "alert");
         await expect(personRow(page, name)).toHaveCount(0);
         await expect(personRow(page, "Saved member name")).toHaveCount(0);
-        await expect(page.getByText(text, { exact: true })).toBeVisible();
+        await expect(outcome).toBeVisible();
+        await expect(outcome).toHaveText(text);
         const before = state.reads.length;
         await reload(page);
-        await expect(page.getByText(text, { exact: true })).toBeVisible();
+        await expect(outcome).toBeVisible();
+        await expect(outcome).toHaveText(text);
         await expect.poll(() => state.reads.length).toBeGreaterThan(before);
         state.items = [];
         await hint(page, item.command.command_id);
-        await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+        await expect(area).toHaveCount(0);
     });
 test("P6 R-47: reconnect re-reads open commands without a worker.command hint", async ({ page, request }) => {
     const state = await wire(page, []);

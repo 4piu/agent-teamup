@@ -3,7 +3,8 @@ import {mock, openP6Add, p6Command, p6Fixture} from "./p6-fixture";
 import {openPaired} from "./auth-helpers";
 import {personRow} from "./member-card-helpers";
 
-// W-4, dev-notes 3c099b1, frozen product base 7afa925b. Browser caller
+// W-4, dev-notes 68ec779, frozen product base 7afa925b.
+// W4-T2 retired; W4-T4 moved to developer unit W4-U1 by that ruling. Browser caller
 // evidence only; acceptance on a reviewed composed head is a later stage.
 const workerID = "mem_worker1", workerName = "opencode-worker a1b2c3";
 test.afterEach(async ({request}) => {expect((await request.post(`${mock}/test/reset`)).ok()).toBe(true);});
@@ -52,11 +53,15 @@ for (const mode of ["create", "add_existing"] as const) {
     const dimensions = await dialog.evaluate(element => ({
       width:element.getBoundingClientRect().width, height:element.getBoundingClientRect().height,
       rem:parseFloat(getComputedStyle(document.documentElement).fontSize),
-      space8:parseFloat(getComputedStyle(element).getPropertyValue("--space-8"))
+      space8:getComputedStyle(element).getPropertyValue("--space-8").trim()
     }));
     // Layout-sheet width is exact; a CSS pixel rounding tolerance is not a new product bound.
     expect(Math.abs(dimensions.width - Math.min(28 * dimensions.rem, page.viewportSize()!.width - 2 * dimensions.rem))).toBeLessThanOrEqual(1);
-    // Read the resolved max-height, because --space-8 may itself be a rem expression.
+    // Resolve the named spacing token independently of the dialog's own
+    // max-height so an incorrect product bound cannot define its oracle.
+    expect(dimensions.space8).toMatch(/^\d+(?:\.\d+)?(?:rem|px)$/);
+    const spacing = parseFloat(dimensions.space8) * (dimensions.space8.endsWith("rem") ? dimensions.rem : 1);
+    expect(dimensions.height).toBeLessThanOrEqual(page.viewportSize()!.height - spacing);
     expect(dimensions.height).toBeLessThanOrEqual(await dialog.evaluate(element => parseFloat(getComputedStyle(element).maxHeight)));
     await inViewport(header, page); await inViewport(actions, page);
     expect(await dialog.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
@@ -80,7 +85,7 @@ for (const mode of ["create", "add_existing"] as const) {
   });
 }
 
-for (const state of ["failed", "refused"] as const) {
+for (const state of ["pending", "failed", "refused", "unknown"] as const) {
   test(`W4-T3 / W4-4: roster retains ${state} removal reason after the member row is gone`, async ({page, request}) => {
     await viewport(page);
     expect((await request.post(`${mock}/test/reset`)).ok()).toBe(true);
@@ -90,12 +95,14 @@ for (const state of ["failed", "refused"] as const) {
     room.through_sequence++;
     expect((await request.post(`${mock}/test/snapshot`, {data:room})).ok()).toBe(true);
     const command = {...p6Command("remove", {conversation:"keep"}), member_id:workerID, state,
-      result_text:"The worker host refused this.", finished_at:new Date().toISOString()};
+      result_text:state === "pending" ? null : state === "unknown" ? "The worker host stopped answering." : "The worker host refused this.",
+      finished_at:state === "pending" ? null : new Date().toISOString()};
+    let items = [{command, member_name:workerName}];
     let interceptions = 0;
     await page.route(url => url.pathname.endsWith("/api/v1/workers/open-commands"), async route => {
       expect(route.request().method()).toBe("GET");
       interceptions++;
-      await route.fulfill({json:{items:[{command, member_name:workerName}], has_more:false}});
+      await route.fulfill({json:{items, has_more:false}});
     });
     await openPaired(page);
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
@@ -105,6 +112,23 @@ for (const state of ["failed", "refused"] as const) {
     await expect.poll(() => page.locator("#roster-panel .person").count()).toBeGreaterThan(0);
     await expect.poll(() => interceptions).toBeGreaterThan(0);
     await expect(personRow(page, workerName)).toHaveCount(0);
-    await expect(page.locator("#roster-panel .worker-removals").getByRole("status")).toHaveText(`Removing ${workerName}: The worker host refused this.`);
+    const area = page.locator("#roster-panel .worker-removals");
+    if (state === "pending") {
+      const status = area.getByRole("status");
+      await expect(status).toHaveText(/^Removing opencode-worker a1b2c3… Waiting for the host · \d+s$/);
+      const age = async () => Number((await status.innerText()).match(/ · (\d+)s$/)![1]);
+      const first = await age();
+      await expect.poll(age, {timeout:2000, intervals:[100]}).toBeGreaterThanOrEqual(first + 1);
+    } else if (state === "unknown") {
+      await expect(area.locator('p.result-unknown[role="alert"]')).toHaveText("The worker host stopped answering.");
+    } else {
+      await expect(area.getByRole("alert")).toHaveText(`Removing ${workerName}: The worker host refused this.`);
+    }
+    // done leaves the open list; prove the line disappears on its hint.
+    const before = interceptions;
+    items = [];
+    expect((await request.post(`${mock}/test/p6-event`, {data:{event_type:"worker.command", resource_type:"member", resource_id:workerID, correlation_id:command.command_id}})).ok()).toBe(true);
+    await expect.poll(() => interceptions).toBeGreaterThan(before);
+    await expect(area).toHaveCount(0);
   });
 }
