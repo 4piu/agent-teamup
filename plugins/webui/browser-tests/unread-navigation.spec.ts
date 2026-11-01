@@ -1,3 +1,4 @@
+import {readMessageEnd} from "./seen-helpers";
 const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
@@ -125,6 +126,7 @@ test("programmatic unread reveal records position before a post-focus ack and de
   });
   await banner(page).click(); await expect(article(page)).toBeFocused();
   await expect(article(page)).toBeInViewport();
+  await readMessageEnd(page, row(page));
   await expect.poll(() => ackReady).toBe(true);
   await expect.poll(() => page.evaluate(() => (window as unknown as {__nativeScrolls: number}).__nativeScrolls)).toBeGreaterThan(0);
   const initial = (await article(page).boundingBox())!;
@@ -163,6 +165,9 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
   await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
   expect(reads).toBe(1);
   await expect(article(page)).toBeInViewport();
+  // The arrival is outside the view at the captured older boundary. Another
+  // reader supplies the Seen fact so this still tests a passive update without scrolling.
+  await request.post(`${mock}/test/room/api/v1/members/human_self/inbox:seen`, {data: {ids: ["arrival_during_jump"]}});
   releaseAck();
   await expect(row(page, "arrival_during_jump").getByRole("button", {name: "Seen by Owner; show who", exact: true})).toHaveCount(1);
   await expect(article(page)).toBeInViewport();
@@ -297,7 +302,8 @@ test("initial delayed inbox still captures the older target before any presentat
   await expect(banner(page)).toBeVisible();
   await banner(page).click();
   await expect(article(page)).toBeFocused();
-  expect(acknowledgments).toBeGreaterThan(0);
+  await readMessageEnd(page, row(page));
+  await expect.poll(() => acknowledgments).toBeGreaterThan(0);
 });
 
 test("reach hides the banner but retains the divider until explicit latest or leave", async ({page}) => {

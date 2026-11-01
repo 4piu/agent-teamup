@@ -1,0 +1,285 @@
+import {readFileSync, readdirSync} from "node:fs";
+import {join} from "node:path";
+import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {openPaired, expectPageConnected} from "./auth-helpers";
+import {receiptList, receiptsTrigger, touchDevice} from "./message-actions";
+
+// W-5 3c099b1: independent wire-shaped fixtures; mock fail-first, not real-room acceptance.
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
+const at = "2026-11-01T04:00:00Z";
+const refusal = "Messages from Teamup can't be answered.";
+const receipt = (member_id: string, seen_at: string | null = null, reply_state: string | null = null) =>
+  ({member_id, seen_at, reply_state, replied_at: reply_state === "replied" ? at : null});
+const message = (id: string, patch: Record<string, unknown> = {}) => ({
+  id, accepted_sequence: 200, sender_member_id: "mem_codex", channel_id: "chn_global",
+  recipient_member_ids: ["human_self"], content: {format: "text/plain", text: `W5 fixture ${id}`},
+  priority: "normal", reply_to_message_id: null, regarding_message_id: null, created_at: at,
+  reply_by: null, attachments: [], question_batch: null, read_state: [receipt("human_self")], ...patch,
+});
+const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
+async function seed(request: APIRequestContext, history: ReturnType<typeof message>[], privateMail = false) {
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  snapshot.through_sequence = 200;
+  snapshot.channels = snapshot.channels.map((channel: object) => ({...channel, kind: "room"}));
+  if (privateMail) {
+    snapshot.channels.push({...snapshot.channels[0], id: "chn_w5_mail", name: "Teamup", kind: "private_mail", global: false});
+    snapshot.cohorts.push({channel_id: "chn_w5_mail", member_ids: ["human_self"]});
+  }
+  expect((await request.post(`${mock}/test/snapshot`, {data: snapshot})).ok()).toBe(true);
+  const unseen = history.filter(item => item.recipient_member_ids.includes("human_self") &&
+    item.read_state.some(entry => entry.member_id === "human_self" && entry.seen_at === null));
+  expect((await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: unseen, has_more: false,
+    next_after_sequence: 200, unseen_total: unseen.length, unseen_urgent: 0}}})).ok()).toBe(true);
+}
+async function load(page: Page) { await openPaired(page); await expectPageConnected(page); }
+async function channels(page: Page) {
+  const button = page.getByRole("button", {name: "Channels", exact: true});
+  if (await button.isVisible() && await button.getAttribute("aria-expanded") !== "true") await button.click();
+}
+async function channel(page: Page, name: string) {
+  await channels(page);
+  await page.locator(".channel-button").filter({hasText: new RegExp(`^(?:#\\s*)?${name}$`)}).click();
+}
+function seenRequests(page: Page) {
+  const calls: string[][] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/v1/members/human_self/inbox:seen"))
+      calls.push(request.postDataJSON().ids);
+  });
+  return calls;
+}
+// Use actual scroll geometry for dwell, not a fabricated IntersectionObserver.
+async function endInView(page: Page, id: string) {
+  await page.bringToFront();
+  const marker = row(page, id).locator(".seen-marker");
+  await expect(marker).toHaveCount(1);
+  await marker.scrollIntoViewIfNeeded();
+  await expect(marker).toBeInViewport();
+  expect(await page.evaluate(() => document.visibilityState === "visible" && document.hasFocus())).toBe(true);
+}
+async function visibility(page: Page, value: "visible" | "hidden") {
+  await page.evaluate(value => {
+    Object.defineProperty(document, "visibilityState", {configurable: true, get: () => value});
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, value);
+}
+test.beforeEach(async ({request}) => {
+  expect((await request.post(`${mock}/test/reset`)).ok()).toBe(true);
+  expect((await request.post(`${mock}/test/seed-demo`)).ok()).toBe(true);
+});
+test.afterEach(async ({request}) => { expect((await request.post(`${mock}/test/reset`)).ok()).toBe(true); });
+test.use({locale: "en-GB", timezoneId: "UTC"});
+
+test("W5-T1 W5-1 R-27: every recipient has an ordered main label and independent badge", async ({page, request}) => {
+  const ids = ["w5_removed", "w5_replied", "w5_seen_due", "w5_sent_due", "w5_seen", "w5_sent", "w5_withdrawn"];
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const template = snapshot.members.find((item: {id: string}) => item.id === "mem_codex");
+  const members = ids.map(id => ({...template, id, display_name: id, membership: id === ids[0] ? "dismissed" : "active"}));
+  snapshot.members.push(...members.slice(1)); snapshot.live.members.push(...members.slice(1));
+  await request.post(`${mock}/test/snapshot`, {data: snapshot});
+  let retainedReads = 0;
+  await page.route(url => url.pathname.endsWith(`/api/v1/members/${ids[0]}`), route => {
+    retainedReads++; return route.fulfill({json: members[0]});
+  });
+  const states = [receipt(ids[0], at, "replied"), receipt(ids[1], null, "replied"), receipt(ids[2], at, "reminded"),
+    receipt(ids[3], null, "notified"), receipt(ids[4], at), receipt(ids[5]), receipt(ids[6], null, "reminded")];
+  await seed(request, [message("msg_w5_table", {sender_member_id: "human_self", recipient_member_ids: ids, read_state: states,
+    reply_by: "2099-01-01T00:00:00Z", question_batch: {id: "qbt_w5", state: "withdrawn", answerer_member_id: ids[6],
+      questions: [{id: "q1", prompt: "Choose", choices: [{id: "yes", label: "Yes"}], multi_select: false}]}})]);
+  await load(page);
+  await expect.poll(() => retainedReads).toBeGreaterThan(0);
+  const list = await receiptList(page, row(page, "msg_w5_table"));
+  await expect(list.locator(".receipt-name")).toHaveText(ids);
+  const labels = ["Removed", "Replied", "Seen", "Sent", "Seen", "Sent", "Sent"];
+  for (let i = 0; i < ids.length; i++) {
+    const item = list.locator("li").nth(i);
+    await expect(item.locator(".receipt-when")).toHaveText(new RegExp(`^${labels[i]}${[1,2,4].includes(i) ? " · " : "$"}`));
+    await expect(item.getByText("Overdue", {exact: true})).toHaveCount([2,3].includes(i) ? 1 : 0);
+    await expect(item.getByText("Withdrawn", {exact: true})).toHaveCount(i === 6 ? 1 : 0);
+    await expect(item.locator("time")).toHaveCount([1,2,4].includes(i) ? 1 : 0);
+    if ([1,2,4].includes(i)) await expect(item.locator("time")).toHaveAttribute("datetime", new Date(at).toISOString());
+  }
+  await expect(row(page, "msg_w5_table").locator(".read-closed")).toHaveText(`⚠ ${ids[0]}: Removed`);
+});
+
+for (const count of [0, 1, 3]) test(`W5-T2 W5-2: footer counts ${count} seen, excludes Sent, adds overdue, opens the device list`, async ({page, request}, info) => {
+  const ids = ["mem_codex", "mem_claude", "human_peer", "human_self"];
+  // Three seen-count arms plus an unseen overdue agent.
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const extra = {...snapshot.members.find((item: {id: string}) => item.id === "mem_codex"), id: "w5_extra", display_name: "Extra"};
+  snapshot.members.push(extra); snapshot.live.members.push(extra);
+  await request.post(`${mock}/test/snapshot`, {data: snapshot});
+  await request.post(`${mock}/test/mailbox`, {data: {history: [message("msg_w5_summary", {sender_member_id: "human_self",
+    recipient_member_ids: [...ids.slice(0,3), "w5_extra"], read_state: [...ids.slice(0,3).map((id, i) => receipt(id, i < count ? at : null)), receipt("w5_extra", null, "notified")]})],
+    inbox: {messages: [], has_more: false, next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}});
+  await load(page);
+  const summary = count === 0 ? "Sent" : count === 1 ? "Seen by Codex 01a0b89d" : "Seen by 3";
+  const target = row(page, "msg_w5_summary"), trigger = receiptsTrigger(target);
+  await expect(trigger).toHaveText(`${summary} · 1 overdue`);
+  await expect(trigger).toHaveAccessibleName(`${summary} · 1 overdue; show who`);
+  await expect(trigger.locator(".avatar-stack > *")).toHaveCount(Math.min(3, count));
+  await trigger.click();
+  const dialog = page.getByRole("dialog", {name: info.project.name === "phone" ? "Seen by" : "Who has seen this message", exact: true});
+  await expect(dialog).toBeVisible(); await expect(dialog.locator(".receipt-list li")).toHaveCount(4);
+  await page.keyboard.press("Escape"); await expect(trigger).toBeFocused();
+});
+
+test("W5-T3a W5-3: a 500 ms end dwell cancelled by scrolling does not mark Seen", async ({page, request}) => {
+  await seed(request, [message("msg_w5_dwell")]);
+  const calls = seenRequests(page); await load(page);
+  // Fail directly on the old Seen-on-load call before checking the new marker.
+  expect(calls.flat()).not.toContain("msg_w5_dwell");
+  await endInView(page, "msg_w5_dwell"); await page.waitForTimeout(500);
+  // Channel navigation unmounts the view as well; this arm specifically scrolls the marker out.
+  await page.evaluate(() => {const scroller = document.querySelector("#message-scroller")!;
+    const spacer = document.createElement("div"); spacer.style.height = "2000px"; scroller.append(spacer); scroller.scrollTop = scroller.scrollHeight;});
+  await expect(row(page, "msg_w5_dwell").locator(".seen-marker")).not.toBeInViewport();
+  await page.waitForTimeout(1200); expect(calls.flat()).not.toContain("msg_w5_dwell");
+});
+
+test("W5-T3b W5-3: 1200 ms visible focused end dwell marks Seen exactly once", async ({page, request}) => {
+  await seed(request, [message("msg_w5_once")]); const calls = seenRequests(page); await load(page);
+  expect(calls.flat()).not.toContain("msg_w5_once"); await endInView(page, "msg_w5_once");
+  await page.waitForTimeout(1200); await expect.poll(() => calls.flat().filter(id => id === "msg_w5_once").length).toBe(1);
+  await page.waitForTimeout(1200); expect(calls.flat().filter(id => id === "msg_w5_once")).toHaveLength(1);
+});
+
+for (const pause of ["hidden", "blurred"] as const) test(`W5-T3c W5-3: ${pause} cancels dwell and resume needs a full second`, async ({page, request}) => {
+  await seed(request, [message("msg_w5_pause")]);
+  if (pause === "hidden") await page.addInitScript(() => Object.defineProperty(document, "visibilityState", {configurable: true, get: () => "hidden"}));
+  else await page.addInitScript(() => {Object.defineProperty(document, "hasFocus", {configurable: true, value: () => false});});
+  const calls = seenRequests(page); await load(page); await page.waitForTimeout(2000);
+  expect(calls.flat()).not.toContain("msg_w5_pause");
+  if (pause === "hidden") await visibility(page, "visible");
+  else await page.evaluate(() => {Object.defineProperty(document, "hasFocus", {configurable: true, value: () => true}); window.dispatchEvent(new Event("focus"));});
+  await page.waitForTimeout(500); expect(calls.flat()).not.toContain("msg_w5_pause");
+  await page.waitForTimeout(700); await expect.poll(() => calls.flat().filter(id => id === "msg_w5_pause").length).toBe(1);
+});
+
+test("W5-T3d W5-3: a folded body never counts; expansion and its end dwell do", async ({page, request}) => {
+  await seed(request, [message("msg_w5_fold", {content: {format: "text/plain", text: "Long body line\n".repeat(120)}})]);
+  const calls = seenRequests(page); await load(page);
+  await expect(row(page, "msg_w5_fold").getByRole("button", {name: "Show more", exact: true})).toBeVisible();
+  await page.waitForTimeout(2000); expect(calls.flat()).not.toContain("msg_w5_fold");
+  await expect(row(page, "msg_w5_fold").locator(".seen-marker")).toHaveCount(0);
+  await row(page, "msg_w5_fold").getByRole("button", {name: "Show more", exact: true}).click();
+  await endInView(page, "msg_w5_fold"); await page.waitForTimeout(1200);
+  await expect.poll(() => calls.flat().filter(id => id === "msg_w5_fold").length).toBe(1);
+});
+
+test("W5-T3e W5-3: an expanded body taller than the viewport counts only at its end", async ({page, request}) => {
+  await seed(request, [message("msg_w5_tall", {content: {format: "text/plain", text: "Tall body line\n".repeat(160)}})]);
+  const calls = seenRequests(page); await load(page);
+  await row(page, "msg_w5_tall").getByRole("button", {name: "Show more", exact: true}).click();
+  await row(page, "msg_w5_tall").locator("header").scrollIntoViewIfNeeded();
+  expect((await row(page, "msg_w5_tall").boundingBox())!.height).toBeGreaterThan(page.viewportSize()!.height);
+  await page.waitForTimeout(1200); expect(calls.flat()).not.toContain("msg_w5_tall");
+  await endInView(page, "msg_w5_tall"); await page.waitForTimeout(1200);
+  await expect.poll(() => calls.flat().filter(id => id === "msg_w5_tall").length).toBe(1);
+});
+
+test("W5-T3f W5-3: For you preview for three seconds never writes Seen", async ({page, request}) => {
+  await seed(request, [message("msg_w5_cross", {channel_id: "chn_ops"})]);
+  const calls = seenRequests(page); await load(page); await channels(page);
+  await page.getByRole("button", {name: "For you", exact: true}).click();
+  await expect(page.locator('[data-for-you-id="msg_w5_cross"]')).toBeVisible();
+  await page.waitForTimeout(3000); expect(calls.flat()).not.toContain("msg_w5_cross");
+});
+
+test("W5-T3g W5-3: reconnect and refetch without reading never write Seen", async ({page, request}) => {
+  await seed(request, [message("msg_w5_reconnect", {content: {format: "text/plain", text: "Folded reconnect\n".repeat(120)}})]);
+  const calls = seenRequests(page); await load(page);
+  expect(calls.flat()).not.toContain("msg_w5_reconnect");
+  await request.post(`${mock}/test/core-down`);
+  await expect(page.locator(".connection")).not.toHaveAttribute("data-state", "connected");
+  await request.post(`${mock}/test/core-up`);
+  await expectPageConnected(page); await page.waitForTimeout(1500);
+  expect(calls.flat()).not.toContain("msg_w5_reconnect");
+});
+
+test("W5-T4 W5-4: unavailable reply original uses the single reference text", async ({page, request}) => {
+  await seed(request, [message("msg_w5_reply", {reply_to_message_id: "msg_w5_missing"})]);
+  let reads = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_w5_missing"), route => {
+    reads++; return route.fulfill({status: 404, json: {error: {code: "not_found", message: "Not found."}}});
+  });
+  await load(page); await expect.poll(() => reads).toBeGreaterThan(0);
+  await expect(row(page, "msg_w5_reply").locator(".reply-quote")).toContainText("The original message isn't available.");
+});
+
+for (const missing of [false, true]) test(`W5-T5 W5-5: Teamup mail original ${missing ? "404 replaces link" : "opens exact channel and message"}`, async ({page, request}) => {
+  const original = message("msg_w5_original", {channel_id: "chn_ops", read_state: [receipt("human_self", at)]});
+  await seed(request, [original, message("msg_w5_mail", {channel_id: "chn_w5_mail", sender_member_id: "mem_w5_system", sender_label: "Teamup", regarding_message_id: original.id})], true);
+  let reads = 0;
+  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${original.id}`), async route => {
+    reads++; if (missing) return route.fulfill({status: 404, json: {error: {code: "not_found", message: "Not found."}}});
+    return route.continue();
+  });
+  await load(page); await channel(page, "Teamup");
+  const mail = row(page, "msg_w5_mail");
+  await mail.getByRole("button", {name: "Open the message", exact: true}).click();
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  if (missing) { await expect(mail).toContainText("The original message isn't available."); await expect(mail.getByRole("button", {name: "Open the message", exact: true})).toHaveCount(0); }
+  else {await expect(page.locator("#messages-heading")).toHaveText("# ops"); await expect(row(page, original.id)).toBeInViewport(); await expect(row(page, original.id).locator("article")).toBeFocused();}
+});
+
+test("W5-T6 W5-6: Teamup has its unread name, closed composer and described disabled reply actions", async ({page, request}) => {
+  await seed(request, [message("msg_w5_mail", {channel_id: "chn_w5_mail", sender_member_id: "mem_w5_system", sender_label: "Teamup"})], true);
+  await load(page); await channels(page);
+  await expect(page.getByRole("button", {name: "Jump to first unread in Teamup: 1 unread messages", exact: true})).toBeVisible();
+  await channel(page, "Teamup");
+  await expect(page.locator("form.composer")).toHaveCount(0);
+  await expect(page.locator("p.composer-closed")).toHaveAttribute("role", "note");
+  await expect(page.locator("p.composer-closed")).toHaveText(refusal);
+  const mail = row(page, "msg_w5_mail");
+  if (await touchDevice(page)) await mail.getByRole("button", {name: "Message actions", exact: true}).click(); else await mail.hover();
+  for (const name of ["Reply", "Reply all"]) {
+    const action = await touchDevice(page) ? page.getByRole("dialog", {name: "Message actions", exact: true}).getByRole("button", {name, exact: true}) : mail.getByRole("button", {name, exact: true});
+    await expect(action).toBeDisabled(); await expect(action).toHaveAccessibleDescription(refusal);
+  }
+});
+
+test("W5-T7 W5-7: Low badge remains and pre-landing wake copy is gone from UI and source", async ({page, request}) => {
+  await seed(request, [message("msg_w5_low", {priority: "low"})]); await load(page);
+  await expect(row(page, "msg_w5_low").getByText("Low", {exact: true})).toBeVisible();
+  await expect(row(page, "msg_w5_low")).not.toContainText("Shown on your next read or wake.");
+  const source = new URL("../frontend/src/", import.meta.url);
+  function files(dir: string): string[] {return readdirSync(dir, {withFileTypes: true}).flatMap(item => item.isDirectory() ? files(join(dir, item.name)) : [join(dir, item.name)]);}
+  const texts = files(source.pathname).filter(file => /\.(tsx?|css)$/.test(file)).map(file => readFileSync(file, "utf8"));
+  expect(texts.join("\n")).not.toContain("Shown on your next read or wake.");
+  expect(readFileSync(new URL("../frontend/src/composition.ts", import.meta.url), "utf8").match(/priorityExplanations[\s\S]*?(?=\n\};)/)?.[0] ?? "").not.toMatch(/wake/i);
+});
+
+for (const delays of [[60000,1800000], [0,0], [1001,61000], [60000,-1], [null,null]] as const) test(`W5-T8 W5-8: Priority descriptions use running delays ${delays}`, async ({page, request}) => {
+  await seed(request, [message("msg_w5_priority", {read_state: [receipt("human_self", at)]})]);
+  let reads = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/config"), async route => {
+    reads++; if (delays[0] === null) return route.fulfill({status: 500, json: {error: {code: "internal", message: "Config unavailable."}}});
+    const response = await route.fetch(), body = await response.json();
+    const entries = ["normal_delay_ms", "low_delay_ms"].map((key, i) => ({key, running: delays[i], saved: 777, default: 888, start_only: false, applies_at_next_start: false, meaning: "Fixture delay"}));
+    return route.fulfill({response, json: {...body, entries: [...body.entries.filter((entry: {key: string}) => !entries.some(item => item.key === entry.key)), ...entries]}});
+  });
+  await load(page); await expect.poll(() => reads).toBeGreaterThan(0);
+  const duration = (ms: number) => ms % 60000 === 0 ? `${ms / 60000} minute${ms === 60000 ? "" : "s"}` : `${Math.ceil(ms / 1000)} second${Math.ceil(ms / 1000) === 1 ? "" : "s"}`;
+  const normal = (ms: number | null) => ms === null ? "Agents get it after a wait, or sooner if other mail goes first." : ms === 0 ? "Agents get it at once." : `Agents get it after about ${duration(ms)}, or sooner if other mail goes first; a busy agent gets it when its task ends.`;
+  const copy = {urgent: "Agents get it at once; a busy agent gets it mid-task where its app allows.", normal: normal(delays[0]), low: delays[1] === -1 ? "Agents get it only together with other mail; it never goes on its own." : normal(delays[1])};
+  for (const priority of ["urgent", "normal", "low"] as const) {
+    const field = page.getByRole("combobox", {name: "Priority", exact: true}); await field.selectOption(priority);
+    await expect(field).toHaveAccessibleDescription(copy[priority]);
+    await expect(page.locator(".priority-field")).toHaveAttribute("data-tooltip", copy[priority]);
+  }
+});
+
+
+test("W5-T4 W5-4: opening an unavailable For you item reports the direct-open text", async ({page, request}) => {
+  await seed(request, [message("msg_w5_missing_open", {channel_id: "chn_ops"})]);
+  let reads = 0;
+  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_w5_missing_open"), route => {
+    reads++; return route.fulfill({status: 404, json: {error: {code: "not_found", message: "Not found."}}});
+  });
+  await load(page); await channels(page); await page.getByRole("button", {name: "For you", exact: true}).click();
+  await page.locator('[data-for-you-id="msg_w5_missing_open"] button').click();
+  await expect.poll(() => reads).toBe(1);
+  await expect(page.getByRole("alert").filter({hasText: "This message isn't available."})).toBeVisible();
+  await expect(page.locator("#messages-heading")).toHaveText("For you");
+});

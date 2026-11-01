@@ -6,9 +6,9 @@ import {expect, test, type Page} from "@playwright/test";
 // returns to Normal after a successful send and is kept for an exact retry.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const texts = {
-  low: "No immediate wake; seen on the next read or wake, or when its configured delay expires",
-  normal: "Wakes agents within about a minute",
-  urgent: "Wakes agents now, steering a busy turn where possible"
+  low: "Agents get it after a wait, or sooner if other mail goes first.",
+  normal: "Agents get it after a wait, or sooner if other mail goes first.",
+  urgent: "Agents get it at once; a busy agent gets it mid-task where its app allows."
 };
 
 const priority = (page: Page) => page.getByRole("combobox", {name: "Priority", exact: true});

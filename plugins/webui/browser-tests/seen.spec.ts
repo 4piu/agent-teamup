@@ -23,7 +23,10 @@ test("an unseen message becomes Seen live", async ({page, request}) => {
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const row = page.locator('#message-scroller li[data-message-id="msg_seen"]');
   await expect(row).toBeVisible();
-  await expect(receiptsTrigger(row)).toHaveCount(0);
+  await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Sent; show who");
+  const sent = await receiptList(page, row);
+  await expect(sent.locator("li")).toContainText("Sent");
+  await page.keyboard.press("Escape");
   await request.post(`${mock}/test/update-read-state`, {data: {id: "msg_seen", read_state: [p5Receipt("mem_codex", at)]}});
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by Codex 01a0b89d; show who");
   let list = await receiptList(page, row);

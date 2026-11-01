@@ -28,7 +28,7 @@ export async function messageAction(page: Page, row: Locator, action: MessageAct
 }
 
 /** A message's receipts are one "Seen by" trigger (contract UI-2 §2); it opens the names with Read or Seen and the time. */
-export const receiptsTrigger = (row: Locator) => row.getByRole("button", {name: /^Seen by/});
+export const receiptsTrigger = (row: Locator) => row.getByRole("button", {name: /^(Seen by|Sent)/});
 export async function receiptList(page: Page, row: Locator): Promise<Locator> {
   await receiptsTrigger(row).click();
   const list = page.locator(".receipt-list:visible");

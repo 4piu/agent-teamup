@@ -71,7 +71,9 @@ test("A3 reply deadline state applies only to agent recipients on desktop and ph
   await dueRow.getByRole("button", {name: /^Seen by/}).click();
   const states = page.getByRole("dialog", {name: /Who has seen this message|Seen by/});
   await expect(states.getByText("Reviewer", {exact: true}).locator("..")).not.toContainText(/Overdue|Replied/);
-  await expect(states.getByText("Codex 01a0b89d", {exact: true}).locator("..")).toContainText("Overdue");
+  const overdue = states.getByText("Codex 01a0b89d", {exact: true}).locator("..");
+  await expect(overdue.locator(".receipt-when")).toContainText("Seen");
+  await expect(overdue.getByText("Overdue", {exact: true})).toBeVisible();
   await expect(states.getByText("Claude 98d7fe32", {exact: true}).locator("..")).toContainText("Replied");
 
   for (const colorScheme of ["light", "dark"] as const) {

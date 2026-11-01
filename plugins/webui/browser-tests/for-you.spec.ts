@@ -127,7 +127,7 @@ test("a removed target reports failure, and a later refresh removes it from the 
   await request.post(`${mock}/test/mailbox`, {data: {history: history().filter((item) => item.id !== "msg_for_59"),
     inbox: {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}});
   await target.click();
-  await expect(page.getByRole("alert").filter({hasText: "That message is no longer in the room."})).toBeVisible();
+  await expect(page.getByRole("alert").filter({hasText: "This message isn't available."})).toBeVisible();
   await expect(page.locator("#messages-heading")).toHaveText("For you");
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   room.through_sequence++;

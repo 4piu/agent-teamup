@@ -1,3 +1,4 @@
+import {readMessageEnd} from "./seen-helpers";
 import {readFileSync} from "node:fs";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
@@ -142,6 +143,7 @@ test("P5 C-14 R-28: presenting an ordinary incoming message writes Seen without 
   const intercepted = await seenDouble(page);
   await load(page, "chn_global", [incoming.id]);
   await expect(page.locator(`[data-message-id="${incoming.id}"]`)).toBeVisible();
+  await readMessageEnd(page, page.locator(`#message-scroller li[data-message-id="${incoming.id}"]`), true);
   await expect.poll(() => calls.some(call => call.path.endsWith("/inbox:seen") && call.ids?.includes(incoming.id))).toBe(true);
   await expect.poll(() => intercepted.some(ids => ids.includes(incoming.id))).toBe(true);
   expect(calls.filter(call => retired(call.path))).toEqual([]);
@@ -152,7 +154,8 @@ test("P5 C-14 R-28/R-29: presenting Teamup mail writes Seen without retired call
   const calls = requests(page);
   const intercepted = await seenDouble(page);
   await load(page, privateID, [mailID]);
-  await openMail(page);
+  const row = await openMail(page);
+  await readMessageEnd(page, row, true);
   await expect.poll(() => calls.some(call => call.path.endsWith("/inbox:seen") && call.ids?.includes(mailID))).toBe(true);
   await expect.poll(() => intercepted.some(ids => ids.includes(mailID))).toBe(true);
   expect(calls.filter(call => retired(call.path))).toEqual([]);
@@ -188,7 +191,7 @@ for (const [state, deadline, overdue] of [[null, past, false], ["reminded", futu
     const row = page.locator(`[data-message-id="${item.id}"]`);
     await expect(row.locator(".reply-deadline")).toContainText("Reply by");
     const list = await receiptList(page, row);
-    if (overdue) await expect(list).toContainText("Overdue");
+    if (overdue) { await expect(list.locator(".receipt-when")).toContainText("Seen"); await expect(list.getByText("Overdue", {exact: true})).toBeVisible(); }
     else await expect(list).not.toContainText("Overdue");
     if (state === "replied") await expect(list).toContainText("Replied");
   });

@@ -1,3 +1,4 @@
+import {readMessageEnd} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator, type Page} from "@playwright/test";
@@ -424,6 +425,7 @@ test("read avatars, unread badge and presentation Seen without retired notices",
     history:[message("msg_untracked",1,null),unread],
     inbox:{messages:[unread],has_more:false,next_after_sequence:2,unseen_total:1,unseen_urgent:0}}});
   await loadRoom(page);
+  await readMessageEnd(page, page.locator('#message-scroller li[data-message-id="msg_unread"]'));
   const receipts = page.locator('[data-message-id="msg_unread"]').getByRole("button", {name: /^Seen by/});
   await expect(receipts).toHaveCount(1);
   await receipts.click();

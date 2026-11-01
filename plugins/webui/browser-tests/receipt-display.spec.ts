@@ -1,3 +1,4 @@
+import {readMessageEnd} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -84,6 +85,7 @@ test("presentation still marks an unseen message Seen when receipts are hidden",
   await page.addInitScript((key) => localStorage.setItem(key, "false"), key);
   await unseenDemoMessage(request);
   await load(page);
+  await readMessageEnd(page, page.locator('#message-scroller li[data-message-id="msg_079"]'));
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json())
     .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:seen") && call.ids?.includes("msg_079"))).toBe(true);
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
@@ -112,11 +114,11 @@ test("the receipts open in a popover on desktop and a sheet on a phone, and Esca
   if (testInfo.project.name === "phone") {
     const sheet = page.getByRole("dialog", {name: "Seen by", exact: true});
     await expect(sheet).toBeVisible();
-    await expect(sheet.locator(".receipt-list li")).toHaveCount(2);
+    await expect(sheet.locator(".receipt-list li")).toHaveCount(3);
   } else {
     const popover = page.getByRole("dialog", {name: "Who has seen this message", exact: true});
     await expect(popover).toBeVisible();
-    await expect(popover.locator(".receipt-list li")).toHaveCount(2);
+    await expect(popover.locator(".receipt-list li")).toHaveCount(3);
   }
   await page.keyboard.press("Escape");
   await expect(page.locator(".receipt-list:visible")).toHaveCount(0);

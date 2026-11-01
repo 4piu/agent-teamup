@@ -1,3 +1,4 @@
+import {readMessageEnd} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
@@ -80,6 +81,7 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_own_receipts", accepted_sequence: 82, sender_member_id: "mem_codex",
     channel_id: "chn_global", recipient_member_ids: ["human_self", "mem_claude"], content: {format: "text/plain", text: "Receipt filtering"},
     priority: "normal", created_at: at, read_state: [p5Receipt("human_self", at), p5Receipt("mem_claude", at)]}});
+  await readMessageEnd(page, page.locator('#message-scroller li[data-message-id="msg_079"]'));
   const row = page.locator('[data-message-id="msg_own_receipts"]');
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by 2; show who");
   const everyone = await receiptList(page, row);

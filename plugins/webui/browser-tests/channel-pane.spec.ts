@@ -25,7 +25,7 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 // and a >=24px target pin in both viewport projects.
 test("channel rows are compact with description tooltips and smaller reachable edit controls", async ({page, request}, testInfo) => {
   // b3758db: a genuinely unread message outside the loaded history page.
-  await expect.poll(async () => (await (await request.get(`${mock}/test/room/api/v1/members/human_self/inbox`)).json()).unseen_total).toBe(0);
+  // W5-3: seed the unread state directly; loading the latest page no longer clears every loaded item.
   const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=100`)).json()).messages;
   const unread = {...history.find((item: {id: string}) => item.id === "msg_000"), read_state: [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]};
   expect(unread.id).toBe("msg_000");

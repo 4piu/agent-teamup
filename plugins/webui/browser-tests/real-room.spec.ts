@@ -414,7 +414,7 @@ test("real core preserves exact browser admission and shows live read state", as
     expect(admitted.message.read_state).toEqual([{member_id: memberID, seen_at: null, reply_state: null, replied_at: null}]);
     const readArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: readText});
     await expect(readArticle).toBeVisible();
-    await expect(readArticle.getByRole("button", {name: "Seen by Protocol Worker; show who", exact: true})).toHaveCount(0);
+    await expect(readArticle.getByRole("button", {name: "Sent; show who", exact: true})).toBeVisible();
     const seen = await coreCall<SeenResponse>(roomID, "POST", `/v1/members/${memberID}/inbox:seen`, {ids: [admitted.message.id]}, handle);
     expect(seen.status).toBe(200);
     expect(seen.body.items).toEqual([{id: admitted.message.id, state: "seen", seen_at: expect.any(String)}]);
