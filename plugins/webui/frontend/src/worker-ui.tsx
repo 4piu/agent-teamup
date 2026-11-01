@@ -54,7 +54,7 @@ export function WorkerRemovalArea({controller, members}: {controller: RoomContro
     const workers = useWorkers(controller), active = new Set(members.filter(member => member.membership !== "dismissed" && !member.dismissed_at).map(member => member.id));
     const removals = workers.openCommands.filter(item => item.command.kind === "remove" && !active.has(item.command.member_id));
     if (!removals.length) return null;
-    return <div className="worker-removals">{removals.map(({command, member_name}) => <p key={command.command_id} role="status">{command.state === "failed" ? `Removing ${member_name}: ${command.result_text}` : `Removing ${member_name}…`}</p>)}</div>;
+    return <div className="worker-removals">{removals.map(({command, member_name}) => <WorkerCommandStatus key={command.command_id} command={command} removing={member_name}/>)}</div>;
 }
 export function WorkerCommandStatus({ command, removing, creating }: {
     command: WorkerCommand;

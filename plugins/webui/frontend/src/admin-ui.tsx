@@ -372,7 +372,7 @@ function RemoveWorkerForm({member,controller,onDone}: {member:Member;controller:
   const adapter=workers.hosts.find(host=>host.host_id===worker?.host_id)?.report?.adapters.find(adapter=>adapter.adapter===worker?.adapter);
   const [conversation,setConversation]=useState("keep");
   const dismissed=member.membership==="dismissed"||Boolean(member.dismissed_at);
-  if(dismissed)return <><DismissedStatus member={member} controller={controller}/><div className="dialog-actions"><Button type="button" onClick={onDone}>Close</Button></div></>;
+  if(dismissed)return <><DismissedStatus member={member} controller={controller}/><div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Close</Button></div></>;
   return <WorkerCommandForm memberID={member.id} kind="remove" args={{conversation}} controller={controller} onDone={onDone} label="Remove from room" removing={member.display_name}>
     <p>{member.display_name} leaves the room for good: its sessions end and messages still waiting for it are closed. Its managed worker is stopped and cleaned up. Joining again later makes a new member.</p>
     <label>Conversation<Select value={conversation} onChange={event=>setConversation(event.target.value)}><option value="keep">Keep</option>{adapter?.remove_options.filter(option=>option!=="keep").map(option=><option key={option} value={option}>{option==="archive"?"Archive":"Delete"}</option>)}</Select></label>

@@ -42,7 +42,7 @@ export function AddAgentDialog({ controller, onClose, mode }: {
     mode: "create" | "add_existing";
     onClose: () => void;
 }) {
-    return <Dialog open className="add-agent" title={mode === "create" ? "Create agent" : "Add existing conversation"} onClose={onClose} actions="none"><AddAgentForm controller={controller} mode={mode} onClose={onClose}/></Dialog>;
+    return <Dialog open className="add-agent" title={mode === "create" ? "Create agent" : "Add existing conversation"} onClose={onClose} actions="close-button"><AddAgentForm controller={controller} mode={mode} onClose={onClose}/></Dialog>;
 }
 export function AddAgentForm({ controller, onClose, mode }: {
     controller: RoomController;
