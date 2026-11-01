@@ -1,4 +1,4 @@
-import {useCallback, useState, useSyncExternalStore, type ReactNode} from "react";
+import {useCallback, useId, useState, useSyncExternalStore, type ReactNode} from "react";
 import {Icon} from "../icons";
 import {Button} from "./button";
 import {IconButton} from "./icon-button";
@@ -33,6 +33,7 @@ export interface OverflowActionsProps {label: string; items: MenuItem[]; onSelec
 /** The same, with the device facts given: the hook above reads them from the media queries. */
 export function OverflowActionsView({label, items, onSelect, children, className, touch, narrow}: OverflowActionsProps & {touch: boolean; narrow: boolean}) {
   const [sheet, setSheet] = useState(false);
+  const base = useId();
   // The action runs after the menu or sheet has closed and given focus back: an action that moves focus on (Reply goes to the
   // composer) must not have it taken again by the close, and a modal sheet makes the page behind it inert until it is gone.
   const afterClose = (id: string) => requestAnimationFrame(() => requestAnimationFrame(() => onSelect(id)));
@@ -44,7 +45,9 @@ export function OverflowActionsView({label, items, onSelect, children, className
     {sheet && <Sheet title={label} onClose={() => setSheet(false)}>
       <ul className="ui-sheet-actions">{items.map((item) => <li key={item.id}>
         <Button variant="ghost" className="ui-sheet-action" disabled={item.disabled} aria-disabled={item.unavailable || undefined} data-destructive={item.destructive || undefined}
-          onClick={() => { setSheet(false); afterClose(item.id); }}>{item.icon && <Icon name={item.icon} />}<span>{item.label}</span></Button>
+          aria-describedby={item.description ? `${base}-${item.id}` : undefined}
+          onClick={() => { setSheet(false); afterClose(item.id); }}>{item.icon && <Icon name={item.icon} />}<span>{item.label}</span>
+          {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}</Button>
       </li>)}</ul>
     </Sheet>}
   </>;

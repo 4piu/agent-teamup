@@ -7,8 +7,9 @@ import type {RoomController} from "./state";
 import {MentionMarkdown, MentionPreview} from "./mentions";
 import {useMessageReactions} from "./reactions";
 import {Badge, Button, OverflowActions, TruncatedText, type MenuItem} from "./ui";
-import {isTeamupMail} from "./composition";
+import {isTeamupMail, teamupRefusal} from "./composition";
 import {formatReplyDeadline} from "./reply-deadline";
+import {failureText} from "./failure";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
 const foldLines = 12;
@@ -47,7 +48,8 @@ export interface MessageRowProps {
   reactionsArchived?: boolean;
   /** The batch of questions on this message, after its body and before files. */
   questions?: React.ReactNode;
-  lowUnread?: boolean;
+  /** Opens the message a Teamup mail is about; false when it can't be read (W5-5). */
+  onOpenRegarding?: (messageID: string) => Promise<boolean | undefined>;
   composeLocked: boolean;
   onReply: (message: Message, all: boolean) => void;
   /** Injectable only for deterministic presentation tests. */
@@ -64,18 +66,22 @@ export interface MessageRowProps {
  * document); the footer holds only read receipts. The header exposes the four
  * message actions directly so they remain discoverable to pointer and keyboard.
  */
-export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, lowUnread, composeLocked, onReply, mentionContext, now, timeZone}: MessageRowProps) {
+export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, onOpenRegarding, composeLocked, onReply, mentionContext, now, timeZone}: MessageRowProps) {
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const reactionUI = useMessageReactions(message, reactionController, reactionsArchived);
   const bodyID = useId();
   const actionsAnchor = useRef<HTMLDivElement>(null);
+  const [regardingGone, setRegardingGone] = useState(false);
+  const [regardingError, setRegardingError] = useState<string>();
   // On a touch device the actions are one overflow button; its sheet lists them with icons leading (contract UI-2 §1).
   const replyLocked = composeLocked || isTeamupMail(message);
+  const refusal = isTeamupMail(message) ? teamupRefusal : undefined;
+  const refusalID = useId();
   const actionItems: MenuItem[] = [
-    {id: "reply", label: "Reply", icon: "reply", disabled: replyLocked},
-    {id: "reply-all", label: "Reply all", icon: "replyAll", disabled: replyLocked},
+    {id: "reply", label: "Reply", icon: "reply", disabled: replyLocked, description: refusal},
+    {id: "reply-all", label: "Reply all", icon: "replyAll", disabled: replyLocked, description: refusal},
     ...(reactionUI.openPicker ? [{id: "react", label: "Add reaction", icon: "smile" as const, disabled: reactionUI.pending}] : []),
     {id: "copy", label: "Copy text", icon: "copy"}];
   const selectAction = (id: string) => {
@@ -104,15 +110,15 @@ export function MessageRow({message, senderName, recipientNames, continued, time
         <time dateTime={message.created_at} title={fullTime}>{time}</time>
         {message.priority === "urgent" && <Badge tone="danger">Urgent</Badge>}
         {message.priority === "low" && <Badge tone="neutral">Low</Badge>}
-        {lowUnread && <span className="low-explanation">Shown on your next read or wake.</span>}
       </div>
       <div className="actions-anchor" ref={actionsAnchor}>
         <OverflowActions label="Message actions" items={actionItems} onSelect={selectAction}>
           {reactionUI.addButton}
-          <IconButton className="actions-toggle" icon="reply" label="Reply" disabled={replyLocked} onClick={() => onReply(message, false)} />
-          <IconButton className="actions-toggle" icon="replyAll" label="Reply all" disabled={replyLocked} onClick={() => onReply(message, true)} />
+          <IconButton className="actions-toggle" icon="reply" label="Reply" disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, false)} />
+          <IconButton className="actions-toggle" icon="replyAll" label="Reply all" disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, true)} />
           <IconButton className="actions-toggle" icon="copy" label="Copy message" onClick={() => void copy()} />
         </OverflowActions>
+        {refusal && <span id={refusalID} className="visually-hidden" aria-hidden="true">{refusal}</span>}
         {copied && <span role="status">{copied}</span>}
       </div>
       <span className="recipients"><span className="recipient-address" title={recipientNames}><span aria-hidden="true">→ </span><span className="visually-hidden">to </span><TruncatedText text={recipientNames || "no recipients"} /></span>
@@ -133,8 +139,14 @@ export function MessageRow({message, senderName, recipientNames, continued, time
         else requestAnimationFrame(() => toggle.scrollIntoView({block: "nearest"}));
       }}>
       {expanded ? "Show less" : "Show more"}</Button>}
+    {message.regarding_message_id && onOpenRegarding && (regardingGone
+      ? <p className="regarding-gone">The original message isn't available.</p>
+      : <><Button variant="ghost" type="button" className="regarding-link" onClick={() => { setRegardingError(undefined); onOpenRegarding(message.regarding_message_id!).then(shown => { if (shown === false) setRegardingGone(true); }, cause => setRegardingError(failureText(cause))); }}>Open the message</Button>
+        {regardingError && <p className="regarding-gone" role="alert">{regardingError}</p>}</>)}
     {questions}
     {attachments}
+    {/* The end of the message for the Seen tracker; a folded message has none until it is expanded (W5-3). */}
+    {(!foldable || expanded) && <span className="seen-marker" aria-hidden="true" data-seen-id={message.id} />}
     {reactions ?? reactionUI.row}
     {receipts && <footer>{receipts}</footer>}
     {reactionUI.dialogs}
@@ -145,7 +157,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
 /** The quoted start of the message a reply answers, linked to it. */
 export function ReplyQuote({reply, onShowOriginal, label = "Reply to", mentionContext}: {reply: ReplyPreview; onShowOriginal?: () => void; label?: string;mentionContext?:MessageRowProps["mentionContext"]}) {
   const text = reply.state === "loading" ? "Loading the original message…"
-    : reply.state === "missing" ? "The original message no longer exists."
+    : reply.state === "missing" ? "The original message isn't available."
     : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}${reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount === 1 ? "" : "s"}` : ""}`;
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext

@@ -11,11 +11,23 @@ export function createMessageRequest(input: {channelID: string; recipients: stri
 /** The priorities a person can send with, and what each does for human senders (AT-39). */
 export type ComposerPriority = "low" | "normal" | "urgent";
 export const composerPriorities: ComposerPriority[] = ["low", "normal", "urgent"];
-export const priorityExplanations: Record<ComposerPriority, string> = {
-  low: "No immediate wake; seen on the next read or wake, or when its configured delay expires",
-  normal: "Wakes agents within about a minute",
-  urgent: "Wakes agents now, steering a busy turn where possible"
+/** What the room's running delays are (milliseconds); -1 for low means it never goes on its own. Absent until the configuration has loaded. */
+export interface PriorityDelays { normal_delay_ms: number; low_delay_ms: number }
+const delayText = (ms: number): string => {
+  const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  return ms % 60_000 === 0 ? unit(ms / 60_000, "minute") : unit(Math.ceil(ms / 1000), "second");
 };
+const delayedText = (ms: number): string => ms === 0 ? "Agents get it at once."
+  : `Agents get it after about ${delayText(ms)}, or sooner if other mail goes first; a busy agent gets it when its task ends.`;
+/** W5-8: what each priority does when it lands, from the room's running settings. */
+export function priorityExplanation(priority: ComposerPriority, delays?: PriorityDelays): string {
+  if (priority === "urgent") return "Agents get it at once; a busy agent gets it mid-task where its app allows.";
+  if (!delays) return "Agents get it after a wait, or sooner if other mail goes first.";
+  if (priority === "low" && delays.low_delay_ms === -1) return "Agents get it only together with other mail; it never goes on its own.";
+  return delayedText(priority === "low" ? delays.low_delay_ms : delays.normal_delay_ms);
+}
+/** The refusal shown wherever a person could try to answer Teamup (W5-6). */
+export const teamupRefusal = "Messages from Teamup can't be answered.";
 /**
  * The priority after a send settles: back to Normal only when the send
  * succeeded and the draft is still the one that was sent. A failure or a

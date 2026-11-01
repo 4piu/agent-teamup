@@ -139,7 +139,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     {results && count > 0 && <ol className="search-results ui-list" data-stale={stale} aria-busy={stale}>
       {results.messages.map((message) => {const activate=async()=>{
           setNotice(undefined);
-          if (await open(message) === false) setNotice("That message is no longer in the room.");
+          if (await open(message) === false) setNotice("This message isn't available.");
         };const sender=messageSenderName(message, memberByID);
         const excerpt=message.search_excerpt?.text??message.content.text;
         return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}

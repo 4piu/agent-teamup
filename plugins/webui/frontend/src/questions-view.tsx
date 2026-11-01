@@ -119,7 +119,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   };
   const show = async (message: Message) => {
     setNotice(undefined);
-    try { if (await open(message) === false) setNotice("That message is no longer in the room."); }
+    try { if (await open(message) === false) setNotice("This message isn't available."); }
     catch (cause) { setNotice(failureText(cause)); }
   };
   const switchTab = (next: Tab) => {

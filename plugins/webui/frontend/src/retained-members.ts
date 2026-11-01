@@ -1,7 +1,7 @@
 import {HTTPError} from "./transport";
 import type {Member, RoomSnapshot} from "./types";
 
-type Read = {attempts: number; pending: boolean; failedAt?: RoomSnapshot["live"]};
+type Read = {attempts: number; pending: boolean; done?: boolean; failedAt?: RoomSnapshot["live"]};
 
 /** R-14: snapshots deliberately omit dismissed recipients. Keep authoritative
  * member-route answers for this page, with four reads in flight and one retry
@@ -17,6 +17,10 @@ export class RetainedMembers {
     private readonly snapshot: () => RoomSnapshot | undefined) {}
 
   get(id: string): Member | undefined { return this.answers.get(id); }
+  /** True once a lookup for this member has answered or failed (W5-1); until then the page shows no ID for it. */
+  finished(id: string): boolean {
+    return this.answers.has(id) || this.reads.get(id)?.done === true;
+  }
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
@@ -66,6 +70,7 @@ export class RetainedMembers {
       }
     } finally {
       read.pending = false;
+      read.done = true;
       this.running--;
       for (const listener of this.listeners) listener();
       this.pump();

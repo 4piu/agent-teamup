@@ -69,7 +69,7 @@ export function ForYou({snapshot, feed, head, controller, memberByID, open, onCh
     <ol className="search-results ui-list">
       {results?.messages.map((message) => {const activate=async()=>{
           setNotice(undefined);
-          try { if (await open(message) === false) setNotice("That message is no longer in the room."); }
+          try { if (await open(message) === false) setNotice("This message isn't available."); }
           catch (cause) { setNotice(failureText(cause)); }
         };const sender=messageSenderName(message, memberByID);
         const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? "deleted channel";

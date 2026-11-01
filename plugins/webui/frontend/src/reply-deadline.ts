@@ -16,10 +16,27 @@ export function formatReplyDeadline(value: string, options: DeadlineFormatOption
   return `${date}, ${time}`;
 }
 
-/** Overdue is room-owned; a browser clock never changes a receipt. */
-export function replyRecipientState(entry: ReadState, recipientKind?: Member["kind"], senderID?: string): string | undefined {
-  if (entry.member_id === senderID) return undefined;
-  if (entry.reply_state === "replied") return "Replied";
-  if (recipientKind === "agent" && (entry.reply_state === "reminded" || entry.reply_state === "notified")) return "Overdue";
-  return undefined;
+/** One recipient's read-state row: a main label and at most one second badge (P7 R-27, W5-1). */
+export interface RecipientLabel {main: "Removed" | "Replied" | "Seen" | "Sent"; badge?: "Overdue" | "Withdrawn"}
+
+/**
+ * Overdue is room-owned; a browser clock never changes a receipt. Overdue arises only for agent recipients,
+ * and a withdrawn question set shows Withdrawn, which wins over Overdue.
+ */
+export function recipientLabel(entry: ReadState | undefined, who: {dismissed: boolean; kind?: Member["kind"]; isSender: boolean; withdrawn: boolean}): RecipientLabel {
+  if (who.dismissed) return {main: "Removed"};
+  const replied = entry?.reply_state === "replied" && !who.isSender;
+  const main = replied ? "Replied" : entry?.seen_at ? "Seen" : "Sent";
+  if (replied) return {main};
+  if (who.withdrawn) return {main, badge: "Withdrawn"};
+  const late = who.kind === "agent" && !who.isSender && (entry?.reply_state === "reminded" || entry?.reply_state === "notified");
+  return late ? {main, badge: "Overdue"} : {main};
+}
+
+/** The footer button's text: who has seen it, then how many are overdue (W5-2). */
+export function receiptSummary(labels: RecipientLabel[], names: string[]): string {
+  const seen = labels.flatMap((label, index) => label.main === "Seen" || label.main === "Replied" ? [names[index]] : []);
+  const overdue = labels.filter((label) => label.badge === "Overdue").length;
+  const head = seen.length === 0 ? "Sent" : seen.length === 1 ? `Seen by ${seen[0]}` : `Seen by ${seen.length}`;
+  return overdue > 0 ? `${head} · ${overdue} overdue` : head;
 }

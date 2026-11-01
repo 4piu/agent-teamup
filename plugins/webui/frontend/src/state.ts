@@ -733,6 +733,16 @@ export class RoomController {
     return {max_attachment_bytes, max_message_attachments, max_message_bytes};
   }
 
+  /** The running wake delays for normal and low mail (W5-8); throws when the room doesn't give valid ones. */
+  async priorityDelays(): Promise<import("./composition").PriorityDelays> {
+    const config = await this.transport.fetchJSON<import("./types").ConfigDocument>("/api/v1/config");
+    const running = (key: string): unknown => Array.isArray(config?.entries) ? config.entries.find(entry => entry?.key === key)?.running : undefined;
+    const normal_delay_ms = running("normal_delay_ms"), low_delay_ms = running("low_delay_ms");
+    if (typeof normal_delay_ms !== "number" || !Number.isSafeInteger(normal_delay_ms) || normal_delay_ms < 0 ||
+      typeof low_delay_ms !== "number" || !Number.isSafeInteger(low_delay_ms) || low_delay_ms < -1) throw new Error("The room did not provide valid delays.");
+    return {normal_delay_ms, low_delay_ms};
+  }
+
   async listAttachments(order: "size" | "newest", channelID?: string, cursor?: string, limit = 50): Promise<AttachmentPage> {
     const query = new URLSearchParams({order, limit: String(limit)});
     if (channelID) query.set("channel_id", channelID);

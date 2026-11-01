@@ -3,10 +3,10 @@ import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import {useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
-import {PriorityField} from "./priority-field";
+import {PriorityField, usePriorityDelays} from "./priority-field";
 import {DragHandle, OrderNotice, ReorderActions, useReorder, useSidebarOrder} from "./sidebar-order-ui";
 import {effectiveOrder} from "./sidebar-order";
-import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, type ComposerPriority, readReceipts, replyRecipients, sameRecipients, unreadFor} from "./composition";
+import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, teamupRefusal, type ComposerPriority, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRow} from "./member-row";
 import {WorkerRemovalArea} from "./worker-ui";
 import type {Member, Message, MessageCreateRequest, ReadState, RoomView, UnreadEntry} from "./types";
@@ -44,11 +44,12 @@ import {PanelResizer, usePanelWidths} from "./resizer";
 import "./tokens.css";
 import "./accent-presets.css";
 import "./styles.css";
-import {Button, Input, Menu, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
+import {Badge, Button, Input, Menu, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
-import {replyRecipientState} from "./reply-deadline";
+import {useSeenTracker} from "./seen-tracker";
+import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
@@ -138,8 +139,6 @@ export function App({controller, browserAccess}: AppProps) {
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const visible = useDocumentVisible();
   const membersVisible = useMembersPaneVisible(rosterOpen) && visible;
-  // Acknowledge on presentation: what this view rendered while visible.
-  useEffect(() => { if (visible && !crossView) void controller.markPresentedSeen(room.messages.map((message) => message.id)); }, [controller, room.messages, visible, crossView]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -176,7 +175,7 @@ export function App({controller, browserAccess}: AppProps) {
   const [retainedRevision, setRetainedRevision] = useState(0);
   useEffect(() => retained.subscribe(() => setRetainedRevision(value => value + 1)), [retained]);
   useEffect(() => {
-    const ids = room.messages.flatMap(message => (message.read_state ?? []).map(entry => entry.member_id));
+    const ids = room.messages.flatMap(message => [...message.recipient_member_ids, ...(message.read_state ?? []).map(entry => entry.member_id)]);
     for (const id of ids) retainedIDs.add(id);
     retained.ensure(ids);
   }, [retained, retainedIDs, room.messages, snapshot]);
@@ -207,6 +206,10 @@ export function App({controller, browserAccess}: AppProps) {
     void controller.selectChannel(fallback.id);
   }, [controller, snapshot, selected, channels]);
   const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
+  // Seen (W5-3): a message is Seen only after its end has been in view for 1 s in a visible, focused tab.
+  const unreadByID = useMemo(() => new Map(room.messages.map(message => [message.id, unreadFor(message, snapshot?.caller.member_id)])), [room.messages, snapshot?.caller.member_id]);
+  useSeenTracker({scroller: scroll.scrollerRef, enabled: !crossView && Boolean(snapshot?.caller.member_id), channelID: selected?.id,
+    isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: unreadByID});
   preserveComposerLayout.current = scroll.preserveLayout;
   const historyScroll = useHistoryOnScroll();
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
@@ -303,6 +306,7 @@ export function App({controller, browserAccess}: AppProps) {
   const theme = useTheme();
   const accent = useAccent();
   const attachmentPolicy = useAttachmentLimits(controller, room.connection);
+  const priorityDelays = usePriorityDelays(controller, room.connection);
   const panels = usePanelWidths();
   // Brings a message into view, loading older history until it is there,
   // then moves focus to it and marks it briefly.
@@ -326,6 +330,12 @@ export function App({controller, browserAccess}: AppProps) {
     if (request !== messageNavigation.current) return undefined;
     if (shown) { setSearchOpen(false); setView("channel"); }
     return shown;
+  };
+  // Teamup mail's "Open the message" (W5-5): read the original, then open it in its channel as For you does; false when it can't be read.
+  const openRegarding = async (messageID: string): Promise<boolean | undefined> => {
+    const original = await controller.message(messageID);
+    if (!original) return false;
+    return openSearchResult(original);
   };
   const openAttachmentMessage = async (entry: AttachmentEntry): Promise<boolean | undefined> => {
     const shown = await openSearchResult({id: entry.message_id, channel_id: entry.channel_id});
@@ -429,7 +439,7 @@ export function App({controller, browserAccess}: AppProps) {
 
   const prepareReply = (message: Message, all: boolean) => {
     if (!snapshot || composeLocked) return;
-    if (isTeamupMail(message)) { setComposeError("Messages from Teamup can\'t be answered."); return; }
+    if (isTeamupMail(message)) { setComposeError(teamupRefusal); return; }
     markDraft();
     const reply = replyRecipients(message, snapshot, all);
     // "*" is Everyone in the channel: its audience, shown as the one aggregate pill.
@@ -546,7 +556,7 @@ export function App({controller, browserAccess}: AppProps) {
               </span>
           </Button>
           {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <Button variant="ghost" type="button" className="unread-badge channel-unread-action"
-            aria-label={`Jump to first unread in # ${channel.name}: ${room.inbox?.byChannel[channel.id]} unread messages`}
+            aria-label={`Jump to first unread in ${channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`}: ${room.inbox?.byChannel[channel.id]} unread messages`}
             onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</Button>}
           {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
           <ChannelRowEdit name={channel.name} current={view === "channel" && channel.id === selected?.id} administrator={Boolean(permissions?.roomAdministration)}
@@ -642,14 +652,15 @@ export function App({controller, browserAccess}: AppProps) {
                   continued={continued} time={formatTime(message.created_at)} fullTime={fullTime(message.created_at)}
                   reply={message.reply_to_message_id ? replyPreviews.get(message.reply_to_message_id) : undefined}
                   onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
-                  receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} hideMemberID={receiptDisplay.hideOwn ? snapshot?.caller.member_id : undefined} />}
+                  receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} hideMemberID={receiptDisplay.hideOwn ? snapshot?.caller.member_id : undefined}
+                    lookupPending={id => !memberByID.has(id) && !retained.finished(id)} />}
                   attachments={<AttachmentItems items={message.attachments ?? []} controller={controller} owner={snapshot?.caller.role === "operator"} />}
                   reactionController={controller}
                   reactionsArchived={channelArchived(message.channel_id)}
                   questions={message.question_batch && questionStore && snapshot?.caller.member_id ? <QuestionForm message={controller.currentQuestion(message)} viewerID={snapshot.caller.member_id}
                     channelArchived={channelArchived(message.channel_id)} names={(id) => memberName(memberByID, id)} controller={controller} store={questionStore} variant="inline"
                     openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} /> : undefined}
-                  lowUnread={message.priority === "low" && unreadFor(message, snapshot?.caller.member_id ?? "")}
+                  onOpenRegarding={openRegarding}
                   composeLocked={composeLocked} onReply={prepareReply} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
               </li>;
             })}</ol>}
@@ -662,7 +673,8 @@ export function App({controller, browserAccess}: AppProps) {
       </div>
       <p className="visually-hidden" role="status" aria-live="polite">{scroll.announcement}</p>
 
-      {snapshot && selected && <form className="composer" aria-labelledby="composer-heading" onSubmit={submit}
+      {snapshot && selected?.kind === "private_mail" && <p className="composer-closed" role="note">{teamupRefusal}</p>}
+      {snapshot && selected && selected.kind !== "private_mail" && <form className="composer" aria-labelledby="composer-heading" onSubmit={submit}
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
         onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); changeFiles([...files, ...Array.from(event.dataTransfer.files)]); } }}>
         <div className="composer-heading"><h2 id="composer-heading" className="visually-hidden">Compose in # {selected.name}</h2>
@@ -694,7 +706,7 @@ export function App({controller, browserAccess}: AppProps) {
           channelID={selected.id} channelName={selected.name} locked={composeLocked} members={activeRecipientMembers}
           recipients={recipients} audience={channelAudience} trigger={recipientPickerRef} composer={composerRef} heading={messagesHeadingRef}
           onSelect={(ids, everyone) => {markAddressing();setRecipientError(0);setRecipientsAggregate(everyone);setRecipients(current => [...current, ...ids.filter(id => !current.includes(id))]);}} />
-        <PriorityField value={priority} disabled={composeLocked} onChange={(next) => { markAddressing(); setPriority(next); }} />
+        <PriorityField value={priority} disabled={composeLocked} delays={priorityDelays} onChange={(next) => { markAddressing(); setPriority(next); }} />
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
           {unavailableRecipients.map((memberID) => <label key={memberID}><Input type="checkbox" disabled={composeLocked} checked onChange={() => { setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
@@ -901,33 +913,44 @@ function useDocumentVisible(): boolean {
   return visible;
 }
 
-// ReadReceipts (contract UI-2 §2): the footer is one line, "Seen by N", with a stack of up to three pictures. It opens the names and
-// times, in a popover (a sheet on a phone). Entries that closed unread keep their warning on the same line.
-export function ReadReceipts({message, memberByID, showReceipts = true, hideMemberID, now}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean; hideMemberID?: string; now?: number}) {
+// ReadReceipts (W-5, W5-1 and W5-2): the footer is one button, "Seen by N" or "Sent", with a stack of up to three pictures. It opens one row
+// per recipient, in order, each with its main label and at most one second badge. Entries that closed unread keep their warning on the same line.
+export function ReadReceipts({message, memberByID, showReceipts = true, hideMemberID, lookupPending}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean; hideMemberID?: string; lookupPending?: (id: string) => boolean}) {
   const narrow = useNarrow();
   const [sheet, setSheet] = useState(false);
-  const removed = (entry: ReadState) => memberByID.get(entry.member_id)?.membership === "dismissed";
-  const closed = (message.read_state ?? []).filter(removed);
-  const deadlineState = (entry: ReadState) => replyRecipientState(entry, memberByID.get(entry.member_id)?.kind, message.sender_member_id);
-  const visible = readReceipts(message).seen.filter(entry => memberByID.has(entry.member_id) && !removed(entry));
-  for (const entry of message.read_state ?? []) {
-    if (memberByID.has(entry.member_id) && !removed(entry) && deadlineState(entry) !== undefined && !visible.some(person => person.member_id === entry.member_id)) visible.push(entry);
+  const states = message.read_state ?? [];
+  if (states.length === 0 || message.recipient_member_ids.some(id => lookupPending?.(id))) return null;
+  const withdrawnID = message.question_batch?.state === "withdrawn" ? message.question_batch.answerer_member_id : undefined;
+  const rows = message.recipient_member_ids.map(id => {
+    const member = memberByID.get(id);
+    return {id, label: recipientLabel(states.find(entry => entry.member_id === id), {dismissed: member?.membership === "dismissed", kind: member?.kind,
+      isSender: id === message.sender_member_id, withdrawn: id === withdrawnID}), at: undefined as string | null | undefined};
+  });
+  for (const row of rows) {
+    const entry = states.find(item => item.member_id === row.id);
+    row.at = row.label.main === "Replied" ? entry?.replied_at : row.label.main === "Seen" ? entry?.seen_at : undefined;
   }
-  const people = visible.map(entry => ({id: entry.member_id, state: deadlineState(entry) ?? "Seen", at: entry.seen_at,
-    deadlineState: deadlineState(entry)}))
-    .filter((entry) => entry.id !== hideMemberID && (showReceipts || entry.deadlineState !== undefined));
+  const closed = rows.filter(row => row.label.main === "Removed");
+  const people = rows.filter(row => row.id !== hideMemberID && (showReceipts || row.label.main === "Replied" || row.label.badge !== undefined));
   if (people.length === 0 && closed.length === 0) return null;
-  const label = people.length === 1 ? `Seen by ${memberName(memberByID, people[0].id)}` : `Seen by ${people.length}`;
-  const list = <ul className="receipt-list">{people.map((entry) => <li key={entry.id}><Avatar memberID={entry.id} size={20} /><span className="receipt-name">{memberName(memberByID, entry.id)}</span>
-    <span className="receipt-when">{entry.state}{entry.at ? <> · <Time value={entry.at} /></> : null}</span></li>)}</ul>;
+  const label = receiptSummary(people.map(row => row.label), people.map(row => memberName(memberByID, row.id)));
+  const list = <ReceiptList rows={people} memberByID={memberByID} />;
+  const seenPeople = people.filter(row => row.label.main === "Seen" || row.label.main === "Replied");
   const trigger = <Button variant="ghost" size="sm" className="receipt-trigger" aria-label={`${label}; show who`} onClick={narrow ? () => setSheet(true) : undefined}>
-    <span className="avatar-stack" aria-hidden="true">{people.slice(0, 3).map((entry) => <Avatar key={entry.id} memberID={entry.id} size={20} />)}</span><span>{label}</span></Button>;
+    <span className="avatar-stack" aria-hidden="true">{seenPeople.slice(0, 3).map(row => <Avatar key={row.id} memberID={row.id} size={20} />)}</span><span>{label}</span></Button>;
   return <div className="read-state" aria-label="Read state">
     {people.length > 0 && (narrow
       ? <>{trigger}{sheet && <Sheet title="Seen by" onClose={() => setSheet(false)}>{list}</Sheet>}</>
       : <Popover label="Who has seen this message" trigger={trigger}>{list}</Popover>)}
-    {closed.map((entry) => <span key={entry.member_id} className="read-closed">⚠ {memberName(memberByID, entry.member_id)}: Removed</span>)}
+    {closed.map(row => <span key={row.id} className="read-closed">⚠ {memberName(memberByID, row.id)}: Removed</span>)}
   </div>;
+}
+
+/** The read-state list: one row per recipient, in order, each with its main label and at most one second badge (W5-1). */
+export function ReceiptList({rows, memberByID}: {rows: {id: string; label: RecipientLabel; at?: string | null}[]; memberByID: Map<string, Member>}) {
+  return <ul className="receipt-list">{rows.map(row => <li key={row.id}><Avatar memberID={row.id} size={20} /><span className="receipt-name">{memberName(memberByID, row.id)}</span>
+    <span className="receipt-when">{row.label.main}{row.at ? <> · <Time value={row.at} /></> : null}</span>
+    {row.label.badge && <Badge tone={row.label.badge === "Overdue" ? "warning" : "neutral"}>{row.label.badge}</Badge>}</li>)}</ul>;
 }
 
 /**
