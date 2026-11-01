@@ -170,3 +170,19 @@ export function useConversationScroll(messages: Message[], change: MessageChange
 
   return {scrollerRef, onScroll, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout};
 }
+
+/**
+ * W5-3: a message just revealed by an open (For you, Search, Teamup mail) can end up outside the view when the conversation changes size
+ * right after (the composer appears), which would leave its end unseen. Centers it again for up to `frames` frames while it is outside
+ * the view; never a message taller than the view, and never once `current` says another navigation started.
+ */
+export function keepRevealed(article: HTMLElement, scroller: HTMLElement, current: () => boolean, frames = 30,
+  next: (callback: () => void) => unknown = (callback) => requestAnimationFrame(callback)): void {
+  if (frames <= 0) return;
+  next(() => {
+    if (!current() || !article.isConnected) return;
+    const box = article.getBoundingClientRect(), view = scroller.getBoundingClientRect();
+    if ((box.bottom > view.bottom || box.top < view.top) && box.height <= view.height) article.scrollIntoView({block: "center"});
+    keepRevealed(article, scroller, current, frames - 1, next);
+  });
+}

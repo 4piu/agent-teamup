@@ -1,6 +1,6 @@
 import {RecipientPicker} from "./recipient-picker";
 import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {useConversationScroll} from "./conversation-scroll";
+import {keepRevealed, useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField, usePriorityDelays} from "./priority-field";
@@ -361,12 +361,14 @@ export function App({controller, browserAccess}: AppProps) {
     // as long as the message is still in the loaded history.
     const reveal = () => {
       if (request !== messageNavigation.current) return;
-      const article = scroll.scrollerRef.current?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(messageID)}"] article`);
-      if (!article) { if (controller.current().messages.some((message) => message.id === messageID)) requestAnimationFrame(reveal); return; }
+      const scroller = scroll.scrollerRef.current;
+      const article = scroller?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(messageID)}"] article`);
+      if (!article || !scroller) { if (controller.current().messages.some((message) => message.id === messageID)) requestAnimationFrame(reveal); return; }
       article.scrollIntoView({block: "center"});
       article.focus({preventScroll: true});
       article.dataset.highlight = "true";
       window.setTimeout(() => { delete article.dataset.highlight; }, 2000);
+      keepRevealed(article, scroller, () => request === messageNavigation.current);
     };
     requestAnimationFrame(reveal);
     return true;
