@@ -192,6 +192,16 @@ for (const surface of surfaces) for (const theme of themes) {
     if (surface.id === "roster") await info.attach("mailbox-calls", {
       body: JSON.stringify(await (await page.request.get(`${mock}/test/mailbox-calls`)).json()), contentType: "application/json"
     });
+    if (surface.id === "emoji-picker" && page.viewportSize()!.width === 1440 && page.viewportSize()!.height === 900) {
+      // W5-T9/W5-9: collision handling must keep the picker in its message column.
+      const picker = page.getByRole("dialog", {name: "Reactions", exact: true});
+      const pane = (await page.locator("#message-scroller").boundingBox())!;
+      const box = (await picker.boundingBox())!;
+      await info.attach("W5-T9-geometry", {body: JSON.stringify({pane, picker: box}), contentType: "application/json"});
+      expect(box.x, "W5-T9: picker left stays inside message pane").toBeGreaterThanOrEqual(pane.x);
+      expect(box.x + box.width, "W5-T9: picker right stays inside message pane").toBeLessThanOrEqual(pane.x + pane.width);
+      await expect(picker).toBeInViewport({ratio: 1});
+    }
     const tag = `${info.project.name}-${theme}-${surface.id}`;
     mkdirSync(`${out}/shots`, {recursive: true});
     mkdirSync(`${out}/findings`, {recursive: true});
