@@ -85,7 +85,7 @@ test("ordinary entry stays at latest; badge reveals an older exact boundary desp
   expect(await page.locator(".composer-reply").textContent()).toBe(reply);
   expect(await page.locator(".recipient-chips").textContent()).toBe(recipients);
   await settleSeen(page);
-  await article(page, "unread_80").scrollIntoViewIfNeeded();
+  await readMessageEnd(page, row(page, "unread_60"));
   await settleSeen(page);
   await channels(page);
   await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
@@ -240,7 +240,7 @@ test("an arrival during held paging cannot erase the captured boundary even when
     await expect(row(page, "refresh_during_page")).toHaveCount(1);
     await exactRows(1);
     await settleSeen(page);
-    await article(page, "unread_80").scrollIntoViewIfNeeded();
+    await readMessageEnd(page, row(page, "unread_60"));
     await settleSeen(page);
     await channels(page);
     await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
@@ -323,6 +323,7 @@ test("reach hides the banner but retains the divider until explicit latest or le
   await page.getByRole("button", {name: "Jump to latest", exact: true}).click();
   await expect(article(page, "unread_80")).toBeInViewport();
   await expect(page.locator(".unread-divider")).toHaveCount(0);
+  await readMessageEnd(page, row(page, "unread_60"));
   await settleSeen(page);
   await channels(page); await page.getByRole("button", {name: "For you", exact: true}).click();
   await channels(page); await page.locator(".channel-button").filter({hasText: "# global"}).click();
