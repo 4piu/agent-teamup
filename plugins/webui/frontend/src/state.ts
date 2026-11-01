@@ -131,6 +131,7 @@ export class RoomController {
   private readonly staleReads = new Map<string, () => Promise<unknown>>();
   // Messages whose read mark did not save, so Try again sends the same ones.
   private readonly unsavedReadMarks = new Set<string>();
+  private resendingReadMarks = false;
   private channelRequest = 0;
   private pagingError?: string;
   private pagingErrorDismissed = false;
@@ -844,6 +845,7 @@ export class RoomController {
       opened = true;
       this.retry = 0;
       this.patch({connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
+      void this.resendReadMarks();
       this.finishUserRetry(generation);
     };
     source.addEventListener("connection.closed", (event) => {
@@ -866,10 +868,12 @@ export class RoomController {
           if (!Number.isSafeInteger(live.cursor)) throw new Error();
           this.pendingReset = {live, cursor: live.cursor!};
           this.patch({connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
+          void this.resendReadMarks();
           void this.resynchronize("refresh");
           return;
         }
         this.patch({live, connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
+        void this.resendReadMarks();
         this.finishUserRetry(generation);
       } catch {
         this.failUserRetry(generation, "response");
@@ -1240,6 +1244,8 @@ export class RoomController {
         const inbox = await this.readInbox(memberID);
         if (this.stopped) return;
         this.patch({inbox});
+        // W5-10: a channel entered before the inbox loaded gets its unread entry now; Seen-on-load no longer does it for us.
+        if (this.state.selectedChannelID) this.captureUnreadEntry(this.state.selectedChannelID);
         this.readSucceeded("inbox");
       } while (this.inboxStale);
     } catch (error) {
@@ -1295,9 +1301,28 @@ export class RoomController {
       catch (error) {
         // The entries stay unread. The screen says so, and Try again sends these same ones.
         for (const id of batch) this.unsavedReadMarks.add(id);
-        this.showReadMarks(failureText(error));
+        // W5-11: an unreachable room says nothing here; the marks go out again once it is connected. A refusal is said at once.
+        if (connectionIssue(error) === "response") this.showReadMarks(failureText(error));
       }
     }
+  }
+
+  /** W5-11: after a reconnect, sends the unsaved read marks again without showing "Trying again…". */
+  private async resendReadMarks(): Promise<void> {
+    const memberID = this.state.snapshot?.caller.member_id;
+    if (!memberID || this.unsavedReadMarks.size === 0 || this.resendingReadMarks || this.state.readMarks?.retrying) return;
+    this.resendingReadMarks = true;
+    let refused: string | undefined;
+    try {
+      const ids = [...this.unsavedReadMarks];
+      for (let index = 0; index < ids.length; index += seenBatchSize) {
+        const batch = ids.slice(index, index + seenBatchSize);
+        try { await this.markSeen(memberID, batch); for (const id of batch) this.unsavedReadMarks.delete(id); }
+        catch (error) { if (connectionIssue(error) === "response") refused = failureText(error); }
+      }
+      if (this.unsavedReadMarks.size === 0) this.showReadMarks();
+      else if (refused !== undefined) this.showReadMarks(refused);
+    } finally { this.resendingReadMarks = false; }
   }
 
   /** Sends the read marks that did not save, once more, in the same batches. */
