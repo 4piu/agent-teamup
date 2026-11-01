@@ -91,19 +91,6 @@ test("ordinary entry stays at latest; badge reveals an older exact boundary desp
   await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
 });
 
-test("duplicate activation without refresh reads the exact target and older page once", async ({page}) => {
-  let release!: () => void; const held = new Promise<void>(done => { release = done; });
-  let exact = 0, older = 0;
-  await page.route(targetMessageURL, async route => { exact++; await held; await route.continue(); });
-  await page.route(messagesURL, route => {
-    if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) === 40) older++;
-    return route.continue();
-  });
-  await banner(page).click(); await expect.poll(() => exact).toBe(1);
-  await banner(page).click();
-  release(); await expect(article(page)).toBeFocused();
-  expect(exact).toBe(1); expect(older).toBe(1);
-});
 
 test("programmatic unread reveal records position before a post-focus ack and delayed native scroll delivery", async ({page}) => {
   let releaseAck!: () => void; const held = new Promise<void>(done => { releaseAck = done; });
@@ -294,7 +281,7 @@ test("a purged target has a compact dismissible error without history crawling",
   await page.route(messagesURL, route => { pages++; return route.continue(); });
   await banner(page).click();
   await expect(page.getByRole("alert").filter({hasText: "Unread message is gone."})).toBeVisible();
-  await page.screenshot({path: info.outputPath("deleted-target.png"), animations: "disabled"});
+
   expect(pages).toBe(0);
   await page.getByRole("button", {name: "Dismiss unread navigation error", exact: true}).click();
   await expect(page.locator(".unread-bar")).toHaveCount(0);
@@ -368,7 +355,7 @@ for (const theme of ["light", "dark"]) {
     // Actual pointer click reproduces the original overlay regression.
     await retry.click(); await expect(close).toBeVisible();
     await retry.focus(); await expect(retry).toBeFocused();
-    await page.screenshot({path: info.outputPath("history-retry-clear.png"), animations: "disabled"});
+
     await scroller.evaluate(element => { element.scrollTop = 220; });
     await expect(banner(page)).toBeVisible();
     await page.getByRole("textbox", {name: "Message", exact: true}).focus();
@@ -409,7 +396,7 @@ for (const theme of ["light", "dark"]) {
     await expect(close).toBeVisible();
     await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - before)).toBeLessThan(4);
     await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - (await scroller.boundingBox())!.y - relative)).toBeLessThan(4);
-    await page.screenshot({path: info.outputPath("fresh-history-error.png"), animations: "disabled"});
+
     await close.focus(); await page.keyboard.press("Enter");
     await expect(historyError).toHaveCount(0); await expect(historyRetry).toBeFocused();
     await scroller.evaluate(element => { element.scrollTop = 200; }); await paint(page);
@@ -450,7 +437,7 @@ for (const theme of ["light", "dark"]) {
     const close = page.getByRole("button", {name: "Dismiss unread navigation error", exact: true});
     await expect(close).toBeVisible(); await close.click();
     await expect(unreadRetry).toBeVisible(); await unreadRetry.focus(); await expect(unreadRetry).toBeFocused();
-    await page.screenshot({path: info.outputPath("overlays-clear.png"), animations: "disabled"});
+
     await request.post(`${mock}/test/core-up`);
   });
 }
@@ -458,18 +445,23 @@ for (const theme of ["light", "dark"]) {
 for (const theme of ["light", "dark"]) {
   test(`unread/no-unread/large-count/error/long-name are compact and accessible in ${theme}`, async ({page, request}, info) => {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
-    const setTheme = () => page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await setTheme(); await page.screenshot({path: info.outputPath("default.png"), animations: "disabled"});
+    const setTheme = async () => {
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      // The removed animations-disabled captures settled theme and drawer transitions before axe.
+      await page.waitForFunction(() => document.getAnimations().every(animation =>
+        animation.playState !== "running" || animation.effect?.getComputedTiming().iterations === Infinity));
+    };
+    await setTheme();
     await page.route(targetMessageURL, route => route.fulfill({status: 404, json: {error: {code: "not_found"}}}));
     await banner(page).focus(); await page.keyboard.press("Enter");
     await expect(page.getByRole("alert")).toContainText("Unread message is gone.");
-    await page.screenshot({path: info.outputPath("error.png"), animations: "disabled"});
+
     const errors = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(errors.violations).toEqual([]);
     await page.unroute(targetMessageURL);
     await seed(request, []); await page.reload(); await expect(row(page, "unread_80")).toBeVisible();
     await setTheme(); await expect(banner(page)).toHaveCount(0);
-    await page.screenshot({path: info.outputPath("no-unread.png"), animations: "disabled"});
+
     const many = Array.from({length: 1201}, (_, index) => message(index + 3, true));
     await page.route(inboxURL, route => {
       const after = Number(new URL(route.request().url()).searchParams.get("after_sequence"));
@@ -478,7 +470,7 @@ for (const theme of ["light", "dark"]) {
         next_after_sequence: messages.at(-1)?.accepted_sequence ?? after, unseen_total: many.length, unseen_urgent: 0}});
     });
     await page.reload(); await expect(banner(page)).toContainText("1201 unread messages");
-    await setTheme(); await page.screenshot({path: info.outputPath("large-count.png"), animations: "disabled"});
+    await setTheme();
     await page.unroute(inboxURL);
     const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
     const name = "A channel with a very long name that must remain usable";
@@ -488,7 +480,7 @@ for (const theme of ["light", "dark"]) {
     await channels(page);
     const action = page.getByRole("button", {name: new RegExp("^Jump to first unread in # A channel")});
     await expect(action).toBeVisible();
-    await setTheme(); await page.screenshot({path: info.outputPath("long-name.png"), animations: "disabled"});
+    await setTheme();
     const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });

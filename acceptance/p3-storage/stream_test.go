@@ -348,12 +348,12 @@ func TestD3CursorEdges(t *testing.T) {
 	}
 }
 
-// D4: with the room gone, a real connector retries at 250 ms, doubling, capped
-// at 10 s. A listener on the room's socket path records every attempt.
+// D4: with the room gone, a real connector retries at 1 s, doubling, capped
+// at 30 s. A listener on the room's socket path records every attempt.
 func TestD4ReconnectBackoff(t *testing.T) {
 	f := newFixture(t)
 	f.up()
-	// The heartbeat (timeout/3) must fall outside the 55 s window: 600 000 ms
+	// The heartbeat (timeout/3) must fall outside the 100 s window: 600 000 ms
 	// makes it 200 s (A12). The setting is applied before the connector starts.
 	f.setConnectionTimeout(f.sender(), 600000)
 	host := f.startClaude("d4d4d4d4-1111-4222-8333-944455566677")
@@ -397,7 +397,7 @@ func TestD4ReconnectBackoff(t *testing.T) {
 			_ = c.Close()
 		}
 	}()
-	time.Sleep(55 * time.Second)
+	time.Sleep(100 * time.Second)
 	mu.Lock()
 	cutoff := time.Now()
 	mu.Unlock()
@@ -418,8 +418,8 @@ func TestD4ReconnectBackoff(t *testing.T) {
 		gaps = append(gaps, attempts[i].Sub(attempts[i-1]))
 	}
 	t.Logf("%d dials, %d attempts; attempt gaps (ms): %v; raw dial offsets (ms): %v", len(stamps), len(attempts), gapsMS(gaps), offsetsMS(stamps))
-	if len(gaps) < 8 {
-		t.Fatalf("only %d reconnect attempts in 55 s (gaps %v), want at least 9", len(attempts), gapsMS(gaps))
+	if len(gaps) < 7 {
+		t.Fatalf("only %d reconnect attempts in 100 s (gaps %v), want at least 8", len(attempts), gapsMS(gaps))
 	}
 	if reason := backoffViolation(gaps); reason != "" {
 		t.Fatalf("%s; gaps (ms) %v", reason, gapsMS(gaps))
@@ -434,42 +434,23 @@ func gapsMS(gaps []time.Duration) []int {
 	return out
 }
 
-// dialsPerAttempt is source-backed (developer fact, base 15ac914f): while the
-// room socket is down, one reconnect-loop pass makes two failed dials, the
-// event stream and then the bootstrap, before the backoff sleep.
-const dialsPerAttempt = 2
-
-// groupAttempts turns raw dial times into attempt times. The observation ends
-// at cutoff but dials keep being recorded for a grace second, so an attempt that
-// straddled the cutoff is seen complete. Dials are grouped by the fixed count
-// only: every group whose first dial is at or before the cutoff must be two
-// dials less than 100 ms apart, with a gap of at least 100 ms to the next group;
-// anything else fails. Groups that start after the cutoff are not part of the
-// observation and are dropped. A counted group whose second dial fell after the
-// cutoff is reported as straddling it.
+// groupAttempts observes retry activity in the socket listener. A retry may
+// make any number of near-simultaneous requests; only gaps between bursts
+// matter. Half the minimum backoff separates distinct attempts, independent
+// of the connector's current number or order of HTTP requests.
 func groupAttempts(stamps []time.Time, cutoff time.Time) (attempts []time.Time, boundary string, err error) {
-	for i := 0; i < len(stamps); i += dialsPerAttempt {
-		if stamps[i].After(cutoff) {
+	for i, at := range stamps {
+		if i > 0 && at.Before(stamps[i-1]) {
+			return nil, "", fmt.Errorf("dial timestamps are out of order")
+		}
+		if at.After(cutoff) {
 			break
 		}
-		if i+1 >= len(stamps) {
-			return nil, "", fmt.Errorf("an incomplete group of 1 dial at dial %d, %s before the cutoff, still alone after the grace second", i+1, cutoff.Sub(stamps[i]))
+		if i == 0 || at.Sub(stamps[i-1]) >= 500*time.Millisecond {
+			attempts = append(attempts, at)
 		}
-		if d := stamps[i+1].Sub(stamps[i]); d > 100*time.Millisecond {
-			return nil, "", fmt.Errorf("dials %d and %d are %s apart: not one attempt of %d dials", i+1, i+2, d, dialsPerAttempt)
-		}
-		if i+2 < len(stamps) {
-			if d := stamps[i+2].Sub(stamps[i+1]); d < 100*time.Millisecond {
-				return nil, "", fmt.Errorf("dials %d and %d are %s apart: a group larger than %d dials", i+2, i+3, d, dialsPerAttempt)
-			}
-		}
-		if stamps[i+1].After(cutoff) {
-			boundary = fmt.Sprintf("attempt at dials %d-%d straddled the cutoff %s (dials %s and %s), completed during the grace second",
-				i+1, i+2, cutoff.Format("15:04:05.000000"), stamps[i].Format("15:04:05.000000"), stamps[i+1].Format("15:04:05.000000"))
-		}
-		attempts = append(attempts, stamps[i])
 	}
-	return attempts, boundary, nil
+	return attempts, "", nil
 }
 
 func offsetsMS(stamps []time.Time) []int {
@@ -480,17 +461,17 @@ func offsetsMS(stamps []time.Time) []int {
 	return out
 }
 
-// backoffViolation checks the gaps between consecutive attempts: 250 ms,
-// doubling, capped at 10 000 ms, each within 10 percent (contract D7, A11).
+// backoffViolation checks the current connector contract: 1 s doubling to
+// 30 s, preserving the timing tolerance of the real-connection case.
 func backoffViolation(gaps []time.Duration) string {
-	want := 250 * time.Millisecond
+	want := time.Second
 	for i, g := range gaps {
 		lo, hi := want-want/10, want+want/10
 		if g < lo || g > hi {
 			return sprintf("gap %d is %s, want %s (+-10%%)", i+1, g, want)
 		}
-		if want *= 2; want > 10*time.Second {
-			want = 10 * time.Second
+		if want *= 2; want > 30*time.Second {
+			want = 30 * time.Second
 		}
 	}
 	return ""

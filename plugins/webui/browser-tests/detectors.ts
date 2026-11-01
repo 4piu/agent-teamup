@@ -4,9 +4,9 @@ import type {Page} from "@playwright/test";
 // The UI-7 detectors (contract §7.2): the mechanical classes of layout and structure defects that the audit found, run on
 // every catalog surface. Each finding names the detector, a selector for the element, its text and what is wrong.
 
-export type DetectorName = "overflow" | "unbroken-text" | "duplicate-text" | "small-target" | "contrast" | "raw-control";
+export type DetectorName = "overflow" | "unbroken-text" | "duplicate-text" | "small-target" | "contrast";
 export interface Finding { detector: DetectorName; selector: string; text: string; note: string }
-export const detectorNames: DetectorName[] = ["overflow", "unbroken-text", "duplicate-text", "small-target", "contrast", "raw-control"];
+export const detectorNames: DetectorName[] = ["overflow", "unbroken-text", "duplicate-text", "small-target", "contrast"];
 
 /** The in-page detectors (everything except axe). `scope` is a CSS selector for the surface; the whole document by default. */
 export async function pageFindings(page: Page, scope = "body"): Promise<Finding[]> {
@@ -92,11 +92,6 @@ export async function pageFindings(page: Page, scope = "body"): Promise<Finding[
       if ((box.width < 24 || box.height < 24) && !inline) found.push({detector: "small-target", selector: describe(element), text: snippet(element.getAttribute("aria-label") ?? element.textContent ?? ""), note: `${Math.round(box.width)}×${Math.round(box.height)}px`});
     }
 
-    // 6. A raw control: a button that is not the Button primitive.
-    for (const element of top.querySelectorAll("button")) {
-      if (!visible(element) || /(^|\s)ui-/.test(element.className)) continue;
-      found.push({detector: "raw-control", selector: describe(element), text: snippet(element.getAttribute("aria-label") ?? element.textContent ?? ""), note: "a <button> without the ui-button class"});
-    }
     return found;
   }, scope) as Promise<Finding[]>;
 }

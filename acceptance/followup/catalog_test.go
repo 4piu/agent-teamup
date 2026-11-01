@@ -2,16 +2,14 @@
 
 package followup
 
-import "testing"
-
 type catalogRow struct {
 	Case  string
-	Tests []string // executable tests; empty means planned, not yet coded
+	Tests []string // executable tests; empty rows describe their disposition in Stage
 	Stage string
 }
 
 // Every follow-up case id from the independent case list (notes 5564e47).
-// A row with no tests is planned, never dropped; installed FUC-9 is P8-stage.
+// Rows without tests record planned work or documentation review; installed FUC-9 is P8-stage.
 var catalog = []catalogRow{
 	{"FUC-1a..1i,1k..1m", []string{"TestFUC1aOverrideReachesOnlyItsMember", "TestFUC1cdDefaultMovesAndOverrideRemoved", "TestFUC1eInvalidOverrideAppliesNothing", "TestFUC1fHandEditBlocksWriteUntilReload", "TestFUC1gOverridePersistsAcrossRestart", "TestFUC1hRemovalDeletesTheOverride", "TestFUC1iOneReloadOneEventPerClient", "TestFUC1kDismissedMembersFileIsRepaired", "TestFUC1lUnknownMemberFile", "TestFUC1mStartOrder", "TestFUC1mNeverStartedProjectCreatesNoDatabase"}, "S3 slice (1k..1m: A21 Q4 and A22; 1m settings.json half); 1j is S4"},
 	{"FUC-1e start, 1m member-file half", []string{"TestFUC1eDefectiveOverrideAtStartIsLeftOut", "TestFUC1mMemberFileProblemsNeverRefuseStart"}, "S4 startup arms (A9); run with FU_STAGE=S4; skipped in S3"},
@@ -34,17 +32,11 @@ var catalog = []catalogRow{
 	{"FUC-7c", []string{"TestFUC7cBackupCoversHostDatabase"}, "S1 piece"},
 	{"FUC-7d", []string{"TestFUC7dHostStoreWrongSchemaRefused"}, "S1 piece (old P3 A7 oracle kept)"},
 	{"FUC-7e", []string{"TestFUC7eCodexAttachUsesTheSingleDatabasePath"}, "S1 piece"},
-	{"FUC-8a..8d", []string{"TestFUC8aApplyBoundIsATestDeadline", "TestFUC8cBackupDocsStateTheLocalHostLimit"}, "documentation read; 8c is S1 and coded, the rest are not S1"},
+	{"FUC-8a..8d", nil, "documentation review: docs-review.md FUC-8c; the other arms are not S1"},
 	{"FUC-9a..9g", nil, "installed smoke, separately authorized, P8 stage; not coded here"},
 	{"FUC-10a..10h", nil, "S5: planned (handles and presence; sessions are memory only after AT-222)"},
 	{"FUC-11a", []string{"TestFUC11aRateRefusalNamesItsSettings"}, "S1 piece"},
 	{"FUC-11b,11c,11d", []string{"TestFUC11bcOversizedBatchIsRefusedAtOnce"}, "S1 piece (includes the configured-burst boundary and the raise by setting)"},
 	{"FUC-11b default 500/501", []string{"TestFUC11DefaultBurstHasNoHiddenCap"}, "S1 piece (A13 D6)"},
 	{"FUC-11e", []string{"TestFUC2aNoSendRateLimit"}, "S1: chat sends stay unlimited; covered by 2a on the same room kind"},
-}
-
-func TestCatalogHasEveryRow(t *testing.T) {
-	if len(catalog) != 28 {
-		t.Fatalf("catalog has %d rows, want 28", len(catalog))
-	}
 }

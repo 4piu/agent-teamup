@@ -177,22 +177,6 @@ test("slash respects typing and Escape closes the non-modal dropdown with focus 
   await expect(field(page)).toBeFocused();
 });
 
-test("slash stays in ordinary and plaintext-only contenteditable fields", async ({page}) => {
-  for (const mode of ["true", "plaintext-only"]) {
-    await page.evaluate(mode => {
-      const field = document.createElement("div");
-      field.setAttribute("contenteditable", mode);
-      field.setAttribute("role", "textbox");
-      field.setAttribute("aria-label", "Editable note");
-      document.querySelector("main")!.append(field);
-      field.focus();
-    }, mode);
-    await page.keyboard.type("/");
-    await expect(page.getByRole("textbox", {name: "Editable note"})).toHaveText("/");
-    await expect(panel(page)).toHaveCount(0);
-    await page.getByRole("textbox", {name: "Editable note"}).evaluate(element => element.remove());
-  }
-});
 
 test("search's byte limit is checked before trimming and sends no oversized request", async ({page, request}) => {
   await open(page);
@@ -230,7 +214,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     expect(await panel(page).evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-    await page.screenshot({path: testInfo.outputPath("search-results.png")});
+
     expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   });
 }

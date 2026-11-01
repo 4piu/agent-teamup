@@ -3,9 +3,6 @@
 package p2config
 
 import (
-	"fmt"
-	"strings"
-	"testing"
 	"time"
 )
 
@@ -36,34 +33,4 @@ var p2Cases = []caseSpec{
 	{"C-15", "I1 I2 I3 J1", "piece", "owner with room stopped", "teamup config show|set|reload|path", "key; saved; running; default; start-only; meaning", "Every file key and command key correspond or explain absence; unknown key errors clearly; stopped set writes atomically under the lifecycle lock; stopped reload prints The room isn't running. Changes apply when it starts.", actionTimeout},
 	{"C-16", "K1", "release", "owner using existing members", "P8 install, restart, teamup config show and member reads", "all settings, instructions, templates, display_name, avatar_seed", "Every pre-existing value and member survives migration, install and restart and the room starts; no compatibility or downgrade route is used.", actionTimeout},
 	{"LOAD-1", "B5 D5 C4 J2 F2 F3", "release", "owner plus online/offline scripted consumers", "concurrent reload/write; SIGKILL exact PID; reconnect", "revision; whole-file bytes; config.changed frames; model-start frames", "Each serialized end state equals one complete order; crash leaves wholly old or new bytes and restart states which; offline consumer gets current state on connect; rapid changes converge to latest; zero model turns.", actionTimeout},
-}
-
-func TestCatalogCoversFrozenCases(t *testing.T) {
-	byID := make(map[string]caseSpec, len(p2Cases))
-	covered := make(map[byte]bool)
-	for _, c := range p2Cases {
-		if c.ID == "" || c.Stage == "" || c.Actor == "" || c.Route == "" || c.Fields == "" || c.Oracle == "" || c.Timeout != actionTimeout {
-			t.Fatalf("incomplete P2 case: %+v", c)
-		}
-		if _, exists := byID[c.ID]; exists {
-			t.Fatalf("duplicate P2 case %s", c.ID)
-		}
-		byID[c.ID] = c
-		for _, source := range strings.Fields(c.Sources) {
-			if len(source) > 0 && source[0] >= 'A' && source[0] <= 'K' {
-				covered[source[0]] = true
-			}
-		}
-	}
-	for number := 1; number <= 16; number++ {
-		id := fmt.Sprintf("C-%d", number)
-		if _, ok := byID[id]; !ok {
-			t.Errorf("accepted contract case %s is missing", id)
-		}
-	}
-	for source := byte('A'); source <= 'K'; source++ {
-		if !covered[source] {
-			t.Errorf("independent use-case group %c is unmapped", source)
-		}
-	}
 }

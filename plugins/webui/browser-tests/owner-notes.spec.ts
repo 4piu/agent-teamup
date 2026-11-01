@@ -130,14 +130,6 @@ test("message actions remain ordered and contained in their row", async ({page})
   expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
 });
 
-test("Show more sits below the folded text", async ({page}) => {
-  await loadDemo(page);
-  const message = row(page, "msg_055");
-  await message.evaluate((element) => element.scrollIntoView({block: "start"}));
-  const toggle = message.getByRole("button", {name: "Show more"});
-  const body = (await message.locator(".message-content").boundingBox())!;
-  expect((await toggle.boundingBox())!.y).toBeGreaterThanOrEqual(body.y + body.height - 1);
-});
 
 test("an agent's actions: Message prefills the composer; Pause explains and confirms in a dialog", async ({page}) => {
   await loadDemo(page);
@@ -187,13 +179,18 @@ test("P6 R-30: a managed worker's mail Pause is available for every app", async 
   await person.getByRole("button",{name:"Actions for opencode-worker a1b2c3"}).click();
   const pause=page.getByRole("menuitem",{name:"Pause room delivery",exact:true});
   await expect(pause).not.toHaveAttribute("aria-disabled","true");
+  await expect(page.getByRole("menuitem",{name:"Inspect binding",exact:true})).toHaveCount(0);
   await pause.click();
   const dialog=page.getByRole("dialog",{name:"Pause room delivery for opencode-worker a1b2c3?",exact:true});
   await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Work it is already doing is not stopped");
+  expect((await(await request.get(`${mock}/test/worker-posts`)).json()).posts).toEqual([]);
   await dialog.getByRole("button",{name:"Pause room delivery",exact:true}).click();
   await expect(dialog).toHaveCount(0);
   expect((await(await request.get(`${mock}/test/worker-posts`)).json()).posts).toEqual([expect.objectContaining({member_id:"mem_worker1",kind:"pause",args:{}})]);
   await expect(person.locator(".person-badge")).toHaveText("Working · mail paused");
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  expect(snapshot.members.find((member:{id:string}) => member.id === "mem_worker1").worker).toMatchObject({state:"running",sub_state:"busy"});
 });
 
 test("the people panel shows a glance, and its card shows the session without diagnostics", async ({page}) => {

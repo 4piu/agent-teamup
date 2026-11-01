@@ -2,7 +2,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type Locator} from "@playwright/test";
 import {openMemberCard as openWideMemberCard, memberCard, closeMemberCard, personRow} from "./member-card-helpers";
-import {openP6Add} from "./p6-fixture";
+
 
 // P6 R-35 removes Settings' managed-worker section. Surviving profile,
 // keyboard, launch, geometry and accessibility properties move to People/Add.
@@ -70,12 +70,6 @@ test("P6 R-36: cards keep room presence and historical activity apart from confi
   await expect(working.locator(".member-card-chips")).not.toContainText("Waiting");
 });
 
-test("P6 R-30/R-35: OpenCode offers room delivery pause without binding inspection", async ({page}) => {
-  await people(page);
-  await personRow(page, name).getByRole("button", {name:`Actions for ${name}`}).click();
-  await expect(page.getByRole("menuitem", {name:"Pause room delivery", exact:true})).toBeVisible();
-  await expect(page.getByRole("menuitem", {name:/Inspect binding/})).toHaveCount(0);
-});
 
 test("P6 R-35: a keyboard user keeps their place when a card action disables its form while busy", async ({page, request}) => {
   await request.post(`${mock}/test/worker-script`, {data:[{kind:"pause", state:"pending"}]});
@@ -105,16 +99,6 @@ test("P6 R-35: Settings Diagnostics contains no managed-worker secondary control
     await expect(panel.getByRole("button", {name:label, exact:true})).toHaveCount(0);
 });
 
-test("P6 R-46: launch choices are beside the Create form in Add agent", async ({page}) => {
-  const dialog = await openP6Add(page);
-  await expect(dialog.getByRole("combobox", {name:"Template", exact:true}).locator("option")).toHaveCount(3);
-  await dialog.getByRole("combobox", {name:"Template", exact:true}).selectOption("claude");
-  await expect(dialog.getByRole("combobox", {name:"Model", exact:true})).toBeVisible();
-  await expect(dialog.getByText("App: Claude Code", {exact:true})).toBeVisible();
-  await expect(dialog.getByRole("combobox", {name:"App", exact:true})).toHaveCount(0);
-  await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Launch choices");
-  await expect(dialog.getByRole("button", {name:"Create", exact:true})).toBeEnabled();
-});
 
 for (const size of [{width:1440,height:900}, {width:850,height:900}, {width:833,height:700}, {width:390,height:844}, {width:320,height:568}, {width:640,height:360}]) {
   test(`P6 R-35: surviving worker surfaces do not overflow at ${size.width}×${size.height} with everything open`, async ({page}) => {

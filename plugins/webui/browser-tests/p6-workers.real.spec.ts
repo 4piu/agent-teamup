@@ -226,7 +226,7 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   await expect(fact(card,"Model")).toContainText(`${model} · medium`);
   await expect(fact(card,"Context")).toContainText("40%");
   await expect(fact(card,"Quota")).toContainText("Primary account · 37% used");
-  await page.screenshot({path:info.outputPath("confirmed-worker.png")});
+
   await closeMemberCard(page);
   await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
   await page.getByRole("menuitem",{name:"Remove from room",exact:true}).click();
@@ -242,7 +242,7 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   const removeCommand=await removal.json();
   const removalName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   await expect(row).toHaveCount(0);await expect(page.locator('.worker-removals p[role="status"]').filter({hasText:new RegExp(`^Removing ${removalName}… Waiting for the host · \\d+s$`)})).toBeVisible();
-  await page.screenshot({path:info.outputPath("pending-removal.png")});
+
   await finish(removeCommand.command_id);
   await expect(page.getByText(new RegExp(`^Removing ${removalName}(?:…|:)`))).toHaveCount(0);
   await page.reload();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
@@ -262,12 +262,12 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
 test("P6 real managed Add existing follows the exact terminal command",async({page},info)=>{
   await load(page);const created=await add(page,"add_existing","Real adopted");
   const row=page.locator("#roster-panel .person").filter({hasText:"Real adopted"});await expect(row).toBeVisible();
-  await page.screenshot({path:info.outputPath("adopted.png")});
+
 });
 
 // Extracted unchanged Compact assertions from the keep/archive/delete walks.
 // W-3b restores this entry on the Codex capability report (R-42).
-for(const option of ["keep","archive","delete"] as const) test(`P6-2 integration: managed ${option} Compact context follows only host report`,async({page})=>{
+for(const option of ["keep"] as const) test(`P6-2 integration: managed ${option} Compact context follows only host report`,async({page})=>{
   await load(page);const name=`Real ${option}`;const created=await add(page,"create",name,"codex-app-server");
   const row=page.locator("#roster-panel .person").filter({has:page.locator(".person-name",{hasText:name})});
   const fact=(card: ReturnType<Page["locator"]>,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});

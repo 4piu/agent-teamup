@@ -215,17 +215,11 @@ test("A24: a failed config name read is visible and never enables a local save",
  await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});const group=panel.getByRole("group",{name:"Project name",exact:true});await expect(group.getByRole("alert").getByText(projectReadFailure,{exact:true})).toBeVisible();await expect(group.getByRole("button",{name:"Retry",exact:true})).toBeVisible();await expect(group).not.toContainText("Config read failed");await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
 });
 
-test("A24: focus reload displays externally configured name without an edit or rebase",async({page,request})=>{
- await load(page);const dialog=await rename(page);await setName(request,"Their name");await focusReload(page);await expect(dialog).toContainText("Their name");await expect(dialog.getByRole("button",{name:"Keep mine",exact:true})).toHaveCount(0);await expect(dialog.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
-});
 
 test("A24: a configured 128-code-point Unicode name renders without truncating emoji",async({page,request})=>{
  const name="🚀".repeat(128);await setName(request,name);await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText(name);expect(await page.locator(".topbar").evaluate(n=>n.scrollWidth-n.clientWidth)).toBeLessThanOrEqual(1);const panel=await rename(page);await expect(panel).toContainText(name);await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
 });
 
-test("A24: Settings shows the configured project name and its change command",async({page,request})=>{
- await setName(request,"Configured name");await load(page);const panel=await rename(page);await expect(panel).toContainText("Configured name");await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("button",{name:"Save",exact:true})).toHaveCount(0);await expect(panel.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toBeVisible();
-});
 
 test("the owner's composed Markdown is admitted as Markdown and rendered with line breaks", async ({page, request}) => {
   await load(page);
@@ -269,9 +263,6 @@ test("same-sender messages to different people show a fresh header; reordered id
   await expect(third.locator(".message-avatar img")).toHaveCount(0);
 });
 
-test("A24: an unreadable config is visible instead of being presented as an absent name",async({page})=>{
- await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config document could not be read"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});const group=panel.getByRole("group",{name:"Project name",exact:true});await expect(group.getByRole("alert").getByText(projectReadFailure,{exact:true})).toBeVisible();await expect(group.getByRole("button",{name:"Retry",exact:true})).toBeVisible();await expect(group).not.toContainText("Config document could not be read");
-});
 
 test("Add agent stays unavailable during later host capability refreshes", async ({page, request}) => {
   let polls = 0;

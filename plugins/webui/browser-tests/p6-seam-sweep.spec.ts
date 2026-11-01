@@ -39,6 +39,8 @@ test("P6 sweep R-46: Add agent menu opens two separate, correctly titled dialogs
     } else {
       await expect(dialog.getByRole("combobox", {name:"Conversation", exact:true})).toBeVisible();
       for (const name of ["Model", "Effort"]) await expect(dialog.getByRole("combobox", {name, exact:true})).toHaveCount(0);
+      for (const role of ["textbox", "listbox"] as const) await expect(dialog.getByRole(role, {name:"Model", exact:true})).toHaveCount(0);
+      await expect(dialog.getByRole("searchbox", {name:"Search models"})).toHaveCount(0);
       await expect(dialog.getByRole("textbox", {name:"Folder", exact:true})).toHaveCount(0);
     }
     await dialog.getByRole("button", {name:"Cancel", exact:true}).click();
@@ -80,6 +82,7 @@ test(`P6 sweep D-R8: ${mode} Description counts code points, disables at 4097 an
   const primary = dialog.getByRole("button", {name:primaryName, exact:true});
   const wrapper = dialog.locator(".disabled-reason").filter({has:page.getByRole("button", {name:primaryName, exact:true})});
   for (const value of ["a".repeat(4097), "😀".repeat(4097)]) {
+    await expect(description).toBeEditable();
     await description.fill(value);
     await expect(description).toHaveValue(value);
     await expect(description).toHaveAttribute("aria-invalid", "true");

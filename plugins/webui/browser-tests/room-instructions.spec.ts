@@ -30,17 +30,17 @@ for(const theme of ["light","dark"]){
  test.beforeEach(async({page},info)=>{await page.request.post(origin()+"/test/reset");if(info.project.name==="phone")await page.setViewportSize({width:320,height:800});await openSettings(page,theme);});
  test("read, no-op, edit, explicit clear, revision zero and reload",async({page},info)=>{
   const policy=page.locator(".room-policy");await expect(policy).toContainText("Work together clearly.");
-  await policy.screenshot({path:info.outputPath("default.png")});await page.screenshot({path:info.outputPath("settings-frame.png")});
+  await page.screenshot({path:info.outputPath("settings-frame.png")});
   await edit(page);await expect(save(page)).toHaveCount(0);await expect(editor(page).getByRole("button",{name:"Cancel",exact:true})).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(0);
   await edit(page);await draft(page).press("End");await draft(page).press("Enter");await expect(editor(page)).toBeVisible();expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(0);await draft(page).fill("All channels: preserve exact text.\n  Policy 🚀  ");await expect(save(page)).toBeVisible();await save(page).click();
   await expect(save(page)).toHaveCount(0);await expect(draft(page)).toHaveValue("All channels: preserve exact text.\n  Policy 🚀  ");await expect(policy).toContainText("Revision 2");
   expect((await calls(page)).filter(c=>c.method==="PUT").at(-1)!.body!.expected_revision).toBe(1);
   const snapshot=await(await page.request.get(origin()+"/test/snapshot")).json();expect(snapshot.instructions[0].text).toBe("Coordinate clearly.");
   await edit(page);await expect(editor(page).getByRole("button",{name:"Clear",exact:true})).toHaveCount(0);await draft(page).fill("");await expect(draft(page)).toHaveValue("");await expect(editor(page).getByRole("button",{name:"Clear",exact:true})).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);
-  await fit(page);await editor(page).screenshot({path:info.outputPath("clear-draft.png")});await save(page).click();await expect(save(page)).toHaveCount(0);await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
+  await fit(page);await save(page).click();await expect(save(page)).toHaveCount(0);await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
   await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();await expect(draft(page)).toHaveValue("");await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
   await page.request.post(origin()+"/test/room-instructions",{data:{value:{text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},notify:false}});
-  await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();await expect(draft(page)).toHaveAttribute("placeholder","Not yet set");await expect(policy).toContainText("Revision 0");await policy.screenshot({path:info.outputPath("uninitialized.png")});
+  await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();await expect(draft(page)).toHaveAttribute("placeholder","Not yet set");await expect(policy).toContainText("Revision 0");
   await edit(page);await draft(page).fill("First human policy");await save(page).click();await expect(save(page)).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT").at(-1)!.body!.expected_revision).toBe(0);
  });
  test("a remote update refreshes an unedited box and is reviewed explicitly against an edited draft",async({page},info)=>{
@@ -50,7 +50,7 @@ for(const theme of ["light","dark"]){
   await draft(page).fill("My draft");await remote(page,"Remote " + "long-policy-".repeat(80),3);
   await expect(editor(page)).toContainText("Changed elsewhere. Your edit is kept. Reload to see the new value.");await expect(draft(page)).toHaveValue("My draft");
   await fit(page);
-  expect(await page.locator(".room-policy").evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);await editor(page).screenshot({path:info.outputPath("remote-long.png")});await page.screenshot({path:info.outputPath("remote-long-frame.png")});
+  expect(await page.locator(".room-policy").evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);await page.screenshot({path:info.outputPath("remote-long-frame.png")});
   expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(0);
   await expect(editor(page).getByRole("button",{name:/^(Keep mine|Use theirs)$/})).toHaveCount(0);
   await editor(page).getByRole("button",{name:"Reload",exact:true}).click();
@@ -64,7 +64,7 @@ for(const theme of ["light","dark"]){
   await edit(page);await draft(page).fill("Mine");await remote(page,"Current authoritative state",2,false);
   await save(page).click();await expect(editor(page).getByRole("alert")).toContainText("Changed elsewhere");
   await expect(draft(page)).toHaveValue("Mine");await expect(editor(page)).toContainText("Changed elsewhere. Your edit is kept. Reload to see the new value.");await fit(page);
-  await editor(page).screenshot({path:info.outputPath("conflict.png")});await page.screenshot({path:info.outputPath("conflict-frame.png")});
+  await page.screenshot({path:info.outputPath("conflict-frame.png")});
   const violations=(await new AxeBuilder({page}).include(".room-policy-editor").analyze()).violations;expect(violations).toEqual([]);
   expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);
   await expect(editor(page).getByRole("button",{name:/^(Keep mine|Use theirs)$/})).toHaveCount(0);await editor(page).getByRole("button",{name:"Reload",exact:true}).click();await expect(page.locator(".room-policy")).toContainText("Revision 2");await expect(draft(page)).toHaveValue("Current authoritative state");
@@ -72,7 +72,7 @@ for(const theme of ["light","dark"]){
  });
  test("byte validation preserves full draft, exact-limit Unicode saves",async({page},info)=>{
   await edit(page);await draft(page).fill("🚀".repeat(16385));await save(page).click();await expect(editor(page).getByRole("alert")).toContainText("65,536 bytes");await expect(draft(page)).toHaveValue("🚀".repeat(16385));expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(0);
-  await fit(page);await editor(page).screenshot({path:info.outputPath("byte-error.png")});
+  await fit(page);
   await draft(page).fill(" \n\t");await save(page).click();await expect(editor(page).getByRole("alert")).toContainText("whitespace");
   const valid="🚀".repeat(16384);await draft(page).fill(valid);await save(page).click();await expect(save(page)).toHaveCount(0);await edit(page);await expect(draft(page)).toHaveValue(valid);
  });
@@ -89,7 +89,7 @@ for(const theme of ["light","dark"]){
   await save(page).click();await expect.poll(()=>writes.length).toBe(1);
   await expect(editor(page).getByRole("alert")).toHaveText("Only the room's owner can change instructions.");
   await expect(editor(page).getByRole("button",{name:"Retry",exact:true})).toHaveCount(0);
-  await fit(page);await editor(page).screenshot({path:info.outputPath("denied.png")});
+  await fit(page);
   await page.unroute(routePath);
   await page.route(routePath,async route=>{if(route.request().method()!=="PUT")return route.continue();writes.push(route.request().postDataJSON());await route.abort("failed");});
   await save(page).click();await expect.poll(()=>writes.length).toBe(2);

@@ -46,8 +46,8 @@ test("the priority choice offers Low, Normal and Urgent, defaults to Normal and 
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     await page.locator(".priority-field").hover();
     await expect(page.locator(".tooltip-layer, [role=tooltip]").filter({hasText: texts.low}).first()).toBeVisible();
-    await page.locator(".composer").screenshot({path: testInfo.outputPath(`priority-choice-low-${theme}.png`), animations: "disabled"});
-    await page.screenshot({path: testInfo.outputPath(`priority-choice-low-page-${theme}.png`), animations: "disabled"});
+
+
   }
 });
 
@@ -103,7 +103,7 @@ test("a Low message shows a Low marker, an Urgent one an Urgent marker, and Norm
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     await row("msg_prio_low").scrollIntoViewIfNeeded();
-    await page.screenshot({path: testInfo.outputPath(`low-message-${theme}.png`), animations: "disabled"});
+
   }
 });
 

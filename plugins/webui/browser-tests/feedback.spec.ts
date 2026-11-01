@@ -106,6 +106,8 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
   await expect(row.locator(".read-closed")).toHaveText("⚠ Owner: Removed");
 });
 
+
+
 test("the image overlay fills the screen, zooms and pans, resets, and returns focus", async ({page}, info) => {
   const buffer = await page.screenshot();
   await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "screen.png", mimeType: "image/png", buffer});
@@ -130,7 +132,7 @@ test("the image overlay fills the screen, zooms and pans, resets, and returns fo
   await expect(viewer.locator("img")).toHaveAttribute("style", /translate\(0px, 0px\) scale\(1\)/);
   await expect(viewer.getByRole("link", {name: "Download screen.png", exact: true})).toHaveAttribute("download", "screen.png");
   expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
-  await page.screenshot({path: info.outputPath("feedback-viewer.png")});
+
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
   await expect(image).toBeFocused();
@@ -167,7 +169,7 @@ for (const colorScheme of ["light", "dark"] as const) test(`new controls fit and
   await expect(page.getByRole("dialog", {name: "Search messages", exact: true})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
-  await page.screenshot({path: info.outputPath(`feedback-${colorScheme}.png`)});
+
 });
 
 test("task walkthrough captures default, empty, long file rows and an oversize error", async ({page, request}, info) => {

@@ -105,7 +105,7 @@ test("FUC-2f page: repeated real composer sends show no retry wording and no rat
       attempts.push({index, elapsedMS: Date.now() - started, status: response.status(), body: raw});
       if (response.status() !== 201) {
         // Preserve what the page actually renders before recording the HTTP failure.
-        await page.screenshot({path: join(evidence!, "first-refusal.png"), fullPage: true});
+
         writeFileSync(join(evidence!, "first-refusal-page.txt"), await page.locator("body").innerText());
       }
       expect.soft(await page.evaluate(() => (window as unknown as {fuRetryText: string[]}).fuRetryText), "page must never display retry/rate wording").toEqual([]);

@@ -222,40 +222,45 @@ const sheetSize = 6;
 const heading = (text: string) => text.replace(/-/g, " ");
 const dataURI = (path: string) => `data:image/png;base64,${readFileSync(path).toString("base64")}`;
 
-test("contact sheets and the detector report", async ({page}, info) => {
+// Reporting is a project teardown task, not a product acceptance case.
+test.afterAll(async ({browser}, info) => {
   test.setTimeout(180_000);
-  const shots = readdirSync(`${out}/shots`).filter((name) => name.startsWith(`${info.project.name}-`)).sort();
-  mkdirSync(`${out}/sheets`, {recursive: true});
-  for (const theme of themes) {
-    const names = shots.filter((name) => name.startsWith(`${info.project.name}-${theme}-`));
-    for (let start = 0, sheet = 1; start < names.length; start += sheetSize, sheet++) {
-      const group = names.slice(start, start + sheetSize);
-      const columns = info.project.name.startsWith("phone") ? 6 : 3;
-      const html = `<!doctype html><meta charset="utf-8"><style>body{margin:0;padding:12px;background:#222;color:#eee;font:14px sans-serif}
-        .grid{display:grid;grid-template-columns:repeat(${columns},minmax(0,1fr));gap:12px}figure{margin:0}figcaption{padding:4px 0}img{width:100%;display:block;border:1px solid #555}</style>
-        <h1 style="font-size:16px;margin:0 0 8px">${info.project.name} · ${theme} · sheet ${sheet}</h1><div class="grid">${group.map((name) => `<figure><figcaption>${heading(name.replace(`${info.project.name}-${theme}-`, "").replace(".png", ""))}</figcaption><img src="${dataURI(`${out}/shots/${name}`)}"></figure>`).join("")}</div>`;
-      await page.setViewportSize({width: info.project.name.startsWith("phone") ? 2400 : 1800, height: 800});
-      await page.setContent(html);
-      await page.screenshot({path: `${out}/sheets/${info.project.name}-${theme}-${String(sheet).padStart(2, "0")}.png`, fullPage: true});
+  const page = await browser.newPage();
+  try {
+    const shots = readdirSync(`${out}/shots`).filter((name) => name.startsWith(`${info.project.name}-`)).sort();
+    mkdirSync(`${out}/sheets`, {recursive: true});
+    for (const theme of themes) {
+      const names = shots.filter((name) => name.startsWith(`${info.project.name}-${theme}-`));
+      for (let start = 0, sheet = 1; start < names.length; start += sheetSize, sheet++) {
+        const group = names.slice(start, start + sheetSize);
+        const columns = info.project.name.startsWith("phone") ? 6 : 3;
+        const html = `<!doctype html><meta charset="utf-8"><style>body{margin:0;padding:12px;background:#222;color:#eee;font:14px sans-serif}
+          .grid{display:grid;grid-template-columns:repeat(${columns},minmax(0,1fr));gap:12px}figure{margin:0}figcaption{padding:4px 0}img{width:100%;display:block;border:1px solid #555}</style>
+          <h1 style="font-size:16px;margin:0 0 8px">${info.project.name} · ${theme} · sheet ${sheet}</h1><div class="grid">${group.map((name) => `<figure><figcaption>${heading(name.replace(`${info.project.name}-${theme}-`, "").replace(".png", ""))}</figcaption><img src="${dataURI(`${out}/shots/${name}`)}"></figure>`).join("")}</div>`;
+        await page.setViewportSize({width: info.project.name.startsWith("phone") ? 2400 : 1800, height: 800});
+        await page.setContent(html);
+        await page.screenshot({path: `${out}/sheets/${info.project.name}-${theme}-${String(sheet).padStart(2, "0")}.png`, fullPage: true});
+      }
     }
-  }
-  // The detector report: every finding, by surface, with a count per detector.
-  const reports = readdirSync(`${out}/findings`).filter((name) => name.startsWith(`${info.project.name}-`)).sort()
-    .map((name) => JSON.parse(readFileSync(`${out}/findings/${name}`, "utf8")) as {surface: string; project: string; theme: string; findings: Finding[]});
-  const lines = [`# Detector report: ${info.project.name}`, ""];
-  const totals = Object.fromEntries(detectorNames.map((name) => [name, 0])) as Record<string, number>;
-  for (const report of reports) for (const finding of report.findings) totals[finding.detector]++;
-  lines.push("| detector | findings |", "|---|---|", ...detectorNames.map((name) => `| ${name} | ${totals[name]} |`), "");
-  for (const report of reports.filter((item) => item.findings.length > 0)) {
-    lines.push(`## ${report.surface} (${report.theme})`, "");
-    const seen = new Set<string>();
-    for (const finding of report.findings) {
-      const line = `- **${finding.detector}** \`${finding.selector}\` ${finding.text ? `"${finding.text}" ` : ""}: ${finding.note}`;
-      if (!seen.has(line)) { seen.add(line); lines.push(line); }
+    // The detector report: every finding, by surface, with a count per detector.
+    const reports = readdirSync(`${out}/findings`).filter((name) => name.startsWith(`${info.project.name}-`)).sort()
+      .map((name) => JSON.parse(readFileSync(`${out}/findings/${name}`, "utf8")) as {surface: string; project: string; theme: string; findings: Finding[]});
+    const lines = [`# Detector report: ${info.project.name}`, ""];
+    const totals = Object.fromEntries(detectorNames.map((name) => [name, 0])) as Record<string, number>;
+    for (const report of reports) for (const finding of report.findings) totals[finding.detector]++;
+    lines.push("| detector | findings |", "|---|---|", ...detectorNames.map((name) => `| ${name} | ${totals[name]} |`), "");
+    for (const report of reports.filter((item) => item.findings.length > 0)) {
+      lines.push(`## ${report.surface} (${report.theme})`, "");
+      const seen = new Set<string>();
+      for (const finding of report.findings) {
+        const line = `- **${finding.detector}** \`${finding.selector}\` ${finding.text ? `"${finding.text}" ` : ""}: ${finding.note}`;
+        if (!seen.has(line)) { seen.add(line); lines.push(line); }
+      }
+      lines.push("");
     }
-    lines.push("");
+    writeFileSync(`${out}/report-${info.project.name}.md`, lines.join("\n"));
+    writeFileSync(`${out}/report-${info.project.name}.json`, JSON.stringify({totals, surfaces: reports.map((report) => ({surface: report.surface, theme: report.theme, count: report.findings.length}))}, null, 1));
+  } finally {
+    await page.close();
   }
-  writeFileSync(`${out}/report-${info.project.name}.md`, lines.join("\n"));
-  writeFileSync(`${out}/report-${info.project.name}.json`, JSON.stringify({totals, surfaces: reports.map((report) => ({surface: report.surface, theme: report.theme, count: report.findings.length}))}, null, 1));
-  expect(shots.length).toBeGreaterThan(0);
 });

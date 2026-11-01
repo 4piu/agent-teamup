@@ -193,7 +193,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(code).toBeFocused();await expect(code).toBeInViewport();
     const violations = (await new AxeBuilder({page}).include(".composer").include('[data-message-id="polish_message"]').analyze()).violations;
     expect(violations).toEqual([]);
-    await page.screenshot({path:info.outputPath(`polish-${theme}-320.png`),fullPage:true});
+
   });
 }
 
@@ -223,6 +223,8 @@ test("fold continuation is before attachments and receipts and preserves the rea
   const toggle=message.getByRole("button",{name:"Show more",exact:true});
   const order=await toggle.evaluate(element=>({bodyBefore:Boolean(element.previousElementSibling?.classList.contains("message-body")),attachmentAfter:Boolean(element.compareDocumentPosition(element.parentElement!.querySelector(".attachment-item")!)&Node.DOCUMENT_POSITION_FOLLOWING)}));
   expect(order).toEqual({bodyBefore:true,attachmentAfter:true});
+  const body = (await message.locator(".message-content").boundingBox())!;
+  expect((await toggle.boundingBox())!.y).toBeGreaterThanOrEqual(body.y + body.height - 1);
   const top=(await message.locator("header").boundingBox())!.y;
   await toggle.focus();await page.keyboard.press("Enter");
   await expect(message.locator("article")).toBeFocused();

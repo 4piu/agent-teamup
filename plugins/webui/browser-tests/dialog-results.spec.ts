@@ -73,6 +73,7 @@ test("P6 R-11/R-46: delayed admission freezes every control and sends one comman
   await expect(dialog.getByRole("status").filter({hasText:"Waiting for the host"})).toContainText("Creating first agent…");
   const sent = await posts(request); expect(sent).toHaveLength(1); expect(sent[0].args).toMatchObject({template:"claude",display_name:"first agent"});
   await finish(request); await expect(dialog).toHaveCount(0); expect(await posts(request)).toHaveLength(1);
+  await expect(page.locator("#roster-panel .person").filter({hasText:"first agent"})).toBeVisible();
 });
 
 test("P6 R-46: success closes and reopening starts a fresh entry without sending", async ({page,request}) => {
@@ -133,7 +134,8 @@ test("P6 R-11: lost admission stays frozen and explicit retry repeats the same r
   const dialog = await addAgent(page); await start(dialog,"lost");
   const retry = dialog.getByRole("button", {name:"Retry the same change",exact:true}); await expect(retry).toBeVisible();
   for (const control of entry(dialog)) await expect(control).toBeDisabled();
-  await tryToChange(page,dialog,request,true); await page.waitForTimeout(500);
+  await tryToChange(page,dialog,request,true); await page.waitForTimeout(800);
+  await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toBeVisible();
   const sent = await posts(request);
   test.info().annotations.push({type:"create POSTs received",description:JSON.stringify(sent)},{type:"browser request failures",description:JSON.stringify(failed)});
   expect(sent).toHaveLength(1); expect(sent[0]).toMatchObject({reply:"truncated"});
@@ -180,7 +182,7 @@ test("P6 R-46: repeated model failures retain exact text and narrow error geomet
       expect(retry && cancel, `${colorScheme} ${width}px`).toBeTruthy();
       expect(Math.abs((retry!.y+retry!.height/2)-(cancel!.y+cancel!.height/2)), `${colorScheme} ${width}px`).toBeLessThan(4);
       expect((await new AxeBuilder({page}).include(".ui-dialog").analyze()).violations).toEqual([]);
-      await dialog.screenshot({path:info.outputPath(`model-command-error-${colorScheme}-${width}.png`)});
+
     }
   }
   expect(await posts(request,"change_model")).toHaveLength(1);

@@ -144,7 +144,7 @@ test("the picker is anchored to its button, flips to stay in view, and keeps ×,
 for (const colorScheme of ["light", "dark"] as const) {
   test(`the picker has no axe violations and its views are captured in ${colorScheme}`, async ({page}, info) => {
     await page.emulateMedia({colorScheme});
-    const shot = async (name: string) => { await page.waitForTimeout(250); await page.screenshot({path: info.outputPath(`at61-${name}-${colorScheme}-${info.project.name}.png`)}); };
+    const shot = async (name: string) => { await page.waitForTimeout(250);  };
     let dialog = await open(page, 1);
     await expectGeometry(page, "top");
     expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
@@ -176,7 +176,7 @@ test("in an archived channel the picker, opened from +N more, shows the read-onl
   await expect(dialog.getByRole("searchbox")).toHaveCount(0);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme}); await page.waitForTimeout(250);
-    await page.screenshot({path: info.outputPath(`at61-archived-${colorScheme}-${info.project.name}.png`)});
+
   }
   await dialog.getByRole("button", {name: "Close", exact: true}).click();
   await expect(dialog).toHaveCount(0);

@@ -523,26 +523,6 @@ func TestFUC7bStatePathInSettingsFileIsNotHonoured(t *testing.T) {
 
 // --- FUC-8c -------------------------------------------------------------------
 
-// FUC-8c (F11, A14): docs/recovery.md, in its backup section, states the
-// local-host limit in these exact words. Read-only check.
-func TestFUC8cBackupDocsStateTheLocalHostLimit(t *testing.T) {
-	f := newFixture(t)
-	data, err := os.ReadFile(filepath.Join(f.repoRoot(), "docs", "recovery.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const sentence = "A backup includes the databases of hosts running on this machine. A remote host is backed up by its own means."
-	text := string(data)
-	at := strings.Index(text, sentence)
-	if at < 0 {
-		t.Fatalf("docs/recovery.md does not contain the sentence %q", sentence)
-	}
-	heading := strings.LastIndex(text[:at], "\n#")
-	if heading < 0 || !strings.Contains(strings.ToLower(text[heading:at]), "backup") {
-		t.Fatalf("the sentence is not inside a backup section of docs/recovery.md")
-	}
-}
-
 // --- FUC-2c bridge arm and FUC-2f connector arm ------------------------------
 
 // FUC-2c, bridge-create arm: a service session creates 200 bridge messages

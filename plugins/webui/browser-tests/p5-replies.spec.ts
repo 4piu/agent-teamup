@@ -108,7 +108,7 @@ test("P5 C-14 R-29: the person's Teamup channel opens their mail and fits", asyn
   await expect(page.locator("p.composer-closed[role=note]")).toHaveText(refusal);
   expect(await row.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
-  await page.screenshot({path: info.outputPath("teamup-mail.png")});
+
 });
 
 test("P5 C-14 R-16/R-29: hidden system sender is labelled Teamup", async ({page, request}) => {

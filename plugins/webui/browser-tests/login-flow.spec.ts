@@ -25,9 +25,9 @@ test("malformed pasted codes retain raw input without submitting or revealing de
 for (const theme of ["light","dark"] as const) test(`code and verified device naming are readable in ${theme}`, async ({page,request}, info) => {
   await page.setViewportSize({width:info.project.name === "phone" ? 320 : 1280,height:700});await page.emulateMedia({colorScheme:theme});
   const state = await fixture(request);await page.goto(`${mock}${prefix}`);
-  await page.getByRole("textbox", {name:"Enter code",exact:true}).focus();await page.screenshot({path:info.outputPath(`code-${theme}.png`)});
+  await page.getByRole("textbox", {name:"Enter code",exact:true}).focus();
   await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Pair browser",exact:true}).click();
-  await expect(page.getByRole("textbox", {name:"Browser name",exact:true})).toBeFocused();await page.screenshot({path:info.outputPath(`name-${theme}.png`)});
+  await expect(page.getByRole("textbox", {name:"Browser name",exact:true})).toBeFocused();
   await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   expect(new URL(page.url()).pathname).toBe(prefix);
 });
@@ -56,7 +56,7 @@ for (const failure of ["getter","setItem"] as const) test(`explicit trusted entr
     await expect(control).toBeVisible();const box = (await control.boundingBox())!;expect(box.y).toBeGreaterThanOrEqual(0);expect(box.y+box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   }
   await page.getByRole("button", {name:"Send message",exact:true}).click();await expect(text).toHaveValue("");
-  await page.screenshot({path:info.outputPath(`storage-${failure}-room.png`)});
+
   expect((await fixture(page.request)).view.clients).toHaveLength(1);
   await page.reload();await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
   expect((await fixture(page.request)).view.clients).toHaveLength(1);

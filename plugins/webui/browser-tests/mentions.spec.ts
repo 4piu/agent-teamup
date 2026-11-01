@@ -47,7 +47,7 @@ test("keyboard and touch mention picks send exact spans without changing address
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
     expect((await new AxeBuilder({page}).include('[role="listbox"]').analyze()).violations).toEqual([]);
-    await page.screenshot({path: info.outputPath(`mention-picker-${theme}-${info.project.name}.png`), fullPage: true});
+
   }
   const option = page.getByRole("option", {name: /#webui/});
   if (info.project.name === "phone") await option.tap(); else await option.click();
@@ -220,6 +220,6 @@ test("chips and Mentions view are accessible in both themes", async ({page, requ
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
     expect((await new AxeBuilder({page}).include('[aria-label="Mentions"]').analyze()).violations).toEqual([]);
-    await page.screenshot({path: info.outputPath(`mentions-${theme}-${info.project.name}.png`), fullPage: true});
+
   }
 });

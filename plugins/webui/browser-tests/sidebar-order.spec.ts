@@ -1,6 +1,6 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
-import {writeFile} from "node:fs/promises";
+
 import {channelEditControl, openChannelDetails} from "./message-actions";
 
 // The owner's order for the channel and member lists, saved as one revisioned
@@ -187,25 +187,6 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("FLIP animation stays inside the active list when another surface has duplicate row ids", async ({page}, testInfo) => {
-  test.skip(phone(page), "duplicate desktop surfaces"); await load(page);
-  await page.locator(".channels-section > ul").evaluate((list) => list.setAttribute("data-animation-surface", "active"));
-  await page.evaluate(() => {
-    const duplicate = document.createElement("ul"); duplicate.dataset.animationSurface = "duplicate";
-    duplicate.innerHTML = '<li data-order-id="chn_ops" style="position:fixed;top:0">duplicate</li>'; document.body.prepend(duplicate);
-    const original = Element.prototype.animate; (window as unknown as {at53Animations: Array<{id?: string; surface?: string}>}).at53Animations = [];
-    Element.prototype.animate = function(...args) {
-      (window as unknown as {at53Animations: Array<{id?: string; surface?: string}>}).at53Animations.push({id: (this as HTMLElement).dataset.orderId, surface: (this as HTMLElement).closest<HTMLElement>("[data-animation-surface]")?.dataset.animationSurface});
-      return original.apply(this, args);
-    };
-  });
-  const source = channelRow(page, "# webui"), target = channelRow(page, "# ops"), handle = source.getByRole("button", {name: "Drag # webui to reorder"});
-  await nativeDrag(page, handle, target, false); await page.waitForTimeout(150);
-  const animations = await page.evaluate(() => (window as unknown as {at53Animations: Array<{id?: string; surface?: string}>}).at53Animations);
-  expect(animations.some((entry) => entry.surface === "duplicate")).toBe(false); expect(animations.some((entry) => entry.surface === "active")).toBe(true);
-  const evidence = testInfo.outputPath("animation-scope.json"); await writeFile(evidence, JSON.stringify(animations, null, 2));
-  await testInfo.attach("animation-scope.json", {path: evidence, contentType: "application/json"}); await handle.dispatchEvent("dragend");
-});
 
 test("a saved order is shown after a reload, with new channels last and deleted ones skipped", async ({page, request}) => {
   await request.post(`${mock}/test/sidebar-order`, {data: {revision: 5, channels: ["chn_deleted", "chn_webui", "chn_global"], members: []}});

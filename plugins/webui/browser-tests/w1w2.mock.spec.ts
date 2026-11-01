@@ -1,7 +1,7 @@
 import {expect, test, type Page} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import {openPaired} from "./auth-helpers";
-import {settings, entry, draft, profile, fit} from "./w1w2-helpers";
+import {settings, entry, profile, fit} from "./w1w2-helpers";
 
 const origin = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT}`;
 const config = () => ({revision: "w1w2-fixture-revision", problems: ["plugins/demo.json: note from provider"], entries: [
@@ -30,28 +30,13 @@ for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered 
   await expect(panel).toContainText(configDocument.problems[0]);
   const forbidden: string[] = []; page.on("request", r => {if (r.method() === "PUT" && /config\/(templates|plugins)/.test(r.url())) forbidden.push(r.url());});
   await fit(panel); expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
-  await page.screenshot({path: info.outputPath(`settings-${theme}.png`), fullPage: true}); expect(forbidden).toEqual([]);
+   expect(forbidden).toEqual([]);
 });
 test("W1-7 R-7: stored milliseconds stay 90000", async ({page}) => {
   await openPaired(page); const row = entry(await settings(page), "connection_timeout_ms");
   await expect(row.getByRole("spinbutton")).toHaveValue("90000"); await expect(row).toContainText("Default: 90000");
 });
-test("W1-9 R-8: null read shows none and no header name", async ({page}) => {
-  configDocument.entries[0].saved = configDocument.entries[0].running = null as any;
-  await openPaired(page); const panel = await settings(page);
-  await expect(panel.getByText("Project name: none", {exact: true})).toBeVisible();
-  await expect(page.locator(".topbar h1")).toHaveCount(0);
-  await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toBeVisible();
-  await panel.getByRole("button", {name: "Change", exact: true}).click();
-  await expect(entry(panel, "display_name").getByRole("textbox")).toBeFocused();
-});
-for (const value of ["x".repeat(129), "bad\u0001name"]) test(`W1-9 R-9: invalid project name ${value.length} characters`, async ({page}) => {
-  await openPaired(page); const row = entry(await settings(page), "display_name"); const writes: unknown[] = [];
-  page.on("request", r => {if (r.method() === "PUT" && new URL(r.url()).pathname.endsWith("/config/settings")) writes.push(r.postDataJSON());});
-  await draft(row, value); await row.getByRole("button", {name: "Save", exact: true}).click();
-  await expect(row).toContainText("Use 1–128 characters with no control characters, or leave it empty.");
-  await expect(row).toContainText("Leave it empty to show no name."); expect(writes).toEqual([]);
-});
+
 test("W1-9 R-9: member and description byte counters and avatar validation", async ({page}) => {
   await openPaired(page); const toggle = page.getByRole("button", {name: "Members", exact: true});
   if (page.viewportSize()!.width < 600) await toggle.click();

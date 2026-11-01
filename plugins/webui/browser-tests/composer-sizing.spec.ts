@@ -110,7 +110,7 @@ test.beforeEach(async ({page, request}, testInfo) => {
 test.afterEach(async ({page}, testInfo) => {
   await testInfo.attach("sizing-events", {body: JSON.stringify(await page.evaluate(() =>
     (window as unknown as {sizingEvents: unknown[]}).sizingEvents), null, 2), contentType: "application/json"});
-  await page.screenshot({path: testInfo.outputPath("final-state.png"), animations: "disabled"});
+
 });
 
 test("viewport cap changes do not disable automatic sizing", async ({page}) => {
@@ -221,7 +221,7 @@ test("manual target survives viewport, width and retained-draft remount until cl
   expect(Math.abs(await input(page).evaluate(element => parseFloat(element.style.height)) - target)).toBeLessThanOrEqual(2);
   for (const theme of ["light", "dark"]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await page.screenshot({path: testInfo.outputPath(`manual-before-reflow-${theme}.png`)});
+
   }
   await page.setViewportSize({width: 1100, height: 300});
   await paint(page);
@@ -237,7 +237,7 @@ test("manual target survives viewport, width and retained-draft remount until cl
   expect(Math.abs(await height(page) - target)).toBeLessThanOrEqual(2);
   for (const theme of ["light", "dark"]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await page.screenshot({path: testInfo.outputPath(`manual-after-reflow-${theme}.png`)});
+
   }
   await input(page).fill("");
   await expect.poll(() => height(page)).toBeLessThan(100);
@@ -246,7 +246,7 @@ test("manual target survives viewport, width and retained-draft remount until cl
 for (const theme of ["light", "dark"]) {
   test(`automatic sizing retains text, caret and cap in ${theme}`, async ({page}, testInfo) => {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await page.screenshot({path: testInfo.outputPath(`empty-${theme}.png`)});
+
     await input(page).pressSequentially("beforeafter");
     await input(page).press("Home");
     await input(page).press("ArrowRight");
@@ -256,7 +256,7 @@ for (const theme of ["light", "dark"]) {
     await input(page).fill(Array(100).fill("Long draft line").join("\n"));
     await expect.poll(() => height(page)).toBeLessThanOrEqual(Math.round(page.viewportSize()!.height * .4) + 2);
     expect(await input(page).evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
-    await page.screenshot({path: testInfo.outputPath(`long-${theme}.png`)});
+
     await input(page).fill("short");
     await expect.poll(() => height(page)).toBeLessThan(100);
   });

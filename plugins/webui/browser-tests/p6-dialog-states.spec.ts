@@ -92,7 +92,8 @@ for (const mode of ["create", "add_existing"] as const) {
                 const loadingHeight = (await dialog.boundingBox())!.height;
                 if (mode === "create")
                     expect(Math.abs(loadingHeight - first.height)).toBeLessThanOrEqual(2);
-                const form = await dialog.locator("form").elementHandle();
+                await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);
+                const loadingPositions = {name:(await field(dialog, "Name").boundingBox())!.y, submit:(await submit.boundingBox())!.y, top:(await dialog.boundingBox())!.y};
                 release();
                 if (state === "ready") {
                     await expect(select(dialog, "Template")).toHaveValue("first");
@@ -112,7 +113,13 @@ for (const mode of ["create", "add_existing"] as const) {
                 }
                 for (const name of ["Name", "Description"])
                     await expect(field(dialog, name)).toHaveValue(`Kept ${name}`);
-                expect(await dialog.locator("form").evaluate((node, original) => node === original, form)).toBe(true);
+                if (state === "ready") {
+                    await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);
+                    if (mode === "add_existing") {
+                        const readyPositions = {name:(await field(dialog, "Name").boundingBox())!.y, submit:(await submit.boundingBox())!.y, top:(await dialog.boundingBox())!.y};
+                        for (const key of ["name", "submit", "top"] as const) expect(Math.abs(readyPositions[key] - loadingPositions[key])).toBeLessThanOrEqual(1);
+                    }
+                }
                 expect(Math.abs((await dialog.boundingBox())!.height - (mode === "create" ? first.height : loadingHeight))).toBeLessThanOrEqual(2);
                 expect(fixture.posts).toHaveLength(0);
             }

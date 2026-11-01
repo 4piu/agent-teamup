@@ -46,7 +46,7 @@ async function heldSave(page: Page) {
   await page.route(url => url.pathname.endsWith("/api/v1/config/settings"), async route => {entered(); await gate; await route.continue();});
   return {release, seen};
 }
-for (const [key, value] of [["connection_timeout_ms", 91000], ["allow_dismissed_rejoin", true], ["display_name", "W1 confirmed room"]] as const) {
+for (const [key, value] of [["connection_timeout_ms", 91000], ["allow_dismissed_rejoin", true]] as const) {
   test(`W1-2 R-2/R-12/R-13: one-entry ${key} save confirms and persists`, async ({page}) => {
     const before = await config(); const old = before.entries.find(e => e.key === key)!; expect(old, "setup: published real entry").toBeTruthy();
     const beforeDisk = diskText();
@@ -61,28 +61,10 @@ for (const [key, value] of [["connection_timeout_ms", 91000], ["allow_dismissed_
     } finally {held.release();}
     await expect(row.getByText("Saved", {exact: true})).toBeVisible();
     expect(disk()[key]).toBe(value); expect((await config()).entries.find(e => e.key === key)?.saved).toBe(value);
-    if (key === "display_name") await expect(page.locator(".topbar h1")).toHaveText(value);
     await expect(row.getByText("Saved", {exact: true})).toHaveCount(0, {timeout: 4500});
   });
 }
-test("W1-6 R-2: 2-second delay publishes no intermediate project value", async ({page}) => {
-  const original = (await config()).entries.find(e => e.key === "display_name")!.running;
-  const beforeDisk = diskText();
-  const panel = await open(page), row = entry(panel, "display_name"); await draft(row, "Delayed confirmed value");
-  const held = await heldSave(page); await save(row);
-  try {
-    await held.seen;
-    await page.evaluate(() => {const seen: string[] = []; (window as any).__w1NameFrames = seen; new MutationObserver(() => seen.push(document.querySelector('.topbar h1')?.textContent ?? "")).observe(document.body, {subtree: true, childList: true, characterData: true});});
-    // The fixed two-second fault is the input to this timing case.
-    await new Promise(r => setTimeout(r, 2000));
-    expect(diskText(), "R-2: delayed save must preserve exact file bytes or absence").toBe(beforeDisk);
-    expect((await config()).entries.find(e => e.key === "display_name")!.running).toBe(original);
-    await expect(page.locator(".topbar h1")).not.toHaveText("Delayed confirmed value");
-    expect(await page.evaluate(() => (window as any).__w1NameFrames.some((v: string) => v.includes("Delayed confirmed value")))).toBe(false);
-  } finally {held.release();}
-  await expect(page.locator(".topbar h1")).toHaveText("Delayed confirmed value");
-  expect(disk().display_name).toBe("Delayed confirmed value");
-});
+
 for (const kind of ["config_edited", "config_stale", "config_invalid", "unknown_key", "forbidden", "other"] as const) {
   test(`W1-3 R-3: ${kind} retains edit and offers exact action`, async ({page}) => {
     const panel = await open(page), row = entry(panel, "connection_timeout_ms"); await draft(row, 91000);
@@ -164,13 +146,7 @@ test("W1-8 R-4: CLI config.changed keeps one draft and updates the clean field",
   await expect(row.getByRole("textbox")).toHaveValue(savedName === null ? "" : String(savedName));
   await expect(entry(panel, "connection_timeout_ms").getByRole("spinbutton")).toHaveValue("92000");
 });
-test("W1-9 R-8/R-9: clearing project name saves null on disk with no header name", async ({page}) => {
-  room.teamup("config", "set", "display_name", "Name to clear");
-  const panel = await open(page), row = entry(panel, "display_name"); await draft(row, null); await save(row);
-  await expect(row.getByText("Saved", {exact: true})).toBeVisible(); expect(disk().display_name).toBeNull();
-  const put = wire.find(r => r.path.endsWith("/config/settings"))!; expect(put.body).toMatchObject({values: {display_name: null}});
-  await expect(page.locator(".topbar h1")).toHaveText(""); await expect(panel.getByText("Project name: none", {exact: true})).toBeVisible();
-});
+
 for (const scope of ["room", "channel"] as const) test(`W1-5 R-5: ${scope} instruction save and conflict keep text`, async ({page}) => {
   const snap = await room.coreCall<{channels: Array<{id: string; name: string}>}>("GET", "/v1/snapshot", undefined, operator); expect(snap.status).toBe(200); const channel = snap.body.channels[0];
   const path = scope === "room" ? "/v1/room/instructions" : `/v1/channels/${channel.id}/instructions`;

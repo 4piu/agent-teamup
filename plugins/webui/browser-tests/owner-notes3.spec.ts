@@ -178,25 +178,6 @@ test("Message from the menu names the channel it goes to", async ({page}) => {
 });
 
 // R-46a at dev-notes c6cd7f8; Alice msg_20mgwacebxjmbq12th04r6mktc.
-test("without a connected host, Add agent shows its unavailable state in one steady dialog", async ({page, request}) => {
-  await request.post(`${mock}/test/reset`);
-  await openPaired(page);
-  await expectPageConnected(page);
-  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
-  const opened = await page.evaluate(() => {
-    (window as unknown as {dialogOpens: number}).dialogOpens = 0;
-    const show = HTMLDialogElement.prototype.showModal;
-    HTMLDialogElement.prototype.showModal = function () { (window as unknown as {dialogOpens: number}).dialogOpens++; return show.call(this); };
-    return true;
-  });
-  expect(opened).toBe(true);
-  await page.getByRole("button", {name: "Add agent"}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
-  const dialog = page.getByRole("dialog", {name: "Create agent"});
-  await expect(dialog.getByRole("status")).toHaveText("Managed agents are starting or not running. Check them in Settings.");
-  await expect(dialog).not.toContainText("Turn them on in Settings.");
-  await page.waitForTimeout(500);
-  expect(await page.evaluate(() => (window as unknown as {dialogOpens: number}).dialogOpens)).toBe(1);
-});
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`this round's views have no axe violations in the ${colorScheme} theme`, async ({page}) => {

@@ -173,7 +173,7 @@ test("a failed page stops scroll/layout attempts until explicit Retry succeeds",
   await expect(page.getByRole("alert").filter({hasText: "Couldn't load older messages."})).toBeVisible();
   for (const theme of ["light", "dark"]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await page.screenshot({path: info.outputPath(`error-${theme}.png`), animations: "disabled"});
+
   }
   await page.mouse.wheel(0, 250); await paint(page); await up(page); await paint(page);
   await page.setViewportSize({...page.viewportSize()!, height: 700}); await paint(page);
@@ -253,14 +253,14 @@ for (const theme of ["light", "dark"]) {
     const row = rows(page).first(), id = await row.getAttribute("data-message-id");
     const offset = async () => (await page.locator(`[data-message-id="${id}"] article`).boundingBox())!.y - (await scroller(page).boundingBox())!.y;
     const before = await offset();
-    await page.screenshot({path: info.outputPath(`dismissible-error-${theme}.png`), animations: "disabled"});
+
     expect(await page.locator(".history-paging").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await close.focus(); await page.keyboard.press("Enter");
     await expect(error).toHaveCount(0);
     await expect(page.getByRole("button", {name: "Retry", exact: true})).toBeFocused();
     await expect.poll(async () => Math.abs(await offset() - before)).toBeLessThan(4);
     expect(calls).toBe(1);
-    await page.screenshot({path: info.outputPath(`dismissed-error-${theme}.png`), animations: "disabled"});
+
     for (let attempt = 0; attempt < 2; attempt++) {
       await scroller(page).hover(); await page.mouse.wheel(0, 200); await paint(page); await up(page); await paint(page);
     }
@@ -288,10 +288,10 @@ for (const theme of ["light", "dark"]) {
   test(`default-on and persisted-off settings are compact and accessible in ${theme}`, async ({page}, info) => {
     if (info.project.name === "phone") await page.setViewportSize({width: 320, height: 568});
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await page.screenshot({path: info.outputPath(`default-${theme}.png`), animations: "disabled"});
+
     const choice = await settings(page); await expect(choice).toBeChecked();
     await choice.focus(); await page.keyboard.press("Space"); await expect(choice).not.toBeChecked();
-    await page.screenshot({path: info.outputPath(`off-settings-${theme}.png`), animations: "disabled"});
+
     const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });

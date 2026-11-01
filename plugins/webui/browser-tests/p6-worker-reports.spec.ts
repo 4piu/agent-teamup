@@ -46,10 +46,12 @@ test("P6 I2 / I7: host.updated makes the last state historical and removes host-
   await openPeople(page);
   const row = personRow(page, name);
   await expect(row.locator(".person-badge")).toHaveText("Working");
+  await fixture.member({worker:p6Worker("stopped")});
+  await expect(row.locator(".person-badge")).toHaveText("Stopped");
   fixture.hosts = [];
   expect((await page.request.post(`${mock}/test/p6-event`, {data:{event_type:"host.updated", resource_type:"host", resource_id:"svc_00000000000000000000000001"}})).ok()).toBe(true);
   await expect(row.getByText("Host offline", {exact:true})).toBeVisible();
-  await expect(row.locator("[data-historical]")).toContainText("Working");
+  await expect(row.locator("[data-historical]")).toContainText("Stopped");
   await row.getByRole("button", {name:`Actions for ${name}`}).click();
   for (const label of ["Start", "Stop", "Clear", "Compact", "Change model", "Stop current task"])
     await expect(page.getByRole("menuitem", {name:label, exact:true})).toHaveCount(0);

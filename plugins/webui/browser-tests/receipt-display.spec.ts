@@ -103,7 +103,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(choice).not.toBeChecked();
     expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
     expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
-    await page.screenshot({path: testInfo.outputPath(`receipt-settings-${colorScheme}.png`)});
+
   });
 }
 

@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import {openProjectRename} from "./preference-controls";
+
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function ownProfile(page: Page) {
@@ -39,10 +39,6 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await page.screenshot({path: info.outputPath(`profile-${theme}.png`)});
 });
 
-test("A24: a read-only project name shows its change command and never writes",async({page,request},info)=>{
- const writes:string[]=[];page.on("request",r=>{if(r.method()!=="GET"&&/\/(project|config)$/.test(new URL(r.url()).pathname))writes.push(r.url());});
- for(const name of [null,"Current name"]){await request.post(`${mock}/test/project-config`,{data:{display_name:name}});await page.reload();const panel=await openProjectRename(page);await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(panel.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toBeVisible();await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("button",{name:/^(Save|Cancel)$/})).toHaveCount(0);await page.screenshot({path:info.outputPath(`name-${name?"named":"default"}.png`)});if(name===null)await expect(page.getByRole("heading",{level:1})).toHaveCount(0);else await expect(page.getByRole("heading",{level:1})).toHaveText(name);}expect(writes).toEqual([]);
-});
 
 test("a manual status failure is dismissible and a later successful choice clears it", async ({page}, info) => {
   // Use native browser timers: a fake clock used to hide an unbound
@@ -55,7 +51,7 @@ test("a manual status failure is dismissible and a later successful choice clear
   await page.getByRole("dialog", {name: "Choose your status", exact: true}).getByRole("button", {name: "Busy", exact: true}).click();
   const alert = page.getByRole("alert").filter({hasText: "Couldn’t update status."});
   await expect(alert).toBeVisible(); await expect(picker).toHaveAttribute("data-status", "available");
-  await page.screenshot({path: info.outputPath("status-error.png")});
+
   await alert.getByRole("button", {name: "Dismiss status error", exact: true}).click();
   await expect(alert).toHaveCount(0);
   await picker.click(); await page.getByRole("dialog", {name: "Choose your status", exact: true}).getByRole("button", {name: "Busy", exact: true}).click();

@@ -22,10 +22,10 @@ test("a failed preference write stays tab-local and shows one accessible notice"
   await expect(notice).toContainText("Theme is not saved in this browser");
   await expect(notice).not.toContainText("QuotaExceededError");
   expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
-  await page.screenshot({path:testInfo.outputPath(`storage-not-saved-light-${testInfo.project.name}.png`), fullPage:true});
+
   await dialog.getByRole("radio", {name:"Dark", exact:true}).check();
   await expect(notice).toHaveCount(1);
-  await page.screenshot({path:testInfo.outputPath(`storage-not-saved-dark-${testInfo.project.name}.png`), fullPage:true});
+
 });
 
 test("a later quota failure keeps an already loaded dark theme",async({page})=>{

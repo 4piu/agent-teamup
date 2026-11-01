@@ -203,30 +203,6 @@ func TestFUC3gMissingFieldIsProtocolOne(t *testing.T) {
 	}
 }
 
-// FUC-8a (F9, P2 A9): the P2 contract states that the 5 s apply bound is a test
-// deadline, not a product limit. Read-only check of the design notes.
-func TestFUC8aApplyBoundIsATestDeadline(t *testing.T) {
-	f := newFixture(t)
-	out, err := exec.Command("git", "-C", f.repoRoot(), "rev-parse", "--git-common-dir").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	common := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(f.repoRoot(), common)
-	}
-	path := filepath.Join(filepath.Dir(common), "dev-notes", "implementation", "2026-10-27-p2-config-layer-contract-claude.md")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Skipf("PRECONDITION NOT MET: the design notes are not readable here: %v", err)
-	}
-	text := string(data)
-	i := strings.Index(text, "**A9 ")
-	if i < 0 || !strings.Contains(text[i:], "test deadline") || !strings.Contains(text[i:], "not a product limit") {
-		t.Fatalf("%s has no A9 stating the 5 s is a test deadline, not a product limit", path)
-	}
-}
-
 // FUC-3g, session-closed oracle (A18): the client's handle exists only inside
 // the client, so the test serves the room itself for this case. The stand-in
 // answers the operator bootstrap with the real answer's shape, naming protocol

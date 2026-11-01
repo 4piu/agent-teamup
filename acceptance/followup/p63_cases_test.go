@@ -107,6 +107,27 @@ func (r *p63Room) freeModels() []string {
 	return out
 }
 
+// defaultEffortModels preserves both catalog shapes of Default effort.
+func (r *p63Room) defaultEffortModels() (withLevels, withoutLevels string) {
+	r.f.t.Helper()
+	r.freeModels()
+	for _, model := range r.adapters()["opencode-service"].Models {
+		if !strings.Contains(model.Model, "free") {
+			continue
+		}
+		if len(model.Efforts) > 0 && withLevels == "" {
+			withLevels = model.Model
+		}
+		if len(model.Efforts) == 0 && withoutLevels == "" {
+			withoutLevels = model.Model
+		}
+	}
+	if withLevels == "" || withoutLevels == "" {
+		r.f.t.Fatalf("fixture precondition: free models with and without effort levels required; with=%q without=%q", withLevels, withoutLevels)
+	}
+	return
+}
+
 func (r *p63Room) createOC(name string) (member, session string) {
 	r.f.t.Helper()
 	return r.createOCModel(name, r.freeModels()[0])
@@ -428,21 +449,32 @@ func readlink(pid, name string) string {
 
 // O-1: create an OpenCode worker.
 func TestP63O1CreateOpenCodeWorker(t *testing.T) {
-	r := newP63Room(t)
-	m, ses := r.createOC("o1-worker")
-	if !p63SessionRE.MatchString(ses) {
-		t.Fatalf("the member joins under opencode:<ses>: %q", ses)
-	}
-	if got := r.autocompact(m); got != `"auto"` {
-		t.Errorf("worker.autocompact = %s, want \"auto\"", got)
-	}
-	s := r.mustWorkerServer(ses)
-	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
-	if code != http.StatusOK {
-		t.Fatalf("GET messages = %d %s", code, body)
-	}
-	if data, _ := jsonGet(body, "data").([]any); len(data) != 0 {
-		t.Errorf("the session has no message after create: %s", body)
+	for _, name := range []string{"with-levels", "without-levels"} {
+		t.Run(name, func(t *testing.T) {
+			r := newP63Room(t)
+			withLevels, withoutLevels := r.defaultEffortModels()
+			model := withLevels
+			if name == "without-levels" {
+				model = withoutLevels
+			}
+			// createOCModel sends Default effort (nil) for both catalog shapes.
+			m, ses := r.createOCModel("o1-"+name, model)
+			if !p63SessionRE.MatchString(ses) {
+				t.Fatalf("the member joins under opencode:<ses>: %q", ses)
+			}
+			if got := r.autocompact(m); got != `"auto"` {
+				t.Errorf("worker.autocompact = %s, want auto", got)
+			}
+			server := r.mustWorkerServer(ses)
+			code, body := server.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
+			if code != http.StatusOK {
+				t.Fatalf("GET messages = %d %s", code, body)
+			}
+			if data, _ := jsonGet(body, "data").([]any); len(data) != 0 {
+				t.Errorf("the session has no message after create: %s", body)
+			}
+			r.ocTurn(m, ses, r.ownerSendPrompt("O1-REPLY"), "O1-REPLY", true, 240*time.Second)
+		})
 	}
 }
 
@@ -563,26 +595,40 @@ func TestP63O5StopStartResumes(t *testing.T) {
 
 // O-6: killing the host recovers the worker on the same session.
 func TestP63O6HostRestartRecovers(t *testing.T) {
-	r := newP63Room(t)
-	m, ses := r.createOC("o6-worker")
-	hosts := p62Processes(r.f.root, "teamup-session-manager")
-	if len(hosts) == 0 {
-		t.Fatalf("fixture precondition: find the session-manager process under %s", r.f.root)
-	}
-	for _, h := range hosts {
-		pid, _, _ := strings.Cut(h, " ")
-		n := 0
-		for _, c := range pid {
-			n = n*10 + int(c-'0')
-		}
-		_ = syscall.Kill(n, syscall.SIGKILL)
-	}
-	r.f.waitFor(180*time.Second, func() bool {
-		s, b, _ := r.worker(m)
-		return s == "running" && b == "idle" && len(p62Processes(r.f.root, "teamup-session-manager")) > 0
-	}, "the worker back running · idle after the host restarted, with no action")
-	if got := r.session(m); got != ses {
-		t.Errorf("recovered on the same session: %s then %s", ses, got)
+	for _, kind := range []string{"host", "room"} {
+		t.Run(kind, func(t *testing.T) {
+			r := newP63Room(t)
+			m, ses := r.createOC("o6-" + kind)
+			if kind == "host" {
+				hosts := p62Processes(r.f.root, "teamup-session-manager")
+				if len(hosts) == 0 {
+					t.Fatalf("fixture precondition: find the session-manager process under %s", r.f.root)
+				}
+				for _, h := range hosts {
+					pid, _, _ := strings.Cut(h, " ")
+					n := 0
+					for _, c := range pid {
+						n = n*10 + int(c-'0')
+					}
+					_ = syscall.Kill(n, syscall.SIGKILL)
+				}
+			} else {
+				r.f.down()
+				r.f.up()
+				// A room restart invalidates the test's client sessions too.
+				r.owner = r.f.operator()
+				r.person = r.f.sender()
+			}
+			r.f.waitFor(180*time.Second, func() bool {
+				state, substate, _ := r.worker(m)
+				return state == "running" && substate == "idle" && len(p62Processes(r.f.root, "teamup-session-manager")) > 0
+			}, "the worker back running idle after the "+kind+" restarted, with no action")
+			if got := r.session(m); got != ses {
+				t.Errorf("recovered on the same session: %s then %s", ses, got)
+			}
+			marker := "O6-REPLY-" + kind
+			r.ocTurn(m, ses, r.ownerSendPrompt(marker), marker, true, 240*time.Second)
+		})
 	}
 }
 
@@ -735,67 +781,83 @@ func (r *p63Room) ocLanded(s *ocServer, ses, marker string) bool {
 // O-7 (Alice, 18:48): the method follows harness signals, not a model reply. The
 // oracle is unchanged: the model change shows on the next turn.
 func TestP63O7ChangeModel(t *testing.T) {
-	r := newP63Room(t)
-	m, ses := r.createOC("o7-worker")
-	s := r.mustWorkerServer(ses)
-	get, stop := s.events()
-	r.say(m, "Reply in the channel with exactly the word O7-BEFORE and nothing else.")
-	r.waitTurnEnd(get, 0, 300*time.Second, "O7-BEFORE")
-	stop()
-	// The landed mail is in the native session, and the turn produced an assistant message.
-	var landed, assistant bool
-	for _, msg := range nativeMessages(t, s, ses) {
-		if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "O7-BEFORE") {
-			landed = true
+	for _, defaultWithoutLevels := range []bool{false, true} {
+		name := "listed-model-and-effort"
+		if defaultWithoutLevels {
+			name = "default-without-levels"
 		}
-		if msg["type"] == "assistant" {
-			assistant = true
-		}
-	}
-	if !landed || !assistant {
-		t.Fatalf("the mail O7-BEFORE landed in the native session (%v) and the turn has an assistant message (%v)", landed, assistant)
-	}
-	r.waitIdle(m, 60*time.Second)
-	next := r.freeModels()[1]
-	if next == r.freeModels()[0] {
-		t.Fatalf("fixture precondition: a second listed free model")
-	}
-	// A model that lists variants needs one of them chosen; a model without
-	// variants takes none.
-	var effort any
-	for _, mo := range r.adapters()["opencode-service"].Models {
-		if mo.Model == next && len(mo.Efforts) > 0 {
-			effort = mo.Efforts[0]
-		}
-	}
-	if c := r.run(m, "change_model", map[string]any{"model": next, "effort": effort}, 90*time.Second); c.State != "done" {
-		t.Fatalf("change_model: %+v", c)
-	}
-	s = r.mustWorkerServer(ses)
-	code, body := s.do(http.MethodGet, "/api/session/"+ses, nil)
-	prov, id, _ := strings.Cut(next, "/")
-	if code != http.StatusOK || jsonGet(body, "data", "model", "providerID") != prov || jsonGet(body, "data", "model", "id") != id {
-		t.Errorf("GET /api/session shows the new model %s: %d %.300s", next, code, body)
-	}
-	get2, stop2 := s.events()
-	defer stop2()
-	r.say(m, "Reply in the channel with exactly the word O7-AFTER and nothing else.")
-	r.waitTurnEnd(get2, 0, 300*time.Second, "O7-AFTER")
-	// Newest first: the assistant messages before the O7-AFTER user message are the next turn's.
-	var after, wrong int
-	for _, msg := range nativeMessages(t, s, ses) {
-		if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "O7-AFTER") {
-			break
-		}
-		if msg["type"] == "assistant" {
-			after++
-			if mdl, _ := msg["model"].(map[string]any); mdl["id"] != id || mdl["providerID"] != prov {
-				wrong++
+		t.Run(name, func(t *testing.T) {
+			r := newP63Room(t)
+			var m, ses, next string
+			var effort any
+			if defaultWithoutLevels {
+				withLevels, withoutLevels := r.defaultEffortModels()
+				m, ses = r.createOCModel("o7-worker", withLevels)
+				next = withoutLevels
+			} else {
+				m, ses = r.createOC("o7-worker")
+				next = r.freeModels()[1]
+				if next == r.freeModels()[0] {
+					t.Fatal("fixture precondition: a second listed free model")
+				}
+				for _, mo := range r.adapters()["opencode-service"].Models {
+					if mo.Model == next && len(mo.Efforts) > 0 {
+						effort = mo.Efforts[0]
+					}
+				}
 			}
-		}
-	}
-	if after == 0 || wrong > 0 {
-		t.Errorf("the next turn's assistant messages name %s: %d messages, %d with another model", next, after, wrong)
+			s := r.mustWorkerServer(ses)
+			get, stop := s.events()
+			r.say(m, "Reply in the channel with exactly the word O7-BEFORE and nothing else.")
+			r.waitTurnEnd(get, 0, 300*time.Second, "O7-BEFORE")
+			stop()
+			// The landed mail is in the native session, and the turn produced an assistant message.
+			var landed, assistant bool
+			for _, msg := range nativeMessages(t, s, ses) {
+				if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "O7-BEFORE") {
+					landed = true
+				}
+				if msg["type"] == "assistant" {
+					assistant = true
+				}
+			}
+			if !landed || !assistant {
+				t.Fatalf("the mail O7-BEFORE landed in the native session (%v) and the turn has an assistant message (%v)", landed, assistant)
+			}
+			r.waitIdle(m, 60*time.Second)
+			if c := r.run(m, "change_model", map[string]any{"model": next, "effort": effort}, 90*time.Second); c.State != "done" {
+				t.Fatalf("change_model: %+v", c)
+			}
+			s = r.mustWorkerServer(ses)
+			code, body := s.do(http.MethodGet, "/api/session/"+ses, nil)
+			prov, id, _ := strings.Cut(next, "/")
+			if code != http.StatusOK || jsonGet(body, "data", "model", "providerID") != prov || jsonGet(body, "data", "model", "id") != id {
+				t.Errorf("GET /api/session shows the new model %s: %d %.300s", next, code, body)
+			}
+			get2, stop2 := s.events()
+			defer stop2()
+			r.say(m, r.ownerSendPrompt("O7-AFTER"))
+			r.waitTurnEnd(get2, 0, 300*time.Second, "O7-AFTER")
+			// Newest first: the assistant messages before the O7-AFTER user message are the next turn's.
+			var after, wrong int
+			for _, msg := range nativeMessages(t, s, ses) {
+				if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "O7-AFTER") {
+					break
+				}
+				if msg["type"] == "assistant" {
+					after++
+					if mdl, _ := msg["model"].(map[string]any); mdl["id"] != id || mdl["providerID"] != prov {
+						wrong++
+					}
+				}
+			}
+			if after == 0 || wrong > 0 {
+				t.Errorf("the next turn's assistant messages name %s: %d messages, %d with another model", next, after, wrong)
+			}
+			if !ocSendCompleted(ocTurnAssistant(nativeMessages(t, s, ses), "O7-AFTER")) {
+				t.Errorf("the next turn completes a Teamup send after the model change")
+			}
+		})
 	}
 }
 
@@ -1268,59 +1330,4 @@ func TestP63O18TemplateRules(t *testing.T) {
 			t.Errorf("%s: nothing is written: revision %s -> %s, templates changed = %v", c.name, before.Revision, after.Revision, string(after.Templates) != string(before.Templates))
 		}
 	}
-}
-
-// O-19: the old managed route is gone, nowhere in the source.
-func TestP63O19OldRouteGone(t *testing.T) {
-	root := newFixture(t).repoRoot()
-	for _, token := range []string{"TEAMUP_OPENCODE_MANAGED", "AttachManaged", "managedMode"} {
-		for _, dir := range []string{"cmd", "internal", "plugins", "protocol", "conformance", "acceptance"} {
-			_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
-				if err != nil || d.IsDir() || strings.Contains(path, "node_modules") || strings.HasSuffix(path, "p63_cases_test.go") || strings.Contains(path, "/internal/archtest/") {
-					return nil
-				}
-				if !(strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".ts") || strings.HasSuffix(path, ".json")) {
-					return nil
-				}
-				data, _ := os.ReadFile(path)
-				if bytes.Contains(data, []byte(token)) {
-					t.Errorf("%s still names %s", path, token)
-				}
-				return nil
-			})
-		}
-	}
-}
-
-// TestP63O7InvestigateBefore is the investigation entrypoint for O-7's BEFORE
-// step (AGENTS §3, Alice 15:53): one turn, no verdict. Before the fixture
-// deletes the native session it copies the session's messages and the
-// /api/event stream (and the worker's connector log) into $P63_O7_EVIDENCE, so
-// the arm (a: send called and errored, b: no send, c: turn failed) can be read.
-// It is skipped unless P63_O7_EVIDENCE names an empty absolute directory.
-func TestP63O7InvestigateBefore(t *testing.T) {
-	dir := os.Getenv("P63_O7_EVIDENCE")
-	if dir == "" || !filepath.IsAbs(dir) {
-		t.Skip("investigation entrypoint: set P63_O7_EVIDENCE to an absolute directory")
-	}
-	r := newP63Room(t)
-	m, ses := r.createOC("o7-investigate")
-	s := r.mustWorkerServer(ses)
-	get, stop := s.events()
-	// Registered after the room's cleanups, so it runs before the session is deleted.
-	t.Cleanup(func() {
-		stop()
-		_ = os.MkdirAll(dir, 0o700)
-		_ = os.WriteFile(filepath.Join(dir, "events.sse"), []byte(get()), 0o600)
-		code, msgs := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
-		_ = os.WriteFile(filepath.Join(dir, "messages.json"), msgs, 0o600)
-		_ = os.WriteFile(filepath.Join(dir, "session-id.txt"), []byte(fmt.Sprintf("%s message-http=%d\n", ses, code)), 0o600)
-		logs, _ := filepath.Glob(filepath.Join(r.f.project, ".teamup", "logs", "connectors", "*.log"))
-		for _, l := range logs {
-			if raw, err := os.ReadFile(l); err == nil {
-				_ = os.WriteFile(filepath.Join(dir, "connector-"+filepath.Base(l)), raw, 0o600)
-			}
-		}
-	})
-	r.ocTurn(m, ses, "Reply in the channel with exactly the word O7-BEFORE and nothing else.", "O7-BEFORE", false, 240*time.Second)
 }

@@ -34,5 +34,5 @@ test("a member sheet's Close is 44 x 44 and the sheet does not scroll sideways",
   expect(box.width).toBeGreaterThanOrEqual(44);
   expect(box.height).toBeGreaterThanOrEqual(44);
   expect(await sideways(page)).toBe(0);
-  await page.screenshot({path: test.info().outputPath("member-sheet-close-390.png")});
+
 });

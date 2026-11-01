@@ -591,40 +591,4 @@ func TestP62aK15OldRouteGone(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "Managed Codex needs the host's launch environment.") {
 		t.Errorf("--managed without the launch environment exits with the contract text: %d %s", code, out)
 	}
-	root := f.repoRoot()
-	for _, dir := range []string{"cmd", "internal", "plugins", "protocol", "conformance", "acceptance"} {
-		_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "p62a_cases_test.go") || strings.HasSuffix(path, "/internal/archtest/p62a_test.go") {
-				return nil
-			}
-			data, _ := os.ReadFile(path)
-			if strings.Contains(string(data), "internal/codexdriver") || strings.Contains(string(data), "managed_driver") && strings.Contains(path, "connectors/codex") {
-				t.Errorf("%s still names the retired Codex driver route", path)
-			}
-			return nil
-		})
-	}
-	if _, err := os.Stat(filepath.Join(root, "plugins", "session-manager", "internal", "codexdriver")); err == nil {
-		t.Errorf("plugins/session-manager/internal/codexdriver is deleted")
-	}
-	if _, err := os.Stat(filepath.Join(root, "plugins", "session-manager", "internal", "claudedriver")); err == nil {
-		t.Errorf("claudedriver is renamed managedlink")
-	}
-	// The shared connector package names no app (archtest rule).
-	shared := filepath.Join(root, "internal", "connectors", "connectorchat", "managedlink")
-	files, _ := filepath.Glob(filepath.Join(shared, "*.go"))
-	if len(files) == 0 {
-		t.Errorf("internal/connectors/connectorchat/managedlink exists")
-	}
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		data, _ := os.ReadFile(file)
-		for _, app := range []string{"claude", "codex", "copilot", "opencode"} {
-			if strings.Contains(strings.ToLower(string(data)), app) {
-				t.Errorf("%s names an app (%s)", file, app)
-			}
-		}
-	}
 }

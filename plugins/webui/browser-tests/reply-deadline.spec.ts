@@ -80,6 +80,6 @@ test("A3 reply deadline state applies only to agent recipients on desktop and ph
     await page.emulateMedia({colorScheme});
     await expectFits(page, dueRow);
     await expectFits(page, laterRow);
-    await page.screenshot({path: testInfo.outputPath(`deadline-states-${testInfo.project.name}-${colorScheme}.png`), fullPage: true});
+
   }
 });

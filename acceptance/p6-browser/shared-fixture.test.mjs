@@ -41,8 +41,8 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
       ({csrf_token} = await activated.json());
     }
     await pair();
-    const api = async (path, data, csrf = true) => {
-      const response = await fetch(`${origin}${auth.path}api/v1/${path}`, {method:data ? "POST" : "GET", headers:{origin, cookie, "content-type":"application/json", ...(csrf ? {"x-teamup-csrf":csrf_token} : {})}, ...(data ? {body:JSON.stringify(data)} : {})});
+    const api = async (path, data, csrf = true, method = data ? "POST" : "GET") => {
+      const response = await fetch(`${origin}${auth.path}api/v1/${path}`, {method, headers:{origin, cookie, "content-type":"application/json", ...(csrf ? {"x-teamup-csrf":csrf_token} : {})}, ...(data ? {body:JSON.stringify(data)} : {})});
       const text = await response.text();
       return {status:response.status, body:text.startsWith("{") ? JSON.parse(text) : text};
     };
@@ -74,7 +74,7 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
     assert.equal((await api(`members/${worker.id}`)).body.mail_paused, true);
     assert.deepEqual((await api(`workers/${worker.id}/commands`, pause)).body, paused.body, "idempotent body");
     assert.equal((await api(`workers/${worker.id}/commands`, {...pause, kind:"resume"})).status, 409);
-    const create = {kind:"create", args:{host:host.host_id, template:Object.keys(config.templates)[0], folder:host.report.default_folder, model:"claude-opus-5-5", effort:"high", display_name:"Fixture new worker", description:"probe"}, idempotency_key:"fixture-create"};
+    const create = {kind:"create", args:{host:host.host_id, template:Object.keys(config.templates)[0], folder:host.report.default_folder, model:"claude-opus-5-5", effort:"high", autocompact:"auto", display_name:"Fixture new worker", description:"probe"}, idempotency_key:"fixture-create"};
     const created = await api("workers", create); assert.equal(created.status, 201); assert.equal(created.body.command.state, "pending");
     const {member_id, command} = created.body; assert.match(member_id, /^mem_[0-9a-hjkmnp-tv-z]{26}$/); assert.match(command.command_id, /^cmd_[0-9a-hjkmnp-tv-z]{26}$/);
     assert.deepEqual((await api("workers", create)).body, created.body);
@@ -128,6 +128,50 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
     }
     assert.deepEqual((await api("workers/open-commands")).body.items, []);
     for (const path of ["services", "service-commands", `members/${worker.id}/room-actions`, `members/${worker.id}/delivery-fence`]) assert.equal((await api(path)).status, 404, path);
+    // Retain the former browser fixture guard's method, suffix and query arms.
+    const denied = [
+      ["GET", "deliveries"], ["GET", "session:use"],
+      ["GET", "members/mem_1/room-actions/extra"], ["GET", "members/mem_1/room-actions?from_us=1&to_us=2"],
+      ["GET", "members/mem_1/delivery-fence"], ["POST", "members/mem_1:fence-deliveries"],
+      ["POST", "members/mem_1:release-deliveries"], ["POST", "members/mem_1:recover-deliveries"],
+      ["GET", "services"], ["GET", "services/svc_manager"], ["POST", "services/svc_manager/commands"],
+      ["GET", "service-commands"], ["GET", "service-commands/cmd_old"], ["POST", "service-commands/cmd_old:cancel"]
+    ];
+    for (const [method, path] of denied) {
+      const refused = await api(path, method === "POST" ? {} : undefined, true, method);
+      assert.deepEqual(refused, {status:404, body:"route is not available to the browser\n"}, `${method} ${path}`);
+    }
+    // Fixture admission validates the offer; only successful completion stores a limit.
+    await control("worker", {member_id:worker.id, worker:{...worker.worker, adapter:"codex-app-server", state:"running", sub_state:"idle", autocompact:"auto"}});
+    const current = async () => (await api(`members/${worker.id}`)).body.worker;
+    let limitCommand = 0;
+    const changeLimit = async autocompact => {
+      const admitted = await api(`workers/${worker.id}/commands`, {kind:"change_autocompact", args:{autocompact}, idempotency_key:`fixture-limit-${++limitCommand}`});
+      assert.equal(admitted.status, 201);
+      return admitted.body;
+    };
+    for (const value of [100000, 1000000, "auto"]) {
+      const before = await current(), admitted = await changeLimit(value);
+      assert.equal(admitted.state, "pending");
+      assert.deepEqual(await current(), before);
+      await control("finish-command", {command_id:admitted.command_id, state:"done"});
+      assert.deepEqual(await current(), {...before, autocompact:value});
+    }
+    for (const value of [0, -1, 1.5, "200000", 99999, 1000001]) {
+      const before = await current(), refused = await changeLimit(value);
+      assert.equal(refused.state, "refused");
+      assert.equal(refused.result_text, typeof value === "number" && value > 1 && Number.isInteger(value)
+        ? "The auto-compact limit for Codex must be between 100000 and 1000000 tokens."
+        : "autocompact must be auto or a positive integer");
+      assert.deepEqual(await current(), before);
+    }
+    const {hosts:limitHosts} = (await api("hosts")).body;
+    delete limitHosts[0].report.adapters.find(adapter => adapter.adapter === "codex-app-server").autocompact;
+    await control("hosts", {hosts:limitHosts});
+    const unsupported = await changeLimit(200000);
+    assert.equal(unsupported.state, "refused");
+    assert.equal(unsupported.result_text, "Codex doesn't let Teamup set when it compacts.");
+    assert.equal((await changeLimit("auto")).state, "pending");
     await control("hosts", {hosts:[]});
     assert.equal((await api("hosts")).body.hosts.length, 0);
     assert.equal((await api(`workers/${worker.id}/commands`, {kind:"start", args:{}, idempotency_key:"fixture-offline"})).status, 409);

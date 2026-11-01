@@ -64,10 +64,10 @@ func (f *fixture) installSessionManager() string {
 	if install != nil {
 		f.t.Fatalf("fixture precondition: install the session manager: %v", install)
 	}
-	return filepath.Join(f.teamup(), "data", "plugins", sessionManagerID)
+	return filepath.Join(f.teamup(), "data", "host")
 }
 
-// A3: the session manager's records live under data/plugins/<id>/, and nothing
+// A3: the session manager's records live under data/host/, and nothing
 // but <id>.json sits under config/plugins/ (contract A8 A3).
 func TestFUC7aHostRecordsLiveInData(t *testing.T) {
 	f := newFixture(t)

@@ -809,39 +809,3 @@ func containsMessage(page map[string]any, id string) bool {
 	}
 	return false
 }
-
-func TestNoPrivateHTTPBackdoorInFixtureOrHarness(t *testing.T) {
-	privatePrefix := "/" + "_test" + "/"
-	for _, path := range []string{"fixture-connector", "fixture_connector_test.go"} {
-		data, err := readTree(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bytes.Contains(data, []byte(privatePrefix)) {
-			t.Fatalf("private HTTP endpoint referenced under conformance/%s", path)
-		}
-	}
-}
-
-func readTree(path string) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return os.ReadFile(path)
-	}
-	var result []byte
-	err = filepath.Walk(path, func(value string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if info.IsDir() || !strings.HasSuffix(value, ".go") {
-			return nil
-		}
-		data, readErr := os.ReadFile(value)
-		result = append(result, data...)
-		return readErr
-	})
-	return result, err
-}

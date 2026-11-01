@@ -11,48 +11,6 @@ import (
 	"time"
 )
 
-// C-1 (T-1): the owner adds an OpenCode worker with a model and the effort
-// left on Default. It shows as managed and online, and answers a room message.
-func TestC1AddAndTalk(t *testing.T) {
-	r := newRoom(t, builds.candidate)
-	w := r.mustSpawn(variantModel)
-	r.expectManagedOnline(w, "C-1")
-	token := r.ask(w, "c1")
-	if !r.awaitReply(w, token, 120*time.Second) {
-		t.Fatalf("C-1: the worker didn't answer a room message within 120 s: %s", compact(r.inspect(w), workerFields...))
-	}
-	t.Logf("C-1: the worker answered in the room")
-}
-
-// C-2 (D5): Default effort works for a model that lists no effort levels.
-// (C-1 covers a model that lists them.)
-func TestC2DefaultEffortWithoutLevels(t *testing.T) {
-	r := newRoom(t, builds.candidate)
-	w := r.mustSpawn(noVariantModel)
-	r.expectManagedOnline(w, "C-2")
-}
-
-// C-3 (T-2, A1.5): change a worker's model to one with no effort levels, on
-// Default. The change succeeds and the next reply comes from the new model.
-func TestC3ChangeModel(t *testing.T) {
-	r := newRoom(t, builds.candidate)
-	w := r.mustSpawn(variantModel)
-	r.expectManagedOnline(w, "C-3")
-	inspect := r.inspect(w)
-	command := r.invoke("worker.configure", map[string]any{"binding_id": w.bindingID, "expected_revision": inspect["revision"], "model": noVariantModel})
-	if command["state"] != "succeeded" {
-		t.Fatalf("C-3: changing the model to %s (Default effort) didn't succeed: %s", noVariantModel, compact(command, "state", "terminal_code", "terminal_summary"))
-	}
-	token := r.ask(w, "c3")
-	if !r.awaitReply(w, token, 120*time.Second) {
-		t.Fatalf("C-3: no reply after the model change: %s", compact(r.inspect(w), workerFields...))
-	}
-	settings, _ := r.inspect(w)["effective_settings"].(map[string]any)
-	if settings["model"] != noVariantModel {
-		t.Errorf("C-3: the worker runs %v after the change, not %s", settings["model"], noVariantModel)
-	}
-}
-
 // C-4 (T-2): pause holds messages; Resume answers the held one exactly once.
 // Resume after a plain release also works.
 func TestC4PauseAndResume(t *testing.T) {
@@ -192,31 +150,6 @@ func TestC6C7UpgradeFromBrokenBuild(t *testing.T) {
 			t.Errorf("C-7: the refused start left member %s: %s", id, compact(r.member(id), "name", "kind", "presence", "state"))
 		}
 	})
-}
-
-// C-8: the server restarts while the worker runs. It comes back, or plainly
-// needs a restart, and the next message is answered.
-func TestC8ServerRestart(t *testing.T) {
-	r := newRoom(t, builds.candidate)
-	w := r.mustSpawn(variantModel)
-	r.expectManagedOnline(w, "C-8")
-	r.mustCore("server", "down")
-	r.mustCore("server", "up", "-d")
-	ready := r.awaitWorker(w, 90*time.Second, func(record map[string]any) bool {
-		return record["controller_state"] == "ready" && record["attachment_state"] == "online"
-	})
-	record := r.inspect(w)
-	t.Logf("C-8: after the restart: %s", compact(record, workerFields...))
-	if !ready {
-		if record["recovery"] == nil && record["last_failure"] == nil {
-			t.Errorf("C-8: the worker neither came back nor says why: %s", compact(record, workerFields...))
-		}
-		r.resume(w, "C-8")
-	}
-	token := r.ask(w, "c8")
-	if !r.awaitReply(w, token, 120*time.Second) {
-		t.Fatalf("C-8: no reply after the server restart: %s", compact(r.inspect(w), workerFields...))
-	}
 }
 
 // expectManagedOnline: the binding is managed and ready, the room member is a

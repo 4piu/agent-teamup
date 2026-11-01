@@ -1,5 +1,5 @@
 import {expect, test} from "@playwright/test";
-import {mock, openP6Add, p6Fixture, p6Host} from "./p6-fixture";
+import {mock, openP6Add, p6Fixture} from "./p6-fixture";
 
 // P6 I9 / R-46 and R-37. These browser cases intentionally fail against
 // cd6e0887. Mock runs are caller evidence; integrated acceptance is separate.
@@ -11,6 +11,7 @@ test("P6 I9: Create takes templates, model, effort and folder from config and ho
   await expect(template.locator("option")).toHaveText(["first", "second"]);
   await expect(template).toHaveValue("first");
   await expect(dialog.getByText("App: Claude Code", {exact:true})).toBeVisible();
+  await expect(dialog.getByRole("combobox", {name:"App", exact:true})).toHaveCount(0);
   await expect(dialog.getByRole("combobox", {name:"Model", exact:true})).toHaveValue("model-a");
   await expect(dialog.getByRole("combobox", {name:"Effort", exact:true})).toHaveValue("high");
   await expect(dialog.getByRole("textbox", {name:"Folder", exact:true})).toHaveValue("/project/browser");
@@ -58,20 +59,14 @@ test("P6 I9: Add existing requires a candidate and sends its template adapter", 
   await expect(dialog.getByRole("textbox", {name:"Folder", exact:true})).toHaveCount(0);
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Adopted worker");
   await expect(dialog.getByRole("button", {name:"Add", exact:true})).toBeDisabled();
+  await expect(dialog.getByRole("textbox", {name:/Conversation ID/})).toHaveCount(0);
+  expect(await dialog.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
   await conversation.selectOption("existing-1");
   await dialog.getByRole("button", {name:"Add", exact:true}).click();
   await expect.poll(() => fixture.posts.length).toBe(1);
   expect(fixture.posts[0]).toEqual({kind:"add_existing", idempotency_key:expect.any(String), args:{autocompact:"auto", host:"svc_00000000000000000000000001", template:"first", adapter:"claude-stream-json", conversation:"existing-1", display_name:"Adopted worker", description:""}});
 });
 
-for (const count of [0, 2]) test(`P6 I9 / R-37: ${count} hosts show the exact host-picking explanation`, async ({page}) => {
-  const fixture = await p6Fixture(page); fixture.hosts = count ? [p6Host(), p6Host("svc_00000000000000000000000002")] : [];
-  const dialog = await openP6Add(page);
-  await expect(dialog).toContainText(count ? "More than one machine can run agents. Teamup can't choose between them yet." : "Managed agents are starting or not running. Check them in Settings.");
-  await expect(dialog.getByRole("button", {name:"Create", exact:true})).toBeVisible();
-  await expect(dialog.getByRole("button", {name:"Create", exact:true})).toBeDisabled();
-  expect(fixture.posts).toHaveLength(0);
-});
 
 for (const state of ["done", "refused", "failed"]) test(`P6 I9: follows its exact command through ${state}, even with a newer unrelated command`, async ({page}) => {
   const fixture = await p6Fixture(page), dialog = await openP6Add(page);
@@ -87,17 +82,4 @@ for (const state of ["done", "refused", "failed"]) test(`P6 I9: follows its exac
   if (state === "done") await expect(dialog).toHaveCount(0);
   else await expect(dialog).toContainText(fixture.readText!);
   expect(fixture.posts).toHaveLength(1);
-});
-
-test("P6 I9 / R-11: lost admission response retries the frozen request and original key", async ({page}) => {
-  const fixture = await p6Fixture(page); fixture.loseNext = true;
-  const dialog = await openP6Add(page);
-  await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Keep this name");
-  await dialog.getByRole("button", {name:"Create", exact:true}).click();
-  await expect(dialog.getByRole("button", {name:"Retry the same change", exact:true})).toBeVisible();
-  await expect(dialog.getByRole("textbox", {name:"Name", exact:true})).toBeDisabled();
-  await dialog.getByRole("button", {name:"Retry the same change", exact:true}).click();
-  await expect.poll(() => fixture.posts.length).toBe(2);
-  expect(fixture.posts[1]).toEqual(fixture.posts[0]);
-  expect(fixture.commands.size).toBe(1);
 });

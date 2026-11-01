@@ -52,7 +52,7 @@ test("a real draft has a compact warning and still needs explicit retargeting", 
   expect(spacing.marginBottom).toBe(0);
   expect(spacing.paragraphTop).toBe(0);
   expect(spacing.paragraphBottom).toBe(0);
-  await page.screenshot({path: testInfo.outputPath("retarget-draft.png")});
+
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
   expect(await (await request.get(`${mock}/test/last-message`)).json()).toBeNull();
   await retarget(page).getByRole("button", {name: "Retarget draft to # webui"}).click();

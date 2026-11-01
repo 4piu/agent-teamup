@@ -28,7 +28,7 @@ test("manual status records one use, persists, and is separate from presence", a
   await page.clock.fastForward(15 * 60000); await expect(picker).toHaveAttribute("data-status", "busy");
   await page.reload(); picker = await profile(page); await expect(picker).toHaveAttribute("data-status", "busy");
   expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
-  await page.screenshot({path: info.outputPath("human-status.png")});
+
 });
 test("manual status works when a browser filter blocks the activity URL", async ({page, request}) => {
   const blocked: string[] = [];

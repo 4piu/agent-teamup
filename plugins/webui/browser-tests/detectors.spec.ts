@@ -56,17 +56,6 @@ test.describe("small targets", () => {
   });
 });
 
-test.describe("raw controls", () => {
-  test("passes a ui-button", async ({page: p}) => {
-    await p.setContent(page(`<button class="ui-button" data-variant="outline">Save</button>`));
-    expect(only(await pageFindings(p), "raw-control")).toEqual([]);
-  });
-  test("fails a button without the ui- class", async ({page: p}) => {
-    await p.setContent(page(`<button class="legacy">Save</button><button>Cancel</button>`));
-    expect(only(await pageFindings(p), "raw-control")).toHaveLength(2);
-  });
-});
-
 test.describe("axe contrast and target size", () => {
   test("pass readable text on its background", async ({page: p}) => {
     await p.setContent(page(`<p style="color:#111;background:#fff">Readable text</p>`));

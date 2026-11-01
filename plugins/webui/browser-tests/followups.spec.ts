@@ -46,7 +46,7 @@ test("own profile edits directly and opening any choice keeps the footer height"
   await expect(page.getByRole("dialog", {name: "Choose your status", exact: true})).toBeVisible();
   const after = (await footer(page).boundingBox())!;
   expect(after).toEqual(before);
-  await page.screenshot({path: info.outputPath("followup-profile.png")});
+
 });
 
 test("right drawers dismiss outside without clicking the room beneath, and Escape restores their trigger", async ({page}) => {
@@ -97,7 +97,7 @@ for (const theme of ["light", "dark"] as const) for (const source of ["message",
     }
     const download = viewer.getByRole("link", {name: "Download preview.png", exact: true});
     expect(await download.evaluate((element) => getComputedStyle(element).opacity)).toBe("1");
-    await page.screenshot({path: info.outputPath(`viewer-${source}-${theme}.png`)});
+
     await viewer.getByRole("button", {name: "Zoom in", exact: true}).click();
     await expect(viewer.getByLabel("Image zoom", {exact: true})).toHaveText("125%");
     await page.keyboard.press("Tab"); await expect(viewer.getByRole("button", {name: "Fit", exact: true})).toBeFocused();
@@ -117,7 +117,7 @@ test("composer previews images and plain text locally, retaining files and draft
   await page.getByRole("button", {name: "Preview draft.png", exact: true}).click();
   const viewer = page.getByRole("dialog", {name: "draft.png", exact: true});
   await expect.poll(() => viewer.locator("img").evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
-  await page.screenshot({path: info.outputPath("viewer-composer.png")});
+
   await viewer.getByRole("button", {name: "Zoom in", exact: true}).click();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", {name: "Preview draft.png", exact: true})).toBeFocused();
@@ -133,6 +133,8 @@ test("composer previews images and plain text locally, retaining files and draft
   await expect(composer(page)).toHaveValue("Unsent text"); await expect(page.locator(".attachment-chips li")).toHaveCount(3);
   expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);
 });
+
+
 
 test("failed automatic search page stops and explicit retry keeps its query and cursor", async ({page, request}) => {
   let fail = true;
@@ -209,7 +211,7 @@ test("file auto-paging stops on failure and retries explicitly without losing ro
   const last = (await list.locator(".attachment-item").last().boundingBox())!;
   expect(last.y + last.height).toBeLessThanOrEqual((await list.getByRole("alert").boundingBox())!.y);
   await page.waitForTimeout(350); expect(continuations).toBe(1);
-  await page.screenshot({path: info.outputPath("followup-file-error.png")});
+
   fail = false; await list.getByRole("button", {name: "Retry", exact: true}).click();
   await expect(list).not.toHaveAttribute("aria-busy", "true");
   await list.evaluate((element) => { const panel = element.closest(".settings-body")!; panel.scrollTop = panel.scrollHeight; });
