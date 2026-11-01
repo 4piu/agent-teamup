@@ -1238,6 +1238,60 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       spy.mockRestore();
     });
 
+    describe("W5-11 read marks after a lost connection",()=>{
+      const unreachable=()=>new TypeError("fetch failed");
+      const sent=(transport:FakeTransport)=>posts(transport,"/inbox:seen").map(c=>(JSON.parse(String(c.init?.body)) as {ids:string[]}).ids);
+      it("keeps the IDs and says nothing when the room is unreachable, then sends them once it is connected again, never showing Trying again",async()=>{
+        const spy=warn();
+        const {transport,controller,source}=await started();
+        const states:Array<ReturnType<RoomController["current"]>["readMarks"]>=[];controller.subscribe(view=>states.push(view.readMarks));
+        transport.seenResponses=[unreachable()];
+        await controller.markPresentedSeen(["msg_1","msg_2"]);
+        expect(controller.current().readMarks).toBeUndefined();
+        source.emit("live.snapshot",live());await settle();
+        expect(sent(transport)).toEqual([["msg_1","msg_2"],["msg_1","msg_2"]]);
+        expect(controller.current().readMarks).toBeUndefined();
+        expect(states.some(mark=>mark?.retrying===true)).toBe(false);
+        source.emit("live.snapshot",live());await settle();
+        expect(sent(transport)).toHaveLength(2);
+        spy.mockRestore();
+      });
+      it("still says so at once when the room answers with a refusal",async()=>{
+        const spy=warn();
+        const {transport,controller}=await started();
+        transport.seenResponses=[new HTTPError(500)];
+        await controller.markPresentedSeen(["msg_1"]);
+        expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
+        spy.mockRestore();
+      });
+      it("clears an earlier notice when the automatic resend saves everything",async()=>{
+        const spy=warn();
+        const {transport,controller,source}=await started();
+        transport.seenResponses=[new HTTPError(500)];
+        await controller.markPresentedSeen(["msg_1"]);
+        expect(controller.current().readMarks?.retrying).toBe(false);
+        source.emit("live.snapshot",live());await settle();
+        expect(controller.current().readMarks).toBeUndefined();
+        spy.mockRestore();
+      });
+      it("shows the notice when the resend is refused, and stays silent when the room is unreachable again",async()=>{
+        const spy=warn();
+        const {transport,controller,source}=await started();
+        transport.seenResponses=[unreachable(),new HTTPError(500)];
+        await controller.markPresentedSeen(["msg_1"]);
+        source.emit("live.snapshot",live());await settle();
+        expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
+        const quiet=await started();
+        quiet.transport.seenResponses=[unreachable(),unreachable()];
+        await quiet.controller.markPresentedSeen(["msg_1"]);
+        quiet.source.emit("live.snapshot",live());await settle();
+        expect(quiet.controller.current().readMarks).toBeUndefined();
+        quiet.source.emit("live.snapshot",live());await settle();
+        expect(sent(quiet.transport)).toEqual([["msg_1"],["msg_1"],["msg_1"]]);
+        spy.mockRestore();
+      });
+    });
+
     it("#2 says the inbox and the question count may be old, each cleared only by its own later read",async()=>{
       const spy=warn();
       const {transport,controller}=await started();
@@ -1476,6 +1530,37 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     expect(transport.requests.filter(r=>r.includes("/inbox?"))).toEqual(["/api/v1/members/mem_human/inbox?after_sequence=0&limit=100","/api/v1/members/mem_human/inbox?after_sequence=3&limit=100"]);
     expect(controller.current().inbox).toEqual({unreadTotal:3,unreadPriority:0,byChannel:{chn_global:1,chn_build:2},
       firstUnread:{chn_global:{id:"msg_2",sequence:2},chn_build:{id:"msg_3",sequence:3}}});
+  });
+
+  it("W5-10 captures the unread entry when the inbox arrives after the channel was entered, with no Seen write", async () => {
+    const transport = new FakeTransport(), pending = deferred<InboxPage>();
+    const oldest = tracked("msg_2", 2, [["mem_human", "unseen"]]);
+    const projection = inbox({messages: [oldest], unseen_total: 1});
+    transport.responses = [snapshot(2), history(oldest)];
+    transport.inboxResponses = [pending.promise];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await settle();
+    expect(controller.current().unreadEntry).toBeUndefined();
+    pending.resolve(projection);
+    await settle();
+    expect(controller.current().unreadEntry).toEqual({channelID: "chn_global", id: "msg_2", sequence: 2, count: 1, reached: false});
+    expect(posts(transport, "/inbox:seen")).toHaveLength(0);
+  });
+
+  it("W5-10 does not capture again after the person left the channel or the entry was cleared", async () => {
+    const transport = new FakeTransport();
+    const oldest = tracked("msg_2", 2, [["mem_human", "unseen"]]);
+    transport.responses = [snapshot(2), history(oldest)];
+    transport.inboxResponses = [inbox({messages: [oldest], unseen_total: 1})];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await settle();
+    expect(controller.current().unreadEntry?.id).toBe("msg_2");
+    controller.clearUnreadEntry();
+    transport.inboxResponses = [inbox({messages: [oldest, tracked("msg_3", 3, [["mem_human", "unseen"]])], unseen_total: 2})];
+    await controller.refreshInbox();
+    expect(controller.current().unreadEntry).toBeUndefined();
   });
 
   it("captures an older exact unread boundary before asynchronous presentation ack and never retargets it", async () => {
