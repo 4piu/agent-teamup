@@ -210,7 +210,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
     {busy && !page && <p className="empty" role="status">Loading attachments…</p>}
     {page?.attachments.length === 0 && <p className="empty">No attachments.</p>}
-    <ul className="ui-list">{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller} showMessage={async(entry)=>{const shown=await showMessage(entry);if(shown===false)setError("That message is no longer in the room.");return shown;}} removed={() => {
+    <ul className="ui-list">{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller} showMessage={async(entry)=>{const shown=await showMessage(entry);if(shown===false)setError("This message isn't available.");return shown;}} removed={() => {
         const shown = current.current;
         if (!shown) return;
         const next = {...shown, attachments: shown.attachments.filter((entry) => entry.id !== item.id)};

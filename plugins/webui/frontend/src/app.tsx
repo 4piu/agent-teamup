@@ -319,11 +319,19 @@ export function App({controller, browserAccess}: AppProps) {
     if (home && home !== room.selectedChannelID) await controller.selectChannel(home);
     await showMessage(messageID, request);
   };
-  // Search and For-you results open their channel first, then the message:
-  // false when gone, undefined when superseded by a newer navigation.
-  const openSearchResult = async (message: Pick<Message, "id" | "channel_id">): Promise<boolean | undefined> => {
-    const request = ++messageNavigation.current;
-    if (message.channel_id !== room.selectedChannelID) await controller.selectChannel(message.channel_id);
+  // Search, For-you and the other lists open a message in its channel. When that channel isn't the open one, the message is read first
+  // (W5-4): a 404 returns false and changes neither channel nor view, so the row's own notice shows where the person is, and any other
+  // failure throws to the view's failure text. Only a readable message selects its channel. Returns false when gone, undefined when
+  // superseded by a newer navigation.
+  const openMessageAt = async (message: Pick<Message, "id" | "channel_id">, request: number, verified: boolean): Promise<boolean | undefined> => {
+    if (message.channel_id !== room.selectedChannelID) {
+      if (!verified) {
+        const found = await controller.message(message.id);
+        if (request !== messageNavigation.current) return undefined;
+        if (!found) return false;
+      }
+      await controller.selectChannel(message.channel_id);
+    }
     if (request !== messageNavigation.current) return undefined;
     if (controller.current().selectedChannelID !== message.channel_id) return false;
     const shown = await showMessage(message.id, request);
@@ -331,11 +339,15 @@ export function App({controller, browserAccess}: AppProps) {
     if (shown) { setSearchOpen(false); setView("channel"); }
     return shown;
   };
+  const openSearchResult = (message: Pick<Message, "id" | "channel_id">) => openMessageAt(message, ++messageNavigation.current, false);
   // Teamup mail's "Open the message" (W5-5): read the original, then open it in its channel as For you does; false when it can't be read.
+  // The read belongs to this navigation, so a newer one (For you, another channel) wins over a slow original.
   const openRegarding = async (messageID: string): Promise<boolean | undefined> => {
+    const request = ++messageNavigation.current;
     const original = await controller.message(messageID);
+    if (request !== messageNavigation.current) return undefined;
     if (!original) return false;
-    return openSearchResult(original);
+    return openMessageAt(original, request, true);
   };
   const openAttachmentMessage = async (entry: AttachmentEntry): Promise<boolean | undefined> => {
     const shown = await openSearchResult({id: entry.message_id, channel_id: entry.channel_id});

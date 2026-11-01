@@ -20,7 +20,7 @@ export function formatReplyDeadline(value: string, options: DeadlineFormatOption
 export interface RecipientLabel {main: "Removed" | "Replied" | "Seen" | "Sent"; badge?: "Overdue" | "Withdrawn"}
 
 /**
- * Overdue is room-owned; a browser clock never changes a receipt. Overdue arises only for agent recipients,
+ * Overdue is room-owned; a browser clock never changes a receipt. Overdue arises only for agent recipients (a recipient whose lookup gave no answer keeps the room's state),
  * and a withdrawn question set shows Withdrawn, which wins over Overdue.
  */
 export function recipientLabel(entry: ReadState | undefined, who: {dismissed: boolean; kind?: Member["kind"]; isSender: boolean; withdrawn: boolean}): RecipientLabel {
@@ -29,7 +29,7 @@ export function recipientLabel(entry: ReadState | undefined, who: {dismissed: bo
   const main = replied ? "Replied" : entry?.seen_at ? "Seen" : "Sent";
   if (replied) return {main};
   if (who.withdrawn) return {main, badge: "Withdrawn"};
-  const late = who.kind === "agent" && !who.isSender && (entry?.reply_state === "reminded" || entry?.reply_state === "notified");
+  const late = who.kind !== "human" && !who.isSender && (entry?.reply_state === "reminded" || entry?.reply_state === "notified");
   return late ? {main, badge: "Overdue"} : {main};
 }
 
