@@ -42,7 +42,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   const message = row(page);
   await expect(message).toBeVisible();
 
-  // Attachments, then reactions, then the receipt footer: the frozen visual order.
+  // Attachments, the W5 end marker, reactions, then the receipt footer: frozen order.
   expect(await message.locator(".message-main").evaluate((main) => {
     const children = [...main.children];
     return [children.findIndex((node) => node.classList.contains("message-attachments")), children.findIndex((node) => node.classList.contains("seen-marker")),

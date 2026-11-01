@@ -143,11 +143,6 @@ test("programmatic unread reveal records position before a post-focus ack and de
 });
 
 test("repeated activation reuses the jump while later arrivals and ack do not retarget it", async ({page, request}) => {
-  let releaseAck!: () => void; const ackHeld = new Promise<void>(done => { releaseAck = done; });
-  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), async route => {
-    if (!route.request().postData()?.includes("arrival_during_jump")) return route.continue();
-    const response = await route.fetch(); await ackHeld; await route.fulfill({response});
-  });
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   let reads = 0;
   await page.route(targetMessageURL, async route => { reads++; await held; await route.continue(); });
@@ -167,8 +162,17 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
   await expect(article(page)).toBeInViewport();
   // The arrival is outside the view at the captured older boundary. Another
   // reader supplies the Seen fact so this still tests a passive update without scrolling.
-  await request.post(`${mock}/test/room/api/v1/members/human_self/inbox:seen`, {data: {ids: ["arrival_during_jump"]}});
-  releaseAck();
+  let releaseSeen!: () => void; const heldSeen = new Promise<void>(done => {releaseSeen = done;});
+  const arrivalURL = (url: URL) => url.pathname.endsWith("/api/v1/messages/arrival_during_jump");
+  let refetches = 0;
+  await page.route(arrivalURL, async route => {
+    const response = await route.fetch(); refetches++; await heldSeen; await route.fulfill({response});
+  });
+  const refetched = page.waitForResponse(response => arrivalURL(new URL(response.url())));
+  await request.post(`${mock}/test/update-read-state`, {data: {id: "arrival_during_jump",
+    read_state: [p5Receipt("human_self", "2026-11-01T04:00:00Z")]}});
+  await expect.poll(() => refetches).toBe(1);
+  releaseSeen(); await (await refetched).finished(); await paint(page);
   await expect(row(page, "arrival_during_jump").getByRole("button", {name: "Seen by Owner; show who", exact: true})).toHaveCount(1);
   await expect(article(page)).toBeInViewport();
   const box = await article(page).boundingBox();

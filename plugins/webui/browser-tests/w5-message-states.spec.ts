@@ -51,8 +51,12 @@ function seenRequests(page: Page) {
 // Use actual scroll geometry for dwell, not a fabricated IntersectionObserver.
 async function endInView(page: Page, id: string) {
   await page.bringToFront();
-  const marker = row(page, id).locator(".seen-marker");
+  const marker = row(page, id).locator(`span.seen-marker[data-seen-id="${id}"]`);
   await expect(marker).toHaveCount(1);
+  await expect(marker).toHaveAttribute("aria-hidden", "true");
+  await expect(marker).toHaveCSS("display", "block");
+  await expect(marker).toHaveCSS("height", "1px");
+  await expect(page.locator(`[data-message-id="${id}"]`)).toHaveCount(1);
   await marker.scrollIntoViewIfNeeded();
   await expect(marker).toBeInViewport();
   expect(await page.evaluate(() => document.visibilityState === "visible" && document.hasFocus())).toBe(true);

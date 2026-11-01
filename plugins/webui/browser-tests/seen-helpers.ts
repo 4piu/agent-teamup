@@ -5,9 +5,11 @@ export async function readMessageEnd(page: Page, row: Locator, pausedClock = fal
   await page.bringToFront();
   const expand = row.getByRole("button", {name: "Show more", exact: true});
   if (await expand.isVisible()) await expand.click();
-  const marker = row.locator(".seen-marker");
-  // The base lacks the new marker; its footer occupies the same end area.
-  const end = await marker.count() ? marker : row.locator("footer");
+  const id = await row.getAttribute("data-message-id");
+  const marker = row.locator(`span.seen-marker[data-seen-id="${id}"]`);
+  // Base-only fallback: a rejected Seen write can leave its footer empty.
+  const footer = row.locator("footer");
+  const end = await marker.count() ? marker : await footer.isVisible() ? footer : row.locator(".message-content");
   await end.scrollIntoViewIfNeeded();
   await expect(end).toBeInViewport();
   if (pausedClock) await page.clock.runFor(1200);
