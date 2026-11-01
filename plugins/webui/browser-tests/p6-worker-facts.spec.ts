@@ -99,11 +99,12 @@ for (const option of ["keep", "archive", "delete"] as const)
         expect(posts).toHaveLength(1);
         expect(posts[0]).toMatchObject({ member_id: member, kind: "remove", args: { conversation: option } });
         expect((await current(request)).membership).toBe("dismissed");
+        const removalName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         await expect(page.locator('p[role="status"]').filter({ hasText: new RegExp(`^Removing ${name}… Waiting for the host · \\d+s$`) })).toBeVisible();
         // D-SM2 / C-9 / C-21: completion must not release an active BYOC remnant.
         const finished = await request.post(`${mock}/test/finish-command`, { data: { command_id: posts[0].command_id, state: "done" } });
         expect(finished.ok()).toBe(true);
-        await expect(page.getByText(new RegExp(`^Removing ${name}…`))).toHaveCount(0);
+        await expect(page.getByText(new RegExp(`^Removing ${removalName}(?:…|:)`))).toHaveCount(0);
         await expect(row).toHaveCount(0);
         expect(await current(request)).toMatchObject({ id: member, membership: "dismissed", control_mode: "managed" });
         await page.reload();
@@ -114,7 +115,7 @@ for (const option of ["keep", "archive", "delete"] as const)
         await expect.poll(() => page.locator("#roster-panel .person").count()).toBeGreaterThan(0);
         await expect(row).toHaveCount(0);
         await expect(page.getByRole("button", { name: `Actions for ${name}`, exact: true })).toHaveCount(0);
-        await expect(page.getByText(new RegExp(`^Removing ${name}…`))).toHaveCount(0);
+        await expect(page.getByText(new RegExp(`^Removing ${removalName}(?:…|:)`))).toHaveCount(0);
         expect(await current(request)).toMatchObject({ id: member, membership: "dismissed", control_mode: "managed" });
     });
 

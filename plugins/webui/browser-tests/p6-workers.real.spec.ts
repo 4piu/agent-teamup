@@ -240,10 +240,11 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   const removal=await removed;expect(removal.status()).toBe(201);
   expect(removal.request().postDataJSON()).toMatchObject({kind:"remove",args:{conversation:option}});
   const removeCommand=await removal.json();
-  await expect(row).toHaveCount(0);await expect(page.getByText(`Removing ${name}…`,{exact:true})).toBeVisible();
+  const removalName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await expect(row).toHaveCount(0);await expect(page.locator('p[role="status"]').filter({hasText:new RegExp(`^Removing ${removalName}… Waiting for the host · \\d+s$`)})).toBeVisible();
   await page.screenshot({path:info.outputPath("pending-removal.png")});
   await finish(removeCommand.command_id);
-  await expect(page.getByText(`Removing ${name}…`,{exact:true})).toHaveCount(0);
+  await expect(page.getByText(new RegExp(`^Removing ${removalName}(?:…|:)`))).toHaveCount(0);
   await page.reload();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   // The loaded-profile sentinel lives in Channels, which is hidden while the
   // phone Members drawer is open. Preserve the assertion in its visible pane.
