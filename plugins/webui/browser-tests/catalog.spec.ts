@@ -189,6 +189,9 @@ for (const surface of surfaces) for (const theme of themes) {
     await settleSeen(page);
     await page.waitForTimeout(250);
     await settleScroll(page);
+    if (surface.id === "roster") await info.attach("mailbox-calls", {
+      body: JSON.stringify(await (await page.request.get(`${mock}/test/mailbox-calls`)).json()), contentType: "application/json"
+    });
     const tag = `${info.project.name}-${theme}-${surface.id}`;
     mkdirSync(`${out}/shots`, {recursive: true});
     mkdirSync(`${out}/findings`, {recursive: true});
