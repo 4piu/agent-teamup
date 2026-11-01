@@ -1302,7 +1302,7 @@ export class RoomController {
         // The entries stay unread. The screen says so, and Try again sends these same ones.
         for (const id of batch) this.unsavedReadMarks.add(id);
         // W5-11: an unreachable room says nothing here; the marks go out again once it is connected. A refusal is said at once.
-        if (connectionIssue(error) === "response") this.showReadMarks(failureText(error));
+        if (readMarkRefused(error)) this.showReadMarks(failureText(error));
       }
     }
   }
@@ -1318,7 +1318,7 @@ export class RoomController {
       for (let index = 0; index < ids.length; index += seenBatchSize) {
         const batch = ids.slice(index, index + seenBatchSize);
         try { await this.markSeen(memberID, batch); for (const id of batch) this.unsavedReadMarks.delete(id); }
-        catch (error) { if (connectionIssue(error) === "response") refused = failureText(error); }
+        catch (error) { if (readMarkRefused(error)) refused = failureText(error); }
       }
       if (this.unsavedReadMarks.size === 0) this.showReadMarks();
       else if (refused !== undefined) this.showReadMarks(refused);
@@ -1448,6 +1448,16 @@ function historyState(page: MessagePage): Pick<RoomView, "messages" | "hasMore" 
 
 function describeError(error: unknown): string {
   return failureText(error);
+}
+
+/**
+ * W5-11: whether the room refused a read-mark write. An HTTP answer counts, also when the transport wrapped it as a lost response (a 5xx
+ * after a write); the proxy's "the room is not running" answer does not, because that is an outage and the marks go out again on reconnect.
+ */
+function readMarkRefused(error: unknown): boolean {
+  const answer = error instanceof TransportResponseLostError ? error.cause : error;
+  if (!(answer instanceof HTTPError)) return false;
+  return (answer.document as {error?: {code?: unknown}} | null | undefined)?.error?.code !== "upstream_unavailable";
 }
 
 function connectionIssue(error: unknown): NonNullable<RoomView["connectionIssue"]> {
