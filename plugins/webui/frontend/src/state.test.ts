@@ -1256,6 +1256,25 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
         expect(sent(transport)).toHaveLength(2);
         spy.mockRestore();
       });
+      it("W5-11 counts a refusal wrapped in a lost-response error as refused, and the proxy's stopped-room answer as unreachable",async()=>{
+        const spy=warn();
+        const outage={error:{code:"upstream_unavailable",message:"The room is not running."}};
+        const wrapped500=new TransportResponseLostError(new HTTPError(500,{error:{code:"internal",message:"x"}}));
+        const refused=await started();
+        refused.transport.seenResponses=[wrapped500];
+        await refused.controller.markPresentedSeen(["msg_1"]);
+        expect(refused.controller.current().readMarks).toEqual({reason:expect.any(String),retrying:false});
+        for (const answer of [new HTTPError(502,outage),new TransportResponseLostError(new HTTPError(502,outage))]) {
+          const down=await started();
+          down.transport.seenResponses=[answer];
+          await down.controller.markPresentedSeen(["msg_1"]);
+          expect(down.controller.current().readMarks).toBeUndefined();
+          down.source.emit("live.snapshot",live());await settle();
+          expect(sent(down.transport)).toEqual([["msg_1"],["msg_1"]]);
+          expect(down.controller.current().readMarks).toBeUndefined();
+        }
+        spy.mockRestore();
+      });
       it("still says so at once when the room answers with a refusal",async()=>{
         const spy=warn();
         const {transport,controller}=await started();
