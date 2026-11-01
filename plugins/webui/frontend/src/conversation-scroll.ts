@@ -171,18 +171,42 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   return {scrollerRef, onScroll, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout};
 }
 
+const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+const inTextField = (target: unknown): boolean => {
+  const element = target as {tagName?: string; isContentEditable?: boolean} | null;
+  return element?.isContentEditable === true || ["INPUT", "TEXTAREA", "SELECT"].includes(element?.tagName ?? "");
+};
+
 /**
- * W5-3: a message just revealed by an open (For you, Search, Teamup mail) can end up outside the view when the conversation changes size
- * right after (the composer appears), which would leave its end unseen. Centers it again for up to `frames` frames while it is outside
- * the view; never a message taller than the view, and never once `current` says another navigation started.
+ * W5-4: an opened message (For you, Search, Teamup mail, a same-channel open) stays shown while the layout changes after the open (the
+ * composer appearing, images or footers loading). On every frame, a row no taller than the scroller that is not wholly inside it is centered
+ * again; a taller row is never re-scrolled. It lasts `durationMs` and ends sooner on a scroll intent on the scroller (wheel, touchstart,
+ * pointerdown), on a scrolling key outside a text field (arrows, Page Up and Down, Home, End, Space), when another navigation started
+ * (`current` is false) or when the row left the document. Its own scrolls never release it: it listens for intent, not for `scroll`.
  */
-export function keepRevealed(article: HTMLElement, scroller: HTMLElement, current: () => boolean, frames = 30,
-  next: (callback: () => void) => unknown = (callback) => requestAnimationFrame(callback)): void {
-  if (frames <= 0) return;
-  next(() => {
-    if (!current() || !article.isConnected) return;
+export function keepRevealed(article: HTMLElement, scroller: HTMLElement, current: () => boolean, durationMs = 2000,
+  next: (callback: () => void) => unknown = (callback) => requestAnimationFrame(callback), now: () => number = () => performance.now()): void {
+  const started = now();
+  const doc = scroller.ownerDocument;
+  const onKey = (event: unknown) => {
+    const key = event as {key?: string; target?: unknown};
+    if (scrollKeys.has(key.key ?? "") && !inTextField(key.target)) stop();
+  };
+  const intents: Array<[EventTarget, string, EventListener]> = [[scroller, "wheel", () => stop()], [scroller, "touchstart", () => stop()],
+    [scroller, "pointerdown", () => stop()], [doc, "keydown", onKey as EventListener]];
+  let done = false;
+  function stop() {
+    if (done) return;
+    done = true;
+    for (const [target, type, handler] of intents) target.removeEventListener(type, handler);
+  }
+  for (const [target, type, handler] of intents) target.addEventListener(type, handler, {passive: true});
+  const step = () => next(() => {
+    if (done) return;
+    if (!current() || !article.isConnected || now() - started >= durationMs) { stop(); return; }
     const box = article.getBoundingClientRect(), view = scroller.getBoundingClientRect();
-    if ((box.bottom > view.bottom || box.top < view.top) && box.height <= view.height) article.scrollIntoView({block: "center"});
-    keepRevealed(article, scroller, current, frames - 1, next);
+    if (box.height <= view.height && (box.top < view.top || box.bottom > view.bottom)) article.scrollIntoView({block: "center"});
+    step();
   });
+  step();
 }
