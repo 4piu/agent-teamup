@@ -121,6 +121,18 @@ export const surfaces: Surface[] = [
       expect(await panel.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
     }
   }},
+  // W4-1: Add existing has its own layout and header Close, so it has a
+  // catalog surface as well as Create. Goldens are captured at the composed
+  // reviewed head, twice with zero differing pixels, never at fail-first.
+  {id: "dialog-add-existing", scope: actionDialogScope, open: async (page) => {
+    await members(page); await page.getByRole("button", {name: "Add agent", exact: true}).click();
+    await page.getByRole("menuitem", {name: "Add existing conversation", exact: true}).click();
+    const panel = dialog(page, "Add existing conversation");
+    await expect(panel).toBeVisible(); await page.waitForTimeout(500);
+    await expect(panel.locator("header")).toBeInViewport({ratio: 1});
+    await expect(panel.locator(".dialog-actions")).toBeInViewport({ratio: 1});
+    expect(await panel.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+  }},
   {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "Edit # global"}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-archive-channel", scope: actionDialogScope, open: channelDestructiveDialog("Archive channel")},
   {id: "dialog-delete-channel", scope: actionDialogScope, open: channelDestructiveDialog("Delete channel")},
