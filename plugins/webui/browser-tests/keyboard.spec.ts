@@ -1,3 +1,4 @@
+import {settleSeen, watchSeen} from "./seen-helpers";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
@@ -120,9 +121,9 @@ test("landscape focus keeps the captured unread action in place even after the l
   await page.setViewportSize({width: 640, height: 360});
   // b3758db: capture the same initial inbox as the page, before presentation Seen.
   const inbox = await (await request.get(`${mock}/test/room/api/v1/members/human_self/inbox?after_sequence=0&limit=100`)).json();
-  const initialSeenReread = page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith("/api/v1/messages/msg_072"));
+  watchSeen(page);
   await loadDemo(page);
-  await (await initialSeenReread).finished();
+  await settleSeen(page);
   const earliest = [...inbox.messages].filter(item => item.channel_id === "chn_global").sort((a, b) => a.accepted_sequence - b.accepted_sequence)[0];
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   await expect(banner).toBeVisible(); const count = await banner.textContent();

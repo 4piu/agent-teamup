@@ -404,8 +404,8 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await page.getByRole("button",{name:"Send message"}).click();
   const article=page.getByRole("article",{name:"Message from Local Boss"});
   await expect(article.getByText("Retain all queued recipients")).toBeVisible();
-  // Unread recipients show nothing; the old per-delivery labels and actions are gone.
-  await expect(article.locator(".read-state")).toHaveCount(0);
+  // W5-2: recipients with no Seen mark retain the Sent footer.
+  await expect(article.getByRole("button", {name: "Sent; show who", exact: true})).toBeVisible();
   for(const removed of ["Queued in Teamup","Recipient actions","Redeliver","Outcome unknown"]) await expect(page.getByText(removed)).toHaveCount(0);
   const body=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json();
   expect(body.priority).toBe("urgent");

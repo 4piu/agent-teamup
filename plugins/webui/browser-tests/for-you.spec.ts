@@ -85,7 +85,7 @@ test("live refresh preserves loaded older pages and previews never mark hidden c
   await forYou(page);
   await page.getByRole("button", {name: "Load older messages for you", exact: true}).click();
   await expect(rows(page)).toHaveCount(40);
-  await request.post(`${mock}/test/append-message`, {data: message(201, {accepted_sequence: 201, channel_id: "chn_global"})});
+  await request.post(`${mock}/test/append-message`, {data: message(201, {accepted_sequence: 201, channel_id: "chn_global", read_state: [p5Receipt("human_self", null)]})});
   await expect(rows(page).first()).toHaveAttribute("data-for-you-id", "msg_for_201");
   await expect(rows(page)).toHaveCount(41);
   await expect(rows(page).last()).toHaveAttribute("data-for-you-id", "msg_for_20");
@@ -93,7 +93,7 @@ test("live refresh preserves loaded older pages and previews never mark hidden c
   expect(calls.some((call: {ids?: string[]}) => call.ids?.includes("msg_for_201"))).toBe(false);
   await page.locator('[data-for-you-id="msg_for_201"] button').click();
   await expect(page.locator("#messages-heading")).toHaveText("# global");
-  await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).some((call: {ids?: string[]}) => call.ids?.includes("msg_for_201"))).toBe(true);
+  await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).some((call: {ids?: string[]}) => call.ids?.includes("msg_for_201")), {timeout: 5000}).toBe(true);
 });
 
 test("a stale older page cannot replace a fresh live result", async ({page, request}) => {

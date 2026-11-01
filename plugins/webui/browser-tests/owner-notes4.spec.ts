@@ -303,7 +303,7 @@ test("read and seen receipts show the reader's picture", async ({page, request})
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_receipts", accepted_sequence: through_sequence + 1, sender_member_id: "human_self", channel_id: "chn_global",
     recipient_member_ids: ["mem_codex", "mem_claude"], content: {format: "text/markdown", text: "Receipt pictures"}, priority: "normal",
     reply_to_message_id: null, created_at: "2026-10-13T14:10:00Z", read_state: [
-      {member_id: "mem_codex", state: "acknowledged", acknowledged_at: "2026-10-13T14:10:05Z"},
+      p5Receipt("mem_codex", "2026-10-13T14:10:05Z"),
       p5Receipt("mem_claude", "2026-10-13T14:10:03Z")]}});
   const row = page.locator('[data-message-id="msg_receipts"]');
   await expect(receiptsTrigger(row)).toBeVisible();

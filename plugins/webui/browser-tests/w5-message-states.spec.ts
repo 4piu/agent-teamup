@@ -316,3 +316,80 @@ test("W5-T1 W5-1/W5-2: pending recipient lookup never flashes and a finished fai
     await expect(list.locator(".receipt-name")).toHaveText("Recovered recipient");
   } finally {release();}
 });
+
+// f89c9da: independent acceptance oracles for product round 2.
+for (const leave of [false, true]) test(`W5-T10 W5-10: late inbox ${leave ? "cannot capture after leaving the channel" : "captures the entered channel before Seen"}`, async ({page, request}) => {
+  const target = message("msg_w5_late_unread", {accepted_sequence: 160});
+  await seed(request, [target, ...Array.from({length: 39}, (_, i) => message(`msg_w5_late_space_${i}`, {
+    accepted_sequence: 161 + i, read_state: [receipt("human_self", at)],
+  }))]);
+  let first = true, answered = false;
+  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox"), async route => {
+    if (!first) return route.continue();
+    first = false;
+    const response = await route.fetch();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    await route.fulfill({response}); answered = true;
+  });
+  const calls = seenRequests(page);
+  await load(page);
+  await expect(row(page, target.id)).toHaveCount(1);
+  await expect(row(page, target.id).locator("article")).not.toBeInViewport();
+  if (leave) await channel(page, "ops");
+  await expect.poll(() => answered, {timeout: 5000}).toBe(true);
+  if (leave) {
+    await expect(page.locator("#messages-heading")).toHaveText("# ops");
+    await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);
+  } else {
+    await expect(page.getByRole("button", {name: "Jump to first unread: 1 unread messages", exact: true})).toBeVisible();
+  }
+  expect(calls.flat()).not.toContain(target.id);
+});
+
+for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-again"] as const)
+  test(`W5-T11 W5-11: ${arm} automatically resends only unsaved read marks`, async ({page, request}) => {
+    const id = `msg_w5_resend_${arm}`;
+    await seed(request, [message(id)]);
+    // Record every notice transition, including a notice that appears only briefly.
+    await page.addInitScript(() => {
+      const observed: string[] = [];
+      (window as unknown as {w5Notices: string[]}).w5Notices = observed;
+      new MutationObserver(() => {
+        const text = [...document.querySelectorAll(".ui-notice-stack")].map(node => node.textContent ?? "").join(" ");
+        if (observed.at(-1) !== text) observed.push(text);
+      }).observe(document, {childList: true, subtree: true, characterData: true});
+    });
+    let attempt = 0, reconnected = false;
+    const sent: string[][] = [];
+    await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), async route => {
+      const ids = route.request().postDataJSON().ids as string[];
+      sent.push(ids); attempt++;
+      if (attempt === 1 && arm === "a-network-then-save") return route.abort("failed");
+      if (attempt === 1 || arm === "c-refused-again") return route.fulfill({status: 500,
+        json: {error: {code: "internal", message: "W5 controlled read-mark refusal"}}});
+      expect(reconnected).toBe(true);
+      return route.continue();
+    });
+    await load(page); await endInView(page, id);
+    await expect.poll(() => attempt, {timeout: 5000}).toBe(1);
+    const notice = page.getByText("Couldn't save your read marks.", {exact: true});
+    if (arm === "a-network-then-save") await expect(notice).toHaveCount(0);
+    else {
+      await expect(notice).toBeVisible();
+      await expect(page.locator(".ui-notice-stack").getByRole("button", {name: "Try again", exact: true})).toBeVisible();
+    }
+    await request.post(`${mock}/test/core-down`);
+    await expect(page.locator(".connection")).not.toHaveAttribute("data-state", "connected");
+    reconnected = true;
+    await request.post(`${mock}/test/core-up`);
+    await expectPageConnected(page);
+    await expect.poll(() => sent.slice(1).filter(ids => ids.includes(id)).length, {timeout: 3000}).toBe(1);
+    if (arm === "c-refused-again") {
+      await expect(notice).toBeVisible();
+      await expect(page.locator(".ui-notice-stack").getByRole("button", {name: "Try again", exact: true})).toBeVisible();
+    } else await expect(notice).toHaveCount(0);
+    const transitions = await page.evaluate(() => (window as unknown as {w5Notices: string[]}).w5Notices);
+    expect(transitions.some(text => text.includes("Trying again…"))).toBe(false);
+    if (arm === "a-network-then-save") expect(transitions.some(text => text.includes("Couldn't save your read marks."))).toBe(false);
+    expect(sent.every(ids => ids.length === 1 && ids[0] === id)).toBe(true);
+  });
