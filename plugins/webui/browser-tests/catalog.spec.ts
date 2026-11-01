@@ -42,7 +42,14 @@ const settings = async (page: Page, tab: string) => {
 const card = async (page: Page, name: string) => { await members(page); await openMemberCard(page, personRow(page, name)); };
 const roomMessages = async (page: Page) => { await expect(page.locator("[data-message-id]").first()).toBeVisible(); };
 /** Scrolls one of the seed's awkward messages into view. */
-const message = (id: string) => async (page: Page) => { const row = page.locator(`[data-message-id="${id}"]`); await row.scrollIntoViewIfNeeded(); await expect(row).toBeVisible(); await page.waitForTimeout(200); };
+const message = (id: string) => async (page: Page) => {
+  const row = page.locator(`[data-message-id="${id}"]`);
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeVisible();
+  // W5: settle after this scroll, before a receipt/reaction/action interaction.
+  await settleSeen(page);
+  await settleScroll(page);
+};
 const workerMenu = async (page: Page, name = worker) => { await members(page); await page.getByRole("button", {name: `Actions for ${name}`}).click(); };
 const workerDialog = (item: string, name = worker) => async (page: Page) => { await workerMenu(page, name); await page.getByRole("menuitem", {name: item}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); };
 const channelDestructiveDialog = (action: "Archive channel" | "Delete channel") => async (page: Page) => {
