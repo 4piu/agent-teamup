@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {mergeReadState} from "./state";
-import {replyRecipientState} from "./reply-deadline";
+import {recipientLabel} from "./reply-deadline";
 import {failureText} from "./failure";
 import {HTTPError} from "./transport";
 import type {ReadState} from "./types";
@@ -11,9 +11,12 @@ const receipt = (reply_state: null | "reminded" | "notified" | "replied", seen_a
 
 describe("P5 receipt state", () => {
   it("uses the room's reply state despite an earlier or later browser deadline", () => {
-    expect(replyRecipientState(receipt(null), "agent")).toBeUndefined();
-    for (const state of ["reminded", "notified"] as const)
-      expect(replyRecipientState(receipt(state), "agent")).toBe("Overdue");
+    const agent = {dismissed: false, kind: "agent" as const, isSender: false, withdrawn: false};
+    expect(recipientLabel(receipt(null), agent)).toEqual({main: "Sent"});
+    for (const state of ["reminded", "notified"] as const) {
+      expect(recipientLabel(receipt(state), agent)).toEqual({main: "Sent", badge: "Overdue"});
+      expect(recipientLabel(receipt(state, at), agent)).toEqual({main: "Seen", badge: "Overdue"});
+    }
   });
   it("preserves Seen and Replied across an older read-state response", () => {
     expect(mergeReadState([receipt("replied", at)], [receipt(null)])).toEqual([receipt("replied", at)]);

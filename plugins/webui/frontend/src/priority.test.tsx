@@ -1,11 +1,11 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {composerPriorities, createMessageRequest, priorityAfterSend, priorityExplanations} from "./composition";
+import {composerPriorities, createMessageRequest, priorityAfterSend, priorityExplanation, type PriorityDelays} from "./composition";
 import {MessageRow} from "./message-row";
 import {PriorityField} from "./priority-field";
 import type {Message} from "./types";
 
-const field = (value: "low" | "normal" | "urgent", disabled = false) => renderToStaticMarkup(<PriorityField value={value} disabled={disabled} onChange={() => undefined} />);
+const field = (value: "low" | "normal" | "urgent", disabled = false, delays?: PriorityDelays) => renderToStaticMarkup(<PriorityField value={value} disabled={disabled} delays={delays} onChange={() => undefined} />);
 const row = (priority: Message["priority"]) => renderToStaticMarkup(<MessageRow message={{id: "msg_1", accepted_sequence: 1, sender_member_id: "mem_a", channel_id: "chn_global", recipient_member_ids: ["mem_b"], priority,
   content: {format: "text/plain", text: "hello"}, created_at: "2026-01-01T00:00:00Z"} as Message} senderName="Ada" recipientNames="Bob" continued={false} time="10:00" fullTime="10:00" receipts={null} composeLocked={false} onReply={() => undefined} />);
 
@@ -22,21 +22,39 @@ describe("the composer's priority choice", () => {
     expect(field("normal")).toMatch(/<option value="normal" selected="">Normal<\/option>/);
   });
 
-  it("uses the contracted texts for the tooltip and the description of the selected option", () => {
-    expect(priorityExplanations).toEqual({
-      low: "No immediate wake; seen on the next read or wake, or when its configured delay expires",
-      normal: "Wakes agents within about a minute",
-      urgent: "Wakes agents now, steering a busy turn where possible"
-    });
+  it("describes the selected option from the room's running delays (W5-8)", () => {
+    const delays = {normal_delay_ms: 60_000, low_delay_ms: 1_800_000};
     for (const priority of composerPriorities) {
-      const markup = field(priority);
-      const text = priorityExplanations[priority].replace("'", "&#x27;");
+      const markup = field(priority, false, delays);
+      const text = priorityExplanation(priority, delays).replace(/'/g, "&#x27;");
       expect(markup).toContain(`data-tooltip="${text}"`);
       expect(markup).toContain(`<span id="priority-explanation" class="visually-hidden">${text}</span>`);
       expect(markup).toContain('aria-describedby="priority-explanation"');
     }
     // Native option titles are not relied on.
     expect(field("low")).not.toMatch(/<option[^>]*title=/);
+  });
+
+  it("words each priority from the delay settings", () => {
+    const at = (normal_delay_ms: number, low_delay_ms: number) => ({normal_delay_ms, low_delay_ms});
+    const after = (when: string) => `Agents get it after about ${when}, or sooner if other mail goes first; a busy agent gets it when its task ends.`;
+    expect(priorityExplanation("urgent", at(60_000, 1_800_000))).toBe("Agents get it at once; a busy agent gets it mid-task where its app allows.");
+    expect(priorityExplanation("normal", at(60_000, 1_800_000))).toBe(after("1 minute"));
+    expect(priorityExplanation("low", at(60_000, 1_800_000))).toBe(after("30 minutes"));
+    expect(priorityExplanation("normal", at(1_001, 61_000))).toBe(after("2 seconds"));
+    expect(priorityExplanation("low", at(1_001, 61_000))).toBe(after("61 seconds"));
+    expect(priorityExplanation("normal", at(1_000, 120_000))).toBe(after("1 second"));
+    expect(priorityExplanation("normal", at(0, 0))).toBe("Agents get it at once.");
+    expect(priorityExplanation("low", at(0, 0))).toBe("Agents get it at once.");
+    expect(priorityExplanation("low", at(60_000, -1))).toBe("Agents get it only together with other mail; it never goes on its own.");
+    expect(priorityExplanation("normal", at(60_000, -1))).toBe(after("1 minute"));
+  });
+
+  it("uses the not-loaded text until the configuration has been read, and never says wake", () => {
+    expect(priorityExplanation("normal")).toBe("Agents get it after a wait, or sooner if other mail goes first.");
+    expect(priorityExplanation("low")).toBe("Agents get it after a wait, or sooner if other mail goes first.");
+    for (const priority of composerPriorities) for (const delays of [undefined, {normal_delay_ms: 0, low_delay_ms: -1}, {normal_delay_ms: 5_000, low_delay_ms: 60_000}])
+      expect(priorityExplanation(priority, delays)).not.toMatch(/wake/i);
   });
 
   it("is locked while a send is in flight", () => {

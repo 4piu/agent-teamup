@@ -138,9 +138,11 @@ describe("room shell", () => {
       ]};
     const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<TestApp controller={controller} />);
-    expect(markup.match(/aria-label="Read state"/g)).toHaveLength(1);
-    // Ada and Dee read it; Bob has not: the one line says "Seen by 2".
+    // The untracked message has no footer; the other two do (W5-2: any non-empty read state).
+    expect(markup.match(/aria-label="Read state"/g)).toHaveLength(2);
+    // Ada and Dee read the group message; Bob has not: the line says "Seen by 2". The owner has not seen the third: "Sent".
     expect(markup).toContain('aria-label="Seen by 2; show who"');
+    expect(markup).toContain('aria-label="Sent; show who"');
     expect(markup).not.toContain("Seen by 3");
     // Observation times are diagnostics, not people-panel facts.
     expect(markup).not.toContain("Last observed");
@@ -152,9 +154,32 @@ describe("room shell", () => {
     expect(markup).toContain("Working");
     // Its menu is drawn only when opened (a Menu portal); the browser specs read its items.
     expect(markup).toContain("Actions for");
-    expect(markup).toContain("Shown on your next read or wake.");
+    // W5-7: the low unread message keeps its badge; the pre-landing wake copy is gone.
+    expect(markup).toContain(">Low</span>");
+    expect(markup).not.toContain("Shown on your next read or wake.");
     for (const removed of ["Redeliver", "Clear pending queue", "Recipient actions", "Queued in Teamup", "Queued in harness", "Awaiting receipt", "Steered",
       "Outcome unknown", "Inbox committed", "Native input accepted", "Waiting for message action receipts"]) expect(markup).not.toContain(removed);
+  });
+
+  it("W5-6 replaces the Teamup channel's composer with the refusal and names its unread badge", () => {
+    const now = "2026-01-01T00:00:00Z";
+    const mail: Message = {id: "msg_mail", accepted_sequence: 1, sender_member_id: "mem_system", sender_label: "Teamup", channel_id: "chn_mail", recipient_member_ids: ["mem_owner"],
+      priority: "normal", content: {format: "text/plain", text: "Your message was withdrawn."}, created_at: now, regarding_message_id: "msg_original",
+      read_state: [{member_id: "mem_owner", seen_at: null, reply_state: null, replied_at: null}]};
+    const view: RoomView = {connection: "connected", selectedChannelID: "chn_mail", hasMore: false, loadingOlder: false, messages: [mail],
+      snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members: [],
+        channels: [{kind: "private_mail", id: "chn_mail", name: "mail_mem_owner", global: false, status: "active", revision: 1, created_at: now, updated_at: now},
+          {kind: "room", id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
+        cohorts: [], room_instructions: {room_id: "room_test", text: "", revision: 0, author_role: null, author_member_id: null, updated_at: null}, instructions: [], caller: {role: "operator", member_id: "mem_owner"}, live: {members: [], runtime: {state: "ready"}}},
+      inbox: {unreadTotal: 1, unreadPriority: 0, byChannel: {chn_mail: 1}}};
+    const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
+    const markup = renderToStaticMarkup(<TestApp controller={controller} />);
+    expect(markup).not.toContain('class="composer"');
+    expect(markup).toMatch(/<p class="composer-closed" role="note">Messages from Teamup can(&#x27;|')t be answered\.<\/p>/);
+    expect(markup).toContain('aria-label="Jump to first unread in Teamup: 1 unread messages"');
+    // The mail links to the message it is about, and its end carries the Seen marker.
+    expect(markup).toContain("Open the message");
+    expect(markup).toContain('<span class="seen-marker" aria-hidden="true" data-seen-id="msg_mail">');
   });
 
   it("flags a member card only for a differing connector build", () => {

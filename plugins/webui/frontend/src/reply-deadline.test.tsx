@@ -4,7 +4,7 @@ import {act} from "react";
 import {createRoot} from "react-dom/client";
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {ReadReceipts} from "./app";
-import {replyRecipientState} from "./reply-deadline";
+import {recipientLabel} from "./reply-deadline";
 import {MessageRow} from "./message-row";
 import type {Message} from "./types";
 
@@ -38,10 +38,12 @@ describe("reply deadline presentation", () => {
     const names = new Map([
       ["late", {display_name: "Late recipient", kind: "agent"}], ["done", {display_name: "Done recipient", kind: "agent"}],
     ]) as never;
-    const markup = renderToStaticMarkup(<ReadReceipts message={message} memberByID={names} now={Date.parse(now)} />);
-    expect(markup).toContain('aria-label="Seen by 2; show who"');
-    expect(replyRecipientState(message.read_state![0], "agent")).toBe("Overdue");
-    expect(replyRecipientState(message.read_state![1], "agent")).toBe("Replied");
+    const markup = renderToStaticMarkup(<ReadReceipts message={message} memberByID={names} />);
+    // Both recipients have seen it (one replied); the late one is counted overdue, never as unseen.
+    expect(markup).toContain('aria-label="Seen by 2 · 1 overdue; show who"');
+    const agent = {dismissed: false, kind: "agent" as const, isSender: false, withdrawn: false};
+    expect(recipientLabel(message.read_state![0], agent)).toEqual({main: "Seen", badge: "Overdue"});
+    expect(recipientLabel(message.read_state![1], agent)).toEqual({main: "Replied"});
   });
 
   it("shows deadline state only for agent recipients in a mixed audience", () => {
@@ -53,34 +55,34 @@ describe("reply deadline presentation", () => {
       ["person", {display_name: "Human recipient", kind: "human"}],
       ["late", {display_name: "Agent recipient", kind: "agent"}],
     ]) as never;
-    const markup = renderToStaticMarkup(<ReadReceipts message={mixed} memberByID={members} showReceipts={false} now={Date.parse(now)} />);
+    const markup = renderToStaticMarkup(<ReadReceipts message={mixed} memberByID={members} showReceipts={false} />);
     expect(markup).not.toContain("Human recipient");
-    expect(markup).toContain('aria-label="Seen by Agent recipient; show who"');
-    expect(markup).not.toContain('aria-label="Seen by 2; show who"');
+    // The unseen agent is Sent and overdue; the person's reply_state never makes an Overdue badge.
+    expect(markup).toContain('aria-label="Sent · 1 overdue; show who"');
   });
 
-  it("excludes unseen receipts until the room reports a deadline action", () => {
+  it("shows Sent for unseen recipients until the room reports a deadline action", () => {
     const timed = {...message, read_state: [{member_id: "late", seen_at: null, reply_state: null, replied_at: null}]} satisfies Message;
     const members = new Map([["late", {kind: "agent", display_name: "Late recipient"}]]) as never;
-    expect(renderToStaticMarkup(<ReadReceipts message={timed} memberByID={members} />)).toBe("");
-    expect(replyRecipientState(timed.read_state[0], "agent")).toBeUndefined();
+    expect(renderToStaticMarkup(<ReadReceipts message={timed} memberByID={members} />)).toContain('aria-label="Sent; show who"');
+    expect(recipientLabel(timed.read_state[0], {dismissed: false, kind: "agent", isSender: false, withdrawn: false})).toEqual({main: "Sent"});
   });
 
   it("never installs a deadline timer or changes state when local time crosses reply_by", async () => {
     vi.useFakeTimers();
     vi.setSystemTime("2026-10-24T08:59:59Z");
     actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
-    const timed = {...message, read_state: [{member_id: "late", seen_at: null, reply_state: null, replied_at: null}]} satisfies Message;
+    const timed = {...message, recipient_member_ids: ["late"], read_state: [{member_id: "late", seen_at: null, reply_state: null, replied_at: null}]} satisfies Message;
     const host = document.createElement("div"); document.body.append(host);
     const root = createRoot(host);
     const members = new Map([["late", {kind: "agent", display_name: "Late recipient"}]]) as never;
     await act(async () => root.render(<ReadReceipts message={timed} memberByID={members} />));
-    expect(host.querySelector(".receipt-trigger")).toBeNull();
+    expect(host.querySelector(".receipt-trigger")?.textContent).toBe("Sent");
     expect(vi.getTimerCount()).toBe(0);
     await act(async () => vi.advanceTimersByTimeAsync(2_000));
-    expect(host.querySelector(".receipt-trigger")).toBeNull();
+    expect(host.querySelector(".receipt-trigger")?.textContent).toBe("Sent");
     await act(async () => root.render(<ReadReceipts message={{...timed, read_state: [{...timed.read_state[0], reply_state:"reminded"}]}} memberByID={members} />));
-    expect(host.querySelector(".receipt-trigger")).not.toBeNull();
+    expect(host.querySelector(".receipt-trigger")?.textContent).toBe("Sent · 1 overdue");
     await act(async () => root.unmount());
     expect(vi.getTimerCount()).toBe(0);
   });

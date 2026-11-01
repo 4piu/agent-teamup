@@ -5,7 +5,7 @@ import type {Message} from "./types";
 
 describe("own receipt display", () => {
   const at = "2026-10-13T22:00:00Z";
-  const message = {id: "msg_1", accepted_sequence: 1, sender_member_id: "mem_other", channel_id: "chn_1", recipient_member_ids: ["mem_self", "mem_other"],
+  const message = {id: "msg_1", accepted_sequence: 1, sender_member_id: "mem_other", channel_id: "chn_1", recipient_member_ids: ["mem_self", "mem_other", "removed"],
     content: {format: "text/plain", text: "hello"}, priority: "normal", created_at: at} as Message;
   const render = (read_state: Message["read_state"]) => renderToStaticMarkup(<ReadReceipts message={{...message, read_state}} memberByID={new Map([["mem_self", {display_name:"mem_self",membership:"active"}], ["mem_other", {display_name:"mem_other",membership:"active"}], ["removed", {membership:"dismissed"}]]) as never} hideMemberID="mem_self" />);
   it("hides own Seen indicators, retaining Removed warnings", () => {
