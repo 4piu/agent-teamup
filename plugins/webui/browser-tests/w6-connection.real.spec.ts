@@ -35,7 +35,8 @@ async function openQuiet(page: Page, testInfo: TestInfo, evidenceName = "w6-open
   const cursor = Number(new URL(eventURL).searchParams.get("after_sequence"));
   const quietURL = new URL(eventURL);
   quietURL.pathname = quietURL.pathname.replace(/\/events$/, "/snapshot");
-  quietURL.search = "";
+  // Keep the active browser tab/load identity; only the stream cursor is inapplicable.
+  quietURL.searchParams.delete("after_sequence");
   const quietResponse = await page.request.get(quietURL.href);
   expect(quietResponse.status(), "paired browser can read the same real room").toBe(200);
   const quiet = await quietResponse.json() as {through_sequence: number};
