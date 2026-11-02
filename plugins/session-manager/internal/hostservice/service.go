@@ -163,14 +163,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		return err
 	}
 	defer link.Close()
-	caps := teamup.HostCapabilityReport{DefaultFolder: base.Workspace, Adapters: []teamup.AdapterCapabilities{}}
-	capabilityPending := false
-	readCapabilities := func() bool {
-		caps, capabilityPending = readAdapterCapabilities(ctx, base.Workspace, factories)
-		return true
-	}
-
-	readCapabilities()
+	caps, capabilityPending := readAdapterCapabilities(ctx, base.Workspace, factories)
 	if err = host.Connect(ctx, caps); err != nil {
 		return err
 	}
@@ -182,6 +175,39 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	}
 	heartbeat := time.NewTicker(time.Duration(b.HeartbeatIntervalMS) * time.Millisecond)
 	defer heartbeat.Stop()
+	// Keep native capability reads off the service loop. Only the loop applies
+	// their reports, and a configuration change supersedes an in-flight read.
+	type capabilityRead struct {
+		report  teamup.HostCapabilityReport
+		pending bool
+	}
+	capabilitiesRead := make(chan capabilityRead, 1)
+	readingCapabilities, rereadCapabilities := false, false
+	readCtx, stopReads := context.WithCancel(ctx)
+	var capabilityReads sync.WaitGroup
+	defer func() {
+		stopReads()
+		capabilityReads.Wait()
+	}()
+	startCapabilityRead := func() {
+		readingCapabilities = true
+		capabilityReads.Add(1)
+		go func() {
+			defer capabilityReads.Done()
+			report, pending := readAdapterCapabilities(readCtx, base.Workspace, factories)
+			select {
+			case capabilitiesRead <- capabilityRead{report, pending}:
+			case <-readCtx.Done():
+			}
+		}()
+	}
+	requestCapabilityRead := func() {
+		if readingCapabilities {
+			rereadCapabilities = true
+			return
+		}
+		startCapabilityRead()
+	}
 	cursor := int64(0)
 	if service.Config != nil {
 		cursor = service.Config.Sequence
@@ -257,7 +283,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		if e = apply(next.Config); e != nil {
 			return e
 		}
-		readCapabilities()
+		requestCapabilityRead()
 		if e = host.Connect(ctx, caps); e != nil {
 			return e
 		}
@@ -281,9 +307,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			log.Printf("Host configuration refresh failed: %v", e)
 			return
 		}
-		if readCapabilities() {
-			publishCapabilities()
-		}
+		requestCapabilityRead()
 	}
 	refreshing := false
 	candidatesRead := make(chan map[string][]adapter.Candidate, 1)
@@ -294,10 +318,8 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		case <-heartbeat.C:
 			if configurationPending {
 				refreshConfiguration()
-			} else if capabilityPending {
-				if readCapabilities() {
-					publishCapabilities()
-				}
+			} else if capabilityPending && !readingCapabilities {
+				startCapabilityRead()
 			}
 			if !refreshing {
 				refreshing = true
@@ -318,6 +340,15 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			if err = host.Heartbeat(ctx); err != nil {
 				log.Printf("Host heartbeat failed: %v", err)
 			}
+		case got := <-capabilitiesRead:
+			readingCapabilities = false
+			if rereadCapabilities {
+				rereadCapabilities = false
+				startCapabilityRead()
+				continue
+			}
+			caps, capabilityPending = got.report, got.pending
+			publishCapabilities()
 		case got := <-candidatesRead:
 			refreshing = false
 			if applyCandidateRead(&caps, got) {
