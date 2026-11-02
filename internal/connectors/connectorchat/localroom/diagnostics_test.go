@@ -53,3 +53,27 @@ func TestConnectorDiagnosticSinkUsesUnattachedPIDBeforeIdentity(t *testing.T) {
 		t.Fatalf("unattached log = %q, %v", data, err)
 	}
 }
+
+func TestRecentProblemsKeepsRepeatedHistoryAlongsideActiveWarning(t *testing.T) {
+	r := &Room{options: Options{ProjectRoot: t.TempDir()}}
+	const warning = "OpenCode didn't accept the mail: storage refused."
+	for range 12 {
+		r.noteDeliverySchemaViolation(warning)
+	}
+	recent := r.RecentProblems()
+	if len(recent) != 11 || recent[0] != warning {
+		t.Fatalf("want active warning followed by ten history lines, got %q", recent)
+	}
+	var newer time.Time
+	for i, line := range recent[1:] {
+		stamp, text, ok := strings.Cut(line, " ")
+		at, err := time.Parse("2006-01-02T15:04:05.000Z", stamp)
+		if !ok || err != nil || text != warning {
+			t.Fatalf("history line %d = %q, timestamp error: %v", i, line, err)
+		}
+		if i > 0 && at.After(newer) {
+			t.Fatalf("history is not newest first: %q", recent[1:])
+		}
+		newer = at
+	}
+}
