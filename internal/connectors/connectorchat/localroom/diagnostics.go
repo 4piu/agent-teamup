@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/project"
@@ -72,15 +71,5 @@ func (room *Room) RecentProblems() []string {
 	room.diagnosticMu.Lock()
 	defer room.diagnosticMu.Unlock()
 	lines := append([]string(nil), warnings...)
-	for _, line := range room.recentProblems {
-		_, text, _ := strings.Cut(line, " ")
-		active := false
-		for _, warning := range warnings {
-			active = active || text == warning
-		}
-		if !active {
-			lines = append(lines, line)
-		}
-	}
-	return lines
+	return append(lines, room.recentProblems...)
 }
