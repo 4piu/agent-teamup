@@ -25,7 +25,7 @@ import (
 
 var ErrAlreadyRunning = errors.New("A backup is already running.")
 
-const Consistency = "The room database is one online snapshot; attachments are the files referenced by that snapshot; configuration, project binding, and plugin data are copied afterward."
+const Consistency = "The room database and each worker host store are online snapshots; attachments are the files referenced by the room snapshot; configuration, project binding, and plugin data are copied afterward."
 
 type File struct {
 	Path   string `json:"path"`
@@ -113,6 +113,23 @@ func Create(ctx context.Context, projectRoot, projectID, target string, now time
 			return result, err
 		}
 	}
+	hostRoot := filepath.Join(state, "data", "host")
+	hostEntries, err := os.ReadDir(hostRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return result, err
+	}
+	for _, entry := range hostEntries {
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".sqlite3") {
+			continue
+		}
+		rel := filepath.Join("data", "host", entry.Name())
+		if err = snapshotPluginDatabase(ctx, filepath.Join(hostRoot, entry.Name()), filepath.Join(staging, rel)); err != nil {
+			return result, err
+		}
+		if err = addFile(staging, filepath.ToSlash(rel), &files); err != nil {
+			return result, err
+		}
+	}
 	for _, rel := range []string{"project.json", "config", filepath.Join("data", "plugins")} {
 		if err = copyTree(ctx, state, staging, rel, &files); err != nil {
 			return result, err
@@ -184,11 +201,7 @@ func copyTree(ctx context.Context, sourceRoot, targetRoot, rel string, files *[]
 			return fmt.Errorf("backup refuses non-regular project file %s", child)
 		}
 		target := filepath.Join(targetRoot, child)
-		if filepath.ToSlash(child) == "data/plugins/teamup.session-manager/state.sqlite3" {
-			if err := snapshotPluginDatabase(ctx, path, target); err != nil {
-				return err
-			}
-		} else if err := copyFile(path, target); err != nil {
+		if err := copyFile(path, target); err != nil {
 			return err
 		}
 		return addFile(targetRoot, filepath.ToSlash(child), files)
