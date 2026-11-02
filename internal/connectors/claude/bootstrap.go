@@ -344,32 +344,39 @@ func (e mixedHookGroupError) Error() string {
 	return "conflicting Teamup Claude " + e.event + " hook already exists"
 }
 
-// classifyHookGroup reports whether every handler of a group is Teamup's
-// (owned) or some are (mixed). Whatever the handler's input, timeout, the
-// group's matcher or the command's executable path, an older release's entry
-// is still Teamup's: R-23a of the P8 install contract.
-func classifyHookGroup(entry any, teamup func(handler map[string]any) bool) (owned, mixed bool) {
+// classifyTeamupHandlers counts a hook group's handlers that are Teamup's: the
+// event's mcp_tool handler for tool, and the session-context command hook. other
+// reports a handler that is neither. A group with only Teamup handlers is
+// Teamup-owned whatever its input, timeout, matcher or executable path (R-23a);
+// one that also holds another handler is the user's.
+func classifyTeamupHandlers(entry any, tool string, hasTool bool) (tools, contexts int, other bool) {
 	group, ok := entry.(map[string]any)
 	if !ok {
-		return false, false
+		return 0, 0, false
 	}
 	handlers, ok := group["hooks"].([]any)
-	if !ok || len(handlers) == 0 {
-		return false, false
+	if !ok {
+		return 0, 0, false
 	}
-	count := 0
 	for _, raw := range handlers {
-		if handler, ok := raw.(map[string]any); ok && teamup(handler) {
-			count++
+		handler, _ := raw.(map[string]any)
+		switch {
+		case hasTool && handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == tool:
+			tools++
+		case handler != nil && teamupSessionContextHandler(handler):
+			contexts++
+		default:
+			other = true
 		}
 	}
-	return count == len(handlers), count > 0 && count < len(handlers)
+	return tools, contexts, other
 }
 
-func teamupToolHandler(tool string) func(map[string]any) bool {
-	return func(handler map[string]any) bool {
-		return handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == tool
+func nonNilGroups(groups []any) []any {
+	if groups == nil {
+		return []any{}
 	}
+	return groups
 }
 
 func teamupSessionContextHandler(handler map[string]any) bool {
@@ -391,88 +398,86 @@ func renderClaudeSettings(before []byte, install bool, executable string) ([]byt
 		document["hooks"] = hooks
 	}
 	changed := false
+	specifications := map[string]claudeHookSpecification{}
+	events := []string{}
 	for _, specification := range claudeHookSpecifications() {
-		entries, exists := hooks[specification.event]
-		var groups []any
-		if exists {
-			var ok bool
-			groups, ok = entries.([]any)
-			if !ok {
-				return nil, fmt.Errorf("hooks.%s must be an array", specification.event)
-			}
-		}
-		found := -1
-		for index, entry := range groups {
-			owned, mixed := classifyHookGroup(entry, teamupToolHandler(specification.tool))
-			if mixed {
-				return nil, mixedHookGroupError{specification.event}
-			}
-			if owned {
-				if found != -1 {
-					return nil, fmt.Errorf("duplicate Teamup Claude %s hooks", specification.event)
-				}
-				found = index
-			}
-		}
-		if install && found == -1 {
-			groups = append(groups, specification.group)
-			changed = true
-		}
-		if install && found != -1 && !reflect.DeepEqual(groups[found], specification.group) {
-			groups[found] = specification.group
-			changed = true
-		}
-		if !install && found != -1 {
-			groups = append(groups[:found], groups[found+1:]...)
-			changed = true
-		}
-		if len(groups) == 0 {
-			delete(hooks, specification.event)
-		} else {
-			hooks[specification.event] = groups
+		specifications[specification.event] = specification
+		events = append(events, specification.event)
+	}
+	for _, event := range commandHookEvents {
+		if _, listed := specifications[event]; !listed {
+			events = append(events, event)
 		}
 	}
-	// Teamup's command hook: on SessionStart it tells the agent its session
-	// ID (P6); on each listed event it records the session's last lifecycle
-	// observation, which command hooks can do at launch. An empty
-	// executable (inspection) keeps an existing owned hook as is.
-	for _, event := range commandHookEvents {
-		entries, _ := hooks[event].([]any)
-		found := -1
-		for index, entry := range entries {
-			owned, mixed := classifyHookGroup(entry, teamupSessionContextHandler)
-			if mixed {
+	for _, event := range events {
+		specification, hasSpecification := specifications[event]
+		wantsContext := false
+		for _, name := range commandHookEvents {
+			wantsContext = wantsContext || name == event
+		}
+		var groups []any
+		if raw, exists := hooks[event]; exists {
+			var ok bool
+			if groups, ok = raw.([]any); !ok {
+				return nil, fmt.Errorf("hooks.%s must be an array", event)
+			}
+		}
+		// Teamup's command hook: on SessionStart it tells the agent its
+		// session ID (P6); on each listed event it records the session's last
+		// lifecycle observation. An empty executable (inspection) keeps an
+		// existing owned command hook as is.
+		contextCommand := "teamup " + sessionContextArgs
+		if executable != "" {
+			contextCommand = sessionContextCommand(executable)
+		}
+		out := make([]any, 0, len(groups)+2)
+		seenTool, seenContext := false, false
+		for _, group := range groups {
+			tool, context, other := classifyTeamupHandlers(group, specification.tool, hasSpecification)
+			switch {
+			case other && (tool > 0 || context > 0):
 				return nil, mixedHookGroupError{event}
+			case tool == 0 && context == 0:
+				out = append(out, group)
+				continue
 			}
-			if owned {
-				if found != -1 {
-					return nil, fmt.Errorf("duplicate Teamup Claude %s command hooks", event)
-				}
-				found = index
+			if tool > 0 && seenTool {
+				return nil, fmt.Errorf("duplicate Teamup Claude %s hooks", event)
 			}
-		}
-		switch {
-		case install && found == -1:
-			command := "teamup " + sessionContextArgs
-			if executable != "" {
-				command = sessionContextCommand(executable)
+			if context > 0 && seenContext {
+				return nil, fmt.Errorf("duplicate Teamup Claude %s command hooks", event)
 			}
-			entries = append(entries, sessionContextGroup(command))
-			changed = true
-		case install && executable != "":
-			want := sessionContextGroup(sessionContextCommand(executable))
-			if !reflect.DeepEqual(entries[found], want) {
-				entries[found] = want
+			seenTool, seenContext = seenTool || tool > 0, seenContext || context > 0
+			if !install {
 				changed = true
+				continue
 			}
-		case !install && found != -1:
-			entries = append(entries[:found], entries[found+1:]...)
+			// Every Teamup-owned group is replaced in place by the release's
+			// exact entries; a group holding both kinds becomes the pair.
+			if tool > 0 {
+				out = append(out, specification.group)
+			}
+			if context > 0 {
+				if tool == 0 && executable == "" {
+					out = append(out, group)
+				} else {
+					out = append(out, sessionContextGroup(contextCommand))
+				}
+			}
+		}
+		if install && hasSpecification && !seenTool {
+			out = append(out, specification.group)
+		}
+		if install && wantsContext && !seenContext {
+			out = append(out, sessionContextGroup(contextCommand))
+		}
+		if !reflect.DeepEqual(out, nonNilGroups(groups)) {
 			changed = true
 		}
-		if len(entries) == 0 {
+		if len(out) == 0 {
 			delete(hooks, event)
 		} else {
-			hooks[event] = entries
+			hooks[event] = out
 		}
 	}
 	// Teamup's status-line wrapper records runtime observations and runs the

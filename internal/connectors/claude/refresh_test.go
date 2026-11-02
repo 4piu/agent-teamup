@@ -210,3 +210,57 @@ func TestCR1UninstallRemovesOwnedGroupsOfAnyShape(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// One group may hold only Teamup handlers of both kinds: the session-check and
+// session-context hooks. R-23a owns the union, so it is refreshed (into the
+// release's two groups, in its place) and removed, never refused as mixed.
+func TestCR1GroupOfOnlyTeamupHandlersOfBothKinds(t *testing.T) {
+	foreign := `{"matcher":"Bash","hooks":[{"type":"command","command":"my-linter"}]}`
+	combined := `{"matcher":"^startup$","hooks":[` +
+		`{"type":"mcp_tool","server":"teamup","tool":"session_check","input":{},"timeout":5},` +
+		`{"type":"command","command":"'/old/release/bin/teamup' connector claude session-context","timeout":3}]}`
+	root, path := crProject(t, []byte(`{"hooks":{"SessionStart":[`+foreign+`,`+combined+`]}}`))
+	plan, err := PlanBootstrap(root, crNewExec, crRoom)
+	if err != nil {
+		t.Fatalf("all-Teamup group refused: %v", err)
+	}
+	groups := crDecode(t, crSettingsAfter(t, root, plan))["hooks"].(map[string]any)["SessionStart"].([]any)
+	var wantForeign any
+	_ = json.Unmarshal([]byte(foreign), &wantForeign)
+	if len(groups) != 3 || !reflect.DeepEqual(groups[0], wantForeign) ||
+		!reflect.DeepEqual(groups[1], claudeSessionCheckHook()) ||
+		!reflect.DeepEqual(groups[2], sessionContextGroup(sessionContextCommand(crNewExec))) {
+		t.Fatalf("SessionStart = %v", groups)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	again, err := PlanBootstrap(root, crNewExec, crRoom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	written, _ := os.ReadFile(path)
+	if !bytes.Equal(crSettingsAfter(t, root, again), written) {
+		t.Fatal("second install changed the settings")
+	}
+	// Uninstall removes the group of any shape and keeps the foreign one.
+	un, _ := crProject(t, []byte(`{"hooks":{"SessionStart":[`+foreign+`,`+combined+`]}}`))
+	removal, err := PlanUnbootstrap(un)
+	if err != nil {
+		t.Fatalf("uninstall refused the all-Teamup group: %v", err)
+	}
+	left := crDecode(t, crSettingsAfter(t, un, removal))["hooks"].(map[string]any)["SessionStart"].([]any)
+	if len(left) != 1 || !reflect.DeepEqual(left[0], wantForeign) {
+		t.Fatalf("uninstall left %v", left)
+	}
+	// With a foreign handler added to that group, both operations refuse.
+	mixed := strings.Replace(combined, `"timeout":3}]}`, `"timeout":3},{"type":"command","command":"x"}]}`, 1)
+	m, mpath := crProject(t, []byte(`{"hooks":{"SessionStart":[`+mixed+`]}}`))
+	want := "conflicting Teamup Claude SessionStart hook already exists in " + mpath
+	if _, err := PlanBootstrap(m, crNewExec, crRoom); err == nil || err.Error() != want {
+		t.Fatalf("install error = %v", err)
+	}
+	if _, err := PlanUnbootstrap(m); err == nil || err.Error() != want {
+		t.Fatalf("uninstall error = %v", err)
+	}
+}
