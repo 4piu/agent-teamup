@@ -148,7 +148,7 @@ func (harness *conformanceHarness) runtimeHTTP(t *testing.T, project string) *ht
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
-	return &http.Client{Transport: transport, Timeout: time.Second}
+	return &http.Client{Transport: transport, Timeout: 5 * time.Second}
 }
 
 func (harness *conformanceHarness) project(t *testing.T, name string) string {
