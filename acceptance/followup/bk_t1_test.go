@@ -66,7 +66,9 @@ func TestBKT1BackupHoldsTheHostStoreAndItsWorker(t *testing.T) {
 
 func workerRows(t *testing.T, path, member string) int {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	// The host writes concurrently; wait briefly for its lock without retrying
+	// the backup or relaxing the row-count precondition. Apply per connection.
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
