@@ -197,7 +197,7 @@ func TestCodexBootstrapRejectsConflictingOrMalformedOwnership(t *testing.T) {
 			}
 		})
 	}
-	conflictingHook := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"attach","input":{}}]}]}}`)
+	conflictingHook := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"attach","input":{}},{"type":"command","command":"x"}]}]}}`)
 	if _, err := renderCodexHooks(conflictingHook, true); err == nil {
 		t.Fatal("conflicting attach hook accepted")
 	}

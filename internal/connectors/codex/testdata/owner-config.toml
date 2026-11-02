@@ -1,0 +1,11 @@
+# Teamup team rule (AGENTS.md §3 Context size, Hooman 2026-10-29): compact long sessions at 200k.
+model_auto_compact_token_limit = 200000
+
+# BEGIN TEAMUP CODEX CONNECTOR v1
+[mcp_servers.teamup]
+command = "/old/release/bin/teamup"
+args = ["connector", "codex", "mcp", "--codex-bin", "/home/foo/.local/bin/codex", "--expected-room-id", "prj_944npx4t8rjawqzgn8pa0gers4"]
+cwd = "/old/project"
+env_vars = ["CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]
+default_tools_approval_mode = "approve"
+# END TEAMUP CODEX CONNECTOR v1

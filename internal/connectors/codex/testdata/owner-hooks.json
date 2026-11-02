@@ -1,0 +1,22 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "input": {
+              "native_subject": "${session_id}",
+              "source": "${source}"
+            },
+            "server": "teamup",
+            "statusMessage": "Connecting this Codex thread to Teamup",
+            "timeout": 30,
+            "tool": "attach",
+            "type": "mcp_tool"
+          }
+        ],
+        "matcher": "^(startup|resume|clear|compact)$"
+      }
+    ]
+  }
+}

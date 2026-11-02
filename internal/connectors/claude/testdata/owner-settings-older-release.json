@@ -1,0 +1,138 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(go test:*)"
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "'/old/release/bin/teamup' connector claude status-line"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "input": {
+              "native_subject": "${session_id}"
+            },
+            "server": "teamup",
+            "statusMessage": "Verifying Claude conversation identity for Teamup",
+            "timeout": 30,
+            "tool": "session_check",
+            "type": "mcp_tool"
+          }
+        ],
+        "matcher": "^(resume|clear|compact|fork)$"
+      },
+      {
+        "hooks": [
+          {
+            "command": "'/old/release/bin/teamup' connector claude session-context",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "notify-send done"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "input": {
+              "agent_id": "${agent_id}",
+              "event": "stop",
+              "native_subject": "${session_id}"
+            },
+            "server": "teamup",
+            "timeout": 10,
+            "tool": "session_event",
+            "type": "mcp_tool"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "'/old/release/bin/teamup' connector claude session-context",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "input": {
+              "agent_id": "${agent_id}",
+              "error": "${error}",
+              "event": "stop_failure",
+              "native_subject": "${session_id}"
+            },
+            "server": "teamup",
+            "timeout": 10,
+            "tool": "session_event",
+            "type": "mcp_tool"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "'/old/release/bin/teamup' connector claude session-context",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "input": {
+              "agent_id": "${agent_id}",
+              "event": "user_prompt_submit",
+              "native_subject": "${session_id}"
+            },
+            "server": "teamup",
+            "timeout": 10,
+            "tool": "session_event",
+            "type": "mcp_tool"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "'/old/release/bin/teamup' connector claude session-context",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/my-linter",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

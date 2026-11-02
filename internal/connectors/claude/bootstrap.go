@@ -83,6 +83,10 @@ func planBootstrap(projectRoot, executable, expectedRoomID string, install bool)
 	}
 	settingsAfter, err := renderClaudeSettings(settingsBefore, install, executable)
 	if err != nil {
+		var mixed mixedHookGroupError
+		if errors.As(err, &mixed) {
+			return BootstrapPlan{}, fmt.Errorf("conflicting Teamup Claude %s hook already exists in %s", mixed.event, settingsPath)
+		}
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", settingsPath, err)
 	}
 	commandPath := filepath.Join(projectRoot, ".claude", "commands", joinCommandFile)
@@ -332,6 +336,47 @@ func ownedMCPEntry(value any) bool {
 	return reflect.DeepEqual(entry["args"], []any{"connector", "claude", "mcp"})
 }
 
+// mixedHookGroupError reports a hook group that holds a Teamup handler next to
+// another handler. Such a group is the user's, so it is refused, never edited.
+type mixedHookGroupError struct{ event string }
+
+func (e mixedHookGroupError) Error() string {
+	return "conflicting Teamup Claude " + e.event + " hook already exists"
+}
+
+// classifyHookGroup reports whether every handler of a group is Teamup's
+// (owned) or some are (mixed). Whatever the handler's input, timeout, the
+// group's matcher or the command's executable path, an older release's entry
+// is still Teamup's: R-23a of the P8 install contract.
+func classifyHookGroup(entry any, teamup func(handler map[string]any) bool) (owned, mixed bool) {
+	group, ok := entry.(map[string]any)
+	if !ok {
+		return false, false
+	}
+	handlers, ok := group["hooks"].([]any)
+	if !ok || len(handlers) == 0 {
+		return false, false
+	}
+	count := 0
+	for _, raw := range handlers {
+		if handler, ok := raw.(map[string]any); ok && teamup(handler) {
+			count++
+		}
+	}
+	return count == len(handlers), count > 0 && count < len(handlers)
+}
+
+func teamupToolHandler(tool string) func(map[string]any) bool {
+	return func(handler map[string]any) bool {
+		return handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == tool
+	}
+}
+
+func teamupSessionContextHandler(handler map[string]any) bool {
+	command, ok := handler["command"].(string)
+	return ok && handler["type"] == "command" && ownedSessionContextCommand(command)
+}
+
 func renderClaudeSettings(before []byte, install bool, executable string) ([]byte, error) {
 	document, err := decodeJSONObject(before)
 	if err != nil {
@@ -358,20 +403,23 @@ func renderClaudeSettings(before []byte, install bool, executable string) ([]byt
 		}
 		found := -1
 		for index, entry := range groups {
-			owned := reflect.DeepEqual(entry, specification.group)
+			owned, mixed := classifyHookGroup(entry, teamupToolHandler(specification.tool))
+			if mixed {
+				return nil, mixedHookGroupError{specification.event}
+			}
 			if owned {
 				if found != -1 {
 					return nil, fmt.Errorf("duplicate Teamup Claude %s hooks", specification.event)
 				}
 				found = index
-				continue
-			}
-			if containsTeamupHookHandler(entry, specification.tool) {
-				return nil, fmt.Errorf("conflicting Teamup Claude %s hook already exists", specification.event)
 			}
 		}
 		if install && found == -1 {
 			groups = append(groups, specification.group)
+			changed = true
+		}
+		if install && found != -1 && !reflect.DeepEqual(groups[found], specification.group) {
+			groups[found] = specification.group
 			changed = true
 		}
 		if !install && found != -1 {
@@ -392,7 +440,11 @@ func renderClaudeSettings(before []byte, install bool, executable string) ([]byt
 		entries, _ := hooks[event].([]any)
 		found := -1
 		for index, entry := range entries {
-			if isSessionContextGroup(entry) {
+			owned, mixed := classifyHookGroup(entry, teamupSessionContextHandler)
+			if mixed {
+				return nil, mixedHookGroupError{event}
+			}
+			if owned {
 				if found != -1 {
 					return nil, fmt.Errorf("duplicate Teamup Claude %s command hooks", event)
 				}
@@ -519,24 +571,6 @@ func claudeSessionEventHook(event string, includeError, includePrompt bool) map[
 		"type": "mcp_tool", "server": mcpServerName, "tool": "session_event",
 		"input": input, "timeout": json.Number("10"),
 	}}}
-}
-
-func containsTeamupHookHandler(entry any, tool string) bool {
-	group, ok := entry.(map[string]any)
-	if !ok {
-		return false
-	}
-	handlers, ok := group["hooks"].([]any)
-	if !ok {
-		return false
-	}
-	for _, raw := range handlers {
-		handler, ok := raw.(map[string]any)
-		if ok && handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == tool {
-			return true
-		}
-	}
-	return false
 }
 
 func ApplyBootstrap(plan BootstrapPlan) error {

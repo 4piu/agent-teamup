@@ -139,7 +139,7 @@ func TestBootstrapRejectsConflictingSessionCheckHook(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	settings := `{"hooks":{"SessionStart":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"session_check","input":{}}]}]}}`
+	settings := `{"hooks":{"SessionStart":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"session_check","input":{}},{"type":"command","command":"other"}]}]}}`
 	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestBootstrapRejectsConflictingSessionEventHook(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	settings := `{"hooks":{"Stop":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"session_event","input":{}}]}]}}`
+	settings := `{"hooks":{"Stop":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"session_event","input":{}},{"type":"command","command":"other"}]}]}}`
 	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}

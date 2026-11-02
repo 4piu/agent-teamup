@@ -69,7 +69,7 @@ func PlanBootstrap(projectRoot, executable, codexExecutable, expectedRoomID stri
 	}
 	hooksAfter, err := renderCodexHooks(hooksBefore, true)
 	if err != nil {
-		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", hooksPath, err)
+		return BootstrapPlan{}, hooksPlanError(hooksPath, err)
 	}
 	return BootstrapPlan{Changes: []BootstrapChange{
 		{Path: configPath, Before: configBefore, After: configAfter, Existed: configExisted, Mode: configMode},
@@ -99,7 +99,7 @@ func PlanUnbootstrap(projectRoot string) (BootstrapPlan, error) {
 	}
 	hooksAfter, err := renderCodexHooks(hooksBefore, false)
 	if err != nil {
-		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", hooksPath, err)
+		return BootstrapPlan{}, hooksPlanError(hooksPath, err)
 	}
 	return BootstrapPlan{Changes: []BootstrapChange{
 		{Path: configPath, Before: configBefore, After: configAfter, Existed: configExisted, Mode: configMode},
@@ -242,15 +242,15 @@ func renderCodexHooks(before []byte, install bool) ([]byte, error) {
 	owned := codexAttachHook()
 	found := -1
 	for index, entry := range sessionStart {
-		if reflect.DeepEqual(entry, owned) {
+		ownedGroup, mixed := classifyAttachGroup(entry)
+		if mixed {
+			return nil, mixedAttachGroupError{}
+		}
+		if ownedGroup {
 			if found != -1 {
 				return nil, errors.New("duplicate Teamup SessionStart hooks")
 			}
 			found = index
-			continue
-		}
-		if containsTeamupAttachHandler(entry) {
-			return nil, errors.New("conflicting Teamup attach hook already exists")
 		}
 	}
 	if !install && found == -1 {
@@ -258,6 +258,11 @@ func renderCodexHooks(before []byte, install bool) ([]byte, error) {
 	}
 	if install && found == -1 {
 		sessionStart = append(sessionStart, owned)
+	}
+	// An older release's attach hook is still Teamup's: refresh it in place
+	// (R-23a), whatever its input fields, matcher or timeout.
+	if install && found != -1 && !reflect.DeepEqual(sessionStart[found], owned) {
+		sessionStart[found] = owned
 	}
 	if !install && found != -1 {
 		sessionStart = append(sessionStart[:found], sessionStart[found+1:]...)
@@ -285,22 +290,40 @@ func codexAttachHook() map[string]any {
 	}
 }
 
-func containsTeamupAttachHandler(entry any) bool {
+// mixedAttachGroupError reports a SessionStart group that holds Teamup's attach
+// handler next to another handler: the user's group, refused and never edited.
+type mixedAttachGroupError struct{}
+
+func (mixedAttachGroupError) Error() string {
+	return "conflicting Teamup Codex SessionStart hook already exists"
+}
+
+func hooksPlanError(path string, err error) error {
+	if errors.As(err, new(mixedAttachGroupError)) {
+		return fmt.Errorf("%s in %s", err, path)
+	}
+	return fmt.Errorf("prepare %s: %w", path, err)
+}
+
+// classifyAttachGroup reports whether every handler of a hook group is
+// Teamup's attach handler (owned), or only some are (mixed).
+func classifyAttachGroup(entry any) (owned, mixed bool) {
 	group, ok := entry.(map[string]any)
 	if !ok {
-		return false
+		return false, false
 	}
 	handlers, ok := group["hooks"].([]any)
-	if !ok {
-		return false
+	if !ok || len(handlers) == 0 {
+		return false, false
 	}
+	count := 0
 	for _, raw := range handlers {
 		handler, ok := raw.(map[string]any)
 		if ok && handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == "attach" {
-			return true
+			count++
 		}
 	}
-	return false
+	return count == len(handlers), count > 0 && count < len(handlers)
 }
 
 // ApplyBootstrap writes a prepared plan atomically per file and rolls back

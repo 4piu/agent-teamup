@@ -235,7 +235,15 @@ func ownedPluginParts(data []byte) (string, string, bool) {
 		return "", "", false
 	}
 	var executable string
-	if err := json.Unmarshal(body[start:start+end], &executable); err != nil || !validTeamupExecutable(executable) {
+	if err := json.Unmarshal(body[start:start+end], &executable); err != nil {
+		return "", "", false
+	}
+	// The older release named the project core ./.teamup/bin/teamup-core; the
+	// same Teamup-owned entry now names the release's core (R-23a).
+	if executable == legacyManagedCoreExecutable {
+		executable = managedCoreExecutable
+	}
+	if !validTeamupExecutable(executable) {
 		return "", "", false
 	}
 	roomStart := bytes.Index(body, roomIDPrefix)
@@ -254,7 +262,10 @@ func ownedPluginParts(data []byte) (string, string, bool) {
 	return executable, roomID, true
 }
 
-const managedCoreExecutable = "./.teamup/programs/core/teamup-core"
+const (
+	managedCoreExecutable       = "./.teamup/programs/core/teamup-core"
+	legacyManagedCoreExecutable = "./.teamup/bin/teamup-core"
+)
 
 func validTeamupExecutable(executable string) bool {
 	return executable == "teamup" || executable == managedCoreExecutable || filepath.IsAbs(executable)
