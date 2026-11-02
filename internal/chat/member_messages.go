@@ -38,8 +38,7 @@ type MemberMessageSummary struct {
 const memberMessageFrom = ` FROM message_recipients mr INDEXED BY message_recipients_member_sequence
 JOIN messages m ON m.message_id=mr.message_id
 WHERE mr.recipient_member_id=? AND mr.accepted_sequence>? AND m.sender_member_id<>?
-AND EXISTS(SELECT 1 FROM channels c WHERE c.channel_id=m.channel_id AND c.status='active'
- AND (c.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=c.channel_id AND cm.member_id=mr.recipient_member_id)))`
+AND EXISTS(SELECT 1 FROM channels c WHERE c.channel_id=m.channel_id AND c.status='active')`
 
 func validateMemberMessageCursor(memberID string, after int64) error {
 	if identity.Validate(memberID, "mem") != nil || after < 0 {
