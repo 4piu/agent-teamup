@@ -67,6 +67,10 @@ type fixture struct {
 }
 
 func newFixture(t *testing.T) *fixture {
+	return newFixtureAt(t, "project")
+}
+
+func newFixtureAt(t *testing.T, relativeProject string) *fixture {
 	t.Helper()
 	if err := os.MkdirAll(scratchParent(), 0o700); err != nil {
 		t.Fatal(err)
@@ -75,9 +79,9 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, root: root, project: filepath.Join(root, "project")}
+	f := &fixture{t: t, root: root, project: filepath.Join(root, relativeProject)}
 	for _, path := range []string{f.project, filepath.Join(root, "home"), filepath.Join(root, "run")} {
-		if err := os.Mkdir(path, 0o700); err != nil {
+		if err := os.MkdirAll(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
