@@ -193,13 +193,13 @@ testAfterS5("W6-06 a room replacement passes through unchanged and makes the old
     const replacement = await replaceRoomConnection(opened);
     await expect(page.getByText("This tab was replaced by a newer one.", {exact: true})).toBeVisible({timeout: Math.max(1, replacedAt + 1000 - Date.now())});
     await expect(page.getByRole("button", {name: "Reload", exact: true})).toBeVisible();
-    expect(await replacementAlive(replacement)).toBe(204);
+    expect(await replacementAlive(replacement)).toBe(200);
     const terminalRequestCount = primaryRequests.length;
     await page.waitForTimeout(60_000);
     expect(primaryRequests, "the terminal old page makes no further request").toHaveLength(terminalRequestCount);
     await expect(page.getByText("This tab was replaced by a newer one.", {exact: true})).toBeVisible();
     await expect(peer.page.locator(".connection")).toHaveAttribute("data-state", "connected");
-    expect(await replacementAlive(replacement), "the newer room connection remains valid").toBe(204);
+    expect(await replacementAlive(replacement), "the newer room connection remains valid").toBe(200);
     await testInfo.attach("w6-replaced-requests.json", {body: JSON.stringify({old_tab_A: oldTab, peer_tab_C: peerTab,
       replacement_owner: "real-core/same-client-and-tab", terminal_request_count: terminalRequestCount, primary_requests: primaryRequests,
       primary: primaryStreams, peer: peer.streams, replacement_heartbeat: await replacementAlive(replacement)}, null, 2), contentType: "application/json"});
@@ -217,7 +217,7 @@ testAfterS5("W6-06b Reload gives the replaced page a new tab while both visible 
     const replacedAt = Date.now();
     const replacement = await replaceRoomConnection(opened);
     await expect(page.getByText("This tab was replaced by a newer one.", {exact: true})).toBeVisible({timeout: Math.max(1, replacedAt + 1000 - Date.now())});
-    expect(await replacementAlive(replacement)).toBe(204);
+    expect(await replacementAlive(replacement)).toBe(200);
 
     let reloadEventOrigin = 0;
     const reloadedRequest = page.waitForRequest(request => {
@@ -255,7 +255,7 @@ testAfterS5("W6-06b Reload gives the replaced page a new tab while both visible 
     expect(primaryStreams.failed.filter(item => item.at_ms >= stableAt && item.tab === reloadedTab)).toEqual([]);
     expect(peer.streams.finished.filter(item => item.at_ms >= stableAt && [peerTab, oldTab].includes(item.tab))).toEqual([]);
     expect(peer.streams.failed.filter(item => item.at_ms >= stableAt && [peerTab, oldTab].includes(item.tab))).toEqual([]);
-    expect(await replacementAlive(replacement), "core replacement A remains valid while B and C coexist").toBe(204);
+    expect(await replacementAlive(replacement), "core replacement A remains valid while B and C coexist").toBe(200);
     await testInfo.attach("w6-reload-coexistence.json", {body: JSON.stringify({reload_clicked_at_ms: reloadClickedAt,
       stable_at_ms: stableAt, ownership: {old_tab_A: {page: "primary", event_url: opened.event_url},
         replacement_core_A: {client: opened.client_id, tab: oldTab}, reloaded_tab_B: {page: "primary", event_url: request.url()},

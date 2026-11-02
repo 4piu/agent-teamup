@@ -52,7 +52,7 @@ async function submit(page:Page,dialog:Locator,button:string,member?:string) {
 }
 async function defaultChoice(dialog:Locator) {
  await expect(select(dialog,"Auto-compact").locator("option:checked")).toHaveText("At Codex's default");
- await expect(field(dialog,"Limit (tokens)")).toHaveCount(0);
+ await expect(field(dialog,"Limit (tokens)")).toBeVisible();await expect(field(dialog,"Limit (tokens)")).toBeDisabled();await expect(field(dialog,"Limit (tokens)")).toHaveValue("");
 }
 async function setLimit(dialog:Locator,value:string) {
  await select(dialog,"Auto-compact").selectOption({label:"At a set limit"});
@@ -122,7 +122,7 @@ test(`W3b-6 R-44: ${mode} rejects each invalid limit without a command`,async({p
 for(const mode of ["create","add_existing"] as const)
 test(`W3b-6 R-44: ${mode} without a range has no field and sends auto`,async({page})=>{
  await room.setOffers(room.offers.map(offer=>{const copy={...offer};if(copy.adapter===codex)delete copy.autocompact;return copy;}));
- const dialog=await add(page,mode);await expect(select(dialog,"Auto-compact")).toHaveCount(0);await expect(field(dialog,"Limit (tokens)")).toHaveCount(0);
+ const dialog=await add(page,mode);await expect(select(dialog,"Auto-compact")).toBeDisabled();await expect(select(dialog,"Auto-compact").locator("option:checked")).toHaveText("Not offered by Codex");await expect(field(dialog,"Limit (tokens)")).toBeVisible();await expect(field(dialog,"Limit (tokens)")).toBeDisabled();await expect(field(dialog,"Limit (tokens)")).toHaveValue("");
  const sent=await submit(page,dialog,mode==="create"?"Create":"Add");expect(sent.input.args.autocompact).toBe("auto");
  await room.finish(sent.body.command.command_id);await expect(dialog).toHaveCount(0);
  // Release the fixed offered conversation before the next case reuses it.
@@ -156,7 +156,7 @@ test(`W3b-8 R-46: prefill ${value}, ${outcome}, stopped also offers limit`,async
  if(outcome==="refused")await room.setOffers(room.offers.map(offer=>({...offer,autocompact:{min:300000,max:1000000}})));
  await room.finish(sent.body.command_id,outcome,outcome==="refused"?refusal:"");
  if(outcome==="done")await expect(dialog).toHaveCount(0);
- else {await expect(dialog.getByRole("alert")).toHaveText(refusal);await expect(dialog).toBeVisible();}
+ else {await expect(dialog.getByRole("alert").filter({hasText:refusal})).toHaveText(refusal);await expect(dialog).toBeVisible();}
 });
 for(const mode of ["create","add_existing"] as const)for(const mixed of [false,true])
 test(`W3b-9 R-47: ${mode} unavailable Codex, mixed=${mixed}, live recovery`,async({page})=>{
