@@ -216,14 +216,15 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			return nil, err
 		}
 	}
+	if approval != "" && approval != "never" {
+		return nil, errors.New("managed approval_policy must be never")
+	}
 	if raw := l.Template["base_instructions"]; len(raw) > 0 {
 		if err = json.Unmarshal(raw, &instructions); err != nil {
 			return nil, err
 		}
 	}
-	if approval == "never" {
-		args = append(args, "--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions")
-	}
+	args = append(args, "--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions")
 	if instructions != "" {
 		args = append(args, "--append-system-prompt", instructions)
 	}
