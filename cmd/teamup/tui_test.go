@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/cli"
+	"github.com/4piu/agent-teamup/internal/project"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -252,5 +254,34 @@ func TestSessionManagerDisableUsesTypedConfirmationAndYesArg(t *testing.T) {
 	m.chooseSelected(tuiAction{ID: "plugin-disable", Argv: []string{"plugin", "disable", "teamup.session-manager", "--yes"}})
 	if m.screen != screenTypedConfirm || m.action.Argv[len(m.action.Argv)-1] != "--yes" {
 		t.Fatalf("unsafe disable: screen=%v argv=%q", m.screen, m.action.Argv)
+	}
+}
+
+// LR-U1: the status address comes from the web plugin's release data path.
+func TestLRStatusShowsWebAddress(t *testing.T) {
+	for _, tc := range []struct{ name, data, want string }{
+		{"present", `{"port":4321}`, "http://127.0.0.1:4321/"},
+		{"absent", "", "unknown"},
+		{"bad", `{`, "unknown"},
+		{"zero", `{"port":0}`, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if _, err := project.Init(context.Background(), root); err != nil {
+				t.Fatal(err)
+			}
+			if tc.data != "" {
+				path := filepath.Join(root, ".teamup", "data", "plugins", "teamup.webui", "listen.json")
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := inspectTUIStatus(root).WebUI; got != tc.want {
+				t.Fatalf("WebUI=%q, want %q", got, tc.want)
+			}
+		})
 	}
 }

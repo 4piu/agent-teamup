@@ -164,3 +164,91 @@ func TestUnsupportedSourceKindsFailBeforeInspection(t *testing.T) {
 		}
 	}
 }
+
+// LR-U2: use the real install entry point and fail after defaults publication.
+func TestLRInstallRollbackRestoresPluginConfig(t *testing.T) {
+	repository, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "checkout")
+	if out, err := exec.Command("git", "clone", "--quiet", "--no-hardlinks", repository, source).CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v\n%s", err, out)
+	}
+	defaults := filepath.Join(source, "plugins", "session-manager", "config-defaults", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(defaults), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(defaults, []byte(`{"claude_binary":"default-claude"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"GOMODCACHE", "GOCACHE"} {
+		out, err := exec.Command("go", "env", key).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(key, strings.TrimSpace(string(out)))
+	}
+	t.Setenv("HOME", t.TempDir())
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+			root := t.TempDir()
+			selected, err := project.Init(context.Background(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Seed valid records through an actual plugin install, then remove the
+			// defaults to represent a room whose plugin has no local settings yet.
+			if err := installFrom(selected, fromOptions{source: source, core: true, plugins: []string{"session-manager"}}); err != nil {
+				t.Fatal(err)
+			}
+			state := filepath.Join(root, ".teamup")
+			cfg := filepath.Join(state, "config", "plugins", "teamup.session-manager.json")
+			if existing {
+				if err := os.WriteFile(cfg, []byte(`{
+  "claude_binary": "user-claude"
+}
+`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Remove(cfg); err != nil {
+				t.Fatal(err)
+			}
+			before := map[string][]byte{}
+			for _, rel := range []string{"toolchain.json", "plugin-bundles.json"} {
+				data, err := os.ReadFile(filepath.Join(state, rel))
+				if err != nil {
+					t.Fatal(err)
+				}
+				before[rel] = data
+			}
+			var configBefore []byte
+			if existing {
+				configBefore, err = os.ReadFile(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("TEAMUP_ENABLE_TEST_COMMANDS", "1")
+			t.Setenv("TEAMUP_TEST_FAIL_AT", "after_plugins_published")
+			err = installFrom(selected, fromOptions{source: source, plugins: []string{"session-manager"}})
+			if err == nil || !strings.Contains(err.Error(), "injected install failure at after_plugins_published") {
+				t.Fatalf("did not reach defaults publication fault: %v", err)
+			}
+			for rel, want := range before {
+				got, err := os.ReadFile(filepath.Join(state, rel))
+				if err != nil || string(got) != string(want) {
+					t.Errorf("%s changed after rollback: %q, err %v", rel, got, err)
+				}
+			}
+			got, err := os.ReadFile(cfg)
+			if existing {
+				if err != nil || string(got) != string(configBefore) {
+					t.Errorf("existing config changed: %q, err %v", got, err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Errorf("new defaults file remains after rollback: %q, err %v", got, err)
+			}
+		})
+	}
+}
