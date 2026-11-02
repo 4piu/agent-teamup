@@ -69,7 +69,7 @@ function coreCall<T = Record<string, unknown>>(roomID: string, method: string, p
 // An agent attach is an explicit join (enrollment only), then the
 // reattach-only bootstrap.
 async function joinAgent(roomID: string, subject: string, displayName: string) {
-  const identity = {adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture", subject_value: subject, display_name: displayName};
+  const identity = {connector_protocol: 1, adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture", subject_value: subject, display_name: displayName};
   const joined = await coreCall<{outcome: string}>(roomID, "POST", "/v1/sessions/agent:join", {...identity, idempotency_key: `join-${subject}`});
   if (joined.status !== 200 || joined.body.outcome !== "enrolled") throw new Error(`agent join failed: ${JSON.stringify(joined)}`);
   return coreCall<{session_handle: string; member: Member}>(roomID, "POST", "/v1/sessions/agent", identity);
