@@ -186,6 +186,9 @@ func (r *p63Room) sessionOf(member string) (string, bool) {
 // hostRenewedAt is the host's last heartbeat renewal (microseconds since the
 // epoch) from a consistent VACUUM INTO copy of the room database.
 func (r *p63Room) hostRenewedAt() (int64, bool) {
+	if os.Getenv("FU_HEARTBEAT_OBSERVER") != "" {
+		return r.f.observedHeartbeat()
+	}
 	live, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(r.f.teamup(), "data", "room.sqlite3"), RawQuery: "mode=ro"}).String())
 	if err != nil {
 		return 0, false

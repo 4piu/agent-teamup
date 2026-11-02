@@ -1,0 +1,34 @@
+#!/usr/bin/python3
+import os, sys, pathlib, subprocess, threading, re, json, time, signal
+base=pathlib.Path(__file__).resolve().parent
+trace_read,trace_write=os.pipe()
+bootstrap=int(os.environ.get('TEAMUP_BOOTSTRAP_FD','3'))
+cmd=[STRACE,'--kill-on-exit','-f','-b','execve','-ttt','-qq','-s','2048','-e','trace=read,write,writev','-o','/proc/self/fd/'+str(trace_write),str(base/'teamup-session-manager.real'),*sys.argv[1:]]
+proc=subprocess.Popen(cmd,pass_fds=(bootstrap,trace_write))
+os.close(trace_write)
+for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda signum,frame:proc.send_signal(signum))
+groups={};requests={};reads={}
+def group(pid):
+ if pid not in groups:
+  try:groups[pid]=next(int(x.split()[1]) for x in pathlib.Path('/proc/'+pid+'/status').read_text().splitlines() if x.startswith('Tgid:'))
+  except (FileNotFoundError,StopIteration):return int(pid)
+ return groups[pid]
+def observe():
+ with os.fdopen(trace_read, errors='replace') as lines:
+  for line in lines:
+   p=re.match(r'(\d+)\s+(\d+\.\d+)\s+(.*)',line)
+   if not p:continue
+   pid,stamp,body=p.groups();keygroup=group(pid); observed=int(float(stamp)*1000000)
+   w=re.search(r'(?:write|writev)\((\d+),.*?"(POST /v1/services/[^ ]+:health-and-operations) HTTP/1\.1',body)
+   if w:requests[(keygroup,w.group(1))]=(w.group(2),observed)
+   read=re.search(r'read\((\d+),',body)
+   fd=read.group(1) if read else reads.get(pid) if '<... read resumed>' in body else None
+   if read and '<unfinished ...>' in body:reads[pid]=fd
+   status=re.search(r'HTTP/1\.[01] (\d{3})',body)
+   if fd and status and (keygroup,fd) in requests:
+    path,started=requests.pop((keygroup,fd));code=int(status.group(1))
+    if code==200:
+     row={'at_us':started,'response_at_us':observed,'observer_at_us':time.time_ns()//1000,'method':'POST','path':path,'status':code,'source':'observed actual host request and core response'}
+     with open(OUTPUT,'a') as f:f.write(json.dumps(row)+'\n')
+t=threading.Thread(target=observe,daemon=True);t.start()
+rc=proc.wait();t.join(timeout=2);sys.exit(rc)

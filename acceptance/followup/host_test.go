@@ -24,6 +24,7 @@ func (f *fixture) installSessionManager() string {
 		f.t.Fatal(err)
 	}
 	f.goBuild("plugins/session-manager", filepath.Join(bundle, "teamup-session-manager"), "./cmd/teamup-session-manager")
+	f.installHeartbeatObserver(bundle)
 	manifest, err := os.ReadFile(filepath.Join(f.repoRoot(), "plugins", "session-manager", "manifest.json"))
 	if err != nil {
 		f.t.Fatal(err)
