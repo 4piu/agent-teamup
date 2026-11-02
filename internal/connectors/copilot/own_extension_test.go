@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,9 @@ func runOwnExtensionOutcome(t *testing.T, mode string) {
 const fs = require("node:fs");
 const rl = require("node:readline").createInterface({input:process.stdin});
 const receipts = [];
+const want = Number(process.env.P4E_WANT);
+const calls = () => { try { return JSON.parse(fs.readFileSync(process.env.P4E_CALLS,"utf8")); } catch { return {}; } };
+const finish = () => event("mail.land",{});
 const event = (method,payload) => process.stdout.write(JSON.stringify({version:2,kind:"event",method,payload})+"\n");
 rl.on("line", line => {
  const frame = JSON.parse(line);
@@ -44,11 +48,17 @@ rl.on("line", line => {
   else if (process.env.P4E_MODE === "policy_hint") event("room.instructions.changed",{prompt:"obsolete"});
   else event("mail.land",first);
   if (process.env.P4E_MODE === "serial") event("mail.land",{batch_id:"bat_second",prompt:"second body"});
-  if (process.env.P4E_MODE !== "serial") setTimeout(()=>event("mail.land",{}),150);
+  // Shutdown follows evidence: the receipt(s) wanted, or the fake SDK reaching its
+  // settle point. Only cases with no deadline or receipt keep a fixed delay.
+  if (process.env.P4E_MODE === "serial" || want > 0) {}
+  else if (process.env.P4E_SETTLE) { const poll = () => calls()[process.env.P4E_SETTLE] ? setTimeout(finish,100) : setTimeout(poll,2); poll(); }
+  else setTimeout(finish,150);
  } else if (frame.kind === "event" && frame.method === "mail.land_result") {
   receipts.push(frame.payload);
   // Serialization finishes on evidence, never an elapsed-time guess.
-  if (process.env.P4E_MODE === "serial" && receipts.length === 2) event("mail.land",{});
+  if (process.env.P4E_MODE === "serial" && receipts.length === 2) finish();
+  // The grace period lets a stray extra receipt arrive before shutdown.
+  else if (process.env.P4E_MODE !== "serial" && want > 0 && receipts.length === want) setTimeout(finish,100);
  }
  else if (frame.kind === "request") process.stdout.write(JSON.stringify({version:2,kind:"response",id:frame.id,payload:{}})+"\n");
  else if (frame.kind === "goodbye") { fs.writeFileSync(process.env.P4E_RECEIPTS,JSON.stringify(receipts)); process.exit(0); }
@@ -67,21 +77,27 @@ rl.on("line", line => {
 	}
 	sdk := `import fs from "node:fs";
 export async function joinSession() {
- const calls = []; let active=0;
- fs.writeFileSync(process.env.P4E_CALLS,JSON.stringify({calls,overlap:false}));
+ const calls = []; let active=0; const settled = {};
+ const save = overlap => fs.writeFileSync(process.env.P4E_CALLS,JSON.stringify({calls,overlap,...settled}));
+ save(false);
  const session = {sessionId:"SESSION",log:async()=>{},on:()=>()=>{}};
  if(process.env.P4E_MODE !== "missing") session.send = async (input) => {
   const overlap = active++ > 0;
   calls.push(input);
-  fs.writeFileSync(process.env.P4E_CALLS,JSON.stringify({calls,overlap}));
+  save(overlap);
   const mode = process.env.P4E_MODE;
   if (mode === "rejected") throw new Error("native rejected");
   if (mode === "string_error") throw "plain rejection";
   if (mode === "long_error") throw new Error("é".repeat(400));
-  if (mode === "timeout") return new Promise(()=>{});
-  if (mode === "serial") await new Promise(resolve=>setImmediate(resolve));
-  else await new Promise(resolve=>setTimeout(resolve,mode === "late" ? 70 : 10));
+  if (mode === "timeout" || mode === "late") {
+   // Gate: hold the send until the extension's deadline has fired, so expiry
+   // precedes any resolution by construction rather than by sleep ordering.
+   await new Promise(resolve=>{ const poll = () => globalThis.__p4eExpired ? resolve() : setTimeout(poll,1); poll(); });
+   settled.expired = true; save(false);
+   if (mode === "timeout") return new Promise(()=>{});
+  } else await new Promise(resolve=>setImmediate(resolve));
   active--;
+  settled.resolved = true; save(false);
   return {get messageId(){throw new Error("native return must not be read");}};
  };
  return session;
@@ -107,17 +123,35 @@ export async function joinSession() {
 	if !bytes.Contains(source, []byte("setTimeout(() => resolve(expired), 30000)")) {
 		t.Fatal("native timeout not frozen at 30000 ms")
 	}
-	if mode != "serial" {
-		source = bytes.Replace(source, []byte("setTimeout(() => resolve(expired), 30000)"), []byte("setTimeout(() => resolve(expired), 25)"), 1)
+	// Only the expiry arms accelerate the timer; the fake SDK gates on the
+	// flag the accelerated timer sets, so every other arm keeps 30000 ms and
+	// cannot race its own deadline.
+	if mode == "timeout" || mode == "late" {
+		source = bytes.Replace(source, []byte("setTimeout(() => resolve(expired), 30000)"), []byte("setTimeout(() => { globalThis.__p4eExpired = true; resolve(expired); }, 25)"), 1)
 		if err := os.WriteFile(plan.Changes[0].Path, source, 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	wantReceipts := 1
+	if mode == "timeout" || mode == "late" || mode == "content" || mode == "old_wake" || mode == "policy_hint" {
+		wantReceipts = 0
+	}
+	if mode == "serial" {
+		wantReceipts = 2
+	}
+	settle := ""
+	switch mode {
+	case "timeout":
+		settle = "expired"
+	case "late":
+		settle = "resolved"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, plan.Changes[0].Path)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "P4E_MODE="+mode, "P4E_RECEIPTS="+bridgeResult, "P4E_CALLS="+sdkResult)
+	cmd.Env = append(os.Environ(), "P4E_MODE="+mode, "P4E_RECEIPTS="+bridgeResult, "P4E_CALLS="+sdkResult,
+		"P4E_WANT="+strconv.Itoa(wantReceipts), "P4E_SETTLE="+settle)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("extension: %v\n%s", err, output)
@@ -135,11 +169,17 @@ export async function joinSession() {
 		t.Fatal(err)
 	}
 	var observed struct {
-		Calls   []map[string]any
-		Overlap bool
+		Calls    []map[string]any
+		Overlap  bool
+		Expired  bool
+		Resolved bool
 	}
 	if err := json.Unmarshal(rawCalls, &observed); err != nil {
 		t.Fatal(err)
+	}
+	// Expiry arms must have observed the deadline before the send settled.
+	if (mode == "timeout" && !observed.Expired) || (mode == "late" && !(observed.Expired && observed.Resolved)) {
+		t.Fatalf("deadline not observed before shutdown: %s", rawCalls)
 	}
 	if observed.Overlap {
 		t.Fatalf("native calls overlapped: %s", rawCalls)
@@ -163,13 +203,6 @@ export async function joinSession() {
 		if len(call) != 3 || call["prompt"] != prompt || call["source"] != "agent-teamup" || call["mode"] != "enqueue" {
 			t.Fatalf("native argument=%s", rawCalls)
 		}
-	}
-	wantReceipts := 1
-	if mode == "timeout" || mode == "late" || mode == "content" || mode == "old_wake" || mode == "policy_hint" {
-		wantReceipts = 0
-	}
-	if mode == "serial" {
-		wantReceipts = 2
 	}
 	if len(receipts) != wantReceipts {
 		t.Fatalf("receipts=%s", raw)
