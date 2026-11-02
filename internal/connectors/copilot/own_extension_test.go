@@ -77,8 +77,9 @@ rl.on("line", line => {
 	}
 	sdk := `import fs from "node:fs";
 export async function joinSession() {
- const calls = []; let active=0; const settled = {};
- const save = overlap => fs.writeFileSync(process.env.P4E_CALLS,JSON.stringify({calls,overlap,...settled}));
+ const calls = []; let active=0; let sawOverlap=false; const settled = {};
+ // Overlap is sticky: a later snapshot must not erase an earlier overlap.
+ const save = overlap => { sawOverlap = sawOverlap || overlap; fs.writeFileSync(process.env.P4E_CALLS,JSON.stringify({calls,overlap:sawOverlap,...settled})); };
  save(false);
  const session = {sessionId:"SESSION",log:async()=>{},on:()=>()=>{}};
  if(process.env.P4E_MODE !== "missing") session.send = async (input) => {
