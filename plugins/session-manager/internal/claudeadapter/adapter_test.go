@@ -133,6 +133,60 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 	}
 }
 
+func TestClaudeStartApprovalPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		policy json.RawMessage
+		err    string
+	}{
+		{name: "never", policy: json.RawMessage(`"never"`)},
+		{name: "absent"},
+		{name: "other", policy: json.RawMessage(`"auto"`), err: "managed approval_policy must be never"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var args []string
+			launched := false
+			a := &Adapter{Project: t.TempDir(), ConfigDir: t.TempDir(), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
+				launched = true
+				args = o.Args
+				return &fakeNative{done: make(chan struct{})}, nil
+			}}
+			subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
+			template := map[string]json.RawMessage{}
+			if tc.policy != nil {
+				template["approval_policy"] = tc.policy
+			}
+			_, err := a.Start(context.Background(), adapter.Launch{Subject: subject, Folder: a.Project, Template: template})
+			defer a.Stop(context.Background(), subject)
+			if tc.err != "" {
+				if err == nil || err.Error() != tc.err || launched {
+					t.Fatalf("Start error=%v launched=%t; want %q before launch", err, launched, tc.err)
+				}
+				return
+			}
+			if err != nil || !launched {
+				t.Fatalf("Start error=%v launched=%t", err, launched)
+			}
+			var permissions []string
+			for i, arg := range args {
+				switch arg {
+				case "--permission-mode":
+					if i+1 >= len(args) {
+						t.Fatalf("permission mode has no value: %v", args)
+					}
+					permissions = append(permissions, arg, args[i+1])
+				case "--allow-dangerously-skip-permissions":
+					permissions = append(permissions, arg)
+				}
+			}
+			want := []string{"--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions"}
+			if !reflect.DeepEqual(permissions, want) {
+				t.Fatalf("permission flags=%v; want %v", permissions, want)
+			}
+		})
+	}
+}
+
 func TestCapabilityProbeAndCandidateEvidence(t *testing.T) {
 	dir := t.TempDir()
 	config := t.TempDir()
