@@ -158,6 +158,8 @@ test("a human answers an agent's question batch and the real core sends exactly 
     expect(sent.status).toBe(201);
     const sourceID = sent.body.message.id;
 
+    // Open the phone navigation before checking its Questions entry.
+    if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Channels", exact: true}).click();
     // The count appears on the Questions entry, with its own accessible name.
     const questions = page.getByRole("button", {name: /^Questions/});
     await expect(questions.getByRole("img", {name: "1 question waiting for your answer"})).toBeVisible();
