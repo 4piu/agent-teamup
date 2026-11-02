@@ -192,15 +192,14 @@ export default {
 			const value = frame.payload;
 			if (!hasExactKeys(value, ["child_generation", "pinned_member", "fresh_join"]) ||
 				!Number.isSafeInteger(value.child_generation) || value.child_generation !== this.generation ||
-				typeof value.fresh_join !== "boolean" || !hasExactKeys(value.pinned_member, ["member_id", "authority_epoch"]) ||
-				!/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(value.pinned_member.member_id) ||
-				!Number.isSafeInteger(value.pinned_member.authority_epoch) || value.pinned_member.authority_epoch < 1) {
+				typeof value.fresh_join !== "boolean" || !hasExactKeys(value.pinned_member, ["member_id"]) ||
+				!/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(value.pinned_member.member_id)) {
 			  this.stop(new Error("Teamup connector sent invalid membership evidence")); return;
 			}
 			// Old children cannot undo a fresh explicit join in the current child.
 			if (childGenerations.get(this.sessionID) !== this.generation) continue;
 			const old = memberships.get(this.sessionID), pin = value.pinned_member;
-			if (old && (old.member_id !== pin.member_id || old.authority_epoch !== pin.authority_epoch) && !value.fresh_join) {
+			if (old && old.member_id !== pin.member_id && !value.fresh_join) {
 			  this.stop(new Error("Teamup membership changed without a fresh explicit join")); return;
 			}
 			memberships.set(this.sessionID, { ...pin });

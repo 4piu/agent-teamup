@@ -43,7 +43,7 @@ process.stdin.on("data", (chunk) => {
     else if (frame.method === "chat.status") reply(frame.id, "Teamup status");
     else if (frame.method === "chat.join") {
       const mode = process.env.TEAMUP_TEST_JOIN ?? "ready";
-      if (mode !== "refused") output({ version: 1, kind: "event", method: "bridge.membership", payload: { child_generation: generation, pinned_member: { member_id: "mem_00000000000000000000000000", authority_epoch: 1 }, fresh_join: true } });
+      if (mode !== "refused") output({ version: 1, kind: "event", method: "bridge.membership", payload: { child_generation: generation, pinned_member: { member_id: "mem_00000000000000000000000000" }, fresh_join: true } });
       setTimeout(() => {
         if (mode === "refused") fail(frame.id, "join refused");
         else reply(frame.id, { outcome: mode === "ready" ? "joined_ready" : "joined_offline", member_id: "mem_00000000000000000000000000", authority_epoch: 1, enrollment_revision: 1, replayed: false });
