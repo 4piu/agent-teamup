@@ -2,26 +2,41 @@ package opencodebootstrap
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-// CR-1 (P8 R-23a) for OpenCode: the owner's real plugin from the live project,
+// CR-1 (P8 R-23a) for OpenCode: the owner's plugin from the live project was
 // written by the older release. It names the project core as
-// ./.teamup/bin/teamup-core and carries no room pin.
-func crProject(t *testing.T) (root, path string) {
+// ./.teamup/bin/teamup-core and carries no room pin. The fixture is the
+// release's own plugin with that one line changed and a fresh digest, because
+// the older body holds identifiers archtest forbids in the tree.
+func crOlderPlugin(t *testing.T) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", "owner-plugin-older-release.js"))
+	body, err := renderPluginBody(managedCoreExecutable, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	current := `const teamupExecutable = "` + managedCoreExecutable + `";`
+	if !bytes.Contains(body, []byte(current)) {
+		t.Fatal("plugin body has no executable line")
+	}
+	body = bytes.Replace(body, []byte(current), []byte(`const teamupExecutable = "./.teamup/bin/teamup-core";`), 1)
+	digest := sha256.Sum256(body)
+	return append(append([]byte(envelopePrefix+fmt.Sprintf("%x", digest)), envelopeSuffix...), body...)
+}
+
+func crProject(t *testing.T) (root, path string) {
+	t.Helper()
 	root = t.TempDir()
 	path = filepath.Join(root, ".opencode", "plugins", "teamup.js")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := os.WriteFile(path, crOlderPlugin(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return root, path
