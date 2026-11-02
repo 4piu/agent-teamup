@@ -221,8 +221,8 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			return nil, err
 		}
 	}
-	if approval != "" {
-		args = append(args, "--permission-mode", approval)
+	if approval == "never" {
+		args = append(args, "--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions")
 	}
 	if instructions != "" {
 		args = append(args, "--append-system-prompt", instructions)
