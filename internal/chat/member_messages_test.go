@@ -86,10 +86,10 @@ func TestMemberMessagesRandomSummaryAndNewest(t *testing.T) {
 	for i := 0; i < 90; i++ {
 		req := basicMessageRequest(room, fmt.Sprintf("random-%d", i), []string{a.Member.ID})
 		req.Priority = []string{"urgent", "normal", "low"}[rng.IntN(3)]
-		hidden := rng.IntN(4) == 0
+		outside := rng.IntN(4) == 0
 		own := rng.IntN(6) == 0
 		addressed := rng.IntN(4) != 0
-		if hidden {
+		if outside {
 			req.ChannelID = ch.ID
 		}
 		if !addressed {
@@ -103,7 +103,7 @@ func TestMemberMessagesRandomSummaryAndNewest(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if !hidden && !own && addressed {
+		if !own && addressed {
 			expected = append(expected, result.Message)
 		}
 		room.clock.Advance(time.Microsecond)
