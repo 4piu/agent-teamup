@@ -93,8 +93,24 @@ def record(direction,line):
   with (root/'frames.jsonl').open('a') as log:
    log.write(json.dumps({'time_ns':time.time_ns(),'direction':direction,'frame':frame})+'\n')
  return frame
+target=os.fdopen(incoming_write,'wb',buffering=0)
+write_lock=threading.Lock()
+def status_request():
+ # An oracle read on the actual connected Go bridge. Never replace a
+ # native API, landing, response or plugin-originated frame.
+ source=root/'read-status.json'
+ while True:
+  if source.exists():
+   frame=json.loads(source.read_text());source.unlink()
+   if frame.get('method')!='chat.status':raise RuntimeError('oracle permits only status')
+   line=(json.dumps(frame)+'\n').encode()
+   record('test-tool-to-core',line)
+   try:
+    with write_lock:target.write(line);target.flush()
+   except (BrokenPipeError,ValueError):return
+  time.sleep(.01)
+threading.Thread(target=status_request,daemon=True).start()
 def incoming():
- target=os.fdopen(incoming_write,'wb',buffering=0)
  for line in sys.stdin.buffer:
   frame=record('plugin-to-core',line)
   if frame and frame.get('method')=='mail.land_result':
@@ -103,7 +119,8 @@ def incoming():
     (root/'dropped').write_text(line.decode())
     continue
    while (root/'hold-result').exists(): time.sleep(.02)
-  try: target.write(line);target.flush()
+  try:
+   with write_lock:target.write(line);target.flush()
   except BrokenPipeError: return
  try:target.close()
  except:pass
@@ -114,9 +131,23 @@ for line in os.fdopen(outgoing_read,'rb',buffering=0):
 `
 
 func newOwnOC(t *testing.T) *ownOC {
+	return newOwnOCOptions(t, ownOCOptions{})
+}
+
+type ownOCOptions struct {
+	env            []string
+	model          map[string]string
+	normalDelay    string
+	privateStorage bool
+}
+
+func newOwnOCOptions(t *testing.T, options ownOCOptions) *ownOC {
 	t.Helper()
 	f := newFixture(t)
-	f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "5000", "fetch_interval_ms", "2000"))
+	if options.normalDelay == "" {
+		options.normalDelay = "5000"
+	}
+	f.writeCfg("settings.json", settingsJSON("normal_delay_ms", options.normalDelay, "fetch_interval_ms", "2000"))
 	f.up()
 	o := &ownOC{f: f, operator: f.operator(), password: "owned-integration-only", frames: filepath.Join(f.root, "frames.jsonl")}
 	for name, content := range map[string]string{"proxy": ownOCProxy, "core-path": f.selectedCore()} {
@@ -139,11 +170,29 @@ func newOwnOC(t *testing.T) *ownOC {
 		nativeEnv = append(nativeEnv, kv)
 	}
 	nativeEnv = append(nativeEnv, "PWD="+f.project, "TMPDIR="+f.root, "OPENCODE_PASSWORD="+o.password, "OPENCODE_DISABLE_AUTOUPDATE=1")
+	nativeEnv = append(nativeEnv, options.env...)
+	if options.privateStorage {
+		// The fault changes user-scope storage: AGENTS §7 therefore requires a
+		// disposable native home, rather than the owner's signed-in app data.
+		for _, kv := range []string{"HOME=native-home", "XDG_CONFIG_HOME=native-config", "XDG_DATA_HOME=native-data", "XDG_STATE_HOME=native-state", "XDG_CACHE_HOME=native-cache"} {
+			key, rel, _ := strings.Cut(kv, "=")
+			path := filepath.Join(f.root, rel)
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			nativeEnv = append(nativeEnv, key+"="+path)
+		}
+	}
 	log, err := os.Create(filepath.Join(f.root, "native.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	o.cmd = exec.Command("/usr/bin/opencode", "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
+	if options.privateStorage {
+		// Ignore only the signal accompanying RLIMIT_FSIZE; SQLite still gets
+		// the real EFBIG/storage error. The in-place exec preserves native PID.
+		o.cmd = exec.Command("python3", "-c", "import os,signal,sys;signal.signal(signal.SIGXFSZ,signal.SIG_IGN);os.execv(sys.argv[1],sys.argv[1:])", "/usr/bin/opencode", "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
+	}
 	o.cmd.Dir, o.cmd.Env, o.cmd.Stderr = f.project, nativeEnv, log
 	o.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := o.cmd.StdinPipe()
@@ -196,7 +245,11 @@ func newOwnOC(t *testing.T) *ownOC {
 		code, body := o.request("GET", pluginPath, nil)
 		return code == 200 && strings.Contains(string(body), "teamup.opencode")
 	}, "actual project plugin activated")
-	code, body := o.request("POST", "/api/session", map[string]any{"title": "Owned integration I-2/I-4", "location": map[string]string{"directory": f.project}})
+	create := map[string]any{"title": "Owned integration I-2/I-4", "location": map[string]string{"directory": f.project}}
+	if options.model != nil {
+		create["model"] = options.model
+	}
+	code, body := o.request("POST", "/api/session", create)
 	var created struct {
 		Data struct {
 			ID string `json:"id"`
@@ -237,6 +290,7 @@ type ownOCFrame struct {
 			Prompt   string `json:"prompt"`
 			Delivery string `json:"delivery"`
 			Outcome  string `json:"outcome"`
+			Kind     string `json:"kind"`
 		} `json:"payload"`
 	} `json:"frame"`
 }
@@ -277,6 +331,10 @@ func (o *ownOC) seen(id string) bool {
 }
 
 func (o *ownOC) assertItem(batch, prompt string) {
+	o.assertItemDelivery(batch, prompt, "queue")
+}
+
+func (o *ownOC) assertItemDelivery(batch, prompt, delivery string) {
 	o.f.t.Helper()
 	code, body := o.request("GET", "/api/session/"+o.session+"/inbox", nil)
 	var inbox struct {
@@ -297,7 +355,7 @@ func (o *ownOC) assertItem(batch, prompt string) {
 	for _, item := range inbox.Data {
 		if item.ID == want {
 			count++
-			if item.Session != o.session || item.Payload.Text != prompt || item.Delivery != "queue" {
+			if item.Session != o.session || item.Payload.Text != prompt || item.Delivery != delivery {
 				o.f.t.Errorf("native item differs: %+v", item)
 			}
 		}
@@ -312,6 +370,11 @@ func (o *ownOC) assertItem(batch, prompt string) {
 
 func TestIntegrationOpenCodeOwnI2NativeInbox(t *testing.T) {
 	o := newOwnOC(t)
+	assertOwnOCIdleBatch(t, o)
+}
+
+func assertOwnOCIdleBatch(t *testing.T, o *ownOC) {
+	t.Helper()
 	f := o.f
 	if err := os.WriteFile(filepath.Join(f.root, "hold-result"), nil, 0600); err != nil {
 		t.Fatal(err)
