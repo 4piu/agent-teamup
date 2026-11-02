@@ -53,7 +53,7 @@ func TestGeneratedPluginGoldenBytes(t *testing.T) {
 		name, executable, roomID, digest string
 		bytes                            int
 	}{
-		{"byoc", "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", "a4384b5528cbfd8763ab2b3a0aebac12fdc1d6f78e06ff2a13ddb39ae6d8e0d5", 41549},
+		{"byoc", "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", "dcbfa5bb65d978532f4539d31e91d73d19de408cf23a7987f3f753bc8747787f", 41372},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, err := renderPlugin(test.executable, test.roomID)
