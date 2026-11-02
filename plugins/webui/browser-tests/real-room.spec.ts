@@ -364,8 +364,8 @@ test("real core preserves exact browser admission and shows live read state", as
   const afterRetry = JSON.parse(teamup("chat", "history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
   expect(afterRetry.messages.filter((message) => message.content.text === text)).toHaveLength(1);
   const originalArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: text});
-  // The recipient has not acknowledged it: unread shows nothing.
-  await expect(originalArticle.locator(".read-state")).toHaveCount(0);
+  // W5-2: an admitted message with no Seen recipients has the Sent footer.
+  await expect(originalArticle.getByRole("button", {name: "Sent; show who", exact: true})).toBeVisible();
   await page.unroute(apiPath("/api/v1/messages"));
 
   // This is a protocol fixture for an agent's acknowledgment, not evidence of native harness support.

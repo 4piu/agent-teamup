@@ -129,7 +129,8 @@ test.afterAll(async () => {
 
 test("a human answers an agent's question batch and the real core sends exactly one reply", async ({page}) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  // P7 R-33: a healthy connection has no success banner.
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   // Pairing intentionally leaves the visible URL at the public root. The
   // browser-session cookie's scoped path is the authenticated client prefix
   // used by the app transport, so use that same prefix for test-side reads.
