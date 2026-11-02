@@ -209,7 +209,7 @@ func openAndCloseR8SSE(t *testing.T, client *externalAPIClient, handle string) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet,
-			fmt.Sprintf("http://teamup.local/v1/events?after_sequence=%d", snapshot.ThroughSequence), nil)
+			"http://teamup.local/v1/events", nil)
 		if err != nil {
 			cancel()
 			t.Fatal(err)

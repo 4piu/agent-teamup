@@ -28,7 +28,13 @@ type conformanceHarness struct {
 
 func newConformanceHarness(t *testing.T) *conformanceHarness {
 	t.Helper()
-	root := t.TempDir()
+	// A host binds a Unix socket below its project. Go's test-name-prefixed
+	// TempDir can exceed sockaddr_un even with a short external TMPDIR.
+	root, err := os.MkdirTemp("", "tcf-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	teamup := filepath.Join(root, "teamup")
 	manager := filepath.Join(root, "teamup-manager")
 	fixture := filepath.Join(root, "fixture-connector")
@@ -125,7 +131,7 @@ func (harness *conformanceHarness) runResult(directory string, arguments ...stri
 }
 
 func (harness *conformanceHarness) executableFor(directory string) string {
-	selected := filepath.Join(directory, ".teamup", "bin", "teamup-core")
+	selected := filepath.Join(directory, ".teamup", "programs", "core", "teamup-core")
 	if info, err := os.Lstat(selected); err == nil && info.Mode().IsRegular() {
 		return selected
 	}
@@ -240,6 +246,7 @@ func (harness *conformanceHarness) api(t *testing.T, project string) *externalAP
 // (enrollment only), then the reattach-only bootstrap.
 func (api *externalAPI) joinAndBootstrap(body map[string]any) (int, map[string]any) {
 	api.t.Helper()
+	body["connector_protocol"] = 1
 	join := map[string]any{"idempotency_key": "fixture-join"}
 	for key, value := range body {
 		join[key] = value
@@ -294,7 +301,7 @@ func (api *externalAPI) requestHeaders(method, path string, body any, handle str
 
 func (api *externalAPI) operator() string {
 	api.t.Helper()
-	status, response := api.request(http.MethodPost, "/v1/sessions/operator", map[string]any{"attach_human": false}, "")
+	status, response := api.request(http.MethodPost, "/v1/sessions/operator", map[string]any{"attach_human": false, "connector_protocol": 1}, "")
 	if status != http.StatusCreated {
 		api.t.Fatalf("operator bootstrap status=%d response=%#v", status, response)
 	}
@@ -757,7 +764,7 @@ func admittedMessage(t *testing.T, admission map[string]any, recipients ...strin
 	unread := map[string]bool{}
 	for _, value := range states {
 		state, _ := value.(map[string]any)
-		if member, _ := state["member_id"].(string); state["state"] == "unread" {
+		if member, _ := state["member_id"].(string); state["seen_at"] == nil && state["reply_state"] == nil && state["replied_at"] == nil {
 			unread[member] = true
 		}
 	}

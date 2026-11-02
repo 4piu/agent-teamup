@@ -262,7 +262,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "not-a-command"); err == nil || !strings.Contains(output, "unknown command") {
 		t.Fatalf("manager did not preserve core usage error: %v\n%s", err, output)
 	}
-	tampered := filepath.Join(projectRoot, ".teamup", "bin", "tampered")
+	tampered := filepath.Join(filepath.Dir(pinned), "tampered")
 	if err := os.WriteFile(tampered, []byte("tampered"), 0o700); err != nil {
 		t.Fatal(err)
 	}

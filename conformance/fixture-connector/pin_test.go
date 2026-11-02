@@ -10,15 +10,15 @@ import (
 )
 
 func TestFixtureHostPinSurvivesFailedBootstrapAndSubjectSwitch(t *testing.T) {
-	m1 := membershipPin{MemberID: "mem_00000000000000000000000000", AuthorityEpoch: 1}
-	m2 := membershipPin{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 1}
+	m1 := membershipPin{MemberID: "mem_00000000000000000000000000"}
+	m2 := membershipPin{MemberID: "mem_00000000000000000000000004"}
 	selected, replayed := m1, false
 	var bootstraps []*membershipPin
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/sessions/agent:join":
-			_ = json.NewEncoder(w).Encode(map[string]any{"outcome": "enrolled", "replayed": replayed, "member": map[string]any{"id": selected.MemberID, "authority_epoch": selected.AuthorityEpoch}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"outcome": "enrolled", "replayed": replayed, "member": map[string]any{"id": selected.MemberID, "authority_epoch": 1}})
 		case "/v1/sessions/agent":
 			var request struct {
 				Pin *membershipPin `json:"pinned_member"`

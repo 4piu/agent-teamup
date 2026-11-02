@@ -94,7 +94,8 @@ func main() {
 		_ = os.Remove(realPath)
 		os.Exit(0)
 	}()
-	state := &gateState{path: recordPath}
+	_, observeErr := os.Stat(filepath.Join(dir, "observe-only"))
+	state := &gateState{path: recordPath, observeOnly: observeErr == nil}
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -136,6 +137,7 @@ func relay(client net.Conn, realSocket string, state *gateState) {
 // pump copies WebSocket frames. maskOut masks frames written (client role);
 // filter drops whole text messages that carry a turn/completed notification.
 func pump(in *bufio.Reader, out net.Conn, maskOut, filter bool, state *gateState) {
+	var observedText []byte
 	for {
 		var head [2]byte
 		if _, err := io.ReadFull(in, head[:]); err != nil {
@@ -173,7 +175,22 @@ func pump(in *bufio.Reader, out net.Conn, maskOut, filter bool, state *gateState
 				payload[i] ^= mask[i%4]
 			}
 		}
-		if fin && op == 1 {
+		if state.observeOnly && (op == 1 || op == 0) {
+			// Native WebSocket libraries fragment large text messages. Observe the
+			// reassembled JSON while forwarding each original frame unchanged.
+			if op == 1 {
+				observedText = nil
+			}
+			observedText = append(observedText, payload...)
+			if fin {
+				if !filter {
+					state.clientFrame(observedText)
+				} else {
+					state.serverFrame(observedText)
+				}
+				observedText = nil
+			}
+		} else if fin && op == 1 {
 			if !filter {
 				state.clientFrame(payload)
 			} else if state.serverFrame(payload) {
@@ -220,10 +237,11 @@ func pump(in *bufio.Reader, out net.Conn, maskOut, filter bool, state *gateState
 // gateState follows the onboarding turn: its turn/start request, the native
 // turn ID in the response, and the completion that is withheld.
 type gateState struct {
-	mu        sync.Mutex
-	path      string
-	requestID string // raw JSON id of the onboarding turn/start request
-	turnID    string
+	mu          sync.Mutex
+	path        string
+	requestID   string // raw JSON id of the onboarding turn/start request
+	turnID      string
+	observeOnly bool // transparent native-boundary recording, with no withheld frame
 }
 
 func (g *gateState) record(kind string, fields map[string]any) {
@@ -239,6 +257,10 @@ func (g *gateState) record(kind string, fields map[string]any) {
 }
 
 func (g *gateState) clientFrame(payload []byte) {
+	if g.observeOnly {
+		g.record("native_request", map[string]any{"frame": json.RawMessage(payload)})
+		return
+	}
 	if !bytes.Contains(payload, []byte("turn/start")) || !bytes.Contains(payload, []byte("Teamup created this conversation")) {
 		return
 	}
@@ -257,6 +279,10 @@ func (g *gateState) clientFrame(payload []byte) {
 
 // serverFrame reports whether the frame is the onboarding turn's completion.
 func (g *gateState) serverFrame(payload []byte) bool {
+	if g.observeOnly {
+		g.record("native_response", map[string]any{"frame": json.RawMessage(payload)})
+		return false
+	}
 	var m struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`

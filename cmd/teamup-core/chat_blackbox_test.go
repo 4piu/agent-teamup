@@ -258,17 +258,63 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		t.Fatalf("close mailbox CLI agent=%d", code)
 	}
 
-	badWatch := harness.command(project, nil, "chat", "watch", "--after", "9223372036854775807", "--json")
-	var badWatchStdout, badWatchStderr bytes.Buffer
-	badWatch.Stdout, badWatch.Stderr = &badWatchStdout, &badWatchStderr
-	err = badWatch.Run()
-	var runtimeExit *exec.ExitError
-	if !errors.As(err, &runtimeExit) || runtimeExit.ExitCode() != 1 || badWatchStdout.Len() != 0 || !json.Valid(badWatchStderr.Bytes()) {
-		t.Fatalf("bad watch exit=%v stdout=%q stderr=%q", err, badWatchStdout.String(), badWatchStderr.String())
+	// P3 resets a future cursor to the current watermark. Observe one frame
+	// and stop this owned scratch watch; a reset is not a CLI usage failure.
+	var watermark struct {
+		Through int64 `json:"through_sequence"`
 	}
-	assertCLIOutputRedacted(t, badWatchStderr.String())
+	if err := json.Unmarshal([]byte(harness.mustRun(t, project, "chat", "snapshot", "--json")), &watermark); err != nil {
+		t.Fatal(err)
+	}
+	resetWatch := harness.command(project, nil, "chat", "watch", "--after", "9223372036854775807", "--json")
+	resetOut, err := resetWatch.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resetErr bytes.Buffer
+	resetWatch.Stderr = &resetErr
+	if err := resetWatch.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resetWatch.Process.Kill() }()
+	resetLine := make(chan string, 1)
+	go func() {
+		scanner := bufio.NewScanner(resetOut)
+		if scanner.Scan() {
+			resetLine <- scanner.Text()
+		} else {
+			resetLine <- ""
+		}
+	}()
+	var firstReset string
+	select {
+	case firstReset = <-resetLine:
+	case <-time.After(8 * time.Second):
+		t.Fatal("future-cursor reset timed out")
+	}
+	var reset struct {
+		Event string `json:"event"`
+		Data  struct {
+			Reset  bool  `json:"cursor_reset"`
+			Cursor int64 `json:"cursor"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(firstReset), &reset); err != nil || reset.Event != "live.snapshot" || !reset.Data.Reset || reset.Data.Cursor != watermark.Through {
+		t.Fatalf("future cursor reset=%q watermark=%d err=%v", firstReset, watermark.Through, err)
+	}
+	assertCLIOutputRedacted(t, firstReset)
+	if err := resetWatch.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitCommand(resetWatch, 5*time.Second); err != nil {
+		t.Fatalf("reset watch exit: %v stderr=%s", err, resetErr.String())
+	}
 
-	watch := harness.command(project, nil, "chat", "watch", "--after", fmt.Sprint(sent.Message.AcceptedSequence), "--json")
+	// The known interval contains two newly admitted messages, with no other
+	// writes. Replay must preserve both published sequences before going live.
+	replayFirst := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel, "--to", human, "--text", "cursor replay first", "--json"))
+	replayLast := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel, "--to", human, "--text", "cursor replay last", "--json"))
+	watch := harness.command(project, nil, "chat", "watch", "--after", fmt.Sprint(watermark.Through), "--json")
 	stdout, err := watch.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -278,6 +324,12 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if err := watch.Start(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if watch.ProcessState == nil {
+			_ = watch.Process.Kill()
+			_ = watch.Wait()
+		}
+	})
 	lines := make(chan string, 32)
 	readErrors := make(chan error, 1)
 	go func() {
@@ -288,8 +340,51 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		readErrors <- scanner.Err()
 		close(lines)
 	}()
-	firstSnapshot := waitForWatchEvent(t, lines, "live.snapshot", "")
-	assertCLIOutputRedacted(t, firstSnapshot)
+	lastSequence := watermark.Through
+	expectDurables := func(want ...cliSendResult) {
+		t.Helper()
+		for _, expected := range want {
+			deadline := time.NewTimer(8 * time.Second)
+			matched := false
+			for !matched {
+				select {
+				case line, ok := <-lines:
+					if !ok {
+						t.Fatal("watch closed before durable catch-up")
+					}
+					assertCLIOutputRedacted(t, line)
+					var frame struct {
+						Event string `json:"event"`
+						ID    string `json:"id"`
+						Data  struct {
+							Sequence int64  `json:"sequence"`
+							Type     string `json:"event_type"`
+							Resource string `json:"resource_id"`
+						} `json:"data"`
+					}
+					if err := json.Unmarshal([]byte(line), &frame); err != nil {
+						t.Fatal(err)
+					}
+					if frame.Event == "live.snapshot" {
+						t.Fatalf("valid cursor unexpectedly reset: %s", line)
+					}
+					if frame.Event != "durable.event" {
+						continue
+					}
+					if frame.Data.Sequence <= lastSequence || frame.Data.Sequence != expected.Message.AcceptedSequence || frame.ID != fmt.Sprint(frame.Data.Sequence) || frame.Data.Type != "message.accepted" || frame.Data.Resource != expected.Message.ID {
+						t.Fatalf("replay gap, duplicate or order violation: previous=%d want=%+v frame=%s", lastSequence, expected.Message, line)
+					}
+					lastSequence, matched = frame.Data.Sequence, true
+				case <-deadline.C:
+					t.Fatal("durable replay/live catch-up timed out")
+				}
+			}
+			deadline.Stop()
+		}
+	}
+	expectDurables(replayFirst, replayLast)
+	live := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel, "--to", human, "--text", "cursor live boundary", "--json"))
+	expectDurables(live)
 
 	harness.mustRun(t, project, "server", "down")
 	// S1: the watch's reconnect is passive. It waits for a server and never
@@ -298,21 +393,16 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if state := statusField(harness.mustRun(t, project, "server", "status"), "State"); state != "not_running" {
 		t.Fatalf("a passive watch reconnect restarted the server: state=%s", state)
 	}
-	afterRestart := harness.mustRun(t, project, "chat", "send", "--channel", channels.Channels[0].ID,
-		"--to", members.Members[0].ID, "--text", "after restart", "--json")
-	var restartedSend struct {
-		Message struct {
-			ID string `json:"id"`
-		} `json:"message"`
-	}
-	if err := json.Unmarshal([]byte(afterRestart), &restartedSend); err != nil {
-		t.Fatal(err)
-	}
-	// The send started the server; the watch reattaches passively.
-	secondSnapshot := waitForWatchEvent(t, lines, "live.snapshot", "")
-	assertCLIOutputRedacted(t, secondSnapshot)
-	durable := waitForWatchEvent(t, lines, "durable.event", restartedSend.Message.ID)
-	assertCLIOutputRedacted(t, durable)
+	afterRestart := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel,
+		"--to", human, "--text", "after restart first", "--json"))
+	lastRestart := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel,
+		"--to", human, "--text", "after restart last", "--json"))
+	// The send started the server; the watch resumes after its last published
+	// sequence, with no reset or duplicate. A further send checks live again.
+	expectDurables(afterRestart, lastRestart)
+	resumedLive := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel,
+		"--to", human, "--text", "live after reconnect", "--json"))
+	expectDurables(resumedLive)
 
 	if err := watch.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)

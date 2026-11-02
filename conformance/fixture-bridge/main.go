@@ -32,6 +32,7 @@ type bootstrapDocument struct {
 	PluginID            string `json:"plugin_id"`
 	ServiceID           string `json:"service_id"`
 	ConfigPath          string `json:"config_path,omitempty"`
+	DataPath            string `json:"data_path"`
 	SessionHandle       string `json:"session_handle"`
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
@@ -61,8 +62,10 @@ type concurrentRequest struct {
 }
 
 type sseRequest struct {
-	Path  string `json:"path"`
-	Count int    `json:"count"`
+	Path           string       `json:"path"`
+	Count          int          `json:"count"`
+	AfterOpen      *wireRequest `json:"after_open,omitempty"`
+	AfterOpenCount int          `json:"after_open_count,omitempty"`
 }
 
 type sseEvent struct {
@@ -212,12 +215,43 @@ func (fixture *bridgeFixture) routes() http.Handler {
 			writeControlError(writer, errors.New("count must be between 0 and 128"))
 			return
 		}
-		events, headers, err := fixture.readSSE(request.Context(), input.Path, input.Count)
+		var responses []wireResponse
+		var afterOpen func() error
+		if input.AfterOpen != nil {
+			n := input.AfterOpenCount
+			if n == 0 {
+				n = 1
+			}
+			if n < 1 || n > 16 || input.Count < 2 {
+				writeControlError(writer, errors.New("invalid after-open action"))
+				return
+			}
+			afterOpen = func() error {
+				responses = make([]wireResponse, n)
+				errorsByIndex := make([]error, n)
+				var group sync.WaitGroup
+				for i := range responses {
+					group.Add(1)
+					go func() {
+						defer group.Done()
+						responses[i], errorsByIndex[i] = fixture.do(request.Context(), *input.AfterOpen, true)
+					}()
+				}
+				group.Wait()
+				for _, err := range errorsByIndex {
+					if err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+		}
+		events, headers, err := fixture.readSSE(request.Context(), input.Path, input.Count, afterOpen)
 		if err != nil {
 			writeControlError(writer, err)
 			return
 		}
-		writeJSON(writer, http.StatusOK, map[string]any{"events": events, "headers": headers})
+		writeJSON(writer, http.StatusOK, map[string]any{"events": events, "headers": headers, "responses": responses})
 	})
 	mux.HandleFunc("POST /control/health", func(writer http.ResponseWriter, request *http.Request) {
 		var input struct {
@@ -274,7 +308,7 @@ func (fixture *bridgeFixture) do(ctx context.Context, input wireRequest, readBod
 	return result, nil
 }
 
-func (fixture *bridgeFixture) readSSE(ctx context.Context, path string, count int) ([]sseEvent, map[string]string, error) {
+func (fixture *bridgeFixture) readSSE(ctx context.Context, path string, count int, afterOpen func() error) ([]sseEvent, map[string]string, error) {
 	if !strings.HasPrefix(path, "/v1/events?") {
 		return nil, nil, errors.New("invalid event path")
 	}
@@ -322,6 +356,15 @@ func (fixture *bridgeFixture) readSSE(ctx context.Context, path string, count in
 		}
 		if event.Event != "" {
 			events = append(events, event)
+		}
+		if len(events) == 1 && afterOpen != nil {
+			if events[0].Event != "live.snapshot" {
+				return nil, nil, errors.New("service stream did not start with its snapshot")
+			}
+			if err := afterOpen(); err != nil {
+				return nil, nil, err
+			}
+			afterOpen = nil
 		}
 	}
 	return events, selectedHeaders(response.Header), nil

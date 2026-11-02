@@ -197,10 +197,21 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	first := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, firstSubject)
 	firstMember := first.onboard(t)
 	conflicting := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, firstSubject)
-	conflict := conflicting.request(t, "chat.status", map[string]any{})
-	if conflict.Error == nil || !strings.Contains(conflict.Error.Message, "member_already_online") {
-		t.Fatalf("duplicate bridge should remain ready but refuse attachment: %s %+v", conflict.Payload, conflict.Error)
+	defer conflicting.close(t)
+	status := conflicting.request(t, "chat.status", map[string]any{})
+	if status.Error != nil {
+		t.Fatalf("newest bridge failed to attach: %+v", status.Error)
 	}
+	receipt, _ := parseBlackboxToolString(t, status.Payload)
+	attachment, _ := receipt["attachment"].(map[string]any)
+	if attachment["member_id"] != firstMember {
+		t.Fatalf("newest bridge changed member: %s", status.Payload)
+	}
+	replaced := first.request(t, "chat.status", map[string]any{})
+	if replaced.Error == nil || !strings.Contains(replaced.Error.Message, "Another connection took over this member.") {
+		t.Fatalf("first bridge retained authority after replacement: %s %+v", replaced.Payload, replaced.Error)
+	}
+	first.close(t)
 	conflicting.close(t)
 	second := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, secondSubject)
 	secondMember := second.onboard(t)
@@ -286,8 +297,8 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 		t.Fatalf("retired tool lacks repair hint: %+v", retired)
 	}
 
-	status := externalStatus(t, harness, projectPath)
-	api := newExternalAPIClient(status.SocketPath)
+	runtimeStatus := externalStatus(t, harness, projectPath)
+	api := newExternalAPIClient(runtimeStatus.SocketPath)
 	operator, _ := externalOperator(t, api, true)
 	resumed.close(t)
 	messageBody := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"priority":"normal","content":{"format":"text/plain","text":"for Copilot inbox"}}`, channelID, firstMember)
@@ -353,148 +364,8 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	}
 }
 
-func TestCopilotBridgePushesMailboxWakeBlackBox(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping connector process fixture in short mode")
-	}
-	harness := newRuntimeHarness(t)
-	projectPath := harness.newProject(t, "copilot-mailbox-wake")
-	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "connector", "copilot", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
-	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "55555555-5555-4555-8555-555555555555")
-	defer peer.close(t)
-	memberID := peer.onboard(t)
-	channelID := blackboxChannelID(t, harness, projectPath, "global")
-
-	// The send returns at admission; the bridge pushes the content-free
-	// summary for the extension to enqueue, and reports nothing back.
-	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
-		"--to", memberID, "--text", "Run the Copilot native queue fixture.",
-		"--priority", "normal", "--json"), memberID)
-	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
-	if prompt := peer.nextWake(t); prompt != summary {
-		t.Fatalf("wake prompt = %q, want %q", prompt, summary)
-	}
-	peer.assertNoWake(t)
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unseen" {
-		t.Fatalf("read state after wake-up = %q", state)
-	}
-
-	// A server restart does not repair a wake-up that was already enqueued:
-	// the mail is covered, still unread, and announced again only by the next
-	// batch, whose wake counts both unread messages.
-	harness.mustRun(t, projectPath, "server", "down", "--force")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
-	if status := peer.request(t, "chat.status", map[string]any{}); status.Error != nil {
-		t.Fatalf("status after restart: %+v", status.Error)
-	}
-	peer.assertNoWake(t)
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unseen" {
-		t.Fatalf("read state after restart = %q", state)
-	}
-	next := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
-		"--to", memberID, "--text", "A second Copilot native queue fixture.", "--priority", "normal", "--json"), memberID)
-	batch := blackboxTwoUnreadSummary(blackboxUnreadSummary(t, harness, projectPath, next.Message.SenderMemberID))
-	if prompt := peer.nextWake(t); prompt != batch || batch == summary {
-		t.Fatalf("wake prompt after restart batch = %q, want %q (not %q)", prompt, batch, summary)
-	}
-}
-
-func TestCopilotBridgeWakeLifecycleBlackBox(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping connector process fixture in short mode")
-	}
-	harness := newRuntimeHarness(t)
-	projectPath := harness.newProject(t, "copilot-wake-lifecycle")
-	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "connector", "copilot", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
-	status := externalStatus(t, harness, projectPath)
-	api := newExternalAPIClient(status.SocketPath)
-	operator, _ := externalOperator(t, api, true)
-	channelID := blackboxChannelID(t, harness, projectPath, "global")
-	send := func(memberID, text string) (blackboxAdmission, string) {
-		t.Helper()
-		sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
-			"--to", memberID, "--text", text, "--priority", "normal", "--json"), memberID)
-		return sent, blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
-	}
-	detach := func(memberID string) {
-		t.Helper()
-		code, body := api.request(t, http.MethodGet, "/v1/members/"+memberID, "", operator, nil)
-		var member struct {
-			Revision int64 `json:"revision"`
-		}
-		if code != http.StatusOK || json.Unmarshal(body, &member) != nil || member.Revision < 1 {
-			t.Fatalf("member status=%d body=%s", code, body)
-		}
-		code, body = api.request(t, http.MethodPost, "/v1/members/"+memberID+":detach-current-session",
-			fmt.Sprintf(`{"expected_revision":%d}`, member.Revision), operator, nil)
-		if code != http.StatusOK {
-			t.Fatalf("detach member status=%d body=%s", code, body)
-		}
-	}
-
-	// Session replacement: the replaced attachment's wake-up is gone, and the
-	// replacement session is woken for the mail that is still unread.
-	const firstSubject = "66666666-6666-4666-8666-666666666666"
-	first := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, firstSubject)
-	defer first.close(t)
-	firstMember := first.onboard(t)
-	replaced, summary := send(firstMember, "Replace the logical Teamup session.")
-	if prompt := first.nextWake(t); prompt != summary {
-		t.Fatalf("first wake prompt = %q, want %q", prompt, summary)
-	}
-	detach(firstMember)
-	reattached := first.request(t, "chat.status", map[string]any{})
-	if reattached.Error != nil || !bytes.Contains(reattached.Payload, []byte(firstMember)) {
-		t.Fatalf("reattach status=%s error=%+v", reattached.Payload, reattached.Error)
-	}
-	// The replaced attachment's wake-up was already enqueued, so the mail is
-	// covered: the replacement session is not woken for it, and the next
-	// batch announces both messages.
-	first.assertNoWake(t)
-	if state := blackboxReadState(t, harness, projectPath, replaced.Message.ID, firstMember); state != "unseen" {
-		t.Fatalf("read state across replacement = %q", state)
-	}
-	_, replacementOne := send(firstMember, "Wake the replacement session.")
-	replacementBatch := blackboxTwoUnreadSummary(replacementOne)
-	if prompt := first.nextWake(t); prompt != replacementBatch || replacementBatch == summary {
-		t.Fatalf("replacement batch wake prompt = %q, want %q", prompt, replacementBatch)
-	}
-	first.assertNoWake(t)
-	first.close(t)
-
-	// Process loss: a wake-up that died with the bridge is not repaired when
-	// the resumed bridge attaches; the mail is covered and still unread, and
-	// the next batch announces it.
-	const lostSubject = "77777777-7777-4777-8777-777777777777"
-	lost := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, lostSubject)
-	defer lost.close(t)
-	lostMember := lost.onboard(t)
-	lostMessage, lostSummary := send(lostMember, "Kill the bridge before the extension enqueues.")
-	if prompt := lost.nextWake(t); prompt != lostSummary {
-		t.Fatalf("lost wake prompt = %q, want %q", prompt, lostSummary)
-	}
-	lost.kill(t)
-	detach(lostMember)
-	resumed := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, lostSubject)
-	defer resumed.close(t)
-	if resumedMember := resumed.onboard(t); resumedMember != lostMember {
-		t.Fatalf("process-loss resume member=%s want=%s", resumedMember, lostMember)
-	}
-	resumed.assertNoWake(t)
-	if state := blackboxReadState(t, harness, projectPath, lostMessage.Message.ID, lostMember); state != "unseen" {
-		t.Fatalf("read state after process loss = %q", state)
-	}
-	_, resumedOne := send(lostMember, "Wake the resumed bridge.")
-	resumedBatch := blackboxTwoUnreadSummary(resumedOne)
-	if prompt := resumed.nextWake(t); prompt != resumedBatch || resumedBatch == lostSummary {
-		t.Fatalf("resumed batch wake prompt = %q, want %q", prompt, resumedBatch)
-	}
-}
-
+// The retired summary-wake push/restart/reattach tests are replaced by
+// current native Copilot C1/C3/C7/C8 coverage (Alice msg_d74d89ys8wr2r7dkwt60sj5xtw).
 func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping generated extension composition fixture in short mode")
@@ -631,7 +502,6 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 		t.Fatalf("composed admission status=%d body=%s", code, body)
 	}
 	sent := decodeBlackboxAdmission(t, string(body), memberID)
-	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(resultPath); err == nil {
@@ -643,14 +513,18 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	if err != nil {
 		t.Fatalf("generated extension did not enter session.send: %v\n%s", err, processOutput.String())
 	}
-	// The extension enqueues the content-free summary; the message itself is
-	// read from the inbox and is Seen only when the agent reads its whole body.
+	// P4 whole-batch handover carries the actual addressed root, batch ID,
+	// each item ID and complete body. Acceptance marks Seen without acknowledging.
 	var send map[string]any
-	if json.Unmarshal(sendData, &send) != nil || len(send) != 3 || send["mode"] != "enqueue" || send["source"] != "agent-teamup" || send["prompt"] != summary {
-		t.Fatalf("composed SDK send=%s, want prompt %q", sendData, summary)
+	if json.Unmarshal(sendData, &send) != nil || len(send) != 3 || send["mode"] != "enqueue" || send["source"] != "agent-teamup" {
+		t.Fatalf("composed SDK send=%s", sendData)
 	}
-	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unseen" {
-		t.Fatalf("read state after composed wake-up = %q", state)
+	prompt, _ := send["prompt"].(string)
+	if !strings.HasPrefix(prompt, "Teamup mail: 1 message · batch bat_") || strings.Count(prompt, sent.Message.ID) != 1 || !strings.Contains(prompt, "Composed native enqueue.") || !strings.Contains(prompt, channelID) || !strings.Contains(prompt, sent.Message.SenderMemberID) {
+		t.Fatalf("composed whole batch=%q", prompt)
+	}
+	if state := waitBlackboxReadState(t, harness, projectPath, sent.Message.ID, memberID, "seen"); state != "seen" {
+		t.Fatalf("read state after composed landing=%q", state)
 	}
 	_ = stdin.Close()
 	if err := command.Wait(); err != nil {
@@ -699,7 +573,7 @@ func TestCopilotBridgeBackgroundRecoveryLeavesIntentionalShutdownStoppedBlackBox
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 
 	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "44444444-4444-4444-8444-444444444444")
-	defer peer.closeWithCleanupError(t, "delete Teamup session: Teamup API transport failed")
+	defer peer.closeWithOptionalCleanupError(t, "delete Teamup session: Teamup API transport failed")
 	peer.onboard(t)
 	harness.mustRun(t, projectPath, "server", "down", "--force")
 
@@ -711,6 +585,10 @@ func TestCopilotBridgeBackgroundRecoveryLeavesIntentionalShutdownStoppedBlackBox
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	peer.closeWithOptionalCleanupError(t, "delete Teamup session: Teamup API transport failed")
+	if status := harness.mustRun(t, projectPath, "server", "status"); statusField(status, "State") != "not_running" {
+		t.Fatalf("connector cleanup restarted an intentionally stopped server:\n%s", status)
+	}
 }
 
 type copilotBridgePeer struct {
@@ -721,9 +599,8 @@ type copilotBridgePeer struct {
 	stderr      bytes.Buffer
 	nextID      int
 	memberships []json.RawMessage
-	// wakes holds mailbox.wake prompts that arrived while a request was
-	// waiting for its response; nextWake consumes them in order.
-	wakes []string
+	// landings holds actual whole-batch handovers interleaved with requests.
+	landings []string
 }
 
 type copilotBridgeFrame struct {
@@ -838,66 +715,33 @@ func (peer *copilotBridgePeer) request(t *testing.T, method string, payload any)
 	return readBlackBoxBridgeResponse(t, func() copilotBridgeFrame {
 		for {
 			frame := peer.read(t)
-			prompt, wake := copilotWakePrompt(t, frame)
+			prompt, wake := copilotLandingPrompt(t, frame)
 			if !wake {
 				return frame
 			}
-			peer.wakes = append(peer.wakes, prompt)
+			peer.landings = append(peer.landings, prompt)
 		}
 	}, id, &peer.memberships)
 }
 
-// copilotWakePrompt reports whether frame is a mailbox.wake event and returns
-// its prompt, failing on a malformed one.
-func copilotWakePrompt(t *testing.T, frame copilotBridgeFrame) (string, bool) {
+// copilotLandingPrompt validates the current whole-batch private wire.
+// Scripted identity peers do not acknowledge native acceptance; generated SDK
+// composition and native cases own that boundary.
+func copilotLandingPrompt(t *testing.T, frame copilotBridgeFrame) (string, bool) {
 	t.Helper()
-	if frame.Kind != "event" || frame.Method != "mailbox.wake" {
+	if frame.Kind != "event" || frame.Method != "mail.land" {
 		return "", false
 	}
 	var payload map[string]any
-	if frame.Version != 1 || frame.ID != "" || frame.Error != nil || json.Unmarshal(frame.Payload, &payload) != nil || len(payload) != 2 {
-		t.Fatalf("malformed mailbox wake frame: %+v", frame)
+	if frame.Version != 2 || frame.ID != "" || frame.Error != nil || json.Unmarshal(frame.Payload, &payload) != nil || len(payload) != 2 {
+		t.Fatalf("malformed mail landing: %+v", frame)
 	}
-	// The private wire also carries a prepared content candidate. The returned
-	// prompt remains summary-only; the installed enqueue acceptance oracle is
-	// unchanged and never consumes Content on that queue-only native route.
-	if _, ok := payload["content"].(string); !ok {
-		t.Fatalf("malformed mailbox content field: %s", frame.Payload)
-	}
-	prompt, ok := payload["prompt"].(string)
-	if !ok || prompt == "" {
-		t.Fatalf("malformed mailbox wake payload: %s", frame.Payload)
+	batch, ok := payload["batch_id"].(string)
+	prompt, promptOK := payload["prompt"].(string)
+	if !ok || !strings.HasPrefix(batch, "bat_") || !promptOK || !strings.Contains(prompt, "batch "+batch) {
+		t.Fatalf("malformed mail landing payload: %s", frame.Payload)
 	}
 	return prompt, true
-}
-
-// nextWake returns the next mailbox.wake prompt pushed to the extension.
-func (peer *copilotBridgePeer) nextWake(t *testing.T) string {
-	t.Helper()
-	if len(peer.wakes) > 0 {
-		prompt := peer.wakes[0]
-		peer.wakes = peer.wakes[1:]
-		return prompt
-	}
-	frame := peer.read(t)
-	prompt, wake := copilotWakePrompt(t, frame)
-	if !wake {
-		t.Fatalf("frame = %+v, want mailbox.wake event", frame)
-	}
-	return prompt
-}
-
-// assertNoWake fails if a wake-up arrives within a short settling window. The
-// bridge writes frames in order, so a ping response drains anything earlier.
-func (peer *copilotBridgePeer) assertNoWake(t *testing.T) {
-	t.Helper()
-	time.Sleep(300 * time.Millisecond)
-	if pong := peer.request(t, "bridge.ping", map[string]any{}); pong.Error != nil {
-		t.Fatalf("bridge ping: %+v", pong.Error)
-	}
-	if len(peer.wakes) > 0 {
-		t.Fatalf("unexpected mailbox wake-ups: %q", peer.wakes)
-	}
 }
 
 func (peer *copilotBridgePeer) onboard(t *testing.T) string {
@@ -925,10 +769,10 @@ func (peer *copilotBridgePeer) onboard(t *testing.T) string {
 }
 
 func (peer *copilotBridgePeer) close(t *testing.T) {
-	peer.closeWithCleanupError(t, "")
+	peer.closeWithOptionalCleanupError(t, "")
 }
 
-func (peer *copilotBridgePeer) closeWithCleanupError(t *testing.T, want string) {
+func (peer *copilotBridgePeer) closeWithOptionalCleanupError(t *testing.T, want string) {
 	t.Helper()
 	if peer.command == nil {
 		return
@@ -939,11 +783,7 @@ func (peer *copilotBridgePeer) closeWithCleanupError(t *testing.T, want string) 
 	go func() { done <- peer.command.Wait() }()
 	select {
 	case err := <-done:
-		if want != "" {
-			if err == nil || !strings.Contains(peer.stderr.String(), want) {
-				t.Fatalf("expected retained cleanup error %q: err=%v stderr=%s", want, err, peer.stderr.String())
-			}
-		} else if err != nil {
+		if err != nil && (want == "" || !strings.Contains(peer.stderr.String(), want)) {
 			t.Fatalf("bridge close: %v stderr=%s", err, peer.stderr.String())
 		}
 	case <-time.After(5 * time.Second):

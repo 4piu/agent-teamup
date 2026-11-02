@@ -491,7 +491,7 @@ func TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation(t *testing.T) {
 func joinOpenCodeSession(t *testing.T, harness *runtimeHarness, projectPath, sessionID, key string) {
 	t.Helper()
 	client := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
-	body, _ := json.Marshal(map[string]any{"adapter_id": "teamup.opencode", "adapter_version": "1", "subject_namespace": "opencode",
+	body, _ := json.Marshal(map[string]any{"connector_protocol": 1, "adapter_id": "teamup.opencode", "adapter_version": "1", "subject_namespace": "opencode",
 		"subject_value": sessionID, "display_name": "OpenCode " + sessionID[:8],
 		// The same description the bridge's profile carries: join sets it.
 		"description": "OpenCode persistent project-plugin conversation", "idempotency_key": key})

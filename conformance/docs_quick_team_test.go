@@ -64,7 +64,7 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	repository := gitOutput(t, "rev-parse", "--show-toplevel")
 	assertDocumentedCommands(t, repository)
 
-	root, err := os.MkdirTemp("/tmp", "tu-r8-docs-")
+	root, err := os.MkdirTemp("", "tu-r8-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 			".teamup/data/room.sqlite3",
 		},
 		"docs/plugins.md": {
-			"teamup install --from <checkout> --plugin session-manager", "teamup install --from <checkout> --plugin webui",
+			"teamup install --from . --plugin session-manager", "teamup install --from . --plugin webui",
 			"teamup webui", "teamup enable teamup.session-manager",
 			"teamup service operations teamup.session-manager",
 			"teamup enable teamup.discord-bridge", "teamup server up -d",
@@ -225,7 +225,7 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 		},
 		"docs/development.md": {
 			"go run ./cmd/teamup self-update --from", "teamup install --from",
-			"teamup install --from <checkout> --plugin session-manager",
+			"teamup install --from . --plugin session-manager",
 		},
 	}
 	for relative, required := range checks {

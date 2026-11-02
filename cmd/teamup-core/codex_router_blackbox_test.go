@@ -151,12 +151,13 @@ func TestCodexTransientAttachmentChurnHasNoDurableMessageNoiseBlackBox(t *testin
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 	client := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
 	operator, _ := externalOperator(t, client, false)
-	body := `{"adapter_id":"teamup.codex","adapter_version":"1","subject_namespace":"codex","subject_value":"123e4567-e89b-12d3-a456-426614174000","display_name":"Transient Codex"}`
+	body := `{"adapter_id":"teamup.codex","adapter_version":"1","subject_namespace":"codex","subject_value":"123e4567-e89b-12d3-a456-426614174000","display_name":"Transient Codex","connector_protocol":1}`
 	var fields map[string]any
 	if err := json.Unmarshal([]byte(body), &fields); err != nil {
 		t.Fatal(err)
 	}
 	fields["idempotency_key"] = "join-transient"
+	fields["connector_protocol"] = 1
 	joined, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)

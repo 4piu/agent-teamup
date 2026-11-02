@@ -20,6 +20,20 @@ const (
 func parseBlackboxToolText(t *testing.T, text string) (map[string]any, []map[string]any) {
 	t.Helper()
 	body := strings.ReplaceAll(strings.TrimSuffix(text, blackboxMoreInstructionsPending), blackboxRoomInstructionsPending, "")
+	// Current connector status may append its diagnostic section. Keep later
+	// instruction sections intact so their existing whole-record checks still run.
+	if before, after, present := strings.Cut(body, "\n\nRecent problems:\n"); present {
+		end := len(after)
+		for _, heading := range []string{blackboxInstructionUpdatesHeading, blackboxRoomInstructionsHeading} {
+			if at := strings.Index(after, heading); at >= 0 && at < end {
+				end = at
+			}
+		}
+		if strings.TrimSpace(after[:end]) == "" {
+			t.Fatalf("empty recent problems section: %q", text)
+		}
+		body = before + after[end:]
+	}
 	receiptText, updatesText, hasUpdates := strings.Cut(body, blackboxInstructionUpdatesHeading)
 	if first, policyText, present := strings.Cut(receiptText, blackboxRoomInstructionsHeading); present {
 		var policy struct {

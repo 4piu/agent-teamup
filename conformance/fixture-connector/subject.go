@@ -57,8 +57,7 @@ type instructionDocument struct {
 }
 
 type membershipPin struct {
-	MemberID       string `json:"member_id"`
-	AuthorityEpoch int64  `json:"authority_epoch"`
+	MemberID string `json:"member_id"`
 }
 
 func attachSubjectPinned(parent context.Context, client *publicClient, ledger *effectLedger, output *controlWriter, name, displayName, joinKey string, pin *membershipPin, remember func(membershipPin)) (*fixtureSubject, error) {
@@ -66,7 +65,7 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 	if joinKey != "" {
 		joinBody, _ := json.Marshal(map[string]any{"adapter_id": "fixture.local", "adapter_version": "1",
 			"subject_namespace": "fixture", "subject_value": name, "display_name": displayName,
-			"idempotency_key": joinKey})
+			"idempotency_key": joinKey, "connector_protocol": 1})
 		var joined struct {
 			Outcome  string `json:"outcome"`
 			Replayed bool   `json:"replayed"`
@@ -81,8 +80,8 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 		if joined.Outcome != "enrolled" {
 			return nil, fmt.Errorf("agent join outcome %q", joined.Outcome)
 		}
-		selected := membershipPin{MemberID: joined.Member.ID, AuthorityEpoch: joined.Member.AuthorityEpoch}
-		if selected.MemberID == "" || selected.AuthorityEpoch < 1 {
+		selected := membershipPin{MemberID: joined.Member.ID}
+		if selected.MemberID == "" || joined.Member.AuthorityEpoch < 1 {
 			return nil, errors.New("incomplete fixture join identity")
 		}
 		if joined.Replayed && pin != nil && *pin != selected {
@@ -93,7 +92,7 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 			remember(selected)
 		}
 	}
-	request := map[string]any{"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture", "subject_value": name, "display_name": displayName}
+	request := map[string]any{"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture", "subject_value": name, "display_name": displayName, "connector_protocol": 1}
 	if pin != nil {
 		request["pinned_member"] = *pin
 	}
@@ -116,7 +115,7 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 	if response.SessionHandle == "" || response.Session.ID == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
 		return nil, errors.New("incomplete agent bootstrap response")
 	}
-	selected := membershipPin{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch}
+	selected := membershipPin{MemberID: response.Member.ID}
 	if pin != nil && *pin != selected {
 		_ = client.request(parent, http.MethodDelete, "/v1/session", nil, response.SessionHandle, nil)
 		return nil, errors.New("fixture bootstrap returned a different membership incarnation")
@@ -312,8 +311,11 @@ func (subject *fixtureSubject) readEvents() error {
 	subject.mu.Lock()
 	cursor := subject.cursor
 	subject.mu.Unlock()
-	request, err := http.NewRequestWithContext(subject.ctx, http.MethodGet,
-		"http://teamup.local/v1/events?after_sequence="+strconv.FormatInt(cursor, 10), nil)
+	path := "http://teamup.local/v1/events"
+	if cursor > 0 {
+		path += "?after_sequence=" + strconv.FormatInt(cursor, 10)
+	}
+	request, err := http.NewRequestWithContext(subject.ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return err
 	}

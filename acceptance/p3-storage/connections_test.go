@@ -149,7 +149,8 @@ func exeSHA(t *testing.T, pid int) string {
 // running connector reconnects by itself, is refused with teamup_updated and
 // shows the update sentence in its next tool result and its stderr.
 // P3_CANDIDATE_CHECKOUT is a clean git checkout of the candidate. The override
-// reaches the build through GOFLAGS, which `install --from` inherits.
+// reaches the build through GOFLAGS, which `install --from` inherits. Follow-up
+// R-14/R-15: raise the room minimum; a newer BuildProtocol alone is accepted.
 // Preconditions that fail are reported as PRECONDITION NOT MET, not as a
 // product verdict.
 func TestC7UpgradedRoomRefusesRunningConnector(t *testing.T) {
@@ -182,7 +183,7 @@ func TestC7UpgradedRoomRefusesRunningConnector(t *testing.T) {
 	install := exec.Command(entry, "install", "--from", checkout)
 	install.Dir = f.project
 	install.Env = append(append([]string{}, f.env...),
-		"GOFLAGS=-ldflags=-X=github.com/4piu/agent-teamup/internal/connectorprotocol.BuildProtocol=2",
+		"GOFLAGS=-ldflags=-X=github.com/4piu/agent-teamup/internal/connectorprotocol.minConnectorProtocol=2",
 		"GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "CGO_ENABLED=0",
 		"GOMODCACHE="+goEnvValue("GOMODCACHE"), "GOCACHE="+goEnvValue("GOCACHE"), "GOROOT="+goEnvValue("GOROOT"))
 	out, err := install.CombinedOutput()

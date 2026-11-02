@@ -145,7 +145,7 @@ func TestR8LocalProjectInstallSelectsExecutable(t *testing.T) {
 	entry := filepath.Join(root, "teamup")
 	buildBinary(t, repository, entry, "./cmd/teamup")
 	runReleaseCommand(t, entry, project, environment, "install", sourceBinary)
-	selected := filepath.Join(project, ".teamup", "bin", "teamup-core")
+	selected := filepath.Join(project, ".teamup", "programs", "core", "teamup-core")
 	selectedBytes, err := os.ReadFile(selected)
 	if err != nil {
 		t.Fatal(err)

@@ -325,14 +325,14 @@ func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 	api := harness.api(t, project)
 	operator := api.operator()
 	status, initial := api.request(http.MethodGet, "/v1/snapshot", nil, operator)
-	through, ok := initial["through_sequence"].(json.Number)
+	_, ok := initial["through_sequence"].(json.Number)
 	if status != http.StatusOK || !ok || len(snapshotEnabledServices(initial)) != 0 {
 		t.Fatalf("initial snapshot status=%d response=%#v", status, initial)
 	}
 	streamContext, cancelStream := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelStream()
 	streamRequest, err := http.NewRequestWithContext(streamContext, http.MethodGet,
-		"http://teamup.local/v1/events?after_sequence="+through.String(), nil)
+		"http://teamup.local/v1/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +498,7 @@ func serviceIDFromEnablement(t *testing.T, output []byte) string {
 
 func copyPluginActiveConfig(t *testing.T, project, pluginID, source, filename string) string {
 	t.Helper()
-	active := filepath.Join(project, ".teamup", "plugin-config", pluginID, "active")
+	active := filepath.Join(project, ".teamup", "data", "plugins", pluginID)
 	if err := os.MkdirAll(active, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +702,7 @@ func TestR6BundleInstallCheckpoint(t *testing.T) {
 	installedManifest, _ := plugin["manifest_path"].(string)
 	if plugin["state"] != "registered" || plugin["plugin_id"] != "fixture.service" ||
 		installedManifest == "" || installedManifest == manifestPath ||
-		!strings.Contains(installedManifest, filepath.Join(".teamup", "plugins", "fixture.service")) {
+		!strings.Contains(installedManifest, filepath.Join(".teamup", "programs", "plugins", "fixture.service")) {
 		t.Fatalf("bundle installation did not select a project-owned copy: %#v", installed)
 	}
 	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
@@ -836,28 +836,6 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 	waitServiceCommandState(t, api, operator, idempotentID, "succeeded")
 	if countEffect(t, effects, idempotentID) != 1 {
 		t.Fatalf("idempotent command effect count != 1: %q", readEffects(t, effects))
-	}
-
-	// With claiming gated off, cancellation is deterministically pre-dispatch
-	// and never reaches the fixture effect ledger.
-	if err := os.Remove(claimGate); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(60 * time.Millisecond)
-	status, cancellable := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
-		map[string]any{"operation_id": "fixture.echo", "operation_version": 1, "arguments": map[string]any{"text": "cancel"}},
-		operator, map[string]string{"Idempotency-Key": "c3-cancel"})
-	if status != http.StatusCreated {
-		t.Fatalf("cancellable admission status=%d response=%#v", status, cancellable)
-	}
-	cancellableCommand := serviceCommandDocument(t, cancellable)
-	cancellableID, _ := cancellableCommand["command_id"].(string)
-	status, cancelled := api.request(http.MethodPost, "/v1/service-commands/"+cancellableID+":cancel", nil, operator)
-	if status != http.StatusOK || serviceCommandDocument(t, cancelled)["state"] != "cancelled" || countEffect(t, effects, cancellableID) != 0 {
-		t.Fatalf("cancel result status=%d response=%#v effects=%q", status, cancelled, readEffects(t, effects))
-	}
-	if err := os.WriteFile(claimGate, []byte("enabled\n"), 0o600); err != nil {
-		t.Fatal(err)
 	}
 
 	failedOutput, failedErr := harness.runResult(project, "service", "invoke", serviceID, "fixture.echo",

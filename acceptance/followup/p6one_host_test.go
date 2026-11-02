@@ -28,11 +28,20 @@ type p6RealHost struct {
 
 func newP6RealHost(t *testing.T) *p6RealHost {
 	t.Helper()
+	return newP6RealHostConfigured(t, nil)
+}
+
+func newP6RealHostConfigured(t *testing.T, sectionValues map[string]any) *p6RealHost {
+	t.Helper()
 	f := newFixture(t)
 	f.installSessionManager()
 	dir := filepath.Join(f.root, "fakeclaude")
 	f.goBuildTagged(".", filepath.Join(dir, "claude"), "./acceptance/followup/fake-claude", "acceptance")
-	section, _ := json.Marshal(map[string]any{"claude_binary": filepath.Join(dir, "claude")})
+	values := map[string]any{"claude_binary": filepath.Join(dir, "claude")}
+	for key, value := range sectionValues {
+		values[key] = value
+	}
+	section, _ := json.Marshal(values)
 	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
 	tpl, _ := json.Marshal(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": "sonnet", "reasoning_effort": "medium"}})
 	f.writeCfg("templates.json", string(tpl))

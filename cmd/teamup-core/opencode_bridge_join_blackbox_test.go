@@ -24,15 +24,8 @@ type openCodeBridge struct {
 	exited      chan struct{} // closed once the child has been reaped
 	serial      int
 	memberships []json.RawMessage
-	// wakes holds mailbox.wake events that arrived while a request waited
-	// for its response; nextWake consumes them in order.
-	wakes []openCodeWake
-}
-
-type openCodeWake struct {
-	Prompt  string `json:"prompt"`
-	Content string `json:"content"`
-	Kind    string `json:"kind"`
+	// landings holds whole-batch handovers interleaved with identity requests.
+	landings []string
 }
 
 func startOpenCodeBridge(t *testing.T, harness *runtimeHarness, projectPath, sessionID, roomID string) *openCodeBridge {
@@ -112,68 +105,23 @@ func (bridge *openCodeBridge) frame() copilotBridgeFrame {
 	return frame
 }
 
-// wakeEvent reports whether frame is a mailbox.wake event, failing on a
-// malformed one. Prompt stays the summary; Content is the prepared candidate
-// for an eligible native start. Installed queue/steer privacy is checked at
-// that native boundary by the unchanged AT-185 wrapper acceptance case.
-func (bridge *openCodeBridge) wakeEvent(frame copilotBridgeFrame) (openCodeWake, bool) {
+// landingEvent keeps actual delivery frames separate from synchronous replies.
+func (bridge *openCodeBridge) landingEvent(frame copilotBridgeFrame) (string, bool) {
 	bridge.t.Helper()
-	if frame.Kind != "event" || frame.Method != "mailbox.wake" {
-		return openCodeWake{}, false
+	if frame.Kind != "event" || frame.Method != "mail.land" {
+		return "", false
 	}
 	var payload map[string]any
-	if frame.Version != 1 || frame.ID != "" || frame.Error != nil || json.Unmarshal(frame.Payload, &payload) != nil || !validOpenCodeWakeShape(payload) {
-		bridge.t.Fatalf("malformed mailbox wake frame: %+v", frame)
+	if frame.Version != 1 || frame.ID != "" || frame.Error != nil || json.Unmarshal(frame.Payload, &payload) != nil || len(payload) != 3 {
+		bridge.t.Fatalf("malformed OpenCode landing: %+v", frame)
 	}
-	var wake openCodeWake
-	if err := json.Unmarshal(frame.Payload, &wake); err != nil || !strings.HasPrefix(wake.Prompt, "Teamup: ") || (wake.Kind != "normal" && wake.Kind != "priority") {
-		bridge.t.Fatalf("malformed mailbox wake payload: %s", frame.Payload)
+	batch, _ := payload["batch_id"].(string)
+	prompt, _ := payload["prompt"].(string)
+	delivery, _ := payload["delivery"].(string)
+	if !strings.HasPrefix(batch, "bat_") || !strings.Contains(prompt, "batch "+batch) || (delivery != "queue" && delivery != "steer") {
+		bridge.t.Fatalf("malformed OpenCode landing: %s", frame.Payload)
 	}
-	return wake, true
-}
-
-func validOpenCodeWakeShape(payload map[string]any) bool {
-	if len(payload) != 2 && len(payload) != 3 {
-		return false
-	}
-	for _, key := range []string{"prompt", "kind"} {
-		if _, ok := payload[key].(string); !ok {
-			return false
-		}
-	}
-	content, present := payload["content"]
-	if len(payload) == 3 && !present {
-		return false
-	}
-	if present {
-		_, ok := content.(string)
-		return ok
-	}
-	return true // Current summary fallback omits the optional candidate.
-}
-
-func TestOpenCodeWakePayloadCurrentOptionalContentShape(t *testing.T) {
-	for _, test := range []struct {
-		name, raw string
-		valid     bool
-	}{
-		{"current fallback", `{"prompt":"Teamup: 2 unread. Read inbox.","kind":"normal"}`, true},
-		{"current content candidate", `{"prompt":"Teamup: 1 unread. Read inbox.","kind":"normal","content":"complete candidate"}`, true},
-		{"unknown field", `{"prompt":"summary","kind":"normal","unknown":"x"}`, false},
-		{"wrong content type", `{"prompt":"summary","kind":"normal","content":123}`, false},
-		{"null content", `{"prompt":"summary","kind":"normal","content":null}`, false},
-		{"missing kind", `{"prompt":"summary","content":"body"}`, false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var payload map[string]any
-			if err := json.Unmarshal([]byte(test.raw), &payload); err != nil {
-				t.Fatal(err)
-			}
-			if actual := validOpenCodeWakeShape(payload); actual != test.valid {
-				t.Fatalf("shape valid=%v, want%v: %s", actual, test.valid, test.raw)
-			}
-		})
-	}
+	return prompt, true
 }
 
 // request returns the response frame for one private request.
@@ -182,16 +130,16 @@ func (bridge *openCodeBridge) request(method, payload string) copilotBridgeFrame
 	bridge.serial++
 	id := fmt.Sprintf("r%d", bridge.serial)
 	bridge.write(fmt.Sprintf(`{"version":1,"kind":"request","id":%q,"method":%q,"payload":%s}`, id, method, payload))
-	return readBlackBoxBridgeResponse(bridge.t, func() copilotBridgeFrame {
+	return readBlackBoxBridgeResponseVersion(bridge.t, func() copilotBridgeFrame {
 		for {
 			frame := bridge.frame()
-			wake, ok := bridge.wakeEvent(frame)
+			wake, ok := bridge.landingEvent(frame)
 			if !ok {
 				return frame
 			}
-			bridge.wakes = append(bridge.wakes, wake)
+			bridge.landings = append(bridge.landings, wake)
 		}
-	}, id, &bridge.memberships)
+	}, id, &bridge.memberships, 1)
 }
 
 // call returns a structured payload, or the error message.
@@ -220,22 +168,6 @@ func (bridge *openCodeBridge) tool(method, payload string) (string, string) {
 		bridge.t.Fatalf("%s returned no rendered text: %s", method, frame.Payload)
 	}
 	return text, ""
-}
-
-// nextWake returns the next mailbox.wake pushed to the plugin.
-func (bridge *openCodeBridge) nextWake() openCodeWake {
-	bridge.t.Helper()
-	if len(bridge.wakes) > 0 {
-		wake := bridge.wakes[0]
-		bridge.wakes = bridge.wakes[1:]
-		return wake
-	}
-	frame := bridge.frame()
-	wake, ok := bridge.wakeEvent(frame)
-	if !ok {
-		bridge.t.Fatalf("frame = %+v, want a mailbox.wake event", frame)
-	}
-	return wake
 }
 
 func (bridge *openCodeBridge) close() {

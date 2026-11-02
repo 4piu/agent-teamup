@@ -31,6 +31,7 @@ type bootstrapDocument struct {
 	PluginID            string `json:"plugin_id"`
 	ServiceID           string `json:"service_id"`
 	ConfigPath          string `json:"config_path,omitempty"`
+	DataPath            string `json:"data_path"`
 	SessionHandle       string `json:"session_handle"`
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
@@ -277,7 +278,7 @@ func claimAndExecute(ctx context.Context, client *http.Client, document bootstra
 }
 
 func reportSuccess(ctx context.Context, client *http.Client, document bootstrapDocument, commandID, text string) error {
-	body, err := json.Marshal(map[string]any{"report_key": "report-" + commandID, "kind": "ordinary", "outcome": "succeeded", "result": map[string]string{"text": text}})
+	body, err := json.Marshal(map[string]any{"outcome": "succeeded", "result": map[string]string{"text": text}})
 	if err != nil {
 		return err
 	}
@@ -285,7 +286,7 @@ func reportSuccess(ctx context.Context, client *http.Client, document bootstrapD
 }
 
 func reportFailure(ctx context.Context, client *http.Client, document bootstrapDocument, commandID, code, summary string) error {
-	body, err := json.Marshal(map[string]any{"report_key": "report-" + commandID, "kind": "ordinary", "outcome": "failed", "failure_code": code, "failure_summary": summary})
+	body, err := json.Marshal(map[string]any{"outcome": "failed", "failure_code": code, "failure_summary": summary})
 	if err != nil {
 		return err
 	}

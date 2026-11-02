@@ -150,13 +150,15 @@ func assertExternalClientBootstrap(t *testing.T, output externalClientOutput, pr
 		SocketPath      string `json:"socket_path"`
 		PluginID        string `json:"plugin_id"`
 		ConfigPath      string `json:"config_path"`
+		DataPath        string `json:"data_path"`
 	}
 	if err := json.Unmarshal(output.Bootstrap, &bootstrap); err != nil {
 		t.Fatal(err)
 	}
 	if bootstrap.ProtocolVersion != 2 || bootstrap.ProjectID == "" || bootstrap.ProjectRoot != project ||
 		bootstrap.SocketPath != "@teamup-v1-u"+strconv.Itoa(os.Geteuid())+"-"+bootstrap.ProjectID ||
-		bootstrap.PluginID != pluginID || bootstrap.ConfigPath != filepath.Join(project, ".teamup", "plugin-config", pluginID, "active") ||
+		bootstrap.PluginID != pluginID || bootstrap.ConfigPath != filepath.Join(project, ".teamup", "data", "plugins", pluginID) ||
+		bootstrap.DataPath != bootstrap.ConfigPath ||
 		output.BootstrapFD != "3" || output.PID <= 1 {
 		t.Fatalf("client output=%#v bootstrap=%#v", output, bootstrap)
 	}

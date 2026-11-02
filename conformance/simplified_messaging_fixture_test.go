@@ -22,7 +22,7 @@ func newSimplifiedFixtureRoom(t *testing.T, harness *conformanceHarness, name st
 	project := harness.project(t, name)
 	api := harness.api(t, project)
 	api.client.Timeout = 3 * time.Second
-	status, operator := api.request(http.MethodPost, "/v1/sessions/operator", map[string]any{"attach_human": true}, "")
+	status, operator := api.request(http.MethodPost, "/v1/sessions/operator", map[string]any{"attach_human": true, "connector_protocol": 1}, "")
 	if status != http.StatusCreated {
 		t.Fatalf("operator: %d %#v", status, operator)
 	}
@@ -65,22 +65,24 @@ func (room *simplifiedFixtureRoom) offline() {
 func (room *simplifiedFixtureRoom) reconnect() {
 	room.fixture.request(map[string]any{"request_id": "reattach", "subject": "alpha", "command": "reconnect", "display_name": "Alpha"})
 }
-func (room *simplifiedFixtureRoom) fence(action string, revision any, token string) map[string]any {
+
+// pause changes only the room-side mail gate; the BYOC app remains running.
+func (room *simplifiedFixtureRoom) pause(paused bool, key string) {
 	t := room.api.t
 	t.Helper()
-	status, result := room.api.request(http.MethodPost, "/v1/members/"+room.member+":"+action,
-		map[string]any{"expected_revision": revision, "operation_token": token}, room.handle)
-	if status != http.StatusOK {
-		t.Fatalf("fence %s: %d %#v", action, status, result)
+	kind := "resume"
+	if paused {
+		kind = "pause"
 	}
-	return result["fence"].(map[string]any)
-}
-func (room *simplifiedFixtureRoom) currentFence() map[string]any {
-	status, result := room.api.request(http.MethodGet, "/v1/members/"+room.member+"/delivery-fence", nil, room.handle)
-	if status != http.StatusOK {
-		room.api.t.Fatalf("get fence: %d %#v", status, result)
+	status, result := room.api.request(http.MethodPost, "/v1/workers/"+room.member+"/commands",
+		map[string]any{"kind": kind, "args": map[string]any{}, "idempotency_key": key}, room.handle)
+	if status != http.StatusCreated || result["state"] != "done" {
+		t.Fatalf("worker %s: %d %#v", kind, status, result)
 	}
-	return result["fence"].(map[string]any)
+	status, member := room.api.request(http.MethodGet, "/v1/members/"+room.member, nil, room.handle)
+	if status != http.StatusOK || member["mail_paused"] != paused {
+		t.Fatalf("mail pause state: %d %#v", status, member)
+	}
 }
 
 // TestSimplifiedMessagingExternalOrderedCuts maps to diagrams C (paused and
@@ -93,7 +95,7 @@ func (room *simplifiedFixtureRoom) currentFence() map[string]any {
 //   - "backlog pages exclude later arrival": no input snapshots or pages.
 //   - "old handback replay cannot touch newer input": no inputs or handbacks.
 //   - "pause resume supersedes old no-effect handback": replaced by the
-//     pause subtest; a fence now suppresses wake-ups and cancels nothing.
+//     pause subtest; the room mail pause cancels no unread entries.
 //   - "clear replay preserves subsequent arrivals", "clear excludes executing
 //     input": the queue:clear route is gone.
 //
@@ -107,17 +109,17 @@ func TestSimplifiedMessagingExternalOrderedCuts(t *testing.T) {
 	t.Run("pause fence cancels no unread mail", func(t *testing.T) {
 		room := newSimplifiedFixtureRoom(t, harness, "simplified-pause")
 		room.publish("ready")
-		paused := room.fence("fence-deliveries", room.currentFence()["revision"], "pause-cut")
+		room.pause(true, "pause-cut")
 		first := stringField(t, admittedMessage(t, room.send("paused-1", "first while paused"), room.member), "id")
 		second := stringField(t, admittedMessage(t, room.send("paused-2", "second while paused"), room.member), "id")
-		room.fence("release-deliveries", paused["revision"], "pause-cut")
+		room.pause(false, "resume-cut")
 		messages := inboxMessages(t, room.fixture.readInbox("alpha"))
 		if len(messages) != 2 || messages[0]["id"] != first || messages[1]["id"] != second ||
 			messages[0]["content"].(map[string]any)["text"] != "first while paused" {
 			t.Fatalf("inbox after release=%#v", messages)
 		}
 		for _, id := range []string{first, second} {
-			if state := readState(t, room.message(id), room.member); state["state"] != "unread" {
+			if state := readState(t, room.message(id), room.member); state["seen_at"] != nil || state["reply_state"] != nil || state["replied_at"] != nil {
 				t.Fatalf("pause or read changed entry %s: %#v", id, state)
 			}
 		}
@@ -150,7 +152,7 @@ func TestSimplifiedMessagingExternalOrderedCuts(t *testing.T) {
 		replay := decodeObject(t, room.fixture.do("alpha", "send_message", send).Result)
 		message, _ := replay["message"].(map[string]any)
 		id, _ := message["id"].(string)
-		if replay["idempotency_replayed"] != true || id == "" || readState(t, message, humanID)["state"] != "unread" {
+		if replay["idempotency_replayed"] != true || id == "" || readState(t, message, humanID)["seen_at"] != nil || readState(t, message, humanID)["reply_state"] != nil || readState(t, message, humanID)["replied_at"] != nil {
 			t.Fatalf("replayed send=%#v", replay)
 		}
 		status, page := room.api.request(http.MethodGet, "/v1/messages?sender_member_id="+room.member, nil, room.handle)

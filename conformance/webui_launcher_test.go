@@ -23,6 +23,8 @@ import (
 	"time"
 )
 
+const webUIBrowserQuery = "?tab=0123456789abcdef0123456789abcdef&load=11111111111111111111111111111111"
+
 func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping Web UI process conformance in short mode")
@@ -170,21 +172,21 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatal("the CSRF token reached the terminal")
 	}
 
-	deniedResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/sessions/operator", "", []byte(`{"attach_human":true}`), map[string]string{
+	deniedResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/sessions/operator"+webUIBrowserQuery, "", []byte(`{"attach_human":true}`), map[string]string{
 		"Content-Type": "application/json", "Origin": origin, "X-Teamup-CSRF": csrfToken,
 	})
 	deniedBody := readWebUIBody(t, deniedResponse)
 	if deniedResponse.StatusCode != http.StatusNotFound {
 		t.Fatalf("privileged route status=%d body=%q", deniedResponse.StatusCode, deniedBody)
 	}
-	wrongOriginResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/channels", "", []byte(`{"name":"blocked"}`), map[string]string{
+	wrongOriginResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/channels"+webUIBrowserQuery, "", []byte(`{"name":"blocked"}`), map[string]string{
 		"Content-Type": "application/json", "Origin": "http://localhost:" + parsed.Port(), "X-Teamup-CSRF": csrfToken,
 	})
 	wrongOriginBody := readWebUIBody(t, wrongOriginResponse)
 	if wrongOriginResponse.StatusCode != http.StatusForbidden {
 		t.Fatalf("wrong Origin status=%d body=%q", wrongOriginResponse.StatusCode, wrongOriginBody)
 	}
-	createResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/channels", "", []byte(`{"name":"webui-proof"}`), map[string]string{
+	createResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/channels"+webUIBrowserQuery, "", []byte(`{"name":"webui-proof"}`), map[string]string{
 		"Authorization": "TeamupSession browser-must-not-control-this",
 		"Content-Type":  "application/json", "Origin": origin, "X-Teamup-CSRF": csrfToken,
 		"Idempotency-Key": "r7b-webui-create-proof",
@@ -194,7 +196,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("authorized browser mutation status=%d body=%q", createResponse.StatusCode, createBody)
 	}
 
-	snapshotResponse := webUIRequest(t, client, http.MethodGet, baseURL+"/api/v1/snapshot", "", nil, map[string]string{
+	snapshotResponse := webUIRequest(t, client, http.MethodGet, baseURL+"/api/v1/snapshot"+webUIBrowserQuery, "", nil, map[string]string{
 		"Authorization": "TeamupSession browser-must-not-control-this",
 	})
 	snapshotBody := readWebUIBody(t, snapshotResponse)
@@ -295,7 +297,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	// trust and locator persist, and cookies ignore the new port.
 	secondClient := client
 	_ = activateWebUIBrowser(t, secondClient, secondBase, secondOrigin)
-	secondSnapshotResponse := webUIRequest(t, secondClient, http.MethodGet, secondBase+"/api/v1/snapshot", "", nil, nil)
+	secondSnapshotResponse := webUIRequest(t, secondClient, http.MethodGet, secondBase+"/api/v1/snapshot"+webUIBrowserQuery, "", nil, nil)
 	secondSnapshotBody := readWebUIBody(t, secondSnapshotResponse)
 	var secondSnapshot struct {
 		Caller struct {
@@ -312,7 +314,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	// the proxy, which is the disconnected path the page shows, and neither
 	// those reads nor the launcher's passive heartbeat start the room again.
 	harness.run(t, project, "server", "down")
-	stoppedRead := webUIRequest(t, secondClient, http.MethodGet, secondBase+"/api/v1/snapshot", "", nil, nil)
+	stoppedRead := webUIRequest(t, secondClient, http.MethodGet, secondBase+"/api/v1/snapshot"+webUIBrowserQuery, "", nil, nil)
 	stoppedBody := readWebUIBody(t, stoppedRead)
 	if stoppedRead.StatusCode != http.StatusBadGateway || !bytes.Contains(stoppedBody, []byte("upstream_unavailable")) {
 		t.Fatalf("read against a stopped room status=%d body=%s", stoppedRead.StatusCode, stoppedBody)
@@ -569,7 +571,7 @@ func snapshotMemberOnline(members []struct {
 
 func openWebUIPresence(t *testing.T, client *http.Client, baseURL, origin, tab string) io.ReadCloser {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodGet, baseURL+"/browser-presence?tab="+tab, nil)
+	request, err := http.NewRequest(http.MethodGet, baseURL+"/browser-presence?tab="+tab+"&load=11111111111111111111111111111111", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

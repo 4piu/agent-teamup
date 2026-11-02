@@ -62,7 +62,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 	}
 	client := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
 	for i, subject := range []string{firstSubject, secondSubject} {
-		body, _ := json.Marshal(map[string]any{"adapter_id": "teamup.opencode", "adapter_version": "1", "subject_namespace": "opencode",
+		body, _ := json.Marshal(map[string]any{"connector_protocol": 1, "adapter_id": "teamup.opencode", "adapter_version": "1", "subject_namespace": "opencode",
 			"subject_value": subject, "display_name": "OpenCode " + subject[:8], "idempotency_key": fmt.Sprintf("opencode-join-%d", i)})
 		if code, data := client.request(t, http.MethodPost, "/v1/sessions/agent:join", string(body), "", nil); code != http.StatusOK {
 			t.Fatalf("join %s: status=%d body=%s", subject, code, data)

@@ -204,8 +204,16 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 
 	t.Run("publishing fixture creates updates tombstones and rolls generation", func(t *testing.T) {
 		publish := func(revision int, tombstone bool) map[string]any {
-			response := all.request(externalWireRequest{Method: http.MethodPost, Path: "/v1/services/" + all.serviceID + "/changes",
-				Body: map[string]any{"changes": []map[string]any{{"resource_type": "fixture_item", "resource_id": "item_alpha", "revision": revision, "tombstone": tombstone}}}})
+			var stream struct {
+				Events    []externalSSEEvent     `json:"events"`
+				Responses []externalWireResponse `json:"responses"`
+			}
+			action := externalWireRequest{Method: http.MethodPost, Path: "/v1/services/" + all.serviceID + "/changes",
+				Body: map[string]any{"changes": []map[string]any{{"resource_type": "fixture_item", "resource_id": "item_alpha", "revision": revision, "tombstone": tombstone}}}}
+			if got := all.control("/control/sse", map[string]any{"path": "/v1/events?after_sequence=0", "count": 2, "after_open": action}, &stream); got != http.StatusOK || len(stream.Responses) != 1 {
+				t.Fatalf("live publish status=%d responses=%#v", got, stream.Responses)
+			}
+			response := stream.Responses[0]
 			body := decodeExternalObject(t, response.Body)
 			results, _ := body["results"].([]any)
 			if response.Status != http.StatusOK || len(results) != 1 || results[0].(map[string]any)["status"] != "applied" {
@@ -215,12 +223,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 			if err != nil || accepted < 1 {
 				t.Fatalf("accepted sequence=%#v err=%v", body["accepted_through_sequence"], err)
 			}
-			var stream struct {
-				Events []externalSSEEvent `json:"events"`
-			}
-			if got := all.control("/control/sse", map[string]any{"path": "/v1/events?after_sequence=" + strconv.FormatInt(accepted-1, 10), "count": 2}, &stream); got != http.StatusOK {
-				t.Fatalf("read published event status=%d", got)
-			}
+
 			if len(stream.Events) != 2 || stream.Events[0].Event != "live.snapshot" || stream.Events[1].Event != "durable.event" || stream.Events[1].ID != strconv.FormatInt(accepted, 10) {
 				t.Fatalf("published stream=%#v", stream.Events)
 			}
@@ -235,20 +238,15 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		created := publish(1, false)
 		updated := publish(2, false)
 		tombstoned := publish(3, true)
-		if created["service_generation"] != updated["service_generation"] || updated["service_generation"] != tombstoned["service_generation"] {
-			t.Fatalf("generation changed without restart: create=%#v update=%#v tombstone=%#v", created, updated, tombstoned)
-		}
-		firstGeneration, err := created["service_generation"].(json.Number).Int64()
-		if err != nil || firstGeneration < 1 {
-			t.Fatalf("first generation=%#v err=%v", created["service_generation"], err)
-		}
-
 		harness.run(t, project, "plugin", "restart", all.pluginID, "--json")
 		waitServiceAvailability(t, api, operator, all.serviceID, "ready")
 		rolled := publish(1, false)
-		rolledGeneration, err := rolled["service_generation"].(json.Number).Int64()
-		if err != nil || rolledGeneration <= firstGeneration {
-			t.Fatalf("rolled generation=%#v first=%d err=%v", rolled["service_generation"], firstGeneration, err)
+		// P3/P6 remove public service generations. Restart resets resources, so
+		// revision1 applies again under the same service identity.
+		for _, event := range []map[string]any{created, updated, tombstoned, rolled} {
+			if _, present := event["service_generation"]; present {
+				t.Fatalf("removed service generation leaked: %#v", event)
+			}
 		}
 	})
 
@@ -317,9 +315,11 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 			Body:    bridgeMessageBody(channelID, []string{humanID}, "concurrent remote")}
 		var concurrent struct {
 			Responses []externalWireResponse `json:"responses"`
+			Events    []externalSSEEvent     `json:"events"`
+			Headers   map[string]string      `json:"headers"`
 		}
-		if got := all.control("/control/concurrent", map[string]any{"request": input, "count": 6}, &concurrent); got != http.StatusOK {
-			t.Fatalf("concurrent control status=%d", got)
+		if got := all.control("/control/sse", map[string]any{"path": "/v1/events?after_sequence=0", "count": 2, "after_open": input, "after_open_count": 6}, &concurrent); got != http.StatusOK {
+			t.Fatalf("concurrent live admission status=%d", got)
 		}
 		messageIDs := map[string]bool{}
 		created, replayed := 0, 0
@@ -371,16 +371,14 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		if !ok || parseErr != nil || acceptedSequence < 1 {
 			t.Fatalf("invalid accepted sequence: %#v", message["accepted_sequence"])
 		}
-		var stream struct {
-			Events  []externalSSEEvent `json:"events"`
-			Headers map[string]string  `json:"headers"`
+		stream := concurrent
+		var initial struct {
+			Reset  bool  `json:"cursor_reset"`
+			Cursor int64 `json:"cursor"`
 		}
-		if got := all.control("/control/sse", map[string]any{"path": "/v1/events?after_sequence=" + strconv.FormatInt(acceptedSequence-1, 10), "count": 2}, &stream); got != http.StatusOK {
-			t.Fatalf("SSE control status=%d", got)
-		}
-		if len(stream.Events) != 2 || stream.Events[0].Event != "live.snapshot" || stream.Events[0].ID != "" ||
+		if len(stream.Events) != 2 || stream.Events[0].Event != "live.snapshot" || json.Unmarshal(stream.Events[0].Data, &initial) != nil || !initial.Reset || stream.Events[0].ID != strconv.FormatInt(initial.Cursor, 10) || initial.Cursor >= acceptedSequence ||
 			stream.Events[1].Event != "durable.event" || stream.Events[1].ID != strconv.FormatInt(acceptedSequence, 10) {
-			t.Fatalf("ordered SSE events=%#v", stream.Events)
+			t.Fatalf("ordered live SSE events=%#v", stream.Events)
 		}
 		var durable map[string]any
 		if err := json.Unmarshal(stream.Events[1].Data, &durable); err != nil {

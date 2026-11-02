@@ -41,6 +41,7 @@ func (client *externalAPIClient) joinAndBootstrap(t *testing.T, body string) (in
 		t.Fatal(err)
 	}
 	fields["idempotency_key"] = "fixture-join"
+	fields["connector_protocol"] = 1
 	joinBody, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +49,12 @@ func (client *externalAPIClient) joinAndBootstrap(t *testing.T, body string) (in
 	if code, joined := client.request(t, http.MethodPost, "/v1/sessions/agent:join", string(joinBody), "", nil); code != http.StatusOK || !bytes.Contains(joined, []byte(`"outcome":"enrolled"`)) {
 		t.Fatalf("agent join status=%d body=%s", code, joined)
 	}
-	return client.request(t, http.MethodPost, "/v1/sessions/agent", body, "", nil)
+	delete(fields, "idempotency_key")
+	bootstrapBody, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client.request(t, http.MethodPost, "/v1/sessions/agent", string(bootstrapBody), "", nil)
 }
 
 // tryRequest is request without failing the test on a transport error, for
@@ -128,7 +134,7 @@ func externalStatus(t *testing.T, harness *runtimeHarness, project string) exter
 
 func externalOperator(t *testing.T, client *externalAPIClient, attached bool) (handle, memberID string) {
 	t.Helper()
-	code, data := client.request(t, http.MethodPost, "/v1/sessions/operator", fmt.Sprintf(`{"attach_human":%t}`, attached), "", nil)
+	code, data := client.request(t, http.MethodPost, "/v1/sessions/operator", fmt.Sprintf(`{"attach_human":%t,"connector_protocol":1}`, attached), "", nil)
 	if code != http.StatusCreated {
 		t.Fatalf("operator bootstrap status=%d body=%s", code, data)
 	}
@@ -298,8 +304,9 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 		t.Fatalf("snapshot status=%d body=%s", code, snapshotBody)
 	}
 
+	// This connection needs an initial live snapshot; omit the replay cursor.
 	streamRequest, err := http.NewRequest(http.MethodGet,
-		fmt.Sprintf("http://teamup.local/v1/events?after_sequence=%d", synchronization.ThroughSequence), nil)
+		"http://teamup.local/v1/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

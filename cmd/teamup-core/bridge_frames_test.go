@@ -11,7 +11,11 @@ import (
 // Only membership notifications may interleave a synchronous fixture request.
 // Collect them rather than treating an arbitrary out-of-band frame as a reply.
 func blackBoxBridgeFrameIsResponse(frame copilotBridgeFrame, id string) (bool, error) {
-	if frame.Version != 1 {
+	return blackBoxBridgeFrameIsResponseVersion(frame, id, 2)
+}
+
+func blackBoxBridgeFrameIsResponseVersion(frame copilotBridgeFrame, id string, version int) (bool, error) {
+	if frame.Version != version {
 		return false, fmt.Errorf("unexpected bridge version: %+v", frame)
 	}
 	if frame.Kind == "event" && frame.Method == "bridge.membership" && frame.ID == "" && frame.Error == nil {
@@ -32,7 +36,6 @@ func checkBlackBoxMembership(payload json.RawMessage, requireFreshJoin bool) err
 		FreshJoin  *bool `json:"fresh_join"`
 		Pin        *struct {
 			MemberID string `json:"member_id"`
-			Epoch    int    `json:"authority_epoch"`
 		} `json:"pinned_member"`
 	}
 	if err := json.Unmarshal(payload, &membership); err != nil {
@@ -40,7 +43,7 @@ func checkBlackBoxMembership(payload json.RawMessage, requireFreshJoin bool) err
 	}
 	// All the process fixtures in these readers use child generation 1.
 	// Shared hold omits fresh_join when false; the two bridge protocols require it.
-	if membership.Generation != 1 || (requireFreshJoin && membership.FreshJoin == nil) || membership.Pin == nil || membership.Pin.MemberID == "" || membership.Pin.Epoch < 1 {
+	if membership.Generation != 1 || (requireFreshJoin && membership.FreshJoin == nil) || membership.Pin == nil || membership.Pin.MemberID == "" {
 		return fmt.Errorf("invalid fixture membership: %s", payload)
 	}
 	return nil
@@ -48,9 +51,14 @@ func checkBlackBoxMembership(payload json.RawMessage, requireFreshJoin bool) err
 
 func readBlackBoxBridgeResponse(t *testing.T, read func() copilotBridgeFrame, id string, memberships *[]json.RawMessage) copilotBridgeFrame {
 	t.Helper()
+	return readBlackBoxBridgeResponseVersion(t, read, id, memberships, 2)
+}
+
+func readBlackBoxBridgeResponseVersion(t *testing.T, read func() copilotBridgeFrame, id string, memberships *[]json.RawMessage, version int) copilotBridgeFrame {
+	t.Helper()
 	for n := 0; n < 64; n++ {
 		frame := read()
-		response, err := blackBoxBridgeFrameIsResponse(frame, id)
+		response, err := blackBoxBridgeFrameIsResponseVersion(frame, id, version)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,8 +72,8 @@ func readBlackBoxBridgeResponse(t *testing.T, read func() copilotBridgeFrame, id
 }
 
 func TestBlackBoxBridgeReaderCollectsMembershipAndMatchesResponse(t *testing.T) {
-	membership := copilotBridgeFrame{Version: 1, Kind: "event", Method: "bridge.membership", Payload: json.RawMessage(`{"child_generation":1,"fresh_join":true,"pinned_member":{"member_id":"mem_fixture","authority_epoch":1}}`)}
-	frames := []copilotBridgeFrame{membership, {Version: 1, Kind: "response", ID: "join"}, membership, {Version: 1, Kind: "response", ID: "status"}}
+	membership := copilotBridgeFrame{Version: 2, Kind: "event", Method: "bridge.membership", Payload: json.RawMessage(`{"child_generation":1,"fresh_join":true,"pinned_member":{"member_id":"mem_fixture"}}`)}
+	frames := []copilotBridgeFrame{membership, {Version: 2, Kind: "response", ID: "join"}, membership, {Version: 2, Kind: "response", ID: "status"}}
 	read := func() copilotBridgeFrame { frame := frames[0]; frames = frames[1:]; return frame }
 	var collected []json.RawMessage
 	for _, id := range []string{"join", "status"} {
@@ -77,17 +85,17 @@ func TestBlackBoxBridgeReaderCollectsMembershipAndMatchesResponse(t *testing.T) 
 		t.Fatalf("collected %d events; remaining frames %d", len(collected), len(frames))
 	}
 	for _, frame := range []copilotBridgeFrame{
-		{Version: 1, Kind: "response", ID: "wrong"},
-		{Version: 1, Kind: "event", Method: "unexpected"},
-		{Version: 1, Kind: "event", Method: "bridge.membership", Payload: json.RawMessage(`{}`)},
-		{Version: 1, Kind: "event", Method: "bridge.membership", Payload: json.RawMessage(`{"child_generation":1,"pinned_member":{"member_id":"mem_fixture","authority_epoch":1}}`)},
-		{Version: 2, Kind: "response", ID: "join"},
+		{Version: 2, Kind: "response", ID: "wrong"},
+		{Version: 2, Kind: "event", Method: "unexpected"},
+		{Version: 2, Kind: "event", Method: "bridge.membership", Payload: json.RawMessage(`{}`)},
+		{Version: 2, Kind: "event", Method: "bridge.membership", Payload: json.RawMessage(`{"child_generation":1,"pinned_member":{"member_id":"mem_fixture"}}`)},
+		{Version: 1, Kind: "response", ID: "join"},
 	} {
 		if _, err := blackBoxBridgeFrameIsResponse(frame, "join"); err == nil {
 			t.Fatalf("accepted unexpected frame: %+v", frame)
 		}
 	}
-	if err := checkBlackBoxMembership(json.RawMessage(`{"child_generation":1,"pinned_member":{"member_id":"mem_fixture","authority_epoch":1}}`), false); err != nil {
+	if err := checkBlackBoxMembership(json.RawMessage(`{"child_generation":1,"pinned_member":{"member_id":"mem_fixture"}}`), false); err != nil {
 		t.Fatalf("hold may omit false fresh_join: %v", err)
 	}
 }

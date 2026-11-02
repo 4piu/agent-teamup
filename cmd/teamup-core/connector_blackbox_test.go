@@ -247,7 +247,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	var queueArguments []byte
 	for {
 		queueArguments, err = os.ReadFile(queueLog)
-		if err == nil && bytes.Contains(queueArguments, []byte("Read inbox.")) {
+		if err == nil && bytes.Contains(queueArguments, []byte("Teamup mail:")) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -256,22 +256,23 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	if !bytes.Contains(queueArguments, []byte("queue\n--thread\n"+threadID+"\n--message\n")) ||
-		!bytes.Contains(queueArguments, []byte("Teamup: 1 unread")) ||
-		bytes.Contains(queueArguments, []byte("Review the current change.")) {
+		!bytes.Contains(queueArguments, []byte("Teamup mail: 1 message · batch bat_")) ||
+		!bytes.Contains(queueArguments, []byte("Review the current change.")) ||
+		bytes.Count(queueArguments, []byte(sent.Message.ID)) != 1 ||
+		!bytes.Contains(queueArguments, []byte(channelID)) {
 		t.Fatalf("native queue arguments = %q", queueArguments)
 	}
-	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "inbox", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"after_sequence": 0, "limit": 10},
-	})
+	if state := waitBlackboxReadState(t, harness, projectPath, sent.Message.ID, memberID, "seen"); state != "seen" {
+		t.Fatalf("whole queue handover left state=%q", state)
+	}
+	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "inbox", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"after_sequence": 0, "limit": 10}})
 	if err != nil || inbox.IsError {
 		t.Fatalf("inbox failed: err=%v result=%+v", err, inbox)
 	}
-	inboxText := externalMailboxMCPText(t, inbox)
-	if !strings.Contains(inboxText, sent.Message.ID) || !strings.Contains(inboxText, "Review the current change.") {
-		t.Fatalf("agent inbox omitted message content: %s", inboxText)
+	if text := externalMailboxMCPText(t, inbox); strings.Contains(text, sent.Message.ID) {
+		t.Fatalf("already Seen handover remains unread: %s", text)
 	}
-	// R-22: there is no acknowledge tool; the whole-body read above marked
-	// the message Seen, and the next inbox read does not list it again.
+	// R-22: native whole-body presentation marks Seen; no acknowledge tool exists.
 	if acknowledged, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "acknowledge", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"ids": []string{sent.Message.ID}},
 	}); err == nil && acknowledged != nil && !acknowledged.IsError {
@@ -326,17 +327,29 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatalf("core reply error lost: %s", invalidJSON)
 	}
 
+	runtimeStatus = externalStatus(t, harness, projectPath)
+	t.Logf("before explicit down: on_demand=%t manual_hold=%t", runtimeStatus.OnDemand, runtimeStatus.ManualHold)
+	if !runtimeStatus.OnDemand {
+		t.Fatal("bootstrap recovery fixture requires on-demand enabled")
+	}
 	harness.mustRun(t, projectPath, "server", "down", "--force")
-	reconnectDeadline := time.Now().Add(5 * time.Second)
+	reconnectStarted := time.Now()
+	reconnectContext, reconnectCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer reconnectCancel()
 	for {
-		reconnected, reconnectErr := session.CallTool(context.Background(), &mcp.CallToolParams{
+		reconnected, reconnectErr := session.CallTool(reconnectContext, &mcp.CallToolParams{
 			Name: "room_snapshot", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{},
 		})
-		if reconnectErr == nil && !reconnected.IsError {
+		if reconnectErr == nil && reconnected != nil && !reconnected.IsError {
+			t.Logf("foreground on-demand recovery succeeded after %s", time.Since(reconnectStarted))
 			break
 		}
-		if time.Now().After(reconnectDeadline) {
-			t.Fatalf("connector did not recover after server restart: err=%v result=%+v", reconnectErr, reconnected)
+		resultJSON, _ := json.Marshal(reconnected)
+		if time.Since(reconnectStarted) < time.Second || reconnectContext.Err() != nil {
+			t.Logf("foreground recovery: elapsed=%s err=%v result=%s", time.Since(reconnectStarted), reconnectErr, resultJSON)
+		}
+		if reconnectContext.Err() != nil {
+			t.Fatalf("on-demand tool call did not recover within 30s: err=%v result=%s", reconnectErr, resultJSON)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
