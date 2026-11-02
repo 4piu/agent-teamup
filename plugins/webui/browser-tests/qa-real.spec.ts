@@ -131,13 +131,19 @@ test("a human answers an agent's question batch and the real core sends exactly 
   await pairFromTerminal(page, launchURL, () => browserOutput);
   // P7 R-33: a healthy connection has no success banner.
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-  // Pairing intentionally leaves the visible URL at the public root. The
-  // browser-session cookie's scoped path is the authenticated client prefix
-  // used by the app transport, so use that same prefix for test-side reads.
-  const sessionCookie = (await page.context().cookies()).find((cookie) => cookie.name.startsWith("teamup_webui_"));
-  expect(sessionCookie?.path).toMatch(/\/c\/[^/]+\/$/);
-  const api = (path: string) => new URL(`${sessionCookie!.path}api/v1/${path}`, page.url()).href;
-  const snapshot = await (await page.request.get(api("snapshot"))).json() as RoomSnapshot;
+  // Use the real transport's authenticated path and current tab/load identity.
+  let snapshotURL: string | undefined;
+  await expect.poll(async () => snapshotURL = await page.evaluate(() =>
+    performance.getEntriesByType("resource").map(r => r.name).find(n => new URL(n).pathname.endsWith("/api/v1/snapshot")))).toBeTruthy();
+  const api = (path: string) => {
+    const url = new URL(snapshotURL!), requested = new URL(path, "http://fixture/");
+    url.pathname = url.pathname.replace(/\/snapshot$/, requested.pathname);
+    for (const [key, value] of requested.searchParams) url.searchParams.set(key, value);
+    return url.href;
+  };
+  const snapshotResponse = await page.request.get(api("snapshot"));
+  expect(snapshotResponse.status()).toBe(200);
+  const snapshot = await snapshotResponse.json() as RoomSnapshot;
   const human = snapshot.caller.member_id!;
   const global = snapshot.channels.find((channel) => channel.global)!.id;
   const asker = await joinAgent(roomID, "real-qa-asker", "Questioner");
