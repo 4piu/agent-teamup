@@ -7,6 +7,10 @@ import (
 
 func (a *Actor) startPending(ctx context.Context, start Startup) error {
 	op := a.operation
+	// An operation admitted after this server start is live, not interrupted.
+	if op.CommandID != a.bootOperation {
+		return nil
+	}
 	relaunch := a.resumeAfterJoin
 	if !relaunch && op.Commit.State == "committed" && (op.Kind == "start" || op.Kind == "clear") {
 		for _, s := range op.Steps {

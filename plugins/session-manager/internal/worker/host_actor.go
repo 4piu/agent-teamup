@@ -101,6 +101,12 @@ type Actor struct {
 	reportRemoved   bool
 	modelDeadline   time.Time
 	resumeAfterJoin bool
+	// system/host.md §10: restart_policy covers only what the restart
+	// interrupted. bootOperation is the operation loaded at open;
+	// commandAdmitted and launched record user work since this server start.
+	bootOperation   string
+	commandAdmitted bool
+	launched        bool
 }
 
 func NewActor(ctx context.Context, s *HostStore, member string, app adapter.Adapter, room HostRoom, options ActorOptions) (*Actor, error) {
@@ -174,6 +180,7 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 	a := &Actor{input: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel, store: s, app: app, room: room, options: options, worker: cloneWorker(w), quota: []teamup.WorkerQuota{}}
 	if err == nil {
 		a.operation = &op
+		a.bootOperation = op.CommandID
 		a.resuming = true
 		a.resumeAfterJoin = app.ID() == "claude-stream-json" && options.StartApp == nil && op.Kind == "change_model" && op.Commit.State != "committed"
 	}
@@ -316,10 +323,10 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		}
 		return a.app.Land(ctx, e.Landing.RequestID, e.Landing.Prompt)
 	}
-	if e.Startup != nil && a.operation == nil {
+	if e.Startup != nil && a.operation == nil && !a.launched {
 		w := cloneWorker(a.worker)
 		w.LaunchNonce = nil
-		if e.Startup.Purpose == "server_start" {
+		if e.Startup.Purpose == "server_start" && !a.commandAdmitted {
 			switch e.Startup.RestartPolicy {
 			case "on":
 				w.RunSwitch = "run"
@@ -423,6 +430,7 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 			}
 		}
 		a.queue = append(a.queue, command)
+		a.commandAdmitted = true
 	}
 	if e.Connected {
 		if err := a.reportOutcomes(ctx); err != nil {

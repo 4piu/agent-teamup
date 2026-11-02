@@ -78,6 +78,7 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 		return "", err
 	}
 	a.joinBound = bound
+	a.launched = true
 	a.alarm(&a.joinAlarm, a.options.Now().Add(bound))
 	return nonce, nil
 }
