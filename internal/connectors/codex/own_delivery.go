@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
+
+// The limit applies to the connector process, including replacement rooms.
+var ownQueueIdleDiagnosticOnce sync.Once
 
 const (
 	queueCommandTimeout = 30 * time.Second
@@ -48,6 +52,9 @@ func (p ownQueuePort) Submit(ctx context.Context, prompt connectorchat.Prompt, _
 	result := runNativeQueue(ctx, p.room.codexBinary, p.room.subject, prompt.Text)
 	switch result.state {
 	case "succeeded":
+		ownQueueIdleDiagnosticOnce.Do(func() {
+			p.room.LogDiagnostic("Codex reads new Teamup messages at its next turn. While Codex is idle, they wait until you send it a message.")
+		})
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
 	case "failed":
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: errors.New(result.summary)}
