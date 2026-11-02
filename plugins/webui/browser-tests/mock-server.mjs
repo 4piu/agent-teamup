@@ -144,7 +144,9 @@ function authExpiresAt(row) {return row.expire_after_days === null ? null : new 
 function authView(project, id) {return {revision: project.revision, default_expire_after_days: project.default_expire_after_days, current_client_id: id, clients: project.clients.map(({credential, csrf, activated, streams, ...row}) => ({...row, state: "active", expires_at: authExpiresAt(row)}))};}
 function authError(response, code, status = 401, extra = {}) {return json(response, {error: {code, message: code === "expired" ? "This browser was unused too long and must be paired again." : code === "activation_required" ? "Open the project page in this browser again." : "This browser is not trusted for this project.", ...extra}}, status);}
 function authDrop(project, client, except) {project.clients = project.clients.filter(row => row !== client);project.revision++;for (const stream of client.streams) if (stream !== except) stream.end();}
-createServer(async (request, response) => {
+// Test clients close their connections at teardown. Avoid an idle socket close
+// racing a control probe after a long keyboard-only walk.
+createServer({keepAliveTimeout: 0}, async (request, response) => {
   const url = new URL(request.url ?? "/", origin);
   if (url.pathname === "/test/clock" && request.method === "POST") {
     const input = await body(request);
