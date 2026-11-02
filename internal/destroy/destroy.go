@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"sort"
 	"strings"
 	"syscall"
@@ -31,11 +30,6 @@ import (
 	opencode "github.com/4piu/agent-teamup/opencodebootstrap"
 	"golang.org/x/sys/unix"
 )
-
-// claudeEventRecordFile names the Claude connector's derived per-session
-// lifecycle, runtime and S3 state records, their locks and in-flight
-// temporary files.
-var claudeEventRecordFile = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.json|\.lock|\.[0-9]+\.tmp|\.runtime\.json|\.runtime\.[0-9]+\.tmp|\.s3\.json|\.(runtime|s3)\.json\.[0-9]+\.tmp)$`)
 
 // Target is one exact path and operation shown by a dry run. Stop targets are
 // removed by the normal server shutdown before Execute, never by this package.
@@ -585,8 +579,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		// Classify by name first: a recognized name must have its expected
 		// type, so owned state replaced by another type stops destroy.
 		knownDir := allowedDirs[rel]
-		knownFile := allowedFiles[rel] || filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel)) ||
-			filepath.Dir(rel) == filepath.Join("state", "claude") && claudeEventRecordFile.MatchString(filepath.Base(rel))
+		knownFile := allowedFiles[rel] || filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel))
 		if !knownDir && !knownFile {
 			plan.Retained = append(plan.Retained, path)
 			if entry.IsDir() {

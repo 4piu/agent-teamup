@@ -116,44 +116,67 @@ func unitSnapshot(t *testing.T, root string) map[string]string {
 	return out
 }
 
+// The selected config files and record files roll back independently of the
+// content-addressed program store. Unselected plugin config stays untouched.
 func TestTransactionBackupRestoresRecordSelectionsAndPublishedBundles(t *testing.T) {
 	root := t.TempDir()
 	state := filepath.Join(root, ".teamup")
-	if err := os.MkdirAll(filepath.Join(state, "plugins", "old"), 0o700); err != nil {
+	oldBundle := filepath.Join(state, "programs", "plugins", "selected", "1.0", "old")
+	if err := os.MkdirAll(oldBundle, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, "toolchain.json"), []byte("old-record"), 0o600); err != nil {
-		t.Fatal(err)
+	originals := map[string]string{
+		"toolchain.json":               "old-record",
+		"plugin-bundles.json":          "old-ledger",
+		"config/plugins/selected.json": "old-config",
 	}
-	if err := os.WriteFile(filepath.Join(state, "plugins", "old", "bundle"), []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
+	for rel, value := range originals {
+		path := filepath.Join(state, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	backup, err := makeTransactionBackup(root, filepath.Join(t.TempDir(), "rollback"))
+	backup, err := makeTransactionBackup(root, filepath.Join(t.TempDir(), "rollback"), []string{"selected", "new", "selected"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, "toolchain.json"), []byte("partial-new-record"), 0o600); err != nil {
-		t.Fatal(err)
+	for rel := range originals {
+		if err := os.WriteFile(filepath.Join(state, filepath.FromSlash(rel)), []byte("changed"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.MkdirAll(filepath.Join(state, "plugins", "new"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{"new", "unselected"} {
+		if err := os.WriteFile(filepath.Join(state, "config", "plugins", id+".json"), []byte("new-config"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(state, "plugins", "new", "bundle"), []byte("new"), 0o600); err != nil {
+	newBundle := filepath.Join(state, "programs", "plugins", "selected", "1.0", "new")
+	if err := os.MkdirAll(newBundle, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := backup.restore(root); err != nil {
 		t.Fatal(err)
 	}
-	record, _ := os.ReadFile(filepath.Join(state, "toolchain.json"))
-	if string(record) != "old-record" {
-		t.Fatalf("record=%q", record)
+	for rel, want := range originals {
+		data, err := os.ReadFile(filepath.Join(state, filepath.FromSlash(rel)))
+		if err != nil || string(data) != want {
+			t.Errorf("%s=%q err=%v", rel, data, err)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(state, "plugins", "new")); !os.IsNotExist(err) {
-		t.Fatalf("new publication remains: %v", err)
+	if _, err := os.Stat(filepath.Join(state, "config", "plugins", "new.json")); !os.IsNotExist(err) {
+		t.Errorf("new selected config remains: %v", err)
 	}
-	old, _ := os.ReadFile(filepath.Join(state, "plugins", "old", "bundle"))
-	if string(old) != "old" {
-		t.Fatalf("old bundle=%q", old)
+	if data, err := os.ReadFile(filepath.Join(state, "config", "plugins", "unselected.json")); err != nil || string(data) != "new-config" {
+		t.Errorf("unselected config changed: %q %v", data, err)
+	}
+	if _, err := os.Stat(newBundle); !os.IsNotExist(err) {
+		t.Errorf("new program remains: %v", err)
+	}
+	if _, err := os.Stat(oldBundle); err != nil {
+		t.Errorf("old program lost: %v", err)
 	}
 }
 

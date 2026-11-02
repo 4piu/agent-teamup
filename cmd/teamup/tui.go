@@ -72,7 +72,7 @@ func inspectTUIStatus(cwd string, executable ...string) tuiStatus {
 			}
 		}
 	}
-	if data, err := os.ReadFile(filepath.Join(selected.Root, ".teamup", "plugin-config", "teamup.webui", "active", "listen.json")); err == nil {
+	if data, err := os.ReadFile(filepath.Join(selected.Root, ".teamup", "data", "plugins", "teamup.webui", "listen.json")); err == nil {
 		var listen struct {
 			Port int `json:"port"`
 		}

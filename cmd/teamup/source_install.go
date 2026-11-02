@@ -17,6 +17,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/coreinstall"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugininstall"
+	pluginmanifest "github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -233,11 +234,17 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 	}
 	bundles := map[string]string{}
+	var pluginIDs []string
 	for _, p := range plugins {
 		b, err := buildPlugin(ctx, stage, buildRoot, p)
 		if err != nil {
 			return err
 		}
+		manifest, err := pluginmanifest.LoadManifest(filepath.Join(b, "manifest.json"))
+		if err != nil {
+			return err
+		}
+		pluginIDs = append(pluginIDs, manifest.PluginID)
 		bundles[p] = b
 	}
 	dirty := source.dirty
@@ -258,7 +265,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 	} else if err != nil {
 		return err
 	}
-	backup, err := makeTransactionBackup(selected.Root, filepath.Join(buildRoot, "rollback"))
+	backup, err := makeTransactionBackup(selected.Root, filepath.Join(buildRoot, "rollback"), pluginIDs)
 	if err != nil {
 		return err
 	}
@@ -325,6 +332,8 @@ func testFailure(point string) bool {
 type transactionBackup struct {
 	root    string
 	entries map[string]bool
+	// paths includes absent files so rollback removes files the install added.
+	paths []string
 	// pluginStore lists the plugin program directories (id, id/version and
 	// id/version/digest, relative to .teamup/programs/plugins) that existed
 	// before the transaction, and whether the store itself existed. Published
@@ -399,8 +408,16 @@ func (b transactionBackup) removeAddedPlugins(projectRoot string) error {
 	return nil
 }
 
-func makeTransactionBackup(projectRoot, backupRoot string) (transactionBackup, error) {
-	b := transactionBackup{root: backupRoot, entries: map[string]bool{}}
+func makeTransactionBackup(projectRoot, backupRoot string, pluginIDs []string) (transactionBackup, error) {
+	b := transactionBackup{root: backupRoot, entries: map[string]bool{}, paths: []string{"toolchain.json", "plugin-bundles.json"}}
+	seen := map[string]bool{}
+	for _, id := range pluginIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		b.paths = append(b.paths, filepath.Join("config", "plugins", id+".json"))
+	}
 	if err := os.MkdirAll(backupRoot, 0o700); err != nil {
 		return b, err
 	}
@@ -409,7 +426,7 @@ func makeTransactionBackup(projectRoot, backupRoot string) (transactionBackup, e
 		return b, err
 	}
 	b.pluginStore, b.pluginStoreExists = store, exists
-	for _, rel := range []string{"toolchain.json", "plugin-bundles.json", "plugins", "plugin-config"} {
+	for _, rel := range b.paths {
 		src := filepath.Join(projectRoot, ".teamup", rel)
 		info, err := os.Lstat(src)
 		if errors.Is(err, os.ErrNotExist) {
@@ -440,7 +457,7 @@ func (b transactionBackup) restore(projectRoot string) error {
 	// Restore the recorded files first, then remove what the transaction added.
 	// One failing part must not skip the others, so the errors are joined.
 	var failures []error
-	for _, rel := range []string{"toolchain.json", "plugin-bundles.json", "plugins", "plugin-config"} {
+	for _, rel := range b.paths {
 		if err := b.restoreEntry(projectRoot, rel); err != nil {
 			failures = append(failures, err)
 		}

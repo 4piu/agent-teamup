@@ -25,7 +25,7 @@ func TestRestoreRestoresFilesEvenWhenAnAddedPluginCannotBeRemoved(t *testing.T) 
 	if err := os.WriteFile(record, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	backup, err := makeTransactionBackup(root, t.TempDir())
+	backup, err := makeTransactionBackup(root, t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
