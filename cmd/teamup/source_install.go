@@ -322,8 +322,9 @@ func installFrom(selected project.Project, o fromOptions) error {
 	if testFailure("after_plugins_published") {
 		return rollback(errors.New("injected install failure at after_plugins_published"))
 	}
+	var activation coreinstall.Activation
 	if o.core {
-		if err := coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: core, SourceKind: "dir", SourceRef: source.path, SourceCommit: source.commit, SourceDirty: &dirty, CallerDir: selected.Root, LifecycleLockHeld: true, DeferredDocument: &pending}); err != nil {
+		if err := coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: core, SourceKind: "dir", SourceRef: source.path, SourceCommit: source.commit, SourceDirty: &dirty, CallerDir: selected.Root, LifecycleLockHeld: true, DeferredDocument: &pending, Activation: &activation}); err != nil {
 			return rollback(err)
 		}
 		if testFailure("core_activate") {
@@ -342,6 +343,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 	}
 	if o.core {
+		coreinstall.ReportInstalled(os.Stdout, selected.Root, activation)
 		fmt.Fprintf(os.Stdout, "Installed core from %s at %.12s%s.\n", source.path, source.commit, dirtySuffix(source.dirty))
 	}
 	for _, p := range plugins {

@@ -33,6 +33,26 @@ type Options struct {
 	SourceDirty                             *bool
 	LifecycleLockHeld                       bool
 	DeferredDocument                        *toolchain.Document
+	// Activation receives what a deferred install needs for ReportInstalled.
+	Activation *Activation
+}
+
+// Activation records when a core was activated and whether it replaced one.
+type Activation struct {
+	At          time.Time
+	HadPrevious bool
+}
+
+// ReportInstalled does what a prebuilt install does after its commit: it
+// refreshes an existing Teamup-owned OpenCode plugin from the new core and
+// reports connectors still running an older build (install.md §9 rule 5).
+// A deferred install calls it once the new toolchain record is durable.
+func ReportInstalled(out io.Writer, projectRoot string, activation Activation) {
+	target := filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core")
+	refreshOpenCodePlugin(out, projectRoot, target)
+	if activation.HadPrevious {
+		reportStaleConnectors(out, "/proc", target, activation.At)
+	}
 }
 
 // Run accepts the source-checkout installer argument shape. The standalone
@@ -258,6 +278,9 @@ func Install(options Options) error {
 	}
 	if options.DeferredDocument != nil {
 		options.DeferredDocument.Core = core
+		if options.Activation != nil {
+			*options.Activation = Activation{At: activated, HadPrevious: oldExists}
+		}
 		err = nil
 	} else if oldExists {
 		err = toolchain.Update(*projectRoot, func(doc *toolchain.Document) error { doc.Core = core; return nil })
