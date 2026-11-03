@@ -91,12 +91,17 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);d.close();s.close()`, r.nativeHom
 		f.must("worker", "stop", r.member, "--json")
 		r.wait(t, 45*time.Second, func(w map[string]any) bool { return w["state"] == "stopped" }, "cleanup stopped")
 		f.must("worker", "remove", r.member, "--yes", "--conversation", "delete", "--json")
+		// Removal retains the room member's last worker projection. Wait for
+		// the actual host worker and our native subject to be deleted instead.
 		f.waitFor(60*time.Second, func() bool {
-			res := f.do("GET", "/v1/members/"+r.member, r.owner, nil)
-			var doc map[string]any
-			_ = json.Unmarshal(res.Body, &doc)
-			return res.Status == 404 || doc["worker"] == nil
-		}, "owned worker/native conversation deleted")
+			cmd := exec.Command("python3", "-c", `import sqlite3,glob,sys
+p=glob.glob(sys.argv[1]+'/.teamup/data/host/*.sqlite3');assert len(p)==1
+h=sqlite3.connect('file:'+p[0]+'?mode=ro',uri=True)
+n=sqlite3.connect('file:'+sys.argv[2]+'/.local/share/opencode/opencode.db?mode=ro',uri=True)
+assert h.execute('select count(*) from workers where member_id=?',(sys.argv[3],)).fetchone()[0]==0
+assert n.execute('select count(*) from session_v2 where id=?',(sys.argv[4],)).fetchone()[0]==0`, f.project, r.nativeHome, r.member, r.subject)
+			return cmd.Run() == nil
+		}, "owned host worker/native conversation deleted")
 	})
 	r.wait(t, 90*time.Second, func(w map[string]any) bool { return w["state"] == "running" }, "signed-in online worker")
 	// The native subject is immutable across the offline/recovery path.
@@ -226,4 +231,5 @@ c=sqlite3.connect(sys.argv[1]+'/.local/share/opencode/opencode.db');c.execute('d
 	if w["reason"] != "Sign in to OpenCode on this machine, then press Start." {
 		t.Fatalf("B-1 exact sign-in text: %v", w)
 	}
+	t.Log("A-3 behavior oracle passed: Needs you and exact sign-in reason; cleanup follows")
 }
