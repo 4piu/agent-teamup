@@ -278,7 +278,16 @@ func (c *Controller) request(ctx context.Context, operation string, body map[str
 		if outcome.err != nil {
 			return outcome, session, &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "control response was lost", OutcomeUnknown: true, Cause: outcome.err}
 		}
-		if c.currentSessionID() != session {
+		// The first session a process announces is its identity, not a
+		// change: a request written before any ID existed (the model-free
+		// probe, a new worker's first request) sees the project's hooks
+		// announce it. Only a different ID from one already held is a change;
+		// accept already fails the stream for that, and this stays the
+		// request's own check.
+		current := c.currentSessionID()
+		if session == "" {
+			session = current
+		} else if current != session {
 			return outcome, session, &ControllerError{Kind: ErrorProtocol, Operation: operation, Message: "the session changed during the request", OutcomeUnknown: true}
 		}
 		return outcome, session, nil

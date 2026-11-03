@@ -48,6 +48,16 @@ func (w *gatedWriter) Close() error { return nil }
 // idle.
 func newScriptedClaude(t *testing.T) *scriptedClaude {
 	t.Helper()
+	scripted := newUnstartedClaude(t)
+	scripted.answer(t, `{"type":"system","subtype":"init","session_id":"`+scriptedSession+`","model":"claude-haiku-4-5-20251001"}`)
+	waitFor(t, func() bool { return scripted.Activity() == ActivityIdle })
+	return scripted
+}
+
+// newUnstartedClaude starts a controller on pipes before Claude has announced
+// any session, as a model-free probe or a new worker's process is.
+func newUnstartedClaude(t *testing.T) *scriptedClaude {
+	t.Helper()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	input := &gatedWriter{open: make(chan struct{}), to: inputWriter}
@@ -72,8 +82,6 @@ func newScriptedClaude(t *testing.T) *scriptedClaude {
 		_ = outputWriter.Close()
 		_ = inputReader.Close()
 	})
-	scripted.answer(t, `{"type":"system","subtype":"init","session_id":"`+scriptedSession+`","model":"claude-haiku-4-5-20251001"}`)
-	waitFor(t, func() bool { return controller.Activity() == ActivityIdle })
 	return scripted
 }
 
