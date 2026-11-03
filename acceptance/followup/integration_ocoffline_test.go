@@ -185,7 +185,7 @@ func TestIntegrationOCOfflineSignedRecovery(t *testing.T) {
 		o := &ownOC{f: r.f, operator: r.owner, member: r.member}
 		r.f.waitFor(45*time.Second, func() bool { return o.seen(m.ID) }, "normal addressed mail Seen")
 		r.wait(t, 90*time.Second, func(w map[string]any) bool { return w["state"] == "running" && w["sub_state"] == "idle" }, "one normal message completes")
-		cmd := exec.Command("/usr/bin/opencode", "session", "export", "--standalone", "--sanitize", r.subject)
+		cmd := exec.Command("/usr/bin/opencode", "session", "export", "--standalone", r.subject)
 		cmd.Dir = r.f.project
 		cmd.Env = append(append([]string{}, r.f.env...), "HOME="+r.nativeHome, "XDG_DATA_HOME="+filepath.Join(r.nativeHome, ".local/share"), "XDG_CONFIG_HOME="+filepath.Join(r.nativeHome, ".config"), "XDG_STATE_HOME="+filepath.Join(r.nativeHome, ".local/state"))
 		out, err := cmd.Output()
@@ -208,11 +208,31 @@ func TestIntegrationOCOfflineSignedRecovery(t *testing.T) {
 				count++
 			}
 		}
+		// Count our unique marker before sanitization: --sanitize redacts
+		// transcript text. Retain only identities/counts, never raw contents.
+		evidence := map[string]any{"subject": history.Info.ID, "marker_user_copies": count, "message_count": len(history.Messages)}
+		cmd.Args = append(cmd.Args[:len(cmd.Args)-1], "--sanitize", r.subject)
+		sanitized, sanitizeErr := cmd.Output()
+		var safeHistory struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		if sanitizeErr != nil || json.Unmarshal(sanitized, &safeHistory) != nil {
+			t.Fatal("sanitized evidence comparison failed")
+		}
+		safeCount := 0
+		for _, m := range safeHistory.Messages {
+			raw, _ := json.Marshal(m)
+			if m["type"] == "user" && strings.Contains(string(raw), marker) {
+				safeCount++
+			}
+		}
+		evidence["sanitized_marker_user_copies"] = safeCount
+		proof, _ := json.MarshalIndent(evidence, "", "  ")
+		if err := os.WriteFile(filepath.Join(r.f.root, "owned-history.json"), proof, 0600); err != nil {
+			t.Fatal(err)
+		}
 		if count != 1 {
 			t.Fatalf("B-3 normal message lands once: native user copies=%d", count)
-		}
-		if err := os.WriteFile(filepath.Join(r.f.root, "owned-history.json"), out, 0600); err != nil {
-			t.Fatal(err)
 		}
 	})
 }
