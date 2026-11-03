@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -96,11 +97,35 @@ func runSelfUpdate(args []string) error {
 	if err := os.Chmod(name, 0o755); err != nil {
 		return err
 	}
+	if err := checkBuiltLauncher(name); err != nil {
+		return err
+	}
 	if err := os.Rename(name, target); err != nil {
 		return err
 	}
 	if !pathContains(filepath.Dir(target)) {
 		_, _ = fmt.Fprintln(os.Stdout, "Add ~/.local/bin to your PATH to run teamup from anywhere.")
+	}
+	return nil
+}
+
+// checkBuiltLauncher refuses a build that doesn't run as the teamup launcher,
+// so a broken build never replaces the working one (install.md §4 rule 3).
+func checkBuiltLauncher(path string) error {
+	broken := errors.New("self-update: the built launcher doesn't run.")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "version", "--json").Output()
+	if err != nil {
+		return broken
+	}
+	var info struct {
+		Manager struct {
+			Name string `json:"name"`
+		} `json:"manager"`
+	}
+	if json.Unmarshal(out, &info) != nil || info.Manager.Name != "teamup" {
+		return broken
 	}
 	return nil
 }
