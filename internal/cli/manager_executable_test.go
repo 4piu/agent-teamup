@@ -9,6 +9,7 @@ import (
 func TestConnectorManagerExecutableSelectsExternalDevManagerOrPATH(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", "")
+	t.Setenv("PATH", t.TempDir())
 	if got, err := connectorManagerExecutable(root); err != nil || got != "teamup" {
 		t.Fatalf("PATH fallback = %q, %v", got, err)
 	}

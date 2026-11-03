@@ -145,8 +145,10 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		if cwd, err := os.Getwd(); err == nil {
 			if selected, err := project.Discover(context.Background(), cwd); err == nil {
 				if path, err := connectorManagerExecutable(selected.Root); err == nil {
-					if absolute, err := filepath.Abs(path); err == nil {
-						_, _ = fmt.Fprintf(stdout, "Setup files point to %s.\n", absolute)
+					if !filepath.IsAbs(path) {
+						_, _ = fmt.Fprintln(stdout, "Setup files point to teamup on PATH.")
+					} else {
+						_, _ = fmt.Fprintf(stdout, "Setup files point to %s.\n", path)
 					}
 				}
 			}

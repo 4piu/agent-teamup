@@ -4,15 +4,22 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 )
 
 // connectorManagerExecutable selects the stable project-aware launcher for
 // harness config. The manager passes its own path when delegating to core;
-// direct core invocation uses the ordinary PATH command.
+// direct core invocation resolves teamup on PATH to its absolute path and,
+// when there is none, falls back to the bare command name.
 func connectorManagerExecutable(projectRoot string) (string, error) {
 	selected := os.Getenv("TEAMUP_MANAGER_EXECUTABLE")
 	if selected == "" {
+		if found, err := exec.LookPath("teamup"); err == nil {
+			if absolute, err := filepath.Abs(found); err == nil {
+				return absolute, nil
+			}
+		}
 		return "teamup", nil
 	}
 	if !filepath.IsAbs(selected) || filepath.Clean(selected) != selected {
