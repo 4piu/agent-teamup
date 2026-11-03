@@ -36,7 +36,16 @@ type titleRoom struct {
 }
 
 func (r *titleRoom) PutHostReport(_ context.Context, report teamup.HostCapabilityReport) error {
-	r.received <- report
+	// Capture bytes as an HTTP peer would, rather than retaining mutable slices.
+	body, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	var captured teamup.HostCapabilityReport
+	if err := json.Unmarshal(body, &captured); err != nil {
+		return err
+	}
+	r.received <- captured
 	if r.validate != nil {
 		return r.validate(report)
 	}
@@ -84,7 +93,7 @@ func TestCandidateOwnerPreviewThroughCodexAndCommittedSchema(t *testing.T) {
 	report := receive(t, room.received)
 	cancel()
 	err := receive(t, done)
-	if err != nil {
+	if err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatalf("host stopped on owner-shaped preview: %v", err)
 	}
 	if err = room.validate(report); err != nil {
@@ -123,7 +132,7 @@ func TestCandidateDisplayNormalizationAndIdentityBounds(t *testing.T) {
 			report := receive(t, room.received)
 			cancel()
 			err := receive(t, done)
-			if err != nil {
+			if err != nil && !errors.Is(err, context.Canceled) {
 				t.Fatalf("host stopped: %v", err)
 			}
 			got := report.Adapters[0].Candidates
@@ -144,7 +153,10 @@ func (b *titleLog) text() string                { b.Lock(); defer b.Unlock(); re
 
 func TestCandidateRefusalDoesNotStopHostAndRetriesNextHeartbeat(t *testing.T) {
 	b, base, _ := serviceFixture(t)
-	app := &availabilityApp{id: "claude-stream-json", model: "keep-model", candidates: []adapter.Candidate{{Conversation: "native", Folder: "/folder", Title: "normal"}}}
+	app := &availabilityApp{id: "claude-stream-json", model: "keep-model", candidates: []adapter.Candidate{
+		{Conversation: "native", Folder: "/folder", Title: "normal"},
+		{Conversation: "bad-folder", Folder: strings.Repeat("x", 4097)},
+	}}
 	var logs titleLog
 	old := log.Writer()
 	log.SetOutput(&logs)
@@ -181,5 +193,8 @@ func TestCandidateRefusalDoesNotStopHostAndRetriesNextHeartbeat(t *testing.T) {
 	want := "Claude Code's conversation list was refused: adapters.0.candidates.0.title is invalid. Adding existing Claude Code conversations is unavailable until it works."
 	if !strings.Contains(logs.text(), want) {
 		t.Fatalf("missing diagnostic: %s", logs.text())
+	}
+	if count := strings.Count(logs.text(), "Left out Claude Code conversation bad-folder…: its folder is too long."); count != 1 {
+		t.Fatalf("omission diagnostic count = %d, want once per host start: %s", count, logs.text())
 	}
 }
