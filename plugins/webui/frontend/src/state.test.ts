@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts, unreadFor} from "./composition";
-import {goneText, lostStreamText, serverText, unreachableText} from "./failure";
-import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, userRetryFeedbackMinimumMilliseconds, type EventSourceLike, type RoomTransport} from "./state";
+import {goneText, serverText, unreachableText} from "./failure";
+import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
 import type {SeenResponse, InboxPage, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
 import {batch} from "./question-fixtures";
 
@@ -211,8 +211,8 @@ describe("RoomController synchronization", () => {
     const old = transport.sources[0];
     old.emit("live.snapshot", live("live-old"));
     old.onerror?.();
-    // A dropped stream reconnects quietly before it is shown as disconnected.
-    expect(controller.current().connection).toBe("reconnecting");
+    // Every loss is shown immediately while reconnecting from the cursor.
+    expect(controller.current().connection).toBe("lost");
     expect(controller.current().error).toBeUndefined();
     expect(transport.timers[0].delay).toBe(250);
     transport.runTimer(0);
@@ -335,18 +335,17 @@ describe("RoomController synchronization", () => {
     expect(source.closed).toBe(true); expect(transport.timers).toHaveLength(1); controller.stop();
   });
 
-  it("marks a reconnect's history as a resync, never as a live arrival", async () => {
+  it("marks an activation refresh as a resync, never as a live arrival", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(2), page(1), snapshot(5), page(4)];
     const controller = new RoomController(transport);
     await controller.start();
     expect(controller.current().messageChange?.reason).toBe("resync");
     const first = controller.current().messageChange!.serial;
-    const retry = controller.retryConnection();
+    const refresh = controller.refreshAfterActivation();
     await settle();
     transport.sources.at(-1)!.onopen?.();
-    transport.runTimer(0);
-    await retry;
+    await refresh;
     expect(controller.current().messages[0].id).toBe("msg_4");
     expect(controller.current().messageChange?.reason).toBe("resync");
     expect(controller.current().messageChange!.serial).toBeGreaterThan(first);
@@ -490,7 +489,7 @@ describe("RoomController synchronization", () => {
     expect(controller.current().connection).toBe("connected");
   });
 
-  it("shows disconnected only after three failed reconnect attempts, and stays so until connected", async () => {
+  it("keeps the loss state through backoff attempts until a stream opens", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(3), page(2)];
     const controller = new RoomController(transport);
@@ -500,88 +499,34 @@ describe("RoomController synchronization", () => {
     // is answered the third time.
     transport.responses = [new TypeError("Failed to fetch"), new TypeError("Failed to fetch"), {}];
     transport.sources[0].onerror?.();
-    expect(controller.current().connection).toBe("reconnecting");
+    expect(controller.current().connection).toBe("lost");
     for (const index of [0, 1]) {
       transport.runTimer(index); await settle();
       transport.sources.at(-1)!.onerror?.();
-      expect(controller.current().connection).toBe("reconnecting");
+      expect(controller.current().connection).toBe("lost");
     }
     transport.runTimer(2); await settle();
     transport.sources.at(-1)!.onerror?.();
-    expect(controller.current().connection).toBe("disconnected");
-    expect(controller.current().userRetryFailed).toBeUndefined();
-    expect(controller.current().connectionIssue).toBe("unreachable");
+    expect(controller.current().connection).toBe("lost");
     transport.runTimer(3); await settle();
     // The next attempt does not flip back to reconnecting while it runs.
-    expect(controller.current().connection).toBe("disconnected");
+    expect(controller.current().connection).toBe("lost");
     transport.sources.at(-1)!.onopen?.();
     expect(controller.current().connection).toBe("connected");
   });
 
-  it("Retry on the disconnected notice reconnects now, without waiting for the next backoff, and clears the pending retry", async () => {
-    const transport = new FakeTransport();
-    transport.responses = [snapshot(3), page(2)];
-    const controller = new RoomController(transport);
-    await controller.start();
-    transport.sources[0].emit("live.snapshot", live());
-    transport.sources[0].onerror?.();
-    for (const index of [0, 1, 2]) { transport.runTimer(index); await settle(); transport.sources.at(-1)!.onerror?.(); }
-    expect(controller.current().connection).toBe("disconnected");
-    const timers = transport.timers.length, opened = transport.sources.length;
-    transport.responses = [snapshot(5), page(4)];
-    const retry = controller.retryConnection();
-    await settle();
-    // It read again at once, opened a new stream, and left no stale retry timer behind.
-    expect(transport.sources.length).toBe(opened + 1);
-    expect(controller.current().connection).toBe("disconnected");
-    expect(controller.current().retrying).toBe(true);
-    transport.sources.at(-1)!.emit("live.snapshot", live());
-    transport.runTimer(timers);
-    await retry;
+  it("keeps one automatic reconnect attempt when the closed stream reports another error", async () => {
+    const transport = new FakeTransport(); transport.responses = [snapshot(3), page(2)];
+    const controller = new RoomController(transport); await controller.start();
+    const source = transport.sources[0]; source.onopen?.();
+    source.onerror?.(); source.onerror?.();
+    expect(transport.timers.filter(timer => !timer.cancelled)).toHaveLength(1);
+    transport.runTimer(0); await settle();
+    expect(transport.sources).toHaveLength(2);
+    expect(controller.current().connection).toBe("lost");
+    transport.sources[1].onopen?.();
     expect(controller.current().connection).toBe("connected");
-    expect(controller.current().retrying).toBe(false);
-    expect(transport.timers.length).toBeGreaterThanOrEqual(timers);
-  });
-
-  it("deduplicates a pending user retry until the first live snapshot", async () => {
-    const transport = new FakeTransport();
-    transport.responses = [snapshot(3), page(2)];
-    const controller = new RoomController(transport);
-    const first = controller.retryConnection(), second = controller.retryConnection();
-    expect(second).toBe(first);
-    await settle();
-    expect(transport.requests.filter((path) => path === "/api/v1/snapshot")).toHaveLength(1);
-    expect(transport.sources).toHaveLength(1);
-    transport.sources[0].emit("live.snapshot", live());
-    transport.runTimer(0);
-    await Promise.all([first, second]);
-    expect(controller.current().connection).toBe("connected");
-  });
-
-  it("C-16 keeps an immediate user-retry failure pending for the visible-feedback minimum, then identifies the failed Retry", async () => {
-    const transport = new FakeTransport();
-    transport.responses = [new TypeError("room down")];
-    const controller = new RoomController(transport);
-
-    const retry = controller.retryConnection();
-    await settle();
-
-    expect(userRetryFeedbackMinimumMilliseconds).toBe(1_000);
-    expect(transport.timers[0].delay).toBe(userRetryFeedbackMinimumMilliseconds);
-    expect(controller.current()).toMatchObject({connection: "disconnected", retrying: true, connectionIssue: "unreachable"});
-    expect(controller.current().userRetryFailed).toBeUndefined();
-
-    transport.runTimer(0);
-    await retry;
-
-    expect(controller.current()).toMatchObject({connection: "disconnected", retrying: false, connectionIssue: "unreachable", userRetryFailed: true});
-
-    transport.responses = [new TypeError("room still down")];
-    transport.runTimer(1);
-    await settle();
-
-    expect(controller.current()).toMatchObject({connection: "disconnected", retrying: false, connectionIssue: "unreachable"});
-    expect(controller.current().userRetryFailed).toBeUndefined();
+    controller.stop();
   });
 
   it("accepts any event as the first frame of a resumed stream (A8)", async () => {
@@ -590,7 +535,7 @@ describe("RoomController synchronization", () => {
     const controller = new RoomController(transport);
     await controller.start();
     transport.sources[0].emit("live.member", snapshot(1).members[0]);
-    expect(controller.current().connection).not.toBe("disconnected");
+    expect(controller.current().connection).not.toBe("lost");
     expect(controller.current().error).toBeUndefined();
     expect(transport.timers).toHaveLength(0);
   });
@@ -610,12 +555,12 @@ describe("RoomController synchronization", () => {
     await settle();
     expect(transport.timers[1].cancelled).toBe(true);
     expect(transport.timers).toHaveLength(3);
-    expect(controller.current().connection).toBe("reconnecting");
+    expect(controller.current().connection).toBe("lost");
 
-    transport.responses = [snapshot(5), page(4)];
     transport.runTimer(2);
     await settle();
-    expect(transport.requests).toContain("/api/v1/events?after_sequence=5");
+    expect(transport.requests).toContain("/api/v1/events?after_sequence=4");
+    expect(controller.current().messages[0].id).toBe("msg_2");
   });
 
   it("ignores a failed older-page request after channel navigation", async () => {
@@ -645,7 +590,7 @@ describe("RoomController synchronization", () => {
     const controller = new RoomController(transport);
     await controller.start();
     transport.sources[0].emit("live.snapshot", live());
-    void controller.retryConnection();
+    void controller.refreshAfterActivation();
     await settle();
 
     await controller.selectChannel("chn_build");
@@ -656,7 +601,8 @@ describe("RoomController synchronization", () => {
 
     expect(controller.current().selectedChannelID).toBe("chn_build");
     expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_build&at_or_before_sequence=3&limit=40");
-    expect(transport.requests).toContain("/api/v1/events?after_sequence=3");
+    expect(transport.sources).toHaveLength(1);
+    expect(transport.requests).toContain("/api/v1/events?after_sequence=1");
   });
 });
 
@@ -888,14 +834,14 @@ describe("canonical member updates and view-scoped submission",()=>{
     expect(controller.current().live?.members).toEqual([changed]);
     // The removed flat status shape is refused like the older live encoding.
     transport.sources[0].emit("live.member",{...member,activity:undefined,status:"busy"});
-    expect(controller.current().connection).toBe("disconnected");
+    expect(controller.current().connection).toBe("lost");
   });
   it("rejects the removed live member encoding",async()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(2),page(1)];
     const controller=new RoomController(transport);await controller.start();
     transport.sources[0].emit("live.snapshot",live());
     transport.sources[0].emit("live.member",{member_id:"mem_agent",online:true});
-    expect(controller.current().connection).toBe("disconnected");
+    expect(controller.current().connection).toBe("lost");
   });
   it("lets a new view send and never appends a late result into that channel",async()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(2),page(1),{messages:[],has_more:false}];
@@ -1513,14 +1459,14 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     expect(readers(controller,"msg_1")).toEqual(["mem_agent","mem_peer"]);
   });
 
-  it("shows the current read state after a reconnect",async()=>{
+  it("shows the current read state after an activation refresh",async()=>{
     const transport=new FakeTransport();
     transport.responses=[snapshot(2),history(tracked("msg_1",2,[["mem_agent","unseen"],["mem_peer","unseen"]])),
       snapshot(5),history(tracked("msg_1",2,[["mem_agent","seen"],["mem_peer","unseen"]]))];
     const controller=new RoomController(transport);await controller.start();
     transport.sources[0].emit("live.snapshot",live());
-    void controller.retryConnection();await settle();
-    expect(transport.requests).toContain("/api/v1/events?after_sequence=5");
+    void controller.refreshAfterActivation();await settle();
+    expect(transport.sources).toHaveLength(1);
     expect(readers(controller,"msg_1")).toEqual(["mem_agent"]);
     expect(unreadFor(controller.current().messages[0], "mem_peer")).toBe(true);
   });
@@ -1872,7 +1818,6 @@ describe("W-6 connection behavior", () => {
     transport.sources[1].onopen?.();
     expect(controller.current().connection).toBe("connected");
     expect(controller.current().error).toBeUndefined();
-    expect(controller.current().connectionIssue).toBeUndefined();
   });
 
   it("replaces the view only on a cursor_reset snapshot, in one render with no empty state in between", async () => {
@@ -2051,13 +1996,18 @@ describe("W-6 connection behavior", () => {
 
 
 describe("UIFIX automatic loss recovery", () => {
-  it("keeps the view and cursor after an invalid frame and resumes without a snapshot reread", async () => {
+  it.each([
+    ["live.snapshot", {invalid: true}],
+    ["durable.cursor", {through_sequence: "invalid"}],
+    ["durable.event", {sequence: 7, event_type: "worker.state", resource_type: "host"}],
+    ["connection.closed", null]
+  ])("keeps the view and cursor after invalid %s and resumes without a snapshot reread", async (kind, frame) => {
     const transport = new FakeTransport(); transport.responses = [snapshot(4), page(3)];
     const controller = new RoomController(transport); await controller.start();
     const source = transport.sources[0]; source.onopen?.();
     source.emit("durable.cursor", {through_sequence: 6});
     const messages = controller.current().messages;
-    source.emit("live.snapshot", {invalid: true});
+    source.emit(kind, frame);
     expect(controller.current().connection).toBe("lost");
     expect(controller.current().error).toBeUndefined();
     expect(controller.current().messages).toBe(messages);

@@ -1,4 +1,4 @@
-export type ConnectionState = "connecting" | "connected" | "reconnecting" | "disconnected";
+export type ConnectionState = "connecting" | "connected" | "lost" | "terminal";
 export type HumanStatusState = "available" | "busy" | "away";
 export interface HumanStatus {state: HumanStatusState; automatic: boolean; updated_at: string}
 
@@ -409,15 +409,8 @@ export interface RoomView {
   attachmentRevision?: number;
   connection: ConnectionState;
   error?: string;
-  /** A user-requested reconnect is pending until its replacement stream proves live. */
-  retrying?: boolean;
-  connectionIssue?: "unreachable" | "response";
-  /** The live stream dropped and is being reopened from the tab's cursor; the view is kept. */
-  streamLost?: boolean;
   /** Terminal until the person reloads: the room expects another protocol, or a newer connection replaced this tab. */
   blocked?: "teamup_updated" | "replaced" | "room_too_old";
-  /** The last failed reconnect was explicitly requested by the user. */
-  userRetryFailed?: boolean;
   snapshot?: RoomSnapshot;
   live?: LiveSnapshot;
   selectedChannelID?: string;

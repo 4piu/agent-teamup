@@ -30,7 +30,7 @@ export function MemberRow({member, controller, room, channelName, preload, reord
       <div className="person-head">
         <strong className="person-name" title={member.display_name} data-detect-ignore>{member.display_name}</strong>
         {offline ? <span className="person-badge person-status"><Badge tone={badge.tone} data-historical>{badge.label}</Badge><Badge tone="outline">{member.kind === "agent" && member.mail_paused ? "Host offline · mail paused" : "Host offline"}</Badge></span>
-          : <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Working")} busy={badge.busy}
+          : <Badge tone={badge.tone} dot={presenceOnly || badge.label === "Mail paused" || badge.label.startsWith("Working")} busy={badge.busy}
               className={`person-badge${presenceOnly ? " person-presence-dot" : ""}`} aria-hidden={presenceOnly || undefined}>
               {presenceOnly ? null : badge.label}
             </Badge>}

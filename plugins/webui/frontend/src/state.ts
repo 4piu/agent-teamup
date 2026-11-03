@@ -10,18 +10,14 @@ import {AgentsAfterRestartStore} from "./agents-after-restart";
 import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, QuestionAnswer, QuestionBatch, QuestionBatchPage, QuestionBatchResult} from "./types";
 import {newerBatch, type AnswersPayload} from "./question-batch";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomRequestInit, type RoomTransport} from "./transport";
-import {failureText, lostStreamText, OwnWording} from "./failure";
+import {failureText, OwnWording} from "./failure";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
 
 const historyPageSize = 40;
 const inboxPageSize = 100;
-// Failed reconnect attempts (250, 500, 1000 ms apart) before a lost stream is
-// shown as disconnected.
-const disconnectAfterAttempts = 3;
 const seenBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
-export const userRetryFeedbackMinimumMilliseconds = 1_000;
 function activeChannels(snapshot: RoomSnapshot): Channel[] {
   return snapshot.channels.filter((channel) => channel.status !== "archived" && !channel.archived_at);
 }
@@ -125,7 +121,6 @@ export class RoomController {
   private unreadChannelActive = true;
   private olderRead?: Promise<void>;
   private refreshRead?: Promise<void>;
-  private userRetry?: {generation: number; promise: Promise<void>; resolve: () => void; feedbackElapsed: boolean; timer: number; outcome?: {issue?: RoomView["connectionIssue"]}};
   private inboxStale = false;
   // Background reads that failed while older data stayed on screen, by what was read (AT-144 D1).
   private readonly staleReads = new Map<string, () => Promise<unknown>>();
@@ -190,22 +185,6 @@ export class RoomController {
     return result.human_status;
   }
 
-  /** "Retry" owns one synchronization until its replacement stream proves live. */
-  retryConnection(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
-    if (this.userRetry) return this.userRetry.promise;
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => { resolve = done; });
-    const attempt = {generation: this.generation + 1, promise, resolve, feedbackElapsed: false, timer: -1};
-    attempt.timer = this.transport.later(() => {
-      attempt.feedbackElapsed = true;
-      this.settleUserRetry(attempt);
-    }, userRetryFeedbackMinimumMilliseconds);
-    this.userRetry = attempt;
-    this.patch({retrying: true, error: undefined, connectionIssue: undefined, userRetryFailed: undefined});
-    void this.resynchronize("reconnecting");
-    return promise;
-  }
   async refreshAfterActivation(): Promise<void> {if (!this.stopped) await this.resynchronize("refresh");}
 
   async start(): Promise<void> {
@@ -243,7 +222,7 @@ export class RoomController {
 
   private block(blocked: NonNullable<RoomView["blocked"]>): void {
     if (this.state.blocked || this.stopped) return;
-    this.patch({blocked, connection: "disconnected", error: undefined, connectionIssue: undefined, retrying: false, streamLost: undefined, userRetryFailed: undefined});
+    this.patch({blocked, connection: "terminal", error: undefined});
     this.pendingReset = undefined;
     if (this.acceptedTimer !== undefined) this.transport.cancelLater(this.acceptedTimer);
     this.stop();
@@ -252,7 +231,6 @@ export class RoomController {
   stop(): void {
     this.stopped = true;
     this.generation++;
-    this.finishUserRetry(undefined, true);
     this.source?.close();
     if (this.retryTimer !== undefined) this.transport.cancelLater(this.retryTimer);
     if (this.refetchTimer !== undefined) this.transport.cancelLater(this.refetchTimer);
@@ -548,9 +526,8 @@ export class RoomController {
   /**
    * Re-reads the room and reopens the stream. "refresh" re-reads after a
    * change (an event, or this view's own action) and leaves the shown
-   * connection as it is: a refresh is not a reconnect. A reconnect after a
-   * failure never turns "disconnected" back into "reconnecting"; only the
-   * stream's live snapshot reports "connected" again.
+   * connection as it is: a refresh is not a reconnect. A loss stays visible
+   * until a stream opens.
    */
   private resynchronize(connection: ConnectionState | "refresh", reason: "live" | "resync" = "resync"): Promise<void> {
     const reading = this.readSynchronization(connection, reason);
@@ -579,10 +556,9 @@ export class RoomController {
     // beside it, and events arriving meanwhile schedule another refresh.
     // Closing and reopening a healthy stream on every change exposed
     // forwarded connections (SSH, VS Code Remote) to avoidable reconnect
-    // failures, shown as a flashing "disconnected".
+    // failures.
     const keepStream = connection === "refresh" && this.source !== undefined && this.state.connection === "connected";
     const generation = keepStream ? this.generation : ++this.generation;
-    if (this.userRetry && this.userRetry.generation !== generation) this.finishUserRetry(undefined, true);
     if (!keepStream) {
       this.source?.close();
       this.source = undefined;
@@ -590,8 +566,7 @@ export class RoomController {
     const refresh = ++this.refreshRequest;
     const stale = () => generation !== this.generation || refresh !== this.refreshRequest || this.stopped;
     const channelRequest = ++this.channelRequest;
-    if (connection !== "refresh") this.patch({userRetryFailed: undefined});
-    if (connection !== "refresh" && !(connection === "reconnecting" && this.state.connection === "disconnected")) this.patch({connection, error: undefined});
+    if (connection !== "refresh") this.patch({connection, error: undefined});
     try {
       const snapshot = await this.transport.fetchJSON<RoomSnapshot>("/api/v1/snapshot");
       if (!validLiveSnapshot(snapshot.live) || !Array.isArray(snapshot.members) || !snapshot.members.every(validLiveMember)) throw new Error("The room snapshot uses an unsupported member contract.");
@@ -623,7 +598,6 @@ export class RoomController {
         this.pendingReset = undefined;
         this.durableCursor = Math.max(this.durableCursor, reset.cursor);
         this.patch({snapshot, live: reset.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
-        this.finishUserRetry(generation);
       } else if (keepStream) {
         // The open stream owns the durable cursor and the live member state;
         // a snapshot read beside it may be older than what it delivered.
@@ -656,13 +630,10 @@ export class RoomController {
       void this.refreshInbox();
     } catch (error) {
       if (stale()) return;
+      console.warn("Teamup room synchronization failed:", error);
       if (keepStream) { this.recoverStream(generation); return; }
-      if (this.userRetry?.generation === generation) {
-        console.warn("Teamup reconnect failed", error);
-        this.failUserRetry(generation, connectionIssue(error));
-      }
-      this.reportLost(describeError(error), connectionIssue(error));
-      this.scheduleReconnect(generation);
+      this.reportLost();
+      this.scheduleReconnect(generation, this.state.snapshot !== undefined);
     }
   }
 
@@ -836,7 +807,7 @@ export class RoomController {
       if (!opened) {
         // R-34: retry precisely the reads that failed, once for this stream opening.
         // Keep failed keys until their own success; a failed retry remains visible.
-        const recoveringLoss = this.state.streamLost === true;
+        const recoveringLoss = this.state.connection === "lost";
         const failed = recoveringLoss ? [...this.staleReads.values()] : [];
         const retryOpen = recoveringLoss && this.staleReads.has("worker:open");
         for (const retry of failed) void retry().catch(() => undefined);
@@ -844,15 +815,15 @@ export class RoomController {
       }
       opened = true;
       this.retry = 0;
-      this.patch({connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
+      this.patch({connection: "connected", error: undefined});
       void this.resendReadMarks();
-      this.finishUserRetry(generation);
     };
     source.addEventListener("connection.closed", (event) => {
       if (!current()) return;
       try {
         if (parseEvent<{reason?: unknown}>(event).reason === "replaced") this.block("replaced");
-      } catch { /* an unreadable close is a plain loss, handled by the stream error that follows */ }
+        else this.recoverStream(generation, "The room sent an unsupported close event.");
+      } catch { this.recoverStream(generation, "The room sent an invalid close event."); }
     });
     source.addEventListener("live.snapshot", (event) => {
       if (!current() || !requireSnapshotFirst("live.snapshot")) return;
@@ -867,16 +838,14 @@ export class RoomController {
           // The room could not replay from this tab's cursor: the view is replaced as one step when the room has been re-read.
           if (!Number.isSafeInteger(live.cursor)) throw new Error();
           this.pendingReset = {live, cursor: live.cursor!};
-          this.patch({connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
+          this.patch({connection: "connected", error: undefined});
           void this.resendReadMarks();
           void this.resynchronize("refresh");
           return;
         }
-        this.patch({live, connection: "connected", error: undefined, connectionIssue: undefined, userRetryFailed: undefined, streamLost: undefined});
+        this.patch({live, connection: "connected", error: undefined});
         void this.resendReadMarks();
-        this.finishUserRetry(generation);
       } catch {
-        this.failUserRetry(generation, "response");
         this.recoverStream(generation, "The room sent an invalid live snapshot.");
       }
     });
@@ -888,7 +857,7 @@ export class RoomController {
         const pending = this.workerMemberReads.get(member.id); if (pending) pending.retired = true;
         this.patch({live: replaceLiveMember(this.state.live, member)});
       }
-      catch { this.failUserRetry(generation, "response"); this.recoverStream(generation, "The room sent an invalid member update."); }
+      catch { this.recoverStream(generation, "The room sent an invalid member update."); }
     });
     source.addEventListener("live.runtime", (event) => {
       if (!current() || !requireSnapshotFirst("live.runtime") || !this.state.live) return;
@@ -897,10 +866,11 @@ export class RoomController {
         if (typeof runtime !== "object" || runtime === null || typeof runtime.state !== "string") throw new Error();
         this.patch({live: {...this.state.live, runtime}});
       }
-      catch { this.failUserRetry(generation, "response"); this.recoverStream(generation, "The room sent an invalid runtime update."); }
+      catch { this.recoverStream(generation, "The room sent an invalid runtime update."); }
     });
     source.addEventListener("durable.event", (event) => {
       if (!current() || !requireSnapshotFirst("durable.event")) return;
+      const cursor = this.durableCursor;
       try {
         const document = parseEvent<{sequence: number; event_type?: string; resource_type?: string; resource_id?: string; resource_revision?:number;correlation_id?:string}>(event);
         if (!Number.isSafeInteger(document.sequence) || document.sequence < this.durableCursor) throw new Error();
@@ -935,7 +905,7 @@ export class RoomController {
         else if (document.event_type === "message.read_state.updated" && document.resource_type === "message" &&
           typeof document.resource_id === "string" && document.resource_id.length > 0) this.scheduleReadStateRefetch(generation, document.resource_id);
         else this.scheduleAuthoritativeRefetch(generation);
-      } catch { this.recoverStream(generation, "The room sent an invalid durable event."); }
+      } catch { this.durableCursor = cursor; this.recoverStream(generation, "The room sent an invalid durable event."); }
     });
     source.addEventListener("durable.cursor", (event) => {
       if (!current() || !requireSnapshotFirst("durable.cursor")) return;
@@ -950,35 +920,10 @@ export class RoomController {
     };
     source.onerror = () => {
       if (current()) {
-        if (!opened) this.failUserRetry(generation, "unreachable");
         // A resumed stream that never opened may be the room refusing this page, which an EventSource can't read (A16).
         this.recoverStream(generation, undefined, resumed && !opened);
       }
     };
-  }
-
-  private finishUserRetry(generation?: number, force = false): void {
-    const attempt = this.userRetry;
-    if (!attempt || (generation !== undefined && attempt.generation !== generation)) return;
-    attempt.outcome = {};
-    if (force) attempt.feedbackElapsed = true;
-    this.settleUserRetry(attempt);
-  }
-
-  private settleUserRetry(attempt: NonNullable<RoomController["userRetry"]>): void {
-    if (this.userRetry !== attempt || !attempt.feedbackElapsed || !attempt.outcome) return;
-    this.transport.cancelLater(attempt.timer);
-    this.userRetry = undefined;
-    attempt.resolve();
-    if (!this.stopped) this.patch({retrying: false, connectionIssue: attempt.outcome.issue, userRetryFailed: attempt.outcome.issue !== undefined});
-  }
-
-  private failUserRetry(generation: number, issue: RoomView["connectionIssue"]): void {
-    const attempt = this.userRetry;
-    if (attempt?.generation !== generation) return;
-    attempt.outcome = {issue};
-    this.patch({connection: "disconnected"});
-    this.settleUserRetry(attempt);
   }
 
   private recoverStream(generation: number, error?: string, probeFirst = false): void {
@@ -986,24 +931,15 @@ export class RoomController {
     this.source?.close();
 
     this.source = undefined;
-    // A room that sent something invalid is reported at once; a dropped
-    // stream is reported only if reconnecting keeps failing.
     this.pendingReset = undefined;
-    if (error) { console.warn("Teamup room stream:", error); this.patch({connection: "disconnected", error: lostStreamText, connectionIssue: "response"}); }
-    else { this.reportLost(undefined, "unreachable"); this.patch({streamLost: true}); }
-    // A dropped stream keeps the view and reopens from its cursor (A9); only a stream that sent something invalid re-reads the room.
-    this.scheduleReconnect(generation, error === undefined && this.state.snapshot !== undefined, probeFirst);
+    if (error) console.warn("Teamup room stream:", error);
+    this.reportLost();
+    // Invalid frames are losses too: retain the last valid cursor and view.
+    this.scheduleReconnect(generation, this.state.snapshot !== undefined, probeFirst);
   }
 
-  /**
-   * A lost stream or a failed re-read. The first attempts to reconnect show
-   * "reconnecting" without an error; only after disconnectAfterAttempts
-   * failed attempts in a row (about two seconds) does the view say
-   * "disconnected" and show why.
-   */
-  private reportLost(error?: string, issue?: RoomView["connectionIssue"]): void {
-    if (this.state.connection === "disconnected" || this.retry >= disconnectAfterAttempts) this.patch({connection: "disconnected", error, connectionIssue: issue});
-    else this.patch({connection: "reconnecting"});
+  private reportLost(): void {
+    this.patch({connection: "lost", error: undefined});
   }
 
   private scheduleReconnect(generation: number, resume = false, probeFirst = false): void {
@@ -1014,7 +950,7 @@ export class RoomController {
       if (generation !== this.generation || this.stopped) return;
       if (resume && probeFirst) void this.resumeAfterGuardedRead(generation);
       else if (resume) this.openEvents(generation, this.durableCursor, true);
-      else void this.resynchronize("reconnecting");
+      else void this.resynchronize("lost");
     }, delay);
   }
 
@@ -1458,10 +1394,6 @@ function readMarkRefused(error: unknown): boolean {
   const answer = error instanceof TransportResponseLostError ? error.cause : error;
   if (!(answer instanceof HTTPError)) return false;
   return (answer.document as {error?: {code?: unknown}} | null | undefined)?.error?.code !== "upstream_unavailable";
-}
-
-function connectionIssue(error: unknown): NonNullable<RoomView["connectionIssue"]> {
-  return error instanceof HTTPError ? "response" : error instanceof TransportResponseLostError || error instanceof TypeError ? "unreachable" : "response";
 }
 
 /** Receipt transitions are monotone: Seen is immutable, and Replied wins. */

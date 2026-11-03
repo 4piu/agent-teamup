@@ -26,7 +26,7 @@ it("IBF X-11 the historical card shows presence once and keeps a dot badge",()=>
  expect(node.textContent?.match(/Offline/g)).toHaveLength(1);
  expect(node.querySelector('.person-presence-dot[aria-hidden="true"]')).not.toBeNull();
 });
-it.each(["reconnecting","disconnected"] as const)("IBF X-13 own profile is Offline during %s",connection=>{
+it.each(["connecting","lost","terminal"] as const)("IBF X-13 own profile is Offline during %s",connection=>{
  const node=dom(renderToStaticMarkup(<HumanProfile connection={connection} member={{...member,kind:"human",presence:"online",human_status:{state:"available",automatic:false,updated_at:"2026-10-30T00:00:00Z"}}} choices={{minutes:10,set:()=>{},choose:async()=>{},changing:false}}/>));
  expect(node.querySelector('.profile-label small')?.textContent).toBe("Offline");
  expect(node.querySelector('.declared-status-dot')?.getAttribute('data-status')).toBe("offline");

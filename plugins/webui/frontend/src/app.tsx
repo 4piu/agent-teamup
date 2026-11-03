@@ -214,10 +214,8 @@ export function App({controller, browserAccess}: AppProps) {
   const historyScroll = useHistoryOnScroll();
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
   // The notices at the top of the main content: in the page flow, never over the composer or the messages (contract UI-2 §5).
-  const lost = room.blocked ? undefined : room.streamLost ? lostStreamText : disconnectedNotice(room);
-  const connectionNotice: StackNotice[] = lost ? [{key: "disconnected", tone: "warning", title: lost,
-    detail: room.streamLost ? undefined : room.retrying ? <Button size="sm" variant="outline" disabled>Retrying…</Button> : room.live?.runtime.state === "stopping" ? undefined : connectionFailureDetail(room),
-    action: room.streamLost || room.retrying ? undefined : {label: "Retry", onClick: () => void controller.retryConnection()}}] : [];
+  const connectionNotice: StackNotice[] = room.connection === "lost" && !room.blocked
+    ? [{key: "connection-lost", tone: "warning", title: lostStreamText}] : [];
   // A terminal refusal (W-6) is the only notice: nothing else is asked of the room until the page is reloaded.
   const blockedNotice: StackNotice[] = room.blocked ? [{key: "blocked", tone: "warning", title: blockedText[room.blocked],
     action: {label: "Reload", onClick: () => {if(room.blocked === "replaced") browserAccess?.forgetTabID();window.location.reload();}}}] : [];
@@ -639,8 +637,8 @@ export function App({controller, browserAccess}: AppProps) {
             if (focused && !button.isConnected && document.activeElement === document.body) scroll.scrollerRef.current?.focus();
           });
         }}>
-          {room.loadingOlder ? "Loading…" : controller.olderError && !lost ? "Retry" : "Load older messages"}
-        </Button>{controller.olderError && !lost && !controller.olderErrorHidden && (!unreadError || unreadError.hidden) && <span className="error" role="alert" title={controller.olderError}>
+          {room.loadingOlder ? "Loading…" : controller.olderError && room.connection === "connected" ? "Retry" : "Load older messages"}
+        </Button>{controller.olderError && room.connection === "connected" && !controller.olderErrorHidden && (!unreadError || unreadError.hidden) && <span className="error" role="alert" title={controller.olderError}>
           Couldn't load older messages.<IconButton icon="close" label="Dismiss history error" onClick={event => {
             const focused = document.activeElement === event.currentTarget;
             controller.dismissOlderError();
@@ -979,20 +977,9 @@ function ChannelRowEdit({name, current, administrator, onEdit}: {name: string; c
     onSelect={() => onEdit(document.activeElement instanceof HTMLElement ? document.activeElement : undefined)}>{pencil}</OverflowActions>;
 }
 
-// A lost connection never proves the room stopped. Say "stopped" only after
-// that event was observed on the live runtime; diagnostics stay in a tooltip.
-export function connectionFailureDetail(room: RoomView): string {
-  if (room.error === lostStreamText) return lostStreamText;
-  if (room.userRetryFailed) return room.connectionIssue === "response" ? "The room still returned an error." : "Still can't reach the room.";
-  return room.connectionIssue === "response" ? "The room returned an error." : "Can't reach the room.";
-}
-
-/**
- * The two notices for a background read or write that failed (AT-144 D1), below the connection notice. They are only hidden while
- * the connection is not live, never forgotten: "Disconnected" already explains the failure, and a resync may clear them.
- */
+/** Ordinary read/write notices wait until the live connection is restored. */
 export function backgroundNotices(room: RoomView, controller: Pick<RoomController, "refreshOutOfDate" | "retryReadMarks">): StackNotice[] {
-  if (room.connection !== "connected" || room.retrying) return [];
+  if (room.connection !== "connected") return [];
   const notices: StackNotice[] = [];
   if (room.outOfDate) notices.push({key: "out-of-date", tone: "warning", title: "Some information may be out of date.",
     action: {label: "Retry", onClick: () => void controller.refreshOutOfDate()}});
@@ -1002,24 +989,11 @@ export function backgroundNotices(room: RoomView, controller: Pick<RoomControlle
   return notices;
 }
 
-export function disconnectedNotice(room: RoomView): string | undefined {
-  if (room.retrying) return "Reconnecting…";
-  if (room.connection !== "disconnected") return undefined;
-  if (room.live?.runtime.state === "stopping") return "The room stopped.";
-  return "Disconnected.";
-}
-
 const blockedText = {teamup_updated: "Teamup was updated. Reload this page.", replaced: "This tab was replaced by a newer one.", room_too_old: roomTooOldText} as const;
 
-// The label shows only while connecting or after a loss; the normal state and a terminal refusal say nothing here (A6 item 4, A9).
+// The hidden label belongs only to the initial connection attempt.
 function connectionLabel(room: RoomView): string {
-  if (room.blocked) return "";
-  switch (room.connection) {
-    case "connected": return "";
-    case "reconnecting": return room.streamLost ? "" : "Reconnecting…";
-    case "disconnected": return "Disconnected";
-    default: return "Connecting…";
-  }
+  return !room.blocked && room.connection === "connecting" ? "Connecting…" : "";
 }
 
 

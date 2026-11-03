@@ -112,13 +112,13 @@ describe("R-41 actual room composer presentation", () => {
     return renderToStaticMarkup(<BrowserStorageProvider store={preferences}><App controller={controller} /></BrowserStorageProvider>);
   };
   it("keeps the reconnecting textbox editable and shows the exact send explanation", () => {
-    const html = render("reconnecting");
+    const html = render("lost");
     expect(html).toContain("Not connected. Your message will be ready to send when the connection is back.");
     expect(html).toMatch(/<textarea[^>]*aria-label="Message"[^>]*>/);
     expect(html).not.toMatch(/<textarea[^>]*(?:readOnly|disabled)=""/);
   });
   it.each(["teamup_updated", "replaced", "room_too_old"] as const)("makes the terminal %s textbox readonly", code => {
-    const html = render("disconnected", code);
+    const html = render("terminal", code);
     expect(html).toMatch(/<textarea[^>]*readOnly=""/);
     expect(html).toContain("Reload");
   });
@@ -223,14 +223,14 @@ describe("R-41 room composer event guards and retained draft", () => {
     await fill("Kept draft");
     const form = text.closest("form")!; const submit = form.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!;
     expect(submit.disabled).toBe(false);
-    await publish({connection: "reconnecting", streamLost: true});
+    await publish({connection: "lost"});
     expect(submit.disabled).toBe(true); expect(text.readOnly).toBe(false);
     await fill("Edited during loss");
     await act(async () => { text.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", ctrlKey: true, bubbles: true, cancelable: true})); form.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})); });
     expect(send).not.toHaveBeenCalled(); expect(text.value).toBe("Edited during loss");
-    await publish({connection: "connected", streamLost: false});
+    await publish({connection: "connected"});
     expect(submit.disabled).toBe(false); expect(text.value).toBe("Edited during loss"); expect(send).not.toHaveBeenCalled();
-    await publish({connection: "disconnected", blocked: "replaced"});
+    await publish({connection: "terminal", blocked: "replaced"});
     expect(text.readOnly).toBe(true); expect(text.disabled).toBe(false);
     await act(async () => text.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", shiftKey: true, bubbles: true, cancelable: true})));
     expect(text.value).toBe("Edited during loss");

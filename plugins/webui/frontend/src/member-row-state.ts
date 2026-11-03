@@ -38,7 +38,7 @@ export function memberBadge(member: Member, pending?: Pick<WorkerCommand, "kind"
         return { ...badge, label: badge.label + (member.mail_paused ? " · mail paused" : "") };
     }
     if (member.presence !== "online")
-        return { label: member.mail_paused ? "Offline · mail paused" : "Offline", tone: "outline" };
+        return { label: member.mail_paused ? "Mail paused" : "Offline", tone: "outline" };
     const activity = member.activity;
     if (!activity || activity.historical)
         return { label: member.mail_paused ? "Unknown · mail paused" : "Unknown", tone: "outline" };

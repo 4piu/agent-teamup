@@ -24,7 +24,7 @@ export function HumanProfile({member, choices, connection}: {member: Member; cho
   useEffect(() => {setBoundary(trigger.current?.closest("#channel-panel") ?? null);}, []);
   const status = member.human_status;
   // R-50: the profile follows the live connection as well as the room report.
-  const lost = connection === "reconnecting" || connection === "disconnected";
+  const lost = connection !== "connected";
   const online = !lost && member.presence === "online";
   return <div className="human-profile">
     <Popover label="Choose your status" side="top" align="start" className="status-popover" collisionBoundary={boundary} open={open} onOpenChange={setOpen}

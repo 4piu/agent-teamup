@@ -2,7 +2,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
 import {memberFacts} from "./member-runtime";
 import {connectorBuildNote} from "./composition";
-import {App, backgroundNotices, connectionFailureDetail, disconnectedNotice, recipientPillIDs} from "./app";
+import {App, backgroundNotices, recipientPillIDs} from "./app";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {WorkerView} from "./worker-commands";
@@ -213,33 +213,10 @@ describe("room shell", () => {
     expect(controller.refreshOutOfDate).toHaveBeenCalledTimes(1);
     expect(controller.retryReadMarks).toHaveBeenCalledTimes(1);
     // While the connection notice explains the trouble, they are hidden; the state that backs them is untouched.
-    for (const connection of ["connecting", "reconnecting", "disconnected"] as const) expect(backgroundNotices({...failed, connection}, controller)).toEqual([]);
-    expect(backgroundNotices({...failed, retrying: true}, controller)).toEqual([]);
+    for (const connection of ["connecting", "lost", "terminal"] as const) expect(backgroundNotices({...failed, connection}, controller)).toEqual([]);
     expect(backgroundNotices({...failed, connection: "connected"}, controller)).toHaveLength(2);
     const retrying = backgroundNotices({...base, readMarks: {reason: "x", retrying: true}}, controller);
     expect(retrying[0]).toMatchObject({detail: "Trying again…", action: undefined});
-  });
-
-  it("names a dropped live connection in its own words (AT-144 D4)", () => {
-    const base: RoomView = {connection: "disconnected", messages: [], hasMore: false, loadingOlder: false, connectionIssue: "response"};
-    expect(connectionFailureDetail({...base, error: lostStreamText})).toBe("Lost the live connection. Reconnecting…");
-    expect(connectionFailureDetail(base)).toBe("The room returned an error.");
-  });
-
-  it("reports loss without inferring a stop, and stopped only after an explicit stop", () => {
-    const base: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false};
-    expect(disconnectedNotice(base)).toBeUndefined();
-    expect(disconnectedNotice({...base, connection: "reconnecting"})).toBeUndefined();
-    const lost = disconnectedNotice({...base, connection: "disconnected"});
-    expect(lost).toBe("Disconnected.");
-    const ready = {members: [], runtime: {state: "ready"}};
-    expect(disconnectedNotice({...base, connection: "disconnected", live: ready})).toBe("Disconnected.");
-    const stopping = {members: [], runtime: {state: "stopping"}};
-    expect(disconnectedNotice({...base, connection: "disconnected", live: stopping})).toMatch(/^The room stopped\./);
-    expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "unreachable"})).toBe("Can't reach the room.");
-    expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "response"})).toBe("The room returned an error.");
-    expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "unreachable", userRetryFailed: true})).toBe("Still can't reach the room.");
-    expect(connectionFailureDetail({...base, connection: "disconnected", connectionIssue: "response", userRetryFailed: true})).toBe("The room still returned an error.");
   });
 
   describe("W-6 connection states", () => {
@@ -259,7 +236,7 @@ describe("room shell", () => {
 
     it("shows the label only while connecting, and the loss text alone after a stream loss", () => {
       expect(label(shown({connection: "connecting"}))).toBe("Connecting…");
-      const lost = shown({connection: "reconnecting", streamLost: true});
+      const lost = shown({connection: "lost"});
       expect(lost.split("Lost the live connection. Reconnecting…")).toHaveLength(2);
       expect(lost).not.toContain("Retry");
       expect(label(lost)).toBe("");
@@ -275,7 +252,7 @@ describe("room shell", () => {
     });
 
     it.each([["teamup_updated", "Teamup was updated. Reload this page."], ["replaced", "This tab was replaced by a newer one."], ["room_too_old", "This app needs a newer Teamup room. Update Teamup in this project to continue."]] as const)("a %s tab shows its text with Reload and no connecting label", (blocked, text) => {
-      const markup = shown({connection: "disconnected", blocked});
+      const markup = shown({connection: "terminal", blocked});
       expect(markup.split(text)).toHaveLength(2);
       expect(markup).toContain(">Reload<");
       expect(label(markup)).toBe("");

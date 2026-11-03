@@ -55,5 +55,5 @@ it("seam null report needs an actual pending admission for Creating", () => {
 });
 it.each(["online","offline"] as const)("seam BYOC %s badge retains mail pause",presence=>{
  const member={...agent,control_mode:"byoc" as const,presence,activity:{status:"idle" as const,historical:false,observed_at:null,reason:null},mail_paused:true};
- expect(memberBadge(member).label).toBe((presence==="online"?"Idle":"Offline")+" · mail paused");
+ expect(memberBadge(member).label).toBe(presence==="online"?"Idle · mail paused":"Mail paused");
 });
