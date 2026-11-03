@@ -152,25 +152,31 @@ func runVersion(args []string) error {
 	_, _ = fmt.Fprintln(os.Stdout)
 	if selected, err := currentProject(); err == nil {
 		if doc, err := toolchain.Read(selected.Root); err == nil {
-			printOrigin := func(label string, origin toolchain.Origin) {
-				fmt.Fprintf(os.Stdout, "%s from %s", label, origin.Path)
-				if origin.Kind == "dir" && origin.Commit != nil {
-					fmt.Fprintf(os.Stdout, " at %.12s", *origin.Commit)
-					if origin.Dirty != nil && *origin.Dirty {
-						fmt.Fprint(os.Stdout, " (uncommitted changes)")
-					}
-				} else {
-					fmt.Fprint(os.Stdout, " (origin unknown)")
-				}
-				fmt.Fprintln(os.Stdout)
-			}
-			printOrigin("core", doc.Core.Origin)
-			for id, plugin := range doc.Plugins {
-				printOrigin(id, plugin.Origin)
-			}
+			writeOrigins(os.Stdout, doc)
 		}
 	}
 	return nil
+}
+
+// writeOrigins prints the core line, then one line per plugin.
+func writeOrigins(w io.Writer, doc toolchain.Document) {
+	writeOrigin(w, "core", doc.Core.Origin)
+	for id, plugin := range doc.Plugins {
+		writeOrigin(w, id, plugin.Origin)
+	}
+}
+
+func writeOrigin(w io.Writer, label string, origin toolchain.Origin) {
+	fmt.Fprintf(w, "%s from %s", label, origin.Path)
+	if origin.Kind == "dir" && origin.Commit != nil {
+		fmt.Fprintf(w, " at %.12s", *origin.Commit)
+		if origin.Dirty != nil && *origin.Dirty {
+			fmt.Fprint(w, " (uncommitted changes)")
+		}
+	} else {
+		fmt.Fprint(w, " (origin unknown)")
+	}
+	fmt.Fprintln(w)
 }
 
 func runLicenses(args []string) error {
