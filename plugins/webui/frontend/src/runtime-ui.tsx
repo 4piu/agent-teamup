@@ -81,14 +81,14 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   useEffect(() => allowed ? controller.runtime.retain(part === "diagnostics") : undefined, [controller, allowed, part]);
   if (!snapshot || !allowed) return null;
   if (part === "plugins") return <>
-    {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
+    {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel="Dismiss error" />}
     <PluginList runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error} />
   </>;
   return <div className="diagnostics">
     {runtime.storageError ? <Alert tone="error" title={runtime.storageError} className="storage-notice" />
       : runtime.storage && runtime.storage.attachments_bytes > runtime.storage.attachments_warn_bytes
         && <Alert tone="warning" title={`Attachments use ${attachmentBytes(runtime.storage.attachments_bytes)}. Nothing is removed automatically.`} className="storage-notice" />}
-    {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
+    {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel="Dismiss error" />}
     <div className="runtime-toolbar"><Button variant="ghost" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>Refresh runtime</Button></div>
     <section aria-labelledby="plugins-heading"><h3 id="plugins-heading">Plugins</h3>{runtime.plugins.map(plugin=><PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error}/>)}</section>
   </div>;
@@ -110,7 +110,7 @@ function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeVie
   const [confirmOff, setConfirmOff] = useState<PluginStatus>();
   const act = (run: () => Promise<void>) => { setError(undefined); void run().catch((cause) => setError(describe(cause))); };
   return <section aria-labelledby="plugin-list-heading"><h3 id="plugin-list-heading">Plugins</h3>
-    {error && <p className="validation-error" role="alert">{error}</p>}
+    {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}
     {runtime.plugins.length === 0 ? <p>{runtime.loading ? "Loading…" : "No plugins are installed."}</p> : <ul className="plugin-list">{runtime.plugins.map((plugin) => {
       const [name, purpose] = pluginNames[plugin.plugin_id] ?? [plugin.plugin_id, ""];
       const pending = runtime.pluginPending[plugin.plugin_id];
@@ -163,7 +163,7 @@ function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: Plu
     {plugin.resource_disclosures && <details><summary>Informational resource disclosure</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
     {plugin.component_kind !== "client" ? <>
     {plugin.plugin_id === "teamup.discord-bridge" && <p>Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</p>}
-    {error && <p className="validation-error" role="alert">{error}</p>}{pending && <p role="status">Pending: {pending}</p>}
+    {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}{pending && <p role="status">Pending: {pending}</p>}
     <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</Button>}
       {plugin.enabled && <><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</Button><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label="Restart explicitly" membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</Button>}</>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
   </details>;
@@ -186,7 +186,7 @@ export function ManagerRestartButton({plugin,controller,disabled,label="Restart"
   const available=membersAvailable??(room.connection==="connected"&&!room.error);
   const impact=restartImpact(available&&room.snapshot&&room.live?room.live.members:undefined);
   const restart=()=>{setOpen(false);setError(undefined);void controller.runtime.pluginAction(plugin.plugin_id,"restart").catch(cause=>setError(describe(cause)));};
-  return <>{error&&<span className="validation-error" role="alert">{error}</span>}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?"Restart to apply the update?":"Restart the session manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
+  return <>{error&&<Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?"Restart to apply the update?":"Restart the session manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
     <p>Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.</p>
     {!impact.loaded?<p>Couldn't check which agents are working</p>:impact.managed===0?<p>No managed agents.</p>:<>
       {impact.working.length>0&&<p><strong>Working now:</strong> {impact.working.join(", ")}</p>}

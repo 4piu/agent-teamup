@@ -592,7 +592,7 @@ export function App({controller, browserAccess}: AppProps) {
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
         <div key={channelID} className="notice warning" role="status"><p>In # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
           {pending.state === "uncertain" && <Button variant="outline" type="button" onClick={async () => {
-            try { await controller.retryUncertainMessage(channelID); } catch (cause) { setComposeError(failureText(cause)); }
+            try { const {message} = await controller.retryUncertainMessage(channelID); rememberRecipients(browserStorage, message.channel_id, message.recipient_member_ids); } catch (cause) { setComposeError(failureText(cause)); }
           }}>Retry</Button>}
         </div>)}
       </div>}
@@ -763,7 +763,7 @@ export function App({controller, browserAccess}: AppProps) {
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && !terminalComposer && <div className="message-actions">
-            <Button variant="outline" type="button" disabled={!composerConnected} onClick={async () => { if (!composerConnected) return; const submittedVersion = draftVersion.current; try { await controller.retryUncertainMessage(); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients([]); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(failureText(error)); } }}>Retry</Button>
+            <Button variant="outline" type="button" disabled={!composerConnected} onClick={async () => { if (!composerConnected) return; const submittedVersion = draftVersion.current; try { const {message: sent} = await controller.retryUncertainMessage(); rememberRecipients(browserStorage, sent.channel_id, sent.recipient_member_ids); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); const next = defaultRecipients(selected.id); setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(failureText(error)); } }}>Retry</Button>
           </div>}
         </div>}
         {!composerConnected && !terminalComposer && <p className="field-note" role="status">Not connected. Your message will be ready to send when the connection is back.</p>}

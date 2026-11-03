@@ -56,9 +56,9 @@ function ChannelCreation({room, controller, busy, perform, fail, onCreated, onCa
 
 /** "New channel" from the channel list: the room-administration create form in its own dialog. */
 export function NewChannelPanel({room, controller, close, panelRef}: {room: RoomView; controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
-  const {busy, error, perform, fail} = useAdministration();
-  return <Dialog open dialogRef={panelRef} className="details-panel" title="New channel" actions="none" onClose={close}>
-    {error && <Alert tone="error" title={error} />}
+  const {busy, error, perform, fail, clearError} = useAdministration();
+  return <Dialog open dialogRef={panelRef} className="details-panel" title="New channel" onClose={close}>
+    {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}
     <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} fail={fail} onCreated={close} onCancel={close} />
   </Dialog>;
 }
@@ -132,6 +132,7 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
   const [cohortIDs, setCohortIDs] = useState(cohort);
   const [saved, setSaved] = useState(false);
   const [instructionConflict, setInstructionConflict] = useState(false);
+  const [metadataRetry, setMetadataRetry] = useState<{expected_revision: number; name: string; description: string}>();
   const [instructionRetry, setInstructionRetry] = useState<{expected_revision: number; text: string}>();
   useEffect(() => {if (!saved) return;const timer = window.setTimeout(() => setSaved(false),3000);return () => window.clearTimeout(timer);},[saved]);
   const [confirm, setConfirm] = useState<"archive" | "delete">();
@@ -165,17 +166,22 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
   const instructionStale = instructionConflict || (!instructionRetry && instructionChanged && (instruction?.revision ?? 0) !== instructionBase.current.revision);
   const cohortStale = cohortChanged && channel.revision !== cohortBase.current.revision;
   const changed = metadataChanged || instructionChanged || cohortChanged;
-  const save = async () => {
-    if (busy || instructionRetry || metadataStale || instructionStale || cohortStale) return;
+  const save = async (retry?: {expected_revision: number; name: string; description: string}) => {
+    if (busy || instructionRetry || (!retry && metadataStale) || instructionStale || cohortStale) return;
     setSaved(false);
     let cohortRevision = cohortBase.current.revision;
-    if (metadataChanged) {
-      const problem = channel.global ? undefined : channelNameProblem(name);
+    if (metadataChanged || retry) {
+      const problem = channel.global || retry ? undefined : channelNameProblem(name);
       if (problem) { fail(problem); return; }
-      const base = metadataBase.current.revision;
-      if (!await perform(() => controller.updateChannel(channel.id, adminBodies.updateChannel({...channel, revision: base}, channel.global ? channel.name : name, description)), channelSaveFailure)) return;
+      const sent = retry ?? adminBodies.updateChannel({...channel, revision: metadataBase.current.revision}, channel.global ? channel.name : name, description);
+      const base = sent.expected_revision;
+      if (!await perform(() => controller.updateChannel(channel.id, sent), cause => {
+        setMetadataRetry(!(cause instanceof HTTPError) || cause.status >= 500 ? sent : undefined);
+        return failureText(cause);
+      })) return;
+      setMetadataRetry(undefined);
       const after = controller.current().snapshot?.channels.find((value) => value.id === channel.id);
-      metadataBase.current = {revision: after?.revision ?? base + 1, name: channel.global ? channel.name : name, description};
+      metadataBase.current = {revision: after?.revision ?? base + 1, name: sent.name, description: sent.description};
       // Our own update moved the revision by one; more means someone else changed it too.
       if (cohortRevision === base && after?.revision === base + 1) {
         cohortRevision = after.revision;
@@ -209,7 +215,7 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
     instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""};
     cohortBase.current = {revision: channel.revision, ids: cohort};
     setName(channel.name); setDescription(channel.description ?? ""); setInstructionText(instruction?.text ?? ""); setCohortIDs(cohort);
-    setSaved(false); setInstructionConflict(false);setInstructionRetry(undefined); clearError(); redrawReview((value) => value + 1);
+    setSaved(false); setInstructionConflict(false);setInstructionRetry(undefined);setMetadataRetry(undefined); clearError(); redrawReview((value) => value + 1);
   };
   const formRef = useRef<HTMLFormElement>(null);
   // The control that opened a confirmation is gone once its channel is archived or deleted; focus does not fall to the page (A5).
@@ -235,7 +241,8 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
         secondaryAction={{label: "Use theirs", onClick: () => { setCohortIDs(cohort); cohortBase.current = {revision: channel.revision, ids: cohort}; redrawReview(value => value + 1); }}}
         action={{label: "Keep mine", onClick: () => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}} />}
     </fieldset>}
-    {error && <p className="validation-error" role="alert">{error}</p>}
+    {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}
+    {error && metadataRetry && <Button variant="outline" type="button" disabled={busy} onClick={() => void save(metadataRetry)}>Retry</Button>}
     {instructionRetry && !instructionStale && <Button variant="outline" type="button" disabled={busy} onClick={() => void perform(async () => {
       await controller.updateInstruction(channel.id, instructionRetry);
       const confirmed = controller.current().snapshot?.instructions.find(value => value.channel_id === channel.id);
@@ -272,7 +279,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   const [nameError, setNameError] = useState<string>();
   const nameID = useId(), descriptionID = useId();
   const bytes = (value: string) => new TextEncoder().encode(value).length;
-  const {busy, error, perform} = useAdministration();
+  const {busy, error, perform, clearError} = useAdministration();
   const [name, setName] = useState(member.display_name); const [description, setDescription] = useState(member.description ?? "");
   const base = useRef({revision: member.revision, name: member.display_name, description: member.description ?? ""});
   const [, redrawReview] = useState(0);
@@ -335,7 +342,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
     </fieldset>
     {needsReview && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
       <Button variant="outline" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}
-    {error && <p className="validation-error" role="alert">{error}</p>}
+    {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}
     <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button><Button variant="default" className="primary" disabled={busy || needsReview} type="submit">Save</Button></div>
   </form>;
 }
@@ -379,7 +386,7 @@ function RemoveWorkerForm({member,controller,onDone}: {member:Member;controller:
   </WorkerCommandForm>;
 }
 function RemoveBYOCForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
-  const {busy, error, perform} = useAdministration();
+  const {busy, error, perform, clearError} = useAdministration();
   const [request] = useState(() => ({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}));
   const [submitted, setSubmitted] = useState<DismissBody | null>(null);
   const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
@@ -388,7 +395,7 @@ function RemoveBYOCForm({member, controller, onDone}: {member: Member; controlle
     <p>{member.display_name} leaves the room for good: its sessions end and messages still waiting for it are closed. {member.kind === "agent" && member.control_mode === "managed" ? "Its managed worker is stopped and cleaned up. " : ""}Joining again later makes a new member.</p>
     <p>Its own conversation history in its app is kept.</p>
     {submitted && <p>Retrying repeats this exact request.</p>}
-    {error && <p className="validation-error" role="alert">{error}</p>}
+    {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}
     <div className="dialog-actions">
       <Button variant="outline" type="button" autoFocus disabled={busy} onClick={onDone}>Cancel</Button>
       <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => {

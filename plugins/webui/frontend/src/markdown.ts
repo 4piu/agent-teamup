@@ -35,7 +35,7 @@ renderer.renderer.rules.link_close = () => '<span class="visually-hidden"> (open
 
 // A wide table scrolls inside the message instead of widening the page. The
 // scroll box takes keyboard focus so it can be scrolled without a pointer.
-renderer.renderer.rules.table_open = () => '<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>\n';
+renderer.renderer.rules.table_open = () => '<div class="table-scroll" tabindex="0"><table>\n';
 renderer.renderer.rules.table_close = () => '</table></div>\n';
 
 // Decision: wrap the existing code renderer with a snippet Copy control.

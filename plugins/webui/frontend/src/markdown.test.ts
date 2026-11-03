@@ -31,7 +31,7 @@ describe("message markdown", () => {
 
   it("renders tables inside a scroll box, with cell text escaped", () => {
     const html = renderMarkdown("| a | b |\n|---|---|\n| 1 | <script>x</script> |");
-    expect(html).toContain('<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>');
+    expect(html).toContain('<div class="table-scroll" tabindex="0"><table>');
     expect(html).toContain("<th>a</th>");
     expect(html).toContain("<td>1</td>");
     expect(html).not.toContain("<script");

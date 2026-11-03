@@ -45,6 +45,7 @@ export class RuntimeController {
             if (--this.holders === 0) this.close();
         };
     }
+    dismissError() { this.patch({error: undefined}); }
     async refresh() {
         if (!this.state.open || this.stopped) return;
         const generation = this.generation, request = ++this.request;

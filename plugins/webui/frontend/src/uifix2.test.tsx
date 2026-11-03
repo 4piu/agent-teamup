@@ -66,3 +66,25 @@ it.each([500,"lost",409] as const)("UIFIX2: channel save %s has exact Retry only
  expect(button("Dismiss error")).toBeDefined();const count=update.mock.calls.length;await act(async()=>button("Dismiss error")!.click());
  expect(document.querySelector('[role="alert"]')).toBeNull();expect(update).toHaveBeenCalledTimes(count);
 });
+
+it("UIFIX2: removing a message attachment asks for a destructive confirmation",async()=>{
+ const {AttachmentItem}=await import("./attachments");const {BrowserResources}=await import("./browser-resources");
+ const remove=vi.fn();await mount(<BrowserResources base="/test/" tabID={"a".repeat(32)} loadID={"b".repeat(32)}><AttachmentItem item={{id:"file",file_name:"notes.txt",media_type:"text/plain",size_bytes:4,sha256:"c".repeat(64),removed:false}} owner controller={{removeAttachment:remove} as unknown as RoomController}/></BrowserResources>);
+ await act(async()=>button("Remove attachment notes.txt")!.click());expect(button("Remove permanently")?.getAttribute("data-variant")).toBe("destructive");expect(remove).not.toHaveBeenCalled();
+});
+it("UIFIX2: dismissing plugin read and action errors sends no requests; a later success clears them",async()=>{
+ const {RuntimeSections}=await import("./runtime-ui");const {RuntimeController}=await import("./runtime");
+ const plugin={plugin_id:"example",enabled:false,component_kind:"service",runtime_state:"stopped",managed_adapters:[]};
+ let failRead=true,failAction=true;
+ const fetchJSON=vi.fn(async(_path:string,init?:RequestInit)=>{
+  if(init){if(failAction)throw new HTTPError(500,{});return {};}
+  if(failRead)throw new HTTPError(500,{});return {plugins:[plugin]};
+ });
+ const runtime=new RuntimeController({fetchJSON,later:()=>1,cancelLater:()=>{}} as never);
+ const controller={current:()=>room,subscribe:()=>()=>{},runtime} as unknown as RoomController;
+ await mount(<RuntimeSections controller={controller} part="plugins"/>);
+ let count=fetchJSON.mock.calls.length;await act(async()=>button("Dismiss error")!.click());expect(fetchJSON).toHaveBeenCalledTimes(count);expect(document.querySelector('[role="alert"]')).toBeNull();
+ failRead=false;await act(async()=>runtime.refresh());await act(async()=>button("Turn on")!.click());expect(document.querySelector('[role="alert"]')).not.toBeNull();
+ count=fetchJSON.mock.calls.length;await act(async()=>button("Dismiss error")!.click());expect(fetchJSON).toHaveBeenCalledTimes(count);expect(document.querySelector('[role="alert"]')).toBeNull();
+ failAction=false;await act(async()=>button("Turn on")!.click());expect(document.querySelector('[role="alert"]')).toBeNull();runtime.stop();
+});

@@ -145,6 +145,6 @@ function ConfirmDialog({ dialog, returnTo, onClose }: {
 }) {
     const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
     return <Dialog open actions="footer" returnTo={returnTo} title={dialog.title} confirmLabel={dialog.confirmLabel} confirmBusy={busy} onClose={onClose} onConfirm={() => { setBusy(true); setError(undefined); dialog.run().then(onClose, cause => { setError(failureText(cause)); setBusy(false); }); }}>
-  {error && <Alert tone="error" title={error}/>}{dialog.text.map(line => <p key={line}>{line}</p>)}
+  {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error"/>}{dialog.text.map(line => <p key={line}>{line}</p>)}
  </Dialog>;
 }

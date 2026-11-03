@@ -24,7 +24,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .connection { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .status-dot { width: .65rem; height: .65rem; border-radius: 50%; background: var(--status-connecting); }
 .connection[data-state="connected"] .status-dot { background: var(--status-connected); }
-.connection[data-state="disconnected"] .status-dot { background: var(--status-disconnected); }
+.connection[data-state="lost"] .status-dot, .connection[data-state="terminal"] .status-dot { background: var(--status-disconnected); }
 .mobile-actions { display: none; gap: var(--space-2); }
 .mobile-actions button, .drawer-close { border: 1px solid currentColor; color: inherit; background: transparent; border-radius: var(--radius-md); padding: var(--space-1_5) var(--space-2_5); }
 .channels, .roster { background: var(--card); padding: var(--space-5); overflow: auto; min-height: 0; }

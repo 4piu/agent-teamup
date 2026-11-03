@@ -40,7 +40,7 @@ describe("read-only host restart policy", () => {
   it("keeps the read error and retry then recovers to the latest line", async () => {
     const wire = transport([new HTTPError(500, {}), document({restart_policy: {default: "on"}})]);
     const store = new AgentsAfterRestartStore(wire); await store.load();
-    expect(line(store)).toContain(`Couldn't load restart behavior${serverText}Try again`);
+    expect(line(store)).toContain(`Couldn't load restart behavior${serverText}Retry`);
     expect(line(store)).not.toContain("Not set");
     await store.load();
     expect(line(store)).toBe(`Managed agentsAfter the server restartsRestart all unpaused agents. ${change}`);

@@ -135,7 +135,7 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
       {actions}
       {owner && <IconButton icon="trash" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
       {imageOpen && <ImageViewer url={url} name={item.file_name} close={() => setImageOpen(false)} />}
-      {confirm && <Dialog open actions="footer" title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
+      {confirm && <Dialog open actions="footer" title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" confirmVariant="destructive" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
         setConfirm(false); setBusy(true); setError(undefined);
         void controller.removeAttachment(item.id).then(() => afterRemove?.()).catch((cause) => setError(attachmentFailure(cause))).finally(() => setBusy(false));
       }}><p>The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled.</p></Dialog>}
