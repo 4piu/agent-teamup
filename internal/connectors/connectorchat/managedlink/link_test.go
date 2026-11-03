@@ -152,7 +152,8 @@ func TestManagedLinkProtocolAndLandingReceipt(t *testing.T) {
 			frames <- frame
 			if frame["type"] == "land" {
 				_ = encoder.Encode(map[string]any{"type": "land_result", "request_id": frame["request_id"], "receipt_state": "queued"})
-				return // closing immediately must not discard the complete receipt
+				_ = encoder.Encode(map[string]any{"type": "land_started", "request_id": frame["request_id"]})
+				return // closing immediately must not discard the complete receipt or take-in
 			}
 		}
 	})
@@ -343,5 +344,153 @@ func TestManagedDeliveryGateUsesHostWorkerState(t *testing.T) {
 		if state := port.State(); state.Busy != test.busy || state.CanSteer {
 			t.Fatalf("state=%+v", state)
 		}
+	}
+}
+
+// takeInServer answers each landing with `queued`, then runs after(c, encoder,
+// requestID) so a test chooses what the host does next.
+func takeInServer(t *testing.T, after func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string)) Launch {
+	return managedLinkServer(t, func(c *net.UnixConn) {
+		d, enc := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
+		if d == nil {
+			return
+		}
+		var land map[string]any
+		if d.Decode(&land) != nil {
+			return
+		}
+		id := land["request_id"].(string)
+		_ = enc.Encode(map[string]any{"type": "land_result", "request_id": id, "receipt_state": "queued"})
+		after(c, enc, d, id)
+	})
+}
+
+func submitAsync(t *testing.T, launch Launch) (*Link, <-chan localroom.DeliveryResult, context.CancelFunc) {
+	t.Helper()
+	link, err := Open(context.Background(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { link.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan localroom.DeliveryResult, 1)
+	go func() {
+		done <- link.land(ctx, connectorchat.Prompt{BatchID: "bat_one", Text: "mail"}, false, "Example")
+	}()
+	return link, done, cancel
+}
+
+// host.md §8 / SEENSTART B-1, B-4: `queued` only says the app has the prompt;
+// the landing is accepted when the host reports it taken into a turn.
+func TestManagedLandingIsAcceptedOnlyWhenTheAppTakesItIn(t *testing.T) {
+	release := make(chan struct{})
+	launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
+		<-release
+		// A start for another request is ignored; the right one settles.
+		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": "00000000-0000-4000-8000-000000000000"})
+		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": id})
+		_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": id, "reason": "late and ignored"})
+		time.Sleep(200 * time.Millisecond)
+	})
+	_, done, _ := submitAsync(t, launch)
+	select {
+	case r := <-done:
+		t.Fatalf("settled on queued alone: %+v", r)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case r := <-done:
+		if r.Outcome != localroom.DeliveryAccepted || r.Err != nil {
+			t.Fatalf("result=%+v", r)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("land_started did not settle the landing")
+	}
+}
+
+// B-5: a drop or a closed link leaves the batch unaccepted, to be landed again.
+func TestManagedLandingDroppedOrLostLinkIsNeverAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		after  func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string)
+		reason string
+	}{
+		{"dropped", func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
+			_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": id, "reason": "Example needs you."})
+			time.Sleep(200 * time.Millisecond)
+		}, "Example needs you."},
+		{"link closed after queued", func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) { c.Close() }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, done, _ := submitAsync(t, takeInServer(t, tc.after))
+			select {
+			case r := <-done:
+				if r.Outcome != localroom.DeliveryUncertain || r.Err == nil || !strings.Contains(r.Err.Error(), tc.reason) {
+					t.Fatalf("result=%+v", r)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("landing never settled")
+			}
+		})
+	}
+}
+
+// B-7: no take-in deadline. The link stays open and the caller's context alone
+// ends the wait, without closing the link.
+func TestManagedLandingWaitsPastTheReceiptWindowUntilCancelled(t *testing.T) {
+	launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) { time.Sleep(time.Second) })
+	link, done, cancel := submitAsync(t, launch)
+	select {
+	case r := <-done:
+		t.Fatalf("settled early: %+v", r)
+	case <-time.After(300 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case r := <-done:
+		if r.Outcome != localroom.DeliveryUncertain {
+			t.Fatalf("result=%+v", r)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not end the wait")
+	}
+	select {
+	case <-link.Done():
+		t.Fatal("cancelling the wait closed the link")
+	default:
+	}
+}
+
+// B-5: the same batch is landed again, with its next attempt.
+func TestManagedPortReplaysTheSameBatchID(t *testing.T) {
+	if (&managedDeliveryPort{}).ReplayMode() != localroom.ReplaySameID {
+		t.Fatal("a re-landing must keep the batch ID")
+	}
+}
+
+// Frames the host must not send are a protocol error, as before.
+func TestManagedLinkRejectsMalformedTakeInFrames(t *testing.T) {
+	for name, frame := range map[string]map[string]any{
+		"started with a reason":    {"type": "land_started", "request_id": "x", "reason": "no"},
+		"dropped without a reason": {"type": "land_dropped", "request_id": "x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
+				frame["request_id"] = id
+				_ = enc.Encode(frame)
+				time.Sleep(200 * time.Millisecond)
+			})
+			_, done, _ := submitAsync(t, launch)
+			select {
+			case r := <-done:
+				if r.Outcome != localroom.DeliveryUncertain {
+					t.Fatalf("result=%+v", r)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("malformed frame left the landing waiting")
+			}
+		})
 	}
 }

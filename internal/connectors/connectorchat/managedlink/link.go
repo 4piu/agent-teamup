@@ -65,9 +65,13 @@ type managedLinkFrame struct {
 	Reason       string `json:"reason,omitempty"`
 }
 
+// pendingLanding follows one landing: its land_result, then (once queued) the
+// host's land_started or land_dropped, each delivered at most once.
 type pendingLanding struct {
-	id     string
-	result chan managedLinkFrame
+	id      string
+	result  chan managedLinkFrame
+	queued  bool
+	settled chan managedLinkFrame
 }
 
 // managedLink has one reader and serializes writes. A single in-flight landing
@@ -155,22 +159,43 @@ func (link *Link) read(reader *bufio.Reader) {
 	defer link.close()
 	for {
 		frame, err := readManagedLinkFrame(reader)
-		if err != nil || frame.Type != "land_result" {
+		if err != nil {
 			return
 		}
-		valid := frame.ReceiptState == "queued" && frame.Reason == "" || frame.ReceiptState == "refused" && frame.Reason != ""
-		if !valid || frame != (managedLinkFrame{Type: "land_result", RequestID: frame.RequestID, ReceiptState: frame.ReceiptState, Reason: frame.Reason}) {
-			return
-		}
-		link.mu.Lock()
-		pending := link.pending
-		if pending == nil || pending.id != frame.RequestID {
+		switch frame.Type {
+		case "land_result":
+			valid := frame.ReceiptState == "queued" && frame.Reason == "" || frame.ReceiptState == "refused" && frame.Reason != ""
+			if !valid || frame != (managedLinkFrame{Type: "land_result", RequestID: frame.RequestID, ReceiptState: frame.ReceiptState, Reason: frame.Reason}) {
+				return
+			}
+			link.mu.Lock()
+			pending := link.pending
+			if pending == nil || pending.id != frame.RequestID {
+				link.mu.Unlock()
+				return
+			}
+			pending.queued = frame.ReceiptState == "queued"
+			if !pending.queued {
+				link.pending = nil
+			}
+			pending.result <- frame
 			link.mu.Unlock()
+		case "land_started", "land_dropped":
+			// host.md §8: at most once per request, after its `queued`. One for
+			// another or an already settled request is ignored.
+			started := frame.Type == "land_started"
+			if frame != (managedLinkFrame{Type: frame.Type, RequestID: frame.RequestID, Reason: frame.Reason}) || started == (frame.Reason != "") {
+				return
+			}
+			link.mu.Lock()
+			if pending := link.pending; pending != nil && pending.id == frame.RequestID && pending.queued {
+				pending.queued = false
+				pending.settled <- frame
+			}
+			link.mu.Unlock()
+		default:
 			return
 		}
-		link.pending = nil
-		pending.result <- frame
-		link.mu.Unlock()
 	}
 }
 
@@ -254,9 +279,10 @@ func managedLandFrame(prompt connectorchat.Prompt, urgent bool, request string) 
 }
 
 func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent bool, appName string) localroom.DeliveryResult {
+	taken := ctx
 	ctx, cancel := context.WithTimeout(ctx, managedLinkTimeout)
 	defer cancel()
-	pending := &pendingLanding{id: uuid.NewString(), result: make(chan managedLinkFrame, 1)}
+	pending := &pendingLanding{id: uuid.NewString(), result: make(chan managedLinkFrame, 1), settled: make(chan managedLinkFrame, 1)}
 	link.mu.Lock()
 	if link.pending != nil {
 		link.mu.Unlock()
@@ -279,9 +305,12 @@ func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent 
 		}
 		return localroom.DeliveryResult{Outcome: outcome, Err: err}
 	}
+	// `queued` only says the app holds the prompt. The landing is accepted when
+	// the host reports a turn took it (SEENSTART B-1, B-4); until then it is in
+	// flight, with no deadline (B-7).
 	resolve := func(frame managedLinkFrame) localroom.DeliveryResult {
 		if frame.ReceiptState == "queued" {
-			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+			return link.awaitTakeIn(taken, pending)
 		}
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: fmt.Errorf("%s didn't accept the mail: %s", appName, frame.Reason)}
 	}
@@ -302,13 +331,39 @@ func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent 
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: errors.New("Managed link closed before the landing receipt.")}
 }
 
+// awaitTakeIn waits for the host's verdict on a queued landing. A drop, a lost
+// link or the caller's cancellation leave the batch unaccepted, to be landed
+// again once the worker is idle (B-5).
+func (link *Link) awaitTakeIn(ctx context.Context, pending *pendingLanding) localroom.DeliveryResult {
+	settle := func(frame managedLinkFrame) localroom.DeliveryResult {
+		if frame.Type == "land_started" {
+			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+		}
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: errors.New(frame.Reason)}
+	}
+	select {
+	case frame := <-pending.settled:
+		return settle(frame)
+	case <-ctx.Done():
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: ctx.Err()}
+	case <-link.done:
+	}
+	select {
+	case frame := <-pending.settled:
+		return settle(frame)
+	default:
+	}
+	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: errors.New("Managed link closed before the message was taken in.")}
+}
+
 type managedDeliveryPort struct {
 	link          *Link
 	room          interface{ OwnMember() connectorchat.Member }
 	name, appName string
 }
 
-func (*managedDeliveryPort) ReplayMode() localroom.ReplayMode { return localroom.ReplayNewID }
+// A re-landing keeps the batch and counts the next attempt (SEENSTART B-5).
+func (*managedDeliveryPort) ReplayMode() localroom.ReplayMode { return localroom.ReplaySameID }
 func (port *managedDeliveryPort) Name() string                { return port.name }
 func (*managedDeliveryPort) Capacity() int64                  { return managedLinkMaximumFrame }
 func (*managedDeliveryPort) EncodedSize(prompt connectorchat.Prompt) int {
