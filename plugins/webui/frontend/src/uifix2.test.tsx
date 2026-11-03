@@ -54,7 +54,7 @@ it("UIFIX2: Mentions rereads every loaded page and supersedes an in-flight read"
 });
 it.each([500,"lost",409] as const)("UIFIX2: channel save %s has exact Retry only when eligible, and dismiss sends nothing",async failure=>{
  const update=vi.fn(async()=>{throw failure==="lost"?new TransportResponseLostError():new HTTPError(failure,{});});
- const controller={current:()=>room,channelInstruction:async()=>{},updateChannel:update} as unknown as RoomController;
+ const controller={listAttachments:async()=>({attachments:[],next_cursor:null,total_count:0,total_bytes:"0"}),current:()=>room,channelInstruction:async()=>{},updateChannel:update} as unknown as RoomController;
  await mount(<ChannelPanel room={room} controller={controller} channelID="channel" close={()=>{}} showAttachmentMessage={async()=>true}/>);
  const input=document.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!;
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"renamed");input.dispatchEvent(new Event("input",{bubbles:true}));});
