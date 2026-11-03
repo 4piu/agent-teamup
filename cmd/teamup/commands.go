@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -158,11 +159,17 @@ func runVersion(args []string) error {
 	return nil
 }
 
-// writeOrigins prints the core line, then one line per plugin.
+// writeOrigins prints the core line, then one line per plugin sorted by plugin
+// ID (install.md §8 rule 2).
 func writeOrigins(w io.Writer, doc toolchain.Document) {
 	writeOrigin(w, "core", doc.Core.Origin)
-	for id, plugin := range doc.Plugins {
-		writeOrigin(w, id, plugin.Origin)
+	ids := make([]string, 0, len(doc.Plugins))
+	for id := range doc.Plugins {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		writeOrigin(w, id, doc.Plugins[id].Origin)
 	}
 }
 
@@ -174,7 +181,7 @@ func writeOrigin(w io.Writer, label string, origin toolchain.Origin) {
 			fmt.Fprint(w, " (uncommitted changes)")
 		}
 	} else {
-		fmt.Fprint(w, " (origin unknown)")
+		fmt.Fprintf(w, " (%s, origin unknown)", origin.Kind)
 	}
 	fmt.Fprintln(w)
 }
