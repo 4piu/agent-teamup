@@ -24,6 +24,7 @@ type Native interface {
 	CreateSession(context.Context, opencode.CreateOptions) (opencode.Session, error)
 	GetSession(context.Context, string) (opencode.Session, error)
 	ListModels(context.Context) ([]opencode.ModelOption, error)
+	HasActiveCredential(context.Context) (bool, error)
 	ListSessions(context.Context, *string) (opencode.SessionListPage, error)
 	SessionActive(context.Context, string) (bool, error)
 	SwitchModel(context.Context, string, opencode.ModelRef) (opencode.Session, error)
@@ -253,7 +254,14 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			}
 		}
 		if !found {
-			return nil, errSignIn
+			active, err := n.HasActiveCredential(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if !active {
+				return nil, errSignIn
+			}
+			return nil, errors.New("OpenCode's provider models are unavailable.")
 		}
 	}
 	if l.Model != "" {

@@ -510,6 +510,11 @@ func (controller *Controller) request(ctx context.Context, method, path string, 
 }
 
 func (controller *Controller) requestBounded(ctx context.Context, method, path string, query url.Values, body any, output any, maximum int) error {
+	return controller.requestBoundedStatus(ctx, method, path, query, body, output, maximum, 0)
+}
+
+// expectedStatus zero preserves the general API's successful 2xx responses.
+func (controller *Controller) requestBoundedStatus(ctx context.Context, method, path string, query url.Values, body any, output any, maximum, expectedStatus int) error {
 	endpoint := *controller.baseURL
 	endpoint.Path = path
 	endpoint.RawQuery = query.Encode()
@@ -535,7 +540,7 @@ func (controller *Controller) requestBounded(ctx context.Context, method, path s
 		return errors.New("OpenCode API request failed")
 	}
 	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
+	if (expectedStatus != 0 && response.StatusCode != expectedStatus) || response.StatusCode < 200 || response.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, int64(maximum)))
 		return &httpStatusError{status: response.StatusCode}
 	}

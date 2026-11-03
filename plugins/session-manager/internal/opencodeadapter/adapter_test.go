@@ -22,6 +22,8 @@ type fakeNative struct {
 	ready, active, interrupted                  bool
 	promptErr, errorGet, errorClose             error
 	session                                     opencode.Session
+	credentialActive                            bool
+	credentialErr                               error
 	models                                      []opencode.ModelOption
 	pages                                       []opencode.SessionListPage
 	scanned, prompts, deletes, closes, switches int
@@ -42,6 +44,9 @@ func (f *fakeNative) GetSession(context.Context, string) (opencode.Session, erro
 }
 func (f *fakeNative) ListModels(context.Context) ([]opencode.ModelOption, error) {
 	return f.models, nil
+}
+func (f *fakeNative) HasActiveCredential(context.Context) (bool, error) {
+	return f.credentialActive, f.credentialErr
 }
 func (f *fakeNative) ListSessions(_ context.Context, cursor *string) (opencode.SessionListPage, error) {
 	if f.scanned >= len(f.pages) {
@@ -282,5 +287,42 @@ func TestP63StartDoesNotWaitForMCPHandshake(t *testing.T) {
 	defer a.Stop(context.Background(), launch().Subject)
 	if f.mcpCalls != 0 {
 		t.Fatalf("Start called MCP status %d times while its actor cannot answer hello", f.mcpCalls)
+	}
+}
+
+// A-4: only positive absence of stored sign-in requires user action.
+func TestOCOFFLINEStartClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		catalog       bool
+		active        bool
+		credentialErr error
+		wantError     bool
+		want          adapter.Class
+	}{
+		{name: "provider available", catalog: true},
+		{name: "provider absent active credential", active: true, wantError: true, want: adapter.Recoverable},
+		{name: "provider absent no active credential", wantError: true, want: adapter.AuthRequired},
+		{name: "credential endpoint HTTP 500", credentialErr: errors.New("OpenCode API returned HTTP 500"), wantError: true, want: adapter.Recoverable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake()
+			if !tc.catalog {
+				f.models = nil
+			}
+			f.credentialActive = tc.active
+			f.credentialErr = tc.credentialErr
+			a := fakeAdapter(f)
+			_, err := a.Start(context.Background(), launch())
+			if err == nil {
+				defer a.Stop(context.Background(), launch().Subject)
+			}
+			if (err != nil) != tc.wantError {
+				t.Fatalf("error=%v, want error=%v", err, tc.wantError)
+			}
+			if err != nil && a.Classify(err) != tc.want {
+				t.Fatalf("error=%v class=%v, want %v", err, a.Classify(err), tc.want)
+			}
+		})
 	}
 }
