@@ -17,6 +17,8 @@ type PromptTask struct {
 	responses          chan response
 	done               chan struct{}
 	retired            chan struct{}
+	started            chan struct{}
+	startedClosed      bool
 	result             PromptResult
 	err                error
 	finished           bool
@@ -48,7 +50,7 @@ func (controller *Controller) StartPrompt(ctx context.Context, sessionID, text s
 	if err != nil || len(encoded)+1 > maximumLine {
 		return nil, &ControllerError{Kind: ErrorProtocol, Operation: "session/prompt", Message: "prompt exceeds ACP frame size limit", DefiniteNoEffect: true, Cause: err}
 	}
-	task := &PromptTask{controller: controller, sessionID: sessionID, id: controller.nextID, responses: make(chan response, 1), done: make(chan struct{}), retired: make(chan struct{})}
+	task := &PromptTask{controller: controller, sessionID: sessionID, id: controller.nextID, responses: make(chan response, 1), done: make(chan struct{}), retired: make(chan struct{}), started: make(chan struct{})}
 	controller.nextID++
 	controller.pending[task.id] = task.responses
 	controller.tasks[sessionID] = task
@@ -63,6 +65,10 @@ func (controller *Controller) StartPrompt(ctx context.Context, sessionID, text s
 	go task.submit(text)
 	return task, nil
 }
+
+// Started closes at the first session/update the agent sends after this
+// prompt was submitted: the earliest native sign that the turn began.
+func (task *PromptTask) Started() <-chan struct{} { return task.started }
 
 // Retired closes when the session admits its next prompt.
 func (task *PromptTask) Retired() <-chan struct{} { return task.retired }

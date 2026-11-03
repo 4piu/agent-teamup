@@ -91,3 +91,17 @@ func TestStreamReadinessPrecedesEventsAndIsOnce(t *testing.T){
  err=readEvents(context.Background(),strings.NewReader("data: {\"type\":\"session.execution.started\",\"data\":{\"sessionID\":\"other\"}}\n\n"),func(){ready++},func(ExecutionEvent){t.Fatal("event before readiness")})
  if err==nil||ready!=0{t.Fatal(ready,err)}
 }
+
+// The frame is the installed OpenCode's own (2.0.32, recorded in SEEN-1).
+func TestInboxDeliveredNamesTheMessageATurnTook(t *testing.T) {
+	stream := `data: {"id":"evt_9","created":1793747273354,"type":"session.inbox.delivered","data":{"sessionID":"ses_eb3d","inboxID":"msg_taken"},"durable":{"seq":3}}
+
+data: {"id":"evt_10","type":"session.inbox.delivered","data":{"sessionID":"ses_eb3d"}}
+
+`
+	var got []ExecutionEvent
+	_ = readEvents(context.Background(), strings.NewReader("data: {\"type\":\"server.connected\"}\n\n"+stream), nil, func(event ExecutionEvent) { got = append(got, event) })
+	if len(got) != 1 || got[0].Kind != EventDelivered || got[0].SessionID != "ses_eb3d" || got[0].InboxID != "msg_taken" {
+		t.Fatalf("got %+v", got)
+	}
+}

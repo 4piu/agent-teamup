@@ -16,6 +16,7 @@ import (
 const (
 	EventEnqueued    = "enqueued"
 	EventStarted     = "started"
+	EventDelivered   = "delivered"
 	EventSucceeded   = "succeeded"
 	EventFailed      = "failed"
 	EventInterrupted = "interrupted"
@@ -161,6 +162,11 @@ func parseExecutionEvent(raw []byte) (ExecutionEvent, bool) {
 		}
 		event.Kind, event.InboxID = EventEnqueued, envelope.Data.InboxID
 		event.Text, event.Delivery = envelope.Data.Item.Payload.Text, envelope.Data.Item.Delivery
+	case "session.inbox.delivered":
+		if envelope.Data.InboxID == "" {
+			return ExecutionEvent{}, false
+		}
+		event.Kind, event.InboxID = EventDelivered, envelope.Data.InboxID
 	case "session.execution.started":
 		event.Kind = EventStarted
 	case "session.execution.succeeded":

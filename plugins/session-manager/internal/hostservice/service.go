@@ -101,6 +101,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	}
 	defer s.Close()
 	socket := filepath.Join(base.Workspace, ".teamup", "runtime", "host-link.sock")
+	var linkServer atomic.Pointer[managedlink.Server]
 	makeLoadedOrReserved := func(ctx context.Context, w worker.WorkerRecord) (*worker.Actor, error) {
 		factory, ok := factories[w.Adapter]
 		if !ok {
@@ -131,6 +132,15 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			}
 			return append(os.Environ(), "TEAMUP_MANAGED_LINK="+socket, "TEAMUP_MANAGED_MEMBER="+member, "TEAMUP_MANAGED_NONCE="+nonce)
 		}}
+		opts.Landed = func(requestID string, started bool, reason string) {
+			if server := linkServer.Load(); server != nil {
+				if started {
+					server.Started(w.MemberID, requestID)
+				} else {
+					server.Dropped(w.MemberID, requestID, reason)
+				}
+			}
+		}
 		return worker.OpenActor(ctx, s, w, app, room, opts)
 	}
 	reserve := func(ctx context.Context, c teamup.HostCommand) (worker.WorkerRecord, error) {
@@ -165,6 +175,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		return err
 	}
 	defer link.Close()
+	linkServer.Store(link)
 	caps, capabilityPending := readAdapterCapabilities(ctx, base.Workspace, factories)
 	if err = host.Connect(ctx, caps); err != nil {
 		return err

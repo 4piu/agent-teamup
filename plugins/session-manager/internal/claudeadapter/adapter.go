@@ -260,7 +260,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		}
 		publish(adapter.Event{Kind: k, Err: err})
 	}
-	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe})
+	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Taken: func(id string) { publish(adapter.Event{Kind: adapter.Taken, RequestID: id}) }})
 	if err != nil {
 		cancel()
 		<-eventsDone

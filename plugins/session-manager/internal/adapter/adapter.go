@@ -44,11 +44,15 @@ const (
 	Busy
 	Exited
 	Error
+	// Taken reports that the app took the prompt landed with RequestID into a
+	// turn (host.md §8). It never repeats for a request.
+	Taken
 )
 
 type Event struct {
-	Kind EventKind
-	Err  error
+	Kind      EventKind
+	Err       error
+	RequestID string
 }
 
 type Class int

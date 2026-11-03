@@ -317,6 +317,21 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 				return
 			}
 			event := observed.event
+			if event.Method == "item/started" {
+				// Codex took a landed prompt into a turn (host.md §8). Other
+				// items, and user messages Teamup didn't land, carry no clientId we sent.
+				var item struct {
+					ThreadID string `json:"threadId"`
+					Item     struct {
+						Type     string `json:"type"`
+						ClientID string `json:"clientId"`
+					} `json:"item"`
+				}
+				if json.Unmarshal(event.Params, &item) == nil && item.ThreadID == thread && item.Item.Type == "userMessage" && item.Item.ClientID != "" {
+					publish(adapter.Event{Kind: adapter.Taken, RequestID: item.Item.ClientID})
+				}
+				continue
+			}
 			if event.Method != "turn/started" && event.Method != "turn/completed" {
 				continue
 			}

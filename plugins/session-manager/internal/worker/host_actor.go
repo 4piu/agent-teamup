@@ -30,6 +30,9 @@ type ActorOptions struct {
 	ModelStep         func(context.Context, string, WorkerRecord, json.RawMessage) (string, *string, error)
 	Environment       func(member, nonce string) []string
 	Log               func(string)
+	// Landed reports the end of a queued landing (host.md §8): started when
+	// the app took the prompt into a turn, else dropped with the reason.
+	Landed func(requestID string, started bool, reason string)
 }
 
 // ActorEvent is the single input channel's vocabulary. A command waits behind
@@ -166,6 +169,9 @@ type Actor struct {
 	launched     bool
 	// launchedBy is the start or clear command whose operation launched the app.
 	launchedBy string
+	// queued holds the landings the app accepted but hasn't taken into a
+	// turn. Only the actor goroutine touches it.
+	queued map[string]bool
 }
 
 func NewActor(ctx context.Context, s *HostStore, member string, app adapter.Adapter, room HostRoom, options ActorOptions) (*Actor, error) {
@@ -379,7 +385,14 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		if e.Landing.Nonce == "" || e.Landing.Nonce != value(a.worker.LaunchNonce) {
 			return errors.New("Managed link refused: stale launch.")
 		}
-		return a.app.Land(ctx, e.Landing.RequestID, e.Landing.Prompt)
+		if err := a.app.Land(ctx, e.Landing.RequestID, e.Landing.Prompt); err != nil {
+			return err
+		}
+		if a.queued == nil {
+			a.queued = map[string]bool{}
+		}
+		a.queued[e.Landing.RequestID] = true
+		return nil
 	}
 	if e.Startup != nil && a.operation == nil && a.launched && a.launchCovered(*e.Startup) && e.Startup.Purpose == "server_start" && e.Startup.RestartPolicy == "off" {
 		// A start the room admitted before this server start launched the app
@@ -582,10 +595,32 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	changed := reportStateChanged(a.worker, w)
 	a.worker = w
 	a.operation = op
+	if w.State != "running" {
+		a.dropQueued(a.leftRunningReason(w.State))
+	}
 	if changed {
 		a.report(ctx)
 	}
 	return nil
+}
+
+// dropQueued ends every queued landing the app hasn't taken in.
+func (a *Actor) dropQueued(reason string) {
+	for id := range a.queued {
+		delete(a.queued, id)
+		if a.options.Landed != nil {
+			a.options.Landed(id, false, reason)
+		}
+	}
+}
+func (a *Actor) leftRunningReason(state string) string {
+	switch state {
+	case "stopped":
+		return a.options.AppName + " stopped before taking the message."
+	case "needs_you":
+		return a.options.AppName + " needs you."
+	}
+	return a.options.AppName + " restarted before taking the message."
 }
 func reportStateChanged(old, next WorkerRecord) bool {
 	return !reflect.DeepEqual(old.LaunchNonce, next.LaunchNonce) || !reflect.DeepEqual(old.LaunchAutocompact, next.LaunchAutocompact) || old.State != next.State || !reflect.DeepEqual(old.SubState, next.SubState) || !reflect.DeepEqual(old.Reason, next.Reason) || !reflect.DeepEqual(old.Model, next.Model) || !reflect.DeepEqual(old.Effort, next.Effort) || !reflect.DeepEqual(old.RecoveringSinceUS, next.RecoveringSinceUS)
@@ -646,6 +681,20 @@ func (a *Actor) subject() adapter.Subject {
 	return adapter.Subject{Namespace: value(a.worker.SubjectNamespace), Value: value(a.worker.SubjectValue)}
 }
 func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
+	if e.Kind == adapter.Taken {
+		if a.queued[e.RequestID] {
+			delete(a.queued, e.RequestID)
+			if a.options.Landed != nil {
+				a.options.Landed(e.RequestID, true, "")
+			}
+		}
+		return nil
+	}
+	if e.Kind == adapter.Exited || e.Kind == adapter.Error {
+		// The process is gone: whatever it hadn't taken in is lost. A state
+		// change below names the more precise reason first.
+		defer a.dropQueued(a.options.AppName + " stopped before taking the message.")
+	}
 	if a.worker.State == "removed" || a.worker.State == "stopped" || a.worker.State == "needs_you" {
 		return nil
 	}

@@ -24,9 +24,16 @@ func (e *PromptError) Unwrap() error { return e.Cause }
 // Prompt queues one user message on a session of the manager's own server. OpenCode chooses the message ID. The message waits
 // behind a running turn (delivery queue) and wakes an idle session.
 func (controller *Controller) Prompt(ctx context.Context, sessionID, text string) error {
+	_, err := controller.PromptMessage(ctx, sessionID, text)
+	return err
+}
+
+// PromptMessage is Prompt returning the message ID OpenCode chose; the
+// session's `session.inbox.delivered` event names it when a turn takes it.
+func (controller *Controller) PromptMessage(ctx context.Context, sessionID, text string) (string, error) {
 	if !sessionIDPattern.MatchString(sessionID) ||
 		text == "" || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return &PromptError{DefiniteNoEffect: true, Message: "an exact session and text are required"}
+		return "", &PromptError{DefiniteNoEffect: true, Message: "an exact session and text are required"}
 	}
 	body := map[string]any{"text": text, "delivery": "queue", "resume": true}
 	// The item carries more than the manager needs and grows between versions,
@@ -36,9 +43,9 @@ func (controller *Controller) Prompt(ctx context.Context, sessionID, text string
 	if err != nil {
 		var status *httpStatusError
 		if errors.As(err, &status) && status.status >= 400 && status.status < 500 {
-			return &PromptError{DefiniteNoEffect: true, Message: err.Error(), Cause: err}
+			return "", &PromptError{DefiniteNoEffect: true, Message: err.Error(), Cause: err}
 		}
-		return &PromptError{Message: err.Error(), Cause: err}
+		return "", &PromptError{Message: err.Error(), Cause: err}
 	}
 	var response struct {
 		Data struct {
@@ -47,7 +54,7 @@ func (controller *Controller) Prompt(ctx context.Context, sessionID, text string
 		} `json:"data"`
 	}
 	if json.Unmarshal(raw, &response) != nil || response.Data.ID == "" || response.Data.SessionID != sessionID {
-		return &PromptError{Message: "OpenCode returned a different message than the one submitted"}
+		return "", &PromptError{Message: "OpenCode returned a different message than the one submitted"}
 	}
-	return nil
+	return response.Data.ID, nil
 }

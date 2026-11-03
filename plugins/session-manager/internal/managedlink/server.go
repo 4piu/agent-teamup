@@ -43,7 +43,91 @@ type Server struct {
 	wg          sync.WaitGroup
 	mu          sync.Mutex
 	connections map[*net.UnixConn]struct{}
+	members     map[string]*session
 	once        sync.Once
+}
+
+// session is one welcomed connector link. Writes are serialized, and a
+// landing's started or dropped frame is held back until its land_result has
+// been written (host.md §8: only after `queued`).
+type session struct {
+	conn     *net.UnixConn
+	writeMu  sync.Mutex
+	mu       sync.Mutex
+	landings map[string]*landing
+}
+type landing struct {
+	resulted bool
+	pending  *Frame
+}
+
+func (m *session) write(f Frame) bool {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	m.conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	err := json.NewEncoder(m.conn).Encode(f)
+	m.conn.SetWriteDeadline(time.Time{})
+	return err == nil
+}
+func (m *session) begin(id string) {
+	m.mu.Lock()
+	m.landings[id] = &landing{}
+	m.mu.Unlock()
+}
+
+// resulted records that the result frame is written and returns a held frame.
+func (m *session) resulted(id string, queued bool) *Frame {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l := m.landings[id]
+	if l == nil {
+		return nil
+	}
+	if !queued {
+		delete(m.landings, id)
+		return nil
+	}
+	l.resulted = true
+	if l.pending != nil {
+		held := l.pending
+		delete(m.landings, id)
+		return held
+	}
+	return nil
+}
+func (m *session) notify(f Frame) {
+	m.mu.Lock()
+	l := m.landings[f.RequestID]
+	if l == nil {
+		m.mu.Unlock()
+		return
+	}
+	if !l.resulted {
+		l.pending = &f
+		m.mu.Unlock()
+		return
+	}
+	delete(m.landings, f.RequestID)
+	m.mu.Unlock()
+	m.write(f)
+}
+
+// Started tells the member's connector that its landing was taken into a turn.
+func (s *Server) Started(member, requestID string) {
+	s.notify(member, Frame{Type: "land_started", RequestID: requestID})
+}
+
+// Dropped tells the member's connector that its queued landing is lost.
+func (s *Server) Dropped(member, requestID, reason string) {
+	s.notify(member, Frame{Type: "land_dropped", RequestID: requestID, Reason: reason})
+}
+func (s *Server) notify(member string, f Frame) {
+	s.mu.Lock()
+	m := s.members[member]
+	s.mu.Unlock()
+	if m != nil {
+		m.notify(f)
+	}
 }
 
 func Listen(ctx context.Context, path string, handle Handler) (*Server, error) {
@@ -79,7 +163,7 @@ func Listen(ctx context.Context, path string, handle Handler) (*Server, error) {
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	s := &Server{listener: l, path: path, ctx: lifetime, cancel: cancel, handler: handle, connections: map[*net.UnixConn]struct{}{}}
+	s := &Server{listener: l, path: path, ctx: lifetime, cancel: cancel, handler: handle, connections: map[*net.UnixConn]struct{}{}, members: map[string]*session{}}
 	s.wg.Add(1)
 	go s.accept()
 	return s, nil
@@ -128,14 +212,10 @@ func (s *Server) serve(c *net.UnixConn) {
 	if validatePeerUID(c) != nil {
 		return
 	}
+	link := &session{conn: c, landings: map[string]*landing{}}
 	reader := bufio.NewScanner(c)
 	reader.Buffer(make([]byte, 4096), maximumFrame+1)
-	write := func(f Frame) bool {
-		c.SetWriteDeadline(time.Now().Add(15 * time.Second))
-		err := json.NewEncoder(c).Encode(f)
-		c.SetWriteDeadline(time.Time{})
-		return err == nil
-	}
+	write := link.write
 	read := func() (Frame, bool) {
 		if !reader.Scan() {
 			return Frame{}, false
@@ -167,6 +247,16 @@ func (s *Server) serve(c *net.UnixConn) {
 		return
 	}
 	c.SetReadDeadline(time.Time{})
+	s.mu.Lock()
+	s.members[hello.MemberID] = link
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.members[hello.MemberID] == link {
+			delete(s.members, hello.MemberID)
+		}
+		s.mu.Unlock()
+	}()
 	for {
 		f, ok := read()
 		if !ok {
@@ -188,9 +278,16 @@ func (s *Server) serve(c *net.UnixConn) {
 		}
 		f.MemberID = hello.MemberID
 		f.LaunchNonce = hello.LaunchNonce
+		if f.Type == "land" {
+			link.begin(f.RequestID)
+		}
 		result := s.handler(s.ctx, f)
-		if f.Type == "land" && !write(result) {
-			return
+		if f.Type == "land" {
+			ok := write(result)
+			held := link.resulted(f.RequestID, ok && result.ReceiptState == "queued")
+			if !ok || (held != nil && !write(*held)) {
+				return
+			}
 		}
 	}
 }

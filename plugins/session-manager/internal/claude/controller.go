@@ -82,6 +82,7 @@ type Controller struct {
 	closeErr           error
 	managed            bool
 	observe            func(string, error)
+	taken              func(string)
 }
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
@@ -189,7 +190,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
 		stderr:  &boundedBuffer{limit: maximumStderr},
-		managed: options.Managed, observe: options.Observe,
+		managed: options.Managed, observe: options.Observe, taken: options.Taken,
 	}
 	if err = cmd.Start(); err != nil {
 		return nil, err
@@ -698,6 +699,13 @@ func (c *Controller) violate(err error) {
 }
 
 func (c *Controller) accept(event streamEnvelope) error {
+	// Runs after the unlock below: the callback must not hold the stream lock.
+	var taken string
+	defer func() {
+		if taken != "" && c.taken != nil {
+			c.taken(taken)
+		}
+	}()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch event.Type {
@@ -729,6 +737,10 @@ func (c *Controller) accept(event streamEnvelope) error {
 		}
 	case "command_lifecycle":
 		if c.managed {
+			// Claude took a queued prompt into a turn (SEEN-1).
+			if event.State == "started" && canonicalID.MatchString(event.CommandUUID) {
+				taken = event.CommandUUID
+			}
 			break
 		}
 		if !canonicalID.MatchString(event.CommandUUID) || !canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID) {

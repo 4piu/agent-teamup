@@ -78,3 +78,16 @@ func TestPromptClassifiesRefusalsAndUncertainFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptMessageReturnsTheServersMessageID(t *testing.T) {
+	controller := promptController(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"id":"` + promptID + `","sessionID":"` + promptSession + `","type":"user"}}`))
+	})
+	id, err := controller.PromptMessage(context.Background(), promptSession, "hello")
+	if err != nil || id != promptID {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+	if id, err = controller.PromptMessage(context.Background(), promptSession, ""); err == nil || id != "" {
+		t.Fatalf("an empty prompt returned %q, %v", id, err)
+	}
+}

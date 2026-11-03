@@ -28,7 +28,7 @@ type Native interface {
 	ListSessions(context.Context, *string) (opencode.SessionListPage, error)
 	SessionActive(context.Context, string) (bool, error)
 	SwitchModel(context.Context, string, opencode.ModelRef) (opencode.Session, error)
-	Prompt(context.Context, string, string) error
+	PromptMessage(context.Context, string, string) (string, error)
 	Compact(context.Context, string) error
 	Interrupt(context.Context, string) (bool, error)
 	DeleteSession(context.Context, string) error
@@ -47,6 +47,9 @@ type Adapter struct {
 	observerDone, relayDone <-chan struct{}
 	mu                      sync.Mutex
 	busy                    bool
+	// landings maps an inbox message ID to the landing's request ID until a
+	// turn takes it (guarded by mu).
+	landings map[string]string
 }
 
 var _ adapter.Adapter = (*Adapter)(nil)
@@ -287,6 +290,14 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			}
 			var kind adapter.EventKind
 			switch e.Kind {
+			case opencode.EventDelivered:
+				a.mu.Lock()
+				if id, ok := a.landings[e.InboxID]; ok {
+					delete(a.landings, e.InboxID)
+					publish(adapter.Event{Kind: adapter.Taken, RequestID: id})
+				}
+				a.mu.Unlock()
+				return
 			case opencode.EventStarted:
 				kind = adapter.Busy
 			case opencode.EventSucceeded, opencode.EventFailed, opencode.EventInterrupted:
@@ -391,7 +402,7 @@ func (a *Adapter) Attach(_ context.Context, l adapter.Launch) (<-chan adapter.Ev
 	}
 	return nil, errors.New("OpenCode is not running.")
 }
-func (a *Adapter) Land(ctx context.Context, _, prompt string) error {
+func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 	if !a.running() {
 		return errors.New("OpenCode is not running.")
 	}
@@ -400,9 +411,15 @@ func (a *Adapter) Land(ctx context.Context, _, prompt string) error {
 	if a.busy {
 		return errors.New("OpenCode is busy.")
 	}
-	if err := a.native.Prompt(ctx, a.subject.Value, prompt); err != nil {
+	message, err := a.native.PromptMessage(ctx, a.subject.Value, prompt)
+	if err != nil {
 		return err
 	}
+	// The lock is held until here, so an early delivered event waits for it.
+	if a.landings == nil {
+		a.landings = map[string]string{}
+	}
+	a.landings[message] = requestID
 	a.busy = true
 	return nil
 }
@@ -418,6 +435,7 @@ func (a *Adapter) Stop(ctx context.Context, _ adapter.Subject) error {
 	a.events = nil
 	a.mu.Lock()
 	a.busy = false
+	a.landings = nil
 	a.mu.Unlock()
 	return err
 }

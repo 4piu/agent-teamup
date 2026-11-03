@@ -54,6 +54,8 @@ type LaunchOptions struct {
 	CloseGrace        time.Duration
 	Managed           bool
 	Observe           func(kind string, err error)
+	// Taken receives the command UUID of a managed prompt Claude started.
+	Taken func(commandUUID string)
 }
 
 type Receipt struct {

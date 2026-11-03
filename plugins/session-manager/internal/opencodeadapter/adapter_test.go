@@ -69,7 +69,10 @@ func (f *fakeNative) SwitchModel(_ context.Context, _ string, m opencode.ModelRe
 	f.session.Model = &m
 	return f.session, nil
 }
-func (f *fakeNative) Prompt(context.Context, string, string) error    { f.prompts++; return f.promptErr }
+func (f *fakeNative) PromptMessage(context.Context, string, string) (string, error) {
+	f.prompts++
+	return "msg_fake", f.promptErr
+}
 func (f *fakeNative) Compact(context.Context, string) error           { return nil }
 func (f *fakeNative) Interrupt(context.Context, string) (bool, error) { return f.interrupted, nil }
 func (f *fakeNative) MCPStatus(context.Context) (map[string]string, error) {
@@ -325,4 +328,35 @@ func TestOCOFFLINEStartClassification(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDeliveredInboxMessageReportsItsLandingTaken(t *testing.T) {
+	f := newFake()
+	a := fakeAdapter(f)
+	ctx := context.Background()
+	es, err := a.Start(ctx, launch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(ctx, launch().Subject)
+	event(t, es, adapter.Idle)
+	if err = a.Land(ctx, "request-1", "text"); err != nil {
+		t.Fatal(err)
+	}
+	// Not the landed message, and another session's: nothing is reported.
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: sid, InboxID: "msg_other"}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: "other", InboxID: "msg_fake"}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: sid, InboxID: "msg_fake"}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: sid, InboxID: "msg_fake"}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventSucceeded, SessionID: sid}
+	select {
+	case e := <-es:
+		if e.Kind != adapter.Taken || e.RequestID != "request-1" {
+			t.Fatalf("%+v", e)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no take-in event")
+	}
+	// The repeat was ignored: the next event is the run ending.
+	event(t, es, adapter.Idle)
 }

@@ -258,7 +258,7 @@ func (a *Adapter) Attach(_ context.Context, l adapter.Launch) (<-chan adapter.Ev
 	}
 	return nil, errors.New("Copilot is not running.")
 }
-func (a *Adapter) Land(ctx context.Context, _, prompt string) error {
+func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.runningLocked() {
@@ -278,7 +278,20 @@ func (a *Adapter) Land(ctx context.Context, _, prompt string) error {
 	n := a.native
 	go func() {
 		defer a.turns.Done()
-		_, err := task.Wait(context.Background())
+		go func() {
+			select {
+			case <-task.Started():
+				publish(adapter.Event{Kind: adapter.Taken, RequestID: requestID})
+			case <-task.Retired():
+			case <-n.Done():
+			}
+		}()
+		result, err := task.Wait(context.Background())
+		if err == nil && result.StopReason == "end_turn" {
+			// A turn that ended normally was taken in even if no update
+			// preceded its end; the actor ignores a repeat.
+			publish(adapter.Event{Kind: adapter.Taken, RequestID: requestID})
+		}
 		// Idle means the next Land is admitted: wait until the controller retires the task (an outgoing cancel may still be
 		// in flight) or has stopped.
 		select {

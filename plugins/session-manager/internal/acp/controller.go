@@ -644,6 +644,15 @@ func (controller *Controller) recordUpdate(value json.RawMessage) {
 	}
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
+	var header struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(value, &header) == nil {
+		if task := controller.tasks[header.SessionID]; task != nil && task.submitted && !task.startedClosed {
+			task.startedClosed = true
+			close(task.started)
+		}
+	}
 	for (len(controller.updates) >= 256 || controller.updateSize+len(value) > 1<<20) && len(controller.updates) > 0 {
 		controller.updateSize -= len(controller.updates[0])
 		controller.updates = controller.updates[1:]

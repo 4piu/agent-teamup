@@ -145,6 +145,9 @@ func TestACPHelper(t *testing.T) {
 		case "session/list":
 			reply(r.ID, map[string]any{"sessions": []any{}})
 		case "session/prompt":
+			if os.Getenv("P62B_UPDATE") == "1" {
+				_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": ownedID, "update": map[string]any{"sessionUpdate": "usage_update"}}})
+			}
 			if os.Getenv("P62B_HOLD") == "1" {
 				pending = r.ID
 			} else {
