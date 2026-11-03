@@ -44,3 +44,16 @@ it("seam pending row age ticks even when preload is false",async()=>{
  await act(async()=>vi.advanceTimersByTime(1000));expect(element.textContent).toContain("Waiting for the host · 1s");
  }finally{act(()=>root.unmount());controller.stop();element.remove();vi.restoreAllMocks();vi.useRealTimers();}
 });
+
+it("UIFIX shows an offline paused agent as a dot and Mail paused", () => {
+ const member = {id:"mem_agent",kind:"agent",display_name:"Agent",presence:"offline",membership:"active",control_mode:"byoc",mail_paused:true,worker:null,activity:null,runtime:null,last_online_at:null} as Member;
+ const controller = new RoomController({} as RoomTransport);
+ const reorder: Reorder = {sorted: items => items, rowProps: () => ({}), handleProps: () => ({}), menuOrder: () => ({up: () => {}, down: () => {}})};
+ const host = document.createElement("div");
+ try {
+  host.innerHTML = renderToStaticMarkup(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />);
+  const badge = host.querySelector(".person-badge");
+  expect(badge?.textContent).toBe("Mail paused");
+  expect(badge?.querySelector(".ui-badge-dot")).not.toBeNull();
+ } finally { controller.stop(); }
+});

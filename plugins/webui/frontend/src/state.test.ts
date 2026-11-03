@@ -2048,3 +2048,41 @@ describe("W-6 connection behavior", () => {
     expect(transport.sources).toHaveLength(2);
   });
 });
+
+
+describe("UIFIX automatic loss recovery", () => {
+  it("keeps the view and cursor after an invalid frame and resumes without a snapshot reread", async () => {
+    const transport = new FakeTransport(); transport.responses = [snapshot(4), page(3)];
+    const controller = new RoomController(transport); await controller.start();
+    const source = transport.sources[0]; source.onopen?.();
+    source.emit("durable.cursor", {through_sequence: 6});
+    const messages = controller.current().messages;
+    source.emit("live.snapshot", {invalid: true});
+    expect(controller.current().connection).toBe("lost");
+    expect(controller.current().error).toBeUndefined();
+    expect(controller.current().messages).toBe(messages);
+    transport.runTimer(0); await settle();
+    expect(transport.requests.at(-1)).toBe("/api/v1/events?after_sequence=6");
+    expect(transport.requests.filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
+    transport.sources.at(-1)!.onopen?.();
+    expect(controller.current().connection).toBe("connected");
+    controller.stop();
+  });
+  it("keeps one loss state through failed synchronization reads, then opens automatically", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [new HTTPError(500, {error:{code:"internal"}}), new HTTPError(500, {error:{code:"internal"}}), snapshot(4), page(3)];
+    const controller = new RoomController(transport); await controller.start();
+    expect(controller.current().connection).toBe("lost");
+    expect(controller.current().error).toBeUndefined();
+    expect(transport.timers[0].delay).toBe(250);
+    transport.runTimer(0); await settle();
+    expect(controller.current().connection).toBe("lost");
+    expect(transport.timers[1].delay).toBe(500);
+    transport.runTimer(1); await settle();
+    expect(controller.current().connection).toBe("lost");
+    expect(transport.sources).toHaveLength(1);
+    transport.sources[0].onopen?.();
+    expect(controller.current().connection).toBe("connected");
+    controller.stop();
+  });
+});
