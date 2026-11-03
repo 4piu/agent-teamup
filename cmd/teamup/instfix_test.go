@@ -109,7 +109,7 @@ func TestSecondRunDoesNotSweepAFolderThatIsStillBeingFilled(t *testing.T) {
 	}
 	first := make(chan staged, 1)
 	go func() {
-		dir, cleanup, err := stageSource(source)
+		dir, cleanup, err := stageSource(context.Background(), source)
 		first <- staged{dir, cleanup, err}
 	}()
 	deadline := time.Now().Add(10 * time.Second)
@@ -126,7 +126,7 @@ func TestSecondRunDoesNotSweepAFolderThatIsStillBeingFilled(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	_, cleanupSecond, err := stageSource(source)
+	_, cleanupSecond, err := stageSource(context.Background(), source)
 	if err != nil {
 		t.Fatal(err)
 	}

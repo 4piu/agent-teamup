@@ -240,13 +240,13 @@ func installFrom(selected project.Project, o fromOptions) error {
 			}
 		}
 	}
-	stage, cleanup, err := stageSource(source.path)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	stage, cleanup, err := stageSource(ctx, source.path)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	buildRoot := filepath.Join(stage, ".teamup-build")
 	if err := os.MkdirAll(buildRoot, 0o700); err != nil {
 		return err
@@ -520,7 +520,7 @@ func dirtySuffix(v bool) string {
 	return ""
 }
 
-func stageSource(source string) (string, func(), error) {
+func stageSource(ctx context.Context, source string) (string, func(), error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", func() {}, err
@@ -548,7 +548,22 @@ func stageSource(source string) (string, func(), error) {
 	if err != nil {
 		return "", func() {}, err
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
+	// Hold the run's lock from the first moment so a concurrent run's sweep
+	// never takes this folder for one left by a killed run.
+	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", func() {}, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lock.Close()
+		_ = os.RemoveAll(dir)
+		return "", func() {}, err
+	}
+	cleanup := func() {
+		_ = lock.Close()
+		_ = os.RemoveAll(dir)
+	}
 	cmd := exec.Command("git", "-C", source, "ls-files", "-co", "--exclude-standard", "-z")
 	out, err := cmd.Output()
 	if err != nil {
@@ -558,6 +573,10 @@ func stageSource(source string) (string, func(), error) {
 	for _, raw := range strings.Split(string(out), "\x00") {
 		if raw == "" {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			cleanup()
+			return "", func() {}, err
 		}
 		src := filepath.Join(source, raw)
 		dst := filepath.Join(dir, raw)
@@ -599,16 +618,7 @@ func stageSource(source string) (string, func(), error) {
 			return "", func() {}, err
 		}
 	}
-	lock, _ := os.Create(filepath.Join(dir, ".lock"))
-	if lock != nil {
-		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	}
-	return dir, func() {
-		if lock != nil {
-			lock.Close()
-		}
-		cleanup()
-	}, nil
+	return dir, cleanup, nil
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {
