@@ -929,7 +929,12 @@ func waitServiceCommandState(t *testing.T, api *externalAPI, operator, commandID
 
 func waitServiceAvailability(t *testing.T, api *externalAPI, operator, serviceID, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	waitServiceAvailabilityWithin(t, api, operator, serviceID, want, 5*time.Second)
+}
+
+func waitServiceAvailabilityWithin(t *testing.T, api *externalAPI, operator, serviceID, want string, budget time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(budget)
 	var observed map[string]any
 	for time.Now().Before(deadline) {
 		status, response := api.request(http.MethodGet, "/v1/services/"+serviceID, nil, operator)

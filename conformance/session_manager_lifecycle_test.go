@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestR7ASessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
@@ -48,7 +49,8 @@ func TestR7ASessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
 	enabled := harness.run(t, project, "plugin", "enable", "teamup.session-manager", "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
 	api := harness.api(t, project)
-	waitServiceAvailability(t, api, api.operator(), serviceID, "ready")
+	// Host readiness probes four adapters sequentially, each bounded at 15 seconds.
+	waitServiceAvailabilityWithin(t, api, api.operator(), serviceID, "ready", 60*time.Second)
 	if info, err := os.Lstat(active); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		t.Fatalf("service did not create private data directory: info=%v err=%v", info, err)
 	}
