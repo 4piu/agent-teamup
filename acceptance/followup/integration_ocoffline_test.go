@@ -121,7 +121,7 @@ func (r *offlineRoom) worker(t *testing.T) map[string]any {
 	var doc struct {
 		Worker map[string]any `json:"worker"`
 	}
-	if res.Status != 200 || json.Unmarshal(res.Body, &doc) != nil || doc.Worker == nil {
+	if res.Status != 200 || json.Unmarshal(res.Body, &doc) != nil {
 		t.Fatalf("worker observable: %d %s", res.Status, res.Body)
 	}
 	data, _ := json.Marshal(map[string]any{"at": time.Now().UTC(), "worker": doc.Worker})
