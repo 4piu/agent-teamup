@@ -198,3 +198,54 @@ func TestCandidateRefusalDoesNotStopHostAndRetriesNextHeartbeat(t *testing.T) {
 		t.Fatalf("omission diagnostic count = %d, want once per host start: %s", count, logs.text())
 	}
 }
+
+func TestCandidateContainmentKeepsOtherAdaptersAndRecovers(t *testing.T) {
+	_, base, _ := serviceFixture(t)
+	refuse := true
+	room := &titleRoom{serviceRoom: base, received: make(chan teamup.HostCapabilityReport, 16), validate: func(r teamup.HostCapabilityReport) error {
+		if refuse && len(r.Adapters[1].Candidates) > 0 {
+			return &teamup.ResponseError{Status: 400, Code: "invalid_request", Message: "adapters.1.candidates.0.title is invalid"}
+		}
+		return nil
+	}}
+	input := teamup.HostCapabilityReport{DefaultFolder: "/fixture", Adapters: []teamup.AdapterCapabilities{
+		capabilityReport("claude-stream-json", adapter.Capabilities{Candidates: []adapter.Candidate{{Conversation: "claude", Title: "untouched"}}}),
+		capabilityReport("codex-app-server", adapter.Capabilities{Candidates: []adapter.Candidate{{Conversation: "codex", Title: "kept for retry"}}, Models: []adapter.ModelChoice{{Model: "same-model"}}}),
+	}}
+	reporter := &candidateReportClient{Client: room}
+	if err := reporter.PutHostReport(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, room.received)
+	fallback := receive(t, room.received)
+	if len(fallback.Adapters[0].Candidates) != 1 || fallback.Adapters[0].Candidates[0].Title != "untouched" || len(fallback.Adapters[1].Candidates) != 0 || fallback.Adapters[1].Models[0].Model != "same-model" {
+		t.Fatalf("fallback lost unrelated data: %+v", fallback)
+	}
+	if !reporter.pending || len(input.Adapters[1].Candidates) != 1 {
+		t.Fatal("full list lost before retry")
+	}
+	refuse = false
+	if err := reporter.PutHostReport(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+	recovered := receive(t, room.received)
+	if reporter.pending || len(recovered.Adapters[1].Candidates) != 1 {
+		t.Fatal("accepted full list did not recover")
+	}
+}
+
+func TestUnrelatedHostRefusalStillFails(t *testing.T) {
+	for _, failure := range []*teamup.ResponseError{
+		{Status: 400, Code: "invalid_request", Message: "adapters.0.models.0.model is invalid"},
+		{Status: 400, Code: "invalid_request", Message: "adapters.0.candidates_extra is invalid"},
+		{Status: 403, Code: "not_a_host", Message: "Only a worker host can send this."},
+	} {
+		t.Run(failure.Message, func(t *testing.T) {
+			b, base, app := serviceFixture(t)
+			room := &titleRoom{serviceRoom: base, received: make(chan teamup.HostCapabilityReport, 16), validate: func(teamup.HostCapabilityReport) error { return failure }}
+			if err := run(context.Background(), b, room, func() adapter.Adapter { return app }); err != failure {
+				t.Fatalf("unrelated refusal = %v, want %v", err, failure)
+			}
+		})
+	}
+}

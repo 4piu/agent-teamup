@@ -39,6 +39,8 @@ type Factory func() adapter.Adapter
 func Run(ctx context.Context, b teamup.Bootstrap, room Client) error { return run(ctx, b, room, nil) }
 
 func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) (runErr error) {
+	reporter := &candidateReportClient{Client: room}
+	room = reporter
 	base, err := config.Base(b.DataPath)
 	if err != nil {
 		return err
@@ -331,7 +333,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 				}
 				go func() { candidatesRead <- readAdapterCandidates(ctx, ids, factories) }()
 			}
-			if capabilityReportPending {
+			if capabilityReportPending || reporter.pending {
 				publishCapabilities()
 			}
 			if err = room.Publish(ctx, true, nil); err != nil {
