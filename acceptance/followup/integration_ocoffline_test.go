@@ -211,8 +211,13 @@ func TestIntegrationOCOfflineSignedRecovery(t *testing.T) {
 		// Count our unique marker before sanitization: --sanitize redacts
 		// transcript text. Retain only identities/counts, never raw contents.
 		evidence := map[string]any{"subject": history.Info.ID, "marker_user_copies": count, "message_count": len(history.Messages)}
-		cmd.Args = append(cmd.Args[:len(cmd.Args)-1], "--sanitize", r.subject)
-		sanitized, sanitizeErr := cmd.Output()
+		primary, _ := json.MarshalIndent(evidence, "", "  ")
+		if err := os.WriteFile(filepath.Join(r.f.root, "owned-history.json"), primary, 0600); err != nil {
+			t.Fatal(err)
+		}
+		safeCmd := exec.Command("/usr/bin/opencode", "session", "export", "--standalone", "--sanitize", r.subject)
+		safeCmd.Dir, safeCmd.Env = cmd.Dir, cmd.Env
+		sanitized, sanitizeErr := safeCmd.Output()
 		var safeHistory struct {
 			Messages []map[string]any `json:"messages"`
 		}
