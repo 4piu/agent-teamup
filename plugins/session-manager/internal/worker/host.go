@@ -19,6 +19,7 @@ import (
 type Host struct {
 	registryMu  sync.RWMutex
 	bootMembers []string
+	startedAt   time.Time
 	async       bool
 	receipts    []<-chan actorReply
 	store       *HostStore
@@ -71,7 +72,7 @@ func NewHost(ctx context.Context, s *HostStore, room HostConnection, makeActor f
 	if now == nil {
 		now = time.Now
 	}
-	h := &Host{store: s, room: room, actors: map[string]*Actor{}, makeActor: makeActor, reserve: reserve, now: now}
+	h := &Host{store: s, room: room, actors: map[string]*Actor{}, makeActor: makeActor, reserve: reserve, now: now, startedAt: now()}
 	workers, err := s.loadWorkers(ctx)
 	if err != nil {
 		return nil, err
@@ -244,7 +245,7 @@ func (h *Host) Heartbeat(ctx context.Context) error {
 
 func (h *Host) Startup(ctx context.Context, purpose, policy string) error {
 	for _, id := range h.bootMembers {
-		if err := h.Event(ctx, id, ActorEvent{Startup: &Startup{Purpose: purpose, RestartPolicy: policy}}); err != nil {
+		if err := h.Event(ctx, id, ActorEvent{Startup: &Startup{Purpose: purpose, RestartPolicy: policy, ServerStart: h.startedAt}}); err != nil {
 			return err
 		}
 	}
