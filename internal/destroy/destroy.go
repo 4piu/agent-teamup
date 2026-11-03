@@ -441,24 +441,12 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"run/runtime.json":         true,
 		"run/toolchain.lock":       true,
 	}
-	// The configuration folder is Teamup's own: every file in it is owned.
-	configRoot := filepath.Join(state, "config")
-	if err := filepath.WalkDir(configRoot, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(state, path)
-		if err != nil {
+	// The configuration, attachment and worker host store folders are
+	// Teamup's own: every entry in them is owned (install.md §13 rule 1).
+	for _, owned := range []string{"config", filepath.Join("data", "attachments"), filepath.Join("data", "host")} {
+		if err := claimOwnedTree(state, owned, allowedDirs, allowedFiles); err != nil {
 			return err
 		}
-		if entry.IsDir() {
-			allowedDirs[rel] = true
-		} else {
-			allowedFiles[rel] = true
-		}
-		return nil
-	}); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("destroy: configuration folder ownership: %w", err)
 	}
 	// Plugin data is project-owned runtime state. Plugins receive only their
 	// classified private directory and cannot place user files outside it.
@@ -831,4 +819,27 @@ func findSnapshot(items []snapshot, path string) snapshot {
 		}
 	}
 	return snapshot{}
+}
+
+// claimOwnedTree marks every entry under .teamup/<folder> as Teamup's own.
+func claimOwnedTree(state, folder string, dirs, files map[string]bool) error {
+	err := filepath.WalkDir(filepath.Join(state, folder), func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(state, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			dirs[rel] = true
+		} else {
+			files[rel] = true
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("destroy: %s folder ownership: %w", folder, err)
+	}
+	return nil
 }
