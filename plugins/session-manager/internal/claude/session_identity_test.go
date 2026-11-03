@@ -1,6 +1,9 @@
 package claude
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -52,15 +55,24 @@ func TestADifferentSessionDuringALaterRequestStillFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := make(chan error, 1)
-	go func() { _, err := s.ListModels(testContext(t)); second <- err }()
+	// A bound far past the test's own wait, so a deadline can never be
+	// mistaken for the identity rejection.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	go func() { _, err := s.ListModels(ctx); second <- err }()
 	s.next(t)
 	// The stream fails on the first event naming another session, so the
 	// request ends without an answer; nothing more is read from the pipe.
 	s.answer(t, hookEvents(otherHookSession)[0])
 	select {
 	case err := <-second:
-		if err == nil {
-			t.Fatal("a different session ID during a later request was accepted")
+		var failure *ControllerError
+		if !errors.As(err, &failure) {
+			t.Fatalf("error = %v, want a controller error", err)
+		}
+		var cause *ControllerError
+		if !errors.As(failure.Cause, &cause) || cause.Kind != ErrorProtocol || !strings.Contains(cause.Message, "changed native session identity") {
+			t.Fatalf("request ended with %v, want the session-identity protocol failure", err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the request did not end after a different session ID")
