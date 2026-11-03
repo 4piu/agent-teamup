@@ -20,6 +20,8 @@ func TestHasActiveCredential(t *testing.T) {
 		{name: "inactive", status: 200, body: `{"data":[{"active":false}]}`},
 		{name: "empty", status: 200, body: `{"data":[]}`},
 		{name: "mixed", status: 200, body: `{"data":[{"active":false},{"active":true}]}`, want: true},
+		{name: "active first", status: 200, body: `{"data":[{"active":true},{"active":false}]}`, want: true},
+		{name: "missing active flag", status: 200, body: `{"data":[{}]}`, wantError: true},
 		{name: "server unavailable", status: 500, body: `private-credential-value`, wantError: true},
 		{name: "unexpected success status", status: 201, body: `{"data":[]}`, wantError: true},
 		{name: "malformed JSON", status: 200, body: `{"data":[private-credential-value`, wantError: true},
