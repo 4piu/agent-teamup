@@ -65,7 +65,7 @@ func runBackup(args []string, getenv Environment, stdout, stderr io.Writer) int 
 	}
 	if len(result.Missing) > 0 {
 		_, _ = fmt.Fprintf(stdout, "Backed up to %s, but %d attachment(s) were already missing from the room: %s.\n", result.Path, len(result.Missing), strings.Join(result.Missing, ", "))
-		return ExitUsage
+		return ExitFailure
 	}
 	_, _ = fmt.Fprintf(stdout, "Backed up to %s.\n", result.Path)
 	return ExitOK
