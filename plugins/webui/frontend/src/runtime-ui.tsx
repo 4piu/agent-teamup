@@ -145,6 +145,16 @@ export function pluginStateText(plugin:PluginStatus):string {
   return `On, not running${plugin.last_failure?` (${plugin.last_failure})`:""}${plugin.runtime_reason?` — ${plugin.runtime_reason}`:""}`;
 }
 
+/** The card's `Running version` row (page.md §18.4). */
+export function runningVersionText(plugin: PluginStatus): string {
+  return plugin.runtime_state === "running" ? plugin.running_version ?? "unknown" : plugin.pinned_version ?? "not running";
+}
+/** The card's `Runtime` row (page.md §18.4). */
+export function runtimeRowText(plugin: PluginStatus): string {
+  if (plugin.runtime_reason === "stop_unconfirmed") return "Stopping — the old process isn't confirmed gone, so nothing was started";
+  return `${plugin.runtime_state ?? "not started"}${plugin.runtime_reason ? ` — ${plugin.runtime_reason}` : ""}`;
+}
+
 function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const [error, setError] = useState<string>();
   const pending = runtime.pluginPending[plugin.plugin_id];
@@ -152,9 +162,8 @@ function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: Plu
     if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable session manager and stop its owned controllers? The active controller count is unknown and may change. Native conversations and room history remain.")) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
-  const running = plugin.runtime_state === "running";
   return <details className="runtime-card"><summary>{plugin.plugin_id} · {plugin.state}{plugin.enabled ? " · enabled" : ""}</summary>
-    <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{running ? plugin.running_version ?? "unknown" : plugin.pinned_version ?? "not running"}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{plugin.runtime_reason==="stop_unconfirmed"?"Stopping — the old process isn't confirmed gone, so nothing was started":`${plugin.runtime_state ?? "not started"}${plugin.runtime_reason?` — ${plugin.runtime_reason}`:""}`}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
+    <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{runningVersionText(plugin)}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{runtimeRowText(plugin)}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
     {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
     <p>Managed adapters: {plugin.managed_adapters.map(adapterLabel).join(", ") || "none"}</p>
     {plugin.restart_needed && <p className="notice warning">An update is installed. Restarting this plugin applies it.</p>}
