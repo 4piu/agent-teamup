@@ -96,6 +96,11 @@ func TestSCALEHOSTA4ActualCodexConversationAppearsInOpenDialog(t *testing.T) {
 		t.Fatalf("fixture create native conversation: %s", result)
 	}
 	r.threads[created.Thread.ID] = true
+	result = native.call("turn/start", map[string]any{"threadId": created.Thread.ID, "input": []map[string]any{{"type": "text", "text": "Reply OK."}}})
+	if strings.HasPrefix(result, "error:") {
+		t.Fatalf("fixture persist created native conversation: %s", result)
+	}
+	native.waitMethod("turn/completed", 120*time.Second)
 	at := time.Now()
 	time.Sleep(5 * time.Second)
 	raw, _ = json.Marshal(map[string]any{"thread": created.Thread.ID, "created_at_ms": at.UnixMilli()})

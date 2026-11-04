@@ -13,8 +13,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -87,6 +89,11 @@ func main() {
 			json.NewEncoder(w).Encode(result)
 		}))
 		return
+	}
+	if app == "codex" {
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, syscall.SIGTERM)
+		go func() { <-signals; os.Exit(0) }()
 	}
 	if app != "codex" {
 		panic("unknown fixture executable name")

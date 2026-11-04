@@ -26,6 +26,11 @@ func TestSCALEHOSTA7ThirtyCodexWorkersFiveClears(t *testing.T) {
 		t.Fatalf("fixture person's own native conversation: %s", raw)
 	}
 	r.threads[own.Thread.ID] = true
+	raw = native.call("turn/start", map[string]any{"threadId": own.Thread.ID, "input": []map[string]any{{"type": "text", "text": "Reply OK."}}})
+	if strings.HasPrefix(raw, "error:") {
+		t.Fatalf("fixture persist person's conversation: %s", raw)
+	}
+	native.waitMethod("turn/completed", 120*time.Second)
 	members := make([]string, 30)
 	for i := range members {
 		members[i] = r.createCodex(fmt.Sprintf("scale-codex-%02d", i), "auto")
