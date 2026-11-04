@@ -553,7 +553,10 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		w := cloneWorker(a.worker)
 		w.LaunchNonce = &nonce
 		a.joined = false
-		if err := a.write(ctx, w, nil); err != nil {
+		// Autonomous recovery may run before Connect finishes and Startup
+		// resumes the interrupted model change. Keep its journal attached
+		// until the authenticated join can read back and settle the pair.
+		if err := a.write(ctx, w, a.operation); err != nil {
 			return err
 		}
 	}
