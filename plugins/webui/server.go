@@ -988,6 +988,8 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		switch segments[0] {
 		case "config":
 			return false, len(segments) == 1
+		case "diagnostics":
+			return false, len(segments) == 2 && segments[1] == "storage"
 		case "project":
 			return false, len(segments) == 1
 		// Decision: exact room-policy GET/PUT only, through existing browser checks.

@@ -96,3 +96,34 @@ func TestBrowserRouteAllowlistFileMatchesTheProxyRule(t *testing.T) {
 		}
 	}
 }
+
+// Storage diagnostics must cross both browser route gates before it can reach the core.
+func TestBrowserStorageDiagnosticsRoute(t *testing.T) {
+	data, err := os.ReadFile("browser-route-allowlist.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file allowlistFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, route string
+		want          bool
+	}{
+		{http.MethodGet, "/v1/diagnostics/storage", true},
+		{http.MethodPost, "/v1/diagnostics/storage", false},
+		{http.MethodGet, "/v1/diagnostics/storage/extra", false},
+		{http.MethodGet, "/v1/diagnostics", false},
+	} {
+		t.Run(tc.method+tc.route, func(t *testing.T) {
+			if got := routeInFile(file, tc.method, tc.route); got != tc.want {
+				t.Errorf("browser allowlist: got %t, want %t", got, tc.want)
+			}
+			stream, got := browserRouteAllowed(tc.method, tc.route, "")
+			if got != tc.want || stream {
+				t.Errorf("proxy: allowed=%t stream=%t, want allowed=%t stream=false", got, stream, tc.want)
+			}
+		})
+	}
+}
