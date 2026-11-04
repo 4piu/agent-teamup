@@ -363,7 +363,7 @@ func TestReplyAndDuePassRaceCreatesAtMostOneOfEachNotice(t *testing.T) {
 	}
 }
 
-func TestReplyDeadlineDueIndexContainsOnlyDeadlineMessages(t *testing.T) {
+func TestReplyDeadlineSetHoldsOnlyOpenAgentDeadlines(t *testing.T) {
 	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}})
 	recipient, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/local", Value: "reply-index"}, "Index worker", "")
 	if err != nil {
@@ -373,17 +373,14 @@ func TestReplyDeadlineDueIndexContainsOnlyDeadlineMessages(t *testing.T) {
 	within := int64(1000)
 	deadline := basicMessageRequest(room, "deadline-index", []string{recipient.ID})
 	deadline.ReplyWithinMS = &within
-	mustSend(t, room, deadline)
-	assertCount(t, room.store.DB(), `SELECT count(*) FROM messages INDEXED BY messages_by_reply_due WHERE reply_by_us IS NOT NULL`, 1)
-	assertCount(t, room.store.DB(), `SELECT count(*) FROM sqlite_schema WHERE type='index' AND name='message_receipts_reply_due'`, 0)
-	if !strings.Contains(replyDeadlineDueQuery, "INDEXED BY messages_by_reply_due") {
-		t.Fatal("production due query lost forced deadline index")
-	}
-	if !strings.Contains(replyDeadlineMinQuery, "INDEXED BY messages_by_reply_due") {
-		t.Fatal("production min query lost forced deadline index")
-	}
+	sent := mustSend(t, room, deadline)
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM message_receipts WHERE open_reply_by_us IS NOT NULL`, 1)
 	assertReplyDeadlineQueryUsesIndex(t, room, "EXPLAIN QUERY PLAN "+replyDeadlineDueQuery, room.clock.Now().Add(time.Second).UnixMicro())
 	assertReplyDeadlineQueryUsesIndex(t, room, "EXPLAIN QUERY PLAN "+replyDeadlineMinQuery)
+	if _, err := room.store.DB().Exec(`UPDATE message_receipts SET open_reply_by_us=NULL WHERE message_id=?`, sent.Message.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM message_receipts WHERE open_reply_by_us IS NOT NULL`, 0)
 }
 
 func assertReplyDeadlineQueryUsesIndex(t *testing.T, room *roomFixture, query string, args ...any) {
@@ -400,12 +397,12 @@ func assertReplyDeadlineQueryUsesIndex(t *testing.T, room *roomFixture, query st
 		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(detail, "messages_by_reply_due") {
+		if strings.Contains(detail, "message_receipts_open_deadline") {
 			used = true
 		}
 	}
 	if !used {
-		t.Fatal("production reply-deadline query plan did not use messages_by_reply_due")
+		t.Fatal("production reply-deadline query plan did not use message_receipts_open_deadline")
 	}
 }
 

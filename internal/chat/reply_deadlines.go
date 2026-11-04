@@ -13,12 +13,14 @@ type deadlineItem struct {
 	replyBy                                int64
 }
 
-const openDeadlineFrom = ` FROM messages m INDEXED BY messages_by_reply_due JOIN message_receipts e ON e.message_id=m.message_id JOIN members recipient ON recipient.member_id=e.member_id AND recipient.kind='agent' WHERE m.reply_by_us IS NOT NULL AND e.reply_state IS NULL AND e.member_id<>m.sender_member_id AND NOT EXISTS(SELECT 1 FROM question_batches q WHERE q.message_id=m.message_id AND q.state='withdrawn')`
-const replyDeadlineDueQuery = `SELECT e.message_id,e.member_id,m.sender_member_id,m.content_text,m.reply_by_us` + openDeadlineFrom + ` AND m.reply_by_us<=? ORDER BY m.reply_by_us,e.message_id,e.member_id`
-const replyDeadlineMinQuery = `SELECT min(m.reply_by_us)` + openDeadlineFrom
+// An open deadline is a receipt whose open_reply_by_us is set (room.md R-11);
+// it is cleared when the receipt leaves "open", so the set never grows with
+// closed deadlines.
+const replyDeadlineDueQuery = `SELECT e.message_id,e.member_id,m.sender_member_id,m.content_text,e.open_reply_by_us FROM message_receipts e INDEXED BY message_receipts_open_deadline JOIN messages m ON m.message_id=e.message_id WHERE e.open_reply_by_us IS NOT NULL AND e.open_reply_by_us<=? ORDER BY e.open_reply_by_us,e.message_id,e.member_id`
+const replyDeadlineMinQuery = `SELECT min(open_reply_by_us) FROM message_receipts WHERE open_reply_by_us IS NOT NULL`
 
 func (r *Repository) recordReplyTx(ctx context.Context, tx *sql.Tx, authorID, targetID string, now time.Time) error {
-	result, err := tx.ExecContext(ctx, `UPDATE message_receipts SET reply_state='replied',replied_at_us=? WHERE message_id=? AND member_id=? AND reply_state IS NOT 'replied' AND EXISTS(SELECT 1 FROM members WHERE member_id=? AND status='active') AND EXISTS(SELECT 1 FROM messages WHERE message_id=? AND sender_member_id<>?)`, now.UnixMicro(), targetID, authorID, authorID, targetID, authorID)
+	result, err := tx.ExecContext(ctx, `UPDATE message_receipts SET reply_state='replied',replied_at_us=?,open_reply_by_us=NULL WHERE message_id=? AND member_id=? AND reply_state IS NOT 'replied' AND EXISTS(SELECT 1 FROM members WHERE member_id=? AND status='active') AND EXISTS(SELECT 1 FROM messages WHERE message_id=? AND sender_member_id<>?)`, now.UnixMicro(), targetID, authorID, authorID, targetID, authorID)
 	if err != nil {
 		return fmt.Errorf("record reply: %w", err)
 	}
@@ -144,7 +146,7 @@ func (r *Repository) fireReplyDeadlineTx(ctx context.Context, tx *sql.Tx, v dead
 	if err := r.sendTeamupMailTx(ctx, tx, target, v.messageID, prefix, v.text); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE message_receipts SET reply_state=? WHERE message_id=? AND member_id=? AND reply_state IS NULL`, state, v.messageID, v.recipientID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE message_receipts SET reply_state=?,open_reply_by_us=NULL WHERE message_id=? AND member_id=? AND reply_state IS NULL`, state, v.messageID, v.recipientID); err != nil {
 		return err
 	}
 	return r.appendReadStateEventTx(ctx, tx, Actor{}, v.messageID)

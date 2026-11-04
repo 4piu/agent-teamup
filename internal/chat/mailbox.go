@@ -31,9 +31,12 @@ type InboxPage struct {
 	Counts            InboxCounts
 }
 
-func insertMessageReceiptsTx(ctx context.Context, tx *sql.Tx, messageID string, sequence int64, recipients []string) error {
+// insertMessageReceiptsTx opens a receipt per recipient. An agent other than the
+// sender holds the message's reply_by as its open deadline (room.md R-11).
+func insertMessageReceiptsTx(ctx context.Context, tx *sql.Tx, messageID, senderID string, sequence int64, replyByUS any, recipients []string) error {
 	for _, id := range recipients {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence) VALUES(?,?,?)`, messageID, id, sequence); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence,open_reply_by_us)
+SELECT ?,?,?,CASE WHEN ?<>? AND kind='agent' THEN ? END FROM members WHERE member_id=?`, messageID, id, sequence, id, senderID, replyByUS, id); err != nil {
 			return fmt.Errorf("insert receipt: %w", err)
 		}
 	}

@@ -316,7 +316,7 @@ correlation_id, created_at_us, reply_by_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	if err := insertMentionsTx(ctx, tx, messageID, request.Mentions, "author", nil, now.UnixMicro()); err != nil {
 		return SendMessageResult{}, err
 	}
-	if err := insertMessageReceiptsTx(ctx, tx, messageID, sequence, prepared.recipients); err != nil {
+	if err := insertMessageReceiptsTx(ctx, tx, messageID, admission.sender.ID, sequence, replyByUS, prepared.recipients); err != nil {
 		return SendMessageResult{}, err
 	}
 	if request.ReplyToMessageID != "" {

@@ -441,6 +441,9 @@ closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ? WHERE message_id 
 				sequence, member.ID, now.UnixMicro(), messageID); err != nil {
 				return fmt.Errorf("withdraw question batch: %w", err)
 			}
+			if _, err := tx.ExecContext(ctx, `UPDATE message_receipts SET open_reply_by_us=NULL WHERE message_id=?`, messageID); err != nil {
+				return fmt.Errorf("close withdrawn deadlines: %w", err)
+			}
 			result.State, result.Sequence = QuestionBatchWithdrawn, sequence
 		} else {
 			if channelStatus != "active" {
