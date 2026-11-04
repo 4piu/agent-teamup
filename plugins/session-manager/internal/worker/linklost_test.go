@@ -49,6 +49,11 @@ func linkLossActor(t *testing.T, w WorkerRecord, landed ...func(string, bool, st
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
+	// Existing running fixtures represent a joined launch. Native Busy can
+	// separately put an unjoined launch into running, as the regression below shows.
+	if w.State == "running" && w.LaunchNonce != nil {
+		mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: value(w.LaunchNonce), RoomJoined: true, Reachable: true}})
+	}
 	return a, s, app, clock, logs
 }
 func linkLossStops(app *linkLossApp) int { app.mu.Lock(); defer app.mu.Unlock(); return app.stops }
@@ -304,6 +309,48 @@ func TestShortJoinsPreserveRecoveryCycleAndBackoff(t *testing.T) {
 			}
 			clock.advance(time.Second)
 			waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })
+		})
+	}
+}
+
+// P2: Native Busy is allowed before the link joins; state alone cannot select L-4.
+func TestLinkLostBusyBeforeJoinUsesExitBeforeJoin(t *testing.T) {
+	for _, recovery := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recovery=%t", recovery), func(t *testing.T) {
+			w := sampleWorker()
+			if recovery {
+				w.State = "running"
+				w.RunSwitch = "run"
+				w.SubState = stringPtr("idle")
+				w.LaunchNonce = stringPtr("old")
+			}
+			a, s, app, clock, _ := linkLossActor(t, w)
+			var nonce string
+			if recovery {
+				mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: "old"}})
+				clock.advance(time.Second)
+				fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })
+				nonce = value(fresh.LaunchNonce)
+			} else {
+				c := cmd("prejoin-busy", "start")
+				v := mustEvent(t, a, ActorEvent{Command: &c})
+				nonce = value(v.Worker.LaunchNonce)
+			}
+			stops := linkLossStops(app)
+			v := mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
+			if v.Worker.State != "running" || value(v.Worker.SubState) != "busy" {
+				t.Fatal("native Busy precondition", v)
+			}
+			v = mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: nonce}})
+			if v.Worker.State != "recovering" || v.Worker.LaunchNonce != nil || linkLossStops(app) != stops+1 {
+				t.Fatalf("L-2 must stop without waiting for Idle: worker=%+v stops=%d", v.Worker, linkLossStops(app))
+			}
+			if !recovery {
+				outcome, err := s.loadOutcome(context.Background(), "prejoin-busy")
+				if err != nil || outcome.Outcome != "done" {
+					t.Fatalf("committed start policy: %+v %v", outcome, err)
+				}
+			}
 		})
 	}
 }
