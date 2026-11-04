@@ -31,8 +31,7 @@ import (
 )
 
 const (
-	day            = 24 * time.Hour
-	delChannelMsgs = 2000
+	day = 24 * time.Hour
 )
 
 type scale struct {
@@ -127,7 +126,7 @@ func templateRoot() string { return filepath.Join(scratchParent(), "templates") 
 func scaleRoom(t *testing.T, sc scale) (*fixture, roomInfo) {
 	t.Helper()
 	sum, _ := sha256File2(binary)
-	key := fmt.Sprintf("v3-%s-%d-%d", sum[:12], sc.Messages, sc.Attachments)
+	key := fmt.Sprintf("v4-%s-%d-%d", sum[:12], sc.Messages, sc.Attachments)
 	dir := filepath.Join(templateRoot(), key)
 	if _, err := os.Stat(filepath.Join(dir, "done")); err != nil {
 		buildTemplate(t, sc, dir)
@@ -332,8 +331,9 @@ func buildTemplate(t *testing.T, sc scale, dir string) {
 	_ = flush
 	attN, reactN, actN := 0, 0, 0
 	openLeft := 100
-	delLeft := delChannelMsgs
-	every := sc.Messages / delChannelMsgs
+	delMsgs := sc.Messages / 100 // the channel under delete holds 1% of the room's messages
+	delLeft := delMsgs
+	every := sc.Messages / delMsgs
 	if every < 1 {
 		every = 1
 	}

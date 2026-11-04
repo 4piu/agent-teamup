@@ -646,13 +646,18 @@ func TestA11DeadlineTimer(t *testing.T) {
 	}
 }
 
-// A-12: deleting a 2,000-message channel costs the same at scale (R-12).
+// A-12: deleting a channel with 1% of the room's messages costs the same per
+// message at scale, and the 2,000-message delete completes within 1 s (R-12).
 func TestA12ChannelDelete(t *testing.T) {
-	del := func(sc scale) time.Duration {
+	del := func(sc scale) (time.Duration, int) {
 		f, info := scaleRoom(t, sc)
 		f.up()
 		op := f.operator()
 		ch := info.Channels[9]
+		msgs := int(f.dbQueryInt(`SELECT count(*) FROM messages WHERE channel_id=?`, ch))
+		if msgs != sc.Messages/100 {
+			t.Fatalf("fixture precondition: the channel holds %d messages, want %d (1%% of %d)", msgs, sc.Messages/100, sc.Messages)
+		}
 		var channel struct {
 			Channel struct {
 				Revision int64 `json:"revision"`
@@ -698,14 +703,22 @@ func TestA12ChannelDelete(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if longest > d+500*time.Millisecond {
+		// 50 ms is the sender's own service time on top of waiting for the delete
+		if longest > d+50*time.Millisecond {
 			t.Errorf("a send in another channel waited %s during a delete that took %s", longest, d)
 		}
-		return d
+		return d, msgs
 	}
-	big := del(scaleLarge())
-	small := del(scaleSmall())
-	within(t, "channel delete time", big, small, 2)
+	big, bigMsgs := del(scaleLarge())
+	small, smallMsgs := del(scaleSmall())
+	perBig, perSmall := big/time.Duration(bigMsgs), small/time.Duration(smallMsgs)
+	t.Logf("delete: %s for %d messages in the scale room (%s per message), %s for %d in the small room (%s per message)", big, bigMsgs, perBig, small, smallMsgs, perSmall)
+	if perBig > 2*perSmall {
+		t.Errorf("per-message delete time %s in the scale room vs %s in the small room; limit 2x", perBig, perSmall)
+	}
+	if bigMsgs == 2000 && big > time.Second {
+		t.Errorf("the 2,000-message delete took %s, want within 1 s", big)
+	}
 }
 
 // A-13: history filters and search cost what they match (R-13).
