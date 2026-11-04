@@ -86,31 +86,27 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 		return result, err
 	}
 	defer lock()
-	var previous []string
-	var prior string
-	var oldManifest Manifest
-	readPrevious := func() error {
-		var err error
-		previous, err = ownedBackups(defaultFolder, projectID)
-		if err != nil {
-			return err
-		}
-		if len(previous) == 0 {
-			return nil
-		}
-		prior = previous[len(previous)-1]
-		data, err := os.ReadFile(filepath.Join(prior, "manifest.json"))
-		if err != nil {
-			return err
-		}
-		return json.Unmarshal(data, &oldManifest)
-	}
-	if err := readPrevious(); err != nil {
+	previous, err := ownedBackups(defaultFolder, projectID)
+	if err != nil {
 		if isDefault {
 			return result, err
 		}
-		result.PreviousError = fmt.Sprintf("Couldn't read the previous backup in %s: %v. Every attachment was copied in full.", defaultFolder, err)
-		prior, previous, oldManifest = "", nil, Manifest{}
+		result.PreviousError = fmt.Sprintf("Couldn't read %s: %v. Every attachment was copied in full.", defaultFolder, err)
+		previous = nil
+	}
+	var prior string
+	var oldManifest Manifest
+	// A manifest may become unreadable after enumeration. Such a folder is
+	// still unowned under R-10; try the next newest readable backup.
+	for len(previous) > 0 {
+		candidate := previous[len(previous)-1]
+		data, readErr := os.ReadFile(filepath.Join(candidate, "manifest.json"))
+		var manifest Manifest
+		if readErr == nil && json.Unmarshal(data, &manifest) == nil {
+			prior, oldManifest = candidate, manifest
+			break
+		}
+		previous = previous[:len(previous)-1]
 	}
 	if result.PreviousError == "" {
 		if err := clearStages(defaultFolder); err != nil {
@@ -433,11 +429,8 @@ func ownedBackups(folder, id string) ([]string, error) {
 		}
 		path := filepath.Join(folder, entry.Name())
 		data, err := os.ReadFile(filepath.Join(path, "manifest.json"))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
 		if err != nil {
-			return nil, err
+			continue
 		}
 		var manifest Manifest
 		if json.Unmarshal(data, &manifest) == nil && manifest.FormatVersion == 2 && manifest.BackupKind == "default" && manifest.ProjectID == id {
