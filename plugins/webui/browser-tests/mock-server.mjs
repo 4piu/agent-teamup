@@ -54,6 +54,17 @@ let lastMemberMutation;
 // acknowledgments and activity uses the browser sent.
 let history = [];
 let inbox = emptyInbox();
+// PAGESCALE fixture: every read the page makes of messages and the inbox, and an
+// inbox derived from the messages' read state (paged by after_sequence).
+let readLog = [];
+let derivedInbox = false;
+function derivedInboxPage(url) {
+  const after = Number(url.searchParams.get("after_sequence") ?? 0), limit = Math.min(Number(url.searchParams.get("limit") ?? 100), 100);
+  const unseen = history.filter(m => (m.read_state ?? []).some(r => r.member_id === "human_self" && r.seen_at === null)).sort((x, y) => x.accepted_sequence - y.accepted_sequence);
+  const rest = unseen.filter(m => m.accepted_sequence > after), page = rest.slice(0, limit);
+  return {messages: page, has_more: rest.length > page.length, next_after_sequence: page.at(-1)?.accepted_sequence ?? after,
+    unseen_total: unseen.length, unseen_urgent: unseen.filter(m => m.priority === "urgent").length};
+}
 let mailboxCalls = [];
 let searchCalls = [];
 function emptyInbox() { return {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}; }
@@ -320,7 +331,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     projectDisplayName = null;
     formerMemberReads=0;failFormerMemberReads=0;failMentionPages=0;
     sidebarOrder = {revision: 0, channels: [], members: []}; sidebarOrderPuts = []; sidebarOrderFailNext = undefined;
-    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
+    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); readLog = []; derivedInbox = false; mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     for (const release of heldMessageReleases.splice(0)) release(); holdNextMessageResponse = false; loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; workerRoom = null; resetWorkerScript();
     reactionCalls = []; reactionOperations = new Map(); reactionLose = {POST: 0, DELETE: 0}; reactionSummaryConflict = false; reactionReactorConflict = false;
     for (const group of heldReactionReads.splice(0)) for (const release of group) release();
@@ -389,6 +400,41 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (!snapshot.members.some(member => member.id === member_id)) return json(response, {error:"unknown member"}, 404);
     patchWorkerMember(member_id, patch); workerHint("worker.state", "member", member_id);
     return json(response, {ok:true});
+  }
+  if (url.pathname === "/test/read-log") { const log = readLog; if (url.searchParams.get("clear")) readLog = []; return json(response, {reads: log}); }
+  // The truth a fresh full inbox read would give: unread entries per channel, from the messages' read state.
+  if (url.pathname === "/test/inbox-truth") {
+    const perChannel = {};
+    for (const m of history) if ((m.read_state ?? []).some(r => r.member_id === "human_self" && r.seen_at === null)) perChannel[m.channel_id] = (perChannel[m.channel_id] ?? 0) + 1;
+    return json(response, {perChannel, total: Object.values(perChannel).reduce((a, b) => a + b, 0)});
+  }
+  if (url.pathname === "/test/derived-inbox" && request.method === "POST") { derivedInbox = (await body(request)).on !== false; return json(response, {ok: true}); }
+  // Appends many messages to one channel at once and announces none: a room that
+  // already holds them. unseen_for_human: true makes every one an unread entry for the person, a list of numbers only those (the others read).
+  if (url.pathname === "/test/bulk-append" && request.method === "POST") {
+    const input = await body(request), at = Date.now();
+    if (input.clear) history = [];
+    const unseen = n => input.unseen_for_human === true || (Array.isArray(input.unseen_for_human) && input.unseen_for_human.includes(n));
+    for (let i = 0; i < input.count; i++) {
+      const sequence = snapshot.through_sequence + 1;
+      snapshot = {...snapshot, through_sequence: sequence};
+      const n = input.start + i;
+      history.push({id: `msg_${input.prefix}_${n}`, accepted_sequence: sequence, sender_member_id: input.sender, channel_id: input.channel_id,
+        recipient_member_ids: input.recipients ?? [], priority: "normal", ...(input.mentions ? {mentions: input.mentions} : {}), created_at: new Date(at + i).toISOString(), attachments: [],
+        content: {format: "text/markdown", text: `[${n}] ${input.markdown && n % 3 === 0 ? "**bold** and `code` with a [link](https://example.com)" : "plain body"}`},
+        read_state: unseen(n) ? [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]
+          : input.unseen_for_human === undefined ? [] : [{member_id: "human_self", seen_at: "2026-10-22T12:00:00Z", reply_state: null, replied_at: null}]});
+    }
+    return json(response, {through_sequence: snapshot.through_sequence});
+  }
+  // Removes a message and announces it as a durable event (the page then finds it gone).
+  if (url.pathname === "/test/delete-message" && request.method === "POST") {
+    const {id} = await body(request);
+    history = history.filter(m => m.id !== id);
+    snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+    const event = {sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: id};
+    for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
+    return json(response, {ok: true});
   }
   if (url.pathname === "/test/append-message" && request.method === "POST") {
     const message = await body(request);
@@ -528,6 +574,13 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     return response.end(item.bytes);
   }
   if (request.method === "GET" && path === "/api/v1/messages") {
+    readLog.push({path, query: url.search, at: Date.now()});
+    if (url.searchParams.has("after_sequence") && url.searchParams.has("channel_id") && !url.searchParams.has("at_or_before_sequence")) {
+      const after = Number(url.searchParams.get("after_sequence")), limit = Math.min(Number(url.searchParams.get("limit") ?? 50), 100);
+      const rest = history.filter(m => m.channel_id === url.searchParams.get("channel_id") && m.accepted_sequence > after).sort((x, y) => x.accepted_sequence - y.accepted_sequence);
+      const page = rest.slice(0, limit);
+      return json(response, {messages: page, has_more: rest.length > page.length, next_after_sequence: page.at(-1)?.accepted_sequence ?? after});
+    }
     if (url.searchParams.has("mentions_member_id")) {
       if(failMentionPages>0){failMentionPages--;return json(response,{error:{code:"unavailable",message:"mentions unavailable"}},503);}
       const member = url.searchParams.get("mentions_member_id"), before = Number(url.searchParams.get("at_or_before_sequence") ?? Infinity), limit = Number(url.searchParams.get("limit") ?? 20);
@@ -613,6 +666,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     return json(response, receipt);
   }
   if (request.method === "GET" && path.startsWith("/api/v1/messages/")) {
+    readLog.push({path, query: url.search, at: Date.now()});
     const message = history.find((item) => item.id === path.slice("/api/v1/messages/".length));
     if (!message) return json(response, {error: {code: "not_found"}}, 404);
     const copy = structuredClone(message), held = heldReactionReads.at(-1);
@@ -700,7 +754,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (step?.outcome === "lose") { response.writeHead(200, {...securityHeaders, "Content-Type": "application/json"}); response.write('{"message_id":', () => response.destroy()); return; }
     return json(response, result);
   }
-  if (request.method === "GET" && path === "/api/v1/members/human_self/inbox") return json(response, inbox);
+  if (request.method === "GET" && path === "/api/v1/members/human_self/inbox") { readLog.push({path, query: url.search, at: Date.now()}); return json(response, derivedInbox ? derivedInboxPage(url) : inbox); }
   // P5 R-22/R-28/R-34/R-35: the old acknowledgment route is removed.
   if (request.method === "POST" && path === "/api/v1/members/human_self/inbox:seen") {
     const {ids} = await body(request);
