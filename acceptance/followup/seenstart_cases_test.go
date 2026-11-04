@@ -48,7 +48,8 @@ env["ANTHROPIC_BASE_URL"] = cfg["base"]
 env["ANTHROPIC_API_KEY"] = "sk-ant-seenstart-fake"
 def pre():
     ctypes.CDLL("libc.so.6").prctl(1, signal.SIGKILL)
-child = subprocess.Popen([cfg["real"]] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, preexec_fn=pre)
+open(cfg["log"] + ".argv", "w").write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "env": {k: v for k, v in env.items() if k.startswith(("TEAMUP", "HOME", "ANTHROPIC", "CLAUDE"))}}))
+child = subprocess.Popen([cfg["real"]] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(cfg["log"] + ".stderr", "w"), env=env, preexec_fn=pre)
 with open(cfg["pid"], "w") as f:
     f.write(str(child.pid))
 lock = threading.Lock()
@@ -219,7 +220,7 @@ func (s *ssRoom) createClaude(name string) string {
 		}
 	}
 	res := s.f.do(http.MethodPost, "/v1/workers", s.owner, map[string]any{"kind": "create", "idempotency_key": "ss-c-" + name, "args": map[string]any{
-		"host": s.hostID, "template": "claude-worker", "folder": s.work, "model": model, "effort": effort,
+		"host": s.hostID, "template": "claude-worker", "folder": s.f.project, "model": model, "effort": effort,
 		"display_name": name, "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		s.f.t.Fatalf("create %s = %d %s, want 201", name, res.Status, res.Body)
@@ -363,11 +364,29 @@ func (s *ssRoom) busy(marker string) {
 	s.f.t.Helper()
 	s.provider.hold()
 	s.f.post(s.person, s.channel, s.member, "(SS) "+marker+" take this turn and work on it.", nil)
+	// The second message must follow while the host still shows the worker idle
+	// (its busy state is polled), so it is posted the moment the first lands.
+	s.landed(marker, 1, 60*time.Second, "the first message landed in the app")
+}
+
+func (s *ssRoom) waitTurnRunning() {
+	s.f.t.Helper()
 	select {
 	case <-s.provider.entered:
 	case <-time.After(60 * time.Second):
 		s.f.t.Fatalf("the first turn never reached the provider (no native execution to be busy with)")
 	}
+}
+
+// postSecond sends the message that must land while a turn is running. The
+// room hands a steering (urgent) message to a busy Claude Code session.
+func (s *ssRoom) postSecond(text string) sentMessage {
+	s.f.t.Helper()
+	m, err := s.f.postPriority(s.person, s.channel, s.member, text, nil, "")
+	if err != nil {
+		s.f.t.Fatal(err)
+	}
+	return m
 }
 
 // A-1: a normal message to an idle worker. The app's `started` receipt reaches
@@ -400,7 +419,8 @@ func TestSeenstartA2ClaudeBusy(t *testing.T) {
 	s := newSSRoom(t)
 	s.createClaude("ss-a2")
 	s.busy("SS-A2-FIRST")
-	m2 := s.f.post(s.person, s.channel, s.member, "(SS-A2) second message", nil)
+	m2 := s.postSecond("(SS-A2) second message")
+	s.waitTurnRunning()
 	uuids := s.landed("SS-A2) second", 1, 60*time.Second, "the second message landed in the app while the first turn runs")
 	s.f.waitFor(30*time.Second, func() bool { _, ok := s.lifecycle(uuids[0], "queued"); return ok }, "the app queued the second message")
 	s.notSeenFor(m2.ID, 4*time.Second, "while the first turn is still running")
@@ -421,7 +441,7 @@ func TestSeenstartA3ClaudeKilled(t *testing.T) {
 	s := newSSRoom(t)
 	s.createClaude("ss-a3")
 	s.busy("SS-A3-FIRST")
-	m2 := s.f.post(s.person, s.channel, s.member, "(SS-A3) second message", nil)
+	m2 := s.postSecond("(SS-A3) second message")
 	uuids := s.landed("SS-A3) second", 1, 60*time.Second, "the second message landed in the app")
 	s.f.waitFor(30*time.Second, func() bool { _, ok := s.lifecycle(uuids[0], "queued"); return ok }, "the app queued the second message")
 	pid := s.appPID()
@@ -454,9 +474,14 @@ func TestSeenstartA3ClaudeKilled(t *testing.T) {
 func TestSeenstartA4ClaudeStopped(t *testing.T) {
 	s := newSSRoom(t)
 	s.createClaude("ss-a4")
-	s.busy("SS-A4-FIRST")
-	m2 := s.f.post(s.person, s.channel, s.member, "(SS-A4) second message", nil)
-	uuids := s.landed("SS-A4) second", 1, 60*time.Second, "the second message landed in the app")
+	// The landing is written to the app but the host has no start receipt: the
+	// wrapper holds the app's receipt for 20 s (it is delayed, never faked).
+	if err := os.WriteFile(s.hold, []byte("20000"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m2 := s.postSecond("(SS-A4) second message")
+	uuids := s.landed("SS-A4) second", 1, 60*time.Second, "the message landed in the app")
+	_ = uuids
 	s.f.waitFor(30*time.Second, func() bool { _, ok := s.lifecycle(uuids[0], "queued"); return ok }, "the app queued the second message")
 	if c := s.run(s.member, "stop", nil, 90*time.Second); c.State != "done" {
 		t.Fatalf("stop: %+v", c)
@@ -487,11 +512,16 @@ func TestSeenstartA4ClaudeStopped(t *testing.T) {
 func TestSeenstartA5ClaudeHostRestart(t *testing.T) {
 	s := newSSRoom(t)
 	s.createClaude("ss-a5")
-	s.busy("SS-A5-FIRST")
-	m2 := s.f.post(s.person, s.channel, s.member, "(SS-A5) second message", nil)
-	uuids := s.landed("SS-A5) second", 1, 60*time.Second, "the second message landed in the app")
+	// The landing is written to the app but the host has no start receipt: the
+	// wrapper holds the app's receipt for 20 s (it is delayed, never faked).
+	if err := os.WriteFile(s.hold, []byte("20000"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m2 := s.postSecond("(SS-A5) second message")
+	uuids := s.landed("SS-A5) second", 1, 60*time.Second, "the message landed in the app")
+	_ = uuids
 	s.f.waitFor(30*time.Second, func() bool { _, ok := s.lifecycle(uuids[0], "queued"); return ok }, "the app queued the second message")
-	s.notSeenFor(m2.ID, 2*time.Second, "before the host restarts (it is queued behind a running turn)")
+	s.notSeenFor(m2.ID, 2*time.Second, "before the host restarts (the app has not reported taking it in)")
 	hosts := p62Processes(s.f.root, "teamup-session-manager")
 	if len(hosts) == 0 {
 		t.Fatalf("fixture precondition: find the session-manager process under %s", s.f.root)
