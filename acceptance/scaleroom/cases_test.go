@@ -139,8 +139,29 @@ func TestA3EveryEventPayloadIsEmpty(t *testing.T) {
 }
 
 // A-4: the first pruning pass (R-4, R-5, R-6), default settings, scale fixture.
-func TestA4PruningAfterStart(t *testing.T) {
+func TestA4PruningAfterStart(t *testing.T) { pruneAfterStart(t, false) }
+
+// A-4, owner-data arm: the room's floor is already above old events, as in the
+// owner's room (12,392 events at or below its floor). Pruning takes every event
+// older than the retention window wherever it sits relative to the floor.
+func TestA4PruningBelowFloor(t *testing.T) { pruneAfterStart(t, true) }
+
+func pruneAfterStart(t *testing.T, floorAboveOldEvents bool) {
 	f, _ := scaleRoom(t, scaleLarge())
+	var startFloor int64
+	if floorAboveOldEvents {
+		// a floor a quarter of the way up the log: the events below it are the oldest
+		startFloor = f.dbQueryInt(`SELECT sequence FROM durable_events ORDER BY sequence LIMIT 1 OFFSET (SELECT count(*)/4 FROM durable_events)`)
+		db := f.openDB("rwc")
+		if _, err := db.Exec(`UPDATE project_sequence SET floor=?`, startFloor); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		cut := time.Now().Add(-(7*24 + 1) * time.Hour).UnixMicro()
+		if n := f.dbQueryInt(`SELECT count(*) FROM durable_events WHERE sequence <= ? AND committed_at_us < ? AND event_type <> 'service.runtime.updated'`, startFloor, cut); n < 1000 {
+			t.Fatalf("fixture precondition: only %d old events at or below the floor %d", n, startFloor)
+		}
+	}
 	counts := func() map[string]int64 {
 		out := map[string]int64{}
 		for _, table := range []string{"messages", "message_recipients", "message_receipts", "message_mentions", "message_reactions", "message_attachments"} {
@@ -167,8 +188,8 @@ func TestA4PruningAfterStart(t *testing.T) {
 	eventsAfter := f.dbQueryInt(`SELECT count(*) FROM durable_events`)
 	t.Logf("events: %d before, %d after", eventsBefore, eventsAfter)
 	minSeq := f.dbQueryInt(`SELECT MIN(sequence) FROM durable_events`)
-	if floor := f.floor(); floor != minSeq-1 {
-		t.Errorf("the floor is %d; the lowest event left is %d, so the floor should be %d (the highest pruned sequence)", floor, minSeq, minSeq-1)
+	if floor := f.floor(); floor != minSeq-1 || floor < startFloor {
+		t.Errorf("the floor is %d (it started at %d); the lowest event left is %d, so the floor should be %d (the highest pruned sequence, never lowered)", floor, startFloor, minSeq, minSeq-1)
 	}
 	f.up()
 	op := f.operator()
