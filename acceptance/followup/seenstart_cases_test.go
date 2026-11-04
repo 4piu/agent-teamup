@@ -437,9 +437,8 @@ func TestSeenstartA3ClaudeKilled(t *testing.T) {
 	}, "the worker recovered to running idle")
 	s.landed("SS-A3) message", 2, 120*time.Second, "SEENSTART_PRODUCT_FAILURE: after recovery the message lands again")
 	s.seenWithin(m.ID, 120*time.Second, "after recovery the message is Seen")
-	if n := s.transcript("SS-A3) message"); n < 1 {
-		t.Errorf("after recovery the message appears %d times in the conversation, want at least once", n)
-	}
+	// the app writes its transcript a moment after the turn starts
+	s.f.waitFor(30*time.Second, func() bool { return s.transcript("SS-A3) message") >= 1 }, "after recovery the message appears in the conversation at least once")
 }
 
 // A-4: the person stops the worker with a landing queued and not started.
