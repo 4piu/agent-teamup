@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +91,16 @@ func main() {
 				if s, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil); err == nil {
 					defer s.Close()
 					go serveCalls(ctx, s, records)
+					// LINKLOST A-5: records/connector-ttl-ms makes the app end its own
+					// connector that many milliseconds after it attached, while the app stays up.
+					if raw, err := os.ReadFile(filepath.Join(records, "connector-ttl-ms")); err == nil {
+						if ms, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && ms > 0 {
+							go func(p *os.Process) {
+								time.Sleep(time.Duration(ms) * time.Millisecond)
+								_ = p.Kill()
+							}(cmd.Process)
+						}
+					}
 				} else {
 					fmt.Fprintln(os.Stderr, "fake-claude: MCP server:", err)
 				}
@@ -163,8 +174,22 @@ func main() {
 		case "user":
 			// Each landed user frame, whole, for a case to read byte for byte.
 			_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("user-%d.json", time.Now().UnixNano())), append([]byte(nil), scanner.Bytes()...), 0o600)
+			// LINKLOST A-2: while records/hold exists the app has accepted the frame
+			// but hasn't taken it into a turn (the host's landing stays queued).
+			for {
+				if _, err := os.Stat(filepath.Join(records, "hold")); err != nil {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
 			// Claude says it took the prompt into a turn (the host's Seen evidence, SEEN-1).
 			emit(map[string]any{"type": "command_lifecycle", "state": "started", "command_uuid": frame.UUID, "session_id": session})
+			// LINKLOST A-3: a frame carrying (BUSY5) keeps the turn open for 5 s, then
+			// records that the turn finished (records/turn-done-<n>.json).
+			if strings.Contains(scanner.Text(), "(BUSY5)") {
+				time.Sleep(5 * time.Second)
+				_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("turn-done-%d.json", time.Now().UnixNano())), []byte(`{"turn":"BUSY5"}`), 0o600)
+			}
 			emit(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
 			emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": session, "user_message_uuid": frame.UUID})
 		}
