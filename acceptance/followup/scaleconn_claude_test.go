@@ -5,6 +5,7 @@ package followup
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // SCALECONN Claude Code cases (A-4, A-13). The hooks are the real command hook
@@ -216,4 +219,147 @@ func TestScaleconnA13SubagentMap(t *testing.T) {
 	}
 	_ = biggest
 	_ = most
+}
+
+func scaleUUID(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+
+// claudePeer starts the Claude Code connector for one session the way Claude
+// Code does (an MCP child with the session's environment) and joins the room.
+func (f *fixture) claudePeer(subject, configDir string) *mcp.ClientSession {
+	f.t.Helper()
+	cmd := exec.Command(f.executable(), "connector", "claude", "mcp")
+	cmd.Dir = f.project
+	cmd.Env = append(append([]string{}, f.env...), "CLAUDE_CODE_SESSION_ID="+subject, "CLAUDE_PROJECT_DIR="+f.project, "TEAMUP_EXPECTED_ROOM_ID="+f.projectID(), "CLAUDE_CONFIG_DIR="+configDir)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "scaleconn-peer", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		f.t.Fatalf("fixture precondition: connect the Claude connector for %s: %v", subject, err)
+	}
+	f.t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func (f *fixture) peerJoin(session *mcp.ClientSession, subject string) {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "join", Arguments: map[string]any{"session_id": subject, "idempotency_key": "scaleconn-join-" + subject[len(subject)-6:]}})
+	if err != nil || result.IsError {
+		f.t.Fatalf("fixture precondition: join %s: %v %+v", subject, err, result)
+	}
+}
+
+func (f *fixture) sessionFiles(subject string) []string {
+	dir := filepath.Join(f.project, ".teamup", "data", "plugins", "claude")
+	var out []string
+	for _, suffix := range []string{".json", ".runtime.json", ".s3.json"} {
+		if _, err := os.Stat(filepath.Join(dir, subject+suffix)); err == nil {
+			out = append(out, subject+suffix)
+		}
+	}
+	return out
+}
+
+// A-12 (R-10): 60 Claude Code sessions' record files, 3 sessions still running
+// (Claude Code's own per-process registry names them with a running pid). One
+// running session's member is removed: its files go at once. Then a connector
+// starts: only the records of the 2 live sessions remain, unchanged.
+func TestScaleconnA12SessionRecords(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	config := filepath.Join(f.root, "claude-config")
+	registry := filepath.Join(config, "sessions")
+	if err := os.MkdirAll(registry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// connector A serves session 0 and joins; its start sees no records yet
+	a := f.claudePeer(scaleUUID(0), config)
+	f.peerJoin(a, scaleUUID(0))
+	// 60 sessions leave their records
+	for i := 0; i < 60; i++ {
+		for _, event := range []string{"SessionStart", "Stop"} {
+			f.runHook(map[string]any{"hook_event_name": event, "session_id": scaleUUID(i), "cwd": f.project, "source": "startup", "model": "claude-opus-5-5"})
+		}
+	}
+	for i := 0; i < 60; i++ {
+		if len(f.sessionFiles(scaleUUID(i))) == 0 {
+			t.Fatalf("fixture precondition: session %d left no record files", i)
+		}
+	}
+	// the registry names sessions 0..2 with running processes (and a dead one for session 3)
+	var sleepers []*exec.Cmd
+	for i := 0; i < 3; i++ {
+		sleeper := exec.Command("sleep", "600")
+		if err := sleeper.Start(); err != nil {
+			t.Fatal(err)
+		}
+		sleepers = append(sleepers, sleeper)
+		entry, _ := json.Marshal(map[string]any{"pid": sleeper.Process.Pid, "sessionId": scaleUUID(i)})
+		if err := os.WriteFile(filepath.Join(registry, fmt.Sprintf("%d.json", sleeper.Process.Pid)), entry, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, sleeper := range sleepers {
+			_ = sleeper.Process.Kill()
+			_ = sleeper.Wait()
+		}
+	})
+	dead := exec.Command("true")
+	_ = dead.Run()
+	entry, _ := json.Marshal(map[string]any{"pid": dead.Process.Pid, "sessionId": scaleUUID(3)})
+	_ = os.WriteFile(filepath.Join(registry, fmt.Sprintf("%d.json", dead.Process.Pid)), entry, 0o600)
+	// session 0's member is removed from the room
+	var member string
+	for _, m := range f.members(f.operator()) {
+		if m.Kind == "agent" && m.Membership == "active" {
+			member = m.ID
+		}
+	}
+	if member == "" {
+		t.Fatalf("fixture precondition: session 0's member is listed")
+	}
+	removeMember(t, f, member)
+	f.waitFor(10*time.Second, func() bool { return len(f.sessionFiles(scaleUUID(0))) == 0 },
+		"SCALECONN_PRODUCT_FAILURE: the removed member's record files are gone at once (within 10 s)")
+	keep := map[string][]byte{}
+	for _, i := range []int{1, 2} {
+		for _, name := range f.sessionFiles(scaleUUID(i)) {
+			raw, _ := os.ReadFile(filepath.Join(f.project, ".teamup", "data", "plugins", "claude", name))
+			keep[name] = raw
+		}
+	}
+	// a connector starts (session 1's)
+	b := f.claudePeer(scaleUUID(1), config)
+	_ = b
+	f.waitFor(20*time.Second, func() bool {
+		for i := 3; i < 60; i++ {
+			if len(f.sessionFiles(scaleUUID(i))) != 0 {
+				return false
+			}
+		}
+		return true
+	}, "SCALECONN_PRODUCT_FAILURE: at connector start the record files of every session that is no longer live are removed")
+	for _, i := range []int{1, 2} {
+		if len(f.sessionFiles(scaleUUID(i))) == 0 {
+			t.Errorf("SCALECONN_PRODUCT_FAILURE: live session %d lost its record files", i)
+		}
+	}
+	for name, before := range keep {
+		if after, _ := os.ReadFile(filepath.Join(f.project, ".teamup", "data", "plugins", "claude", name)); len(after) == 0 {
+			t.Errorf("live session file %s is empty after the sweep (was %d bytes)", name, len(before))
+		}
+	}
+}
+
+func removeMember(t *testing.T, f *fixture, id string) {
+	t.Helper()
+	m := f.member(f.operator(), id)
+	r := f.p4JSON("POST", "/v1/members/"+id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true,
+		"options": map[string]any{"delete_native_session": false}, "idempotency_key": "scaleconn-dismiss-" + id})
+	if r.status != 200 && r.status != 202 {
+		t.Fatalf("fixture precondition: remove the member: %d %s", r.status, r.body)
+	}
 }
