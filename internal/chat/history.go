@@ -218,13 +218,10 @@ func historyQuerySQL(filter MessageFilter, expression string) (string, []any) {
 WHERE mm.kind = 'member' AND mm.target_id = ? AND mm.message_id = m.message_id)`
 		args = append(args, filter.MentionsMemberID)
 	}
-	if filter.InvolvingMemberID != "" && driver.covers != "involving" {
-		query += ` AND (m.sender_member_id = ? OR EXISTS (
-SELECT 1 FROM message_recipients mr WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?
-) OR EXISTS (
-SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_id AND original.sender_member_id = ?
-))`
-		args = append(args, filter.InvolvingMemberID, filter.InvolvingMemberID, filter.InvolvingMemberID)
+	if filter.InvolvingMemberID != "" && driver.covers != "involving" && !driver.cutsInvolving {
+		predicate, predicateArgs := historyInvolvingPredicate(filter.InvolvingMemberID)
+		query += predicate
+		args = append(args, predicateArgs...)
 	}
 	if driver.match != "" {
 		query += driver.match
@@ -237,6 +234,16 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 	}
 	args = append(args, filter.Limit+1)
 	return query, args
+}
+
+// historyInvolvingPredicate keeps the messages a member sent, received or was
+// directly replied to on (alias m).
+func historyInvolvingPredicate(member string) (string, []any) {
+	return ` AND (m.sender_member_id = ? OR EXISTS (
+SELECT 1 FROM message_recipients mr WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?
+) OR EXISTS (
+SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_id AND original.sender_member_id = ?
+))`, []any{member, member, member}
 }
 
 // historyMessagePredicates are the filters that read only the message row
@@ -287,6 +294,9 @@ type historyQuery struct {
 	sequence string
 	// covers names the filter the driver already answers exactly.
 	covers string
+	// cutsInvolving is set when the driver's own cut already applies the
+	// involving filter, so a page past it is not short of matches.
+	cutsInvolving bool
 	// match is non-empty when the full-text index drives and carries the search.
 	match string
 }
@@ -313,14 +323,23 @@ func historyDriver(filter MessageFilter, expression string) historyQuery {
 			covers:   "recipient",
 		}
 	case filter.MentionsMemberID != "":
-		args := append([]any{filter.MentionsMemberID, bounds}, commonArgs...)
+		// Any filter the outer query would add goes inside the cut, or a match
+		// past the first page plus one mentions is dropped.
+		cut, cutArgs := common, commonArgs
+		if filter.InvolvingMemberID != "" {
+			predicate, predicateArgs := historyInvolvingPredicate(filter.InvolvingMemberID)
+			cut += predicate
+			cutArgs = append(append([]any(nil), commonArgs...), predicateArgs...)
+		}
+		args := append([]any{filter.MentionsMemberID, bounds}, cutArgs...)
 		return historyQuery{
 			from: "\nFROM (SELECT m.message_id AS message_id FROM message_mentions mm JOIN messages m ON m.message_id = mm.message_id " +
-				"WHERE mm.kind = 'member' AND mm.target_id = ? AND m.accepted_sequence " + bound + " ?" + common +
+				"WHERE mm.kind = 'member' AND mm.target_id = ? AND m.accepted_sequence " + bound + " ?" + cut +
 				" GROUP BY m.message_id ORDER BY m.accepted_sequence" + order + " LIMIT ?) mx CROSS JOIN messages m ON m.message_id = mx.message_id",
-			fromArgs: append(args, limit),
-			sequence: "m.accepted_sequence",
-			covers:   "mentions",
+			fromArgs:      append(args, limit),
+			sequence:      "m.accepted_sequence",
+			covers:        "mentions",
+			cutsInvolving: filter.InvolvingMemberID != "",
 		}
 	case filter.SenderMemberID != "":
 		return historyQuery{from: "\nFROM messages m INDEXED BY messages_by_sender_sequence", sequence: "m.accepted_sequence"}

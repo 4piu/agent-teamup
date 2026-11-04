@@ -65,6 +65,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 	if strings.HasSuffix(path, "_test.go") {
 		return bad, nil
 	}
+	bad = append(bad, p6ChangeKeyMisuse(file)...)
 	for _, decl := range file.Decls {
 		fn, _ := decl.(*ast.FuncDecl)
 		// Track Worker projections and aliases within each function. Incoming
@@ -246,6 +247,42 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 		})
 	}
 	return bad, nil
+}
+
+// p6ChangeKeyMisuse finds a worker change key (room.md R-1) used for anything
+// but an equality test against another key, or handed on by a return: the room
+// compares the keys for change only and never reads what they hold.
+func p6ChangeKeyMisuse(file *ast.File) []string {
+	isKey := func(e ast.Expr) bool {
+		call, ok := e.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		id, ok := call.Fun.(*ast.Ident)
+		return ok && (id.Name == "workerReportKey" || id.Name == "storedWorkerKey" || id.Name == "incomingWorkerKey")
+	}
+	var bad []string
+	var stack []ast.Node
+	ast.Inspect(file, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if e, ok := n.(ast.Expr); ok && isKey(e) && len(stack) > 0 {
+			switch parent := stack[len(stack)-1].(type) {
+			case *ast.ReturnStmt:
+			case *ast.BinaryExpr:
+				if (parent.Op != token.EQL && parent.Op != token.NEQ) || !isKey(parent.X) || !isKey(parent.Y) {
+					bad = append(bad, "worker change key used other than by equality with another key")
+				}
+			default:
+				bad = append(bad, "worker change key used other than by equality with another key")
+			}
+		}
+		stack = append(stack, n)
+		return true
+	})
+	return bad
 }
 
 func p6SQLWritesWorkerCommands(sql string) bool {

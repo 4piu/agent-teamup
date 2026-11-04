@@ -579,3 +579,48 @@ func TestAttachmentAdmissionStoresTheMessageSequence(t *testing.T) {
 		t.Fatalf("attachments carrying their message's sequence = %d, want 2", got)
 	}
 }
+
+// Filters that the mention driver does not own sit inside its cut: when six
+// messages mention X and only one was sent by Y, mentions=X with involving=Y
+// finds it whichever end of the history it is at, in either page direction.
+func TestMentionDriverCutKeepsTheInvolvingMatch(t *testing.T) {
+	room := newRoomFixture(t)
+	mentioned, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/x", Value: "mentioned"}, "Mentioned", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/x", Value: "sender"}, "Sender", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := room.store.DB()
+	for i := 1; i <= 6; i++ {
+		id := fmt.Sprintf("msg_%026x", i)
+		from := room.boot.Human.ID
+		if i == 1 || i == 6 {
+			from = sender.ID
+		}
+		for _, statement := range []struct {
+			query string
+			args  []any
+		}{
+			{`INSERT INTO messages(message_id,accepted_sequence,sender_member_id,channel_id,content_format,content_text,priority,created_at_us) VALUES(?,?,?,?,'text/plain','x','normal',?)`, []any{id, 1000000 + i, from, room.boot.Global.ID, i}},
+			{`INSERT INTO message_mentions(message_id,position,start,length,kind,target_id,source,created_at_us) VALUES(?,0,0,5,'member',?,'author',1)`, []any{id, mentioned.ID}},
+		} {
+			if _, err := db.Exec(statement.query, statement.args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	latest := int64(1 << 40)
+	for _, backward := range []bool{false, true} {
+		filter := MessageFilter{MentionsMemberID: mentioned.ID, InvolvingMemberID: sender.ID, Limit: 2}
+		if backward {
+			filter.AtOrBeforeSequence = &latest
+		}
+		page, err := room.repo.ListMessages(room.ctx, filter)
+		if err != nil || page.HasMore || len(page.Messages) != 2 || page.Messages[0].AcceptedSequence+page.Messages[1].AcceptedSequence != 2000007 {
+			t.Fatalf("backward=%v: page = %+v, %v; want both of the sender's messages and no more", backward, page, err)
+		}
+	}
+}
