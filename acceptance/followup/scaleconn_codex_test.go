@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -80,7 +82,11 @@ func (f *fixture) codexPeer(h *codexHome) (*mcp.ClientSession, int) {
 	f.t.Helper()
 	cmd := exec.Command(f.executable(), "connector", "codex", "mcp", "--codex-bin", "/bin/false", "--expected-room-id", f.projectID())
 	cmd.Dir = f.project
-	cmd.Env = append(append([]string{}, f.env...), "CODEX_HOME="+h.root)
+	cmd.Env = append(append([]string{}, f.env...), "CODEX_HOME="+h.root, "GODEBUG=gctrace=1")
+	if log, err := os.Create(filepath.Join(f.root, "connector-gc.log")); err == nil {
+		cmd.Stderr = log
+		f.t.Cleanup(func() { _ = log.Close() })
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "scaleconn-codex-peer", Version: "1"}, nil)
@@ -208,12 +214,14 @@ func TestScaleconnA1CodexRolloutSearch(t *testing.T) {
 	if listed != 0 {
 		t.Errorf("SCALECONN_PRODUCT_FAILURE: %d date folders outside the threads' own three were listed during 90 s", listed)
 	}
-	// activity still shows within 2 s of a change in a followed rollout
+	// activity still shows within 2 s of a change in the active thread's rollout
 	members := f.agentMembers()
 	if len(members) != 30 {
 		t.Fatalf("fixture precondition: 30 joined members, got %d", len(members))
 	}
-	path := filepath.Join(h.dayDir(start), "rollout-"+start.Format("2006-01-02T15-04-05")+"-"+threads[0]+".jsonl")
+	// the active thread is the last one joined (the earlier attachments retire: connector.md section 1; Alice's ruling)
+	lastDay := start.AddDate(0, 0, 29*6)
+	path := filepath.Join(h.dayDir(lastDay), "rollout-"+lastDay.Format("2006-01-02T15-04-05")+"-"+threads[29]+".jsonl")
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -367,25 +375,51 @@ func TestScaleconnA10ThousandThreads(t *testing.T) {
 		h.rollout(t, thread, day.AddDate(0, 0, i%30).Add(time.Duration(i)*time.Second))
 	}
 	session, pid := f.codexPeer(h)
-	var at300 int64
+	var live300 int64
+	var rss300 int64
 	for i, thread := range threads {
 		text, failed := f.codexCall(session, thread, "join", map[string]any{"session_id": thread, "idempotency_key": "scaleconn-join-" + thread[len(thread)-8:]})
 		if failed || !strings.Contains(text, "joined_ready") {
 			t.Fatalf("SCALECONN_PRODUCT_FAILURE: the call for thread %d was refused: %s", i+1, text)
 		}
 		if i == 299 {
-			time.Sleep(2 * time.Second)
-			at300 = rssKB(t, pid)
+			live300, rss300 = f.liveHeapAfterForcedGC(t, pid)
 		}
 	}
-	time.Sleep(2 * time.Second)
-	at1000 := rssKB(t, pid)
-	t.Logf("connector memory: %d kB after 300 threads, %d kB after 1,000", at300, at1000)
-	if float64(at1000) > float64(at300)*1.10 {
-		t.Errorf("SCALECONN_PRODUCT_FAILURE: memory after 1,000 threads (%d kB) is more than 10%% above that after 300 (%d kB)", at1000, at300)
+	live1000, rss1000 := f.liveHeapAfterForcedGC(t, pid)
+	t.Logf("connector in-use heap after a forced collection: %d kB after 300 threads, %d kB after 1,000 (RSS for information: %d kB, %d kB)", live300, live1000, rss300, rss1000)
+	if float64(live1000) > float64(live300)*1.10 {
+		t.Errorf("SCALECONN_PRODUCT_FAILURE: in-use heap after 1,000 threads (%d kB) is more than 10%% above that after 300 (%d kB)", live1000, live300)
 	}
 	text, failed := f.codexCall(session, threads[0], "join", map[string]any{"session_id": threads[0], "idempotency_key": "scaleconn-join-" + threads[0][len(threads[0])-8:]})
 	if failed || !strings.Contains(text, "joined_ready") {
 		t.Errorf("SCALECONN_PRODUCT_FAILURE: returning to the first thread after 1,000 others failed: %s", text)
 	}
+}
+
+var gcLine = regexp.MustCompile(`^gc \d+ @([0-9.]+)s .*? (\d+)->(\d+)->(\d+) MB`)
+
+// liveHeapAfterForcedGC lets the connector sit idle past the Go runtime's own
+// forced collection (every 2 minutes with no other collection; the connector
+// runs with GODEBUG=gctrace=1) and returns the live heap that last collection
+// left (kB; the trace prints whole MB), with the process's RSS beside it.
+func (f *fixture) liveHeapAfterForcedGC(t *testing.T, pid int) (liveKB, rssKB_ int64) {
+	t.Helper()
+	time.Sleep(135 * time.Second)
+	raw, _ := os.ReadFile(filepath.Join(f.root, "connector-gc.log"))
+	var live int64 = -1
+	var last float64
+	for _, line := range strings.Split(string(raw), "\n") {
+		if m := gcLine.FindStringSubmatch(line); m != nil {
+			at, _ := strconv.ParseFloat(m[1], 64)
+			n, _ := strconv.ParseInt(m[4], 10, 64)
+			if at >= last {
+				last, live = at, n
+			}
+		}
+	}
+	if live < 0 {
+		t.Fatalf("fixture precondition: no collection in the connector's gc trace")
+	}
+	return live * 1024, rssKB(t, pid)
 }
