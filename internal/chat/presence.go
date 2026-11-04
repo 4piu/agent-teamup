@@ -219,7 +219,7 @@ func (r *Repository) RegisterLive(ctx context.Context, credential session.Creden
 	if err != nil {
 		return LiveRegistration{}, snapshot, err
 	}
-	registration, err := r.live.register(snapshot.ID)
+	registration, err := r.live.register(snapshot.ID, -1)
 	if err == nil && snapshot.Role == session.RoleAgent && snapshot.ActingMemberID != "" {
 		// Registering the current session's stream is itself a reset
 		// sent after the registration is in place.
@@ -254,8 +254,12 @@ func (r *Repository) RegisterLiveCursor(ctx context.Context, credential session.
 	if err != nil {
 		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
 	}
-	reset := !present || after < floor || after > watermark
-	registration, err := r.live.register(snapshot.ID)
+	reset := !present || after < floor || after > watermark || watermark-after > r.settings.Get().MaxReplayEvents
+	position := after
+	if reset {
+		position = watermark
+	}
+	registration, err := r.live.register(snapshot.ID, position)
 	if err != nil {
 		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
 	}
@@ -293,7 +297,14 @@ func (r *Repository) RegisterExternalLive(subscriberID string) (LiveRegistration
 	if subscriberID == "" {
 		return LiveRegistration{}, ErrForbidden
 	}
-	return r.live.register(subscriberID)
+	// Position 0 holds pruning until the stream reports where it starts.
+	return r.live.register(subscriberID, 0)
+}
+
+// SetStreamPosition records how far an event stream has sent or read, so
+// pruning keeps what the stream has yet to send.
+func (r *Repository) SetStreamPosition(registration LiveRegistration, sequence int64) {
+	r.live.advance(registration, sequence)
 }
 
 func (r *Repository) CaptureLive(ctx context.Context, registration LiveRegistration) (LiveSnapshot, error) {

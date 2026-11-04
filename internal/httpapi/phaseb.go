@@ -224,6 +224,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 			return
 		}
 		watermark = currentWatermark
+		server.repository.SetStreamPosition(registration, watermark)
 	}
 	defer server.repository.UnregisterLive(registration)
 	viewer := viewerFromSession(auth)
@@ -275,7 +276,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 	if !server.writeSSE(writer, initialLive) || !server.writeSSE(writer, initialBuffered) {
 		return
 	}
-	if !server.writeDurablePages(writer, request, viewer, &cursor, page) {
+	if !server.writeDurablePages(writer, request, registration, viewer, &cursor, page) {
 		return
 	}
 	if err := http.NewResponseController(writer).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
@@ -328,7 +329,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 				}
 				break
 			}
-			if !server.scanDurable(writer, request, viewer, &cursor) {
+			if !server.scanDurable(writer, request, registration, viewer, &cursor) {
 				return
 			}
 		case <-keepaliveC:
@@ -452,7 +453,7 @@ func encodeLiveEvents(events []chat.LiveEvent) ([]byte, error) {
 	return result.Bytes(), nil
 }
 
-func (server *Server) scanDurable(writer http.ResponseWriter, request *http.Request, viewer chat.EventViewer, cursor *int64) bool {
+func (server *Server) scanDurable(writer http.ResponseWriter, request *http.Request, registration chat.LiveRegistration, viewer chat.EventViewer, cursor *int64) bool {
 	if server.onDurableScan != nil {
 		server.onDurableScan()
 	}
@@ -460,10 +461,10 @@ func (server *Server) scanDurable(writer http.ResponseWriter, request *http.Requ
 	if err != nil {
 		return false
 	}
-	return server.writeDurablePages(writer, request, viewer, cursor, page)
+	return server.writeDurablePages(writer, request, registration, viewer, cursor, page)
 }
 
-func (server *Server) writeDurablePages(writer http.ResponseWriter, request *http.Request, viewer chat.EventViewer, cursor *int64, page chat.PublicEventPage) bool {
+func (server *Server) writeDurablePages(writer http.ResponseWriter, request *http.Request, registration chat.LiveRegistration, viewer chat.EventViewer, cursor *int64, page chat.PublicEventPage) bool {
 	for {
 		lastWritten := *cursor
 		for _, event := range page.Events {
@@ -480,6 +481,7 @@ func (server *Server) writeDurablePages(writer http.ResponseWriter, request *htt
 			}
 		}
 		*cursor = page.ThroughSequence
+		server.repository.SetStreamPosition(registration, *cursor)
 		if !page.HasMore {
 			return true
 		}

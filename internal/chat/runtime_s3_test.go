@@ -77,7 +77,7 @@ func TestRuntimeS3IndependentOrderingHistoryAndRemoval(t *testing.T) {
 	if doc["subagents"].(map[string]any)["running"] != float64(2) || doc["compaction"].(map[string]any)["in_progress"] != true || doc["title"].(map[string]any)["text"] != nil || !result.ObservedAt.Equal(at) {
 		t.Fatalf("independent merge: %s", result.Runtime)
 	}
-	stream, _ := hub.register("observer")
+	stream, _ := hub.register("observer", -1)
 	defer hub.unregister(stream)
 	publishItems(t, hub, "a", "s1", request)
 	if events, _ := hub.drain(stream); len(events) != 0 {
@@ -137,7 +137,7 @@ func TestRuntimeS3MergedBudgetRefusalIsAtomic(t *testing.T) {
 	request.Runtime = runtimeJSON(t, map[string]any{"title": s3Item(testEpoch, map[string]any{"text": strings.Repeat("界", 256), "kind": "custom"})})
 	publishItems(t, hub, "a", "s", request)
 	before, beforeBytes := string(hub.statuses["a"].canonical), hub.statusBytes
-	stream, _ := hub.register("observer")
+	stream, _ := hub.register("observer", -1)
 	defer hub.unregister(stream)
 	request.Status = "busy"
 	later := testEpoch.Add(time.Second)

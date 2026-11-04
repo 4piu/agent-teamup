@@ -51,7 +51,7 @@ func TestRuntimeItemsOrderIndependentlyAndKeepSessionBindings(t *testing.T) {
 	request := validAgentStatus(at)
 	request.Runtime = runtimeJSON(t, map[string]any{"model": modelItem("first", at), "limits": []any{limitItem("a", "primary", at), limitItem("b", "primary", at)}})
 	publishItems(t, hub, id, "s1", request)
-	stream, err := hub.register("observer")
+	stream, err := hub.register("observer", -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestRuntimeMergedBudgetRefusalIsAtomic(t *testing.T) {
 	publishItems(t, hub, "target", "s", request)
 	before := append([]byte(nil), hub.statuses["target"].canonical...)
 	beforeBytes := hub.statusBytes
-	stream, _ := hub.register("observer")
+	stream, _ := hub.register("observer", -1)
 	defer hub.unregister(stream)
 	request = validAgentStatus(at.Add(time.Second))
 	request.Status = "busy"

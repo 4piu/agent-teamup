@@ -72,7 +72,11 @@ type bufferedLiveEvent struct {
 }
 
 type liveSubscriber struct {
-	sessionID          string
+	sessionID string
+	// position is the highest durable sequence this stream has sent or read
+	// through; -1 for a subscriber that reads no durable events. Pruning never
+	// passes the lowest position (room.md R-5).
+	position           int64
 	wake               chan struct{}
 	durableWake        chan struct{}
 	buffer             []bufferedLiveEvent
@@ -308,7 +312,7 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 	return member
 }
 
-func (hub *liveHub) register(sessionID string) (LiveRegistration, error) {
+func (hub *liveHub) register(sessionID string, position int64) (LiveRegistration, error) {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	if len(hub.subscribers) >= hub.config.MaxSubscribers {
@@ -319,8 +323,30 @@ func (hub *liveHub) register(sessionID string) (LiveRegistration, error) {
 	wake := make(chan struct{}, 1)
 	durableWake := make(chan struct{}, 1)
 	done := make(chan struct{})
-	hub.subscribers[token] = &liveSubscriber{sessionID: sessionID, wake: wake, durableWake: durableWake, done: done}
+	hub.subscribers[token] = &liveSubscriber{sessionID: sessionID, position: position, wake: wake, durableWake: durableWake, done: done}
 	return LiveRegistration{token: token, wake: wake, durableWake: durableWake, done: done}, nil
+}
+
+// advance raises a stream's durable position; it never lowers it.
+func (hub *liveHub) advance(registration LiveRegistration, sequence int64) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if subscriber := hub.subscribers[registration.token]; subscriber != nil && sequence > subscriber.position {
+		subscriber.position = sequence
+	}
+}
+
+// lowestPosition is the lowest durable position of any open event stream.
+func (hub *liveHub) lowestPosition() (int64, bool) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	lowest, found := int64(0), false
+	for _, subscriber := range hub.subscribers {
+		if subscriber.position >= 0 && (!found || subscriber.position < lowest) {
+			lowest, found = subscriber.position, true
+		}
+	}
+	return lowest, found
 }
 
 func (hub *liveHub) notifyDurable() {

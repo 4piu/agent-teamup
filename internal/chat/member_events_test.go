@@ -34,11 +34,11 @@ func TestConfigChangedAddressesEachMemberWithItsOwnRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed'", 3)
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id=? AND json_extract(payload_json,'$.revision')='aaaaaaaaaaaa'", 1, memberTargetA)
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id=? AND json_extract(payload_json,'$.revision')='bbbbbbbbbbbb'", 1, memberTargetB)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id IS NULL AND json_extract(payload_json,'$.revision')='folderrev001'", 1)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id=?", 1, memberTargetA)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id=?", 1, memberTargetB)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id IS NULL AND target_service_id IS NULL", 1)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE target_member_id=? AND json_extract(payload_json,'$.sections[0]')='settings' AND json_extract(payload_json,'$.member_id') IS NULL", 1, memberTargetA)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE payload_json<>'{}'", 0)
 }
 
 // An override-only change is for that member alone: no room-wide event.

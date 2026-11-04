@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 type MemberMessageFilter struct {
@@ -161,30 +162,59 @@ type InstructionChanges struct {
 	Changed         []InstructionChange `json:"changed"`
 }
 
+// InstructionChangesAfter answers which instructions the member has not
+// landed (room.md R-9). ThroughSequence is the watermark the answer read
+// through, whether or not anything changed. A cursor below the event floor
+// lists every current instruction the member can read, since the events that
+// would say what changed are gone.
 func (r *Repository) InstructionChangesAfter(ctx context.Context, memberID string, after int64) (InstructionChanges, error) {
 	result := InstructionChanges{ThroughSequence: after, Changed: []InstructionChange{}}
 	if err := validateMemberMessageCursor(memberID, after); err != nil {
 		return result, err
 	}
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return result, fmt.Errorf("begin instruction changes: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	watermark, err := storage.ProjectSequenceWatermark(ctx, tx)
+	if err != nil {
+		return result, err
+	}
+	floor, err := storage.ProjectSequenceFloor(ctx, tx)
+	if err != nil {
+		return result, err
+	}
+	if watermark > result.ThroughSequence {
+		result.ThroughSequence = watermark
+	}
 	predicate, visibilityArgs := readableChannelSQL("c", EventViewer{MemberID: memberID, Kind: ViewerAgent})
-	rows, err := r.store.DB().QueryContext(ctx, `SELECT e.event_type,e.affected_entity_id,max(e.sequence),
-CASE WHEN e.event_type='room.instructions.updated' THEN coalesce(ri.revision,0) ELSE ci.revision END,c.name
+	readable := `c.status='active' AND (c.is_global=1 OR EXISTS(
+SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=c.channel_id AND cm.member_id=?)) AND ` + predicate
+	var rows *sql.Rows
+	if after < floor {
+		rows, err = tx.QueryContext(ctx, `SELECT 'room.instructions.updated','',ri.revision,'' FROM room_instructions ri
+UNION ALL
+SELECT * FROM (SELECT 'channel.instructions.updated',c.channel_id,ci.revision,c.name FROM channel_instructions ci JOIN channels c ON c.channel_id=ci.channel_id
+WHERE `+readable+` ORDER BY ci.updated_at_us,c.channel_id)`, append([]any{memberID}, visibilityArgs...)...)
+	} else {
+		rows, err = tx.QueryContext(ctx, `SELECT e.event_type,e.affected_entity_id,
+CASE WHEN e.event_type='room.instructions.updated' THEN coalesce(ri.revision,0) ELSE coalesce(ci.revision,0) END,coalesce(c.name,'')
 FROM durable_events e
 LEFT JOIN room_instructions ri ON e.event_type='room.instructions.updated' AND ri.singleton=1
 LEFT JOIN channels c ON e.event_type='channel.instructions.updated' AND c.channel_id=e.affected_entity_id
 LEFT JOIN channel_instructions ci ON ci.channel_id=c.channel_id
-WHERE e.sequence>? AND (e.event_type='room.instructions.updated' OR
-(e.event_type='channel.instructions.updated' AND c.status='active' AND (c.is_global=1 OR EXISTS(
-SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=c.channel_id AND cm.member_id=?)) AND `+predicate+`))
-GROUP BY e.event_type,e.affected_entity_id ORDER BY max(e.sequence)`, append([]any{after, memberID}, visibilityArgs...)...)
+WHERE e.sequence>? AND e.sequence<=? AND (e.event_type='room.instructions.updated' OR
+(e.event_type='channel.instructions.updated' AND `+readable+`))
+GROUP BY e.event_type,e.affected_entity_id ORDER BY max(e.sequence)`, append([]any{after, watermark, memberID}, visibilityArgs...)...)
+	}
 	if err != nil {
 		return result, fmt.Errorf("read instruction changes: %w", err)
 	}
 	for rows.Next() {
-		var kind, id string
-		var sequence, revision int64
-		var name sql.NullString
-		if err = rows.Scan(&kind, &id, &sequence, &revision, &name); err != nil {
+		var kind, id, name string
+		var revision int64
+		if err = rows.Scan(&kind, &id, &revision, &name); err != nil {
 			rows.Close()
 			return result, err
 		}
@@ -192,12 +222,14 @@ GROUP BY e.event_type,e.affected_entity_id ORDER BY max(e.sequence)`, append([]a
 		if kind == "channel.instructions.updated" {
 			item.Source = "channel"
 			item.ChannelID = id
-			item.Name = name.String
+			item.Name = name
 		}
 		result.Changed = append(result.Changed, item)
-		result.ThroughSequence = sequence
 	}
-	return result, closeRows(rows, "instruction changes")
+	if err = closeRows(rows, "instruction changes"); err != nil {
+		return result, err
+	}
+	return result, tx.Commit()
 }
 
 func memberPageIDs(messages []Message) (string, []any, map[string]*Message) {

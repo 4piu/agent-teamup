@@ -214,7 +214,7 @@ func TestMemberRuntimeHistoryEvictionOrderAndProjection(t *testing.T) {
 	}
 	publishRuntimeHub(t, hub, "current", &newer)
 	publishRuntimeHub(t, hub, "target", &newer)
-	stream, err := hub.register("observer")
+	stream, err := hub.register("observer", -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestMemberRuntimeRefusedPublicationDoesNotEvictHistory(t *testing.T) {
 	publishRuntimeHub(t, hub, "target", &at)
 	beforeBytes := hub.statusBytes
 	before := append([]byte(nil), hub.statuses["target"].canonical...)
-	stream, err := hub.register("observer")
+	stream, err := hub.register("observer", -1)
 	if err != nil {
 		t.Fatal(err)
 	}

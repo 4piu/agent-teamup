@@ -51,6 +51,8 @@ type Repository struct {
 	instructions             InstructionFiles
 	gate                     *activity.Gate
 	replyDeadlineTimer       LiveTimer
+	pruneTimer               LiveTimer
+	pruneAfter               LiveAfterFunc
 	replyDeadlineAfter       LiveAfterFunc
 	reportReplyDeadlineError func(error)
 	// pendingUnlinks are attachment files a transaction removed or deleted
@@ -122,6 +124,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		gate:                     config.Gate,
 		onMemberDismissed:        config.OnMemberDismissed,
 		replyDeadlineAfter:       live.config.AfterFunc,
+		pruneAfter:               live.config.AfterFunc,
 		reportReplyDeadlineError: func(err error) { log.Printf("teamup: reply deadline scheduler: %v", err) },
 	}
 	if repository.missingAttachmentFiles, err = repository.sweepAttachments(ctx); err != nil {
@@ -133,6 +136,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if err := repository.ReconcileReplyDeadlines(ctx); err != nil {
 		repository.reportReplyDeadlineError(err)
 	}
+	repository.startPruning()
 	return repository, nil
 }
 
@@ -243,6 +247,9 @@ func (r *Repository) BeginDrain() bool {
 	defer r.mu.Unlock()
 	if !r.draining {
 		r.draining = true
+	}
+	if r.pruneTimer != nil {
+		r.pruneTimer.Stop()
 	}
 	return first
 }
