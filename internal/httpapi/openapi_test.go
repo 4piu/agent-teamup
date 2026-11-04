@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"sort"
@@ -392,6 +393,27 @@ func TestOpenAPIBootstrapResponsesStateTheRoomProtocol(t *testing.T) {
 		field, _ := resolveJSONPointer(root, "components/schemas/"+name+"/properties/connector_protocol").(map[string]any)
 		if _, exact := field["const"]; exact || field["minimum"] != float64(0) || field["maximum"] != float64(9007199254740991) {
 			t.Errorf("%s still pins connector_protocol to one value: %v", name, field)
+		}
+	}
+}
+
+func TestBackupErrorBodiesMatchSharedSchema(t *testing.T) {
+	schema := compileContractSchema(t, "/components/schemas/ErrorBody")
+	for _, tc := range []struct {
+		status int
+		code   string
+	}{{409, "backup_in_progress"}, {500, "backup_failed"}} {
+		recorder := httptest.NewRecorder()
+		writeError(recorder, apiError{Status: tc.status, Code: tc.code, Message: "fixture backup refusal"})
+		var body any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != tc.status {
+			t.Fatal(recorder.Code)
+		}
+		if err := schema.Validate(body); err != nil {
+			t.Fatalf("%d %s: %v", tc.status, tc.code, err)
 		}
 	}
 }

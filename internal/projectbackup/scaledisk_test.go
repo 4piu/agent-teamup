@@ -177,56 +177,107 @@ func TestOwnedBackupsExcludeForeignSymlink(t *testing.T) {
 	}
 }
 
-func TestExplicitBackupCopiesWhenPreviousCannotBeRead(t *testing.T) {
-	for _, mode := range []string{"default folder", "previous manifest"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
-			root, id := backupFixture(t)
-			rel := seedAttachment(t, root)
-			folder := filepath.Join(os.Getenv("HOME"), ".local/share/teamup/backups", id)
-			now := time.Date(2026, 11, 4, 2, 0, 0, 0, time.UTC)
-			if mode == "default folder" {
-				if err := os.MkdirAll(filepath.Dir(folder), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(folder, []byte("not readable as a folder"), 0600); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				first, err := Create(context.Background(), root, id, "", now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				manifest := filepath.Join(first.Path, "manifest.json")
-				if err := os.Remove(manifest); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Mkdir(manifest, 0700); err != nil {
-					t.Fatal(err)
-				}
+func TestExplicitBackupCopiesWhenDefaultFolderCannotBeRead(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root, id := backupFixture(t)
+	rel := seedAttachment(t, root)
+	folder := filepath.Join(os.Getenv("HOME"), ".local/share/teamup/backups", id)
+	if err := os.MkdirAll(filepath.Dir(folder), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(folder, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 4, 2, 0, 0, 0, time.UTC)
+	target := filepath.Join(t.TempDir(), "explicit")
+	result, err := Create(context.Background(), root, id, target, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(result.PreviousError, "Couldn't read "+folder+": ") || !strings.HasSuffix(result.PreviousError, ". Every attachment was copied in full.") {
+		t.Fatalf("line 2b: %q", result.PreviousError)
+	}
+	if result.CopiedAttachments != 0 || len(result.Removed) != 0 {
+		t.Fatal(result)
+	}
+	data, err := os.ReadFile(filepath.Join(target, rel))
+	if err != nil || string(data) != "file" {
+		t.Fatalf("copy: %q %v", data, err)
+	}
+	if _, err := Create(context.Background(), root, id, "", now.Add(time.Second)); err == nil {
+		t.Fatal("default backup must refuse unreadable folder")
+	}
+}
+
+func TestUnreadableManifestIsSkippedForOwnershipAndPreviousBackup(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root, id := backupFixture(t)
+	rel := seedAttachment(t, root)
+	now := time.Date(2026, 11, 4, 3, 0, 0, 0, time.UTC)
+	first, err := Create(context.Background(), root, id, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Stat(filepath.Join(first.Path, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(filepath.Dir(first.Path), now.Add(time.Second).Format("20060102T150405.000Z"))
+	if err := os.Mkdir(foreign, 0700); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := os.ReadFile(filepath.Join(first.Path, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(foreign, "manifest.json")
+	if err := os.WriteFile(manifest, payload, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(manifest, 0600) })
+	// Root can read mode-0000 files. A directory is an unreadable manifest
+	// regardless of privilege and exercises the same failed-read boundary.
+	if _, err := os.ReadFile(manifest); err == nil {
+		if err := os.Remove(manifest); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(manifest, 0000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := settings.Defaults()
+	policy.BackupKeep = 1
+	for i, target := range []string{"", "", filepath.Join(t.TempDir(), "explicit")} {
+		result, err := CreateWithSettings(context.Background(), root, id, target, now.Add(time.Duration(i+2)*time.Second), policy)
+		if err != nil {
+			t.Fatalf("backup %d: %v", i, err)
+		}
+		info, err := os.Stat(filepath.Join(result.Path, rel))
+		if err != nil || !os.SameFile(original, info) {
+			t.Fatalf("backup %d did not link newest readable previous: %v", i, err)
+		}
+		if result.PreviousError != "" || result.CopiedAttachments != 0 {
+			t.Fatalf("backup %d: %+v", i, result)
+		}
+		for _, removed := range result.Removed {
+			if removed == foreign {
+				t.Fatal("unreadable manifest folder pruned")
 			}
-			target := filepath.Join(t.TempDir(), "explicit")
-			result, err := Create(context.Background(), root, id, target, now.Add(time.Second))
-			if err != nil {
-				t.Fatalf("explicit backup refused unreadable previous: %v", err)
-			}
-			encoded, _ := json.Marshal(result)
-			var wire map[string]any
-			json.Unmarshal(encoded, &wire)
-			reason, ok := wire["previous_error"].(string)
-			if !ok || !strings.Contains(reason, folder) {
-				t.Fatalf("missing previous error: %s", encoded)
-			}
-			if result.CopiedAttachments != 0 || len(result.Removed) != 0 {
-				t.Fatalf("not a fresh-copy backup: %+v", result)
-			}
-			data, err := os.ReadFile(filepath.Join(target, rel))
-			if err != nil || string(data) != "file" {
-				t.Fatalf("attachment not copied: %q %v", data, err)
-			}
-			if _, err := Create(context.Background(), root, id, "", now.Add(2*time.Second)); err == nil {
-				t.Fatal("default backup must still refuse unreadable previous")
-			}
-		})
+		}
+		info, err = os.Stat(manifest)
+		if err != nil || info.Mode().Perm() != 0 {
+			t.Fatalf("foreign manifest changed: %v %v", info, err)
+		}
+	}
+	if err := os.Chmod(manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(manifest)
+	if info.IsDir() {
+		return
+	}
+	kept, err := os.ReadFile(manifest)
+	if err != nil || string(kept) != string(payload) {
+		t.Fatal("foreign bytes changed", err)
 	}
 }
