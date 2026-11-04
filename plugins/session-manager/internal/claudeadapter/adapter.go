@@ -271,7 +271,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}{Servers: map[string]struct {
 		Command string   `json:"command"`
 		Args    []string `json:"args"`
-	}{"teamup": {Command: filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), Args: []string{"connector", "claude", "mcp", "--managed"}}}})
+	}{"teamup": {Command: filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), Args: []string{"connector", "claude", "mcp", "--managed", "--project", a.Project}}}})
 	if err != nil {
 		return nil, err
 	}

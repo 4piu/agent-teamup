@@ -395,7 +395,7 @@ func (c *toolChild) stop() {
 	})
 }
 func (a *Adapter) startTools(ctx context.Context, l adapter.Launch, token string) (*toolChild, string, error) {
-	cmd := exec.Command(filepath.Join(a.Project, ".teamup/programs/core/teamup-core"), "connector", "copilot", "mcp", "--managed")
+	cmd := exec.Command(filepath.Join(a.Project, ".teamup/programs/core/teamup-core"), "connector", "copilot", "mcp", "--managed", "--project", a.Project)
 	cmd.Dir = a.Project
 	cmd.Stderr = os.Stderr
 	for _, v := range os.Environ() {

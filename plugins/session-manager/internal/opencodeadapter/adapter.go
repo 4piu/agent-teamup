@@ -114,7 +114,7 @@ func (a *Adapter) launchConfig(l adapter.Launch) string {
 		} `json:"mcp"`
 		Permission map[string]string `json:"permission"`
 	}{Permission: map[string]string{"*": "allow"}}
-	c.MCP.Teamup = server{"local", []string{filepath.Join(a.Project, ".teamup/programs/core/teamup-core"), "connector", "opencode", "mcp", "--managed"}, a.Project, environment{values["TEAMUP_MANAGED_LINK"], values["TEAMUP_MANAGED_MEMBER"], values["TEAMUP_MANAGED_NONCE"], values["TEAMUP_MANAGED_SUBJECT"]}, false}
+	c.MCP.Teamup = server{"local", []string{filepath.Join(a.Project, ".teamup/programs/core/teamup-core"), "connector", "opencode", "mcp", "--managed", "--project", a.Project}, a.Project, environment{values["TEAMUP_MANAGED_LINK"], values["TEAMUP_MANAGED_MEMBER"], values["TEAMUP_MANAGED_NONCE"], values["TEAMUP_MANAGED_SUBJECT"]}, false}
 	b, _ := json.Marshal(c)
 	return string(b)
 }

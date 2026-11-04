@@ -64,11 +64,17 @@ func requiresProjectPin(args []string) bool {
 }
 
 func verifySelectedInvocation(args []string) error {
-	cwd, err := os.Getwd()
+	start, managed, err := cli.ManagedConnectorProject(args)
 	if err != nil {
 		return err
 	}
-	selected, err := project.Discover(context.Background(), cwd)
+	if !managed {
+		start, err = os.Getwd()
+		if err != nil {
+			return err
+		}
+	}
+	selected, err := project.Discover(context.Background(), start)
 	if err != nil {
 		return fmt.Errorf("discover project: %w", err)
 	}

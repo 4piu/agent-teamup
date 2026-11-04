@@ -119,6 +119,17 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	if len(args) == 0 {
 		return connectorUsage(stderr)
 	}
+	root, managed, err := ManagedConnectorProject(append([]string{"connector"}, args...))
+	if err == nil && managed {
+		_, err = project.Discover(context.Background(), root)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return ExitUnavailable
+	}
+	if managed {
+		args = []string{args[0], "mcp", "--managed"}
+	}
 	code := ExitUsage
 	switch args[0] {
 	case "claude":
