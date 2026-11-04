@@ -41,11 +41,11 @@ it("UIFIX2: restart read error offers Retry",async()=>{
  const store=new AgentsAfterRestartStore({fetchJSON:async()=>{throw new Error("offline");}} as never);
  await mount(<AgentsAfterRestartControl store={store}/>);expect(button("Retry")).toBeDefined();
 });
-it("UIFIX2: Mentions rereads every loaded page and supersedes an in-flight read",async()=>{
+it("PS-7: Mentions reconnect supersedes an in-flight catch-up and retains loaded overlap",async()=>{
  let delayed:((p:MessagePage)=>void)|undefined;
  const read=vi.fn(async(_id:string,before:number)=>before===46?page(46,27):before===45?page(45,26):before===25?page(25,6):before===26?page(26,7):before===6?page(6,1):page(5,1));
  const controller={mentionedMessages:read,retainMessageWindow:()=>undefined,releaseMessageWindow:()=>undefined} as unknown as RoomController;
- const view=(feed:number,head=45,currentSnapshot=snapshot)=><MentionsView snapshot={currentSnapshot} feed={feed} head={head} controller={controller} memberByID={new Map()} open={async()=>true} onChannel={()=>{}}/>;
+ const view=(refresh:number,head=45,currentSnapshot=snapshot)=><MentionsView snapshot={currentSnapshot} feed={0} refresh={refresh} head={head} controller={controller} memberByID={new Map()} open={async()=>true} onChannel={()=>{}}/>;
  await mount(view(0));await act(async()=>button("Load older mentions")!.click());await act(async()=>button("Load older mentions")!.click());
  expect(document.querySelectorAll(".search-result")).toHaveLength(45);
  read.mockImplementationOnce(()=>new Promise(resolve=>{delayed=resolve;}));await mount(view(1,45,{...snapshot}));await mount(view(2,46,{...snapshot,through_sequence:46}));
