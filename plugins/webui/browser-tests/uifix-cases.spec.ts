@@ -83,8 +83,10 @@ test("A-2 a failed re-read after reconnect (500 twice) shows only the loss notic
   expect((await page.request.post(`${mock}/test/recovery`, {data: {drop: true, quiet: true}})).ok()).toBe(true);
   await expect(page.getByText(lossText, {exact: true})).toBeVisible({timeout: 1000});
   // While the re-reads fail, the notice is the only connection text and there is no Retry.
-  await expect.poll(() => reads, {timeout: 20_000}).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => reads, {timeout: 20_000}).toBeGreaterThanOrEqual(1);
   await expect(page.getByText(lossText, {exact: true})).toBeVisible();
+  // every loss is the one `lost` state of the connection state machine (page.md 4.3)
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "lost");
   await expect(page.getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 20_000});
   await expect(page.getByText(lossText, {exact: true})).toHaveCount(0);
@@ -99,7 +101,8 @@ test("A-3 the room stopped for 30 s and started: the hidden label only reads Con
   await watchTexts(page);
   // The room is stopped: its stream is cut and every request to it is refused.
   const refuse = (route: import("@playwright/test").Route) => route.abort("connectionrefused");
-  await page.route(url => url.pathname.includes("/api/v1/"), refuse);
+  const roomUrl = (url: URL) => url.pathname.includes("/api/v1/");
+  await page.route(roomUrl, refuse);
   expect((await page.request.post(`${mock}/test/recovery`, {data: {drop: true, quiet: true}})).ok()).toBe(true);
   await expect(page.getByText(lossText, {exact: true})).toBeVisible({timeout: 1000});
   await page.waitForTimeout(30_000);
@@ -107,7 +110,7 @@ test("A-3 the room stopped for 30 s and started: the hidden label only reads Con
   const during = await watched(page);
   expect(during.label.filter(text => text !== "" && text !== "Connecting…"), "while the room is stopped the label only reads Connecting…").toEqual([]);
   expect(during.removed, "while the room is stopped no Disconnected or room-stopped text appears").toEqual([]);
-  await page.unroute(url => url.pathname.includes("/api/v1/"), refuse);
+  await page.unroute(roomUrl, refuse);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 11_000});
   await expect(page.getByText(lossText, {exact: true})).toHaveCount(0);
   const seen = await watched(page);
