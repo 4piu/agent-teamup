@@ -40,7 +40,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 			t.Fatalf("room shell omitted launcher endpoint %q", launcherEndpoint)
 		}
 	}
-	for _, endpoint := range [][]byte{[]byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/inbox?"), []byte("/inbox:seen"), []byte("/api/v1/session:use"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("Idempotency-Key")} {
+	for _, endpoint := range [][]byte{[]byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/unread"), []byte("/inbox:seen"), []byte("/api/v1/session:use"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("Idempotency-Key")} {
 		if !bytes.Contains(script, endpoint) {
 			t.Fatalf("room shell omitted endpoint %q", endpoint)
 		}
