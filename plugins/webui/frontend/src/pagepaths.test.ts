@@ -242,6 +242,28 @@ describe("review findings: the real paths", () => {
     expect(ids(controller).at(-1)).toBe(1000);
     controller.stop();
   });
+  it("a reconnect with nothing replayed is still one snapshot, one window read, one unread read, and moves both open lists once", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 400)});
+    const files = controller.current().attachmentRevision ?? 0, lists = controller.current().questionListRevision ?? 0;
+    const mark = room.requests.length;
+    room.sources.at(-1)!.onerror?.();
+    room.channels.set(channelA, range(1, 600));
+    room.runTimers();
+    await settle();
+    room.sources.at(-1)!.onopen?.();
+    room.emit("live.snapshot", {members: [], runtime: {state: "ready"}});
+    room.runTimers();
+    await settle(); room.runTimers();
+    await settle(100);
+    const made = room.since(mark);
+    expect(made.filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
+    expect(history(room, mark).length).toBeLessThanOrEqual(2);
+    expect(made.filter(path => path.includes("/unread"))).toHaveLength(1);
+    expect(ids(controller).at(-1)).toBe(600);
+    expect((controller.current().attachmentRevision ?? 0) - files).toBe(1);
+    expect((controller.current().questionListRevision ?? 0) - lists).toBe(1);
+    controller.stop();
+  });
   it("a shown question update moves the Questions lists once", async () => {
     const {room, controller} = await started({[channelA]: [range(1, 1)[0]].map(m => ({...m, question_batch: questionFor(me)}))});
     const before = controller.current().questionListRevision ?? 0;

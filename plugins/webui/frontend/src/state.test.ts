@@ -1686,7 +1686,8 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.runTimer(transport.timers.length-1);await settle();
       const resumed=transport.sources.at(-1)!;resumed.onopen?.();await settle();
       expect(transport.requests.slice(before).filter(path=>path.endsWith("/unread"))).toHaveLength(1);
-      expect(transport.requests.slice(before)).not.toContain("/api/v1/snapshot");
+      // Alice, 2026-11-04: every reconnect is one window refresh (snapshot, window, one unread read).
+      expect(transport.requests.slice(before).filter(path=>path==="/api/v1/snapshot")).toHaveLength(1);
       expect(controller.current().outOfDate).toBe(stillFails);
       const calls=transport.requests.length;resumed.onopen?.();await settle();expect(transport.requests).toHaveLength(calls);
       controller.stop();spy.mockRestore();

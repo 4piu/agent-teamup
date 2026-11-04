@@ -131,6 +131,8 @@ export class RoomController {
   // large one (over shownEventLimit announcements, however it is chunked) is replaced by one window read (P-1).
   private holding = false;
   private recoveryRefresh = false;
+  /** A reconnect refresh could not inspect what arrived in the gap: the open lists read once after it (P-1). */
+  private listsStale = false;
   private heldEvents: Array<{sequence: number; document: DurableDocument}> = [];
   private heldTimer?: number;
   private heldAt = 0;
@@ -876,12 +878,13 @@ export class RoomController {
         if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
       }
       this.scheduleUnreadRead();
-      // A window read stands in for the arrivals it covers: the lists those arrivals belong to read again once (A-7, A-8).
+      // A reconnect refresh could not inspect the gap, so both lists read again once; a live burst moves a list only for arrivals that carry its content (A-7, A-8).
       const arrived = this.state.messages.filter(message => message.accepted_sequence > priorHead);
       const me = snapshot.caller.member_id;
       const files = arrived.some(message => message.attachments?.length);
       const questions = arrived.some(message => message.question_batch?.answerer_member_id === me);
-      if (files || questions) this.patch({...(files ? {attachmentRevision: (this.state.attachmentRevision ?? 0) + 1} : {}), ...(questions ? {questionListRevision: (this.state.questionListRevision ?? 0) + 1} : {})});
+      const everything = this.listsStale; this.listsStale = false;
+      if (files || questions || everything) this.patch({...(files || everything ? {attachmentRevision: (this.state.attachmentRevision ?? 0) + 1} : {}), ...(questions || everything ? {questionListRevision: (this.state.questionListRevision ?? 0) + 1} : {})});
     } catch (error) {
       if (stale()) return;
       console.warn("Teamup room synchronization failed:", error);
@@ -1062,12 +1065,13 @@ export class RoomController {
     source.onopen = () => {
       if (!current()) return;
       const refreshPersonal = resumed && !opened;
+      const reconnected = resumed && !opened && this.state.connection === "lost";
       // A refused resumed stream must still use only the existing guarded probe.
       if (!opened) {
         // R-34: retry precisely the reads that failed, once for this stream opening.
         // Keep failed keys until their own success; a failed retry remains visible.
         const recoveringLoss = this.state.connection === "lost";
-        if (resumed && recoveringLoss && !this.staleReads.has("inbox")) this.scheduleUnreadRead();
+        // The reconnect refresh below reads the unread summary once.
         if (resumed && recoveringLoss) { this.holding = true; this.heldEvents = []; }
         const failed = recoveringLoss ? [...this.staleReads.values()] : [];
         const retryOpen = recoveringLoss && this.staleReads.has("worker:open");
@@ -1078,6 +1082,8 @@ export class RoomController {
       this.retry = 0;
       this.patch({connection: "connected", error: undefined,...(refreshPersonal?{personalRefreshRevision:(this.state.personalRefreshRevision??0)+1}:{})});
       void this.resendReadMarks();
+      // Every reconnect is one window refresh, whatever the replay holds; what the stream replays meanwhile is absorbed by it (P-1).
+      if (reconnected) this.startRecoveryRefresh(generation, true);
     };
     source.addEventListener("connection.closed", (event) => {
       if (!current()) return;
@@ -1223,8 +1229,10 @@ export class RoomController {
   }
 
   /** The replay is large: read the window once, then apply only the replayed events newer than that read (P-1, A-2). */
-  private startRecoveryRefresh(generation: number): void {
+  private startRecoveryRefresh(generation: number, reconnect = false): void {
+    if (this.recoveryRefresh) return;
     this.recoveryRefresh = true;
+    if (reconnect) this.listsStale = true;
     if (this.heldTimer !== undefined) { this.transport.cancelLater(this.heldTimer); this.heldTimer = undefined; }
     void this.resynchronize("refresh", "live").finally(() => {
       const through = this.state.snapshot?.through_sequence ?? 0, held = this.heldEvents;
