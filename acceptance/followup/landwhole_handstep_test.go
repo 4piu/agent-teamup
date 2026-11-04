@@ -45,18 +45,18 @@ func handStepRemoveKeys(t *testing.T, f *fixture) {
 	}
 }
 
-// handStepRewriteRecords is the L-8 record step, as SQL on the stopped room's
-// database: every stored client record whose batch is not null loses mb and bb,
+// handStepSQL is the L-8 record step, as SQL on the stopped room's database
+// (the body column is a BLOB, so the JSON functions read it as text): every stored client record whose batch is not null loses mb and bb,
 // gets shown replaced by its IDs in order, and its revision goes up by one.
 const handStepSQL = `
 UPDATE client_records SET
-  body = json_set(
-    json_remove(body, '$.batch.mb', '$.batch.bb'),
+  body = CAST(json_set(
+    json_remove(CAST(body AS TEXT), '$.batch.mb', '$.batch.bb'),
     '$.batch.shown',
-    json((SELECT json_group_array(id) FROM (SELECT json_extract(value, '$.id') AS id FROM json_each(json_extract(body, '$.batch.shown')) ORDER BY key)))
-  ),
+    json((SELECT json_group_array(id) FROM (SELECT json_extract(value, '$.id') AS id FROM json_each(json_extract(CAST(body AS TEXT), '$.batch.shown')) ORDER BY key)))
+  ) AS BLOB),
   revision = revision + 1
-WHERE json_type(body, '$.batch') = 'object'`
+WHERE json_type(CAST(body AS TEXT), '$.batch') = 'object'`
 
 func openRoomDB(t *testing.T, f *fixture) *sql.DB {
 	t.Helper()
@@ -121,7 +121,7 @@ func TestLandwholeA6HandStep(t *testing.T) {
 		member, body string
 		revision     int
 	}{{memberA, oldBatch, 3}, {memberB, noBatch, 5}} {
-		if _, err := db.Exec(`INSERT INTO client_records(member_id,revision,body) VALUES(?,?,?) ON CONFLICT(member_id) DO UPDATE SET revision=excluded.revision, body=excluded.body`, row.member, row.revision, row.body); err != nil {
+		if _, err := db.Exec(`INSERT INTO client_records(member_id,revision,body) VALUES(?,?,?) ON CONFLICT(member_id) DO UPDATE SET revision=excluded.revision, body=excluded.body`, row.member, row.revision, []byte(row.body)); err != nil {
 			t.Fatalf("fixture precondition: record: %v", err)
 		}
 	}
