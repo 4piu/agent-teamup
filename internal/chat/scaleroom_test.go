@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/storage"
 	"strings"
 	"testing"
 	"time"
@@ -622,5 +623,44 @@ func TestMentionDriverCutKeepsTheInvolvingMatch(t *testing.T) {
 		if err != nil || page.HasMore || len(page.Messages) != 2 || page.Messages[0].AcceptedSequence+page.Messages[1].AcceptedSequence != 2000007 {
 			t.Fatalf("backward=%v: page = %+v, %v; want both of the sender's messages and no more", backward, page, err)
 		}
+	}
+}
+
+// A room whose floor was raised before pruning existed holds old events at or
+// below it. The pass takes those too, keeps what is newer than the retention
+// window, keeps each service's newest runtime event, and never lowers the floor
+// (SCALEFLOOR B-1, B-2).
+func TestPruneTakesOldEventsBelowTheFloor(t *testing.T) {
+	room := longLeaseRoom(t)
+	service := mustGenerateID(t, "svc")
+	err := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error {
+		return room.repo.appendEvent(room.ctx, tx, Actor{}, "service.runtime.updated", "service", service, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addEvents(t, room, 1500)
+	room.clock.Advance(4 * 24 * time.Hour)
+	middle := addEvents(t, room, 3)
+	// The floor sits at the middle event: the 1,500 old events and one of the
+	// middle ones are at or below it.
+	if err := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error { return storage.RaiseProjectSequenceFloor(room.ctx, tx, middle) }); err != nil {
+		t.Fatal(err)
+	}
+	room.clock.Advance(4 * 24 * time.Hour)
+	addEvents(t, room, 2)
+	db := room.store.DB()
+	if err := room.repo.Prune(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCountArgs(t, db, `SELECT count(*) FROM durable_events WHERE committed_at_us < ? AND event_type<>'service.runtime.updated'`, 0, room.clock.Now().Add(-7*24*time.Hour).UnixMicro())
+	assertCountArgs(t, db, `SELECT count(*) FROM durable_events WHERE event_type='service.runtime.updated' AND affected_entity_id=?`, 1, service)
+	assertCountArgs(t, db, `SELECT count(*) FROM durable_events WHERE sequence>=? AND sequence<=?`, 1, middle, middle)
+	floor, _, err := room.repo.PublicEventBounds(room.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if floor < middle {
+		t.Fatalf("floor = %d lowered below %d", floor, middle)
 	}
 }
