@@ -13,8 +13,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -43,6 +45,9 @@ func thread() map[string]any {
 	return map[string]any{"id": subject, "sessionId": subject, "cwd": cwd(), "source": "cli", "status": map[string]string{"type": "idle"}}
 }
 func main() {
+	stopped := make(chan os.Signal, 1)
+	signal.Notify(stopped, syscall.SIGTERM)
+	go func() { <-stopped; os.Exit(0) }()
 	app := filepath.Base(os.Args[0])
 	record("launch", map[string]any{"args": os.Args[1:], "cwd": cwd(), "config": os.Getenv("OPENCODE_CONFIG_CONTENT")})
 	if app == "opencode" {
