@@ -1,4 +1,4 @@
-import {createReadStream} from "node:fs";
+import {appendFileSync, createReadStream} from "node:fs";
 import {createServer} from "node:http";
 import {Readable} from "node:stream";
 import {createHash} from "node:crypto";
@@ -57,6 +57,27 @@ let inbox = emptyInbox();
 // PAGESCALE fixture: every read the page makes of messages and the inbox, and an
 // inbox derived from the messages' read state (paged by after_sequence).
 let readLog = [];
+// PAGESCALE: every read of messages, the inbox and every event stream open, with the answer's message IDs, status and
+// start / completion times, kept in memory (/test/read-trace) and appended to PAGESCALE_READS_FILE as it happens.
+const readsFile = process.env.PAGESCALE_READS_FILE ?? "";
+let readTrace = [], traceSeq = 0;
+const keep = line => { if (readsFile) appendFileSync(readsFile, JSON.stringify(line) + "\n"); };
+function traceRead(request, response, url, path) {
+  const entry = {id: ++traceSeq, path, query: url.search, cookie: createHash("sha1").update(request.headers.cookie ?? "").digest("hex").slice(0, 8), start: Date.now()};
+  readTrace.push(entry); keep({phase: "start", ...entry});
+  if (path === "/api/v1/events") { response.on("close", () => keep({phase: "close", id: entry.id, at: Date.now()})); return; }
+  const chunks = [], write = response.write.bind(response), end = response.end.bind(response);
+  response.write = (chunk, ...rest) => { if (chunk && typeof chunk !== "function") chunks.push(Buffer.from(chunk)); return write(chunk, ...rest); };
+  response.end = (chunk, ...rest) => { if (chunk && typeof chunk !== "function") chunks.push(Buffer.from(chunk)); return end(chunk, ...rest); };
+  response.on("finish", () => {
+    entry.end = Date.now(); entry.status = response.statusCode;
+    try {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      entry.ids = (body.messages ?? (body.id ? [body] : [])).map(m => m.id); entry.hasMore = Boolean(body.has_more);
+    } catch { entry.ids = []; }
+    keep({phase: "done", ...entry});
+  });
+}
 let derivedInbox = false;
 // When on, a plain send is kept in the room like one with files (other suites keep the old behaviour).
 let persistSends = false;
@@ -337,7 +358,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     projectDisplayName = null;
     formerMemberReads=0;failFormerMemberReads=0;failMentionPages=0;
     sidebarOrder = {revision: 0, channels: [], members: []}; sidebarOrderPuts = []; sidebarOrderFailNext = undefined;
-    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); readLog = []; derivedInbox = false; persistSends = false; mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
+    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); readLog = []; readTrace = []; derivedInbox = false; persistSends = false; mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     for (const release of heldMessageReleases.splice(0)) release(); holdNextMessageResponse = false; loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; workerRoom = null; resetWorkerScript();
     reactionCalls = []; reactionOperations = new Map(); reactionLose = {POST: 0, DELETE: 0}; reactionSummaryConflict = false; reactionReactorConflict = false;
     for (const group of heldReactionReads.splice(0)) for (const release of group) release();
@@ -407,6 +428,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     patchWorkerMember(member_id, patch); workerHint("worker.state", "member", member_id);
     return json(response, {ok:true});
   }
+  if (url.pathname === "/test/read-trace") { const trace = readTrace; if (url.searchParams.get("clear")) readTrace = []; return json(response, {trace}); }
   if (url.pathname === "/test/read-log") { const log = readLog; if (url.searchParams.get("clear")) readLog = []; return json(response, {reads: log}); }
   // The truth a fresh full inbox read would give: unread entries per channel, from the messages' read state.
   if (url.pathname === "/test/inbox-truth") {
@@ -506,6 +528,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (url.pathname === "/test/core-up" && request.method === "POST") { coreDown = false; return json(response, {ok: true}); }
   if (!url.pathname.startsWith(`${prefix}/`)) { response.writeHead(404, securityHeaders); return response.end(); }
   const path = `/${url.pathname.slice(prefix.length + 1)}`;
+  if (request.method === "GET" && (path === "/api/v1/messages" || path.startsWith("/api/v1/messages/") || path.endsWith("/inbox") || path === "/api/v1/events")) traceRead(request, response, url, path);
   // Like the real proxy: a route the browser may not reach is refused before anything answers it.
   if (path.startsWith("/api/") && !browserRouteAllowed(request.method, path.slice("/api".length))) { response.writeHead(404, {...securityHeaders, "content-type": "text/plain; charset=utf-8"}); return response.end("route is not available to the browser\n"); }
   if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");

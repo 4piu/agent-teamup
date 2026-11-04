@@ -19,6 +19,7 @@ export default defineConfig({
   webServer: {
     command: `TEAMUP_MOCK_PORT=${port} node browser-tests/mock-server.mjs`,
     url: `${origin}/health`,
+    env: {...process.env as Record<string, string>, PAGESCALE_READS_FILE: process.env.PAGESCALE_OUT ? `${process.env.PAGESCALE_OUT}.requests.jsonl` : ""},
     reuseExistingServer: false,
     timeout: 10_000
   }
