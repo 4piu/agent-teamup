@@ -748,7 +748,7 @@ func (a *Actor) linkLost(ctx context.Context, nonce string) error {
 	if a.options.Log != nil {
 		a.options.Log(fmt.Sprintf("Managed link lost for %s; restarting %s.", a.worker.MemberID, a.options.AppName))
 	}
-	if a.worker.State == "running" && value(a.worker.SubState) == "busy" {
+	if a.joined && a.worker.State == "running" && value(a.worker.SubState) == "busy" {
 		return nil
 	}
 	return a.handleAppEvent(ctx, adapter.Event{Kind: adapter.Exited}, true)
