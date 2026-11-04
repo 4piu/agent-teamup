@@ -204,9 +204,10 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const read = async (more: boolean) => {
-    const request = ++latest.current;
     const base = current.current;
-    if (more && !base?.next_cursor) return;
+    if (more && (!base?.next_cursor || reading.current)) return;
+    // A next page does not cancel a refresh running beside it; only a new list (first read, sort, channel) does.
+    const request = more ? latest.current : ++latest.current;
     reading.current = true;
     setBusy(true); setError(undefined);
     try {
