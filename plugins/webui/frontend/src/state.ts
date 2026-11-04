@@ -375,6 +375,11 @@ export class RoomController {
    * Loads history towards the target until it is loaded or
    * no further page is available. Returns whether the message is now loaded.
    */
+  async openAround(messageID: string, options: {channelID?: string; stillCurrent?: () => boolean} = {}): Promise<boolean> {
+    void messageID; void options;
+    return false;
+  }
+
   async loadThrough(messageID: string, stillCurrent?: () => boolean): Promise<boolean> {
     // Bound to the channel open now: a channel switch while a page loads
     // stops the search instead of paging the newly opened channel.
