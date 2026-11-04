@@ -138,7 +138,7 @@ func TestACPHelper(t *testing.T) {
 				Servers []acp.MCPServer `json:"mcpServers"`
 			}
 			_ = json.Unmarshal(r.Params, &p)
-			if len(p.Servers) != 1 || p.Servers[0].Type != "http" || len(p.Servers[0].Headers) != 1 || !strings.HasPrefix(p.Servers[0].Headers[0].Value, "Bearer ") {
+			if len(p.Servers) != 1 || p.Servers[0].Type != "http" || p.Servers[0].Name != "teamup" || len(p.Servers[0].Headers) != 1 || !strings.HasPrefix(p.Servers[0].Headers[0].Value, "Bearer ") {
 				os.Exit(4)
 			}
 			reply(r.ID, map[string]any{})
@@ -169,7 +169,7 @@ func TestACPHelper(t *testing.T) {
 func helperLauncher(t *testing.T, hold bool, log string) Launcher {
 	t.Helper()
 	return func(ctx context.Context, o acp.LaunchOptions) (Native, error) {
-		if !reflect.DeepEqual(o.Args, []string{"--acp", "--allow-all", "--disable-builtin-mcps", "--no-custom-instructions", "--no-auto-update", "--no-color"}) {
+		if !reflect.DeepEqual(o.Args, []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}) {
 			t.Errorf("launch args=%v", o.Args)
 		}
 		exe, err := os.Executable()

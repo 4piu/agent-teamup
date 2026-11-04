@@ -85,7 +85,7 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Stop(context.Background(), s)
-	args := append(streamArgs(), "--model", "model-a", "--effort", "high", "--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions", "--append-system-prompt", "Keep evidence.", "--mcp-config", `{"mcpServers":{"teamup":{"command":"`+filepath.Join(dir, ".teamup", "programs", "core", "teamup-core")+`","args":["connector","claude","mcp","--managed"]}}}`, "--strict-mcp-config", "--allowedTools", "mcp__teamup__*", "--session-id", s.Value)
+	args := append(streamArgs(), "--model", "model-a", "--effort", "high", "--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions", "--append-system-prompt", "Keep evidence.", "--mcp-config", `{"mcpServers":{"teamup":{"command":"`+filepath.Join(dir, ".teamup", "programs", "core", "teamup-core")+`","args":["connector","claude","mcp","--managed"]}}}`, "--allowedTools", "mcp__teamup__*", "--session-id", s.Value)
 	if !reflect.DeepEqual(launches[0].Args, args) || !reflect.DeepEqual(launches[0].Environment, l.Env) || !launches[0].Managed || launches[0].CloseGrace != 5*time.Second {
 		t.Fatal(launches[0])
 	}
