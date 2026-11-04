@@ -87,7 +87,12 @@ test('PAGEPATHS A-7 2000 attachment rows visited; file-bearing announcements alo
 
 
 test('PAGEPATHS A-12 unread burst refreshes open Attachments once; plain burst refreshes neither closed files nor Questions',async({page,request})=>{
- test.setTimeout(60000);await seed(request);await start(page);const list=await attachments(page);await wait(2000);
+ test.setTimeout(60000);await seed(request);await start(page);const list=await attachments(page);
+ // The burst's new file must belong to the refreshed first page. Largest
+ // first would leave its ten-byte file behind thousands of older files.
+ await list.getByLabel('Sort',{exact:true}).selectOption('newest');
+ await expect(list).not.toHaveAttribute('aria-busy','true');
+ await expect(list.locator('[data-attachment-id]').first()).toHaveAttribute('data-attachment-id','att_path_10000');await wait(2000);
  const mark=await marker(request);const burst=await control(request,{arrivals:60,files:1});
  expect(burst.ids).toHaveLength(60);expect(burst.emission_ms,'fixture: sixty announcements emitted within 100ms').toBeLessThanOrEqual(100);
  await wait(6500);const reads=since(await trace(request),mark);

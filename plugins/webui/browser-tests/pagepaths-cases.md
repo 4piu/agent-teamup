@@ -1,5 +1,8 @@
 # PAGEPATHS / JUMPTO tester case list
 
+2026-11-04: A-12 selects Newest first before the burst, establishing that
+the new file belongs to the first page whose refresh the case checks.
+
 Changelog: 2026-11-04 first cases from frozen PAGEPATHS 28c3ec3,
 9cb6c41/b278cb2 and JUMPTO 41186bd. Base main 58aac898 (owner branch rename; no source change).
 2026-11-04: f16def0 defines A-6 agent presence/activity/worker churn plus one
