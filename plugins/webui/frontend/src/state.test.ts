@@ -267,7 +267,9 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   const source=t.sources[0];source.emit("live.snapshot",live());t.messageReads.set("msg_401",[{...page(401).messages[0],sender_member_id:"peer"}]);
   source.emit("durable.event",{sequence:401,event_type:"message.accepted",resource_type:"message",resource_id:"msg_401"});t.runTimer(t.timers.length-1);await settle();
   expect(c.current().newerCount).toBe(1);pending.resolve(raceRange(361,400));await reading;
-  expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});c.stop();
+  expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});
+  t.responses.push({messages:[{...page(401).messages[0],sender_member_id:"peer"}],has_more:false});await c.loadNewer();
+  expect(c.current().messages.at(-1)?.id).toBe("msg_401");expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
  });
  it("keeps an announcement arriving during Jump reachable",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
@@ -276,7 +278,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   const source=t.sources[0];source.emit("live.snapshot",live());t.messageReads.set("msg_401",[{...page(401).messages[0],sender_member_id:"peer"}]);
   source.emit("durable.event",{sequence:401,event_type:"message.accepted",resource_type:"message",resource_id:"msg_401"});t.runTimer(t.timers.length-1);await settle();
   pending.resolve(raceRange(361,400));await reading;
-  expect(c.current().messages.some(m=>m.id==="msg_401")||c.current().hasNewer).toBe(true);c.stop();
+  expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});c.stop();
  });
  it("positive control: keeps the live head when the forward response includes the announcement",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
@@ -306,6 +308,61 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   const c=new RoomController(t);await c.start();c.enterUnreadChannel("chn_global");
   const marking=c.markPresentedSeen([unread.id]);initial.resolve(inbox({messages:[unread]}));await marking;await settle();
   expect(t.requests.filter(p=>p.includes("/inbox?"))).toHaveLength(1);c.stop();
+ });
+
+ it("keeps arrivals already shown during Jump from a window following latest",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(361,400,true)];const c=new RoomController(t);await c.start();
+  const pending=deferred<MessagePage>();t.responses.push(pending.promise);const reading=c.jumpToLatest();
+  const source=t.sources[0];source.emit("live.snapshot",live());t.messageReads.set("msg_401",[{...page(401).messages[0],sender_member_id:"peer"}]);
+  source.emit("durable.event",{sequence:401,event_type:"message.accepted",resource_type:"message",resource_id:"msg_401"});t.runTimer(t.timers.length-1);await settle();
+  pending.resolve(raceRange(361,400));await reading;
+  expect(c.current().messages.at(-1)?.id).toBe("msg_401");expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
+ });
+ it("keeps forward paging available when the response knows about a not-yet-announced page",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true),raceRange(361,400,true),raceRange(401,440)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();await c.loadNewer();
+  expect(c.current().hasNewer).toBe(true);await c.loadNewer();
+  expect(c.current().messages.at(-1)?.id).toBe("msg_440");expect(c.current().hasNewer).toBe(false);c.stop();
+ });
+ it("keeps an arrival shown while the selected channel's initial page is pending",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(10),raceRange(1,10)];const c=new RoomController(t);await c.start();
+  const pending=deferred<MessagePage>();t.responses.push(pending.promise);const reading=c.selectChannel("chn_build");
+  const incoming={...page(11).messages[0],channel_id:"chn_build",sender_member_id:"peer"};const source=t.sources[0];source.emit("live.snapshot",live());t.messageReads.set(incoming.id,[incoming]);
+  source.emit("durable.event",{sequence:11,event_type:"message.accepted",resource_type:"message",resource_id:incoming.id});t.runTimer(t.timers.length-1);await settle();
+  pending.resolve({messages:[{...page(5).messages[0],channel_id:"chn_build"}],has_more:false});await reading;
+  expect(c.current().messages.at(-1)?.id).toBe(incoming.id);expect(c.current().hasNewer).toBe(false);c.stop();
+ });
+ it("keeps the latest head independent of descending page order",async()=>{
+  const descending=(first:number,last:number)=>({...raceRange(first,last,true),messages:raceRange(first,last).messages.reverse()});
+  const t=new FakeTransport();t.responses=[snapshot(400),descending(361,400),descending(361,400)];
+  const c=new RoomController(t);await c.start();await c.jumpToLatest();
+  for(let last=360;last>=120;last-=40){t.responses.push(descending(last-39,last));await c.loadOlder();}
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(380);expect(c.current().hasNewer).toBe(true);c.stop();
+ });
+ it("lets a newer page retire a deleted head when no announcement advanced it",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true),raceRange(361,399)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();await c.loadNewer();
+  expect(c.current().messages.at(-1)?.id).toBe("msg_399");expect(c.current().hasNewer).toBe(false);c.stop();
+ });
+ it("does not restore local Seen after the message leaves the window during an earlier read",async()=>{
+  const t=new FakeTransport();const unread={...page(700).messages[0],sender_member_id:"peer",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+  t.responses=[snapshot(700),{...raceRange(401,700,true),messages:[...raceRange(401,699).messages,unread]},raceRange(361,400,true)];t.inboxResponses=[inbox({messages:[unread]})];
+  const c=new RoomController(t);await c.start();await settle();const source=t.sources[0];source.emit("live.snapshot",live());
+  const stale=deferred<Message>();t.messageReads.set(unread.id,[stale.promise]);
+  source.emit("durable.event",{sequence:701,event_type:"message.read_state.updated",resource_type:"message",resource_id:unread.id});t.runTimer(t.timers.length-1);
+  await c.markPresentedSeen([unread.id]);await c.loadOlder();expect(c.current().messages.some(m=>m.id===unread.id)).toBe(false);
+  stale.resolve(unread);await settle();expect(c.current().inbox?.byChannel.chn_global).toBeUndefined();expect(c.current().inbox?.firstUnread?.chn_global).toBeUndefined();
+  expect(c.knownMessage(unread.id)).toBeUndefined();c.stop();
+ });
+ it("does not restore Seen from a delayed announcement read outside the channel window",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(10),raceRange(1,10)];const c=new RoomController(t);await c.start();await settle();
+  const unread={...page(50).messages[0],channel_id:"chn_build",sender_member_id:"peer",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+  const source=t.sources[0];source.emit("live.snapshot",live());const stale=deferred<Message>();
+  t.messageReads.set(unread.id,[stale.promise,{...unread,read_state:[{...unread.read_state[0],seen_at:"2026-01-01T00:01:00Z"}]}]);
+  source.emit("durable.event",{sequence:50,event_type:"message.accepted",resource_type:"message",resource_id:unread.id});t.runTimer(t.timers.length-1);
+  source.emit("durable.event",{sequence:51,event_type:"message.read_state.updated",resource_type:"message",resource_id:unread.id});t.runTimer(t.timers.length-1);await settle();
+  stale.resolve(unread);await settle();expect(c.current().inbox?.byChannel.chn_build).toBeUndefined();expect(c.current().inbox?.firstUnread?.chn_build).toBeUndefined();
+  expect(c.knownMessage(unread.id)).toBeUndefined();c.stop();
  });
 
 });

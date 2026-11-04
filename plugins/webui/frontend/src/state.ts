@@ -119,6 +119,8 @@ export class RoomController {
   private inboxRead?: Promise<void>;
   private unreadMessages = new Map<string, {channel: string; sequence: number; urgent: boolean}>();
   private inboxChanges = new Map<string, {channel: string; sequence: number; urgent: boolean} | null>();
+  // Only overlapping requests retain this latch; no completed-message receipt cache grows with the session.
+  private readonly unreadReads = new Map<string, {pending: number; cleared: boolean}>();
   private following = true;
   private readonly channelHeads = new Map<string, number>();
   private newerRead?: Promise<void>;
@@ -279,6 +281,7 @@ export class RoomController {
     if (!this.state.snapshot || (this.state.selectedChannelID === channelID && !retryInitialRead)) return;
     if (!activeChannels(this.state.snapshot).some((channel) => channel.id === channelID)) return;
     const request = ++this.channelRequest;
+    const headBeforeRead = this.channelHeads.get(channelID) ?? 0;
     this.pagingError = undefined;
     this.pagingErrorDismissed = false;
     this.following = true;
@@ -288,8 +291,7 @@ export class RoomController {
     try {
       const page = await this.fetchHistory(channelID, this.firstPageBound());
       if (request !== this.channelRequest || this.stopped) return;
-      this.channelHeads.set(channelID, Math.max(...page.messages.map(m=>m.accepted_sequence),0));
-      this.patch({...historyState(page), hasNewer: false, newerCount: 0, messageChange: this.messageChange("channel")});
+      this.acceptLatestPage(channelID, page, headBeforeRead, "channel");
     } catch (error) {
       if (request !== this.channelRequest || this.stopped) return;
       this.patch({loadingOlder: false, error: describeError(error)});
@@ -441,6 +443,7 @@ export class RoomController {
     const after = messages.at(-1)?.accepted_sequence;
     if (!channel || after === undefined || !hasNewer || loadingOlder || automatic && this.newerPagingError) return Promise.resolve();
     const request = this.channelRequest;
+    const headBeforeRead = this.channelHeads.get(channel) ?? 0;
     this.patch({loadingNewer: true});
     const reading = (async () => {
       try {
@@ -449,7 +452,10 @@ export class RoomController {
         if (request !== this.channelRequest || this.stopped) return;
         if (!Array.isArray(page.messages) || page.messages.some(m => m.channel_id !== channel || m.accepted_sequence <= after)) throw new Error("The room returned an invalid newer page.");
         this.newerPagingError = undefined; this.newerErrorDismissed = false;
-        if(!page.has_more)this.channelHeads.set(channel,Math.max(after,...page.messages.map(m=>m.accepted_sequence)));
+        const pageHead = Math.max(after,...page.messages.map(m=>m.accepted_sequence));
+        // has_more proves a later message exists even if its stream event has not arrived yet.
+        if (page.has_more) this.channelHeads.set(channel, Math.max(this.channelHeads.get(channel) ?? 0, pageHead+1));
+        else this.acceptPageHead(channel, pageHead, headBeforeRead);
         const count = page.messages.filter(m => m.accepted_sequence > this.announcementFloor && m.sender_member_id !== this.state.snapshot?.caller.member_id).length;
         const combined = mergeMessages(this.state.messages, page.messages);
         this.patch({messages:combined, loadingNewer:false, newerCount:Math.max(0,(this.state.newerCount ?? 0)-count),
@@ -465,18 +471,32 @@ export class RoomController {
     return reading;
   }
 
+  private acceptPageHead(channel: string, pageHead: number, headBeforeRead: number): void {
+    const current = this.channelHeads.get(channel) ?? 0;
+    this.channelHeads.set(channel, Math.max(pageHead, current > headBeforeRead ? current : 0));
+  }
+
+  private acceptLatestPage(channel: string, page: MessagePage, headBeforeRead: number, reason: "channel"|"latest"): void {
+    this.acceptPageHead(channel, Math.max(0,...page.messages.map(m=>m.accepted_sequence)), headBeforeRead);
+    // Keep arrivals already shown while this latest-page read was in flight.
+    const concurrent = this.state.messages.filter(m=>m.accepted_sequence > headBeforeRead);
+    const loadedCount = page.messages.filter(m=>m.accepted_sequence > this.announcementFloor && m.sender_member_id !== this.state.snapshot?.caller.member_id).length;
+    this.patch({...historyState(page), messages:mergeMessages(page.messages,concurrent),
+      newerCount:Math.max(0,(this.state.newerCount ?? 0)-loadedCount), messageChange:this.messageChange(reason)});
+  }
+
   async jumpToLatest(): Promise<void> {
     const channel = this.state.selectedChannelID;
     if (!channel) return;
     const request = ++this.channelRequest;
+    const headBeforeRead = this.channelHeads.get(channel) ?? 0;
     this.following = true;
     this.patch({loadingOlder:true, loadingNewer:false});
     try {
       const page = await this.fetchHistory(channel, this.firstPageBound());
       if (request !== this.channelRequest || this.stopped) return;
-      this.channelHeads.set(channel, page.messages.at(-1)?.accepted_sequence ?? 0);
       this.newerPagingError = undefined; this.pagingError = undefined;
-      this.patch({...historyState(page), hasNewer:false, newerCount:0, messageChange:this.messageChange("latest")});
+      this.acceptLatestPage(channel, page, headBeforeRead, "latest");
     } catch (error) {
       if (request !== this.channelRequest || this.stopped) return;
       this.newerPagingError = describeError(error); this.newerErrorDismissed = false;
@@ -680,9 +700,10 @@ export class RoomController {
       const keepFrom = selectedChannelID === this.state.selectedChannelID && !this.pendingReset ? this.state.messages[0]?.accepted_sequence : undefined;
       const preserveWindow=keepFrom!==undefined&&(this.state.hasNewer||!this.following&&snapshot.through_sequence-keepFrom>=messageWindowLimit);
       if(selectedChannelID&&preserveWindow){
+        const headBeforeRead = this.channelHeads.get(selectedChannelID) ?? 0;
         const newest=await this.fetchHistory(selectedChannelID,snapshot.through_sequence);
         if(stale()||channelRequest!==this.channelRequest)return;
-        this.channelHeads.set(selectedChannelID,Math.max(...newest.messages.map(m=>m.accepted_sequence),0));
+        this.acceptPageHead(selectedChannelID,Math.max(...newest.messages.map(m=>m.accepted_sequence),0),headBeforeRead);
       }
       const page = selectedChannelID
         ? await this.fetchHistoryThrough(selectedChannelID, preserveWindow ? this.state.messages.at(-1)!.accepted_sequence : snapshot.through_sequence, keepFrom)
@@ -1103,57 +1124,63 @@ export class RoomController {
 
   /** Read announced messages individually, including bursts, and apply mailbox deltas without a full inbox scan. */
   private async applyAccepted(generation: number, ids: string[]): Promise<void> {
-    type Outcome = {id: string; message?: Message; gone?: true; failed?: unknown};
-    const outcomes = await Promise.all(ids.map(async (id): Promise<Outcome> => {
-      try {
-        const message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(id)}`);
-        if (typeof message !== "object" || message === null || message.id !== id || typeof message.channel_id !== "string" ||
-          !Number.isSafeInteger(message.accepted_sequence) || !Array.isArray(message.recipient_member_ids)) return {id, failed: new Error("The room returned the wrong message.")};
-        return {id, message};
-      } catch (error) {
-        return error instanceof HTTPError && error.status === 404 ? {id, gone: true} : {id, failed: error};
+    for (const id of ids) this.beginUnreadRead(id);
+    try {
+      type Outcome = {id: string; message?: Message; gone?: true; failed?: unknown};
+      const outcomes = await Promise.all(ids.map(async (id): Promise<Outcome> => {
+        try {
+          const message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(id)}`);
+          if (typeof message !== "object" || message === null || message.id !== id || typeof message.channel_id !== "string" ||
+            !Number.isSafeInteger(message.accepted_sequence) || !Array.isArray(message.recipient_member_ids)) return {id, failed: new Error("The room returned the wrong message.")};
+          return {id, message};
+        } catch (error) {
+          return error instanceof HTTPError && error.status === 404 ? {id, gone: true} : {id, failed: error};
+        }
+      }));
+      if (generation !== this.generation || this.stopped) return;
+      const memberID = this.state.snapshot?.caller.member_id;
+      let messages = this.state.messages, added = false, removed = false, read = false;
+      const wasBehind=this.state.hasNewer;
+      const oldEnd=messages.at(-1)?.accepted_sequence??0;
+      for (const outcome of outcomes) {
+        if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, () => this.applyAccepted(generation, [outcome.id])); continue; }
+        this.readSucceeded(`accepted:${outcome.id}`);
+        read = true;
+        if (outcome.gone) {
+          this.updateUnread(outcome.id);
+          const kept = messages.filter((item) => item.id !== outcome.id);
+          if (kept.length !== messages.length) { messages = kept; removed = true; }
+          continue;
+        }
+        const [found] = this.noteRead([outcome.message!]);
+        this.updateUnread(found.id, found);
+        const previousHead = this.channelHeads.get(found.channel_id) ?? 0;
+        this.channelHeads.set(found.channel_id, Math.max(previousHead, found.accepted_sequence));
+        if (found.channel_id !== this.state.selectedChannelID) continue;
+        if (this.state.hasNewer && found.accepted_sequence > (messages.at(-1)?.accepted_sequence ?? 0)) {
+          if (found.accepted_sequence > this.announcementFloor && found.sender_member_id !== memberID) this.patch({newerCount:(this.state.newerCount ?? 0)+1});
+          continue;
+        }
+        added = true;
+        const shown = messages.find((item) => item.id === found.id);
+        messages = shown
+          ? messages.map((item) => item === shown ? {...found, mentions: found.mentions?.length ? found.mentions : shown.mentions,
+            read_state: mergeReadState(shown.read_state, found.read_state), reactions: newerReactions(shown.reactions, found.reactions)} : item)
+          : mergeMessages([found], messages);
       }
-    }));
-    if (generation !== this.generation || this.stopped) return;
-    const memberID = this.state.snapshot?.caller.member_id;
-    let messages = this.state.messages, added = false, removed = false, read = false;
-    const wasBehind=this.state.hasNewer;
-    const oldEnd=messages.at(-1)?.accepted_sequence??0;
-    for (const outcome of outcomes) {
-      if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, () => this.applyAccepted(generation, [outcome.id])); continue; }
-      this.readSucceeded(`accepted:${outcome.id}`);
-      read = true;
-      if (outcome.gone) {
-        this.updateUnread(outcome.id);
-        const kept = messages.filter((item) => item.id !== outcome.id);
-        if (kept.length !== messages.length) { messages = kept; removed = true; }
-        continue;
-      }
-      const [found] = this.noteRead([outcome.message!]);
-      this.updateUnread(found.id, found);
-      const previousHead = this.channelHeads.get(found.channel_id) ?? 0;
-      this.channelHeads.set(found.channel_id, Math.max(previousHead, found.accepted_sequence));
-      if (found.channel_id !== this.state.selectedChannelID) continue;
-      if (this.state.hasNewer && found.accepted_sequence > (messages.at(-1)?.accepted_sequence ?? 0)) {
-        if (found.accepted_sequence > this.announcementFloor && found.sender_member_id !== memberID) this.patch({newerCount:(this.state.newerCount ?? 0)+1});
-        continue;
-      }
-      added = true;
-      const shown = messages.find((item) => item.id === found.id);
-      messages = shown
-        ? messages.map((item) => item === shown ? {...found, mentions: found.mentions?.length ? found.mentions : shown.mentions,
-          read_state: mergeReadState(shown.read_state, found.read_state), reactions: newerReactions(shown.reactions, found.reactions)} : item)
-        : mergeMessages([found], messages);
+      if (outcomes.some((outcome) => outcome.failed !== undefined)) this.scheduleAuthoritativeRefetch(generation);
+      const head = Math.max(this.state.messageFeedHead ?? 0, ...outcomes.map((outcome) => outcome.message?.accepted_sequence ?? 0));
+      const keptEnd=!this.following&&messages.length>messageWindowLimit?messages[messageWindowLimit-1].accepted_sequence:Infinity;
+      const newlyHidden=!wasBehind?outcomes.filter(outcome=>outcome.message&&outcome.message.channel_id===this.state.selectedChannelID&&outcome.message.accepted_sequence>Math.max(oldEnd,keptEnd)&&outcome.message.sender_member_id!==memberID).length:0;
+      if (read) this.patch({...(newlyHidden?{newerCount:(this.state.newerCount??0)+newlyHidden}:{}),...(added || removed ? {messages, messageChange: this.messageChange(added ? "live" : "resync")} : {}),
+        messageFeedRevision: (this.state.messageFeedRevision ?? 0) + 1, messageFeedHead: head});
+      // Mailbox identity changes were applied above; history growth never rescans it.
+      // A question put to the caller moves the badge on the Questions tab, which a re-read of the room used to do.
+      if (outcomes.some((outcome) => outcome.message?.question_batch)) void this.refreshQuestionCount();
+
+    } finally {
+      for (const id of ids) this.endUnreadRead(id);
     }
-    if (outcomes.some((outcome) => outcome.failed !== undefined)) this.scheduleAuthoritativeRefetch(generation);
-    const head = Math.max(this.state.messageFeedHead ?? 0, ...outcomes.map((outcome) => outcome.message?.accepted_sequence ?? 0));
-    const keptEnd=!this.following&&messages.length>messageWindowLimit?messages[messageWindowLimit-1].accepted_sequence:Infinity;
-    const newlyHidden=!wasBehind?outcomes.filter(outcome=>outcome.message&&outcome.message.channel_id===this.state.selectedChannelID&&outcome.message.accepted_sequence>Math.max(oldEnd,keptEnd)&&outcome.message.sender_member_id!==memberID).length:0;
-    if (read) this.patch({...(newlyHidden?{newerCount:(this.state.newerCount??0)+newlyHidden}:{}),...(added || removed ? {messages, messageChange: this.messageChange(added ? "live" : "resync")} : {}),
-      messageFeedRevision: (this.state.messageFeedRevision ?? 0) + 1, messageFeedHead: head});
-    // Mailbox identity changes were applied above; history growth never rescans it.
-    // A question put to the caller moves the badge on the Questions tab, which a re-read of the room used to do.
-    if (outcomes.some((outcome) => outcome.message?.question_batch)) void this.refreshQuestionCount();
   }
 
   private scheduleReadStateRefetch(generation: number, messageID: string): void {
@@ -1169,27 +1196,32 @@ export class RoomController {
   }
 
   private async refetchReadState(generation: number, messageID: string): Promise<void> {
-    let message: Message | undefined;
+    this.beginUnreadRead(messageID);
     try {
-      message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
-      if (typeof message !== "object" || message === null || message.id !== messageID) { this.readFailed(`message:${messageID}`, new Error("The room returned the wrong message."), () => this.refetchReadState(generation, messageID)); return; }
-    } catch (error) {
-      // 404: the message was purged with its channel, so it is gone and is
-      // never read again. Any other failure leaves the old ticks on screen
-      // with the out-of-date notice; neither path retries on its own.
-      if (!(error instanceof HTTPError && error.status === 404)) { this.readFailed(`message:${messageID}`, error, () => this.refetchReadState(generation, messageID)); return; }
+      let message: Message | undefined;
+      try {
+        message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
+        if (typeof message !== "object" || message === null || message.id !== messageID) { this.readFailed(`message:${messageID}`, new Error("The room returned the wrong message."), () => this.refetchReadState(generation, messageID)); return; }
+      } catch (error) {
+        // 404: the message was purged with its channel, so it is gone and is
+        // never read again. Any other failure leaves the old ticks on screen
+        // with the out-of-date notice; neither path retries on its own.
+        if (!(error instanceof HTTPError && error.status === 404)) { this.readFailed(`message:${messageID}`, error, () => this.refetchReadState(generation, messageID)); return; }
+      }
+      if (generation !== this.generation || this.stopped) return;
+      this.readSucceeded(`message:${messageID}`);
+      const found = message ? this.noteRead([message])[0] : undefined;
+      if(!found && this.retainedMessageIDs().has(messageID))this.messageCopies.set(messageID,null);
+      // Responses can arrive out of order and after a local Seen write, so
+      // read state only moves forward: a final entry is never replaced by unread.
+      this.patch({messageChange: this.messageChange("read-state"), messages: found ? this.state.messages.map((item) => item.id === messageID
+        ? {...found, read_state: mergeReadState(item.read_state, found.read_state), reactions: newerReactions(item.reactions, found.reactions)} : item)
+        : this.state.messages.filter((item) => item.id !== messageID)});
+      this.updateUnread(messageID, found);
+
+    } finally {
+      this.endUnreadRead(messageID);
     }
-    if (generation !== this.generation || this.stopped) return;
-    this.readSucceeded(`message:${messageID}`);
-    const found = message ? this.noteRead([message])[0] : undefined;
-    if(!found && this.retainedMessageIDs().has(messageID))this.messageCopies.set(messageID,null);
-    // Responses can arrive out of order and after a local Seen write, so
-    // read state only moves forward: a final entry is never replaced by unread.
-    this.patch({messageChange: this.messageChange("read-state"), messages: found ? this.state.messages.map((item) => item.id === messageID
-      ? {...found, read_state: mergeReadState(item.read_state, found.read_state), reactions: newerReactions(item.reactions, found.reactions)} : item)
-      : this.state.messages.filter((item) => item.id !== messageID)});
-    const memberID = this.state.snapshot?.caller.member_id;
-    this.updateUnread(messageID, found);
   }
 
   /**
@@ -1341,12 +1373,26 @@ export class RoomController {
     return inbox;
   }
 
+  private beginUnreadRead(id: string): void {
+    const progress = this.unreadReads.get(id);
+    if (progress) progress.pending++;
+    else this.unreadReads.set(id, {pending:1, cleared:false});
+  }
+
+  private endUnreadRead(id: string): void {
+    const progress = this.unreadReads.get(id);
+    if (progress && --progress.pending === 0) this.unreadReads.delete(id);
+  }
+
   private updateUnread(id: string, message?: Message): void {
     const self = this.state.snapshot?.caller.member_id;
     const shown=this.state.messages.find(m=>m.id===id);
     if(message&&shown)message={...message,read_state:mergeReadState(shown.read_state,message.read_state)};
-    const entry = message && unreadFor(message,self) && message.recipient_member_ids.includes(self!)
+    let entry = message && unreadFor(message,self) && message.recipient_member_ids.includes(self!)
       ? {channel:message.channel_id, sequence:message.accepted_sequence, urgent:message.priority === "urgent"} : null;
+    const progress = this.unreadReads.get(id);
+    if (progress?.cleared) entry = null;
+    if (!entry && progress) progress.cleared = true;
     if (this.inboxRead) this.inboxChanges.set(id,entry);
     const prior = this.unreadMessages.get(id);
     if (!entry && !prior || entry && prior && entry.channel === prior.channel && entry.sequence === prior.sequence && entry.urgent === prior.urgent) return;
@@ -1379,7 +1425,7 @@ export class RoomController {
     const channelID = this.state.selectedChannelID;
     const request = this.channelRequest;
     if (channelID && this.unreadEntryChannel === channelID && !this.unreadEntryCaptured) {
-      if (!this.state.inbox) await this.refreshInbox();
+      if (!this.state.inbox) await (this.inboxRead ?? this.refreshInbox());
       if (request !== this.channelRequest || this.unreadEntryChannel !== channelID) return;
       this.captureUnreadEntry(channelID);
       if (!this.state.inbox) this.unreadEntryCaptured = true;
