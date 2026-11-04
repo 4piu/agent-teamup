@@ -67,9 +67,8 @@ func otSpawns(spawnLog string) (managed, person int) {
 // otFolder is a scratch folder holding Teamup's person-side connector config for
 // Claude (.mcp.json, approved in .claude/settings.local.json) and Codex
 // (.codex/config.toml's marked block), each pointing at the person recorder.
-func otFolder(t *testing.T, dir, person string) string {
+func otFolder(t *testing.T, folder, person string) string {
 	t.Helper()
-	folder := filepath.Join(dir, "project")
 	for _, d := range []string{filepath.Join(folder, ".claude"), filepath.Join(folder, ".codex")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
@@ -266,10 +265,7 @@ func otWithServer(t *testing.T, args []string, name, command string) []string {
 // its one connector exactly teamup, and the person's own servers load beside it.
 func TestOwnertoolsA1ClaudeLoadsPersonTools(t *testing.T) {
 	r := newP62Room(t)
-	folder := filepath.Join(r.f.root, "a1-folder")
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	folder := r.f.project // the person's project folder: where a managed worker runs
 	member := r.createClaudeIn("ot-a1", folder)
 	args := r.claudeLaunchFor(member)
 	for _, a := range args {
@@ -319,7 +315,7 @@ func TestOwnertoolsA2ClaudeShadowsProjectConnector(t *testing.T) {
 		t.Fatal(err)
 	}
 	managed, person, spawnLog := otRecorders(t, dir)
-	folder := otFolder(t, dir, person)
+	folder := otFolder(t, r.f.project, person)
 	member := r.createClaudeIn("ot-a2", folder)
 	args := r.claudeLaunchFor(member)
 
@@ -341,8 +337,10 @@ func TestOwnertoolsA2ClaudeShadowsProjectConnector(t *testing.T) {
 func TestOwnertoolsA2CodexShadowsProjectConnector(t *testing.T) {
 	var r *p62Room
 	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
-		if err := os.WriteFile(filepath.Join(room.wrapper, "observe-only"), nil, 0o600); err != nil {
-			t.Fatal(err)
+		for _, name := range []string{"gate-on", "observe-only"} { // relay and record every frame, withhold none
+			if err := os.WriteFile(filepath.Join(room.wrapper, name), []byte("1"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	defer func() { p62RoomHook = nil }()
@@ -381,7 +379,7 @@ func TestOwnertoolsA2CodexShadowsProjectConnector(t *testing.T) {
 		t.Fatal(err)
 	}
 	managed, person, spawnLog := otRecorders(t, dir)
-	folder := otFolder(t, dir, person)
+	folder := otFolder(t, filepath.Join(dir, "project"), person)
 	home := filepath.Join(dir, "codexhome")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
