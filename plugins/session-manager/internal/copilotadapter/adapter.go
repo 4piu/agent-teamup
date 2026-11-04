@@ -65,7 +65,7 @@ func (a *Adapter) launch(ctx context.Context, folder string) (Native, error) {
 			return nil, err
 		}
 	}
-	o := acp.LaunchOptions{Executable: binary, Args: []string{"--acp", "--allow-all", "--disable-builtin-mcps", "--no-custom-instructions", "--no-auto-update", "--no-color"}, Directory: folder, Environment: os.Environ()}
+	o := acp.LaunchOptions{Executable: binary, Args: []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}, Directory: folder, Environment: os.Environ()}
 	if a.Launch != nil {
 		return a.Launch(ctx, o)
 	}

@@ -245,7 +245,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if l.Autocompact != nil {
 		args = append(args, "--autocompact", strconv.FormatInt(*l.Autocompact, 10))
 	}
-	args = append(args, "--mcp-config", string(mcpConfig), "--strict-mcp-config", "--allowedTools", "mcp__teamup__*")
+	args = append(args, "--mcp-config", string(mcpConfig), "--allowedTools", "mcp__teamup__*")
 	mode := "--session-id"
 	if exists {
 		mode = "--resume"
