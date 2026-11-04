@@ -122,14 +122,19 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 		}
 	}
 
-	query := messageSelect
+	// One index drives the walk (room.md R-13), so a page costs the matches it
+	// walks and not the room's history. Every other filter stays a predicate.
+	driver := historyDriver(filter, expression)
 	predicate, visibilityArgs := readableChannelSQL("c", filter.Viewer)
-	var args []any
+	query := driver.with + strings.SplitN(messageSelect, "\nFROM messages m", 2)[0] + driver.from +
+		"\nLEFT JOIN message_bridge_sources s ON s.message_id = m.message_id"
+	args := append([]any(nil), driver.withArgs...)
+	args = append(args, driver.fromArgs...)
 	if filter.AtOrBeforeSequence != nil {
-		query += " WHERE m.accepted_sequence <= ?"
+		query += " WHERE " + driver.sequence + " <= ?"
 		args = append(args, *filter.AtOrBeforeSequence)
 	} else {
-		query += " WHERE m.accepted_sequence > ?"
+		query += " WHERE " + driver.sequence + " > ?"
 		args = append(args, filter.AfterSequence)
 	}
 	query += " AND EXISTS(SELECT 1 FROM channels c WHERE c.channel_id=m.channel_id AND " + predicate + ")"
@@ -151,8 +156,7 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 		args = append(args, filter.SenderMemberID)
 	}
 	if filter.RecipientMemberID != "" {
-		query += ` AND EXISTS (SELECT 1 FROM message_recipients mr
-WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?)`
+		query += " AND mr.recipient_member_id = ?"
 		args = append(args, filter.RecipientMemberID)
 	}
 	if filter.ReplyToMessageID != "" {
@@ -160,15 +164,12 @@ WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?)`
 		args = append(args, filter.ReplyToMessageID)
 	}
 	// EXISTS lists a message once however often it mentions the member.
-	if filter.MentionsMemberID != "" {
+	if filter.MentionsMemberID != "" && driver.covers != "mentions" {
 		query += ` AND EXISTS (SELECT 1 FROM message_mentions mm
 WHERE mm.kind = 'member' AND mm.target_id = ? AND mm.message_id = m.message_id)`
 		args = append(args, filter.MentionsMemberID)
 	}
-	// One OR group preserves global sequence paging and returns each message
-	// once even when several relationships match. Merging separate lists would
-	// need multiple cursors and still lack the direct-reply author relation.
-	if filter.InvolvingMemberID != "" {
+	if filter.InvolvingMemberID != "" && driver.covers != "involving" {
 		query += ` AND (m.sender_member_id = ? OR EXISTS (
 SELECT 1 FROM message_recipients mr WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?
 ) OR EXISTS (
@@ -181,13 +182,16 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 		args = append(args, filter.Priority)
 	}
 	if expression != "" {
-		query += " AND m.accepted_sequence IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)"
+		query += driver.match
+		if driver.match == "" {
+			query += " AND m.accepted_sequence IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)"
+		}
 		args = append(args, expression)
 	}
 	if filter.AtOrBeforeSequence != nil {
-		query += " ORDER BY m.accepted_sequence DESC, m.message_id DESC LIMIT ?"
+		query += " ORDER BY " + driver.sequence + " DESC, m.message_id DESC LIMIT ?"
 	} else {
-		query += " ORDER BY m.accepted_sequence, m.message_id LIMIT ?"
+		query += " ORDER BY " + driver.sequence + ", m.message_id LIMIT ?"
 	}
 	args = append(args, filter.Limit+1)
 	rows, err := database.QueryContext(ctx, query, args...)
@@ -254,6 +258,70 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 		page.NextAfterSequence = messages[len(messages)-1].AcceptedSequence
 	}
 	return page, nil
+}
+
+// historyQuery is the driving side of a history walk: the FROM clause, the
+// column the page is ordered and cursored by, and the predicates the driver adds.
+type historyQuery struct {
+	with     string
+	withArgs []any
+	from     string
+	fromArgs []any
+	sequence string
+	// covers names the filter the driver already answers exactly.
+	covers string
+	// match is non-empty when the full-text index drives and carries the search.
+	match string
+}
+
+// historyDriver picks one index to walk, in this order: the recipient's, the
+// mentioned member's, the sender's, the member's involvement, the full-text
+// index. Without any of these the sequence index is the walk.
+func historyDriver(filter MessageFilter, expression string) historyQuery {
+	switch {
+	case filter.RecipientMemberID != "":
+		return historyQuery{
+			from:     "\nFROM message_recipients mr INDEXED BY message_recipients_member_sequence JOIN messages m ON m.message_id = mr.message_id",
+			sequence: "mr.accepted_sequence",
+			covers:   "recipient",
+		}
+	case filter.MentionsMemberID != "":
+		return historyQuery{
+			from:     "\nFROM (SELECT DISTINCT message_id FROM message_mentions WHERE kind = 'member' AND target_id = ?) mx CROSS JOIN messages m ON m.message_id = mx.message_id",
+			fromArgs: []any{filter.MentionsMemberID},
+			sequence: "m.accepted_sequence",
+			covers:   "mentions",
+		}
+	case filter.SenderMemberID != "":
+		return historyQuery{from: "\nFROM messages m INDEXED BY messages_by_sender_sequence", sequence: "m.accepted_sequence"}
+	case filter.InvolvingMemberID != "":
+		// The member's own messages, messages to them, and direct replies to
+		// their messages, each read from its index.
+		bound := ">"
+		var bounds any = filter.AfterSequence
+		if filter.AtOrBeforeSequence != nil {
+			bound, bounds = "<=", *filter.AtOrBeforeSequence
+		}
+		member := filter.InvolvingMemberID
+		return historyQuery{
+			with: `WITH involving(sequence) AS (
+SELECT accepted_sequence FROM messages INDEXED BY messages_by_sender_sequence WHERE sender_member_id = ? AND accepted_sequence ` + bound + ` ?
+UNION SELECT accepted_sequence FROM message_recipients INDEXED BY message_recipients_member_sequence WHERE recipient_member_id = ? AND accepted_sequence ` + bound + ` ?
+UNION SELECT r.accepted_sequence FROM messages o INDEXED BY messages_by_sender_sequence JOIN messages r INDEXED BY messages_by_reply ON r.reply_to_message_id = o.message_id WHERE o.sender_member_id = ? AND r.accepted_sequence ` + bound + ` ?)
+`,
+			withArgs: []any{member, bounds, member, bounds, member, bounds},
+			from:     "\nFROM involving CROSS JOIN messages m ON m.accepted_sequence = involving.sequence",
+			sequence: "involving.sequence",
+			covers:   "involving",
+		}
+	case expression != "":
+		return historyQuery{
+			from:     "\nFROM messages_fts CROSS JOIN messages m ON m.accepted_sequence = messages_fts.rowid",
+			sequence: "messages_fts.rowid",
+			match:    " AND messages_fts MATCH ?",
+		}
+	}
+	return historyQuery{from: "\nFROM messages m", sequence: "m.accepted_sequence"}
 }
 
 const messageSelect = `SELECT
