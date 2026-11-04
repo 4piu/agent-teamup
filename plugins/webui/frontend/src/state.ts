@@ -682,7 +682,8 @@ export class RoomController {
   }
   async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> {
     const result = await this.roomMutation<{channel: Channel; member_ids: string[]}>(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body);
-    this.applyChannel(result.channel);
+    // The cohort belongs to the channel revision it came with: a response older than what the page holds changes neither.
+    if (!this.applyChannel(result.channel)) return;
     const snapshot = this.state.snapshot;
     if (snapshot && Array.isArray(result.member_ids)) this.patch({snapshot: {...snapshot, cohorts: [...snapshot.cohorts.filter(item => item.channel_id !== channelID), {channel_id: channelID, member_ids: result.member_ids}]}});
   }
@@ -702,6 +703,9 @@ export class RoomController {
   async updateInstruction(channelID: string, body: {expected_revision: number; text: string}): Promise<void> {
     const value = await this.roomMutation<import("./types").Instruction>(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`, "PUT", body);
     const snapshot = this.state.snapshot;
+    // A response older than the instruction the page already holds does not roll it back.
+    const held = snapshot?.instructions.find(item => item.channel_id === channelID);
+    if (held && value && typeof value === "object" && held.revision > value.revision) return;
     if (snapshot && value && typeof value === "object") this.patch({snapshot: {...snapshot, instructions: [...snapshot.instructions.filter(item => item.channel_id !== channelID), value]}});
   }
   async updateMember(memberID: string, body: {expected_revision: number; display_name?: string; description?: string; avatar_seed?: string}): Promise<void> { this.applyMember(await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body)); }
@@ -719,12 +723,13 @@ export class RoomController {
   }
 
   /** A channel as a write returned it joins the snapshot unless the snapshot already holds a newer revision. */
-  private applyChannel(channel: Channel): void {
+  private applyChannel(channel: Channel): boolean {
     const snapshot = this.state.snapshot;
-    if (!snapshot || typeof channel !== "object" || channel === null) return;
+    if (!snapshot || typeof channel !== "object" || channel === null) return false;
     const known = snapshot.channels.find(item => item.id === channel.id);
-    if (known && known.revision > channel.revision) return;
+    if (known && known.revision > channel.revision) return false;
     this.patch({snapshot: {...snapshot, channels: known ? snapshot.channels.map(item => item.id === channel.id ? channel : item) : [...snapshot.channels, channel]}});
+    return true;
   }
 
   /** A member as a read or write returned it replaces the held one in the snapshot and the live view. */
@@ -878,12 +883,12 @@ export class RoomController {
         if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
       }
       this.scheduleUnreadRead();
-      // A reconnect refresh could not inspect the gap, so both lists read again once; a live burst moves a list only for arrivals that carry its content (A-7, A-8).
       const arrived = this.state.messages.filter(message => message.accepted_sequence > priorHead);
       const me = snapshot.caller.member_id;
       const files = arrived.some(message => message.attachments?.length);
       const questions = arrived.some(message => message.question_batch?.answerer_member_id === me);
-      const everything = this.listsStale; this.listsStale = false;
+      // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once; a live burst moves one only for content it can inspect.
+      const everything = this.listsStale || reason === "resync"; this.listsStale = false;
       if (files || questions || everything) this.patch({...(files || everything ? {attachmentRevision: (this.state.attachmentRevision ?? 0) + 1} : {}), ...(questions || everything ? {questionListRevision: (this.state.questionListRevision ?? 0) + 1} : {})});
     } catch (error) {
       if (stale()) return;

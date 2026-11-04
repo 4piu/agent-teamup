@@ -182,7 +182,7 @@ export function mergeFirstAttachmentPage(old: AttachmentPage | undefined, fresh:
   if (!old) return fresh;
   const {rows, keptTail, overlapped} = joinFirstPage(old.attachments, fresh.attachments, item => item.id);
   // A list scrolled past its start has none of the first page: the reader keeps their place, with the new total.
-  if (headDropped && !overlapped) return {...old, total_count: fresh.total_count};
+  if (headDropped && !overlapped) return {...old, total_count: fresh.total_count, total_bytes: fresh.total_bytes};
   const merged = {...fresh, attachments: rows, next_cursor: keptTail ? old.next_cursor : fresh.next_cursor};
   const cut = trimFarEnd(rows, attachmentRowLimit, row => resume.get(row.id));
   return cut ? {...merged, attachments: cut.rows, next_cursor: cut.cursor ?? null} : merged;
@@ -238,7 +238,16 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   };
   const refreshRef = useRef(refresh); refreshRef.current = refresh;
   useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [page]);
-  useEffect(() => { void read(false); return () => { latest.current++; }; }, [order, channelID, room.connection]);
+  // A sort or channel change starts a list; a connection change only retries a list that never loaded (a loaded one is merged by
+  // the refresh the reconnect moves, not read again from the start).
+  const loadedFor = useRef("");
+  useEffect(() => {
+    const key = `${order}|${channelID ?? ""}`;
+    if (current.current && loadedFor.current === key) return;
+    loadedFor.current = key;
+    void read(false);
+    return () => { latest.current++; };
+  }, [order, channelID, room.connection]);
   const seenRevision = useRef(room.attachmentRevision);
   useEffect(() => {
     if (seenRevision.current === room.attachmentRevision) return;
