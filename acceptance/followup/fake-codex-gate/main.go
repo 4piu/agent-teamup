@@ -256,8 +256,8 @@ type gateState struct {
 	dir         string
 	requestID   string // raw JSON id of the onboarding turn/start request
 	turnID      string
-	reads       map[string]bool // ids of thread/read requests, for record-methods
-	observeOnly bool            // transparent native-boundary recording, with no withheld frame
+	reads       map[string]string // ids of thread/read and thread/settings/update requests (id to method), for record-methods
+	observeOnly bool              // transparent native-boundary recording, with no withheld frame
 }
 
 func (g *gateState) record(kind string, fields map[string]any) {
@@ -319,13 +319,17 @@ func (g *gateState) serverFrame(payload []byte) bool {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if m.Method == "" && g.reads[string(m.ID)] {
+	if method := g.reads[string(m.ID)]; m.Method == "" && method != "" {
 		delete(g.reads, string(m.ID))
 		shown := payload
 		if len(shown) > 6000 {
 			shown = shown[:6000]
 		}
-		go g.record("thread_read_result", map[string]any{"frame": string(shown)})
+		kind := "thread_read_result"
+		if method == "thread/settings/update" {
+			kind = "settings_update_result"
+		}
+		go g.record(kind, map[string]any{"frame": string(shown)})
 	}
 	if m.Method == "" && g.requestID != "" && string(m.ID) == g.requestID && m.Result.Turn.ID != "" && g.turnID == "" {
 		g.turnID = m.Result.Turn.ID
@@ -384,12 +388,12 @@ func (g *gateState) hostfix(payload []byte) (answers [][]byte, drop bool) {
 	}
 	if g.flag("record-methods") {
 		g.record("native_method", map[string]any{"method": m.Method, "model": m.Params.Model, "effort": m.Params.Effort})
-		if m.Method == "thread/read" {
+		if m.Method == "thread/read" || m.Method == "thread/settings/update" {
 			g.mu.Lock()
 			if g.reads == nil {
-				g.reads = map[string]bool{}
+				g.reads = map[string]string{}
 			}
-			g.reads[string(m.ID)] = true
+			g.reads[string(m.ID)] = m.Method
 			g.mu.Unlock()
 		}
 	}
