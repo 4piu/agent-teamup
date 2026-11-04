@@ -30,7 +30,9 @@ function mount(message: (id: string) => Promise<Message | undefined>) {
   const controller = {current: () => state, subscribe: () => () => {},
     sidebarOrder: {current: () => ({revision: 1, channels: [], members: []}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => {}},
     workers: {current: () => ({hosts: [], hostsLoaded: true, commands: {}, latest: {}, openCommands: [], results: {}, commandHints: {}}), subscribe: () => () => {}},
-    message: vi.fn(message), selectChannel, clearUnreadEntry: vi.fn(), loadThrough: vi.fn(async () => false)} as unknown as RoomController;
+    message: vi.fn(message), selectChannel, clearUnreadEntry: vi.fn(), loadThrough: vi.fn(async () => false),
+    // The read-around reads the message first and enters its channel only when it exists.
+    openAround: vi.fn(async (id: string) => { const found = await message(id); if (!found) return false; await selectChannel(found.channel_id); return true; })} as unknown as RoomController;
   const store = new BrowserPreferenceStore({projectID: "prj_test", publicPrefix: "/test/"}, () => ({getItem: () => null, setItem: () => {}} as unknown as Storage));
   renderToStaticMarkup(<BrowserStorageProvider store={store}><App controller={controller} /></BrowserStorageProvider>);
   return {state, selectChannel, controller};

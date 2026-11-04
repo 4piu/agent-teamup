@@ -403,7 +403,7 @@ export interface UnreadEntry {
  * through the event stream; a reconnect, a mutation's refresh or the first
  * load is "resync", and the reader's own paging is "older".
  */
-export type MessageChangeReason = "live" | "resync" | "older" | "channel" | "read-state" | "newer" | "latest";
+export type MessageChangeReason = "live" | "resync" | "older" | "channel" | "read-state" | "newer" | "latest" | "jump";
 export interface MessageChange { reason: MessageChangeReason; serial: number }
 
 export interface RoomView {

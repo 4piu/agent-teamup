@@ -48,14 +48,14 @@ describe("opening a message outside the window (B-1, B-4)", () => {
   it("a target in another channel switches the channel with the three reads only, in one step", async () => {
     const {room, controller} = await started({[channelA]: range(1, 100), [channelB]: range(1000, 2000, channelB)});
     const mark = room.requests.length;
-    let changes = 0;
-    controller.subscribe(() => { changes++; });
+    const flashes: number[] = [];
+    controller.subscribe(view => { if (view.selectedChannelID === channelB && !view.messages.some(m => m.id === "msg_chn_b_1100")) flashes.push(view.messages.length); });
     expect(await controller.openAround("msg_chn_b_1100", {channelID: channelB})).toBe(true);
     expect(room.since(mark)).toHaveLength(3);
     expect(room.since(mark).some(path => path.includes("channel_id=chn_b"))).toBe(true);
     expect(controller.current().selectedChannelID).toBe(channelB);
     expect(ids(controller)).toEqual(Array.from({length: 40}, (_, index) => 1081 + index));
-    expect(changes).toBeLessThanOrEqual(2);
+    expect(flashes).toEqual([]);
     controller.stop();
   });
 });
@@ -67,7 +67,7 @@ describe("after the jump (B-2)", () => {
     for (let step = 0; step < 3; step++) await controller.loadNewer();
     const shown = ids(controller);
     expect(shown).toEqual(Array.from({length: shown.length}, (_, index) => 11 + index));
-    expect(shown.at(-1)).toBe(40 + 3 * 40 - 29 + 29);
+    expect(shown.at(-1)).toBe(170);
     expect(shown.length).toBeLessThanOrEqual(300);
     await controller.jumpToLatest();
     expect(ids(controller).at(-1)).toBe(300);

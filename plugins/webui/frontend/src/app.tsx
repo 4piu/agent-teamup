@@ -265,14 +265,13 @@ export function App({controller, browserAccess}: AppProps) {
     const current = () => request === messageNavigation.current && controller.current().unreadEntry?.id === entry.id;
     const run = async () => {
       try {
-        if (controller.current().selectedChannelID !== channelID) await openChannel(channelID);
-        else if (controller.current().messages.length === 0 && controller.current().error) await openChannel(channelID, true);
-        else if (channelOpening.current?.id === channelID) await channelOpening.current.promise;
+        // A channel that isn't open is entered by the jump itself: reading the message and the pages around it, not the latest page first.
+        if (controller.current().selectedChannelID === channelID) {
+          if (controller.current().messages.length === 0 && controller.current().error) await openChannel(channelID, true);
+          else if (channelOpening.current?.id === channelID) await channelOpening.current.promise;
+        }
         if (!current()) return;
-        const target = await controller.message(entry.id);
-        if (!current()) return;
-        if (!target || target.channel_id !== channelID) { setUnreadError({entry, message: "Unread message is gone.", retry: false, hidden: false}); return; }
-        const loaded = await controller.loadThrough(entry.id, current);
+        const loaded = await controller.openAround(entry.id, {channelID, stillCurrent: current});
         if (!current()) return;
         if (!loaded) {
           const remains = await controller.message(entry.id);
@@ -329,26 +328,15 @@ export function App({controller, browserAccess}: AppProps) {
   // first, then the message (owner, 2026-10-13).
   const showReplyOriginal = async (messageID: string) => {
     const request = ++messageNavigation.current;
-    const home = replyPreviews.get(messageID)?.channelID;
-    if (home && home !== room.selectedChannelID) await controller.selectChannel(home);
-    await showMessage(messageID, request);
+    await showMessage(messageID, request, replyPreviews.get(messageID)?.channelID);
   };
   // Search, For-you and the other lists open a message in its channel. When that channel isn't the open one, the message is read first
   // (W5-4): a 404 returns false and changes neither channel nor view, so the row's own notice shows where the person is, and any other
   // failure throws to the view's failure text. Only a readable message selects its channel. Returns false when gone, undefined when
   // superseded by a newer navigation.
   const openMessageAt = async (message: Pick<Message, "id" | "channel_id">, request: number, verified: boolean): Promise<boolean | undefined> => {
-    if (message.channel_id !== room.selectedChannelID) {
-      if (!verified) {
-        const found = await controller.message(message.id);
-        if (request !== messageNavigation.current) return undefined;
-        if (!found) return false;
-      }
-      await controller.selectChannel(message.channel_id);
-    }
-    if (request !== messageNavigation.current) return undefined;
-    if (controller.current().selectedChannelID !== message.channel_id) return false;
-    const shown = await showMessage(message.id, request);
+    void verified;
+    const shown = await showMessage(message.id, request, message.channel_id);
     if (request !== messageNavigation.current) return undefined;
     if (shown) { setSearchOpen(false); setView("channel"); }
     return shown;
@@ -368,8 +356,8 @@ export function App({controller, browserAccess}: AppProps) {
     if (shown) { setRuntimeOpen(false); setChannelDialog(null); }
     return shown;
   };
-  const showMessage = async (messageID: string, request = ++messageNavigation.current): Promise<boolean> => {
-    if (!await controller.loadThrough(messageID)) return false;
+  const showMessage = async (messageID: string, request = ++messageNavigation.current, channelID?: string): Promise<boolean> => {
+    if (!await controller.openAround(messageID, {channelID, stillCurrent: () => request === messageNavigation.current})) return false;
     if (request !== messageNavigation.current) return false;
     // The loaded page renders on a later frame under load: wait for the row
     // as long as the message is still in the loaded history.

@@ -16,6 +16,7 @@ export type {BrowserSession, EventSourceLike, RoomTransport};
 
 export const messageWindowLimit = 300;
 const historyPageSize = 40;
+const jumpPageSize = 20;
 const inboxPageSize = 100;
 const seenBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
@@ -372,12 +373,42 @@ export class RoomController {
   }
 
   /**
-   * Loads history towards the target until it is loaded or
-   * no further page is available. Returns whether the message is now loaded.
+   * Opens the window around a message: one read for the message, then the
+   * 20 messages up to it and the 20 after it, read together. Nothing changes
+   * unless every read succeeds. Returns false when the message is gone or the
+   * navigation moved on; a failed read throws.
    */
   async openAround(messageID: string, options: {channelID?: string; stillCurrent?: () => boolean} = {}): Promise<boolean> {
-    void messageID; void options;
-    return false;
+    const current = options.stillCurrent ?? (() => true);
+    const sameChannel = options.channelID === undefined || options.channelID === this.state.selectedChannelID;
+    if (sameChannel && this.state.messages.some(message => message.id === messageID)) return true;
+    const request = this.channelRequest;
+    const moved = () => this.stopped || request !== this.channelRequest || !current();
+    const target = await this.message(messageID);
+    if (!target || moved()) return false;
+    const channel = target.channel_id;
+    if (options.channelID !== undefined && options.channelID !== channel) return false;
+    if (!this.state.snapshot || !activeChannels(this.state.snapshot).some(item => item.id === channel)) return false;
+    const sequence = target.accepted_sequence, headBeforeRead = this.channelHeads.get(channel) ?? 0;
+    const newer = new URLSearchParams({channel_id: channel, after_sequence: String(sequence), limit: String(jumpPageSize)});
+    const [older, later] = await Promise.all([
+      this.fetchHistory(channel, sequence, jumpPageSize),
+      this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${newer}`)
+    ]);
+    if (moved()) return false;
+    if (!Array.isArray(later.messages) || later.messages.some(m => m.channel_id !== channel || m.accepted_sequence <= sequence)) throw new Error("The room returned an invalid newer page.");
+    const pageHead = Math.max(sequence, ...later.messages.map(m => m.accepted_sequence));
+    if (later.has_more) this.channelHeads.set(channel, Math.max(this.channelHeads.get(channel) ?? 0, pageHead + 1));
+    else this.acceptPageHead(channel, pageHead, headBeforeRead);
+    if (this.state.selectedChannelID !== channel) this.enterUnreadChannel(channel);
+    this.channelRequest++;
+    this.following = false;
+    this.pagingError = undefined; this.pagingErrorDismissed = false;
+    this.newerPagingError = undefined; this.newerErrorDismissed = false;
+    this.olderRead = undefined; this.newerRead = undefined;
+    this.patch({...historyState(older), messages: mergeMessages(historyState(older).messages, later.messages), selectedChannelID: channel,
+      submission: this.messageSubmission(channel), loadingNewer: false, newerCount: 0, error: undefined, messageChange: this.messageChange("jump")});
+    return true;
   }
 
   async loadThrough(messageID: string, stillCurrent?: () => boolean): Promise<boolean> {
@@ -861,11 +892,11 @@ export class RoomController {
       attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
   }
 
-  private async fetchHistory(channelID: string, atOrBefore: number): Promise<MessagePage> {
+  private async fetchHistory(channelID: string, atOrBefore: number, limit = historyPageSize): Promise<MessagePage> {
     const query = new URLSearchParams({
       channel_id: channelID,
       at_or_before_sequence: String(atOrBefore),
-      limit: String(historyPageSize)
+      limit: String(limit)
     });
     return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
   }
