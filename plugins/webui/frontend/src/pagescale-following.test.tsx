@@ -59,3 +59,23 @@ it("keeps programmatic browsing with unchanged geometry and does not jump on a l
   await act(async()=>element.dispatchEvent(new Event("scroll")));
   expect(element.scrollTop).toBe(3000);expect(scroll.atBottom).toBe(false);
 });
+
+it.each(["keyboard","touch","scrollbar"] as const)("honors %s browsing while rows resize",async kind=>{
+  const {element}=await mount();
+  Object.defineProperty(element,"clientWidth",{value:640});
+  if(kind==="keyboard")element.dispatchEvent(new KeyboardEvent("keydown",{key:"PageUp"}));
+  else if(kind==="touch")element.dispatchEvent(new Event("touchmove"));
+  else element.dispatchEvent(new PointerEvent("pointerdown",{button:0,clientX:650}));
+  height+=314;element.scrollTop=4000;
+  await act(async()=>element.dispatchEvent(new Event("scroll")));
+  expect(element.scrollTop).toBe(4000);expect(scroll.atBottom).toBe(false);
+});
+
+it("retires a completed gesture before a later layout displacement",async()=>{
+  const {element}=await mount();
+  element.dispatchEvent(new WheelEvent("wheel",{deltaY:50}));
+  element.dispatchEvent(new Event("scrollend"));
+  height=5407;client=628;element.scrollTop=4711;
+  await act(async()=>element.dispatchEvent(new Event("scroll")));
+  expect(element.scrollTop).toBe(height-client);expect(scroll.atBottom).toBe(true);
+});

@@ -77,6 +77,7 @@ export function App({controller, browserAccess}: AppProps) {
   // open could undo For you. Alternative: one-frame reveals miss delayed
   // rendering. Cost: one request counter, shared by message jumps.
   const messageNavigation = useRef(0);
+  const historyFocus = useRef<{button: HTMLButtonElement; channelID?: string; navigation: number}>(undefined);
   const unreadJump = useRef<{id: string; channelID: string; request: number; promise: Promise<void>}>(undefined);
   const channelOpening = useRef<{id: string; promise: Promise<void>}>(undefined);
   const [unreadError, setUnreadError] = useState<{entry: UnreadEntry; message: string; retry: boolean; hidden: boolean}>();
@@ -210,6 +211,17 @@ export function App({controller, browserAccess}: AppProps) {
     void controller.selectChannel(fallback.id);
   }, [controller, snapshot, selected, channels]);
   const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
+  // The controller publishes before React commits. Restore keyboard focus in
+  // the removal commit, rather than betting on one animation frame's order.
+  useLayoutEffect(() => {
+    const pending = historyFocus.current;
+    if (!pending) return;
+    if (crossView || pending.channelID !== room.selectedChannelID || pending.navigation !== messageNavigation.current) { historyFocus.current = undefined; return; }
+    if (!pending.button.isConnected) {
+      if (document.activeElement === document.body) scroll.scrollerRef.current?.focus();
+      historyFocus.current = undefined;
+    } else if (!room.loadingOlder) historyFocus.current = undefined;
+  });
   // Seen (W5-3): a message is Seen only after its end has been in view for 1 s in a visible, focused tab.
   const unreadByID = useMemo(() => new Map(room.messages.map(message => [message.id, unreadFor(message, snapshot?.caller.member_id)])), [room.messages, snapshot?.caller.member_id]);
   useSeenTracker({scroller: scroll.scrollerRef, enabled: !crossView && Boolean(snapshot?.caller.member_id), channelID: selected?.id,
@@ -663,10 +675,8 @@ export function App({controller, browserAccess}: AppProps) {
         {room.hasMore && <div className="history-paging"><Button variant="ghost" className="load-older" type="button" disabled={room.loadingOlder} onClick={async event => {
           const button = event.currentTarget;
           const focused = document.activeElement === button;
+          if (focused) historyFocus.current = {button, channelID: room.selectedChannelID, navigation: messageNavigation.current};
           await controller.loadOlder();
-          requestAnimationFrame(() => {
-            if (focused && !button.isConnected && document.activeElement === document.body) scroll.scrollerRef.current?.focus();
-          });
         }}>
           {room.loadingOlder ? "Loading…" : controller.olderError && room.connection === "connected" ? "Retry" : "Load older messages"}
         </Button>{controller.olderError && room.connection === "connected" && !controller.olderErrorHidden && (!unreadError || unreadError.hidden) && <span className="error" role="alert" title={controller.olderError}>
