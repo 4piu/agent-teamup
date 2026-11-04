@@ -68,6 +68,7 @@ func TestBackupResultOutputOrderAndExitCodes(t *testing.T) {
 		want   string
 	}{
 		{"complete", projectbackup.Result{Path: "/backups/new"}, ExitOK, "Backed up to /backups/new.\n"},
+		{"unreadable previous", projectbackup.Result{Path: "/backups/new", PreviousError: "Couldn't read the previous backup in /default: permission denied. Every attachment was copied in full.", CopiedAttachments: 9}, ExitOK, "Backed up to /backups/new.\nCouldn't read the previous backup in /default: permission denied. Every attachment was copied in full.\n"},
 		{"maintenance failure", projectbackup.Result{Path: "/backups/new", CopiedAttachments: 2, Removed: []string{"/backups/old"}, RemoveFailed: []projectbackup.RemovalFailure{{Path: "/backups/locked", Reason: "permission denied"}}}, ExitFailure,
 			"Backed up to /backups/new.\nCopied 2 attachment(s) in full because they couldn't be linked to the previous backup.\nRemoved 1 older backup(s) from /backups.\nCouldn't remove older backup /backups/locked: permission denied.\n"},
 		{"missing", projectbackup.Result{Path: "/backups/new", Missing: []string{"att_missing"}}, ExitFailure, "Backed up to /backups/new, but 1 attachment(s) were already missing from the room: att_missing.\n"},

@@ -55,6 +55,7 @@ type Result struct {
 	CopiedAttachments int              `json:"copied_attachments"`
 	Removed           []string         `json:"removed"`
 	RemoveFailed      []RemovalFailure `json:"remove_failed"`
+	PreviousError     string           `json:"previous_error,omitempty"`
 }
 
 // Create snapshots a project into a new target folder. It never publishes a
@@ -85,23 +86,35 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 		return result, err
 	}
 	defer lock()
-	previous, err := ownedBackups(defaultFolder, projectID)
-	if err != nil {
-		return result, err
-	}
-	if err := clearStages(defaultFolder); err != nil {
-		return result, err
-	}
+	var previous []string
 	var prior string
 	var oldManifest Manifest
-	if len(previous) > 0 {
-		prior = previous[len(previous)-1]
-		data, e := os.ReadFile(filepath.Join(prior, "manifest.json"))
-		if e != nil {
-			return result, e
+	readPrevious := func() error {
+		var err error
+		previous, err = ownedBackups(defaultFolder, projectID)
+		if err != nil {
+			return err
 		}
-		if e = json.Unmarshal(data, &oldManifest); e != nil {
-			return result, e
+		if len(previous) == 0 {
+			return nil
+		}
+		prior = previous[len(previous)-1]
+		data, err := os.ReadFile(filepath.Join(prior, "manifest.json"))
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(data, &oldManifest)
+	}
+	if err := readPrevious(); err != nil {
+		if isDefault {
+			return result, err
+		}
+		result.PreviousError = fmt.Sprintf("Couldn't read the previous backup in %s: %v. Every attachment was copied in full.", defaultFolder, err)
+		prior, previous, oldManifest = "", nil, Manifest{}
+	}
+	if result.PreviousError == "" {
+		if err := clearStages(defaultFolder); err != nil {
+			return result, err
 		}
 	}
 	oldFiles := map[string]File{}
@@ -420,8 +433,11 @@ func ownedBackups(folder, id string) ([]string, error) {
 		}
 		path := filepath.Join(folder, entry.Name())
 		data, err := os.ReadFile(filepath.Join(path, "manifest.json"))
-		if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		var manifest Manifest
 		if json.Unmarshal(data, &manifest) == nil && manifest.FormatVersion == 2 && manifest.BackupKind == "default" && manifest.ProjectID == id {

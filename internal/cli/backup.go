@@ -63,7 +63,9 @@ func writeBackupResult(stdout io.Writer, result projectbackup.Result) int {
 	} else {
 		fmt.Fprintf(stdout, "Backed up to %s.\n", result.Path)
 	}
-	if result.CopiedAttachments > 0 {
+	if result.PreviousError != "" {
+		fmt.Fprintln(stdout, result.PreviousError)
+	} else if result.CopiedAttachments > 0 {
 		fmt.Fprintf(stdout, "Copied %d attachment(s) in full because they couldn't be linked to the previous backup.\n", result.CopiedAttachments)
 	}
 	if len(result.Removed) > 0 {
