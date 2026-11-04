@@ -8,25 +8,27 @@ const msg=(seen:string[]=[])=>({id:'msg_x',accepted_sequence:1,sender_member_id:
 function fixture() {
  const live={members:[],runtime:{state:'ready'}};
  const snapshot={project:{project_id:'prj_x'},through_sequence:1,members:[member('mem_human'),member('mem_peer')],channels:[{kind: "room", id:'chn_global',name:'global',global:true,status:'active',revision:1}],cohorts:[],room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions:[],caller:{role:'operator',member_id:'mem_human'},live};
- const listeners=new Map<string,Function>(); const timers:Function[]=[]; const reads:any[]=[];
+ const listeners=new Map<string,Function>(); const timers:Function[]=[],delays:number[]=[],ran=new Set<number>(); const reads:any[]=[];
  const source:any={onopen:null,onerror:null,onmessage:null,close(){},addEventListener(k:string,fn:Function){listeners.set(k,fn)}};
  const transport:any={fetchJSON:async(path:string,init:any)=>{
   if(path==='/api/v1/snapshot') return snapshot;
   if(path.startsWith('/api/v1/messages?')) return {messages:[msg()],has_more:false};
   if(path==='/api/v1/messages/msg_x') return await reads.shift();
   if(path.endsWith('/inbox:seen')) return {items:[{id:'msg_x',state:'seen',seen_at:'2026-01-01T00:00:01Z'}]};
-  if(path.includes('/inbox?')) return {messages:[],has_more:false,next_after_sequence:0,unseen_total:0,unseen_urgent:0};
+  if(path.endsWith('/unread')) return {through_sequence:0,total:0,urgent:0,channels:[]};
   throw Error(path);
- },events:()=>source,later:(fn:Function)=>{timers.push(fn);return timers.length-1;},cancelLater:()=>{}};
+ },events:()=>source,later:(fn:Function,delay:number)=>{timers.push(fn);delays.push(delay);return timers.length-1;},cancelLater:()=>{}};
  const controller=new RoomController(transport);
  const event=(seq:number)=>listeners.get('durable.event')!({data:JSON.stringify({sequence:seq,event_type:'message.read_state.updated',resource_type:'message',resource_id:'msg_x'})});
  const start=async()=>{await controller.start();listeners.get('live.snapshot')!({data:JSON.stringify(live)});};
- return {controller,reads,timers,event,start};
+ // The collection window of read-state events (100 ms), not the unread summary's own wait.
+ const fireRead=()=>{for(let index=timers.length-1;index>=0;index--)if(delays[index]===100&&!ran.has(index)){ran.add(index);timers[index]();return;}};
+ return {controller,reads,timers,event,start,fireRead};
 }
 
 it('an older read-state GET cannot erase a newer reader',async()=>{
  const f=fixture(); await f.start(); const old=deferred(),fresh=deferred();f.reads.push(old.promise,fresh.promise);
- f.event(2);f.timers[0](); await tick(); f.event(3);f.timers[1](); await tick();
+ f.event(2);f.fireRead(); await tick(); f.event(3);f.fireRead(); await tick();
  fresh.resolve(msg(['mem_human','mem_peer']));await tick();
  old.resolve(msg(['mem_peer']));await tick();
  expect(f.controller.current().messages[0].read_state?.find((x:any)=>x.member_id==='mem_human')?.seen_at).toBe('2026-01-01T00:00:01Z');
@@ -35,7 +37,7 @@ it('an older read-state GET cannot erase a newer reader',async()=>{
 
 it('a pre-Seen GET cannot undo the successful presentation Seen',async()=>{
  const f=fixture();await f.start(); const old=deferred();f.reads.push(old.promise);
- f.event(2);f.timers[0]();await tick();
+ f.event(2);f.fireRead();await tick();
  await f.controller.markPresentedSeen(['msg_x']);
  expect(f.controller.current().messages[0].read_state?.[0].seen_at).toBe('2026-01-01T00:00:01Z');
  old.resolve(msg(['mem_peer']));await tick();

@@ -211,6 +211,8 @@ export function App({controller, browserAccess}: AppProps) {
     void controller.selectChannel(fallback.id);
   }, [controller, snapshot, selected, channels]);
   const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
+  const topMessageID = scroll.topMessageID;
+  useEffect(() => { controller.setViewAnchor(topMessageID); }, [controller, topMessageID]);
   // The controller publishes before React commits. Restore keyboard focus in
   // the removal commit, rather than betting on one animation frame's order.
   useLayoutEffect(() => {

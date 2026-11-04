@@ -390,6 +390,13 @@ export interface InboxView {
   firstUnread?: Record<string, {id: string; sequence: number}>;
 }
 
+export interface UnreadSummary {
+  through_sequence: number;
+  total: number;
+  urgent: number;
+  channels: Array<{channel_id: string; unread: number; first_unread_message_id: string; first_unread_sequence: number}>;
+}
+
 export interface UnreadEntry {
   channelID: string;
   id: string;

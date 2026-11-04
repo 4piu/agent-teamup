@@ -36,13 +36,13 @@ it.each([true,false])("PAGESCALE changes only the source and dependent row, orig
   let originalRead:Message|HTTPError=first;
   let next=message(4);
   const snapshot={project:{project_id:"p"},through_sequence:3,members:[member],channels:[{id:"c",kind:"room",name:"global",global:true,status:"active"}],cohorts:[],instructions:[],room_instructions:{room_id:"p",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},caller:{role:"operator",member_id:"me"},live:{members:[],runtime:{state:"ready"}}} as unknown as RoomSnapshot;
-  const timers:Array<()=>void>=[];
-  const transport={events:()=>source,later:(callback:()=>void)=>{timers.push(callback);return timers.length-1;},cancelLater(){},fetchJSON:async(path:string)=>{
+  const timers:Array<{callback:()=>void;delay:number}>=[];
+  const transport={events:()=>source,later:(callback:()=>void,delay:number)=>{timers.push({callback,delay});return timers.length-1;},cancelLater(){},fetchJSON:async(path:string)=>{
     if(path==="/api/v1/snapshot")return snapshot;
     if(path.startsWith("/api/v1/messages?"))return {messages:[...(loaded?[first]:[]),reply,other],has_more:false};
     if(path===`/api/v1/messages/${first.id}`){if(originalRead instanceof HTTPError)throw originalRead;return originalRead;}
     if(path.startsWith("/api/v1/messages/"))return next;
-    if(path.includes("/inbox?"))return {messages:[],has_more:false,unseen_total:0,unseen_urgent:0};
+    if(path.endsWith("/unread"))return {through_sequence:0,total:0,urgent:0,channels:[]};
     if(path==="/api/v1/hosts")return {hosts:[]};
     if(path.includes("open-commands"))return {items:[],has_more:false};
     if(path==="/sidebar-order")return {revision:0,channels:[],members:[]};
@@ -57,7 +57,8 @@ it.each([true,false])("PAGESCALE changes only the source and dependent row, orig
   await act(async()=>root.render(<BrowserStorageProvider store={store}><App controller={controller}/></BrowserStorageProvider>));
   const emit=async(sequence:number,id:string,kind:string)=>act(async()=>{
     listeners.get("durable.event")!({data:JSON.stringify({sequence,event_type:kind,resource_type:"message",resource_id:id})} as MessageEvent<string>);
-    timers.at(-1)!();
+    // The event-collection window (50 or 100 ms), not the unread summary's own wait.
+    timers.filter(timer=>timer.delay<=100).at(-1)!.callback();
   });
   rendered.length=0;
   await emit(4,"m4","message.accepted");

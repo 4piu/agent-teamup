@@ -2,7 +2,7 @@ import {describe, expect, it, vi} from "vitest";
 import {readReceipts, unreadFor} from "./composition";
 import {goneText, serverText, unreachableText} from "./failure";
 import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
-import type {SeenResponse, InboxPage, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot} from "./types";
+import type {SeenResponse, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot, UnreadSummary} from "./types";
 import {batch} from "./question-fixtures";
 
 describe("attachment limits from the running configuration", () => {
@@ -79,7 +79,7 @@ class FakeTransport implements RoomTransport {
       if (value instanceof Error) throw value;
       return value as T;
     };
-    if (/^\/api\/v1\/members\/[^/]+\/inbox\?/.test(path)) return next(this.inboxResponses, () => inbox());
+    if (/^\/api\/v1\/members\/[^/]+\/unread$/.test(path)) return next(this.inboxResponses, () => ({through_sequence: 0, total: 0, urgent: 0, channels: []}));
     if (/^\/api\/v1\/members\/[^/]+\/inbox:seen$/.test(path)) {
       return next(this.seenResponses, () => ({items: (JSON.parse(String(init?.body)) as {ids: string[]}).ids.map((id) => ({id, state: "seen", seen_at: "2026-01-01T00:00:09Z"}))}));
     }
@@ -114,6 +114,22 @@ class FakeTransport implements RoomTransport {
   }
   cancelLater(handle: number): void { this.timers[handle].cancelled = true; }
   runTimer(index: number): void { if (!this.timers[index].cancelled) this.timers[index].callback(); }
+  private readonly ran = new Set<number>();
+  /** Runs the newest waiting timer that was set for this delay. */
+  runDelay(delay: number): void {
+    for (let index = this.timers.length - 1; index >= 0; index--) {
+      if (this.ran.has(index) || this.timers[index].cancelled || this.timers[index].delay !== delay) continue;
+      this.ran.add(index); this.timers[index].callback(); return;
+    }
+    throw new Error(`no waiting timer for ${delay} ms`);
+  }
+  /** Runs every timer that is waiting now, including those it starts. */
+  runPending(): void {
+    for (let index = 0; index < this.timers.length; index++) {
+      if (this.ran.has(index) || this.timers[index].cancelled) continue;
+      this.ran.add(index); this.timers[index].callback();
+    }
+  }
 }
 
 const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state}});
@@ -129,7 +145,17 @@ const page = (sequence: number, hasMore = false, next?: number): MessagePage => 
   messages: [{id: `msg_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: [], content: {format: "text/plain", text: String(sequence)}, priority: "normal", created_at: "2026-01-01T00:00:00Z"}],
   has_more: hasMore, next_at_or_before_sequence: next
 });
-const inbox = (patch: Partial<InboxPage> = {}): InboxPage => ({messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0, ...patch});
+/** The unread summary the room would answer for these messages (each one unread for the caller). */
+const inbox = (patch: {messages?: Message[]; [ignored: string]: unknown} = {}): UnreadSummary => {
+  const channels = new Map<string, {channel_id: string; unread: number; first_unread_message_id: string; first_unread_sequence: number}>();
+  for (const message of patch.messages ?? []) {
+    const entry = channels.get(message.channel_id);
+    if (!entry) channels.set(message.channel_id, {channel_id: message.channel_id, unread: 1, first_unread_message_id: message.id, first_unread_sequence: message.accepted_sequence});
+    else { entry.unread++; if (message.accepted_sequence < entry.first_unread_sequence) { entry.first_unread_sequence = message.accepted_sequence; entry.first_unread_message_id = message.id; } }
+  }
+  const messages = patch.messages ?? [];
+  return {through_sequence: 0, total: messages.length, urgent: messages.filter(message => message.priority === "urgent").length, channels: [...channels.values()]};
+};
 const settle = async () => { for (let index = 0; index < 12; index++) await Promise.resolve(); };
 
 describe("PAGESCALE bounded conversations and incremental inbox", () => {
@@ -176,18 +202,21 @@ describe("PAGESCALE bounded conversations and incremental inbox", () => {
     expect(controller.current().messages).toHaveLength(300);expect(controller.current().messages.some(m=>m.id==="msg_390")).toBe(true);
     controller.stop();
   });
-  it("adds addressed announcements and removes own Seen without rescanning the inbox", async () => {
+  it("reads the unread summary after an addressed announcement and after own Seen, never the inbox pages", async () => {
     const transport = new FakeTransport(); transport.responses = [snapshot(1), range(1,1)];
     const controller = new RoomController(transport); await controller.start(); await settle();
     const source = transport.sources[0]; source.onopen?.(); source.emit("live.snapshot",live());
     const unread = {...page(2).messages[0], recipient_member_ids:["mem_human"], read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
     transport.messageReads.set("msg_2",[unread]);
     source.emit("durable.event",{sequence:2,event_type:"message.accepted",resource_type:"message",resource_id:"msg_2"});
-    transport.runTimer(transport.timers.length-1); await settle();
+    transport.inboxResponses = [inbox({messages: [unread]}), inbox()];
+    transport.runTimer(transport.timers.length-1); await settle(); transport.runPending(); await settle();
     expect(controller.current().inbox).toMatchObject({unreadTotal:1,byChannel:{chn_global:1},firstUnread:{chn_global:{id:"msg_2",sequence:2}}});
-    await controller.markPresentedSeen(["msg_2"]); await settle();
+    await controller.markPresentedSeen(["msg_2"]); await settle(); transport.runPending(); await settle();
     expect(controller.current().inbox?.unreadTotal).toBe(0);
-    expect(transport.requests.filter(path=>path.includes("/inbox?"))).toHaveLength(1);
+    // The start, the announcement and the Seen write each read the summary, and nothing reads the inbox pages.
+    expect(transport.requests.filter(path=>path.endsWith("/unread"))).toHaveLength(3);
+    expect(transport.requests.filter(path=>path.includes("/inbox"))).toEqual([expect.stringContaining("/inbox:seen")]);
     controller.stop();
   });
   it("keeps 30 arrivals outside an older window and counts only announced messages through newer pages",async()=>{
@@ -245,15 +274,17 @@ describe("PAGESCALE bounded conversations and incremental inbox", () => {
     controller.releaseMessageWindow(owner);
     expect(controller.currentQuestion(message).question_batch?.state).toBe("open");controller.stop();
   });
-  it("preserves incoming and Seen changes while the initial inbox scan is in flight",async()=>{
-    const transport=new FakeTransport(),pending=deferred<InboxPage>();transport.responses=[snapshot(1),range(1,1)];transport.inboxResponses=[pending.promise];
+  it("reads the summary again after a change that arrives while the first read is in flight",async()=>{
+    const transport=new FakeTransport(),pending=deferred<UnreadSummary>();transport.responses=[snapshot(1),range(1,1)];
+    const found={...page(2).messages[0],recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
+    transport.inboxResponses=[pending.promise,inbox({messages:[found]}),inbox()];
     const controller=new RoomController(transport);await controller.start();
     const source=transport.sources[0];source.emit("live.snapshot",live());
-    const found={...page(2).messages[0],recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
     transport.messageReads.set(found.id,[found]);source.emit("durable.event",{sequence:2,event_type:"message.accepted",resource_type:"message",resource_id:found.id});
     transport.runTimer(transport.timers.length-1);await settle();
-    pending.resolve(inbox());await settle();expect(controller.current().inbox?.unreadTotal).toBe(1);
-    await controller.markPresentedSeen([found.id]);expect(controller.current().inbox?.unreadTotal).toBe(0);expect(transport.requests.filter(path=>path.includes("/inbox?"))).toHaveLength(1);controller.stop();
+    pending.resolve(inbox());await settle();transport.runPending();await settle();expect(controller.current().inbox?.unreadTotal).toBe(1);
+    await controller.markPresentedSeen([found.id]);await settle();transport.runPending();await settle();
+    expect(controller.current().inbox?.unreadTotal).toBe(0);expect(transport.requests.filter(path=>path.endsWith("/unread"))).toHaveLength(3);controller.stop();
   });
 
 });
@@ -290,24 +321,12 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   expect(c.current().messages.some(m=>m.id==="msg_401")).toBe(true);expect(c.current().hasNewer).toBe(false);c.stop();
  });
 
- it("does not let a stale unread fetch undo another-tab Seen outside the channel window",async()=>{
-  const t=new FakeTransport();t.responses=[snapshot(10),raceRange(1,10)];
-  const unread={...page(50).messages[0],channel_id:"chn_build",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
-  t.inboxResponses=[inbox({messages:[unread]})];const c=new RoomController(t);await c.start();await settle();
-  const source=t.sources[0];source.emit("live.snapshot",live());const stale=deferred<Message>();
-  t.messageReads.set(unread.id,[stale.promise,{...unread,read_state:[{...unread.read_state[0],seen_at:"2026-01-01T00:01:00Z"}]}]);
-  source.emit("durable.event",{sequence:51,event_type:"message.read_state.updated",resource_type:"message",resource_id:unread.id});t.runTimer(t.timers.length-1);
-  source.emit("durable.event",{sequence:52,event_type:"message.read_state.updated",resource_type:"message",resource_id:unread.id});t.runTimer(t.timers.length-1);await settle();
-  expect(c.current().inbox?.unreadTotal).toBe(0);stale.resolve(unread);await settle();
-  expect(c.current().inbox?.unreadTotal).toBe(0);c.stop();
- });
-
- it("does not schedule a second full inbox scan when initial presentation waits for it",async()=>{
+ it("does not read the summary twice when initial presentation waits for it",async()=>{
   const t=new FakeTransport();const unread={...page(1).messages[0],recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
-  t.responses=[snapshot(1),{messages:[unread],has_more:false}];const initial=deferred<InboxPage>();t.inboxResponses=[initial.promise,inbox({messages:[unread]})];
+  t.responses=[snapshot(1),{messages:[unread],has_more:false}];const initial=deferred<UnreadSummary>();t.inboxResponses=[initial.promise,inbox({messages:[unread]})];
   const c=new RoomController(t);await c.start();c.enterUnreadChannel("chn_global");
   const marking=c.markPresentedSeen([unread.id]);initial.resolve(inbox({messages:[unread]}));await marking;await settle();
-  expect(t.requests.filter(p=>p.includes("/inbox?"))).toHaveLength(1);c.stop();
+  expect(t.requests.filter(p=>p.endsWith("/unread"))).toHaveLength(1);c.stop();
  });
 
  it("keeps arrivals already shown during Jump from a window following latest",async()=>{
@@ -343,16 +362,6 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true),raceRange(361,399)];
   const c=new RoomController(t);await c.start();await c.loadOlder();await c.loadNewer();
   expect(c.current().messages.at(-1)?.id).toBe("msg_399");expect(c.current().hasNewer).toBe(false);c.stop();
- });
- it("does not restore local Seen after the message leaves the window during an earlier read",async()=>{
-  const t=new FakeTransport();const unread={...page(700).messages[0],sender_member_id:"peer",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
-  t.responses=[snapshot(700),{...raceRange(401,700,true),messages:[...raceRange(401,699).messages,unread]},raceRange(361,400,true)];t.inboxResponses=[inbox({messages:[unread]})];
-  const c=new RoomController(t);await c.start();await settle();const source=t.sources[0];source.emit("live.snapshot",live());
-  const stale=deferred<Message>();t.messageReads.set(unread.id,[stale.promise]);
-  source.emit("durable.event",{sequence:701,event_type:"message.read_state.updated",resource_type:"message",resource_id:unread.id});t.runTimer(t.timers.length-1);
-  await c.markPresentedSeen([unread.id]);await c.loadOlder();expect(c.current().messages.some(m=>m.id===unread.id)).toBe(false);
-  stale.resolve(unread);await settle();expect(c.current().inbox?.byChannel.chn_global).toBeUndefined();expect(c.current().inbox?.firstUnread?.chn_global).toBeUndefined();
-  expect(c.knownMessage(unread.id)).toBeUndefined();c.stop();
  });
  it("does not restore Seen from a delayed announcement read outside the channel window",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(10),raceRange(1,10)];const c=new RoomController(t);await c.start();await settle();
@@ -427,7 +436,7 @@ describe("RoomController synchronization", () => {
       "/api/v1/messages?channel_id=chn_global&at_or_before_sequence=9&limit=40",
       "/api/v1/events?after_sequence=9",
       "/api/v1/workers/open-commands",
-      "/api/v1/members/mem_human/inbox?after_sequence=0&limit=100"
+      "/api/v1/members/mem_human/unread"
     ]);
     expect(controller.current().connection).toBe("connecting");
     transport.sources[0].onopen?.();
@@ -586,24 +595,36 @@ describe("RoomController synchronization", () => {
     expect(controller.current().messageChange!.serial).toBeGreaterThan(first);
   });
 
-  it("keeps the reader's loaded older history across a live refresh, re-read from the room", async () => {
+  it("P-1 a refresh whose latest page overlaps the window joins it, with one history read", async () => {
     const transport = new FakeTransport();
-    // Start (newest page, more below), Load older, then a live refresh that
-    // must read back through the loaded range: msg_9 was deleted meanwhile.
-    transport.responses = [snapshot(10), page(9, true, 5), page(4, false), snapshot(12), page(11, true, 5), page(4, false)];
+    // Start (newest page, more below), Load older, then a refresh: the latest page starts inside the window and replaces its tail.
+    transport.responses = [snapshot(10), page(9, true, 5), page(4, false), snapshot(12), page(10, true, 5)];
     const controller = new RoomController(transport);
     await controller.start();
     await controller.loadOlder();
     expect(controller.current().messages.map((message) => message.id)).toEqual(["msg_4", "msg_9"]);
-    const source = transport.sources[0];
-    source.emit("live.snapshot", live());
-    source.emit("durable.event", {sequence: 11, event_type: "message.accepted"});
-    transport.runTimer(0);
-    await settle();
-    expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_global&at_or_before_sequence=5&limit=40");
-    expect(controller.current().messages.map((message) => message.id)).toEqual(["msg_4", "msg_11"]);
-    expect(controller.current().messageChange?.reason).toBe("live");
+    const history = () => transport.requests.filter(path => path.startsWith("/api/v1/messages?")).length;
+    const before = history();
+    await controller.refreshAfterActivation();
+    expect(history() - before).toBe(1);
+    expect(controller.current().messages.map((message) => message.id)).toEqual(["msg_4", "msg_9", "msg_10"]);
+    expect(controller.current().messageChange?.reason).toBe("resync");
     expect(controller.current().hasMore).toBe(false);
+  });
+
+  it("P-1 a refresh whose latest page does not reach the window replaces it, with one history read", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(10), page(9, true, 5), page(4, false), snapshot(12), page(11, true, 5)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await controller.loadOlder();
+    const history = () => transport.requests.filter(path => path.startsWith("/api/v1/messages?")).length;
+    const before = history();
+    await controller.refreshAfterActivation();
+    expect(history() - before).toBe(1);
+    expect(controller.current().messages.map((message) => message.id)).toEqual(["msg_11"]);
+    expect(controller.current().hasMore).toBe(true);
+    expect(controller.current().olderCursor).toBe(5);
   });
 
   it("a live refresh never grows the loaded history beyond what the reader had", async () => {
@@ -1186,7 +1207,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     // Meanwhile the open stream reports the Seen write, and it is read.
     transport.messageReads.set("msg_2",[tracked("msg_2",2,[["mem_agent","seen"]])]);
     source.emit("durable.event",readUpdate(5,"msg_2"));
-    transport.runTimer(transport.timers.length-1);await settle();
+    transport.runDelay(100);await settle();
     expect(readers(controller,"msg_2")).toEqual(["mem_agent"]);
     // The stale history arrives last; the stream will not repeat event 5.
     held.resolve(history(tracked("msg_2",2,[["mem_agent","unseen"]])));await settle();
@@ -1237,13 +1258,14 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(controller.current().messageFeedRevision).toBe(1);
     });
 
-    it("C-3 the caller as a recipient updates the unread set without an inbox read",async()=>{
+    it("C-3 the caller as a recipient reads the unread summary, not the inbox",async()=>{
       const {transport,controller,source}=await started();
       const mine=tracked("msg_m",5,[["mem_human","unseen"]]);
       transport.messageReads.set("msg_m",[mine]);
+      transport.inboxResponses=[inbox({messages:[mine]})];
       const before=transport.requests.length;
-      source.emit("durable.event",accepted(3,"msg_m"));await fire(transport);
-      expect(since(transport,before).map((path)=>path.replace(/\?.*/,""))).toEqual(["/api/v1/messages/msg_m"]);
+      source.emit("durable.event",accepted(3,"msg_m"));await fire(transport);transport.runPending();await settle();
+      expect(since(transport,before).map((path)=>path.replace(/\?.*/,""))).toEqual(["/api/v1/messages/msg_m","/api/v1/members/mem_human/unread"]);
       expect(controller.current().inbox?.byChannel).toEqual({chn_global:1});
       expect(controller.current().inbox?.unreadTotal).toBe(1);
     });
@@ -1303,7 +1325,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       source.emit("durable.event",accepted(3,"msg_5"));await fire(transport);
       expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
       transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_agent","unseen"]]))];
-      source.emit("durable.event",{sequence:4,event_type:"room.settings.updated"});await fire(transport);
+      source.emit("durable.event",{sequence:4,event_type:"message.accepted"});await fire(transport);
       expect(transport.requests.filter((path)=>path==="/api/v1/snapshot")).toHaveLength(2);
       expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
     });
@@ -1516,17 +1538,17 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
 
     it("#3 says a message's ticks may be old when its read fails; a later read of it clears; a deleted message says nothing",async()=>{
       const spy=warn();
-      const {transport,controller,source}=await started();
+      const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]),tracked("msg_2",2,[["mem_agent","unseen"]]));
       transport.messageReads.set("msg_1",[new HTTPError(500),tracked("msg_1",1,[["mem_human","seen"]])]);
-      source.emit("durable.event",readUpdate(3,"msg_1"));transport.runTimer(0);await settle();
+      source.emit("durable.event",readUpdate(3,"msg_1"));transport.runDelay(100);await settle();
       expect(controller.current().outOfDate).toBe(true);
-      source.emit("durable.event",readUpdate(4,"msg_1"));transport.runTimer(1);await settle();
+      source.emit("durable.event",readUpdate(4,"msg_1"));transport.runDelay(100);await settle();
       expect(controller.current().outOfDate).toBe(false);
       transport.messageReads.set("msg_2",[new HTTPError(404)]);
-      source.emit("durable.event",reactionsUpdate(5,"msg_2"));await settle();
+      source.emit("durable.event",reactionsUpdate(5,"msg_2"));transport.runDelay(100);await settle();
       expect(controller.current().outOfDate).toBe(false);
-      transport.messageReads.set("msg_2",[new HTTPError(500)]);
-      source.emit("durable.event",reactionsUpdate(6,"msg_2"));await settle();
+      transport.messageReads.set("msg_1",[new HTTPError(500)]);
+      source.emit("durable.event",reactionsUpdate(6,"msg_1"));transport.runDelay(100);await settle();
       expect(controller.current().outOfDate).toBe(true);
       spy.mockRestore();
     });
@@ -1559,11 +1581,11 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       const {transport,controller,source}=await started();
       transport.messageReads.set("msg_1",[new HTTPError(500)]);
       transport.messageReads.set("msg_elsewhere",[new HTTPError(500)]);
-      source.emit("durable.event",readUpdate(3,"msg_1"));transport.runTimer(0);await settle();
+      source.emit("durable.event",readUpdate(3,"msg_1"));transport.runDelay(100);await settle();
       await expect(controller.refreshQuestionMessage("msg_elsewhere")).rejects.toBeInstanceOf(HTTPError);
       expect(controller.current().outOfDate).toBe(true);
       transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_human","unseen"]]))];
-      source.emit("durable.event",{sequence:4,event_type:"room.settings.updated"});transport.runTimer(1);await settle();
+      source.emit("durable.event",{sequence:4,event_type:"message.accepted"});transport.runDelay(50);await settle();
       expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(2);
       expect(controller.current().outOfDate).toBe(true);
       transport.messageReads.set("msg_elsewhere",[new HTTPError(404)]);
@@ -1593,7 +1615,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       const {transport,controller,source}=await started();
       // The ticks of msg_1: the room answers with msg_2.
       transport.messageReads.set("msg_1",[tracked("msg_2",2,[["mem_human","seen"]])]);
-      source.emit("durable.event",readUpdate(3,"msg_1"));transport.runTimer(0);await settle();
+      source.emit("durable.event",readUpdate(3,"msg_1"));transport.runDelay(100);await settle();
       expect(controller.current().outOfDate).toBe(true);
       expect(controller.current().messages.map((message)=>message.id)).toEqual(["msg_1","msg_2"]);
       await controller.refreshOutOfDate();await settle();
@@ -1652,7 +1674,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.inboxResponses=[new HTTPError(503)];await controller.refreshInbox();
       expect(controller.current().outOfDate).toBe(true);
       const before=transport.requests.length;source.onopen?.();await settle();
-      expect(transport.requests.slice(before).filter(path=>path.includes("/inbox") && !path.includes("inbox:"))).toHaveLength(0);
+      expect(transport.requests.slice(before).filter(path=>path.endsWith("/unread"))).toHaveLength(0);
       expect(controller.current().outOfDate).toBe(true);
       controller.stop();spy.mockRestore();
     });
@@ -1664,7 +1686,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.inboxResponses=stillFails?[new HTTPError(503)]:[];
       transport.runTimer(transport.timers.length-1);await settle();
       const resumed=transport.sources.at(-1)!;resumed.onopen?.();await settle();
-      expect(transport.requests.slice(before).filter(path=>path.includes("/inbox") && !path.includes("inbox:"))).toHaveLength(1);
+      expect(transport.requests.slice(before).filter(path=>path.endsWith("/unread"))).toHaveLength(1);
       expect(transport.requests.slice(before)).not.toContain("/api/v1/snapshot");
       expect(controller.current().outOfDate).toBe(stillFails);
       const calls=transport.requests.length;resumed.onopen?.();await settle();expect(transport.requests).toHaveLength(calls);
@@ -1692,8 +1714,8 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     expect(readers(controller,"msg_1")).toEqual([]);
     source.emit("durable.event",readUpdate(3,"msg_1"));
     source.emit("durable.event",readUpdate(4,"msg_1"));
-    expect(transport.timers).toHaveLength(1);
-    transport.runTimer(0);await settle();
+    expect(transport.timers.filter(timer=>timer.delay===100)).toHaveLength(1);
+    transport.runDelay(100);await settle();
     expect(transport.requests.filter(r=>r==="/api/v1/messages/msg_1")).toHaveLength(1);
     expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
     expect(readers(controller,"msg_1")).toEqual(["mem_agent","mem_peer"]);
@@ -1718,27 +1740,26 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     const controller=new RoomController(transport);await controller.start();
     transport.sources[0].emit("live.snapshot",live());
     transport.sources[0].emit("durable.event",readUpdate(3,"msg_gone"));
-    transport.runTimer(0);await settle();await settle();
+    transport.runDelay(100);await settle();await settle();
     expect(controller.current().messages.map(m=>m.id)).toEqual(["msg_kept"]);
     expect(controller.current().connection).toBe("connected");
     expect(transport.requests.filter(r=>r==="/api/v1/messages/msg_gone")).toHaveLength(1);
-    expect(transport.timers).toHaveLength(1);
+    expect(transport.timers.filter(timer=>timer.delay===100)).toHaveLength(1);
     expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
   });
 
-  it("shows unseen receipt badges from every inbox page",async()=>{
+  it("shows the unread badges and first-unread targets from the unread summary, in one read", async () => {
     const transport=new FakeTransport();
     transport.responses=[snapshot(5),history()];
-    transport.inboxResponses=[inbox({messages:[tracked("msg_2",2,[["mem_human","unseen"]]),tracked("msg_3",3,[["mem_human","unseen"]],"chn_build")],has_more:true,next_after_sequence:3,unseen_total:3}),
-      inbox({messages:[tracked("msg_5",5,[["mem_human","unseen"]],"chn_build")],next_after_sequence:5,unseen_total:3})];
+    transport.inboxResponses=[inbox({messages:[tracked("msg_2",2,[["mem_human","unseen"]]),tracked("msg_3",3,[["mem_human","unseen"]],"chn_build"),tracked("msg_5",5,[["mem_human","unseen"]],"chn_build")]})];
     const controller=new RoomController(transport);await controller.start();await settle();
-    expect(transport.requests.filter(r=>r.includes("/inbox?"))).toEqual(["/api/v1/members/mem_human/inbox?after_sequence=0&limit=100","/api/v1/members/mem_human/inbox?after_sequence=3&limit=100"]);
+    expect(transport.requests.filter(r=>r.includes("/unread")||r.includes("/inbox"))).toEqual(["/api/v1/members/mem_human/unread"]);
     expect(controller.current().inbox).toEqual({unreadTotal:3,unreadPriority:0,byChannel:{chn_global:1,chn_build:2},
       firstUnread:{chn_global:{id:"msg_2",sequence:2},chn_build:{id:"msg_3",sequence:3}}});
   });
 
   it("W5-10 captures the unread entry when the inbox arrives after the channel was entered, with no Seen write", async () => {
-    const transport = new FakeTransport(), pending = deferred<InboxPage>();
+    const transport = new FakeTransport(), pending = deferred<UnreadSummary>();
     const oldest = tracked("msg_2", 2, [["mem_human", "unseen"]]);
     const projection = inbox({messages: [oldest], unseen_total: 1});
     transport.responses = [snapshot(2), history(oldest)];
@@ -1769,7 +1790,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
   });
 
   it("captures an older exact unread boundary before asynchronous presentation ack and never retargets it", async () => {
-    const transport = new FakeTransport(), pending = deferred<InboxPage>();
+    const transport = new FakeTransport(), pending = deferred<UnreadSummary>();
     const oldest = tracked("msg_2", 2, [["mem_human", "unseen"]]);
     const loaded = tracked("msg_20", 20, [["mem_human", "unseen"]]);
     const projection = inbox({messages: [loaded, oldest], unseen_total: 2});
@@ -1798,7 +1819,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
   });
 
   it("does not create an old-channel episode from a late inbox read after leaving", async () => {
-    const transport = new FakeTransport(), pending = deferred<InboxPage>();
+    const transport = new FakeTransport(), pending = deferred<UnreadSummary>();
     transport.responses = [snapshot(20), history()];
     transport.inboxResponses = [pending.promise];
     const controller = new RoomController(transport);
@@ -1812,7 +1833,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
   it("fences retired paging and shares the current read after a successful refresh", async () => {
     const transport = new FakeTransport(), retired = deferred<MessagePage>(), current = deferred<MessagePage>();
     transport.responses = [snapshot(20), page(20, true, 10), retired.promise,
-      snapshot(21), page(21, true, 20), {...page(2), messages: [...page(2).messages, ...page(20).messages]}, current.promise];
+      snapshot(21), page(21, true, 20), current.promise];
     const controller = new RoomController(transport);
     await controller.start();
     const reveal = controller.loadThrough("msg_2", () => true);
@@ -1822,14 +1843,14 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     source.emit("durable.event", {sequence: 21, event_type: "message.accepted"});
     transport.runTimer(0);
     await settle();
-    const reads = () => transport.requests.filter(path => /at_or_before_sequence=(10|19)&/.test(path));
+    const reads = () => transport.requests.filter(path => /at_or_before_sequence=10&/.test(path));
     expect(controller.current().messages.map(message => message.id)).toEqual(["msg_20", "msg_21"]);
-    expect(controller.current().olderCursor).toBe(19);
+    expect(controller.current().olderCursor).toBe(10);
     expect(reads()).toHaveLength(1);
     retired.resolve(page(2));
     await settle();
     expect(controller.current().messages.map(message => message.id)).toEqual(["msg_20", "msg_21"]);
-    expect(controller.current().olderCursor).toBe(19);
+    expect(controller.current().olderCursor).toBe(10);
     expect(controller.current().loadingOlder).toBe(true);
     expect(reads()).toHaveLength(2);
     const duplicate = controller.loadThrough("msg_2", () => true);

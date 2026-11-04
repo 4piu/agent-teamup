@@ -16,6 +16,8 @@ export interface ConversationScroll {
   atBottom: boolean;
   /** Apply a sibling layout change without changing the message being read. */
   preserveLayout: (change: () => void) => void;
+  /** The first message at least partly visible, for a refresh that must keep the reader's place. */
+  topMessageID: () => string | undefined;
 }
 
 /**
@@ -110,6 +112,8 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     recordPosition(false);
     previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
   }, [recordPosition, scrollToBottom]);
+
+  const topMessageID = useCallback(() => anchor.current?.id, []);
 
   const announce = useCallback((text: string) => {
     // Clear first so an identical text (two single arrivals) is announced again.
@@ -209,7 +213,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     scrollToBottom();
   }, [scrollToBottom]);
 
-  return {scrollerRef, onScroll, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout};
+  return {scrollerRef, onScroll, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout, topMessageID};
 }
 
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
