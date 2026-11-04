@@ -105,12 +105,12 @@ func TestHostUserStartDuringConnectWinsOverPolicyOff(t *testing.T) {
 	}
 	defer h.Close()
 	start := cmd("user-start", "start")
-	start.CreatedAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano) // admitted after this server start
+	start.CreatedAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano) // admitted after this server start (the server start below is zero)
 	room.commands = []teamup.HostCommand{start}
 	if err := h.Connect(ctx, teamup.HostCapabilityReport{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Startup(ctx, "server_start", "off"); err != nil {
+	if err := h.Startup(ctx, "server_start", "off", 0); err != nil {
 		t.Fatal(err)
 	}
 	view, err := h.Link(ctx, "member", ActorEvent{})
@@ -133,9 +133,10 @@ func TestHostUserStartDuringConnectWinsOverPolicyOff(t *testing.T) {
 }
 
 // hostWithPendingStart runs the connect-then-startup order of a real host with
-// one pending start created at the given time, and returns the worker after
-// the startup pass.
-func hostWithPendingStart(t *testing.T, w WorkerRecord, createdAt, policy string) ActorView {
+// one pending start created at createdAt. serverStart is the room's
+// server_started_at_us; hostStart is when the host is created, which is never
+// the boundary.
+func hostWithPendingStart(t *testing.T, w WorkerRecord, createdAt, serverStart, hostStart time.Time, policy string) ActorView {
 	t.Helper()
 	ctx := context.Background()
 	s, _ := openActorStore(t)
@@ -149,18 +150,18 @@ func hostWithPendingStart(t *testing.T, w WorkerRecord, createdAt, policy string
 	h, err := NewHost(ctx, s, room, factory, func(context.Context, teamup.HostCommand) (WorkerRecord, error) {
 		t.Fatal("unexpected reserve")
 		return WorkerRecord{}, nil
-	}, nil)
+	}, func() time.Time { return hostStart })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer h.Close()
 	c := cmd("pending-start", "start")
-	c.CreatedAt = createdAt
+	c.CreatedAt = createdAt.UTC().Format(time.RFC3339Nano)
 	room.commands = []teamup.HostCommand{c}
 	if err = h.Connect(ctx, teamup.HostCapabilityReport{}); err != nil {
 		t.Fatal(err)
 	}
-	if err = h.Startup(ctx, "server_start", policy); err != nil {
+	if err = h.Startup(ctx, "server_start", policy, serverStart.UnixMicro()); err != nil {
 		t.Fatal(err)
 	}
 	v, err := h.Link(ctx, "member", ActorEvent{})
@@ -170,22 +171,37 @@ func hostWithPendingStart(t *testing.T, w WorkerRecord, createdAt, policy string
 	return v
 }
 
-// A start the room admitted before this server started is covered by the
-// policy even though the host first dispatches it during Connect (Rex, P2-1).
-func TestHostPendingStartFromBeforeServerStartObeysPolicyOff(t *testing.T) {
-	v := hostWithPendingStart(t, sampleWorker(), "2000-01-01T00:00:00Z", "off")
-	if v.Worker.RunSwitch != "stopped" || v.Worker.State != "stopped" {
-		t.Fatalf("pre-server pending Start bypassed off: switch=%s state=%s operation=%s", v.Worker.RunSwitch, v.Worker.State, v.OperationID)
-	}
-}
-
-// ...and one admitted after it is honoured (host.md §10), whatever the policy.
-func TestHostPendingStartFromAfterServerStartIgnoresPolicy(t *testing.T) {
-	after := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
-	for _, policy := range []string{"off", "on", "last_state"} {
-		v := hostWithPendingStart(t, sampleWorker(), after, policy)
-		if v.Worker.RunSwitch != "run" || v.Worker.State != "starting" {
-			t.Fatalf("policy %s: post-server Start lost: switch=%s state=%s", policy, v.Worker.RunSwitch, v.Worker.State)
+// host.md §10: the policy covers a start created before the room process
+// started (server_started_at_us); one created at or after it is honoured,
+// whether the host is created before or after it and whenever it dispatches
+// it. The host's own start is never the boundary.
+func TestPendingStartIsJudgedAgainstTheRoomsServerStart(t *testing.T) {
+	serverStart := time.Date(2026, 11, 3, 23, 0, 0, 0, time.UTC)
+	hostStart := serverStart.Add(2 * time.Second)
+	for _, tc := range []struct {
+		name      string
+		createdAt time.Time
+		honoured  bool
+	}{
+		{"before the core started", serverStart.Add(-time.Hour), false},
+		{"one microsecond before the core started", serverStart.Add(-time.Microsecond), false},
+		{"exactly when the core started", serverStart, true},
+		{"after the core started, before the host was created", serverStart.Add(time.Second), true},
+		{"after the host was created", hostStart.Add(time.Second), true},
+	} {
+		for _, policy := range []string{"off", "on", "last_state"} {
+			if !tc.honoured && policy != "off" {
+				continue // the covered start follows the policy; "off" is the one that can lose a start
+			}
+			t.Run(tc.name+"/"+policy, func(t *testing.T) {
+				v := hostWithPendingStart(t, sampleWorker(), tc.createdAt, serverStart, hostStart, policy)
+				if tc.honoured && (v.Worker.RunSwitch != "run" || v.Worker.State != "starting") {
+					t.Fatalf("Start lost to policy %s: switch=%s state=%s", policy, v.Worker.RunSwitch, v.Worker.State)
+				}
+				if !tc.honoured && (v.Worker.RunSwitch != "stopped" || v.Worker.State != "stopped") {
+					t.Fatalf("pre-server Start bypassed off: switch=%s state=%s operation=%s", v.Worker.RunSwitch, v.Worker.State, v.OperationID)
+				}
+			})
 		}
 	}
 }
@@ -214,6 +230,35 @@ func TestUnrelatedCommandDoesNotCancelPolicyOff(t *testing.T) {
 			v := mustEvent(t, a, ActorEvent{Startup: &Startup{Purpose: "server_start", RestartPolicy: "off"}})
 			if v.Worker.RunSwitch != "stopped" || v.Worker.State != "stopped" {
 				t.Fatalf("%s bypassed off: switch=%s state=%s", c.name, v.Worker.RunSwitch, v.Worker.State)
+			}
+		})
+	}
+}
+
+// The boundary is exact: a start created at server_started_at_us is honoured,
+// one microsecond earlier is covered. This worker is carried as running, so the
+// policy pass either launches it (honoured) or stops it (covered).
+func TestStartCreatedExactlyAtServerStartIsHonoured(t *testing.T) {
+	created := time.Date(2026, 11, 3, 23, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		serverStart int64
+		wantState   string
+	}{
+		{"created at the server start", created.UnixMicro(), "starting"},
+		{"created one microsecond before it", created.UnixMicro() + 1, "stopped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := sampleWorker()
+			w.RunSwitch, w.State, w.SubState = "run", "running", stringPtr("idle")
+			a, _, _, _ := actorFixture(t, w)
+			mustEvent(t, a, ActorEvent{Connected: true})
+			c := cmd("start", "start")
+			c.CreatedAt = created.Format(time.RFC3339Nano)
+			mustEvent(t, a, ActorEvent{Command: &c})
+			v := mustEvent(t, a, ActorEvent{Startup: &Startup{Purpose: "server_start", RestartPolicy: "off", ServerStartedAtUS: tc.serverStart}})
+			if v.Worker.State != tc.wantState {
+				t.Fatalf("state=%s, want %s", v.Worker.State, tc.wantState)
 			}
 		})
 	}

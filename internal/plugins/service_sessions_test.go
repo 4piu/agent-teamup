@@ -269,3 +269,31 @@ func TestServiceSessionConditionalRevokeCannotFenceReplacement(t *testing.T) {
 		t.Fatalf("stale conditional revoke fenced current session: %v", err)
 	}
 }
+
+// room.md §2: ServiceContext carries the instant the room process started,
+// fixed for the process and the same for every service session.
+func TestServiceContextCarriesTheRoomProcessStartForEverySession(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	started := fixture.now.UnixMicro() // the repository was created now
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, purpose := range []LaunchPurpose{LaunchServerStart, LaunchRequested} {
+		fixture.now = fixture.now.Add(time.Minute)
+		bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, purpose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		serviceContext, err := fixture.repository.ServiceContext(ctx, bootstrap.Issued.Handle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if serviceContext.ServerStartedAtUS != started {
+			t.Fatalf("%s session: server_started_at_us=%d, want %d", purpose, serviceContext.ServerStartedAtUS, started)
+		}
+		if err = fixture.repository.RevokeServiceSession(ctx, bootstrap.ServiceID, "test_stop"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
