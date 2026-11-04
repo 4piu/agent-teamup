@@ -251,20 +251,20 @@ func TestLinklostA4AppKilledOneCycle(t *testing.T) {
 	}
 }
 
-// A-5 (L-5): the app ends its connector 1 s after every join for 15 s, then
-// leaves it up. The warning appears after recovery_warning_ms and clears at the
-// first lasting join; the host keeps trying throughout.
-func TestLinklostA5RepeatedLossWarns(t *testing.T) {
+// A-5 (L-5, §18): after the worker's connector is killed, every restarted app's
+// connector opens the link and exits before it joins, for 15 s; then it joins.
+// The warning appears after recovery_warning_ms in recovering, the host keeps
+// retrying with §18's backoff, and the warning clears at the first join.
+func TestLinklostA5UnjoinedAttemptsWarn(t *testing.T) {
 	h := newP6RealHostConfigured(t, map[string]any{"recovery_warning_ms": 5000})
-	ttl := filepath.Join(h.records, "connector-ttl-ms")
-	if err := os.WriteFile(ttl, []byte("1000"), 0o600); err != nil {
+	h.f.goBuildTagged(".", filepath.Join(h.f.root, "fakeclaude", "fakeconn"), "./acceptance/followup/fake-link-connector", "acceptance")
+	c := h.llStart("ll-a5")
+	fake := filepath.Join(h.records, "fake-connector")
+	if err := os.WriteFile(fake, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := h.create("ll-a5", "sonnet", "medium")
-	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
-		t.Fatalf("fixture precondition: the create ends done: %+v", cmd)
-	}
 	const warning = "Can't reach Claude Code. Still trying."
+	h.llKillConnector(c.MemberID)
 	started := time.Now()
 	var firstRecovering, firstWarning time.Time
 	for time.Since(started) < 15*time.Second {
@@ -278,22 +278,24 @@ func TestLinklostA5RepeatedLossWarns(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if firstRecovering.IsZero() {
-		t.Fatalf("A-5: the worker never reached recovering although its connector ended after every join")
+		t.Fatalf("A-5: the worker never reached recovering after its connector was killed")
 	}
 	if firstWarning.IsZero() {
-		t.Errorf("A-5: no %q within 15 s of repeated connector loss (recovery_warning_ms 5000)", warning)
-	} else if firstWarning.Sub(firstRecovering) < 4*time.Second {
-		t.Errorf("A-5: the warning came %s after recovering began, before recovery_warning_ms (5 s)", firstWarning.Sub(firstRecovering).Round(time.Millisecond))
+		t.Errorf("A-5: no %q within 15 s of unjoined attempts (recovery_warning_ms 5000)", warning)
+	} else if d := firstWarning.Sub(firstRecovering); d < 4*time.Second || d > 9*time.Second {
+		t.Errorf("A-5: the warning came %s after recovering began, want about recovery_warning_ms (5 s)", d.Round(time.Millisecond))
 	}
-	launched := len(h.launches())
-	if launched < 3 {
-		t.Errorf("A-5: %d launches in 15 s; the host keeps retrying, want several", launched)
+	if marks, _ := filepath.Glob(filepath.Join(h.records, "fakeconn-*.json")); len(marks) == 0 {
+		t.Fatalf("fixture precondition: the stand-in connector opened the link and read the host's welcome")
 	}
-	if err := os.Remove(ttl); err != nil {
+	if n := len(h.launches()); n < 3 {
+		t.Errorf("A-5: %d launches in 15 s; the host keeps retrying, want at least 3 (initial plus two attempts)", n)
+	}
+	if err := os.Remove(fake); err != nil {
 		t.Fatal(err)
 	}
 	h.f.waitFor(60*time.Second, func() bool {
 		w := h.llWorker(c.MemberID)
 		return w.idle() && (w.Reason == nil || *w.Reason != warning)
-	}, "A-5: the warning clears at the first lasting join and the worker is running and idle")
+	}, "A-5: the warning clears at the first join and the worker is running and idle")
 }

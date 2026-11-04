@@ -20,7 +20,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,6 +83,11 @@ func main() {
 		}
 		if json.Unmarshal([]byte(cfg), &doc) == nil {
 			for _, server := range doc.MCPServers {
+				// LINKLOST A-5: while records/fake-connector exists the app's connector is
+				// the stand-in that opens the link and exits before it joins.
+				if _, err := os.Stat(filepath.Join(records, "fake-connector")); err == nil {
+					server.Command, server.Args = filepath.Join(filepath.Dir(self), "fakeconn"), nil
+				}
 				cmd := exec.CommandContext(ctx, server.Command, server.Args...)
 				cmd.Env = os.Environ()
 				cmd.Stderr = os.Stderr
@@ -91,16 +95,6 @@ func main() {
 				if s, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil); err == nil {
 					defer s.Close()
 					go serveCalls(ctx, s, records)
-					// LINKLOST A-5: records/connector-ttl-ms makes the app end its own
-					// connector that many milliseconds after it attached, while the app stays up.
-					if raw, err := os.ReadFile(filepath.Join(records, "connector-ttl-ms")); err == nil {
-						if ms, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && ms > 0 {
-							go func(p *os.Process) {
-								time.Sleep(time.Duration(ms) * time.Millisecond)
-								_ = p.Kill()
-							}(cmd.Process)
-						}
-					}
 				} else {
 					fmt.Fprintln(os.Stderr, "fake-claude: MCP server:", err)
 				}
