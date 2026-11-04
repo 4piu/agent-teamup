@@ -25,6 +25,10 @@ func (l *linkLossLog) line() string   { l.Lock(); defer l.Unlock(); return l.lin
 func (l *linkLossLog) count() int     { l.Lock(); defer l.Unlock(); return len(l.lines) }
 func linkLossActor(t *testing.T, w WorkerRecord, landed ...func(string, bool, string)) (*Actor, *HostStore, *linkLossApp, *actorClock, *linkLossLog) {
 	t.Helper()
+	return linkLossActorWithJoin(t, w, true, landed...)
+}
+func linkLossActorWithJoin(t *testing.T, w WorkerRecord, joined bool, landed ...func(string, bool, string)) (*Actor, *HostStore, *linkLossApp, *actorClock, *linkLossLog) {
+	t.Helper()
 	s, _ := openActorStore(t)
 	if err := s.save(context.Background(), &w, nil); err != nil {
 		t.Fatal(err)
@@ -51,14 +55,14 @@ func linkLossActor(t *testing.T, w WorkerRecord, landed ...func(string, bool, st
 	t.Cleanup(a.Close)
 	// Existing running fixtures represent a joined launch. Native Busy can
 	// separately put an unjoined launch into running, as the regression below shows.
-	if w.State == "running" && w.LaunchNonce != nil {
+	if joined && w.State == "running" && w.LaunchNonce != nil {
 		mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: value(w.LaunchNonce), RoomJoined: true, Reachable: true}})
 	}
 	return a, s, app, clock, logs
 }
 func linkLossStops(app *linkLossApp) int { app.mu.Lock(); defer app.mu.Unlock(); return app.stops }
 func TestLinkLostStateTableAndNonceFence(t *testing.T) {
-	for _, state := range []string{"starting", "running-idle", "running-busy", "recovering-joining", "recovering-cleared", "stopped", "needs_you", "removed"} {
+	for _, state := range []string{"starting", "running-idle", "running-busy", "running-busy-unjoined", "recovering-joining", "recovering-cleared", "stopped", "needs_you", "removed"} {
 		for _, stale := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stale=%t", state, stale), func(t *testing.T) {
 				w := sampleWorker()
@@ -69,6 +73,9 @@ func TestLinkLostStateTableAndNonceFence(t *testing.T) {
 				case "running-idle", "running-busy":
 					w.State = "running"
 					w.SubState = stringPtr(state[len("running-"):])
+				case "running-busy-unjoined":
+					w.State = "running"
+					w.SubState = stringPtr("busy")
 				case "recovering-joining", "recovering-cleared":
 					w.State = "recovering"
 					since := int64(1)
@@ -79,7 +86,7 @@ func TestLinkLostStateTableAndNonceFence(t *testing.T) {
 				case "stopped", "needs_you", "removed":
 					w.LaunchNonce = nil
 				}
-				a, _, app, _, logs := linkLossActor(t, w)
+				a, _, app, _, logs := linkLossActorWithJoin(t, w, state != "running-busy-unjoined")
 				before := mustEvent(t, a, ActorEvent{})
 				nonce := value(before.Worker.LaunchNonce)
 				if stale || nonce == "" {
