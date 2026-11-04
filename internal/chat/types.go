@@ -74,7 +74,22 @@ type Config struct {
 
 type ReplyDeadlineError struct{ Reason string }
 
-func (e *ReplyDeadlineError) Error() string { return ErrInvalidReplyDeadline.Error() + ": " + e.Reason }
+func (e *ReplyDeadlineError) Error() string {
+	switch e.Reason {
+	case "reply_from_without_deadline":
+		return "reply_from_member_ids needs reply_by or reply_within_ms."
+	case "reply_from_not_recipient":
+		return "Everyone in reply_from_member_ids must be a recipient other than you."
+	case "reply_from_required":
+		return "Name who owes the reply in reply_from_member_ids; this message has several recipients."
+	case "reply_from_no_recipient":
+		return "A reply deadline needs a recipient other than you."
+	case "reply_from_not_answerer":
+		return "A question set's reply is owed by its answerer only."
+	default:
+		return ErrInvalidReplyDeadline.Error() + ": " + e.Reason
+	}
+}
 func (e *ReplyDeadlineError) Unwrap() error { return ErrInvalidReplyDeadline }
 
 const (
@@ -266,6 +281,7 @@ type SendMessageRequest struct {
 	ReplyToMessageID   string
 	ReplyBy            *string
 	ReplyWithinMS      *int64
+	ReplyFromMemberIDs []string
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
 	// Attachments are the received files, in order. Their metadata is part

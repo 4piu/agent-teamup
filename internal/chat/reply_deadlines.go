@@ -16,8 +16,8 @@ type deadlineItem struct {
 // An open deadline is a receipt whose open_reply_by_us is set (room.md R-11);
 // it is cleared when the receipt leaves "open", so the set never grows with
 // closed deadlines.
-const replyDeadlineDueQuery = `SELECT e.message_id,e.member_id,m.sender_member_id,m.content_text,e.open_reply_by_us FROM message_receipts e INDEXED BY message_receipts_open_deadline JOIN messages m ON m.message_id=e.message_id WHERE e.open_reply_by_us IS NOT NULL AND e.open_reply_by_us<=? ORDER BY e.open_reply_by_us,e.message_id,e.member_id`
-const replyDeadlineMinQuery = `SELECT min(open_reply_by_us) FROM message_receipts WHERE open_reply_by_us IS NOT NULL`
+const replyDeadlineDueQuery = `SELECT e.message_id,e.member_id,m.sender_member_id,m.content_text,e.open_reply_by_us FROM message_receipts e INDEXED BY message_receipts_open_deadline JOIN messages m ON m.message_id=e.message_id WHERE e.owes_reply=1 AND e.open_reply_by_us IS NOT NULL AND e.open_reply_by_us<=? ORDER BY e.open_reply_by_us,e.message_id,e.member_id`
+const replyDeadlineMinQuery = `SELECT min(open_reply_by_us) FROM message_receipts WHERE owes_reply=1 AND open_reply_by_us IS NOT NULL`
 
 func (r *Repository) recordReplyTx(ctx context.Context, tx *sql.Tx, authorID, targetID string, now time.Time) error {
 	result, err := tx.ExecContext(ctx, `UPDATE message_receipts SET reply_state='replied',replied_at_us=?,open_reply_by_us=NULL WHERE message_id=? AND member_id=? AND reply_state IS NOT 'replied' AND EXISTS(SELECT 1 FROM members WHERE member_id=? AND status='active') AND EXISTS(SELECT 1 FROM messages WHERE message_id=? AND sender_member_id<>?)`, now.UnixMicro(), targetID, authorID, authorID, targetID, authorID)

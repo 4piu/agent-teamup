@@ -7,7 +7,7 @@ import type {ReadState} from "./types";
 
 const at = "2026-10-30T12:00:00Z";
 const receipt = (reply_state: null | "reminded" | "notified" | "replied", seen_at: string | null = null) =>
-  ({member_id: "recipient", seen_at, reply_state, replied_at: reply_state === "replied" ? at : null}) as ReadState;
+  ({member_id: "recipient", owes_reply:true, seen_at, reply_state, replied_at: reply_state === "replied" ? at : null}) as ReadState;
 
 describe("P5 receipt state", () => {
   it("uses the room's reply state despite an earlier or later browser deadline", () => {

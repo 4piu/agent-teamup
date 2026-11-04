@@ -366,6 +366,7 @@ export interface MessageAdmissionResponse {
 }
 /** One recipient's receipt. Null read_state means the message was not tracked. */
 export interface ReadState {
+  owes_reply: boolean;
   member_id: string;
   seen_at: string | null;
   reply_state: "reminded" | "notified" | "replied" | null;

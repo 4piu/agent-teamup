@@ -29,7 +29,7 @@ export function recipientLabel(entry: ReadState | undefined, who: {dismissed: bo
   const main = replied ? "Replied" : entry?.seen_at ? "Seen" : "Sent";
   if (replied) return {main};
   if (who.withdrawn) return {main, badge: "Withdrawn"};
-  const late = who.kind !== "human" && !who.isSender && (entry?.reply_state === "reminded" || entry?.reply_state === "notified");
+  const late = entry?.owes_reply === true && who.kind !== "human" && !who.isSender && (entry?.reply_state === "reminded" || entry?.reply_state === "notified");
   return late ? {main, badge: "Overdue"} : {main};
 }
 

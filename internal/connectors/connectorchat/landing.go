@@ -270,7 +270,7 @@ func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, inc
 		case "low":
 			text.WriteString(" · LOW")
 		}
-		if m.ReplyBy != nil {
+		if m.ReplyBy != nil && owesReply(m.ReadState, cfg.SelfMemberID) {
 			fmt.Fprintf(&text, " · Reply by %s", landingTimeLabel(*m.ReplyBy, m.CreatedAt))
 		}
 		seen := append([]messagewire.ReadState(nil), m.ReadState...)
@@ -333,4 +333,15 @@ func landingBody(m Message, cfg LandingSettings) (string, error) {
 		mentions = append(mentions, renderMention{Start: v.Start, Length: v.Length, Kind: v.Kind, ID: v.ID, Name: v.Name, State: v.State})
 	}
 	return renderMentionText(m.Content.Text, mentions, MailboxPresentation{Members: cfg.Members, ChannelNames: cfg.ChannelNames})
+}
+
+// owesReply is receipt-owned; a message's deadline alone says nothing about
+// whether this reader owes a reply.
+func owesReply(states []messagewire.ReadState, memberID string) bool {
+	for _, state := range states {
+		if state.MemberID == memberID {
+			return state.OwesReply
+		}
+	}
+	return false
 }

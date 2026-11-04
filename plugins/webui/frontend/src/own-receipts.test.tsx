@@ -9,10 +9,10 @@ describe("own receipt display", () => {
     content: {format: "text/plain", text: "hello"}, priority: "normal", created_at: at} as Message;
   const render = (read_state: Message["read_state"]) => renderToStaticMarkup(<ReadReceipts message={{...message, read_state}} memberByID={new Map([["mem_self", {display_name:"mem_self",membership:"active"}], ["mem_other", {display_name:"mem_other",membership:"active"}], ["removed", {membership:"dismissed"}]]) as never} hideMemberID="mem_self" />);
   it("hides own Seen indicators, retaining Removed warnings", () => {
-    const read = render([{member_id: "mem_self", seen_at: at, reply_state: null, replied_at: null}, {member_id: "mem_other", seen_at: at, reply_state: null, replied_at: null}]);
+    const read = render([{member_id: "mem_self", owes_reply: true, seen_at: at, reply_state: null, replied_at: null}, {member_id: "mem_other", owes_reply: true, seen_at: at, reply_state: null, replied_at: null}]);
     expect(read).not.toContain("mem_self"); expect(read).toContain('aria-label="Seen by mem_other; show who"');
-    const seen = render([{member_id: "mem_self", seen_at: at, reply_state: null, replied_at: null}, {member_id: "mem_other", seen_at: at, reply_state: null, replied_at: null}]);
+    const seen = render([{member_id: "mem_self", owes_reply: true, seen_at: at, reply_state: null, replied_at: null}, {member_id: "mem_other", owes_reply: true, seen_at: at, reply_state: null, replied_at: null}]);
     expect(seen).not.toContain("mem_self"); expect(seen).toContain('aria-label="Seen by mem_other; show who"');
-    expect(render([{member_id: "removed", seen_at: null, reply_state: null, replied_at: null}])).toContain("removed: Removed");
+    expect(render([{member_id: "removed", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}])).toContain("removed: Removed");
   });
 });

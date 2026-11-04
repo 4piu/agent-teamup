@@ -48,16 +48,17 @@ type preparedMessageRequest struct {
 }
 
 type canonicalMessageRequest struct {
-	ChannelID        string          `json:"channel_id"`
-	RecipientIDs     []string        `json:"recipient_ids"`
-	ContentFormat    string          `json:"content_format"`
-	ContentText      string          `json:"content_text"`
-	Priority         string          `json:"priority"`
-	ReplyToMessageID string          `json:"reply_to_message_id"`
-	ReplyBy          *string         `json:"reply_by,omitempty"`
-	ReplyWithinMS    *int64          `json:"reply_within_ms,omitempty"`
-	Selector         json.RawMessage `json:"selector_provenance,omitempty"`
-	CorrelationID    string          `json:"correlation_id"`
+	ChannelID          string          `json:"channel_id"`
+	RecipientIDs       []string        `json:"recipient_ids"`
+	ContentFormat      string          `json:"content_format"`
+	ContentText        string          `json:"content_text"`
+	Priority           string          `json:"priority"`
+	ReplyToMessageID   string          `json:"reply_to_message_id"`
+	ReplyBy            *string         `json:"reply_by,omitempty"`
+	ReplyWithinMS      *int64          `json:"reply_within_ms,omitempty"`
+	ReplyFromMemberIDs []string        `json:"reply_from_member_ids,omitempty"`
+	Selector           json.RawMessage `json:"selector_provenance,omitempty"`
+	CorrelationID      string          `json:"correlation_id"`
 	// Absent for a send without attachments, so earlier digests still match.
 	Attachments []canonicalAttachment `json:"attachments,omitempty"`
 	// Absent for a send without a question batch, likewise.
@@ -265,6 +266,10 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	if err != nil {
 		return SendMessageResult{}, err
 	}
+	owing, err := replyFrom(request, admission.sender.ID, prepared.recipients, replyBy != nil)
+	if err != nil {
+		return SendMessageResult{}, err
+	}
 	messageID, err := r.generateID("msg")
 	if err != nil {
 		return SendMessageResult{}, err
@@ -317,11 +322,16 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT sender_member_id FROM message
 	if err := insertMentionsTx(ctx, tx, messageID, request.Mentions, "author", nil, now.UnixMicro()); err != nil {
 		return SendMessageResult{}, err
 	}
-	if err := insertMessageReceiptsTx(ctx, tx, messageID, admission.sender.ID, sequence, replyByUS, prepared.recipients); err != nil {
+	if err := insertMessageReceiptsTx(ctx, tx, messageID, admission.sender.ID, sequence, replyByUS, prepared.recipients, owing); err != nil {
 		return SendMessageResult{}, err
 	}
 	if request.ReplyToMessageID != "" {
 		if err := r.recordReplyTx(ctx, tx, admission.sender.ID, request.ReplyToMessageID, now); err != nil {
+			return SendMessageResult{}, err
+		}
+	}
+	if admission.sender.Kind != "system" {
+		if err := r.recordCitedRepliesTx(ctx, tx, admission.sender.ID, request.ContentText, prepared.recipients, now); err != nil {
 			return SendMessageResult{}, err
 		}
 	}
@@ -436,6 +446,23 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 		seen[recipientID] = struct{}{}
 	}
 	sort.Strings(recipients)
+	if request.ReplyFromMemberIDs != nil {
+		if len(request.ReplyFromMemberIDs) < 1 || len(request.ReplyFromMemberIDs) > 100 {
+			return preparedMessageRequest{}, errors.New("reply_from_member_ids must contain between 1 and 100 member IDs")
+		}
+		ids := append([]string(nil), request.ReplyFromMemberIDs...)
+		sort.Strings(ids)
+		for i, id := range ids {
+			if identity.Validate(id, "mem") != nil {
+				return preparedMessageRequest{}, errors.New("invalid reply_from_member_ids member ID")
+			}
+			if i > 0 && ids[i-1] == id {
+				return preparedMessageRequest{}, errors.New("duplicate reply_from_member_ids member ID")
+			}
+		}
+		request.ReplyFromMemberIDs = ids
+	}
+
 	// Size is checked against the configured limits after an exact replay
 	// lookup, so lowering a limit never breaks a valid replay. The fixed
 	// ceiling only bounds work before that lookup.
@@ -501,7 +528,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	canonical := canonicalMessageRequest{
 		ChannelID: request.ChannelID, RecipientIDs: recipients,
 		ContentFormat: request.ContentFormat, ContentText: request.ContentText,
-		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID, ReplyBy: request.ReplyBy, ReplyWithinMS: request.ReplyWithinMS,
+		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID, ReplyBy: request.ReplyBy, ReplyWithinMS: request.ReplyWithinMS, ReplyFromMemberIDs: request.ReplyFromMemberIDs,
 		Selector: selector, CorrelationID: request.CorrelationID, Attachments: attachments,
 		QuestionBatch: questionBatch, Mentions: mentions,
 	}

@@ -337,6 +337,7 @@ func TestOpenDeadlineIsClearedWhenTheReceiptLeavesOpen(t *testing.T) {
 	}
 	within := int64(1000)
 	request := basicMessageRequest(room, "open-deadline", []string{replier.Member.ID, silent.ID, room.boot.Human.ID})
+	request.ReplyFromMemberIDs = request.RecipientIDs
 	request.ReplyWithinMS = &within
 	sent, err := room.repo.SendMessage(room.ctx, ActorFromSession(sender.Issued.Session), request)
 	if err != nil {

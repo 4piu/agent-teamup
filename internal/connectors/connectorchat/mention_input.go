@@ -157,5 +157,11 @@ func SendToolSchema[T any]() *jsonschema.Schema {
 		one := 1.0
 		within.Minimum = &one
 	}
+
+	if from := schema.Properties["reply_from_member_ids"]; from != nil {
+		one, hundred := 1, 100
+		from.Type, from.Types = "array", nil
+		from.MinItems, from.MaxItems, from.UniqueItems = &one, &hundred, true
+	}
 	return schema
 }

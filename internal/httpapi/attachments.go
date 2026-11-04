@@ -137,7 +137,7 @@ func (server *Server) createMessageWithAttachments(writer http.ResponseWriter, r
 		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
-		ReplyBy: body.ReplyBy, ReplyWithinMS: replyWithin(body.ReplyWithinMS),
+		ReplyBy: body.ReplyBy, ReplyFromMemberIDs: body.ReplyFromMemberIDs, ReplyWithinMS: replyWithin(body.ReplyWithinMS),
 		SelectorProvenance: body.SelectorProvenance, Attachments: staged, QuestionBatch: batch,
 		Mentions: mentions,
 	})

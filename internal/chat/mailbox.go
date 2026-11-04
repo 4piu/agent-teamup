@@ -15,6 +15,7 @@ type ReadState struct {
 	SeenAt     *time.Time
 	RepliedAt  *time.Time
 	ReplyState string
+	OwesReply  bool
 }
 type InboxFilter struct {
 	AfterSequence int64
@@ -33,18 +34,18 @@ type InboxPage struct {
 }
 
 // insertMessageReceiptsTx opens a receipt per recipient. An agent other than the
-// sender holds the message's reply_by as its open deadline (room.md R-11).
-func insertMessageReceiptsTx(ctx context.Context, tx *sql.Tx, messageID, senderID string, sequence int64, replyByUS any, recipients []string) error {
+// sender holds the message's reply_by as its open deadline only when it owes a reply.
+func insertMessageReceiptsTx(ctx context.Context, tx *sql.Tx, messageID, senderID string, sequence int64, replyByUS any, recipients []string, owing map[string]bool) error {
 	for _, id := range recipients {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence,open_reply_by_us,channel_id)
-SELECT ?,?,?,CASE WHEN ?<>? AND kind='agent' THEN ? END,(SELECT channel_id FROM messages WHERE message_id=?) FROM members WHERE member_id=?`, messageID, id, sequence, id, senderID, replyByUS, messageID, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence,open_reply_by_us,channel_id,owes_reply)
+SELECT ?,?,?,CASE WHEN ? AND ?<>? AND kind='agent' THEN ? END,(SELECT channel_id FROM messages WHERE message_id=?),? FROM members WHERE member_id=?`, messageID, id, sequence, owing[id], id, senderID, replyByUS, messageID, owing[id], id); err != nil {
 			return fmt.Errorf("insert receipt: %w", err)
 		}
 	}
 	return nil
 }
 func loadReadState(ctx context.Context, db queryer, messageID string) ([]ReadState, error) {
-	rows, err := db.QueryContext(ctx, `SELECT member_id,seen_at_us,reply_state,replied_at_us FROM message_receipts WHERE message_id=? ORDER BY member_id`, messageID)
+	rows, err := db.QueryContext(ctx, `SELECT member_id,seen_at_us,reply_state,replied_at_us,owes_reply FROM message_receipts WHERE message_id=? ORDER BY member_id`, messageID)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +55,7 @@ func loadReadState(ctx context.Context, db queryer, messageID string) ([]ReadSta
 		var state ReadState
 		var seen, replied sql.NullInt64
 		var reply sql.NullString
-		if err := rows.Scan(&state.MemberID, &seen, &reply, &replied); err != nil {
+		if err := rows.Scan(&state.MemberID, &seen, &reply, &replied, &state.OwesReply); err != nil {
 			return nil, err
 		}
 		state.SeenAt = optionalMicro(seen)

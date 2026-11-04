@@ -18,7 +18,7 @@ import {App, ReadReceipts} from "./app";
 const now = "2026-11-01T00:00:00Z";
 const mail: Message = {id: "msg_mail", accepted_sequence: 1, sender_member_id: "mem_system", sender_label: "Teamup", channel_id: "chn_mail", recipient_member_ids: ["owner"],
   priority: "normal", content: {format: "text/plain", text: "Read the original"}, created_at: now, regarding_message_id: "msg_original",
-  read_state: [{member_id: "owner", seen_at: null, reply_state: null, replied_at: null}]};
+  read_state: [{member_id: "owner", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}]};
 const channel = (id: string, name: string, kind: "room" | "private_mail" = "room") => ({kind, id, name, global: false, status: "active", revision: 1, created_at: now, updated_at: now});
 
 function mount(message: (id: string) => Promise<Message | undefined>) {
@@ -82,7 +82,7 @@ describe("W5-5 a delayed original read respects a newer navigation", () => {
 
 describe("W5-1 an unanswered lookup keeps the room's overdue state", () => {
   const value = (reply_state: "reminded" | "notified"): Message => ({...mail, sender_label: undefined, sender_member_id: "owner", recipient_member_ids: ["missing_agent"],
-    read_state: [{member_id: "missing_agent", seen_at: null, reply_state, replied_at: null}]});
+    read_state: [{member_id: "missing_agent", owes_reply: true, seen_at: null, reply_state, replied_at: null}]});
   it.each(["reminded", "notified"] as const)("reads Sent · 1 overdue for %s when the lookup finished without an answer", reply_state => {
     expect(renderToStaticMarkup(<ReadReceipts message={value(reply_state)} memberByID={new Map()} lookupPending={() => false} />)).toContain('aria-label="Sent · 1 overdue; show who"');
   });

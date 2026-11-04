@@ -80,6 +80,11 @@ func TestChatToolListHasSingleSendWithOptionalReplyTarget(t *testing.T) {
 				t.Fatalf("%s must be optional", required)
 			}
 		}
+
+		from, _ := schema.Properties["reply_from_member_ids"].(map[string]any)
+		if from["type"] != "array" || from["minItems"] != float64(1) || from["maxItems"] != float64(100) || from["uniqueItems"] != true {
+			t.Fatalf("reply_from_member_ids schema=%v", from)
+		}
 		within, _ := schema.Properties["reply_within_ms"].(map[string]any)
 		by, _ := schema.Properties["reply_by"].(map[string]any)
 		hasTypes := func(value map[string]any, wanted ...string) bool {

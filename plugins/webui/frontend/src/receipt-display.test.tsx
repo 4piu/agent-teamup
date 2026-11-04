@@ -8,9 +8,9 @@ const at = "2026-10-13T20:00:00Z";
 const message: Message = {id: "msg_receipts", accepted_sequence: 1, sender_member_id: "sender", channel_id: "channel",
   recipient_member_ids: ["reader", "viewer", "closed"], content: {format: "text/plain", text: "Hello"},
   priority: "normal", reply_to_message_id: null, created_at: at, read_state: [
-    {member_id: "reader", seen_at: at, reply_state: null, replied_at: null},
-    {member_id: "viewer", seen_at: at, reply_state: null, replied_at: null},
-    {member_id: "closed", seen_at: null, reply_state: null, replied_at: null}
+    {member_id: "reader", owes_reply: true, seen_at: at, reply_state: null, replied_at: null},
+    {member_id: "viewer", owes_reply: true, seen_at: at, reply_state: null, replied_at: null},
+    {member_id: "closed", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}
   ]};
 const render = (value = message, showReceipts?: boolean) => renderToStaticMarkup(
   <ReadReceipts message={value} memberByID={new Map([["reader", {display_name:"reader",membership:"active"}], ["viewer", {display_name:"viewer",membership:"active"}], ["closed", {membership: "dismissed"}]]) as never} showReceipts={showReceipts} />);
@@ -39,7 +39,7 @@ describe("read receipt display", () => {
 });
 
 const agent = (name: string, extra: Partial<Member> = {}) => ({display_name: name, membership: "active", kind: "agent", ...extra}) as Member;
-const entry = (member_id: string, extra: Partial<NonNullable<Message["read_state"]>[number]> = {}) => ({member_id, seen_at: null, reply_state: null, replied_at: null, ...extra});
+const entry = (member_id: string, extra: Partial<NonNullable<Message["read_state"]>[number]> = {}) => ({member_id, owes_reply:true, seen_at: null, reply_state: null, replied_at: null, ...extra});
 
 describe("W5-1 per-recipient labels (P7 R-27)", () => {
   const who = {dismissed: false, kind: "agent" as const, isSender: false, withdrawn: false};

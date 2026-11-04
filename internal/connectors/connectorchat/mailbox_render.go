@@ -84,14 +84,16 @@ type renderMessage struct {
 	RecipientIDs []string  `json:"recipient_member_ids"`
 	Priority     string    `json:"priority"`
 	Complete     *bool     `json:"complete"`
+	ReplyBy      *string   `json:"reply_by"`
 	ReplyID      string    `json:"reply_to_message_id"`
 	Created      time.Time `json:"created_at"`
 	Content      struct {
 		Text string `json:"text"`
 	} `json:"content"`
 	ReadState []struct {
-		MemberID string     `json:"member_id"`
-		SeenAt   *time.Time `json:"seen_at"`
+		OwesReply bool       `json:"owes_reply"`
+		MemberID  string     `json:"member_id"`
+		SeenAt    *time.Time `json:"seen_at"`
 	} `json:"read_state"`
 	SearchExcerpt *renderSearchExcerpt `json:"search_excerpt"`
 	Attachments   []renderAttachment   `json:"attachments"`
@@ -288,6 +290,14 @@ func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 			case "normal", "":
 			default:
 				fmt.Fprintf(&text, " · priority %q", utf8Excerpt(singleLine(message.Priority), 64))
+			}
+			if message.ReplyBy != nil {
+				for _, state := range message.ReadState {
+					if state.MemberID == p.SelfMemberID && state.OwesReply {
+						fmt.Fprintf(&text, " · Reply by %s", landingTimeLabel(*message.ReplyBy, message.Created.Format(time.RFC3339Nano)))
+						break
+					}
+				}
 			}
 			if message.ReplyID != "" {
 				fmt.Fprintf(&text, " · re %s", message.ReplyID)

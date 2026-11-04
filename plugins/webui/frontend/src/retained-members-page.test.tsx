@@ -13,7 +13,7 @@ const owner: Member = {id:"owner",display_name:"Owner",kind:"human",avatar_seed:
 const removed: Member = {...owner,id:"removed",kind:"agent",display_name:"RemovedRecipient",membership:"dismissed",presence:"offline"};
 // Canonical Message.Document() shape after send -> dismiss: retained receipt,
 // but the dismissed member is absent from the actual fresh snapshot's members.
-const message: Message = {id:"msg_retained",accepted_sequence:6,sender_member_id:owner.id,channel_id:"chn_room",recipient_member_ids:[removed.id],content:{format:"text/plain",text:"Retained receipt"},priority:"normal",created_at:at,reply_by:null,read_state:[{member_id:removed.id,seen_at:null,replied_at:null,reply_state:null}]};
+const message: Message = {id:"msg_retained",accepted_sequence:6,sender_member_id:owner.id,channel_id:"chn_room",recipient_member_ids:[removed.id],content:{format:"text/plain",text:"Retained receipt"},priority:"normal",created_at:at,reply_by:null,read_state:[{member_id:removed.id,owes_reply: true, seen_at:null,replied_at:null,reply_state:null}]};
 let host: HTMLDivElement, root: Root, controller: RoomController, state: RoomView;
 let notify: (state: RoomView) => void;
 function snapshot(): RoomSnapshot { return {project:{project_id:"prj_test"},through_sequence:6,members:[owner],channels:[{id:"chn_room",kind:"room",name:"room",global:true,status:"active",revision:1,created_at:at,updated_at:at}],cohorts:[],instructions:[],room_instructions:{room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},caller:{role:"operator",member_id:owner.id},live:{members:[owner],runtime:{state:"ready"}}}; }

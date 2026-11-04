@@ -180,7 +180,7 @@ describe("PAGESCALE bounded conversations and incremental inbox", () => {
     const transport = new FakeTransport(); transport.responses = [snapshot(1), range(1,1)];
     const controller = new RoomController(transport); await controller.start(); await settle();
     const source = transport.sources[0]; source.onopen?.(); source.emit("live.snapshot",live());
-    const unread = {...page(2).messages[0], recipient_member_ids:["mem_human"], read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+    const unread = {...page(2).messages[0], recipient_member_ids:["mem_human"], read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
     transport.messageReads.set("msg_2",[unread]);
     source.emit("durable.event",{sequence:2,event_type:"message.accepted",resource_type:"message",resource_id:"msg_2"});
     transport.runTimer(transport.timers.length-1); await settle();
@@ -249,7 +249,7 @@ describe("PAGESCALE bounded conversations and incremental inbox", () => {
     const transport=new FakeTransport(),pending=deferred<InboxPage>();transport.responses=[snapshot(1),range(1,1)];transport.inboxResponses=[pending.promise];
     const controller=new RoomController(transport);await controller.start();
     const source=transport.sources[0];source.emit("live.snapshot",live());
-    const found={...page(2).messages[0],recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+    const found={...page(2).messages[0],recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
     transport.messageReads.set(found.id,[found]);source.emit("durable.event",{sequence:2,event_type:"message.accepted",resource_type:"message",resource_id:found.id});
     transport.runTimer(transport.timers.length-1);await settle();
     pending.resolve(inbox());await settle();expect(controller.current().inbox?.unreadTotal).toBe(1);
@@ -292,7 +292,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
 
  it("does not let a stale unread fetch undo another-tab Seen outside the channel window",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(10),raceRange(1,10)];
-  const unread={...page(50).messages[0],channel_id:"chn_build",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+  const unread={...page(50).messages[0],channel_id:"chn_build",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
   t.inboxResponses=[inbox({messages:[unread]})];const c=new RoomController(t);await c.start();await settle();
   const source=t.sources[0];source.emit("live.snapshot",live());const stale=deferred<Message>();
   t.messageReads.set(unread.id,[stale.promise,{...unread,read_state:[{...unread.read_state[0],seen_at:"2026-01-01T00:01:00Z"}]}]);
@@ -303,7 +303,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
  });
 
  it("does not schedule a second full inbox scan when initial presentation waits for it",async()=>{
-  const t=new FakeTransport();const unread={...page(1).messages[0],recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+  const t=new FakeTransport();const unread={...page(1).messages[0],recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
   t.responses=[snapshot(1),{messages:[unread],has_more:false}];const initial=deferred<InboxPage>();t.inboxResponses=[initial.promise,inbox({messages:[unread]})];
   const c=new RoomController(t);await c.start();c.enterUnreadChannel("chn_global");
   const marking=c.markPresentedSeen([unread.id]);initial.resolve(inbox({messages:[unread]}));await marking;await settle();
@@ -345,7 +345,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   expect(c.current().messages.at(-1)?.id).toBe("msg_399");expect(c.current().hasNewer).toBe(false);c.stop();
  });
  it("does not restore local Seen after the message leaves the window during an earlier read",async()=>{
-  const t=new FakeTransport();const unread={...page(700).messages[0],sender_member_id:"peer",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+  const t=new FakeTransport();const unread={...page(700).messages[0],sender_member_id:"peer",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
   t.responses=[snapshot(700),{...raceRange(401,700,true),messages:[...raceRange(401,699).messages,unread]},raceRange(361,400,true)];t.inboxResponses=[inbox({messages:[unread]})];
   const c=new RoomController(t);await c.start();await settle();const source=t.sources[0];source.emit("live.snapshot",live());
   const stale=deferred<Message>();t.messageReads.set(unread.id,[stale.promise]);
@@ -356,7 +356,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
  });
  it("does not restore Seen from a delayed announcement read outside the channel window",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(10),raceRange(1,10)];const c=new RoomController(t);await c.start();await settle();
-  const unread={...page(50).messages[0],channel_id:"chn_build",sender_member_id:"peer",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+  const unread={...page(50).messages[0],channel_id:"chn_build",sender_member_id:"peer",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
   const source=t.sources[0];source.emit("live.snapshot",live());const stale=deferred<Message>();
   t.messageReads.set(unread.id,[stale.promise,{...unread,read_state:[{...unread.read_state[0],seen_at:"2026-01-01T00:01:00Z"}]}]);
   source.emit("durable.event",{sequence:50,event_type:"message.accepted",resource_type:"message",resource_id:unread.id});t.runTimer(t.timers.length-1);
@@ -1138,15 +1138,15 @@ describe("canonical member updates and view-scoped submission",()=>{
 describe("seen read state",()=>{
   const at="2026-01-01T00:00:00Z";
   it("keeps the first seen time when a later read lacks it, and never lets unread replace a final state",()=>{
-    const merged=mergeReadState([{member_id:"a", seen_at: at, reply_state: null, replied_at: null},{member_id:"b", seen_at: at, reply_state: null, replied_at: null}],
-      [{member_id:"a", seen_at: null, reply_state: null, replied_at: null},{member_id:"b", seen_at: null, reply_state: null, replied_at: null}]);
-    expect(merged).toEqual([{member_id:"a", seen_at: at, reply_state: null, replied_at: null},{member_id:"b", seen_at: at, reply_state: null, replied_at: null}]);
+    const merged=mergeReadState([{member_id:"a", owes_reply: true, seen_at: at, reply_state: null, replied_at: null},{member_id:"b", owes_reply: true, seen_at: at, reply_state: null, replied_at: null}],
+      [{member_id:"a", owes_reply: true, seen_at: null, reply_state: null, replied_at: null},{member_id:"b", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}]);
+    expect(merged).toEqual([{member_id:"a", owes_reply: true, seen_at: at, reply_state: null, replied_at: null},{member_id:"b", owes_reply: true, seen_at: at, reply_state: null, replied_at: null}]);
   });
   it("takes a newly reported seen time and keeps it through Seen write",()=>{
-    const seen=mergeReadState([{member_id:"a", seen_at: null, reply_state: null, replied_at: null}],[{member_id:"a", seen_at: at, reply_state: null, replied_at: null}]);
-    expect(seen).toEqual([{member_id:"a", seen_at: at, reply_state: null, replied_at: null}]);
-    expect(mergeReadState(seen,[{member_id:"a", seen_at: "2026-01-01T00:01:00Z", reply_state: null, replied_at: null}]))
-      .toEqual([{member_id:"a", seen_at: at, reply_state: null, replied_at: null}]);
+    const seen=mergeReadState([{member_id:"a", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}],[{member_id:"a", owes_reply: true, seen_at: at, reply_state: null, replied_at: null}]);
+    expect(seen).toEqual([{member_id:"a", owes_reply: true, seen_at: at, reply_state: null, replied_at: null}]);
+    expect(mergeReadState(seen,[{member_id:"a", owes_reply: true, seen_at: "2026-01-01T00:01:00Z", reply_state: null, replied_at: null}]))
+      .toEqual([{member_id:"a", owes_reply: true, seen_at: at, reply_state: null, replied_at: null}]);
   });
 });
 
@@ -1197,7 +1197,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
 
   const tracked=(id:string,sequence:number,states:Array<[string,"unseen"|"seen"]>,channel="chn_global"):Message=>({id,accepted_sequence:sequence,sender_member_id:"mem_agent",channel_id:channel,
     recipient_member_ids:states.map(([member])=>member),content:{format:"text/plain",text:id},priority:"normal",created_at:at,
-    read_state:states.map(([member_id,state])=>({member_id,seen_at:state==="seen"?at:null,reply_state:null,replied_at:null}))});
+    read_state:states.map(([member_id,state])=>({member_id,owes_reply:false,seen_at:state==="seen"?at:null,reply_state:null,replied_at:null}))});
   const history=(...messages:Message[]):MessagePage=>({messages,has_more:false});
   const readUpdate=(sequence:number,id:string)=>({sequence,event_type:"message.read_state.updated",committed_at:at,actor_role:"agent",resource_type:"message",resource_id:id});
   const readers=(controller:RoomController,id:string)=>readReceipts(controller.current().messages.find(m=>m.id===id)!).seen.map(item=>item.member_id);
@@ -1861,7 +1861,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
   it("an Seen write keeps an earlier seen time and takes one the core reports",async()=>{
     const transport=new FakeTransport();
     const seenBefore={...tracked("msg_a",1,[["mem_human","unseen"]])};
-    seenBefore.read_state=[{member_id:"mem_human", seen_at: "2026-01-01T00:00:01Z", reply_state: null, replied_at: null}];
+    seenBefore.read_state=[{member_id:"mem_human", owes_reply: true, seen_at: "2026-01-01T00:00:01Z", reply_state: null, replied_at: null}];
     transport.responses=[snapshot(5),history(seenBefore,tracked("msg_b",2,[["mem_human","unseen"]]))];
     // The real core also returns msg_a's earlier seen time; leaving it out of
     // this answer checks the merge keeps the time the view already had. For
@@ -1870,8 +1870,8 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     const controller=new RoomController(transport);await controller.start();
     await controller.markPresentedSeen(["msg_a","msg_b"]);
     const entry=(id:string)=>controller.current().messages.find(m=>m.id===id)!.read_state![0];
-    expect(entry("msg_a")).toEqual({member_id:"mem_human", seen_at: "2026-01-01T00:00:01Z", reply_state: null, replied_at: null});
-    expect(entry("msg_b")).toEqual({member_id:"mem_human", seen_at: "2026-01-01T00:00:09Z", reply_state: null, replied_at: null});
+    expect(entry("msg_a")).toEqual({member_id:"mem_human", owes_reply: true, seen_at: "2026-01-01T00:00:01Z", reply_state: null, replied_at: null});
+    expect(entry("msg_b")).toEqual({member_id:"mem_human", owes_reply: false, seen_at: "2026-01-01T00:00:09Z", reply_state: null, replied_at: null});
   });
 
   it("marks Seen only for presented unread entries of the open channel, in batches of at most 100, without recording a use",async()=>{

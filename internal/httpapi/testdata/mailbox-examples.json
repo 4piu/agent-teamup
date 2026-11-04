@@ -37,12 +37,14 @@
       "read_state": [
         {
           "member_id": "mem_00000000000000000000000002",
+          "owes_reply": false,
           "replied_at": null,
           "reply_state": null,
           "seen_at": null
         },
         {
           "member_id": "mem_00000000000000000000000003",
+          "owes_reply": false,
           "replied_at": null,
           "reply_state": null,
           "seen_at": null

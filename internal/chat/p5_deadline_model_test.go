@@ -40,6 +40,8 @@ func TestP5DeadlineModel(t *testing.T) {
 			withdrawn := seed%6 == 0
 			if withdrawn {
 				req.QuestionBatch = sampleBatch(ids[0])
+			} else {
+				req.ReplyFromMemberIDs = ids
 			}
 			sent, err := room.repo.SendMessage(room.ctx, ActorFromSession(sender.Issued.Session), req)
 			if err != nil {

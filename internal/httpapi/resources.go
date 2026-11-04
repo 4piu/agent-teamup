@@ -466,14 +466,15 @@ func (value *messagePriority) UnmarshalJSON(data []byte) error {
 }
 
 type messageCreateRequest struct {
-	ChannelID          string          `json:"channel_id"`
-	RecipientMemberIDs []string        `json:"recipient_member_ids"`
-	SelectorProvenance json.RawMessage `json:"selector_provenance,omitempty"`
-	Priority           messagePriority `json:"priority"`
-	Content            contentRequest  `json:"content"`
-	ReplyToMessageID   string          `json:"reply_to_message_id,omitempty"`
-	ReplyBy            *string         `json:"reply_by,omitempty"`
-	ReplyWithinMS      *replyWithinMS  `json:"reply_within_ms,omitempty"`
+	ReplyFromMemberIDs messagewire.ReplyFromIDs `json:"reply_from_member_ids,omitempty"`
+	ChannelID          string                   `json:"channel_id"`
+	RecipientMemberIDs []string                 `json:"recipient_member_ids"`
+	SelectorProvenance json.RawMessage          `json:"selector_provenance,omitempty"`
+	Priority           messagePriority          `json:"priority"`
+	Content            contentRequest           `json:"content"`
+	ReplyToMessageID   string                   `json:"reply_to_message_id,omitempty"`
+	ReplyBy            *string                  `json:"reply_by,omitempty"`
+	ReplyWithinMS      *replyWithinMS           `json:"reply_within_ms,omitempty"`
 	// QuestionBatch is decoded strictly by chat.ParseQuestionBatch.
 	QuestionBatch json.RawMessage `json:"question_batch,omitempty"`
 	// Mentions is decoded strictly by chat.ParseMentions.
@@ -564,7 +565,7 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
 		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
-		ReplyBy: body.ReplyBy, ReplyWithinMS: replyWithin(body.ReplyWithinMS),
+		ReplyBy: body.ReplyBy, ReplyFromMemberIDs: body.ReplyFromMemberIDs, ReplyWithinMS: replyWithin(body.ReplyWithinMS),
 		SelectorProvenance: body.SelectorProvenance, QuestionBatch: batch, Mentions: mentions,
 	})
 	if err != nil {

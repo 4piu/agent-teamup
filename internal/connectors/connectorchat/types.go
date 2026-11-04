@@ -4,6 +4,7 @@
 package connectorchat
 
 import (
+	"github.com/4piu/agent-teamup/internal/messagewire"
 	"time"
 )
 
@@ -74,16 +75,17 @@ type HistoryRequest struct {
 }
 
 type SendRequest struct {
-	IdempotencyKey     string              `json:"idempotency_key" jsonschema:"caller-chosen operation ID; reuse this exact value when retrying an uncertain tool call"`
-	ChannelID          string              `json:"channel_id"`
-	RecipientMemberIDs []string            `json:"recipient_member_ids"`
-	Text               string              `json:"text"`
-	Format             string              `json:"format,omitempty" jsonschema:"text/markdown or text/plain; defaults to text/markdown"`
-	Priority           string              `json:"priority,omitempty" jsonschema:"urgent, normal or low; defaults to normal. mail lands with the recipient's next batch"`
-	ReplyToMessageID   string              `json:"reply_to_message_id,omitempty" jsonschema:"optional message ID to reply to; recipients and channel remain explicit"`
-	ReplyBy            *string             `json:"reply_by,omitempty" jsonschema:"optional RFC 3339 reply deadline"`
-	ReplyWithinMS      *int64              `json:"reply_within_ms,omitempty" jsonschema:"optional positive reply deadline duration in milliseconds"`
-	AttachmentPaths    []string            `json:"attachment_paths,omitempty" jsonschema:"optional absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments; a refusal names the limit. A retry with the same idempotency_key must attach the same unchanged files"`
-	QuestionBatch      *QuestionBatchInput `json:"question_batch,omitempty" jsonschema:"optional questions for one recipient, answered all at once with question_batch_submit; the questions share max_message_bytes with the text"`
-	Mentions           MentionInputs       `json:"mentions,omitempty" jsonschema:"optional mentions: for each @member or #channel you address or refer to in text, the mention's exact text and the member_id or channel_id it names, plus occurrence when the same text appears more than once"`
+	ReplyFromMemberIDs messagewire.ReplyFromIDs `json:"reply_from_member_ids,omitempty" jsonschema:"optional recipient member IDs who owe the reply; requires reply_by or reply_within_ms; name them for a deadline with several recipients"`
+	IdempotencyKey     string                   `json:"idempotency_key" jsonschema:"caller-chosen operation ID; reuse this exact value when retrying an uncertain tool call"`
+	ChannelID          string                   `json:"channel_id"`
+	RecipientMemberIDs []string                 `json:"recipient_member_ids"`
+	Text               string                   `json:"text"`
+	Format             string                   `json:"format,omitempty" jsonschema:"text/markdown or text/plain; defaults to text/markdown"`
+	Priority           string                   `json:"priority,omitempty" jsonschema:"urgent, normal or low; defaults to normal. mail lands with the recipient's next batch"`
+	ReplyToMessageID   string                   `json:"reply_to_message_id,omitempty" jsonschema:"optional message ID to reply to; recipients and channel remain explicit"`
+	ReplyBy            *string                  `json:"reply_by,omitempty" jsonschema:"optional RFC 3339 reply deadline"`
+	ReplyWithinMS      *int64                   `json:"reply_within_ms,omitempty" jsonschema:"optional positive reply deadline duration in milliseconds"`
+	AttachmentPaths    []string                 `json:"attachment_paths,omitempty" jsonschema:"optional absolute paths of files to attach, in order; text may then be empty. Each file is at most the project's max_attachment_bytes and a message carries at most max_message_attachments; a refusal names the limit. A retry with the same idempotency_key must attach the same unchanged files"`
+	QuestionBatch      *QuestionBatchInput      `json:"question_batch,omitempty" jsonschema:"optional questions for one recipient, answered all at once with question_batch_submit; the questions share max_message_bytes with the text"`
+	Mentions           MentionInputs            `json:"mentions,omitempty" jsonschema:"optional mentions: for each @member or #channel you address or refer to in text, the mention's exact text and the member_id or channel_id it names, plus occurrence when the same text appears more than once"`
 }

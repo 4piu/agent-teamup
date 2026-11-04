@@ -73,8 +73,8 @@ describe("message priority and canonical recipients",()=>{
   it("projects Seen from receipts, with no stored delivery or acknowledgment state",()=>{
     const message:Message={id:"msg_s",accepted_sequence:1,sender_member_id:"human_self",channel_id:"chn_global",recipient_member_ids:["a","b"],
       content:{format:"text/plain",text:"hi"},priority:"normal",created_at:now,read_state:[
-        {member_id:"a",seen_at:now,reply_state:null,replied_at:null},
-        {member_id:"b",seen_at:null,reply_state:null,replied_at:null}]};
+        {member_id:"a",owes_reply: true, seen_at:now,reply_state:null,replied_at:null},
+        {member_id:"b",owes_reply: true, seen_at:null,reply_state:null,replied_at:null}]};
     expect(readReceipts(message).seen.map(item=>item.member_id)).toEqual(["a"]);
     expect(readReceipts({...message,read_state:null})).toEqual({seen:[]});
     expect(unreadFor(message,"a")).toBe(false);

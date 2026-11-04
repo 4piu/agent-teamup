@@ -90,6 +90,9 @@ func EncodeSend(input SendRequest) ([]byte, string, error) {
 	if input.ReplyToMessageID != "" {
 		request["reply_to_message_id"] = input.ReplyToMessageID
 	}
+	if input.ReplyFromMemberIDs != nil {
+		request["reply_from_member_ids"] = input.ReplyFromMemberIDs
+	}
 	if input.ReplyBy != nil {
 		request["reply_by"] = input.ReplyBy
 	}

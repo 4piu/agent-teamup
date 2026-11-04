@@ -42,6 +42,7 @@ const (
 )
 
 type ReadState struct {
+	OwesReply  bool    `json:"owes_reply"`
 	MemberID   string  `json:"member_id"`
 	SeenAt     *string `json:"seen_at"`
 	RepliedAt  *string `json:"replied_at"`

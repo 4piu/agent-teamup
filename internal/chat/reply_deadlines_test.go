@@ -71,6 +71,7 @@ func TestReplyDeadlineAppliesOnlyToAgentRecipients(t *testing.T) {
 	recipient := mustAttachAgent(t, room, "reply-agent-recipient")
 	within := int64(1)
 	req := basicMessageRequest(room, "reply-agent-only", []string{recipient.Member.ID, room.boot.Human.ID})
+	req.ReplyFromMemberIDs = req.RecipientIDs
 	req.ReplyWithinMS = &within
 	sent, err := room.repo.SendMessage(room.ctx, ActorFromSession(sender.Issued.Session), req)
 	if err != nil {
@@ -123,6 +124,7 @@ func TestReplyDeadlineVolume200ByThree(t *testing.T) {
 	within := int64(1)
 	for i := 0; i < 200; i++ {
 		req := basicMessageRequest(room, fmt.Sprintf("volume-%03d", i), recipients)
+		req.ReplyFromMemberIDs = recipients
 		req.ReplyWithinMS = &within
 		if _, err := room.repo.SendMessage(room.ctx, ActorFromSession(sender.Issued.Session), req); err != nil {
 			t.Fatal(err)

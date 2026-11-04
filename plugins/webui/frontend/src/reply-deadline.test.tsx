@@ -16,8 +16,8 @@ const message: Message = {
   recipient_member_ids: ["late", "done"], content: {format: "text/plain", text: "Return the result"},
   priority: "normal", reply_to_message_id: null, created_at: "2026-10-24T08:30:00Z", reply_by: "2026-10-24T09:00:00Z",
   read_state: [
-    {member_id: "late", reply_state: "notified", replied_at: null, seen_at: "2026-10-24T08:40:00Z"},
-    {member_id: "done", reply_state: "replied", replied_at: "2026-10-24T08:50:00Z", seen_at: "2026-10-24T08:41:00Z"},
+    {member_id: "late", owes_reply:true, reply_state: "notified", replied_at: null, seen_at: "2026-10-24T08:40:00Z"},
+    {member_id: "done", owes_reply:true, reply_state: "replied", replied_at: "2026-10-24T08:50:00Z", seen_at: "2026-10-24T08:41:00Z"},
   ],
 };
 
@@ -48,8 +48,8 @@ describe("reply deadline presentation", () => {
 
   it("shows deadline state only for agent recipients in a mixed audience", () => {
     const mixed = {...message, recipient_member_ids: ["person", "late"], read_state: [
-      {member_id: "person", reply_state: "notified", replied_at: null, seen_at: null},
-      {member_id: "late", reply_state: "notified", replied_at: null, seen_at: null},
+      {member_id: "person", owes_reply:true, reply_state: "notified", replied_at: null, seen_at: null},
+      {member_id: "late", owes_reply:true, reply_state: "notified", replied_at: null, seen_at: null},
     ]} satisfies Message;
     const members = new Map([
       ["person", {display_name: "Human recipient", kind: "human"}],
@@ -62,7 +62,7 @@ describe("reply deadline presentation", () => {
   });
 
   it("shows Sent for unseen recipients until the room reports a deadline action", () => {
-    const timed = {...message, read_state: [{member_id: "late", seen_at: null, reply_state: null, replied_at: null}]} satisfies Message;
+    const timed = {...message, read_state: [{member_id: "late", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}]} satisfies Message;
     const members = new Map([["late", {kind: "agent", display_name: "Late recipient"}]]) as never;
     expect(renderToStaticMarkup(<ReadReceipts message={timed} memberByID={members} />)).toContain('aria-label="Sent; show who"');
     expect(recipientLabel(timed.read_state[0], {dismissed: false, kind: "agent", isSender: false, withdrawn: false})).toEqual({main: "Sent"});
@@ -72,7 +72,7 @@ describe("reply deadline presentation", () => {
     vi.useFakeTimers();
     vi.setSystemTime("2026-10-24T08:59:59Z");
     actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
-    const timed = {...message, recipient_member_ids: ["late"], read_state: [{member_id: "late", seen_at: null, reply_state: null, replied_at: null}]} satisfies Message;
+    const timed = {...message, recipient_member_ids: ["late"], read_state: [{member_id: "late", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}]} satisfies Message;
     const host = document.createElement("div"); document.body.append(host);
     const root = createRoot(host);
     const members = new Map([["late", {kind: "agent", display_name: "Late recipient"}]]) as never;

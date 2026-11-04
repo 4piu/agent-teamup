@@ -27,7 +27,7 @@ func (value Message) Document() messagewire.Message {
 	if value.ReadState != nil {
 		states = make([]messagewire.ReadState, 0, len(value.ReadState))
 		for _, state := range value.ReadState {
-			entry := messagewire.ReadState{MemberID: state.MemberID, SeenAt: documentTime(state.SeenAt), RepliedAt: documentTime(state.RepliedAt)}
+			entry := messagewire.ReadState{MemberID: state.MemberID, OwesReply: state.OwesReply, SeenAt: documentTime(state.SeenAt), RepliedAt: documentTime(state.RepliedAt)}
 			if state.ReplyState != "" {
 				value := state.ReplyState
 				entry.ReplyState = &value

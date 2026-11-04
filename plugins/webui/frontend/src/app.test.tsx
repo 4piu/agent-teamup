@@ -105,7 +105,7 @@ describe("room shell", () => {
         caller: {role: "operator"}, live: {members: [], runtime: {state: "ready"}}
       },
       messages: [{id: "msg_x", accepted_sequence: 1, sender_member_id: "mem_x", channel_id: "chn_global", recipient_member_ids: ["mem_x"], content: {format: "text/markdown", text: hostile}, priority: "normal", created_at: "2026-01-01T00:00:00Z",
-        read_state: [{member_id: "mem_x", seen_at: "2026-01-01T00:00:01Z", reply_state: null, replied_at: null}]}],
+        read_state: [{member_id: "mem_x", owes_reply: true, seen_at: "2026-01-01T00:00:01Z", reply_state: null, replied_at: null}]}],
       inbox: {unreadTotal: 1, unreadPriority: 0, byChannel: {}}
     };
     const controller = {current: () => state, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
@@ -131,10 +131,10 @@ describe("room shell", () => {
         cohorts: [], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "mem_owner"}, live: {members, runtime: {state: "ready"}}},
       inbox: {unreadTotal: 3, unreadPriority: 0, byChannel: {chn_global: 3}},
       messages: [
-        message("msg_group", 1, [{member_id: "mem_ada", seen_at: now, reply_state: null, replied_at: null}, {member_id: "mem_bob", seen_at: null, reply_state: null, replied_at: null},
-          {member_id: "mem_cyd", seen_at: null, reply_state: null, replied_at: null}, {member_id: "mem_dee", seen_at: now, reply_state: null, replied_at: null}]),
+        message("msg_group", 1, [{member_id: "mem_ada", owes_reply: true, seen_at: now, reply_state: null, replied_at: null}, {member_id: "mem_bob", owes_reply: true, seen_at: null, reply_state: null, replied_at: null},
+          {member_id: "mem_cyd", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}, {member_id: "mem_dee", owes_reply: true, seen_at: now, reply_state: null, replied_at: null}]),
         message("msg_untracked", 2, null),
-        {...message("msg_unread", 3, [{member_id: "mem_owner", seen_at: null, reply_state: null, replied_at: null}]), sender_member_id: "mem_ada", recipient_member_ids: ["mem_owner"], priority: "low"}
+        {...message("msg_unread", 3, [{member_id: "mem_owner", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}]), sender_member_id: "mem_ada", recipient_member_ids: ["mem_owner"], priority: "low"}
       ]};
     const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<TestApp controller={controller} />);
@@ -165,7 +165,7 @@ describe("room shell", () => {
     const now = "2026-01-01T00:00:00Z";
     const mail: Message = {id: "msg_mail", accepted_sequence: 1, sender_member_id: "mem_system", sender_label: "Teamup", channel_id: "chn_mail", recipient_member_ids: ["mem_owner"],
       priority: "normal", content: {format: "text/plain", text: "Your message was withdrawn."}, created_at: now, regarding_message_id: "msg_original",
-      read_state: [{member_id: "mem_owner", seen_at: null, reply_state: null, replied_at: null}]};
+      read_state: [{member_id: "mem_owner", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}]};
     const view: RoomView = {connection: "connected", selectedChannelID: "chn_mail", hasMore: false, loadingOlder: false, messages: [mail],
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members: [],
         channels: [{kind: "private_mail", id: "chn_mail", name: "mail_mem_owner", global: false, status: "active", revision: 1, created_at: now, updated_at: now},
