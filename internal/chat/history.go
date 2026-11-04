@@ -122,6 +122,75 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 		}
 	}
 
+	query, args := historyQuerySQL(filter, expression)
+	rows, err := database.QueryContext(ctx, query, args...)
+	if err != nil {
+		return MessagePage{}, fmt.Errorf("list message history: %w", err)
+	}
+	var messages []Message
+	for rows.Next() {
+		message, err := scanMessage(rows)
+		if err != nil {
+			rows.Close()
+			return MessagePage{}, err
+		}
+		messages = append(messages, message)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return MessagePage{}, fmt.Errorf("iterate message history: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return MessagePage{}, fmt.Errorf("close message history rows: %w", err)
+	}
+	hasMore := len(messages) > filter.Limit
+	if hasMore {
+		messages = messages[:filter.Limit]
+	}
+	if filter.AtOrBeforeSequence != nil {
+		slices.Reverse(messages)
+	}
+	for _, hook := range afterEnvelope {
+		if hook != nil {
+			hook()
+		}
+	}
+	for index := range messages {
+		recipients, err := loadMessageRecipients(ctx, database, messages[index].ID)
+		if err != nil {
+			return MessagePage{}, err
+		}
+		messages[index].RecipientIDs = recipients
+		if messages[index].Attachments, err = loadMessageAttachments(ctx, database, messages[index].ID); err != nil {
+			return MessagePage{}, err
+		}
+		if messages[index].ReadState, err = loadReadState(ctx, database, messages[index].ID); err != nil {
+			return MessagePage{}, err
+		}
+		if messages[index].Reactions, err = loadMessageReactions(ctx, database, messages[index].ID, filter.Viewer.MemberID); err != nil {
+			return MessagePage{}, err
+		}
+		if messages[index].QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messages[index].ID); err != nil {
+			return MessagePage{}, err
+		}
+		if messages[index].Mentions, err = loadMessageMentions(ctx, database, messages[index].ID); err != nil {
+			return MessagePage{}, err
+		}
+	}
+	page := MessagePage{Messages: messages, NextAfterSequence: filter.AfterSequence, HasMore: hasMore}
+	if filter.AtOrBeforeSequence != nil {
+		if hasMore && len(messages) > 0 {
+			next := messages[0].AcceptedSequence - 1
+			page.NextAtOrBeforeSequence = &next
+		}
+	} else if len(messages) > 0 {
+		page.NextAfterSequence = messages[len(messages)-1].AcceptedSequence
+	}
+	return page, nil
+}
+
+// historyQuerySQL is the page query and its arguments for a validated filter.
+func historyQuerySQL(filter MessageFilter, expression string) (string, []any) {
 	// One index drives the walk (room.md R-13), so a page costs the matches it
 	// walks and not the room's history. Every other filter stays a predicate.
 	driver := historyDriver(filter, expression)
@@ -189,75 +258,12 @@ SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_i
 		args = append(args, expression)
 	}
 	if filter.AtOrBeforeSequence != nil {
-		query += " ORDER BY " + driver.sequence + " DESC, m.message_id DESC LIMIT ?"
+		query += " ORDER BY " + driver.sequence + " DESC LIMIT ?"
 	} else {
-		query += " ORDER BY " + driver.sequence + ", m.message_id LIMIT ?"
+		query += " ORDER BY " + driver.sequence + " LIMIT ?"
 	}
 	args = append(args, filter.Limit+1)
-	rows, err := database.QueryContext(ctx, query, args...)
-	if err != nil {
-		return MessagePage{}, fmt.Errorf("list message history: %w", err)
-	}
-	var messages []Message
-	for rows.Next() {
-		message, err := scanMessage(rows)
-		if err != nil {
-			rows.Close()
-			return MessagePage{}, err
-		}
-		messages = append(messages, message)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return MessagePage{}, fmt.Errorf("iterate message history: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return MessagePage{}, fmt.Errorf("close message history rows: %w", err)
-	}
-	hasMore := len(messages) > filter.Limit
-	if hasMore {
-		messages = messages[:filter.Limit]
-	}
-	if filter.AtOrBeforeSequence != nil {
-		slices.Reverse(messages)
-	}
-	for _, hook := range afterEnvelope {
-		if hook != nil {
-			hook()
-		}
-	}
-	for index := range messages {
-		recipients, err := loadMessageRecipients(ctx, database, messages[index].ID)
-		if err != nil {
-			return MessagePage{}, err
-		}
-		messages[index].RecipientIDs = recipients
-		if messages[index].Attachments, err = loadMessageAttachments(ctx, database, messages[index].ID); err != nil {
-			return MessagePage{}, err
-		}
-		if messages[index].ReadState, err = loadReadState(ctx, database, messages[index].ID); err != nil {
-			return MessagePage{}, err
-		}
-		if messages[index].Reactions, err = loadMessageReactions(ctx, database, messages[index].ID, filter.Viewer.MemberID); err != nil {
-			return MessagePage{}, err
-		}
-		if messages[index].QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messages[index].ID); err != nil {
-			return MessagePage{}, err
-		}
-		if messages[index].Mentions, err = loadMessageMentions(ctx, database, messages[index].ID); err != nil {
-			return MessagePage{}, err
-		}
-	}
-	page := MessagePage{Messages: messages, NextAfterSequence: filter.AfterSequence, HasMore: hasMore}
-	if filter.AtOrBeforeSequence != nil {
-		if hasMore && len(messages) > 0 {
-			next := messages[0].AcceptedSequence - 1
-			page.NextAtOrBeforeSequence = &next
-		}
-	} else if len(messages) > 0 {
-		page.NextAfterSequence = messages[len(messages)-1].AcceptedSequence
-	}
-	return page, nil
+	return query, args
 }
 
 // historyQuery is the driving side of a history walk: the FROM clause, the

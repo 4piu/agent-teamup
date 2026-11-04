@@ -1,0 +1,387 @@
+package chat
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
+)
+
+// longLeaseRoom is a room whose sessions outlive the days its tests skip.
+func longLeaseRoom(t *testing.T) *roomFixture {
+	t.Helper()
+	return newRoomFixtureWithSessions(t, Config{}, session.Config{LeaseDuration: 60 * 24 * time.Hour})
+}
+
+func countEvents(t *testing.T, room *roomFixture, eventType string) int {
+	t.Helper()
+	return queryCount(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE event_type='`+eventType+`'`)
+}
+
+// addEvents appends n room events and returns the watermark.
+func addEvents(t *testing.T, room *roomFixture, n int) int64 {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		err := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error {
+			return room.repo.appendEvent(room.ctx, tx, Actor{}, "config.changed", "room", room.repo.store.ProjectID(), nil)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, watermark, err := room.repo.PublicEventBounds(room.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return watermark
+}
+
+func TestWorkerReportAppendsStateEventOnlyOnChange(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "scaleroom-worker")
+	host, actor := installWorkerHost(t, room)
+	put := func(change func(*WorkerReport)) {
+		t.Helper()
+		report := validWorkerReport()
+		change(&report)
+		if err := room.repo.PutWorkerReport(room.ctx, actor, host, agent.Member.ID, report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := []struct {
+		name   string
+		change func(*WorkerReport)
+		want   int
+	}{
+		{"first report", func(*WorkerReport) {}, 1},
+		{"same report", func(*WorkerReport) {}, 1},
+		{"new context and quota as_of only", func(r *WorkerReport) {
+			r.Context = &WorkerContext{UsedTokens: 9999}
+			r.Quota = []WorkerQuota{{Account: "account", Figure: "50%", AsOf: testEpoch.Add(time.Hour)}}
+		}, 1},
+		{"sub-state", func(r *WorkerReport) { s := "busy"; r.SubState = &s }, 2},
+		{"state", func(r *WorkerReport) { r.SubState, r.State = nil, "stopped" }, 3},
+		{"model", func(r *WorkerReport) {
+			m := "model-b"
+			r.SubState, r.State, r.Model = nil, "stopped", &m
+		}, 4},
+		{"quota figure", func(r *WorkerReport) {
+			m := "model-b"
+			r.SubState, r.State, r.Model = nil, "stopped", &m
+			r.Quota = []WorkerQuota{{Account: "account", Figure: "60%", AsOf: testEpoch}}
+		}, 5},
+	}
+	for _, step := range steps {
+		put(step.change)
+		if got := countEvents(t, room, "worker.state"); got != step.want {
+			t.Fatalf("%s: worker.state events = %d, want %d", step.name, got, step.want)
+		}
+	}
+	member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
+	if err != nil || member.Worker == nil || member.Worker.Context == nil || member.Worker.Context.UsedTokens != 12 {
+		t.Fatalf("last report context = %#v, %v", member.Worker, err)
+	}
+	put(func(r *WorkerReport) { r.Context = &WorkerContext{UsedTokens: 77} })
+	if member, err = room.repo.GetMember(room.ctx, agent.Member.ID); err != nil || member.Worker.Context.UsedTokens != 77 {
+		t.Fatalf("context-only report was not stored: %#v, %v", member.Worker, err)
+	}
+}
+
+func TestHostReportAppendsEventOnlyWhenTheReportChanged(t *testing.T) {
+	room := newRoomFixture(t)
+	host, actor := installWorkerHost(t, room)
+	candidates := []WorkerCandidate{{Conversation: "a", Title: "A", Folder: "/a"}, {Conversation: "b", Title: "B", Folder: "/b"}}
+	put := func(folder string, candidates []WorkerCandidate) {
+		t.Helper()
+		report := CapabilityReport{DefaultFolder: folder, Adapters: []AdapterCapabilities{{Adapter: "test-adapter", Candidates: candidates}}}
+		if err := room.repo.PutHostReport(room.ctx, actor, host, report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("/f", candidates)
+	put("/f", []WorkerCandidate{candidates[1], candidates[0]})
+	if got := countEvents(t, room, "host.updated"); got != 1 {
+		t.Fatalf("reordered candidates produced %d host.updated, want 1", got)
+	}
+	put("/f", append(candidates, WorkerCandidate{Conversation: "c", Title: "C", Folder: "/c"}))
+	if got := countEvents(t, room, "host.updated"); got != 2 {
+		t.Fatalf("a new candidate produced %d host.updated, want 2", got)
+	}
+}
+
+func TestEveryDurableEventIsStoredWithAnEmptyPayload(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "scaleroom-payload")
+	mustSend(t, room, basicMessageRequest(room, "payload", []string{agent.Member.ID}))
+	if err := room.repo.AppendConfigChanged(room.ctx, "rev", []string{"settings"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if queryCount(t, room.store.DB(), `SELECT count(*) FROM durable_events`) < 3 {
+		t.Fatal("fixture wrote too few events")
+	}
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE payload_json<>'{}'`, 0)
+}
+
+func TestPruneRemovesOldEventsKeepsRecordsAndRaisesFloor(t *testing.T) {
+	room := longLeaseRoom(t)
+	agent := mustAttachAgent(t, room, "scaleroom-prune")
+	old := mustSend(t, room, basicMessageRequest(room, "old", []string{agent.Member.ID}))
+	room.clock.Advance(8 * 24 * time.Hour)
+	fresh := mustSend(t, room, basicMessageRequest(room, "fresh", []string{agent.Member.ID}))
+	if err := room.repo.Prune(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE sequence<=?`, 0, old.Message.AcceptedSequence)
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE sequence=?`, 1, fresh.Message.AcceptedSequence)
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM messages`, 2)
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM message_receipts`, 2)
+	floor, watermark, err := room.repo.PublicEventBounds(room.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newestPruned int64
+	if err := room.store.DB().QueryRow(`SELECT min(sequence)-1 FROM durable_events`).Scan(&newestPruned); err != nil {
+		t.Fatal(err)
+	}
+	if floor < old.Message.AcceptedSequence || floor > newestPruned || floor >= watermark {
+		t.Fatalf("floor = %d, oldest kept = %d, watermark = %d", floor, newestPruned+1, watermark)
+	}
+	if _, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, floor-1, 10); err == nil {
+		t.Fatal("a cursor below the floor was served")
+	}
+	if page, err := room.repo.ListPublicEvents(room.ctx, EventViewer{}, floor, 100); err != nil || len(page.Events) == 0 {
+		t.Fatalf("cursor at the floor = %+v, %v", page, err)
+	}
+}
+
+func TestPruneKeepsWhatAnOpenStreamHasNotPassed(t *testing.T) {
+	room := longLeaseRoom(t)
+	first := addEvents(t, room, 20)
+	registration, _, _, _, reset, err := room.repo.RegisterLiveCursor(room.ctx, room.operator.Handle, first-10, true)
+	if err != nil || reset {
+		t.Fatalf("register = reset %v, %v", reset, err)
+	}
+	defer room.repo.UnregisterLive(registration)
+	room.clock.Advance(8 * 24 * time.Hour)
+	addEvents(t, room, 1)
+	if err := room.repo.Prune(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE sequence>?`, 11, first-10)
+	floor, _, _ := room.repo.PublicEventBounds(room.ctx)
+	if floor != first-10 {
+		t.Fatalf("floor = %d, want the stream's position %d", floor, first-10)
+	}
+	room.repo.SetStreamPosition(registration, first)
+	if err := room.repo.Prune(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM durable_events`, 1)
+}
+
+func TestPruneKeepsTheNewestRuntimeEventOfEachService(t *testing.T) {
+	room := longLeaseRoom(t)
+	services := []string{mustGenerateID(t, "svc"), mustGenerateID(t, "svc")}
+	for round := 0; round < 3; round++ {
+		for _, service := range services {
+			err := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error {
+				return room.repo.appendEvent(room.ctx, tx, Actor{}, "service.runtime.updated", "service", service, nil)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	room.clock.Advance(8 * 24 * time.Hour)
+	addEvents(t, room, 1)
+	if err := room.repo.Prune(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, service := range services {
+		assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE event_type='service.runtime.updated' AND affected_entity_id=?`, 1, service)
+	}
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE event_type='config.changed'`, 1)
+}
+
+func TestPruneWorksInBoundedTransactions(t *testing.T) {
+	room := longLeaseRoom(t)
+	initial := queryCount(t, room.store.DB(), `SELECT count(*) FROM durable_events`)
+	addEvents(t, room, 2500)
+	room.clock.Advance(8 * 24 * time.Hour)
+	for want, left := range []int{initial + 1500, initial + 500, 0} {
+		more, err := room.repo.pruneEventsBatch(room.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := queryCount(t, room.store.DB(), `SELECT count(*) FROM durable_events`); got != left {
+			t.Fatalf("batch %d left %d events, want %d", want, got, left)
+		}
+		if more != (left > 0) {
+			t.Fatalf("batch %d more = %v", want, more)
+		}
+	}
+}
+
+func TestPruneExpiresRequestLedgersAfterTheConfiguredTime(t *testing.T) {
+	room := longLeaseRoom(t)
+	agent := mustAttachAgent(t, room, "scaleroom-ledger")
+	request := basicMessageRequest(room, "ledger-key", []string{agent.Member.ID})
+	first := mustSend(t, room, request)
+	room.clock.Advance(time.Hour)
+	if again := mustSend(t, room, request); !again.Replayed || again.Message.ID != first.Message.ID {
+		t.Fatalf("a retry within the window = %+v", again)
+	}
+	room.clock.Advance(24 * time.Hour)
+	if err := room.repo.Prune(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM idempotency_records`, 0)
+	if later := mustSend(t, room, request); later.Replayed || later.Message.ID == first.Message.ID {
+		t.Fatalf("a retry after the window = %+v", later)
+	}
+}
+
+func TestAStreamFarBehindResetsAndOneWithinTheBoundReplays(t *testing.T) {
+	room := newRoomFixture(t)
+	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.MaxReplayEvents = 100 })
+	watermark := addEvents(t, room, 150)
+	for _, test := range []struct {
+		after int64
+		reset bool
+	}{{watermark - 100, false}, {watermark - 101, true}, {0, true}} {
+		registration, _, _, cursor, reset, err := room.repo.RegisterLiveCursor(room.ctx, room.operator.Handle, test.after, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		room.repo.UnregisterLive(registration)
+		if reset != test.reset || reset && cursor != watermark {
+			t.Fatalf("after %d: reset %v cursor %d, want reset %v at %d", test.after, reset, cursor, test.reset, watermark)
+		}
+	}
+}
+
+func TestInstructionChangesReadThroughTheWatermarkAndListAllBelowTheFloor(t *testing.T) {
+	room := longLeaseRoom(t)
+	agent := mustAttachAgent(t, room, "scaleroom-instructions")
+	_, watermark, _ := room.repo.PublicEventBounds(room.ctx)
+	quiet, err := room.repo.InstructionChangesAfter(room.ctx, agent.Member.ID, 0)
+	if err != nil || quiet.ThroughSequence != watermark {
+		t.Fatalf("quiet answer = %+v (watermark %d), %v", quiet, watermark, err)
+	}
+	if len(quiet.Changed) == 0 || quiet.Changed[0].Source != "room" {
+		t.Fatalf("answer from the start = %+v", quiet)
+	}
+	next := addEvents(t, room, 1)
+	again, err := room.repo.InstructionChangesAfter(room.ctx, agent.Member.ID, quiet.ThroughSequence)
+	if err != nil || len(again.Changed) != 0 || again.ThroughSequence != next {
+		t.Fatalf("no change = %+v (watermark %d), %v", again, next, err)
+	}
+	// An old cursor below the floor lists the room instruction as it is now.
+	room.clock.Advance(8 * 24 * time.Hour)
+	addEvents(t, room, 1)
+	if err := room.repo.Prune(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	all, err := room.repo.InstructionChangesAfter(room.ctx, agent.Member.ID, 1)
+	if err != nil || len(all.Changed) == 0 || all.Changed[0].Source != "room" || all.Changed[0].Revision < 1 {
+		t.Fatalf("below the floor = %+v, %v", all, err)
+	}
+}
+
+func TestOpenDeadlineIsClearedWhenTheReceiptLeavesOpen(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	sender := mustAttachAgent(t, room, "scaleroom-asker")
+	replier := mustAttachAgent(t, room, "scaleroom-replier")
+	silent, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/local", Value: "scaleroom-silent"}, "Silent worker", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	within := int64(1000)
+	request := basicMessageRequest(room, "open-deadline", []string{replier.Member.ID, silent.ID, room.boot.Human.ID})
+	request.ReplyWithinMS = &within
+	sent, err := room.repo.SendMessage(room.ctx, ActorFromSession(sender.Issued.Session), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() int {
+		return queryCount(t, room.store.DB(), `SELECT count(*) FROM message_receipts WHERE open_reply_by_us IS NOT NULL`)
+	}
+	if got := open(); got != 2 {
+		t.Fatalf("open deadlines after send = %d, want the two agents", got)
+	}
+	reply := basicMessageRequest(room, "open-deadline-reply", []string{sender.Member.ID})
+	reply.ReplyToMessageID = sent.Message.ID
+	if _, err := room.repo.SendMessage(room.ctx, ActorFromSession(replier.Issued.Session), reply); err != nil {
+		t.Fatal(err)
+	}
+	if got := open(); got != 1 {
+		t.Fatalf("open deadlines after a reply = %d, want 1", got)
+	}
+	room.clock.Advance(time.Second)
+	if err := room.repo.ReconcileReplyDeadlines(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := open(); got != 0 {
+		t.Fatalf("open deadlines after the pass = %d, want 0", got)
+	}
+}
+
+func TestHistoryAndAttachmentQueriesWalkAnIndex(t *testing.T) {
+	room := newRoomFixture(t)
+	member := mustGenerateID(t, "mem")
+	for name, test := range map[string]struct {
+		filter MessageFilter
+		text   string
+		index  string
+	}{
+		"recipient": {MessageFilter{RecipientMemberID: member}, "", "message_recipients_member_sequence"},
+		"sender":    {MessageFilter{SenderMemberID: member}, "", "messages_by_sender_sequence"},
+		"mention":   {MessageFilter{MentionsMemberID: member}, "", "message_mentions_by_target"},
+		"involving": {MessageFilter{InvolvingMemberID: member}, "", "message_recipients_member_sequence"},
+		"search":    {MessageFilter{Text: "word"}, `"word"`, "messages_fts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			filter := test.filter
+			filter.Limit = 20
+			query, args := historyQuerySQL(filter, test.text)
+			args = append(args[:len(args):len(args)])
+			plan := explainPlan(t, room, query, args)
+			if !strings.Contains(plan, test.index) {
+				t.Fatalf("plan does not use %s:\n%s", test.index, plan)
+			}
+			for _, line := range strings.Split(plan, "\n") {
+				if strings.HasPrefix(line, "SCAN m ") || strings.HasPrefix(line, "SCAN messages ") {
+					t.Fatalf("plan scans the messages table:\n%s", plan)
+				}
+			}
+		})
+	}
+	newest := explainPlan(t, room, `SELECT a.attachment_id FROM message_attachments a INDEXED BY message_attachments_by_sequence JOIN messages m ON m.message_id=a.message_id WHERE a.removed_at_us IS NULL ORDER BY a.accepted_sequence DESC, a.attachment_id DESC LIMIT 21`, nil)
+	if strings.Contains(newest, "TEMP B-TREE") {
+		t.Fatalf("newest order sorts:\n%s", newest)
+	}
+}
+
+func explainPlan(t *testing.T, room *roomFixture, query string, args []any) string {
+	t.Helper()
+	rows, err := room.store.DB().QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, query)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, detail)
+	}
+	return strings.Join(lines, "\n")
+}
