@@ -285,14 +285,14 @@ describe("review findings: the real paths", () => {
     expect(controller.current().questionListRevision ?? 0).toBe(before);
     controller.stop();
   });
-  it("a question put to the person moves the lists once", async () => {
+  it("a question put to the person arriving as a message moves the badge, not the lists (P-6)", async () => {
     const {room, controller} = await started({[channelA]: range(1, 5)});
     const before = controller.current().questionListRevision ?? 0;
     room.channels.get(channelA)!.push({...range(6, 6)[0], question_batch: questionFor(me, "open", 6)});
     room.durable(room.through() + 5, "message.accepted", "message", "msg_chn_a_6");
     room.runTimers();
     await settle(80);
-    expect((controller.current().questionListRevision ?? 0) - before).toBe(1);
+    expect((controller.current().questionListRevision ?? 0) - before).toBe(0);
     controller.stop();
   });
   it("a successful own channel edit applies the response and reads nothing else", async () => {

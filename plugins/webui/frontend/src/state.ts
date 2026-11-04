@@ -1403,11 +1403,8 @@ export class RoomController {
       if (unreadChanged) this.scheduleUnreadRead();
       // Only an announcement with files moves the attachment lists (P-5).
       if (filesAnnounced) this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
-      // A question put to the caller moves the badge on the Questions tab and the Questions lists, once.
-      if (outcomes.some((outcome) => outcome.message?.question_batch?.answerer_member_id === memberID)) {
-        this.patch({questionListRevision: (this.state.questionListRevision ?? 0) + 1});
-        void this.refreshQuestionCount();
-      }
+      // A question put to the caller moves the badge on the Questions tab; the Questions lists follow question events, not arrivals (P-6).
+      if (outcomes.some((outcome) => outcome.message?.question_batch?.answerer_member_id === memberID)) void this.refreshQuestionCount();
     }
   }
 
