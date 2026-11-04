@@ -84,14 +84,19 @@ func TestSCALEHOSTA8ClearKeepsOtherAppsConversations(t *testing.T) {
 		if len(app.Models) == 0 {
 			t.Fatal("fixture Claude offers no models")
 		}
-		model := app.Models[0].Model
+		pick := app.Models[0]
 		for _, offered := range app.Models {
 			if offered.Model == app.DefaultModel {
-				model = offered.Model
+				pick = offered
 			}
 		}
-		t.Logf("fixture chooses listed Claude model %q (default %q)", model, app.DefaultModel)
-		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "scale-keep-claude", "args": map[string]any{"host": r.hostID, "template": "claude-worker", "folder": r.work, "model": model, "effort": nil, "display_name": "scale-keep-claude", "description": "", "autocompact": "auto"}})
+		var effort any
+		if len(pick.Efforts) > 0 {
+			effort = pick.Efforts[0]
+		}
+		model := pick.Model
+		t.Logf("fixture chooses listed Claude model %q effort=%v (default %q)", model, effort, app.DefaultModel)
+		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "scale-keep-claude", "args": map[string]any{"host": r.hostID, "template": "claude-worker", "folder": r.work, "model": model, "effort": effort, "display_name": "scale-keep-claude", "description": "", "autocompact": "auto"}})
 		var c struct {
 			MemberID string `json:"member_id"`
 			Command  p62Cmd `json:"command"`
