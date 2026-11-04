@@ -26,6 +26,7 @@ func TestLandwholeA5CopilotCapacity(t *testing.T) {
 	harness.deferDown(t, projectPath)
 	setConfigInt(t, projectPath, "normal_delay_ms", 3000)
 	setConfigInt(t, projectPath, "fetch_interval_ms", 2000)
+	setConfigInt(t, projectPath, "max_tool_result_bytes", 1<<20) // room rule: at least one whole message receipt
 	setConfigInt(t, projectPath, "max_message_bytes", 262144)
 	setConfigInt(t, projectPath, "land_message_count", 20)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
