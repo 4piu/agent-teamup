@@ -602,42 +602,47 @@ func TestA11DeadlineTimer(t *testing.T) {
 	}
 	within(t, "p95 send time", scaleP, p95(lat), 1.5)
 
-	// Reminders in the scale room: one due in 2 s, one replied, one open far away.
+	// Reminders in the scale room: a request due in 2 s gets exactly one reminder
+	// (a "Reply owed to ..." message naming it); a replied one gets none.
 	op := big.sender()
 	chn := bigInfo.Channels[3]
-	agentID := bigInfo.Agents[0]
-	due := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
-	body := func(text, replyBy string) map[string]any {
-		doc := map[string]any{"channel_id": chn, "recipient_member_ids": []string{agentID}, "content": map[string]any{"format": "text/plain", "text": text}}
-		if replyBy != "" {
-			doc["reply_by"] = replyBy
+	agentID := big.enroll("sr-a11-agent", "SR A11 Agent")
+	agentConn := big.connect("sr-a11-agent", "SR A11 Agent", nil)
+	if agentConn.Handle == "" {
+		t.Fatalf("fixture precondition: agent connection: %d %s", agentConn.Result.Status, agentConn.Result.Body)
+	}
+	dueAt := time.Now().Add(3 * time.Second).UTC().Format(time.RFC3339Nano)
+	sendDue := func(text string) string {
+		r := big.do(http.MethodPost, "/v1/messages", op, map[string]any{"channel_id": chn, "recipient_member_ids": []string{agentID},
+			"content": map[string]any{"format": "text/plain", "text": text}, "reply_by": dueAt})
+		var out struct {
+			Message struct {
+				ID string `json:"id"`
+			} `json:"message"`
 		}
-		return doc
-	}
-	r := big.do(http.MethodPost, "/v1/messages", op, body("A11 due soon", due))
-	var dueMsg struct {
-		Message struct {
-			ID string `json:"id"`
-		} `json:"message"`
-	}
-	r.decode(t, &dueMsg)
-	if r.Status != http.StatusCreated {
-		t.Fatalf("fixture precondition: send with a deadline: %d %s", r.Status, r.Body)
-	}
-	state := func(id string) string {
-		db := big.openDB("ro")
-		defer db.Close()
-		var s *string
-		_ = db.QueryRow(`SELECT reply_state FROM message_receipts WHERE message_id=? AND member_id=?`, id, agentID).Scan(&s)
-		if s == nil {
-			return ""
+		r.decode(t, &out)
+		if r.Status != http.StatusCreated || out.Message.ID == "" {
+			t.Fatalf("fixture precondition: send with a deadline: %d %s", r.Status, r.Body)
 		}
-		return *s
+		return out.Message.ID
 	}
-	big.waitFor(time.Minute, func() bool { return state(dueMsg.Message.ID) != "" }, "the reminder for a request due in 2 s")
-	time.Sleep(6 * time.Second)
-	if got := state(dueMsg.Message.ID); got != "reminded" && got != "notified" {
-		t.Errorf("the due request's receipt is %q, want reminded", got)
+	unanswered := sendDue("A11 due and unanswered")
+	answered := sendDue("A11 due and answered")
+	rep := big.do(http.MethodPost, "/v1/messages", agentConn.Handle, map[string]any{"channel_id": chn, "recipient_member_ids": []string{bigInfo.Person},
+		"content": map[string]any{"format": "text/plain", "text": "A11 reply"}, "reply_to_message_id": answered})
+	if rep.Status >= 300 {
+		t.Fatalf("fixture precondition: the agent's reply: %d %s", rep.Status, rep.Body)
+	}
+	owed := func(id string) int64 {
+		return big.dbQueryInt(`SELECT count(*) FROM messages WHERE content_text LIKE 'Reply owed to %' AND content_text LIKE '%' || ? || '%'`, id)
+	}
+	big.waitFor(time.Minute, func() bool { return owed(unanswered) >= 1 }, "the reminder for a request due in 3 s")
+	time.Sleep(8 * time.Second) // several timer turns: still one
+	if n := owed(unanswered); n != 1 {
+		t.Errorf("the unanswered request got %d reminders, want exactly 1", n)
+	}
+	if n := owed(answered); n != 0 {
+		t.Errorf("the answered request got %d reminders, want 0", n)
 	}
 }
 
