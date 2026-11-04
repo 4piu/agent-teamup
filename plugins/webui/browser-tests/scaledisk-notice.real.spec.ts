@@ -13,7 +13,7 @@ const text = "Attachments use 20 GB. Nothing is removed automatically.";
 let room: W6RealRoom;
 
 test.beforeEach(async ({}, info) => {
-  room = new W6RealRoom(`${info.project.name}-scaledisk-${info.title.slice(0, 5).replace(/\W/g, "")}`, pluginRoot);
+  room = new W6RealRoom(`sd-${info.title.replace(/\W+/g, "-").slice(-28)}`, pluginRoot);
   await room.start(pluginRoot);
   const dir = join(room.project, ".teamup", "data", "attachments");
   mkdirSync(dir, {recursive: true, mode: 0o700});
