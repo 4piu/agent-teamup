@@ -385,7 +385,7 @@ func TestA8InstructionsAfterLongAbsence(t *testing.T) {
 		t.Fatalf("fixture precondition: agent connection: %d %s", conn.Result.Status, conn.Result.Body)
 	}
 	ch := f.channelID(person)
-	if r := f.do(http.MethodPut, "/v1/room/instructions", op, map[string]any{"expected_revision": 1, "text": "A8 room instruction"}); r.Status >= 300 {
+	if r := f.do(http.MethodPut, "/v1/room/instructions", op, map[string]any{"expected_revision": f.instructionRevision(op, "/v1/room/instructions"), "text": "A8 room instruction"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: room instruction: %d %s", r.Status, r.Body)
 	}
 	other := f.do(http.MethodPost, "/v1/channels", op, map[string]any{"name": "sr-a8-channel"})
@@ -400,18 +400,7 @@ func TestA8InstructionsAfterLongAbsence(t *testing.T) {
 	if chID == "" {
 		chID = created.ID
 	}
-	var chDoc struct {
-		Channel struct {
-			Revision int64 `json:"revision"`
-		} `json:"channel"`
-		Revision int64 `json:"revision"`
-	}
-	f.do(http.MethodGet, "/v1/channels/"+chID, op, nil).decode(t, &chDoc)
-	chRev := chDoc.Channel.Revision
-	if chRev == 0 {
-		chRev = chDoc.Revision
-	}
-	if r := f.do(http.MethodPut, "/v1/channels/"+chID+"/instructions", op, map[string]any{"expected_revision": chRev, "text": "A8 channel instruction"}); r.Status >= 300 {
+	if r := f.do(http.MethodPut, "/v1/channels/"+chID+"/instructions", op, map[string]any{"expected_revision": f.instructionRevision(op, "/v1/channels/"+chID+"/instructions"), "text": "A8 channel instruction"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: channel instruction: %d %s", r.Status, r.Body)
 	}
 	_ = ch
@@ -677,7 +666,7 @@ func TestA12ChannelDelete(t *testing.T) {
 			}
 		}()
 		started := time.Now()
-		r := f.do(http.MethodPost, "/v1/channels/"+ch+":delete", op, map[string]any{"expected_revision": rev, "confirm": true})
+		r := f.do(http.MethodPost, "/v1/channels/"+ch+":delete", op, map[string]any{"expected_revision": rev})
 		d := time.Since(started)
 		close(stopSend)
 		wg.Wait()
@@ -835,4 +824,17 @@ func TestA15Settings(t *testing.T) {
 			}
 		}
 	}
+}
+
+// instructionRevision is the instruction's current revision; 0 when absent.
+func (f *fixture) instructionRevision(handle, path string) int64 {
+	f.t.Helper()
+	r := f.do(http.MethodGet, path, handle, nil)
+	var d struct {
+		Revision int64 `json:"revision"`
+	}
+	if r.Status == http.StatusOK {
+		r.decode(f.t, &d)
+	}
+	return d.Revision
 }
