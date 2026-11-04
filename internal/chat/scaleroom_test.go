@@ -664,3 +664,30 @@ func TestPruneTakesOldEventsBelowTheFloor(t *testing.T) {
 		t.Fatalf("floor = %d lowered below %d", floor, middle)
 	}
 }
+
+// A prefix of a thousand kept events (each service's newest runtime event)
+// doesn't hide the expired events behind it: they go in the same pass, which
+// still ends.
+func TestPruneReachesExpiredEventsBehindAPrefixOfKeptOnes(t *testing.T) {
+	room := longLeaseRoom(t)
+	err := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error {
+		for i := 0; i < pruneBatchRows; i++ {
+			if err := room.repo.appendEvent(room.ctx, tx, Actor{}, "service.runtime.updated", "service", fmt.Sprintf("svc_%026d", i), nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addEvents(t, room, 3)
+	room.clock.Advance(8 * 24 * time.Hour)
+	addEvents(t, room, 1)
+	if err := room.repo.Prune(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	db := room.store.DB()
+	assertCount(t, db, `SELECT count(*) FROM durable_events WHERE event_type='config.changed'`, 1)
+	assertCount(t, db, `SELECT count(*) FROM durable_events WHERE event_type='service.runtime.updated'`, pruneBatchRows)
+}

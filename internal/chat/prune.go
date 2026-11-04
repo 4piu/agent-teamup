@@ -101,12 +101,17 @@ func (r *Repository) pruneEventsBatch(ctx context.Context) (bool, error) {
 		if err != nil {
 			return err
 		}
+		const keep = `NOT (event_type='service.runtime.updated' AND sequence=(
+SELECT max(newest.sequence) FROM durable_events newest
+WHERE newest.event_type='service.runtime.updated' AND newest.affected_entity_id=durable_events.affected_entity_id))`
 		through := watermark
 		if lowest, found := r.live.lowestPosition(); found && lowest < through {
 			through = lowest
 		}
+		// Each service's newest runtime event stays however old; it is left out
+		// of the read so a prefix of kept events never hides expired ones behind it.
 		rows, err := tx.QueryContext(ctx, `SELECT sequence,committed_at_us FROM durable_events
-WHERE sequence<=? ORDER BY sequence LIMIT ?`, through, pruneBatchRows)
+WHERE sequence<=? AND `+keep+` ORDER BY sequence LIMIT ?`, through, pruneBatchRows)
 		if err != nil {
 			return fmt.Errorf("read events to prune: %w", err)
 		}
@@ -130,23 +135,14 @@ WHERE sequence<=? ORDER BY sequence LIMIT ?`, through, pruneBatchRows)
 		if taken == 0 {
 			return nil
 		}
-		const keep = `NOT (event_type='service.runtime.updated' AND sequence=(
-SELECT max(newest.sequence) FROM durable_events newest
-WHERE newest.event_type='service.runtime.updated' AND newest.affected_entity_id=durable_events.affected_entity_id))`
 		if _, err := tx.ExecContext(ctx, `DELETE FROM bridge_event_attribution WHERE event_sequence IN (
 SELECT sequence FROM durable_events WHERE sequence<=? AND `+keep+`)`, top); err != nil {
 			return fmt.Errorf("prune event attribution: %w", err)
 		}
-		result, err := tx.ExecContext(ctx, `DELETE FROM durable_events WHERE sequence<=? AND `+keep, top)
-		if err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM durable_events WHERE sequence<=? AND `+keep, top); err != nil {
 			return fmt.Errorf("prune events: %w", err)
 		}
-		// A batch that only met kept events removed nothing and ends the pass.
-		deleted, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("prune events: %w", err)
-		}
-		more = taken == pruneBatchRows && deleted > 0
+		more = taken == pruneBatchRows
 		return storage.RaiseProjectSequenceFloor(ctx, tx, top)
 	})
 	return more, err
