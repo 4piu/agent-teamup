@@ -52,6 +52,15 @@ type Settings struct {
 	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
 	ServiceChangeBurst    int64 `json:"service_change_burst"`
 	EventBatchWindowMS    int64 `json:"event_batch_window_ms"`
+	// EventRetentionMS is how long the room keeps its change log; a client
+	// away longer reloads its whole view. Applied live, from the next pruning pass.
+	EventRetentionMS int64 `json:"event_retention_ms"`
+	// MaxReplayEvents is the most changes a reconnecting client catches up on
+	// one by one. Applied live, from the next stream start.
+	MaxReplayEvents int64 `json:"max_replay_events"`
+	// IdempotencyTTLMS is how long a retried request with the same key returns
+	// its first result. Applied live, from the next pruning pass.
+	IdempotencyTTLMS int64 `json:"idempotency_ttl_ms"`
 }
 
 // MaxMessageBytesCeiling is the largest max_message_bytes a configuration
@@ -78,6 +87,7 @@ func Defaults() Settings {
 		NormalDelayMS: 60000, LowDelayMS: 1800000,
 		FetchIntervalMS: 30000, LandMessageCount: 10, LandMessageBytes: 4096, LandBatchBytes: 49152,
 		ServiceChangeRatePerS: 100, ServiceChangeBurst: 500, EventBatchWindowMS: 100,
+		EventRetentionMS: 604800000, MaxReplayEvents: 5000, IdempotencyTTLMS: 86400000,
 	}
 }
 
@@ -123,6 +133,9 @@ func (s Settings) ValidationErrors() []error {
 		{"max_attachment_bytes", s.MaxAttachmentBytes, 1, MaxAttachmentBytesCeiling},
 		{"service_change_rate_per_s", s.ServiceChangeRatePerS, 1, 10000},
 		{"service_change_burst", s.ServiceChangeBurst, 1, 100000},
+		{"event_retention_ms", s.EventRetentionMS, 3600000, 31536000000},
+		{"max_replay_events", s.MaxReplayEvents, 100, 1000000},
+		{"idempotency_ttl_ms", s.IdempotencyTTLMS, 3600000, 31536000000},
 	} {
 		if field.value < field.min || field.value > field.max {
 			problems = append(problems, fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max))

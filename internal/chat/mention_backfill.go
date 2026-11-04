@@ -541,7 +541,7 @@ WHERE project_id = ? AND actor_scope = ? AND idempotency_key = ?`, r.store.Proje
 				if err := insertMentionsTx(ctx, tx, items[begin].MessageID, spans, "backfill", rules, now); err != nil {
 					return err
 				}
-				if _, err := r.appendEventSequence(ctx, tx, actor, "message.mentions.updated", "message", items[begin].MessageID, nil, nil); err != nil {
+				if _, err := r.appendEventSequence(ctx, tx, actor, "message.mentions.updated", "message", items[begin].MessageID, nil); err != nil {
 					return err
 				}
 				result.AppliedSpans += len(spans)

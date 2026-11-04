@@ -130,7 +130,7 @@ idempotency_key, request_digest_sha256, result_channel_id, created_at_us
 			key, digest[:], channelID, now); err != nil {
 			return fmt.Errorf("record channel idempotency: %w", err)
 		}
-		if err := r.appendEvent(ctx, tx, actor, "channel.created", "channel", channelID, &result.Revision, nil); err != nil {
+		if err := r.appendEvent(ctx, tx, actor, "channel.created", "channel", channelID, &result.Revision); err != nil {
 			return err
 		}
 		return r.appendActivity(ctx, tx, actor, "channel.create", "channel", channelID)
@@ -196,7 +196,7 @@ WHERE channel_id = ? AND revision = ? AND status = 'active'`,
 		if err != nil {
 			return err
 		}
-		if err := r.appendEvent(ctx, tx, actor, "channel.updated", "channel", channelID, &result.Revision, nil); err != nil {
+		if err := r.appendEvent(ctx, tx, actor, "channel.updated", "channel", channelID, &result.Revision); err != nil {
 			return err
 		}
 		return r.appendActivity(ctx, tx, actor, "channel.update", "channel", channelID)
@@ -240,7 +240,7 @@ WHERE channel_id = ? AND revision = ? AND status = 'active'`, now, now, channelI
 		if err != nil {
 			return err
 		}
-		if err := r.appendEvent(ctx, tx, actor, "channel.archived", "channel", channelID, &result.Revision, nil); err != nil {
+		if err := r.appendEvent(ctx, tx, actor, "channel.archived", "channel", channelID, &result.Revision); err != nil {
 			return err
 		}
 		return r.appendActivity(ctx, tx, actor, "channel.archive", "channel", channelID)
@@ -318,7 +318,7 @@ WHERE channel_id = ? AND revision = ?`,
 		}
 		result.MemberIDs = append([]string(nil), memberIDs...)
 		if err := r.appendEvent(ctx, tx, actor, "channel.cohort.updated", "channel", channelID,
-			&result.Channel.Revision, map[string][]string{"member_ids": memberIDs}); err != nil {
+			&result.Channel.Revision); err != nil {
 			return err
 		}
 		return r.appendActivity(ctx, tx, actor, "channel.cohort.update", "channel", channelID)
@@ -426,7 +426,7 @@ author_member_id = ?, updated_at_us = max(?, updated_at_us) WHERE channel_id = ?
 		}
 		result.Text = text
 		if err := r.appendEvent(ctx, tx, actor, "channel.instructions.updated", "channel", channelID,
-			&result.Revision, nil); err != nil {
+			&result.Revision); err != nil {
 			return err
 		}
 		if err := r.appendActivity(ctx, tx, actor, "channel.instructions.update", "channel", channelID); err != nil {

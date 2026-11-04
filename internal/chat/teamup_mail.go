@@ -32,7 +32,7 @@ func (r *Repository) ensurePrivateChannelTx(ctx context.Context, tx *sql.Tx, rec
 		return "", err
 	}
 	one := int64(1)
-	sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "channel.created", "channel", id, &one, nil)
+	sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "channel.created", "channel", id, &one)
 	if err != nil {
 		return "", err
 	}

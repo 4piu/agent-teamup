@@ -29,7 +29,7 @@ func installWorkerHost(t *testing.T, room *roomFixture) (HostRef, Actor) {
 	return HostRef{HostID: hostID, Adapters: map[string]string{"test-adapter": "test-subject"}}, Actor{Role: session.RoleService, SessionID: sessionID, ServiceID: hostID}
 }
 
-func TestHostReportReplacementEmitsEveryAcceptedHint(t *testing.T) {
+func TestHostReportReplacementEmitsOneHintForIdenticalReports(t *testing.T) {
 	room := newRoomFixture(t)
 	host, actor := installWorkerHost(t, room)
 	for i := 0; i < 2; i++ {
@@ -54,8 +54,8 @@ func TestHostReportReplacementEmitsEveryAcceptedHint(t *testing.T) {
 			}
 		}
 	}
-	if count != 2 {
-		t.Fatalf("accepted identical reports produced %d hints, want 2", count)
+	if count != 1 {
+		t.Fatalf("accepted identical reports produced %d hints, want 1", count)
 	}
 	if _, err := room.store.DB().Exec(`UPDATE plugin_service_sessions SET status='revoked',closed_at_us=?,close_code='test' WHERE session_id=?`, room.clock.Now().UnixMicro(), actor.SessionID); err != nil {
 		t.Fatal(err)

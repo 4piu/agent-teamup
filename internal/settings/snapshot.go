@@ -110,9 +110,13 @@ func RoomValuesFrom(s Settings) RoomValues {
 	}
 }
 
+// Settings completes the values with the server-only keys, which a snapshot
+// does not carry, at their defaults.
 func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
+	defaults := Defaults()
 	return Settings{
 		LogMaxBytes: v.LogMaxBytes, LogKeep: v.LogKeep, BackupKeep: v.BackupKeep, AttachmentsWarnBytes: v.AttachmentsWarnBytes,
+		EventRetentionMS: defaults.EventRetentionMS, MaxReplayEvents: defaults.MaxReplayEvents, IdempotencyTTLMS: defaults.IdempotencyTTLMS,
 		IdleTimeoutMS:          v.IdleTimeoutMS,
 		ConnectionTimeoutMS:    v.ConnectionTimeoutMS,
 		DormantProbeIntervalMS: dormantProbeIntervalMS, MaxMessageBytes: v.MaxMessageBytes,

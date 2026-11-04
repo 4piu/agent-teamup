@@ -52,8 +52,7 @@ WHERE member_id = ? AND revision = ?`, now, now, memberID, expectedRevision); er
 		if err != nil {
 			return err
 		}
-		if err := r.appendEvent(ctx, tx, actor, "member.session.detached", "member", memberID, &result.Revision,
-			nil); err != nil {
+		if err := r.appendEvent(ctx, tx, actor, "member.session.detached", "member", memberID, &result.Revision); err != nil {
 			return err
 		}
 		return r.appendActivity(ctx, tx, actor, "member.session.detach", "member", memberID)

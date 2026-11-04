@@ -100,7 +100,7 @@ VALUES(1, ?, 1, 'operator', ?)`, want, now); err != nil {
 				return fmt.Errorf("record room instruction: %w", err)
 			}
 			revision = 1
-			if err := r.appendEvent(ctx, tx, Actor{}, "room.instructions.updated", "room", r.store.ProjectID(), &revision, nil); err != nil {
+			if err := r.appendEvent(ctx, tx, Actor{}, "room.instructions.updated", "room", r.store.ProjectID(), &revision); err != nil {
 				return err
 			}
 		case have && stored.String != want:
@@ -109,7 +109,7 @@ author_role = 'operator', author_member_id = NULL, updated_at_us = max(updated_a
 				return fmt.Errorf("record room instruction: %w", err)
 			}
 			revision++
-			if err := r.appendEvent(ctx, tx, Actor{}, "room.instructions.updated", "room", r.store.ProjectID(), &revision, nil); err != nil {
+			if err := r.appendEvent(ctx, tx, Actor{}, "room.instructions.updated", "room", r.store.ProjectID(), &revision); err != nil {
 				return err
 			}
 		}
@@ -157,7 +157,7 @@ author_role = 'operator', author_member_id = NULL, updated_at_us = max(updated_a
 			default:
 				continue
 			}
-			if err := r.appendEvent(ctx, tx, Actor{}, "channel.instructions.updated", "channel", c.id, &next, nil); err != nil {
+			if err := r.appendEvent(ctx, tx, Actor{}, "channel.instructions.updated", "channel", c.id, &next); err != nil {
 				return err
 			}
 		}

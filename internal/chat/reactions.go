@@ -167,7 +167,7 @@ WHERE message_id = ? AND member_id = ? AND emoji = ?`, request.MessageID, member
 		}
 		now := r.now().UnixMicro()
 		if (operation == ReactionAdd) != (present == 1) {
-			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.reactions.updated", "message", request.MessageID, nil, nil)
+			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.reactions.updated", "message", request.MessageID, nil)
 			if err != nil {
 				return err
 			}

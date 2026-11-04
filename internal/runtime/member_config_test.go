@@ -102,8 +102,8 @@ func TestAnOverrideOnlyReloadIsAddressedToThatMemberAlone(t *testing.T) {
 	if want.Values.NormalDelayMS != 2000 {
 		t.Fatalf("A effective = %+v", want)
 	}
-	if got := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id=? AND json_extract(payload_json,'$.revision')=? AND json_extract(payload_json,'$.sections[0]')='settings'", a, want.Revision); got != 1 {
-		t.Fatal("A's event does not carry A's revision and sections")
+	if got := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id=?", a); got != 1 {
+		t.Fatal("A's event is not addressed to A")
 	}
 	if m.effective(t, runtimeMemberB).Revision != bBefore {
 		t.Fatal("B's revision moved")
@@ -125,9 +125,8 @@ func TestARoomWideChangeAlsoTellsAMemberWhoseValuesChanged(t *testing.T) {
 	if got := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed'") - before; got != 2 {
 		t.Fatalf("events = %d, want the room-wide one and A's", got)
 	}
-	folder := m.room.provider.Current().Revision
-	if got := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id IS NULL AND json_extract(payload_json,'$.revision')=?", folder); got != 1 {
-		t.Fatal("the room-wide event does not carry the folder revision")
+	if got := m.count(t, "SELECT count(*) FROM durable_events WHERE event_type='config.changed' AND target_member_id IS NULL AND target_service_id IS NULL"); got != 1 {
+		t.Fatal("the room-wide event is missing")
 	}
 }
 

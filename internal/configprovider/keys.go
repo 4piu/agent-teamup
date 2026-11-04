@@ -60,6 +60,9 @@ var settingMeanings = map[string]string{
 	"service_change_rate_per_s": "Plugin resource changes accepted per second.",
 	"service_change_burst":      "Plugin resource changes accepted in one burst.",
 	"event_batch_window_ms":     "How long events are gathered into one batch.",
+	"event_retention_ms":        "How long the room keeps its change log for reconnecting apps and pages. One away longer reloads its whole view.",
+	"max_replay_events":         "The most changes a reconnecting app or page catches up on one by one. Beyond it, it reloads its whole view.",
+	"idempotency_ttl_ms":        "How long a retried request with the same key returns its first result instead of acting again.",
 }
 
 var startOnlySettings = map[string]bool{"idle_timeout_ms": true, "event_batch_window_ms": true}

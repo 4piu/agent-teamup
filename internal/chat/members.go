@@ -58,10 +58,10 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 			return fmt.Errorf("create global channel: %w", err)
 		}
 		one := int64(1)
-		if err := r.appendEvent(ctx, tx, Actor{}, "member.created", "member", humanID, &one, nil); err != nil {
+		if err := r.appendEvent(ctx, tx, Actor{}, "member.created", "member", humanID, &one); err != nil {
 			return err
 		}
-		if err := r.appendEvent(ctx, tx, Actor{}, "channel.created", "channel", channelID, &one, nil); err != nil {
+		if err := r.appendEvent(ctx, tx, Actor{}, "channel.created", "channel", channelID, &one); err != nil {
 			return err
 		}
 		result.Human, err = getMemberTx(ctx, tx, humanID, "")
@@ -213,8 +213,7 @@ channel_id, member_id, added_at_us
 		return Member{}, false, fmt.Errorf("add agent to global cohort: %w", err)
 	}
 	one := int64(1)
-	if err := r.appendEvent(ctx, tx, Actor{}, "member.created", "member", memberID, &one,
-		map[string]string{"connector_namespace": subject.Namespace}); err != nil {
+	if err := r.appendEvent(ctx, tx, Actor{}, "member.created", "member", memberID, &one); err != nil {
 		return Member{}, false, err
 	}
 	member, err = getMemberTx(ctx, tx, memberID, "")
@@ -288,7 +287,7 @@ WHERE member_id = ? AND revision = ?`, displayName, nullableText(description),
 		if err != nil {
 			return err
 		}
-		if err := r.appendEvent(ctx, tx, actor, "member.updated", "member", memberID, &result.Revision, nil); err != nil {
+		if err := r.appendEvent(ctx, tx, actor, "member.updated", "member", memberID, &result.Revision); err != nil {
 			return err
 		}
 		return r.appendActivity(ctx, tx, actor, "member.update", "member", memberID)
@@ -337,8 +336,7 @@ WHERE member_id = ? AND kind = 'agent' AND revision = ?`, now, memberID, expecte
 		if err != nil {
 			return err
 		}
-		if err := r.appendEvent(ctx, tx, actor, "member.profile.updated", "member", memberID, &result.Revision,
-			map[string]AgentProfile{"profile": profile}); err != nil {
+		if err := r.appendEvent(ctx, tx, actor, "member.profile.updated", "member", memberID, &result.Revision); err != nil {
 			return err
 		}
 		return r.appendActivity(ctx, tx, actor, "member.profile.update", "member", memberID)

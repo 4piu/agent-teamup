@@ -72,7 +72,7 @@ author_role = ?, author_member_id = ?, updated_at_us = max(updated_at_us, ?) WHE
 		if err != nil {
 			return err
 		}
-		if err := r.appendEvent(ctx, tx, actor, "room.instructions.updated", "room", result.RoomID, &result.Revision, nil); err != nil {
+		if err := r.appendEvent(ctx, tx, actor, "room.instructions.updated", "room", result.RoomID, &result.Revision); err != nil {
 			return err
 		}
 		// The body goes to its file as the last step before the commit, so a

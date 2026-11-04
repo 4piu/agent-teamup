@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/4piu/agent-teamup/internal/activity"
@@ -275,9 +274,8 @@ func (r *Repository) appendEvent(
 	actor Actor,
 	eventType, entityType, entityID string,
 	revision *int64,
-	payload any,
 ) error {
-	_, err := r.appendEventSequence(ctx, tx, actor, eventType, entityType, entityID, revision, payload)
+	_, err := r.appendEventSequence(ctx, tx, actor, eventType, entityType, entityID, revision)
 	return err
 }
 
@@ -288,19 +286,12 @@ func (r *Repository) appendEventSequence(
 	actor Actor,
 	eventType, entityType, entityID string,
 	revision *int64,
-	payload any,
 ) (int64, error) {
 	eventID, err := r.generateID("evt")
 	if err != nil {
 		return 0, err
 	}
 	payloadJSON := []byte("{}")
-	if payload != nil {
-		payloadJSON, err = json.Marshal(payload)
-		if err != nil {
-			return 0, fmt.Errorf("encode event payload: %w", err)
-		}
-	}
 	role := string(actor.Role)
 	var memberID any
 	var serviceID any
@@ -415,10 +406,9 @@ func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, s
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	payload := map[string]any{"revision": revision, "sections": sections}
 	return r.withWrite(ctx, func(tx *sql.Tx) error {
 		if len(sections) > 0 {
-			if err := r.appendEvent(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil, payload); err != nil {
+			if err := r.appendEvent(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil); err != nil {
 				return err
 			}
 		}
@@ -426,7 +416,7 @@ func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, s
 			if identity.Validate(target, "svc") != nil {
 				return fmt.Errorf("%w: config.changed target %q is not a service ID", ErrInvalidRequest, target)
 			}
-			sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil, payload)
+			sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil)
 			if err != nil {
 				return err
 			}
@@ -435,8 +425,7 @@ func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, s
 			}
 		}
 		for _, member := range members {
-			memberPayload := map[string]any{"revision": member.Revision, "sections": member.Sections}
-			sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil, memberPayload)
+			sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "config.changed", "room", r.store.ProjectID(), nil)
 			if err != nil {
 				return err
 			}

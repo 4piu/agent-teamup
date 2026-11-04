@@ -146,8 +146,7 @@ WHERE member_id = ?`, now, member.ID); err != nil {
 			// Opt-in is a durable membership-policy change: one event per newly
 			// applied intent (never on replay or refusal). The resource revision is
 			// the member's; the enrollment counter stays in the private payload.
-			if err := r.appendEvent(ctx, tx, Actor{}, "member.enrolled", "member", member.ID, &result.Member.Revision,
-				map[string]int64{"enrollment_revision": result.EnrollmentRevision}); err != nil {
+			if err := r.appendEvent(ctx, tx, Actor{}, "member.enrolled", "member", member.ID, &result.Member.Revision); err != nil {
 				return err
 			}
 			return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "applied", member.ID, result.EnrollmentRevision, now)

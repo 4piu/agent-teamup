@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"sort"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -162,6 +164,11 @@ func (r *Repository) PutHostReport(ctx context.Context, actor Actor, host HostRe
 		if err := r.authorizeHostTx(ctx, tx, actor, host); err != nil {
 			return err
 		}
+		stored, err := hostReportTx(ctx, tx, host.HostID)
+		if err != nil {
+			return err
+		}
+		changed := hostReportChanged(stored, report)
 		adapters, err := json.Marshal(report.Adapters)
 		if err != nil {
 			return err
@@ -171,12 +178,90 @@ VALUES(?,?,?,?) ON CONFLICT(host_id) DO UPDATE SET default_folder=excluded.defau
 			host.HostID, report.DefaultFolder, string(adapters), r.now().UnixMicro()); err != nil {
 			return fmt.Errorf("store host report: %w", err)
 		}
-		return r.appendEvent(ctx, tx, actor, "host.updated", "host", host.HostID, nil, nil)
+		if !changed {
+			return nil
+		}
+		return r.appendEvent(ctx, tx, actor, "host.updated", "host", host.HostID, nil)
 	})
+}
+
+// hostReportChanged reports whether the capability report differs from the
+// stored one (room.md R-2). Candidates compare as a set, so a reorder is not a
+// change.
+func hostReportChanged(stored *CapabilityReport, report CapabilityReport) bool {
+	if stored == nil {
+		return true
+	}
+	return canonicalHostReport(*stored) != canonicalHostReport(report)
+}
+
+func canonicalHostReport(report CapabilityReport) string {
+	adapters := make([]AdapterCapabilities, len(report.Adapters))
+	copy(adapters, report.Adapters)
+	for i := range adapters {
+		candidates := append([]WorkerCandidate(nil), adapters[i].Candidates...)
+		sort.Slice(candidates, func(a, b int) bool {
+			x, y := candidates[a], candidates[b]
+			if x.Conversation != y.Conversation {
+				return x.Conversation < y.Conversation
+			}
+			if x.Title != y.Title {
+				return x.Title < y.Title
+			}
+			return x.Folder < y.Folder
+		})
+		adapters[i].Candidates = candidates
+	}
+	data, _ := json.Marshal(CapabilityReport{DefaultFolder: report.DefaultFolder, Adapters: adapters})
+	return string(data)
+}
+
+// workerReportChanged reports whether the report differs from the stored one in
+// state, sub-state, reason, model, effort or quota (room.md R-1). A quota
+// compares as its set of (account, figure) pairs; a new as_of alone is no change.
+func workerReportChanged(stored *Worker, report WorkerReport) bool {
+	if stored == nil || stored.State != report.State || !sameOptionalString(stored.SubState, report.SubState) ||
+		!sameOptionalString(stored.Reason, report.Reason) || !sameOptionalString(stored.Model, report.Model) || !sameOptionalString(stored.Effort, report.Effort) {
+		return true
+	}
+	type pair struct{ account, figure string }
+	old := make(map[pair]bool, len(stored.Quota))
+	for _, q := range stored.Quota {
+		old[pair{q.Account, q.Figure}] = true
+	}
+	now := make(map[pair]bool, len(report.Quota))
+	for _, q := range report.Quota {
+		now[pair{q.Account, q.Figure}] = true
+	}
+	return !reflect.DeepEqual(old, now)
+}
+
+func sameOptionalString(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // HostReports reads reports only for the host directory snapshot supplied by
 // HTTP; stored reports are never evidence that a host is connected.
+func hostReportTx(ctx context.Context, tx *sql.Tx, hostID string) (*CapabilityReport, error) {
+	var data []byte
+	var folder string
+	err := tx.QueryRowContext(ctx, `SELECT default_folder,adapters_json FROM host_reports WHERE host_id=?`, hostID).Scan(&folder, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read host report: %w", err)
+	}
+	report := &CapabilityReport{DefaultFolder: folder}
+	if err := json.Unmarshal(data, &report.Adapters); err != nil {
+		return nil, fmt.Errorf("decode host report: %w", err)
+	}
+	return report, nil
+}
+
 func (r *Repository) HostReports(ctx context.Context, hosts []HostRef) (map[string]HostReportRecord, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -226,6 +311,10 @@ func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host Host
 				return err
 			}
 		}
+		stored, err := projectWorker(ctx, tx, memberID)
+		if err != nil {
+			return err
+		}
 		detail, err := json.Marshal(workerReportDetail{report.Autocompact, report.Model, report.Effort, report.Context, report.Quota, report.RecoveringSince})
 		if err != nil {
 			return err
@@ -236,7 +325,10 @@ sub_state=excluded.sub_state,reason=excluded.reason,detail_json=excluded.detail_
 			memberID, report.Adapter, host.HostID, report.State, report.SubState, report.Reason, string(detail), r.now().UnixMicro()); err != nil {
 			return fmt.Errorf("store worker report: %w", err)
 		}
-		return r.appendEvent(ctx, tx, actor, "worker.state", "member", memberID, nil, nil)
+		if !workerReportChanged(stored, report) {
+			return nil
+		}
+		return r.appendEvent(ctx, tx, actor, "worker.state", "member", memberID, nil)
 	})
 	if err == nil {
 		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true, true)

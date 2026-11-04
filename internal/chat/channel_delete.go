@@ -131,7 +131,7 @@ func (r *Repository) DeleteChannel(
 		if err := r.appendActivity(ctx, tx, actor, "channel.delete", "channel", channelID); err != nil {
 			return err
 		}
-		return r.appendEvent(ctx, tx, actor, "channel.deleted", "channel", channelID, nil, nil)
+		return r.appendEvent(ctx, tx, actor, "channel.deleted", "channel", channelID, nil)
 	})
 	if err == nil {
 		r.scheduleReplyDeadline()

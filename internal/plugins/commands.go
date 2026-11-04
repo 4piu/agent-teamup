@@ -525,15 +525,7 @@ func (repository *ProjectRepository) appendServiceCommandEvent(
 	if err != nil {
 		return 0, fmt.Errorf("generate service command event ID: %w", err)
 	}
-	payload, err := json.Marshal(struct {
-		ServiceID        string              `json:"service_id"`
-		OperationID      string              `json:"operation_id"`
-		OperationVersion int                 `json:"operation_version"`
-		State            ServiceCommandState `json:"state"`
-	}{command.ServiceID, command.OperationID, command.OperationVersion, command.State})
-	if err != nil {
-		return 0, err
-	}
+	payload := []byte("{}")
 	var memberID any
 	if actor.memberID != "" {
 		memberID = actor.memberID

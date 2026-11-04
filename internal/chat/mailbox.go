@@ -148,14 +148,9 @@ func inboxCounts(ctx context.Context, db queryer, memberID string) (InboxCounts,
 	return c, err
 }
 
-// Every receipt event carries the complete current array, in its transaction.
+// Every receipt change appends one hint; the read state itself is read fresh.
 func (r *Repository) appendReadStateEventTx(ctx context.Context, tx *sql.Tx, actor Actor, messageID string) error {
-	states, err := loadReadState(ctx, tx, messageID)
-	if err != nil {
-		return err
-	}
-	m := Message{ReadState: states}
-	return r.appendEvent(ctx, tx, actor, "message.read_state.updated", "message", messageID, nil, map[string]any{"read_state": m.Document().ReadState})
+	return r.appendEvent(ctx, tx, actor, "message.read_state.updated", "message", messageID, nil)
 }
 
 // memberLabel is the display name, suffixed with the ID's tail when another

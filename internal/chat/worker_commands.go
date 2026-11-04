@@ -217,7 +217,7 @@ VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?)`, id, memberID, kind, string(args), 
 }
 
 func (r *Repository) appendWorkerCommandEventTx(ctx context.Context, tx *sql.Tx, actor Actor, command WorkerCommand, hostID string) error {
-	seq, err := r.appendEventSequence(ctx, tx, actor, "worker.command", "member", command.MemberID, nil, nil)
+	seq, err := r.appendEventSequence(ctx, tx, actor, "worker.command", "member", command.MemberID, nil)
 	if err != nil {
 		return err
 	}
@@ -369,7 +369,7 @@ func (r *Repository) CreateWorker(ctx context.Context, actor Actor, request Crea
 			return err
 		}
 		one := int64(1)
-		if err := r.appendEvent(ctx, tx, actor, "member.created", "member", memberID, &one, map[string]string{"connector_namespace": subject.Namespace}); err != nil {
+		if err := r.appendEvent(ctx, tx, actor, "member.created", "member", memberID, &one); err != nil {
 			return err
 		}
 		command, err := r.insertWorkerCommandWithIDTx(ctx, tx, actor, commandID, memberID, request.Kind, request.IdempotencyKey, request.Args, args.Host, admitted, from)
@@ -784,7 +784,7 @@ AND (dispatched_session_id=? OR (kind IN ('create','add_existing') AND admitted_
 				return err
 			}
 		}
-		return r.appendEvent(ctx, tx, Actor{}, "host.updated", "host", hostID, nil, nil)
+		return r.appendEvent(ctx, tx, Actor{}, "host.updated", "host", hostID, nil)
 	})
 	if err == nil {
 		committed = cutoffs

@@ -352,8 +352,7 @@ WHERE member_id = ?`, member.ID); err != nil {
 	if err != nil {
 		return DismissalOutcome{}, nil, err
 	}
-	if err := r.appendEvent(ctx, tx, actor, "member.dismissed", "member", member.ID, &dismissed.Revision,
-		map[string]string{"dismissal_id": dismissalID, "kind": kind}); err != nil {
+	if err := r.appendEvent(ctx, tx, actor, "member.dismissed", "member", member.ID, &dismissed.Revision); err != nil {
 		return DismissalOutcome{}, nil, err
 	}
 	if err := r.appendActivity(ctx, tx, actor, "member."+kind, "member", member.ID); err != nil {

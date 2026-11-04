@@ -656,13 +656,7 @@ func (repository *ProjectRepository) appendEnablementEvent(
 	if err != nil {
 		return fmt.Errorf("generate plugin enablement event ID: %w", err)
 	}
-	payload, err := json.Marshal(struct {
-		PluginID string `json:"plugin_id"`
-		Enabled  bool   `json:"enabled"`
-	}{PluginID: enablement.PluginID, Enabled: enablement.Enabled})
-	if err != nil {
-		return fmt.Errorf("encode plugin enablement event: %w", err)
-	}
+	payload := []byte("{}")
 	var memberID any
 	if actor.ActingMemberID != "" {
 		memberID = actor.ActingMemberID

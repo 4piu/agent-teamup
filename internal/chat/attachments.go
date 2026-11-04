@@ -406,8 +406,7 @@ func (r *Repository) RemoveAttachment(ctx context.Context, actor Actor, id strin
 WHERE attachment_id = ?`, r.now().UnixMicro(), removedBy, id); err != nil {
 			return fmt.Errorf("remove attachment: %w", err)
 		}
-		if err := r.appendEvent(ctx, tx, actor, "message.attachment_removed", "message", entry.MessageID, nil,
-			map[string]string{"attachment_id": id}); err != nil {
+		if err := r.appendEvent(ctx, tx, actor, "message.attachment_removed", "message", entry.MessageID, nil); err != nil {
 			return err
 		}
 		if err := r.appendActivity(ctx, tx, actor, "attachment.remove", "attachment", id); err != nil {

@@ -62,7 +62,7 @@ WHERE member_id = ?`, state, automatic && state == HumanAway, now, now, human.ID
 			return err
 		}
 		changed = true
-		return r.appendEvent(ctx, tx, actor, "member.updated", "member", human.ID, &result.Revision, nil)
+		return r.appendEvent(ctx, tx, actor, "member.updated", "member", human.ID, &result.Revision)
 	})
 	if err != nil {
 		return HumanStatus{}, err

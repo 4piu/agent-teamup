@@ -432,7 +432,7 @@ JOIN channels c ON c.channel_id = m.channel_id WHERE m.message_id = ?`, messageI
 		now := r.now()
 		result = QuestionBatchResult{MessageID: messageID}
 		if operation == QuestionBatchWithdraw {
-			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.question_batch.updated", "message", messageID, nil, nil)
+			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.question_batch.updated", "message", messageID, nil)
 			if err != nil {
 				return err
 			}
@@ -471,7 +471,7 @@ closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ? WHERE message_id 
 				}
 				reply, result.ReplyStatus, result.ReplyMessageID = replyID, ReplySent, replyID
 			}
-			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.question_batch.updated", "message", messageID, nil, nil)
+			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.question_batch.updated", "message", messageID, nil)
 			if err != nil {
 				return err
 			}

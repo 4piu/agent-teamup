@@ -808,10 +808,7 @@ func (r *Repository) appendMessageAcceptedEvent(
 	if err != nil {
 		return 0, err
 	}
-	payload, err := json.Marshal(map[string]any{"recipient_member_ids": recipients})
-	if err != nil {
-		return 0, err
-	}
+	payload := []byte("{}")
 	var correlation any
 	if correlationID != "" {
 		correlation = correlationID
