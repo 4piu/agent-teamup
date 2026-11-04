@@ -335,7 +335,10 @@ func (m *tuiModel) workerActions() []tuiAction {
 			ControlMode string `json:"control_mode"`
 			MailPaused  bool   `json:"mail_paused"`
 			Presence    string `json:"presence"`
-			Worker      *struct {
+			Activity    *struct {
+				Status string `json:"status"`
+			} `json:"activity"`
+			Worker *struct {
 				State    string  `json:"state"`
 				SubState *string `json:"sub_state"`
 				HostID   string  `json:"host_id"`
@@ -372,12 +375,20 @@ func (m *tuiModel) workerActions() []tuiAction {
 		badge := "Offline"
 		if member.Presence == "online" {
 			badge = "Online"
+			if member.Activity != nil {
+				switch member.Activity.Status {
+				case "busy":
+					badge = "Working"
+				case "idle":
+					badge = "Idle"
+				}
+			}
 		}
 		offline := false
 		options := []string{"keep"}
 		if w := member.Worker; w != nil {
 			badge = map[string]string{"starting": "Starting", "running": "Idle", "recovering": "Recovering", "stopped": "Stopped", "needs_you": "Needs you"}[w.State]
-			if w.SubState != nil && *w.SubState == "busy" {
+			if w.State == "running" && w.SubState != nil && *w.SubState == "busy" {
 				badge = "Working"
 			}
 			offline = true
@@ -398,6 +409,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 				badge = "Host offline"
 			}
 		} else if member.ControlMode == "managed" {
+			badge = "Not reported yet"
 			output, err = queryJSON(m.executable, m.cwd, "worker", "history", member.ID, "--limit", "1", "--json")
 			if err != nil {
 				return []tuiAction{{Label: "Workers unavailable", DisabledReason: err.Error()}}
@@ -421,7 +433,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 		out = append(out, tuiAction{ID: "worker-member:" + member.ID, Label: member.DisplayName, Detail: badge, Managed: member.ControlMode == "managed", HostOffline: offline, MailPaused: member.MailPaused, RemoveOptions: options})
 	}
 	if len(out) == 0 {
-		out = append(out, tuiAction{Label: "No agents", DisabledReason: "add an agent first"})
+		out = append(out, tuiAction{Label: "Add workers from the web page, or with teamup worker create.", DisabledReason: "add an agent first"})
 	}
 	return out
 }

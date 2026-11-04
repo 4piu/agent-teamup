@@ -249,21 +249,6 @@ func validateChatOptions(options chatOptions) error {
 		if order := one(options, "order"); order != "" && order != "size" && order != "newest" {
 			return errors.New("--order must be size or newest")
 		}
-	case "mentions-backfill":
-		usage := errors.New("usage: teamup chat mentions-backfill --mapping FILE (--dry-run [--through-sequence N] | --apply --through-sequence N --digest D [--idempotency-key K]) [--json]")
-		if len(options.args) != 0 || one(options, "mapping") == "" || (one(options, "dry-run") == "") == (one(options, "apply") == "") {
-			return usage
-		}
-		if one(options, "apply") != "" {
-			if one(options, "through-sequence") == "" || one(options, "digest") == "" {
-				return usage
-			}
-			if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
-				return errors.New("invalid --idempotency-key")
-			}
-			return allowed("mapping", "apply", "through-sequence", "digest", "idempotency-key")
-		}
-		return allowed("mapping", "dry-run", "through-sequence")
 	case "remove-attachment":
 		if len(options.args) < 1 {
 			return errors.New("usage: teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]")

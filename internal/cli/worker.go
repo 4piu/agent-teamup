@@ -283,7 +283,7 @@ func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle stri
 			badge := ""
 			if m.Worker != nil {
 				badge = map[string]string{"starting": "Starting", "running": "Idle", "recovering": "Recovering", "stopped": "Stopped", "needs_you": "Needs you"}[m.Worker.State]
-				if m.Worker.SubState != nil && *m.Worker.SubState == "busy" {
+				if m.Worker.State == "running" && m.Worker.SubState != nil && *m.Worker.SubState == "busy" {
 					badge = "Working"
 				}
 				online := false
@@ -300,6 +300,7 @@ func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle stri
 					model = *m.Worker.Model
 				}
 			} else if m.ControlMode == "managed" {
+				badge = "Not reported yet"
 				data, e := request(http.MethodGet, "/v1/workers/"+url.PathEscape(m.ID)+"/commands?limit=1", nil)
 				if e != nil {
 					return ExitFailure, e

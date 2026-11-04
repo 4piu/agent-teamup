@@ -28,8 +28,6 @@ func readOnlyChat(options chatOptions) bool {
 		return true
 	case "status":
 		return len(options.args) == 0
-	case "mentions-backfill":
-		return one(options, "dry-run") != ""
 	}
 	return false
 }
@@ -113,14 +111,6 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.attachments(ctx, options, session)
 	case "remove-attachment":
 		output, err = client.removeAttachments(ctx, options.args, session)
-	case "mentions-backfill":
-		// Pages and the retry line go to stdout, or to stderr in JSON mode so
-		// stdout stays one document.
-		var pages, retry io.Writer = stdout, stdout
-		if options.json {
-			pages, retry = nil, os.Stderr
-		}
-		output, err = client.mentionsBackfill(ctx, options, session, pages, retry)
 	case "dismiss":
 		// The retry line goes to stderr in JSON mode so stdout stays one document.
 		var retry io.Writer = stdout

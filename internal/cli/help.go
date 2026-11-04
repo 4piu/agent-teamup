@@ -29,11 +29,10 @@ Message options:
   --idempotency-key KEY
 
 Send returns once the message is stored: it lands unread in each recipient's mailbox. Mail lands with the recipient's next batch. It never waits for reading, task completion or a reply. If the response is lost, retry the identical command with the printed --idempotency-key.`},
-	"dismiss":           {"teamup chat dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is queued for cleanup. The native conversation is retained. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
+	"dismiss":           {"teamup chat dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is removed while the native conversation is retained. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
 	"status":            {"teamup chat status [available|busy|away] [--json]", "Show your status, or set it. Agents see it beside your name; it only informs and is separate from being online."},
 	"attachments":       {"teamup chat attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]", "List the files attached to messages, largest first (or newest first), with their total size; --channel lists one channel's. One page per call; the output ends with the --cursor for the next. Operator only."},
 	"remove-attachment": {"teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]", "Delete attached files for good. Each message keeps a note that its file was removed. Copies already opened or downloaded are not recalled. Operator only."},
-	"mentions-backfill": {"teamup chat mentions-backfill --mapping FILE (--dry-run [--through-sequence N] | --apply --through-sequence N --digest D [--idempotency-key K]) [--json]", "Link old plain @Name text to members, by a JSON file of rules. --dry-run lists every candidate, every @Name no rule matched and every ambiguous one, then the totals, the through sequence and the digest to quote for approval; it changes nothing. --apply writes exactly the approved candidates, refusing if the digest no longer matches. The full command to retry is printed before an apply is sent. Operator only."},
 	"watch":             {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
 }
 
@@ -227,7 +226,7 @@ func commandOrder(group string) []string {
 	case "server":
 		return []string{"status", "ensure", "up", "down"}
 	case "chat":
-		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "seen", "send", "dismiss", "status", "attachments", "remove-attachment", "mentions-backfill", "watch"}
+		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "seen", "send", "dismiss", "status", "attachments", "remove-attachment", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":
@@ -258,7 +257,6 @@ non-interactive install preserves existing choices and uses safe defaults for a
 new installation.
 
 Harnesses:
-  amp       Amp root-thread integration
   claude    Claude Code conversation integration
   codex     Codex root-thread integration
   copilot   GitHub Copilot CLI foreground-session integration
@@ -272,7 +270,6 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 	}
 	name := args[0]
 	description := map[string]string{
-		"amp":      "Installs Amp's project plugin for its stable root-thread connector.",
 		"claude":   "Installs Claude's project MCP entry and identity-check hooks.",
 		"codex":    "Installs Codex project MCP and SessionStart-hook configuration for stable root-thread attachment.",
 		"copilot":  "Installs the Teamup project extension for GitHub Copilot CLI foreground sessions.",

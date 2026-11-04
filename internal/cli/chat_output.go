@@ -26,8 +26,6 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 		return writeHumanAttachments(writer, object)
 	case "remove-attachment":
 		return writeHumanRemovedAttachments(writer, object)
-	case "mentions-backfill":
-		return writeMentionsBackfill(writer, object)
 	case "members":
 		return writeHumanMembers(writer, object["members"])
 	case "channels":
@@ -62,12 +60,15 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 		return writeHumanReadState(writer, message["read_state"])
 	case "dismiss":
 		member, _ := object["member"].(map[string]any)
-		cleanup, _ := object["cleanup"].(map[string]any)
+		command := ""
+		if id, ok := object["command_id"].(string); ok && id != "" {
+			command = "; command " + id
+		}
 		replayed := ""
 		if value, _ := object["replayed"].(bool); value {
 			replayed = " (replayed: this exact request was already recorded)"
 		}
-		_, err := fmt.Fprintf(writer, "%v: member %v is %v; dismissal %v; cleanup %v%s\n", object["result"], member["id"], member["membership"], object["dismissal_id"], cleanup["state"], replayed)
+		_, err := fmt.Fprintf(writer, "%v: member %v is %v; dismissal %v%s%s\n", object["result"], member["id"], member["membership"], object["dismissal_id"], command, replayed)
 		return err
 	}
 	return errors.New("unsupported chat output")

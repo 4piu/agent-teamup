@@ -549,7 +549,7 @@ func TestContextualHelp(t *testing.T) {
 func boolPointer(value bool) *bool { return &value }
 
 func TestConnectorUsageHidesRuntimeEntrypoints(t *testing.T) {
-	for _, harness := range []string{"amp", "claude", "codex", "copilot", "opencode"} {
+	for _, harness := range []string{"claude", "codex", "copilot", "opencode"} {
 		code, stdout, stderr := invoke(t, []string{"connector", harness}, nil)
 		if code != ExitUsage || stdout != "" || !strings.Contains(stderr, "install|uninstall [--dry-run]") {
 			t.Fatalf("%s: exit=%d stdout=%q stderr=%q", harness, code, stdout, stderr)

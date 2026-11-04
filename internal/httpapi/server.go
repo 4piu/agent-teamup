@@ -313,7 +313,6 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/messages/{message_id}/question-batch:submit", server.authenticatedNoQuery(server.submitQuestionBatch))
 	mux.HandleFunc("POST /v1/messages/{message_id}/question-batch:withdraw", server.authenticatedNoQuery(server.withdrawQuestionBatch))
 	mux.HandleFunc("GET /v1/members/{member_id}/question-batches", server.authenticated(server.listQuestionBatches))
-	mux.HandleFunc("POST /v1/operator/mentions-backfill", server.authenticatedNoQuery(server.mentionBackfill))
 	mux.HandleFunc("GET /v1/members/{member_id}/client-record", server.authenticatedNoQuery(server.getClientRecord))
 	mux.HandleFunc("PUT /v1/members/{member_id}/client-record", server.authenticatedNoQuery(server.putClientRecord))
 	mux.HandleFunc("GET /v1/members/{member_id}/messages", server.authenticated(server.listOwnMessages))
@@ -357,7 +356,6 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",
 		"/v1/messages/{message_id}/reactions", "/v1/messages/{message_id}/question-batch:submit",
 		"/v1/messages/{message_id}/question-batch:withdraw", "/v1/members/{member_id}/question-batches",
-		"/v1/operator/mentions-backfill",
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
 		"/v1/members/{member_id}/queue:clear",
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",

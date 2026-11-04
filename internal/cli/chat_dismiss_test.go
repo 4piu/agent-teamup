@@ -41,7 +41,7 @@ func TestChatDismissPrintsTheReproducibleRetryBeforeSending(t *testing.T) {
 		if posts == 1 {
 			return nil, errors.New("lost dismiss response")
 		}
-		return chatTestResponse(`{"result":"dismissed","replayed":true,"dismissal_id":"dsm_x","member":{"id":"mem_x","membership":"dismissed"},"cleanup":{"state":"pending"}}`), nil
+		return chatTestResponse(`{"result":"dismissed","replayed":true,"dismissal_id":"dsm_x","member":{"id":"mem_x","membership":"dismissed"},"command_id":"cmd_remove"}`), nil
 	})}}
 
 	first, _ := parseChat([]string{"dismiss", "mem_x", "--yes", "--idempotency-key", "dismiss-k"})
@@ -63,7 +63,7 @@ func TestChatDismissPrintsTheReproducibleRetryBeforeSending(t *testing.T) {
 	if err := writeChatOutput(&human, "dismiss", result, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(human.String(), "dismissed: member mem_x is dismissed; dismissal dsm_x; cleanup pending (replayed") {
+	if !strings.Contains(human.String(), "dismissed: member mem_x is dismissed; dismissal dsm_x; command cmd_remove (replayed") {
 		t.Fatalf("dismiss output=%s", human.String())
 	}
 }
