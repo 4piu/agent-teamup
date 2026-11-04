@@ -258,6 +258,58 @@ describe("PAGESCALE bounded conversations and incremental inbox", () => {
 
 });
 
+const raceRange=(first:number,last:number,more=false):MessagePage=>({messages:Array.from({length:last-first+1},(_,i)=>page(first+i).messages[0]),has_more:more,next_at_or_before_sequence:more?first-1:undefined});
+describe("PAGESCALE concurrent paging and unread progress",()=>{
+ it("keeps an announcement arriving during a forward read reachable",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const pending=deferred<MessagePage>();t.responses.push(pending.promise);const reading=c.loadNewer();
+  const source=t.sources[0];source.emit("live.snapshot",live());t.messageReads.set("msg_401",[{...page(401).messages[0],sender_member_id:"peer"}]);
+  source.emit("durable.event",{sequence:401,event_type:"message.accepted",resource_type:"message",resource_id:"msg_401"});t.runTimer(t.timers.length-1);await settle();
+  expect(c.current().newerCount).toBe(1);pending.resolve(raceRange(361,400));await reading;
+  expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});c.stop();
+ });
+ it("keeps an announcement arriving during Jump reachable",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const pending=deferred<MessagePage>();t.responses.push(pending.promise);const reading=c.jumpToLatest();
+  const source=t.sources[0];source.emit("live.snapshot",live());t.messageReads.set("msg_401",[{...page(401).messages[0],sender_member_id:"peer"}]);
+  source.emit("durable.event",{sequence:401,event_type:"message.accepted",resource_type:"message",resource_id:"msg_401"});t.runTimer(t.timers.length-1);await settle();
+  pending.resolve(raceRange(361,400));await reading;
+  expect(c.current().messages.some(m=>m.id==="msg_401")||c.current().hasNewer).toBe(true);c.stop();
+ });
+ it("positive control: keeps the live head when the forward response includes the announcement",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const pending=deferred<MessagePage>();t.responses.push(pending.promise);const reading=c.loadNewer();
+  const source=t.sources[0];source.emit("live.snapshot",live());t.messageReads.set("msg_401",[{...page(401).messages[0],sender_member_id:"peer"}]);
+  source.emit("durable.event",{sequence:401,event_type:"message.accepted",resource_type:"message",resource_id:"msg_401"});t.runTimer(t.timers.length-1);await settle();
+  pending.resolve({...raceRange(361,401),messages:[...raceRange(361,400).messages,{...page(401).messages[0],sender_member_id:"peer"}]});await reading;
+  expect(c.current().messages.some(m=>m.id==="msg_401")).toBe(true);expect(c.current().hasNewer).toBe(false);c.stop();
+ });
+
+ it("does not let a stale unread fetch undo another-tab Seen outside the channel window",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(10),raceRange(1,10)];
+  const unread={...page(50).messages[0],channel_id:"chn_build",recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+  t.inboxResponses=[inbox({messages:[unread]})];const c=new RoomController(t);await c.start();await settle();
+  const source=t.sources[0];source.emit("live.snapshot",live());const stale=deferred<Message>();
+  t.messageReads.set(unread.id,[stale.promise,{...unread,read_state:[{...unread.read_state[0],seen_at:"2026-01-01T00:01:00Z"}]}]);
+  source.emit("durable.event",{sequence:51,event_type:"message.read_state.updated",resource_type:"message",resource_id:unread.id});t.runTimer(t.timers.length-1);
+  source.emit("durable.event",{sequence:52,event_type:"message.read_state.updated",resource_type:"message",resource_id:unread.id});t.runTimer(t.timers.length-1);await settle();
+  expect(c.current().inbox?.unreadTotal).toBe(0);stale.resolve(unread);await settle();
+  expect(c.current().inbox?.unreadTotal).toBe(0);c.stop();
+ });
+
+ it("does not schedule a second full inbox scan when initial presentation waits for it",async()=>{
+  const t=new FakeTransport();const unread={...page(1).messages[0],recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+  t.responses=[snapshot(1),{messages:[unread],has_more:false}];const initial=deferred<InboxPage>();t.inboxResponses=[initial.promise,inbox({messages:[unread]})];
+  const c=new RoomController(t);await c.start();c.enterUnreadChannel("chn_global");
+  const marking=c.markPresentedSeen([unread.id]);initial.resolve(inbox({messages:[unread]}));await marking;await settle();
+  expect(t.requests.filter(p=>p.includes("/inbox?"))).toHaveLength(1);c.stop();
+ });
+
+});
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
