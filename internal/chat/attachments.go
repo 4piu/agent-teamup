@@ -250,8 +250,8 @@ func (r *Repository) admitAttachmentsTx(ctx context.Context, tx *sql.Tx, message
 		}
 		*renamed = append(*renamed, target)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO message_attachments(
-attachment_id, message_id, position, file_name, media_type, size_bytes, sha256)
-VALUES(?, ?, ?, ?, ?, ?, ?)`, id, messageID, position, item.FileName, item.MediaType, item.SizeBytes, item.SHA256[:]); err != nil {
+attachment_id, message_id, position, file_name, media_type, size_bytes, sha256, accepted_sequence)
+VALUES(?, ?, ?, ?, ?, ?, ?, (SELECT accepted_sequence FROM messages WHERE message_id = ?))`, id, messageID, position, item.FileName, item.MediaType, item.SizeBytes, item.SHA256[:], messageID); err != nil {
 			return fmt.Errorf("insert message attachment: %w", err)
 		}
 	}
@@ -473,9 +473,9 @@ func (r *Repository) ListAttachments(ctx context.Context, filter AttachmentFilte
 		}
 		cursor = &value
 	}
-	key := "a.size_bytes"
+	key, from := "a.size_bytes", "message_attachments a INDEXED BY message_attachments_by_size"
 	if filter.Order == attachmentOrderNewer {
-		key = "m.accepted_sequence"
+		key, from = "a.accepted_sequence", "message_attachments a INDEXED BY message_attachments_by_sequence"
 	}
 	predicate, args := readableChannelSQL("c", filter.Viewer)
 	where := " WHERE a.removed_at_us IS NULL AND EXISTS(SELECT 1 FROM channels c WHERE c.channel_id=m.channel_id AND " + predicate + ")"
@@ -495,7 +495,7 @@ FROM message_attachments a JOIN messages m ON m.message_id = a.message_id`+where
 		return AttachmentPage{}, fmt.Errorf("total attachments: %w", err)
 	}
 	page.TotalBytes = strconv.FormatInt(total, 10)
-	query := attachmentEntrySelect + where
+	query := strings.Replace(attachmentEntrySelect, "FROM message_attachments a", "FROM "+from, 1) + where
 	if cursor != nil {
 		query += " AND (" + key + " < ? OR (" + key + " = ? AND a.attachment_id < ?))"
 		args = append(args, cursor.Key, cursor.Key, cursor.ID)
@@ -543,6 +543,24 @@ func (r *Repository) sweepAttachments(ctx context.Context) (int, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return 0, fmt.Errorf("read attachments directory: %w", err)
 	}
+	// One read of the table; the folder is then compared against the set.
+	rows, err := r.store.DB().QueryContext(ctx, `SELECT attachment_id, removed_at_us IS NOT NULL FROM message_attachments`)
+	if err != nil {
+		return 0, fmt.Errorf("check attachment files: %w", err)
+	}
+	defer rows.Close()
+	removedRow := map[string]bool{}
+	for rows.Next() {
+		var id string
+		var removed bool
+		if err := rows.Scan(&id, &removed); err != nil {
+			return 0, fmt.Errorf("check attachment files: %w", err)
+		}
+		removedRow[id] = removed
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("check attachment files: %w", err)
+	}
 	present := map[string]bool{}
 	for _, entry := range entries {
 		name := entry.Name()
@@ -550,34 +568,20 @@ func (r *Repository) sweepAttachments(ctx context.Context) (int, error) {
 		case strings.HasPrefix(name, incomingPrefix):
 			os.Remove(filepath.Join(r.AttachmentsDir(), name))
 		case identity.Validate(name, "att") == nil:
-			var removed bool
-			err := r.store.DB().QueryRowContext(ctx, `SELECT removed_at_us IS NOT NULL FROM message_attachments WHERE attachment_id = ?`, name).Scan(&removed)
-			if errors.Is(err, sql.ErrNoRows) || err == nil && removed {
+			if removed, known := removedRow[name]; !known || removed {
 				os.Remove(filepath.Join(r.AttachmentsDir(), name))
 				continue
-			}
-			if err != nil {
-				return 0, fmt.Errorf("sweep attachment %s: %w", name, err)
 			}
 			present[name] = true
 		}
 	}
-	rows, err := r.store.DB().QueryContext(ctx, `SELECT attachment_id FROM message_attachments WHERE removed_at_us IS NULL`)
-	if err != nil {
-		return 0, fmt.Errorf("check attachment files: %w", err)
-	}
-	defer rows.Close()
 	missing := 0
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return 0, fmt.Errorf("check attachment files: %w", err)
-		}
-		if !present[id] {
+	for id, removed := range removedRow {
+		if !removed && !present[id] {
 			missing++
 		}
 	}
-	return missing, rows.Err()
+	return missing, nil
 }
 
 // MissingAttachmentFiles is how many current attachments had no file at
