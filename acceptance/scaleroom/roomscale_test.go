@@ -742,7 +742,10 @@ func TestRSA5Admission(t *testing.T) {
 	f, info := rsRoom(t)
 	f.up()
 	person := f.sender()
-	conn := f.connect("rs-sender", "RS Sender", nil)
+	conn := f.connect("rs-agent-00", "RS Agent 00", nil)
+	if conn.Handle == "" {
+		t.Fatalf("fixture precondition: connect as the first fixture agent: %d %.200s", conn.Result.Status, conn.Result.Body)
+	}
 	summary := func() (total int64, perChannel map[string]int64) {
 		r := f.do(http.MethodGet, "/v1/members/"+info.Person+"/unread", person, nil)
 		if r.Status != http.StatusOK {
@@ -767,28 +770,35 @@ func TestRSA5Admission(t *testing.T) {
 	own := f.post(person, info.Channels[2], info.Agents[0], "a question from the person", nil)
 	reply := f.do(http.MethodPost, "/v1/messages", conn.Handle, map[string]any{
 		"channel_id": info.Channels[2], "recipient_member_ids": []string{info.Person}, "reply_to_message_id": own.ID,
-		"content": map[string]any{"format": "text/plain", "text": "an answer, @RS Sender"}, "idempotency_key": "rs-a5-reply",
+		"content": map[string]any{"format": "text/plain", "text": "an answer"},
 	})
 	if reply.Status != http.StatusCreated {
 		t.Fatalf("fixture precondition: reply = %d %.300s", reply.Status, reply.Body)
 	}
-	var sent struct {
-		ID               string `json:"id"`
-		AcceptedSequence int64  `json:"accepted_sequence"`
+	var sentDoc struct {
+		Message struct {
+			ID               string `json:"id"`
+			AcceptedSequence int64  `json:"accepted_sequence"`
+		} `json:"message"`
 	}
-	reply.decode(t, &sent)
+	reply.decode(t, &sentDoc)
+	sent := sentDoc.Message
 	mention := f.do(http.MethodPost, "/v1/messages", conn.Handle, map[string]any{
 		"channel_id": info.Channels[3], "recipient_member_ids": []string{info.Person},
-		"content": map[string]any{"format": "text/plain", "text": "hello @person"}, "idempotency_key": "rs-a5-mention",
+		"content":  map[string]any{"format": "text/plain", "text": "hello @Person"},
+		"mentions": []any{map[string]any{"start": 6, "length": 7, "kind": "member", "id": info.Person}},
 	})
 	if mention.Status != http.StatusCreated {
 		t.Fatalf("fixture precondition: mention message = %d %.300s", mention.Status, mention.Body)
 	}
-	var sent2 struct {
-		ID               string `json:"id"`
-		AcceptedSequence int64  `json:"accepted_sequence"`
+	var sentDoc2 struct {
+		Message struct {
+			ID               string `json:"id"`
+			AcceptedSequence int64  `json:"accepted_sequence"`
+		} `json:"message"`
 	}
-	mention.decode(t, &sent2)
+	mention.decode(t, &sentDoc2)
+	sent2 := sentDoc2.Message
 	// the columns, read from the room's database
 	db := f.openDB("ro")
 	var rch sql.NullString
