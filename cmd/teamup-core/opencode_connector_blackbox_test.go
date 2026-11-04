@@ -18,6 +18,9 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 		t.Skip("skipping OpenCode connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
+	manager := testTeamupManager(t)
+	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
 	projectPath := harness.newProject(t, "opencode-connector")
 	harness.deferDown(t, projectPath)
 	pluginPath := filepath.Join(projectPath, ".opencode", "plugins", "teamup.js")
@@ -41,7 +44,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 		t.Fatalf("install = %s", installed)
 	}
 	plugin, err := os.ReadFile(pluginPath)
-	if err != nil || !bytes.Contains(plugin, []byte(`const teamupExecutable = "teamup";`)) || !bytes.Contains(plugin, []byte(`const expectedTeamupRoomID = "prj_`)) || !bytes.Contains(plugin, []byte("ctx.tool.transform")) || bytes.Contains(plugin, []byte("@opencode/plugin")) {
+	if err != nil || !bytes.Contains(plugin, []byte(`const teamupExecutable = "`+manager+`";`)) || !bytes.Contains(plugin, []byte(`const expectedTeamupRoomID = "prj_`)) || !bytes.Contains(plugin, []byte("ctx.tool.transform")) || bytes.Contains(plugin, []byte("@opencode/plugin")) {
 		t.Fatalf("plugin = %s, %v", plugin, err)
 	}
 	if repeated := harness.mustRun(t, projectPath, "connector", "opencode", "install"); !strings.Contains(repeated, "0 project file changes") {

@@ -55,6 +55,9 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 		t.Skip("skipping managed Claude authorization black box in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
+	manager := testTeamupManager(t)
+	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
 	projectPath := harness.newProject(t, "claude-managed-authorization")
 	selected, err := project.Discover(context.Background(), projectPath)
 	if err != nil {
@@ -87,7 +90,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	firstConfig := configTreeSnapshot(t, configDir)
 	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "installed")
 	firstMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
-	if err != nil || !bytes.Contains(firstMCP, []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`)) || !bytes.Contains(firstMCP, []byte(`"TEAMUP_EXPECTED_ROOM_ID": "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(firstMCP, []byte(`"command": "teamup"`)) {
+	if err != nil || !bytes.Contains(firstMCP, []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`)) || !bytes.Contains(firstMCP, []byte(`"TEAMUP_EXPECTED_ROOM_ID": "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(firstMCP, []byte(`"command": "`+manager+`"`)) {
 		t.Fatalf("Claude MCP bootstrap = %s, %v", firstMCP, err)
 	}
 	settingsPath := filepath.Join(projectPath, ".claude", "settings.json")

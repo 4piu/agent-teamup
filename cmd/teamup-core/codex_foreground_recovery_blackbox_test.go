@@ -20,6 +20,9 @@ func TestCodexConnectorForegroundRecoveryBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
+	manager := testTeamupManager(t)
+	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
 	fakeBin := filepath.Join(harness.root, "fake-bin")
 	if err := os.Mkdir(fakeBin, 0o700); err != nil {
 		t.Fatal(err)

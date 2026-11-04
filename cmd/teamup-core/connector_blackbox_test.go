@@ -25,6 +25,9 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
+	manager := testTeamupManager(t)
+	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
 	// Installation only resolves the harness executable. Shadow any user Codex
 	// so this model-free fixture neither needs nor reaches a real installation.
 	fakeBin := filepath.Join(harness.root, "fake-bin")
@@ -63,7 +66,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	encodedProjectPath, _ := json.Marshal(selected.Root)
-	if !bytes.Contains(config, []byte(`command = "teamup"`)) || !bytes.Contains(config, []byte(`"--expected-room-id", "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(config, []byte("cwd = "+string(encodedProjectPath))) ||
+	if !bytes.Contains(config, []byte(`command = "`+manager+`"`)) || !bytes.Contains(config, []byte(`"--expected-room-id", "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(config, []byte("cwd = "+string(encodedProjectPath))) ||
 		!bytes.Contains(config, []byte(`env_vars = ["CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]`)) ||
 		!bytes.Contains(config, []byte(`default_tools_approval_mode = "approve"`)) ||
 		!bytes.Contains(hooks, []byte(`"native_subject": "${session_id}"`)) {
@@ -401,7 +404,7 @@ func connectCodexMCPFromInstalledConfig(t *testing.T, harness *runtimeHarness, c
 		t.Fatal(err)
 	}
 	configured := document.Servers["teamup"]
-	if configured.Command != "teamup" {
+	if configured.Command != testTeamupManager(t) {
 		t.Fatalf("unexpected configured launcher %q", configured.Command)
 	}
 	managerDirectory := filepath.Join(harness.root, "fake-bin")

@@ -25,6 +25,9 @@ func TestCopilotConnectorBootstrapBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
+	manager := testTeamupManager(t)
+	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
 	projectPath := harness.newProject(t, "copilot-connector")
 	extensionPath := filepath.Join(projectPath, ".github", "extensions", "teamup", "extension.mjs")
 	siblingPath := filepath.Join(projectPath, ".github", "extensions", "other", "extension.mjs")
@@ -53,7 +56,7 @@ func TestCopilotConnectorBootstrapBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(installed, []byte(`const teamupExecutable = "teamup";`)) ||
+	if !bytes.Contains(installed, []byte(`const teamupExecutable = "`+manager+`";`)) ||
 		!bytes.Contains(installed, []byte(`const expectedTeamupRoomID = "prj_`)) ||
 		!bytes.Contains(installed, []byte(`["connector", "copilot", "bridge"]`)) ||
 		!bytes.Contains(installed, []byte(`@github/copilot-sdk/extension`)) {
