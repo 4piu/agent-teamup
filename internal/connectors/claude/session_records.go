@@ -53,52 +53,55 @@ func removeSessionRecords(projectRoot, sessionID string) error {
 
 // liveClaudeSessions reads Claude Code's per-process registry
 // (<config dir>/sessions/<pid>.json) and returns the session IDs of the
-// processes still running. ok is false when the registry can't be read
-// completely: nothing may then be called not live.
-func liveClaudeSessions() (live map[string]bool, ok bool) {
+// processes still running. Any error, including a missing folder, means the
+// list is unknown: nothing may then be called not live.
+func liveClaudeSessions() (map[string]bool, error) {
 	configDirectory := os.Getenv("CLAUDE_CONFIG_DIR")
 	if configDirectory == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, false
+			return nil, err
 		}
 		configDirectory = filepath.Join(home, ".claude")
 	}
 	directory := filepath.Join(configDirectory, "sessions")
 	entries, err := os.ReadDir(directory)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
-	live = map[string]bool{}
+	live := map[string]bool{}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(directory, entry.Name()))
 		if err != nil {
-			return nil, false
+			return nil, err
 		}
 		var registered struct {
 			PID       int    `json:"pid"`
 			SessionID string `json:"sessionId"`
 		}
 		if json.Unmarshal(data, &registered) != nil || registered.PID <= 0 || registered.SessionID == "" {
-			return nil, false
+			return nil, fmt.Errorf("%s is not a session entry", entry.Name())
 		}
 		// Signal 0 only tests that the process exists.
 		if err := syscall.Kill(registered.PID, 0); err == nil || errors.Is(err, syscall.EPERM) {
 			live[registered.SessionID] = true
 		}
 	}
-	return live, true
+	return live, nil
 }
 
 // sweepSessionRecords removes the record files of every session that is no
 // longer live; own is this connector's session and is always live. A file
 // that can't be removed is reported once and tried again at the next start.
 func sweepSessionRecords(projectRoot, own string, diagnostics io.Writer) {
-	live, ok := liveClaudeSessions()
-	if !ok {
+	live, err := liveClaudeSessions()
+	if err != nil {
+		if diagnostics != nil {
+			fmt.Fprintf(diagnostics, "teamup: Couldn't read Claude Code's session list: %v.\n", err)
+		}
 		return
 	}
 	entries, err := os.ReadDir(eventRecordDirectory(projectRoot))

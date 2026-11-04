@@ -2,6 +2,7 @@ package claude
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,8 +80,14 @@ func TestSweepRemovesRecordsOfSessionsThatAreNotLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	sweepSessionRecords(root, own, &diagnostics)
+	if !sessionsWithRecords(t, root)[sessionIDNumber(9)] || !strings.Contains(diagnostics.String(), "Couldn't read Claude Code's session list: ") {
+		t.Fatalf("records removed or no diagnostic while the registry was unreadable: %q", diagnostics.String())
+	}
+	// A missing folder is unknown too, never "everything is dead".
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	sweepSessionRecords(root, own, io.Discard)
 	if !sessionsWithRecords(t, root)[sessionIDNumber(9)] {
-		t.Fatal("records removed while the registry was unreadable")
+		t.Fatal("records removed while the sessions folder was missing")
 	}
 }
 
