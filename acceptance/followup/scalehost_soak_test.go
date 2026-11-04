@@ -19,6 +19,10 @@ import (
 // are replaced with model-free wire peers; their executable launches and
 // list requests are recorded separately, so probes cannot masquerade as lists.
 func scaleHost(t *testing.T, history bool, failingCodex bool) *p6RealHost {
+	return scaleHostWithListCount(t, history, failingCodex, 0)
+}
+
+func scaleHostWithListCount(t *testing.T, history bool, failingCodex bool, listCount int) *p6RealHost {
 	t.Helper()
 	f := newFixture(t)
 	f.installSessionManager()
@@ -31,6 +35,11 @@ func scaleHost(t *testing.T, history bool, failingCodex bool) *p6RealHost {
 	}
 	for _, name := range []string{"codex", "copilot", "opencode", "fail-codex"} {
 		if e = os.WriteFile(filepath.Join(native, name), data, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if listCount > 0 {
+		if e := os.WriteFile(filepath.Join(native, "list-count"), []byte(strconv.Itoa(listCount)), 0600); e != nil {
 			t.Fatal(e)
 		}
 	}

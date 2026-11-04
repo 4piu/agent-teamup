@@ -137,3 +137,66 @@ func TestSCALEHOSTA6LiveLimitAndInvalidConfiguration(t *testing.T) {
 		t.Errorf("invalid 0 must preserve 50, got %d", n)
 	}
 }
+
+// A-6 also checks nonempty lists from every native transport. Claude's physical
+// 2,000-transcript and invalid-setting arm is above; this arm makes a limit of
+// 50 meaningful for Codex, Copilot and OpenCode rather than accepting empty lists.
+func TestSCALEHOSTA6NativeAppLimits(t *testing.T) {
+	h := scaleHostWithListCount(t, false, false, 2000)
+	counts := func() map[string]int {
+		var doc struct {
+			Hosts []struct {
+				Report struct {
+					Adapters []struct {
+						Adapter    string `json:"adapter"`
+						Candidates []any  `json:"candidates"`
+					} `json:"adapters"`
+				} `json:"report"`
+			} `json:"hosts"`
+		}
+		h.f.do(http.MethodGet, "/v1/hosts", h.owner, nil).decode(t, &doc)
+		out := map[string]int{}
+		for _, host := range doc.Hosts {
+			for _, a := range host.Report.Adapters {
+				out[a.Adapter] = len(a.Candidates)
+			}
+		}
+		return out
+	}
+	apps := []string{"codex-app-server", "copilot-acp", "opencode-service"}
+	// The actual adapter IDs are taken from the frozen adapter offers.
+	waitCounts := func(want int) {
+		h.f.waitFor(60*time.Second, func() bool {
+			d := counts()
+			for _, app := range apps {
+				if d[app] != want {
+					return false
+				}
+			}
+			return true
+		}, fmt.Sprintf("all three native app lists have %d candidates", want))
+	}
+	waitCounts(200)
+	t.Logf("before live setting, nonempty native lists: %v", counts())
+	path := h.f.cfgPath("plugins/" + sessionManagerID + ".json")
+	raw, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	config := map[string]any{}
+	if e = json.Unmarshal(raw, &config); e != nil {
+		t.Fatal(e)
+	}
+	config["max_candidates"] = 50
+	raw, e = json.Marshal(config)
+	if e != nil {
+		t.Fatal(e)
+	}
+	h.f.writeCfg("plugins/"+sessionManagerID+".json", string(raw))
+	out, code := h.f.reload()
+	if code != 0 {
+		t.Fatalf("max_candidates=50 must be accepted for native apps: %d %s", code, out)
+	}
+	waitCounts(50)
+	t.Logf("after live setting, native lists: %v", counts())
+}

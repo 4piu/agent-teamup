@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +30,55 @@ func record(kind, method string) {
 	}
 	defer f.Close()
 	json.NewEncoder(f).Encode(map[string]any{"at": time.Now().UTC(), "pid": os.Getpid(), "app": kind, "method": method})
+}
+
+// listPage is enabled only by an owned fixture marker beside the executable.
+// It serves native-sized pages in descending order, retaining the real adapter's
+// paging and adoptability checks rather than substituting its result.
+func listPage(app, cwd, cursor string) map[string]any {
+	self, _ := os.Executable()
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(self), "list-count"))
+	count := 0
+	if err == nil {
+		count, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil {
+			panic(err)
+		}
+	}
+	offset := 0
+	if cursor != "" {
+		offset, err = strconv.Atoi(cursor)
+		if err != nil {
+			panic(err)
+		}
+	}
+	end := offset + 50
+	if end > count {
+		end = count
+	}
+	rows := []any{}
+	for i := offset; i < end; i++ {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		switch app {
+		case "codex":
+			rows = append(rows, map[string]any{"id": id, "sessionId": id, "cwd": cwd, "preview": fmt.Sprintf("candidate %d", i), "updatedAt": count - i, "source": "cli"})
+		case "copilot":
+			rows = append(rows, map[string]any{"sessionId": id, "cwd": cwd, "title": fmt.Sprintf("candidate %d", i), "updatedAt": "2026-11-04T00:00:00Z"})
+		case "opencode":
+			rows = append(rows, map[string]any{"id": fmt.Sprintf("ses_%024d", i), "location": map[string]any{"directory": cwd}, "title": fmt.Sprintf("candidate %d", i), "time": map[string]any{"updated": count - i}})
+		}
+	}
+	var next any
+	if end < count {
+		next = strconv.Itoa(end)
+	}
+	if app == "copilot" {
+		return map[string]any{"sessions": rows, "nextCursor": next}
+	}
+	if app == "opencode" {
+		return map[string]any{"data": rows, "cursor": map[string]any{"next": next}}
+	}
+	return map[string]any{"data": rows, "nextCursor": next}
 }
 func main() {
 	app := filepath.Base(os.Args[0])
@@ -56,7 +106,12 @@ func main() {
 			case "initialize":
 				result = map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "SCALEHOST fixture", "version": "1"}, "agentCapabilities": map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"list": map[string]any{}}}}
 			case "session/list":
-				result = map[string]any{"sessions": []any{}}
+				var params struct {
+					CWD    string `json:"cwd"`
+					Cursor string `json:"cursor"`
+				}
+				json.Unmarshal(q["params"], &params)
+				result = listPage(app, params.CWD, params.Cursor)
 			default:
 				enc.Encode(map[string]any{"jsonrpc": "2.0", "id": q["id"], "error": map[string]any{"code": -32601, "message": "unsupported fixture operation"}})
 				continue
@@ -81,7 +136,7 @@ func main() {
 			case "/api/model":
 				result = map[string]any{"location": map[string]string{"directory": cwd}, "data": []any{map[string]any{"id": "model", "providerID": "fixture", "name": "Fixture model", "enabled": true}}}
 			case "/api/session":
-				result = map[string]any{"data": []any{}}
+				result = listPage(app, r.URL.Query().Get("directory"), r.URL.Query().Get("cursor"))
 			default:
 				w.WriteHeader(404)
 				result = map[string]any{"error": "unsupported fixture operation"}
@@ -136,7 +191,12 @@ func main() {
 			case "model/list":
 				result = map[string]any{"data": []any{map[string]any{"id": "fixture", "model": "fixture-model", "displayName": "Fixture model", "defaultReasoningEffort": "medium", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "medium", "description": "Fixture"}}}}}
 			case "thread/list":
-				result = map[string]any{"data": []any{}}
+				var params struct {
+					CWD    string `json:"cwd"`
+					Cursor string `json:"cursor"`
+				}
+				json.Unmarshal(q["params"], &params)
+				result = listPage(app, params.CWD, params.Cursor)
 			default:
 				c.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": q["id"], "error": map[string]any{"code": -32601, "message": "unsupported fixture operation"}})
 				continue
