@@ -90,7 +90,7 @@ func TestConfigurationSchemaParity(t *testing.T) {
 	for _, tc := range []struct {
 		key       string
 		low, high int
-	}{{"worker_start_timeout_ms", 10000, 900000}, {"recovery_warning_ms", 5000, 3600000}} {
+	}{{"worker_start_timeout_ms", 10000, 900000}, {"recovery_warning_ms", 5000, 3600000}, {"candidate_refresh_ms", 60000, 86400000}, {"max_candidates", 1, 200}} {
 		for _, n := range []int{tc.low - 1, tc.low, tc.high, tc.high + 1} {
 			add(fmt.Sprintf("%s/%d", tc.key, n), "plugin", map[string]any{tc.key: n}, n >= tc.low && n <= tc.high)
 		}

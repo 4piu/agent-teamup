@@ -37,6 +37,8 @@ type Document struct {
 	ClaudeBinary         string
 	RecoveryWarningMs    *int
 	WorkerStartTimeoutMs *int
+	CandidateRefreshMs   *int
+	MaxCandidatesSetting *int
 	RestartPolicy        *RestartPolicy
 }
 type Profile struct {
@@ -51,6 +53,12 @@ func (d Document) Validate() error {
 		return err
 	}
 	if _, err := d.RecoveryWarning(); err != nil {
+		return err
+	}
+	if _, err := d.CandidateRefresh(); err != nil {
+		return err
+	}
+	if _, err := d.MaxCandidates(); err != nil {
 		return err
 	}
 	if len(d.Profiles) > MaximumProfiles {

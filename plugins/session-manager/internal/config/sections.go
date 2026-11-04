@@ -24,6 +24,8 @@ func (d Document) RestartDefault() string {
 type pluginSection struct {
 	RecoveryWarningMs    *int           `json:"recovery_warning_ms"`
 	WorkerStartTimeoutMs *int           `json:"worker_start_timeout_ms"`
+	CandidateRefreshMs   *int           `json:"candidate_refresh_ms"`
+	MaxCandidates        *int           `json:"max_candidates"`
 	RestartPolicy        *RestartPolicy `json:"restart_policy"`
 	CodexBinary          string         `json:"codex_binary"`
 	ClaudeBinary         string         `json:"claude_binary"`
@@ -67,6 +69,8 @@ func (document Document) WithSections(templates, plugin json.RawMessage) (Docume
 	result := document
 	result.RecoveryWarningMs = section.RecoveryWarningMs
 	result.WorkerStartTimeoutMs = section.WorkerStartTimeoutMs
+	result.CandidateRefreshMs = section.CandidateRefreshMs
+	result.MaxCandidatesSetting = section.MaxCandidates
 	result.RestartPolicy = section.RestartPolicy
 	if section.RestartPolicy != nil && section.RestartPolicy.Default == "" {
 		return Document{}, errors.New("restart_policy.default is required")

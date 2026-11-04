@@ -9,6 +9,18 @@
       "maximum": 900000,
       "default": 120000
     },
+    "candidate_refresh_ms": {
+      "type": "integer",
+      "minimum": 60000,
+      "maximum": 86400000,
+      "default": 600000
+    },
+    "max_candidates": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 200
+    },
     "recovery_warning_ms": {
       "type": "integer",
       "minimum": 5000,
