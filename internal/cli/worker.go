@@ -15,9 +15,9 @@ import (
 )
 
 type workerCommand struct {
-	verb, member, host, template, folder, model, effort, name, description, adapter, conversation, before string
-	limit                                                                                                 int
-	json, yes                                                                                             bool
+	verb, member, host, template, folder, model, effort, name, description, adapter, conversation, before, autocompact string
+	limit                                                                                                              int
+	json, yes                                                                                                          bool
 }
 
 func parseWorkerCommand(args []string) (workerCommand, error) {
@@ -25,16 +25,16 @@ func parseWorkerCommand(args []string) (workerCommand, error) {
 	if len(args) == 0 {
 		return workerCommand{}, usage
 	}
-	c := workerCommand{verb: args[0], limit: 20, conversation: "keep"}
+	c := workerCommand{verb: args[0], limit: 20, conversation: "keep", autocompact: "auto"}
 	flags := map[string]*string{}
 	needsMember := false
 	switch c.verb {
 	case "list", "hosts":
 	case "create":
-		flags = map[string]*string{"--host": &c.host, "--template": &c.template, "--folder": &c.folder, "--model": &c.model, "--effort": &c.effort, "--name": &c.name, "--description": &c.description}
+		flags = map[string]*string{"--host": &c.host, "--template": &c.template, "--folder": &c.folder, "--model": &c.model, "--effort": &c.effort, "--name": &c.name, "--description": &c.description, "--autocompact": &c.autocompact}
 	case "add":
 		c.conversation = ""
-		flags = map[string]*string{"--host": &c.host, "--template": &c.template, "--adapter": &c.adapter, "--conversation": &c.conversation, "--name": &c.name, "--description": &c.description}
+		flags = map[string]*string{"--host": &c.host, "--template": &c.template, "--adapter": &c.adapter, "--conversation": &c.conversation, "--name": &c.name, "--description": &c.description, "--autocompact": &c.autocompact}
 	case "start", "stop", "pause", "resume", "clear", "compact", "stop-task":
 		needsMember = true
 	case "model":
@@ -86,6 +86,16 @@ func parseWorkerCommand(args []string) (workerCommand, error) {
 			*flags[flag] = args[i]
 		default:
 			return c, usage
+		}
+	}
+	if (c.verb == "create" || c.verb == "add") && c.autocompact != "auto" {
+		valid := c.autocompact != ""
+		for _, digit := range c.autocompact {
+			valid = valid && digit >= '0' && digit <= '9'
+		}
+		c.autocompact = strings.TrimLeft(c.autocompact, "0")
+		if !valid || c.autocompact == "" {
+			return c, errors.New("--autocompact must be auto or a number of tokens")
 		}
 	}
 	if needsMember && c.member == "" {
@@ -368,6 +378,11 @@ func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle stri
 		}
 
 		args := map[string]any{"host": c.host, "template": c.template, "display_name": c.name, "description": c.description}
+		args["autocompact"] = "auto"
+		if c.autocompact != "" && c.autocompact != "auto" {
+			// Preserve integer precision; the host owns the supported range.
+			args["autocompact"] = json.Number(c.autocompact)
+		}
 		kind := "create"
 		if c.verb == "create" {
 			args["folder"] = c.folder
@@ -395,6 +410,9 @@ func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle stri
 		if c.json {
 			_, err = emitJSON(raw)
 			return code, err
+		}
+		if code != ExitOK && response.Command.ResultText != nil && *response.Command.ResultText != "" {
+			return code, errors.New(*response.Command.ResultText)
 		}
 		text := "Creating"
 		if c.verb == "add" {

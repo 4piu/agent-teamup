@@ -64,10 +64,19 @@ func inspectTUIStatus(cwd string, executable ...string) tuiStatus {
 		if len(executable) > 0 {
 			if output, err := queryJSON(executable[0], selected.Root, "worker", "list", "--json"); err == nil {
 				var page struct {
-					Members []json.RawMessage `json:"members"`
+					Members []struct {
+						Kind       string `json:"kind"`
+						Membership string `json:"membership"`
+					} `json:"members"`
 				}
 				if json.Unmarshal(output, &page) == nil {
-					s.Workers = strconv.Itoa(len(page.Members))
+					count := 0
+					for _, member := range page.Members {
+						if member.Kind == "agent" && member.Membership != "dismissed" {
+							count++
+						}
+					}
+					s.Workers = strconv.Itoa(count)
 				}
 			}
 		}

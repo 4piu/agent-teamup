@@ -62,8 +62,8 @@ var serviceHelp = map[string]helpCommand{
 var workerHelp = map[string]helpCommand{
 	"list":      {"teamup worker list [--json]", "List agents with their reported badge, host and model."},
 	"hosts":     {"teamup worker hosts [--json]", "List connected hosts and their offered adapters and models."},
-	"create":    {"teamup worker create [--host ID] --template ID --folder PATH --model MODEL [--effort LEVEL] --name NAME [--description TEXT] [--json]", "Create a worker. Returns the admitted command without waiting for the host."},
-	"add":       {"teamup worker add [--host ID] --template ID --adapter ID --conversation ID --name NAME [--description TEXT] [--json]", "Add an existing conversation as a worker."},
+	"create":    {"teamup worker create [--host ID] --template ID --folder PATH --model MODEL [--effort LEVEL] [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]", "Create a worker. Returns the admitted command without waiting for the host."},
+	"add":       {"teamup worker add [--host ID] --template ID --adapter ID --conversation ID [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]", "Add an existing conversation as a worker."},
 	"start":     {"teamup worker start MEMBER [--json]", "Start a worker."},
 	"stop":      {"teamup worker stop MEMBER [--json]", "Stop a worker."},
 	"pause":     {"teamup worker pause MEMBER [--json]", "Pause room delivery."},

@@ -24,7 +24,6 @@ import (
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
-	"github.com/4piu/agent-teamup/internal/toolchain"
 	"github.com/4piu/agent-teamup/opencodebootstrap"
 	"github.com/google/uuid"
 )
@@ -368,17 +367,6 @@ func projectExecutable(root string) (string, error) {
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return "", fmt.Errorf("project Teamup executable at %s is not a regular executable", path)
-	}
-	return path, nil
-}
-
-func verifiedProjectExecutable(root string) (string, error) {
-	path, err := projectExecutable(root)
-	if err != nil {
-		return "", err
-	}
-	if err := toolchain.VerifyCore(root, path); err != nil {
-		return "", fmt.Errorf("verify project Teamup executable: %w", err)
 	}
 	return path, nil
 }

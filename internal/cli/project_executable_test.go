@@ -30,9 +30,6 @@ func TestProjectExecutableRequiresLocalRegularExecutable(t *testing.T) {
 	if err != nil || got != path {
 		t.Fatalf("projectExecutable = %q, %v; want %q", got, err, path)
 	}
-	if _, err := verifiedProjectExecutable(root); err == nil {
-		t.Fatal("unselected executable must fail verification")
-	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}

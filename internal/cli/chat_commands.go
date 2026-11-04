@@ -56,15 +56,6 @@ func runFiniteChat(ctx context.Context, options chatOptions, stdin io.Reader, st
 	return runFiniteChatWithSession(ctx, client, options, stdin, stdout, session)
 }
 
-func runFiniteChatWithClient(ctx context.Context, client *chatAPIClient, options chatOptions, stdin io.Reader, stdout io.Writer) error {
-	attached := attachedChat(options)
-	session, err := client.bootstrap(ctx, attached)
-	if err != nil {
-		return err
-	}
-	return runFiniteChatWithSession(ctx, client, options, stdin, stdout, session)
-}
-
 func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, options chatOptions, stdin io.Reader, stdout io.Writer, session chatSession) error {
 	closed := false
 	defer func() {
