@@ -49,8 +49,10 @@ func runBlockedRefresh(t *testing.T) (*p63RefreshApp, *p63RefreshRoom, context.C
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
-	// Initial publish precedes the first heartbeat and candidate read.
+	// The initial publish precedes the first heartbeat; a person opening Add
+	// existing asks the host for a read.
 	receive(t, room.pulses)
+	receive(t, room.watch)(teamup.Event{EventType: "host.candidates_requested", Sequence: 1})
 	receive(t, app.entered)
 	t.Cleanup(func() {
 		cancel()

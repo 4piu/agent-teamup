@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -44,9 +45,12 @@ func newClaudeFactory(current *atomic.Pointer[config.Document]) Factory {
 		if binary == "" {
 			binary = "claude"
 		}
-		return &claudeadapter.Adapter{Executable: binary, ConfigDir: claudeConfigDir(), Project: d.Workspace, CandidateCache: cache}
+		return &claudeadapter.Adapter{Executable: binary, ConfigDir: claudeConfigDir(), Project: d.Workspace, CandidateCache: cache, MaxCandidates: maxCandidates(d)}
 	}
 }
+
+// clock is the time the refresh intervals count against; tests replace it.
+var clock = time.Now
 
 func Run(ctx context.Context, b teamup.Bootstrap, room Client) error { return run(ctx, b, room, nil) }
 
@@ -89,15 +93,15 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			if binary == "" {
 				binary = "codex"
 			}
-			return &codexadapter.Adapter{Executable: binary, Project: d.Workspace}
+			return &codexadapter.Adapter{Executable: binary, Project: d.Workspace, MaxCandidates: maxCandidates(d)}
 		}
 		factories[config.CopilotAdapterID] = func() adapter.Adapter {
 			d := current.Load()
-			return &copilotadapter.Adapter{Executable: d.CopilotBinary, Project: d.Workspace}
+			return &copilotadapter.Adapter{Executable: d.CopilotBinary, Project: d.Workspace, MaxCandidates: maxCandidates(d)}
 		}
 		factories[config.OpenCodeAdapterID] = func() adapter.Adapter {
 			d := current.Load()
-			return &opencodeadapter.Adapter{Executable: d.OpenCodeBinary, Project: d.Workspace}
+			return &opencodeadapter.Adapter{Executable: d.OpenCodeBinary, Project: d.Workspace, MaxCandidates: maxCandidates(d)}
 		}
 	}
 	s, err := worker.OpenHostStore(ctx, filepath.Join(base.Workspace, ".teamup", "data", "host", b.ServiceID+".sqlite3"), b.ProjectID, b.ServiceID)
@@ -181,7 +185,25 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	}
 	defer link.Close()
 	linkServer.Store(link)
-	caps, capabilityPending := readAdapterCapabilities(ctx, base.Workspace, factories)
+	caps, capabilityPending := readAdapterCapabilities(ctx, base.Workspace, factories, nil)
+	// lastRead is when each app's list was last read (R-1), and failedAt when
+	// each unavailable app's capability read last failed (R-11).
+	lastRead, failedAt := map[string]time.Time{}, map[string]time.Time{}
+	noteCapabilities := func(report teamup.HostCapabilityReport, ids []string) {
+		now := clock()
+		for _, item := range report.Adapters {
+			if len(ids) > 0 && !slices.Contains(ids, item.Adapter) {
+				continue
+			}
+			if item.Available {
+				lastRead[item.Adapter] = now
+				delete(failedAt, item.Adapter)
+			} else {
+				failedAt[item.Adapter] = now
+			}
+		}
+	}
+	noteCapabilities(caps, nil)
 	if err = host.Connect(ctx, caps); err != nil {
 		return err
 	}
@@ -198,6 +220,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	type capabilityRead struct {
 		report  teamup.HostCapabilityReport
 		pending bool
+		ids     []string // the apps read; none means all
 	}
 	capabilitiesRead := make(chan capabilityRead, 1)
 	readingCapabilities, rereadCapabilities := false, false
@@ -207,24 +230,26 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		stopReads()
 		capabilityReads.Wait()
 	}()
-	startCapabilityRead := func() {
+	startCapabilityRead := func(ids []string) {
 		readingCapabilities = true
 		capabilityReads.Add(1)
 		go func() {
 			defer capabilityReads.Done()
-			report, pending := readAdapterCapabilities(readCtx, base.Workspace, factories)
+			report, pending := readAdapterCapabilities(readCtx, base.Workspace, factories, ids)
 			select {
-			case capabilitiesRead <- capabilityRead{report, pending}:
+			case capabilitiesRead <- capabilityRead{report, pending, ids}:
 			case <-readCtx.Done():
 			}
 		}()
 	}
+	// requestCapabilityRead rebuilds every app's report: host start, reconnect
+	// and a configuration change (host.md §14).
 	requestCapabilityRead := func() {
 		if readingCapabilities {
 			rereadCapabilities = true
 			return
 		}
-		startCapabilityRead()
+		startCapabilityRead(nil)
 	}
 	cursor := int64(0)
 	if service.Config != nil {
@@ -234,7 +259,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		cursor int64
 		err    error
 	}
-	commandWake, configWake := make(chan struct{}, 1), make(chan struct{}, 1)
+	commandWake, configWake, candidatesWake := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
 	ended := make(chan streamEnd, 1)
 	var observed atomic.Int64
 	observed.Store(cursor)
@@ -271,6 +296,8 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 					wake = commandWake
 				case "config.changed":
 					wake = configWake
+				case "host.candidates_requested":
+					wake = candidatesWake
 				default:
 					return
 				}
@@ -330,8 +357,48 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		}
 		requestCapabilityRead()
 	}
-	refreshing := false
-	candidatesRead := make(chan map[string][]adapter.Candidate, 1)
+	// Conversation lists are read on request, when an app is due, and at the
+	// capability build; never per heartbeat (SCALEHOST R-1, R-2).
+	refreshing, requested := false, false
+	candidatesRead := make(chan candidateRead, 1)
+	refreshInterval := func() time.Duration {
+		interval, e := current.Load().CandidateRefresh()
+		if e != nil {
+			return 10 * time.Minute
+		}
+		return interval
+	}
+	availableIDs := func(due func(string) bool) []string {
+		var ids []string
+		for _, item := range caps.Adapters {
+			if item.Available && due(item.Adapter) {
+				ids = append(ids, item.Adapter)
+			}
+		}
+		return ids
+	}
+	startCandidateRead := func(ids []string) {
+		refreshing = true
+		go func() { candidatesRead <- candidateRead{ids, readAdapterCandidates(ctx, ids, factories)} }()
+	}
+	// readIfNeeded starts the one read that may run: all available apps for a
+	// request that arrived, otherwise the apps that are due.
+	readIfNeeded := func() {
+		if refreshing {
+			return
+		}
+		if requested {
+			requested = false
+			if ids := availableIDs(func(string) bool { return true }); len(ids) > 0 {
+				startCandidateRead(ids)
+			}
+			return
+		}
+		interval, now := refreshInterval(), clock()
+		if ids := availableIDs(func(id string) bool { return now.Sub(lastRead[id]) >= interval }); len(ids) > 0 {
+			startCandidateRead(ids)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -340,18 +407,19 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			if configurationPending {
 				refreshConfiguration()
 			} else if capabilityPending && !readingCapabilities {
-				startCapabilityRead()
-			}
-			if !refreshing {
-				refreshing = true
-				var ids []string
+				// An unavailable app is read again only when a refresh interval has passed since its failed read (R-11).
+				interval, now := refreshInterval(), clock()
+				var due []string
 				for _, item := range caps.Adapters {
-					if item.Available {
-						ids = append(ids, item.Adapter)
+					if !item.Available && now.Sub(failedAt[item.Adapter]) >= interval {
+						due = append(due, item.Adapter)
 					}
 				}
-				go func() { candidatesRead <- readAdapterCandidates(ctx, ids, factories) }()
+				if len(due) > 0 {
+					startCapabilityRead(due)
+				}
 			}
+			readIfNeeded()
 			if capabilityReportPending || reporter.pending {
 				publishCapabilities()
 			}
@@ -365,16 +433,34 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			readingCapabilities = false
 			if rereadCapabilities {
 				rereadCapabilities = false
-				startCapabilityRead()
+				startCapabilityRead(nil)
 				continue
 			}
-			caps, capabilityPending = got.report, got.pending
+			noteCapabilities(got.report, got.ids)
+			if len(got.ids) == 0 {
+				caps = got.report
+			} else {
+				caps = mergeCapabilities(caps, got.report)
+			}
+			capabilityPending = false
+			for _, item := range caps.Adapters {
+				capabilityPending = capabilityPending || !item.Available
+			}
 			publishCapabilities()
 		case got := <-candidatesRead:
 			refreshing = false
-			if applyCandidateRead(&caps, got) {
+			now := clock()
+			for _, id := range got.ids {
+				lastRead[id] = now
+			}
+			if applyCandidateRead(&caps, got.lists) {
 				publishCapabilities()
 			}
+			// A request that arrived during the read causes exactly one more.
+			readIfNeeded()
+		case <-candidatesWake:
+			requested = true
+			readIfNeeded()
 		case <-commandWake:
 			if err = host.Fetch(ctx); err != nil {
 				log.Printf("Host command fetch failed: %v", err)
@@ -548,11 +634,14 @@ func appName(id string) string {
 }
 
 // readAdapterCapabilities builds a fresh report; a native failure is local to its adapter.
-func readAdapterCapabilities(ctx context.Context, folder string, factories map[string]Factory) (teamup.HostCapabilityReport, bool) {
+// With ids it reads only those apps (an unavailable app's retry); without, every app.
+func readAdapterCapabilities(ctx context.Context, folder string, factories map[string]Factory, only []string) (teamup.HostCapabilityReport, bool) {
 	report := teamup.HostCapabilityReport{DefaultFolder: folder, Adapters: []teamup.AdapterCapabilities{}}
 	ids := make([]string, 0, len(factories))
 	for id := range factories {
-		ids = append(ids, id)
+		if len(only) == 0 || slices.Contains(only, id) {
+			ids = append(ids, id)
+		}
 	}
 	sort.Strings(ids)
 	pending := false
@@ -619,4 +708,35 @@ func applyCandidateRead(report *teamup.HostCapabilityReport, got map[string][]ad
 		}
 	}
 	return changed
+}
+
+// candidateRead is the result of one round of list reads: the apps read and the lists that succeeded.
+type candidateRead struct {
+	ids   []string
+	lists map[string][]adapter.Candidate
+}
+
+// mergeCapabilities replaces the apps of fresh in current, keeping the order of current.
+func mergeCapabilities(current, fresh teamup.HostCapabilityReport) teamup.HostCapabilityReport {
+	merged := current
+	merged.Adapters = append([]teamup.AdapterCapabilities(nil), current.Adapters...)
+	for _, item := range fresh.Adapters {
+		replaced := false
+		for i := range merged.Adapters {
+			if merged.Adapters[i].Adapter == item.Adapter {
+				merged.Adapters[i], replaced = item, true
+			}
+		}
+		if !replaced {
+			merged.Adapters = append(merged.Adapters, item)
+		}
+	}
+	sort.Slice(merged.Adapters, func(i, j int) bool { return merged.Adapters[i].Adapter < merged.Adapters[j].Adapter })
+	return merged
+}
+
+// maxCandidates is the current max_candidates setting.
+func maxCandidates(d *config.Document) int {
+	value, _ := d.MaxCandidates()
+	return value
 }

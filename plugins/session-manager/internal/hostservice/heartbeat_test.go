@@ -50,6 +50,9 @@ func (r *heartbeatRoom) Publish(context.Context, bool, []teamup.PublishedOperati
 func TestSlowCapabilityReadKeepsHeartbeatSchedule(t *testing.T) {
 	for _, trigger := range []string{"pending retry", "configuration change"} {
 		t.Run(trigger, func(t *testing.T) {
+			if trigger == "pending retry" {
+				fastClock(t, time.Minute)
+			}
 			b, base, app := serviceFixture(t)
 			r := &heartbeatRoom{refreshRoom: &refreshRoom{serviceRoom: base, caps: make(chan teamup.HostCapabilityReport, 32)}, beats: make(chan time.Time, 32)}
 			p := &slowCapabilityApp{serviceApp: app, initialFailure: trigger == "pending retry", started: make(chan struct{}, 1), release: make(chan struct{})}

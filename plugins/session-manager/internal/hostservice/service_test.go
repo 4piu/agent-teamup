@@ -400,7 +400,8 @@ func nextCaps(t *testing.T, r *refreshRoom, done <-chan error) teamup.HostCapabi
 	}
 	return teamup.HostCapabilityReport{}
 }
-func TestCapabilityFailureAtStartupIsNonfatalAndRetriesHeartbeat(t *testing.T) {
+func TestCapabilityFailureAtStartupIsNonfatalAndRetriesAfterTheRefreshInterval(t *testing.T) {
+	fastClock(t, time.Minute)
 	r, p, done, _, logs := startRefreshService(t, context.DeadlineExceeded)
 	first := nextCaps(t, r, done)
 	if len(first.Adapters) != 1 || len(first.Adapters[0].Models) != 0 {
@@ -421,6 +422,7 @@ func TestCapabilityFailureAtStartupIsNonfatalAndRetriesHeartbeat(t *testing.T) {
 func TestConfigurationWakeFailuresKeepHostAndRetry(t *testing.T) {
 	for _, failure := range []string{"probe", "context", "apply"} {
 		t.Run(failure, func(t *testing.T) {
+			fastClock(t, time.Minute)
 			r, p, done, _, logs := startRefreshService(t, nil)
 			_ = nextCaps(t, r, done)
 			watch := receive(t, r.watch)
@@ -571,6 +573,7 @@ func TestHelloOperationalFailureClosesSocketWithoutFrame(t *testing.T) {
 }
 
 func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
+	fastClock(t, time.Minute)
 	b, base, app := serviceFixture(t)
 	logs := captureLog(t)
 	room := &refreshRoom{serviceRoom: base, caps: make(chan teamup.HostCapabilityReport, 32)}
@@ -623,7 +626,7 @@ func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
 	if err = receive(t, p.calls); err == nil {
 		t.Fatal("fault not applied")
 	}
-	// Heartbeat must retry the failed read while the same worker stays alive.
+	// The failed read is retried after a refresh interval while the same worker stays alive.
 	if err = receive(t, p.calls); err == nil {
 		t.Fatal("failed read was not retried")
 	}

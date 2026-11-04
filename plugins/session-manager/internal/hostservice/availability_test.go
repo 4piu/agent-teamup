@@ -37,7 +37,7 @@ func TestAdapterFailureIsLocalAndRecoveryUsesOnlyCurrentRead(t *testing.T) {
 	good := &availabilityApp{id: config.ClaudeAdapterID, model: "claude-current"}
 	bad := &availabilityApp{id: config.CodexAdapterID, model: "stale", err: errors.New("private native failure")}
 	fs := map[string]Factory{bad.id: func() adapter.Adapter { return bad }, good.id: func() adapter.Adapter { return good }}
-	report, pending := readAdapterCapabilities(context.Background(), "/project", fs)
+	report, pending := readAdapterCapabilities(context.Background(), "/project", fs, nil)
 	if !pending || len(report.Adapters) != 2 {
 		t.Fatal(report, pending)
 	}
@@ -51,12 +51,12 @@ func TestAdapterFailureIsLocalAndRecoveryUsesOnlyCurrentRead(t *testing.T) {
 	bad.err = nil
 	bad.model = "fresh"
 	good.err = errors.New("now Claude fails")
-	report, pending = readAdapterCapabilities(context.Background(), "/project", fs)
+	report, pending = readAdapterCapabilities(context.Background(), "/project", fs, nil)
 	if !pending || report.Adapters[0].Available || len(report.Adapters[0].Models) != 0 || !report.Adapters[1].Available || report.Adapters[1].Models[0].Model != "fresh" || report.Adapters[1].UnavailableReason != "" {
 		t.Fatal(report)
 	}
 	good.err = nil
-	_, pending = readAdapterCapabilities(context.Background(), "/project", fs)
+	_, pending = readAdapterCapabilities(context.Background(), "/project", fs, nil)
 	if pending {
 		t.Fatal("recovery remains pending")
 	}
@@ -64,7 +64,7 @@ func TestAdapterFailureIsLocalAndRecoveryUsesOnlyCurrentRead(t *testing.T) {
 func TestCandidateHeartbeatReadsOnlyCandidatesAndKeepsLastOnFailure(t *testing.T) {
 	app := &availabilityApp{id: config.CodexAdapterID, model: "pinned"}
 	fs := map[string]Factory{app.id: func() adapter.Adapter { return app }}
-	report, _ := readAdapterCapabilities(context.Background(), "/project", fs)
+	report, _ := readAdapterCapabilities(context.Background(), "/project", fs, nil)
 	refresh := func() bool {
 		var ids []string
 		for _, a := range report.Adapters {
