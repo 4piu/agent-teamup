@@ -170,7 +170,7 @@ type UnreadSummary struct {
 // unread message, per channel, in channel ID order.
 const unreadSummaryQuery = `SELECT e.channel_id,count(*),coalesce(sum(m.priority='urgent'),0),min(e.accepted_sequence),e.message_id
 FROM message_receipts e INDEXED BY message_receipts_unseen_channel JOIN messages m ON m.message_id=e.message_id JOIN channels c ON c.channel_id=e.channel_id
-WHERE e.member_id=? AND e.seen_at_us IS NULL AND (c.kind = 'room' OR c.private_member_id = ?)
+WHERE e.member_id=? AND e.seen_at_us IS NULL AND %s
 GROUP BY e.channel_id ORDER BY e.channel_id`
 
 // UnreadSummary answers GET /v1/members/{id}/unread from one read.
@@ -192,7 +192,8 @@ func unreadSummary(ctx context.Context, db queryer, memberID string) (UnreadSumm
 	if summary.ThroughSequence, err = storage.ProjectSequenceWatermark(ctx, db); err != nil {
 		return UnreadSummary{}, err
 	}
-	rows, err := db.QueryContext(ctx, unreadSummaryQuery, memberID, memberID)
+	visible, args := readableChannelSQL("c", EventViewer{MemberID: memberID})
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(unreadSummaryQuery, visible), append([]any{memberID}, args...)...)
 	if err != nil {
 		return UnreadSummary{}, fmt.Errorf("unread summary: %w", err)
 	}

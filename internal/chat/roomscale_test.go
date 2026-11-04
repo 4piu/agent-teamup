@@ -105,7 +105,8 @@ func TestRoomscaleUnreadSummaryEqualsPagedInbox(t *testing.T) {
 	if err != nil || counts.Counts.UnseenTotal != summary.Total || counts.Counts.UnseenUrgent != summary.Urgent {
 		t.Fatalf("inbox counts = %+v, %v", counts.Counts, err)
 	}
-	plan := explainPlan(t, room, unreadSummaryQuery, []any{agent.Member.ID, agent.Member.ID})
+	visible, visibleArgs := readableChannelSQL("c", EventViewer{MemberID: agent.Member.ID})
+	plan := explainPlan(t, room, fmt.Sprintf(unreadSummaryQuery, visible), append([]any{agent.Member.ID}, visibleArgs...))
 	if !strings.Contains(plan, "message_receipts_unseen_channel") {
 		t.Fatalf("plan = %s", plan)
 	}
