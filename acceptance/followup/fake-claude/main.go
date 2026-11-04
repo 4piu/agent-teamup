@@ -163,6 +163,8 @@ func main() {
 		case "user":
 			// Each landed user frame, whole, for a case to read byte for byte.
 			_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("user-%d.json", time.Now().UnixNano())), append([]byte(nil), scanner.Bytes()...), 0o600)
+			// Claude says it took the prompt into a turn (the host's Seen evidence, SEEN-1).
+			emit(map[string]any{"type": "command_lifecycle", "state": "started", "command_uuid": frame.UUID, "session_id": session})
 			emit(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
 			emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": session, "user_message_uuid": frame.UUID})
 		}
