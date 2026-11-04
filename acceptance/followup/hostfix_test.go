@@ -142,6 +142,22 @@ func (r *p62Room) startChange(member, model, effort string) p62Cmd {
 	return cmd
 }
 
+// waitSettled waits until the command is neither pending nor unknown: the room
+// reports "unknown" while the host is away, and the restarted host settles it.
+func (r *p62Room) waitSettled(member, id string, within time.Duration) p62Cmd {
+	r.f.t.Helper()
+	var cmd p62Cmd
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		cmd = r.command(member, id)
+		if cmd.State != "pending" && cmd.State != "unknown" {
+			return cmd
+		}
+		time.Sleep(time.Second)
+	}
+	return cmd
+}
+
 func (r *p62Room) command(member, id string) p62Cmd {
 	var cmd p62Cmd
 	r.f.do(http.MethodGet, "/v1/workers/"+member+"/commands/"+id, r.owner, nil).decode(r.f.t, &cmd)
@@ -232,7 +248,7 @@ func TestHostfixA2CodexRestartSettlesModelChange(t *testing.T) {
 	if err := os.Remove(filepath.Join(r.wrapper, "hold-read")); err != nil {
 		t.Fatal(err)
 	}
-	settled := r.waitCmd(m, cmd.CommandID, 240*time.Second)
+	settled := r.waitSettled(m, cmd.CommandID, 240*time.Second)
 	switch settled.State {
 	case "done":
 		if gotModel, gotEffort := r.pair(m); gotModel != nextModel || gotEffort != nextEffort {
@@ -465,7 +481,7 @@ func TestHostfixA2OpenCodeRestartSettlesModelChange(t *testing.T) {
 	if err := os.Remove(filepath.Join(r.wrapper, "hold-get")); err != nil {
 		t.Fatal(err)
 	}
-	settled := r.waitCmd(m, cmd.CommandID, 240*time.Second)
+	settled := r.waitSettled(m, cmd.CommandID, 240*time.Second)
 	switch settled.State {
 	case "done":
 		if got, _ := r.pair(m); got != next {
