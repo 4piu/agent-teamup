@@ -133,6 +133,8 @@ export class RoomController {
   private recoveryRefresh = false;
   /** A reconnect refresh could not inspect what arrived in the gap: the open lists read once after it (P-1). */
   private listsStale = false;
+  /** A burst of announced arrivals was turned into one window read (P-5). */
+  private arrivalBurst = false;
   private heldEvents: Array<{sequence: number; document: DurableDocument}> = [];
   private heldTimer?: number;
   private heldAt = 0;
@@ -883,13 +885,12 @@ export class RoomController {
         if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
       }
       this.scheduleUnreadRead();
-      const arrived = this.state.messages.filter(message => message.accepted_sequence > priorHead);
-      const me = snapshot.caller.member_id;
-      const files = arrived.some(message => message.attachments?.length);
-      const questions = arrived.some(message => message.question_batch?.answerer_member_id === me);
-      // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once; a live burst moves one only for content it can inspect.
-      const everything = this.listsStale || reason === "resync"; this.listsStale = false;
-      if (files || questions || everything) this.patch({...(files || everything ? {attachmentRevision: (this.state.attachmentRevision ?? 0) + 1} : {}), ...(questions || everything ? {questionListRevision: (this.state.questionListRevision ?? 0) + 1} : {})});
+      // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
+      // latest-page read has not seen every arrival, so it moves the Attachments list once (P-5); arrivals never move the Questions lists (P-6).
+      const everything = this.listsStale || reason === "resync", burst = this.arrivalBurst; this.listsStale = false; this.arrivalBurst = false;
+      if (everything || burst) this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1, ...(everything ? {questionListRevision: (this.state.questionListRevision ?? 0) + 1} : {})});
+      // The badge still follows a question put to the person that this read can see.
+      if (!everything && this.state.messages.some(message => message.accepted_sequence > priorHead && message.question_batch?.answerer_member_id === snapshot.caller.member_id)) void this.refreshQuestionCount();
     } catch (error) {
       if (stale()) return;
       console.warn("Teamup room synchronization failed:", error);
@@ -1342,7 +1343,7 @@ export class RoomController {
       this.acceptedPending.clear();
       if (generation !== this.generation || this.stopped) return;
       // A burst (typically the replay after a dropped stream) is one window read, not one read per message (P-1).
-      if (ids.length > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
+      if (ids.length > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
       void this.applyAccepted(generation, ids);
     }, 50);
   }

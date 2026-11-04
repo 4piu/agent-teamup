@@ -364,14 +364,25 @@ describe("review delta findings", () => {
     controller.stop();
     return moved;
   };
-  it("a refresh that replaces many arrivals moves the attachment and Questions lists once when they carried files and a question", async () => {
+  it("a burst of more than 40 live arrivals moves the Attachments list once, whatever the page shows, and never the Questions lists (P-5, P-6)", async () => {
     const arrivals = range(101, 200);
-    arrivals[90] = message(191, channelA, {attachments: [{id: "att_1", file_name: "f", media_type: "text/plain", size_bytes: 1, sha256: "x", removed: false}] as Message["attachments"]});
-    arrivals[95] = message(196, channelA, {question_batch: {answerer_member_id: me, state: "open", questions: []} as unknown as Message["question_batch"]});
-    expect(await burst(arrivals)).toEqual({files: 1, lists: 1});
+    arrivals[0] = message(101, channelA, {attachments: [{id: "att_old", file_name: "f", media_type: "text/plain", size_bytes: 1, sha256: "x", removed: false}] as Message["attachments"]});
+    expect(await burst(arrivals)).toEqual({files: 1, lists: 0});
+    expect(await burst(range(101, 200))).toEqual({files: 1, lists: 0});
   });
-  it("a refresh that replaces many plain arrivals leaves the attachment and Questions lists alone", async () => {
-    expect(await burst(range(101, 200))).toEqual({files: 0, lists: 0});
+  it("a question put to the person inside a burst moves the badge, not the Questions lists", async () => {
+    const arrivals = range(101, 200);
+    arrivals[95] = message(196, channelA, {question_batch: {answerer_member_id: me, state: "open", questions: []} as unknown as Message["question_batch"]});
+    const {room, controller} = await started({[channelA]: range(1, 100)});
+    const lists = controller.current().questionListRevision ?? 0, mark = room.requests.length;
+    room.channels.set(channelA, [...range(1, 100), ...arrivals]);
+    const base = room.through() + 10;
+    for (let n = 101; n <= 160; n++) room.durable(base + n, "message.accepted", "message", `msg_chn_a_${n}`);
+    room.runTimers();
+    await settle(100);
+    expect((controller.current().questionListRevision ?? 0) - lists).toBe(0);
+    expect(room.since(mark).filter(path => path.includes("/question-batches"))).toHaveLength(1);
+    controller.stop();
   });
   it("a write response older than the member the page already holds does not roll it back", async () => {
     const {room, controller} = await started({[channelA]: range(1, 10)});
