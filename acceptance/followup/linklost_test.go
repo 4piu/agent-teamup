@@ -3,9 +3,11 @@
 package followup
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -251,51 +253,115 @@ func TestLinklostA4AppKilledOneCycle(t *testing.T) {
 	}
 }
 
-// A-5 (L-5, §18): after the worker's connector is killed, every restarted app's
-// connector opens the link and exits before it joins, for 15 s; then it joins.
-// The warning appears after recovery_warning_ms in recovering, the host keeps
-// retrying with §18's backoff, and the warning clears at the first join.
-func TestLinklostA5UnjoinedAttemptsWarn(t *testing.T) {
+// llLaunchTimes are the managed launches' start times, oldest first.
+func (h *p6RealHost) llLaunchTimes() []time.Time {
+	files, _ := filepath.Glob(filepath.Join(h.records, "launch-*.json"))
+	sort.Strings(files)
+	var out []time.Time
+	for _, file := range files {
+		raw, _ := os.ReadFile(file)
+		var l struct {
+			Env map[string]string `json:"env"`
+			At  string            `json:"at"`
+		}
+		if json.Unmarshal(raw, &l) != nil || l.Env["TEAMUP_MANAGED_MEMBER"] == "" {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339Nano, l.At); err == nil {
+			out = append(out, at)
+		}
+	}
+	return out
+}
+
+// llCrashLoop starts a loss, lets the app's connector (or the app) end 1 s
+// after every join for 15 s, then lets it stay up, and checks L-5: the warning
+// shows whenever the worker is recovering after 5 s from the first loss, the
+// backoff grows and never returns to its first delay, and the cycle ends only
+// after the worker stayed joined for recovery_warning_ms.
+func llCrashLoop(t *testing.T, ttlFile string, start func(h *p6RealHost, c p6Created)) {
 	h := newP6RealHostConfigured(t, map[string]any{"recovery_warning_ms": 5000})
-	h.f.goBuildTagged(".", filepath.Join(h.f.root, "fakeclaude", "fakeconn"), "./acceptance/followup/fake-link-connector", "acceptance")
 	c := h.llStart("ll-a5")
-	fake := filepath.Join(h.records, "fake-connector")
-	if err := os.WriteFile(fake, nil, 0o600); err != nil {
+	ttl := filepath.Join(h.records, ttlFile)
+	if err := os.WriteFile(ttl, []byte("1000"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	const warning = "Can't reach Claude Code. Still trying."
-	h.llKillConnector(c.MemberID)
-	started := time.Now()
+	lost := time.Now()
+	start(h, c)
 	var firstRecovering, firstWarning time.Time
-	for time.Since(started) < 15*time.Second {
+	recoveringLate, warnedLate := 0, 0
+	for time.Since(lost) < 15*time.Second {
 		w := h.llWorker(c.MemberID)
 		if w.State == "recovering" && firstRecovering.IsZero() {
 			firstRecovering = time.Now()
 		}
-		if w.Reason != nil && *w.Reason == warning && firstWarning.IsZero() {
+		warned := w.Reason != nil && *w.Reason == warning
+		if warned && firstWarning.IsZero() {
 			firstWarning = time.Now()
+		}
+		if w.State == "recovering" && time.Since(lost) > 6*time.Second {
+			recoveringLate++
+			if warned {
+				warnedLate++
+			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	if firstRecovering.IsZero() {
-		t.Fatalf("A-5: the worker never reached recovering after its connector was killed")
+		t.Fatalf("A-5: the worker never reached recovering")
 	}
 	if firstWarning.IsZero() {
-		t.Errorf("A-5: no %q within 15 s of unjoined attempts (recovery_warning_ms 5000)", warning)
-	} else if d := firstWarning.Sub(firstRecovering); d < 4*time.Second || d > 9*time.Second {
-		t.Errorf("A-5: the warning came %s after recovering began, want about recovery_warning_ms (5 s)", d.Round(time.Millisecond))
+		t.Errorf("A-5: no warning within the 15 s run; want it once recovery_warning_ms (5 s) has passed")
+	} else if firstWarning.Sub(lost) < 4*time.Second {
+		t.Errorf("A-5: the first warning came %v after the loss, before recovery_warning_ms (5 s)", firstWarning.Sub(lost))
 	}
-	if marks, _ := filepath.Glob(filepath.Join(h.records, "fakeconn-*.json")); len(marks) == 0 {
-		t.Fatalf("fixture precondition: the stand-in connector opened the link and read the host's welcome")
+	if recoveringLate == 0 {
+		t.Errorf("A-5: the worker was never recovering more than 6 s after the loss (each short join restarted the cycle?)")
 	}
-	if n := len(h.launches()); n < 3 {
-		t.Errorf("A-5: %d launches in 15 s; the host keeps retrying, want at least 3 (initial plus two attempts)", n)
+	if warnedLate != recoveringLate {
+		t.Errorf("A-5: after 6 s the warning showed in %d of %d recovering samples; want every one", warnedLate, recoveringLate)
 	}
-	if err := os.Remove(fake); err != nil {
+	times := h.llLaunchTimes()
+	if len(times) < 3 {
+		t.Fatalf("A-5: %d launches in 15 s; the host keeps retrying, want at least 3", len(times))
+	}
+	var gaps []time.Duration
+	for i := 1; i < len(times); i++ {
+		gaps = append(gaps, times[i].Sub(times[i-1]))
+	}
+	for i := 1; i < len(gaps); i++ {
+		if gaps[i] < gaps[i-1]-600*time.Millisecond {
+			t.Errorf("A-5: the retry gaps %v shrink at gap %d: the backoff must grow and never return to 1 s", gaps, i+1)
+		}
+	}
+	if len(gaps) >= 3 && gaps[len(gaps)-1] < 3*time.Second {
+		t.Errorf("A-5: the retry gaps %v are still short after several losses; the backoff must keep growing", gaps)
+	}
+	if err := os.Remove(ttl); err != nil {
 		t.Fatal(err)
 	}
-	h.f.waitFor(60*time.Second, func() bool {
+	h.f.waitFor(90*time.Second, func() bool {
 		w := h.llWorker(c.MemberID)
 		return w.idle() && (w.Reason == nil || *w.Reason != warning)
-	}, "A-5: the warning clears at the first join and the worker is running and idle")
+	}, "A-5: once the connector stays up the cycle ends: the warning is gone and the worker is running and idle")
+	time.Sleep(8 * time.Second)
+	if w := h.llWorker(c.MemberID); !w.idle() || w.Reason != nil || w.RecoveringSince != nil {
+		t.Errorf("A-5: after the loop ended the worker is %+v, want running, idle, no warning and no recovering_since", w)
+	}
+}
+
+// A-5 (L-5, §18): the connector is killed, then ends itself 1 s after every join for 15 s.
+func TestLinklostA5ConnectorLossLoop(t *testing.T) {
+	llCrashLoop(t, "connector-ttl-ms", func(h *p6RealHost, c p6Created) { h.llKillConnector(c.MemberID) })
+}
+
+// A-5b (L-5, the Exited loop the ruling names): the app is killed, then ends
+// itself 1 s after every join for 15 s.
+func TestLinklostA5bAppExitLoop(t *testing.T) {
+	llCrashLoop(t, "app-ttl-ms", func(h *p6RealHost, c p6Created) {
+		if err := syscall.Kill(h.launches()[0].PID, syscall.SIGKILL); err != nil {
+			t.Fatalf("kill the app: %v", err)
+		}
+	})
 }
