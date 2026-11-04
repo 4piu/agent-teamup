@@ -19,7 +19,7 @@ The PAGEPATHS volume fixture has 100000 + 9×10000 messages, 50000 unread,
 | A-4 | 20 agents mark 3000 global messages Seen in 60s, 40 shown; no hidden-message reads, ≤40 single reads or one bounded refresh. |
 | A-5 | >40 distinct shown among 5000 replay hints; one refresh, no single-message storm. |
 | A-6 | 30 agents, three member events each over60s; member reads only. Presence offline→online, idle↔busy and running↔stopped; one human automatic Away (f16def0); mail pause is excluded. |
-| A-7 | Traverse2000 attachments;95 plain and5 file announcements; refresh only for files, ≥5s spacing, one first page/totals, ≤300 retained. |
+| A-7 | Traverse2000 attachments;95 plain and5 file announcements, one per200ms; refresh only for files, ≥5s spacing, one first page/totals, ≤300 retained. |
 | A-8 | Answered newest first and before cursor;200 plain arrivals cause0 reads,3 question events cause3 first-page reads, ≤300 retained. |
 | A-9 | 1500 arrivals/200ms +1500 member events; forcedGC at300/1500; DOM≤1.2×,heap≤1.5×,≤300rows,clickp95≤100ms last500,≤6000 requests. |
 | A-10 | At later reviewed batch: existing full default browser cases MB1–10/10.3–10.6/CO21–22/R34–40, unchanged results; asset rebuild equality is developer gate. Not re-run for fail-first authoring. |
@@ -49,3 +49,5 @@ config includes PAGEPATHS desktop and JUMPTO desktop+phone. The five-minute
 PAGEPATHS volume cases are excluded from the default broad suite; JUMPTO
 journeys are included there. All raw requests append as they occur to
 <PAGEPATHS_OUT>.requests.jsonl; failures also attach the current trace.
+
+A-12: 60 arrivals/100ms with oldest-only file outside latest page: open Attachments refreshes exactly once and shows file; second plain burst with files closed/Answered open reads neither list.

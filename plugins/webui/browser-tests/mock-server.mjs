@@ -373,14 +373,14 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
       publish(['member.presence.updated','member.status.updated','member.worker.updated'][phase],id,'member');
     }
     if(input.human_away){const m=snapshot.members.find(m=>m.id==='human_self');m.human_status={state:'away',automatic:true,updated_at:clockStamp()};m.revision++;snapshot.live.members=snapshot.live.members.map(x=>x.id===m.id?structuredClone(m):x);publish('member.status.updated',m.id,'member');}
-    const appended=[];
+    const appended=[], emissionStart=performance.now();
     for(let i=0;i<(input.arrivals??0);i++){
       const n=snapshot.through_sequence+1,id=`msg_live_path_${n}`;
       const m={id,accepted_sequence:n,sender_member_id:'mem_path_0',channel_id:'chn_global',recipient_member_ids:[],content:{format:'text/plain',text:`Live path ${n}`},priority:'normal',reply_to_message_id:null,created_at:clockStamp(),read_state:[],attachments:[]};
       if(i<(input.files??0)){const a={id:`att_live_${n}`,file_name:`live-${n}.log`,media_type:'text/plain',size_bytes:10,sha256:'b'.repeat(64),removed:false,message_id:id,channel_id:m.channel_id,sender_member_id:m.sender_member_id,created_at:m.created_at,accepted_sequence:n};m.attachments=[a];attachmentFiles.set(a.id,{...a,bytes:Buffer.from('new log')});}
       history.push(m);appended.push(id);publish('message.accepted',id);
     }
-    return json(response,{ids:appended,through_sequence:snapshot.through_sequence});
+    return json(response,{ids:appended,through_sequence:snapshot.through_sequence,emission_ms:performance.now()-emissionStart});
   }
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
   // P6 caller tests supply payload-free hints; no native/model process is used.

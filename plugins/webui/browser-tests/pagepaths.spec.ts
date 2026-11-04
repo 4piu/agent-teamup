@@ -76,13 +76,31 @@ test('PAGEPATHS A-7 2000 attachment rows visited; file-bearing announcements alo
   await expect(list).not.toHaveAttribute('aria-busy','true');reads=await trace(request);
  }
  expect(new Set(reads.filter(r=>r.path==='/api/v1/attachments').flatMap(r=>r.ids??[])).size,'2000 attachment rows traversed').toBeGreaterThanOrEqual(2000);
- const mark=await marker(request);await control(request,{arrivals:95});await wait(1500);
+ const mark=await marker(request);const plainStart=Date.now();for(let i=0;i<95;i++){await control(request,{arrivals:1});await wait(Math.max(0,plainStart+(i+1)*200-Date.now()));}await wait(1500);
  expect.soft(since(await trace(request),mark).filter(r=>r.path==='/api/v1/attachments')).toHaveLength(0);
- const fileMark=await marker(request);await control(request,{arrivals:5,files:5});await wait(6500);
+ const fileMark=await marker(request);const fileStart=Date.now();for(let i=0;i<5;i++){await control(request,{arrivals:1,files:1});await wait(Math.max(0,fileStart+(i+1)*200-Date.now()));}await wait(6500);
  const refreshes=since(await trace(request),fileMark).filter(r=>r.path==='/api/v1/attachments');expect.soft(refreshes.length).toBeGreaterThanOrEqual(1);expect.soft(refreshes.length).toBeLessThanOrEqual(2);
  for(let i=1;i<refreshes.length;i++)expect.soft(refreshes[i].start-refreshes[i-1].start).toBeGreaterThanOrEqual(5000);
  for(const r of refreshes)expect.soft(new URLSearchParams(r.query).has('cursor')).toBe(false);
  expect(await list.locator('[data-attachment-id]').count()).toBeLessThanOrEqual(300);
+});
+
+
+test('PAGEPATHS A-12 unread burst refreshes open Attachments once; plain burst refreshes neither closed files nor Questions',async({page,request})=>{
+ test.setTimeout(60000);await seed(request);await start(page);const list=await attachments(page);await wait(2000);
+ const mark=await marker(request);const burst=await control(request,{arrivals:60,files:1});
+ expect(burst.ids).toHaveLength(60);expect(burst.emission_ms,'fixture: sixty announcements emitted within 100ms').toBeLessThanOrEqual(100);
+ await wait(6500);const reads=since(await trace(request),mark);
+ const pages=reads.filter(r=>r.path==='/api/v1/attachments');expect.soft(pages).toHaveLength(1);
+ for(const r of pages)expect.soft(new URLSearchParams(r.query).has('cursor')).toBe(false);
+ const latest=historyReads(reads).filter(r=>r.status===200);expect(latest.length,'fixture: burst handled by a latest-page read').toBeGreaterThan(0);
+ expect(latest.every(r=>!(r.ids??[]).includes(burst.ids[0])),'fixture: oldest file-bearing arrival outside read window').toBe(true);
+ const fileID=burst.ids[0].replace('msg_live_path_','att_live_');await expect(list.locator(`[data-attachment-id="${fileID}"]`)).toBeVisible();
+ await page.getByRole('dialog',{name:'Settings',exact:true}).getByRole('button',{name:'Close',exact:true}).click();
+ const toggle=page.getByRole('button',{name:'Channels',exact:true});if(await toggle.isVisible()&&await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+ await page.getByRole('button',{name:/^Questions/}).click();await page.getByRole('button',{name:'Answered',exact:true}).click();await expect(page.locator('.question-row').first()).toBeVisible();await wait(2000);
+ const plainMark=await marker(request);const plain=await control(request,{arrivals:60});expect(plain.ids).toHaveLength(60);expect(plain.emission_ms,'fixture: plain burst emitted within 100ms').toBeLessThanOrEqual(100);await wait(6500);
+ const after=since(await trace(request),plainMark);expect.soft(after.filter(r=>r.path==='/api/v1/attachments')).toHaveLength(0);expect(after.filter(r=>r.path.endsWith('/question-batches'))).toHaveLength(0);
 });
 
 test('PAGEPATHS A-8 Answered newest first; only three question events refresh the first page',async({page,request})=>{
