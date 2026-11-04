@@ -172,9 +172,9 @@ func TestA4PruningAfterStart(t *testing.T) {
 	}
 	f.up()
 	op := f.operator()
-	oldest := f.do(http.MethodGet, "/v1/messages?limit=1&order=asc", op, nil)
-	if oldest.Status != http.StatusOK || !strings.Contains(oldest.text(), "msg_"+hex26(1)) {
-		t.Errorf("history does not return the oldest message: %d %.200s", oldest.Status, oldest.text())
+	oldest := f.do(http.MethodGet, "/v1/messages/msg_"+hex26(1), op, nil)
+	if oldest.Status != http.StatusOK {
+		t.Errorf("the room's oldest message is gone after pruning: %d %.200s", oldest.Status, oldest.text())
 	}
 	search := f.do(http.MethodGet, "/v1/messages?q=topic&limit=1", op, nil)
 	if search.Status != http.StatusOK {
