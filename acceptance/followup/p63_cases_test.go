@@ -133,10 +133,23 @@ func (r *p63Room) createOC(name string) (member, session string) {
 	return r.createOCModel(name, r.freeModels()[0])
 }
 
+// effortFor is a listed effort for model from the host's report (a person
+// chooses a listed value; the host refuses a create without one when the model
+// offers levels), or nil when it offers none.
+func (r *p63Room) effortFor(model string) any {
+	r.f.t.Helper()
+	for _, m := range r.adapters()["opencode-service"].Models {
+		if m.Model == model && len(m.Efforts) > 0 {
+			return m.Efforts[0]
+		}
+	}
+	return nil
+}
+
 func (r *p63Room) createOCModel(name, model string) (member, session string) {
 	r.f.t.Helper()
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p63-c-" + name, "args": map[string]any{
-		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model, "effort": nil,
+		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model, "effort": r.effortFor(model),
 		"display_name": name, "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		r.f.t.Fatalf("create %s = %d %s, want 201", name, res.Status, res.Body)
@@ -460,7 +473,7 @@ func TestP63O1CreateOpenCodeWorker(t *testing.T) {
 			if name == "without-levels" {
 				model = withoutLevels
 			}
-			// createOCModel sends Default effort (nil) for both catalog shapes.
+			// createOCModel sends a listed effort when the model has levels, none otherwise.
 			m, ses := r.createOCModel("o1-"+name, model)
 			if !p63SessionRE.MatchString(ses) {
 				t.Fatalf("the member joins under opencode:<ses>: %q", ses)
