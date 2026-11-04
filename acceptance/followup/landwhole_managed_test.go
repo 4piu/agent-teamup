@@ -60,12 +60,9 @@ func TestLandwholeA3ManagedWorkerGetsWholeMessages(t *testing.T) {
 		t.Fatalf("fixture precondition: the create ends done: %+v", cmd)
 	}
 	h.waitState(c.MemberID, "running", 30*time.Second)
-	var doc struct {
-		Revision string `json:"revision"`
-	}
-	h.f.do(http.MethodGet, "/v1/config", h.owner, nil).decode(t, &doc)
-	if put := h.f.do(http.MethodPut, "/v1/config/settings", h.owner, map[string]any{"expected_revision": doc.Revision, "values": map[string]any{"normal_delay_ms": 5000}}); put.Status != http.StatusOK {
-		t.Fatalf("fixture precondition: normal_delay_ms: %d %s", put.Status, put.Body)
+	h.f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "5000", "fetch_interval_ms", "2000"))
+	if out, code := h.f.reload(); code != 0 {
+		t.Fatalf("fixture precondition: reload settings.json: %d\n%s", code, out)
 	}
 	person, channel := h.f.sender(), h.f.channelID(h.owner)
 	body := func(tag string, size int) string { return tag + strings.Repeat("a", size-len(tag)) }
