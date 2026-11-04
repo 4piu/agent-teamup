@@ -325,7 +325,14 @@ func TestOwnertoolsA2ClaudeShadowsProjectConnector(t *testing.T) {
 		t.Errorf("managed Claude line: %d managed spawns (want at least 1) and %d person-side spawns (want 0)", m, p)
 	}
 	_ = os.Remove(spawnLog)
-	otClaudeStatus(t, otWithServer(t, args, "teamup-managed", managed), folder)
+	// the control drops --strict-mcp-config itself, so it shows the folder's project server is live
+	var loose []string
+	for _, a := range otWithServer(t, args, "teamup-managed", managed) {
+		if a != "--strict-mcp-config" {
+			loose = append(loose, a)
+		}
+	}
+	otClaudeStatus(t, loose, folder)
 	if _, p = otSpawns(spawnLog); p < 1 {
 		t.Errorf("control (the managed server named otherwise): the person-side connector should run, it ran %d times; the folder does not exercise the shadowing", p)
 	}
