@@ -9,7 +9,7 @@ test.afterEach(async ({request}) => {await request.post(`${mock}/test/reset`);})
 // companion. This caller test uses explicit host.updated, not a timer or reload.
 test("SCALEHOST A-4: asks once per opening and refreshes choices in the open dialog", async ({page}) => {
   const f=await p6Fixture(page), refreshes:string[]=[];
-  await page.route(/\/hosts\/[^/]+\/candidates:refresh$/,async route=>{
+  await page.route(url=>/\/hosts\/[^/]+\/candidates:refresh$/.test(url.pathname),async route=>{
     refreshes.push(route.request().url());expect(route.request().postData()).toBeNull();
     await route.fulfill({status:204});
   });
@@ -33,7 +33,7 @@ test("SCALEHOST A-4: asks once per opening and refreshes choices in the open dia
 
 for(const fault of ["refused","timeout"] as const)test(`SCALEHOST R-9: ${fault} refresh preserves a usable last list`,async({page})=>{
   test.setTimeout(45_000);await p6Fixture(page);
-  await page.route(/\/hosts\/[^/]+\/candidates:refresh$/,async route=>{
+  await page.route(url=>/\/hosts\/[^/]+\/candidates:refresh$/.test(url.pathname),async route=>{
     if(fault==="refused")return route.fulfill({status:409,json:{error:{code:"host_not_connected",message:"The host Browser test host isn't connected."}}});
     await new Promise(resolve=>setTimeout(resolve,16_000));await route.fulfill({status:204}).catch(()=>{});
   });

@@ -847,7 +847,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
       return workerError(response, "forbidden", "You can't control this worker.", 403);
     const chunks = []; for await (const chunk of request) chunks.push(chunk);
     if (Buffer.concat(chunks).length) return workerError(response, "invalid_request", "body is invalid", 400);
-    if ([...url.searchParams].length) return workerError(response, "invalid_request", "query is invalid", 400);
+    if ([...url.searchParams].some(([key]) => key !== "tab" && key !== "load")) return workerError(response, "invalid_request", "query is invalid", 400);
     const hostID = candidateRefresh[1], host = workerRoom?.hosts?.find(item => item.host_id === hostID);
     if (!host) return workerError(response, "host_not_connected", `The host ${hostID} isn't connected.`, 409);
     // This hint belongs only on the host service stream, which this browser
