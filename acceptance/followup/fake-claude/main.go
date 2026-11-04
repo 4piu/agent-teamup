@@ -6,7 +6,8 @@
 // records/ beside its executable; answers list_models, get_settings and
 // apply_flag_settings; starts the --mcp-config server as an MCP client, as
 // Claude Code does; emits system init with its session ID, and an assistant
-// and a result frame per user frame; creates its transcript file so a second
+// and a result frame per user frame (each user frame is also kept whole in
+// records/user-<time>.json); creates its transcript file so a second
 // Start resumes. No model is called.
 package main
 
@@ -160,6 +161,8 @@ func main() {
 			}
 			emit(map[string]any{"type": "control_response", "response": response})
 		case "user":
+			// Each landed user frame, whole, for a case to read byte for byte.
+			_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("user-%d.json", time.Now().UnixNano())), append([]byte(nil), scanner.Bytes()...), 0o600)
 			emit(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
 			emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": session, "user_message_uuid": frame.UUID})
 		}
