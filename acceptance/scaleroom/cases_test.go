@@ -148,10 +148,11 @@ func TestA4PruningBelowFloor(t *testing.T) { pruneAfterStart(t, true) }
 
 func pruneAfterStart(t *testing.T, floorAboveOldEvents bool) {
 	f, _ := scaleRoom(t, scaleLarge())
-	var startFloor int64
+	var startFloor, recentBelow, keepAfter int64
 	if floorAboveOldEvents {
-		// a floor a quarter of the way up the log: the events below it are the oldest
-		startFloor = f.dbQueryInt(`SELECT sequence FROM durable_events ORDER BY sequence LIMIT 1 OFFSET (SELECT count(*)/4 FROM durable_events)`)
+		// as the owner's room: the floor sits inside the last week, so the events at
+		// or below it span the whole history, old and recent
+		startFloor = f.dbQueryInt(`SELECT sequence FROM durable_events ORDER BY sequence LIMIT 1 OFFSET (SELECT count(*)*94/100 FROM durable_events)`)
 		db := f.openDB("rwc")
 		if _, err := db.Exec(`UPDATE project_sequence SET floor=?`, startFloor); err != nil {
 			t.Fatal(err)
@@ -160,6 +161,12 @@ func pruneAfterStart(t *testing.T, floorAboveOldEvents bool) {
 		cut := time.Now().Add(-(7*24 + 1) * time.Hour).UnixMicro()
 		if n := f.dbQueryInt(`SELECT count(*) FROM durable_events WHERE sequence <= ? AND committed_at_us < ? AND event_type <> 'service.runtime.updated'`, startFloor, cut); n < 1000 {
 			t.Fatalf("fixture precondition: only %d old events at or below the floor %d", n, startFloor)
+		}
+		// B-2: events newer than 7 days stay; the 15 minutes allow for the run's own length
+		keepAfter = time.Now().Add(-7*24*time.Hour + 15*time.Minute).UnixMicro()
+		recentBelow = f.dbQueryInt(`SELECT count(*) FROM durable_events WHERE sequence <= ? AND committed_at_us >= ?`, startFloor, keepAfter)
+		if recentBelow < 1000 {
+			t.Fatalf("fixture precondition: only %d recent events at or below the floor %d", recentBelow, startFloor)
 		}
 	}
 	counts := func() map[string]int64 {
@@ -187,9 +194,14 @@ func pruneAfterStart(t *testing.T, floorAboveOldEvents bool) {
 	}
 	eventsAfter := f.dbQueryInt(`SELECT count(*) FROM durable_events`)
 	t.Logf("events: %d before, %d after", eventsBefore, eventsAfter)
+	if floorAboveOldEvents {
+		if n := f.dbQueryInt(`SELECT count(*) FROM durable_events WHERE sequence <= ? AND committed_at_us >= ?`, startFloor, keepAfter); n < recentBelow {
+			t.Errorf("recent events at or below the floor were pruned: %d before, %d after (B-2: they stay until they age out)", recentBelow, n)
+		}
+	}
 	minSeq := f.dbQueryInt(`SELECT MIN(sequence) FROM durable_events`)
-	if floor := f.floor(); floor != minSeq-1 || floor < startFloor {
-		t.Errorf("the floor is %d (it started at %d); the lowest event left is %d, so the floor should be %d (the highest pruned sequence, never lowered)", floor, startFloor, minSeq, minSeq-1)
+	if floor := f.floor(); floor < startFloor || (!floorAboveOldEvents && floor != minSeq-1) {
+		t.Errorf("the floor is %d (it started at %d); the lowest event left is %d; the floor never lowers and, without a raised start, equals the lowest event minus 1 (%d)", floor, startFloor, minSeq, minSeq-1)
 	}
 	f.up()
 	op := f.operator()
