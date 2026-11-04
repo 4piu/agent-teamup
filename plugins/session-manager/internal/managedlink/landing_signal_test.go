@@ -96,6 +96,23 @@ func TestStartedFrameFollowsTheLandingsResultEvenWhenSignalledFirst(t *testing.T
 	}
 }
 
+// The first verdict signalled before land_result is written is the one sent;
+// a later signal for the same request never replaces it.
+func TestFirstVerdictHeldBeforeTheResultIsTheOneSent(t *testing.T) {
+	l := signalServer(t, "queued", func(s *Server, f Frame) {
+		s.Dropped("mem_worker", f.RequestID, "first")
+		s.Started("mem_worker", f.RequestID)
+	})
+	l.land(signalRequest)
+	if f := l.next(t); f.Type != "land_result" || f.ReceiptState != "queued" {
+		t.Fatalf("first frame %+v", f)
+	}
+	if f := l.next(t); f.Type != "land_dropped" || f.RequestID != signalRequest || f.Reason != "first" {
+		t.Fatalf("second frame %+v", f)
+	}
+	l.quiet(t)
+}
+
 func TestDroppedFrameCarriesTheReasonAndComesOnce(t *testing.T) {
 	l := signalServer(t, "queued", nil)
 	l.land(signalRequest)
