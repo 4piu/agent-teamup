@@ -10,7 +10,7 @@
 // including every other turn's completion, pass through untouched. It records
 // what it saw in `gate-record.jsonl` beside this executable, one JSON object
 // per line, so a case can require the native turn ID before it starts timing.
-// HOSTFIX modes, each switched by a file beside this executable and read on
+// HOSTFIX modes (`no-withhold` lets the onboarding turn complete), each switched by a file beside this executable and read on
 // every frame, so a case turns them on and off while the app runs:
 // `no-model` answers every turn/start itself (a started and completed turn,
 // never forwarded), so no model call is made; `drop-settings` swallows the
@@ -332,7 +332,7 @@ func (g *gateState) serverFrame(payload []byte) bool {
 		go g.record("onboarding_turn_id", map[string]any{"turn_id": g.turnID})
 		return false
 	}
-	if m.Method == "turn/completed" {
+	if m.Method == "turn/completed" && !g.flag("no-withhold") {
 		id := m.Params.TurnID
 		if id == "" {
 			id = m.Params.Turn.ID

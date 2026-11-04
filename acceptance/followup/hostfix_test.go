@@ -59,8 +59,8 @@ func hostfixCodexRoom(t *testing.T) *p62Room {
 	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
 		// The onboarding turn is the one real model call per worker (owner standing
 		// permission, AGENTS 7; Alice and Dave, option 1): the real app refuses to read
-		// a thread that has had no turn. The `no-model` mode of the gate stays unused.
-		for _, name := range []string{"gate-on", "record-methods"} {
+		// a thread that has had no turn. The gate's `no-model` mode stays unused and `no-withhold` lets the turn complete.
+		for _, name := range []string{"gate-on", "no-withhold", "record-methods"} {
 			touch(t, room.wrapper, name)
 		}
 	}
