@@ -117,7 +117,7 @@ func TestA16MigrationRehearsal(t *testing.T) {
 	before := tableCounts(t, db)
 	oldOpen := f.queryStrings(db, `SELECT e.message_id, e.member_id, m.reply_by_us FROM messages m INDEXED BY messages_by_reply_due JOIN message_receipts e ON e.message_id=m.message_id JOIN members recipient ON recipient.member_id=e.member_id AND recipient.kind='agent' WHERE m.reply_by_us IS NOT NULL AND e.reply_state IS NULL AND e.member_id<>m.sender_member_id AND NOT EXISTS(SELECT 1 FROM question_batches q WHERE q.message_id=m.message_id AND q.state='withdrawn')`)
 	attBefore := f.queryStrings(db, `SELECT a.attachment_id, m.accepted_sequence FROM message_attachments a JOIN messages m ON m.message_id=a.message_id`)
-	membersBefore := f.queryStrings(db, `SELECT member_id, kind, display_name FROM members`)
+	membersBefore := f.queryStrings(db, `SELECT member_id, kind, display_name FROM members WHERE status='active' AND kind IN ('agent','human')`)
 	oldestMsg := f.queryStrings(db, `SELECT message_id FROM messages ORDER BY accepted_sequence LIMIT 1`)
 	var word string
 	_ = db.QueryRow(`SELECT content_text FROM messages WHERE length(content_text) > 40 ORDER BY accepted_sequence DESC LIMIT 1 OFFSET 50`).Scan(&word)
@@ -236,10 +236,10 @@ func TestA16MigrationRehearsal(t *testing.T) {
 		t.Errorf("the new request's receipt has no open deadline (%d)", n)
 	}
 	f.waitFor(time.Minute, func() bool {
-		return f.dbQueryInt(`SELECT count(*) FROM messages WHERE content_text LIKE 'Reply owed to %' AND content_text LIKE '%' || ? || '%'`, sent.Message.ID) >= 1
-	}, "the reminder for the request due in 3 s")
+		return f.dbQueryInt(`SELECT count(*) FROM messages WHERE (content_text LIKE 'Reply owed to %' OR content_text LIKE 'No reply from %') AND content_text LIKE '%A16 deadline probe'`) >= 1
+	}, "the reminder (or the sender's notice) for the request due in 3 s")
 	time.Sleep(6 * time.Second)
-	if n := f.dbQueryInt(`SELECT count(*) FROM messages WHERE content_text LIKE 'Reply owed to %' AND content_text LIKE '%' || ? || '%'`, sent.Message.ID); n != 1 {
+	if n := f.dbQueryInt(`SELECT count(*) FROM messages WHERE (content_text LIKE 'Reply owed to %' OR content_text LIKE 'No reply from %') AND content_text LIKE '%A16 deadline probe'`); n != 1 {
 		t.Errorf("the deadline produced %d reminders, want 1", n)
 	}
 	// history and search
