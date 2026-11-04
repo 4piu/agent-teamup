@@ -42,6 +42,7 @@ type ActorEvent struct {
 	Command                            *teamup.HostCommand
 	App                                *adapter.Event
 	Connected, Heartbeat, RecoveryTick bool
+	LinkLost                           *LinkLost
 	Connector                          *ConnectorState
 	PendingList                        *PendingList
 	Context                            *teamup.WorkerContext
@@ -109,6 +110,9 @@ func (a *Actor) admittedSince(serverStartedAtUS int64) bool {
 	}
 	return false
 }
+
+// LinkLost is host-internal and names the welcomed connector’s launch.
+type LinkLost struct{ Nonce string }
 
 type ConnectorState struct {
 	Nonce                 string

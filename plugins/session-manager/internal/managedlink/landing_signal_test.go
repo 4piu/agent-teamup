@@ -43,7 +43,7 @@ func signalServer(t *testing.T, receipt string, onLand func(*Server, Frame)) *si
 			result.Reason = "no"
 		}
 		return result
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

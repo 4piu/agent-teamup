@@ -30,7 +30,7 @@ func TestManagedLinkProtocolAndCleanup(t *testing.T) {
 			return Frame{Type: "welcome", Protocol: 1}
 		}
 		return Frame{Type: "land_result", RequestID: f.RequestID, ReceiptState: "queued"}
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestManagedLinkFrameByteBoundary(t *testing.T) {
 			return Frame{Type: "welcome", Protocol: 1}
 		}
 		return Frame{Type: "land_result", RequestID: f.RequestID, ReceiptState: "queued"}
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

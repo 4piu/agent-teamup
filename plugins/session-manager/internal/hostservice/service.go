@@ -179,7 +179,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			result.Reason = e.Error()
 		}
 		return result
-	})
+	}, nil)
 	if err != nil {
 		return err
 	}

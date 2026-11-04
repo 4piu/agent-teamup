@@ -34,6 +34,7 @@ type Frame struct {
 	ReceiptState string `json:"receipt_state,omitempty"`
 }
 type Handler func(context.Context, Frame) Frame
+type LinkLostHandler func(context.Context, string, string)
 type Server struct {
 	listener    *net.UnixListener
 	path        string
@@ -133,7 +134,7 @@ func (s *Server) notify(member string, f Frame) {
 	}
 }
 
-func Listen(ctx context.Context, path string, handle Handler) (*Server, error) {
+func Listen(ctx context.Context, path string, handle Handler, lost LinkLostHandler) (*Server, error) {
 	if ctx == nil || handle == nil || !filepath.IsAbs(path) {
 		return nil, errors.New("managed link dependencies are required")
 	}

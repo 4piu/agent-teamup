@@ -549,7 +549,7 @@ func TestHelloOperationalFailureClosesSocketWithoutFrame(t *testing.T) {
 		return helloResponse(ctx, func(context.Context, string, worker.ActorEvent) (worker.ActorView, error) {
 			return worker.ActorView{}, errors.New("worker actor is closed")
 		}, f)
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
