@@ -140,10 +140,34 @@ func (a *Actor) runBackground(ctx context.Context, join, recover bool) {
 	}
 }
 
+// Recovery survives short-lived joins. Only a continuous healthy join ends
+// the cycle, so brief app/link failures retain both its timestamp and backoff.
+func (a *Actor) finishStableRecovery(ctx context.Context) error {
+	w := a.worker
+	if w.State != "running" || !a.joined || a.joinedAt.IsZero() || a.lostLinkNonce != "" || a.cycleSinceUS == nil {
+		return nil
+	}
+	threshold := a.options.RecoveryWarning()
+	if threshold <= 0 {
+		return errors.New("invalid recovery warning threshold")
+	}
+	if a.options.Now().Before(a.joinedAt.Add(threshold)) {
+		return nil
+	}
+	a.cycleSinceUS = nil
+	a.recoveryDelay = 0
+	return nil
+}
+
 func (a *Actor) refreshTimers(ctx context.Context) error {
+	if err := a.finishStableRecovery(ctx); err != nil {
+		return err
+	}
 	w := a.worker
 	if w.RunSwitch != "run" || w.State == "stopped" || w.State == "needs_you" || w.State == "removed" {
 		a.cancelTimers()
+		a.cycleSinceUS = nil
+		a.joinedAt = time.Time{}
 		a.recoveryDelay = 0
 		return nil
 	}
@@ -153,13 +177,23 @@ func (a *Actor) refreshTimers(ctx context.Context) error {
 	if w.State != "recovering" {
 		a.recoveryAlarm.clear()
 		a.warningAlarm.clear()
-		if w.State == "running" {
+		if w.State == "running" && a.cycleSinceUS != nil && a.joined && !a.joinedAt.IsZero() && a.lostLinkNonce == "" {
+			threshold := a.options.RecoveryWarning()
+			if threshold <= 0 {
+				return errors.New("invalid recovery warning threshold")
+			}
+			a.alarm(&a.warningAlarm, a.joinedAt.Add(threshold))
+		} else if w.State == "running" && a.cycleSinceUS == nil {
 			a.recoveryDelay = 0
 		}
 		return nil
 	}
 	if w.RecoveringSinceUS == nil {
 		return errors.New("recovering worker has no start time")
+	}
+	if a.cycleSinceUS == nil {
+		since := *w.RecoveringSinceUS
+		a.cycleSinceUS = &since
 	}
 	since := time.UnixMicro(*w.RecoveringSinceUS)
 	threshold := a.options.RecoveryWarning()

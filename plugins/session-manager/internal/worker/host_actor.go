@@ -150,6 +150,8 @@ type Actor struct {
 	operation       *operationRecord
 	queue           []teamup.HostCommand
 	joined          bool
+	joinedAt        time.Time
+	cycleSinceUS    *int64
 	lostLinkNonce   string
 	reportPending   bool
 	observedContext *teamup.WorkerContext
@@ -389,6 +391,9 @@ func (a *Actor) run(ctx context.Context) {
 	}
 }
 func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
+	if err := a.finishStableRecovery(ctx); err != nil {
+		return err
+	}
 	if c := e.CapabilityReport; c != nil && c.Adapter == a.worker.Adapter {
 		a.autocompactRange = nil
 		if c.Autocompact != nil {
@@ -500,7 +505,14 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 					return err
 				}
 			}
+			if !a.joined {
+				a.joinedAt = a.options.Now()
+			}
 			a.joined = true
+			if a.worker.RecoveringSinceUS != nil && a.cycleSinceUS == nil {
+				since := *a.worker.RecoveringSinceUS
+				a.cycleSinceUS = &since
+			}
 			a.joinAlarm.clear()
 			if a.operation == nil && a.worker.RunSwitch == "run" && (a.worker.State == "starting" || a.worker.State == "recovering") {
 				w := cloneWorker(a.worker)
@@ -625,6 +637,9 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	if err := a.store.save(ctx, &w, op); err != nil {
 		return err
 	}
+	if value(w.LaunchNonce) != value(a.worker.LaunchNonce) {
+		a.joinedAt = time.Time{}
+	}
 	changed := reportStateChanged(a.worker, w)
 	a.worker = w
 	if value(w.LaunchNonce) != a.lostLinkNonce {
@@ -729,6 +744,7 @@ func (a *Actor) linkLost(ctx context.Context, nonce string) error {
 		return nil
 	}
 	a.lostLinkNonce = nonce
+	a.joinedAt = time.Time{}
 	if a.options.Log != nil {
 		a.options.Log(fmt.Sprintf("Managed link lost for %s; restarting %s.", a.worker.MemberID, a.options.AppName))
 	}
@@ -858,12 +874,16 @@ func (a *Actor) loseApp(ctx context.Context, err error) error {
 	w.SubState = nil
 	w.LaunchNonce = nil
 	a.joined = false
+	a.joinedAt = time.Time{}
 	class := a.app.Classify(err)
 	if class == adapter.Recoverable {
 		w.State = "recovering"
 		w.Reason = nil
 		if w.RecoveringSinceUS == nil {
 			since := a.options.Now().UTC().UnixMicro()
+			if a.cycleSinceUS != nil {
+				since = *a.cycleSinceUS
+			}
 			w.RecoveringSinceUS = &since
 		}
 	} else {

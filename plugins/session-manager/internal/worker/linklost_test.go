@@ -142,7 +142,7 @@ func TestLinkLostDropsQueuedAndRecoversSameSubject(t *testing.T) {
 	clock.advance(time.Second)
 	fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil && value(w.LaunchNonce) != "old" })
 	v = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: value(fresh.LaunchNonce), RoomJoined: true, Reachable: true}})
-	if v.Worker.State != "running" || value(v.Worker.SubState) != "idle" || v.Worker.RecoveringSinceUS == nil || value(v.Worker.SubjectValue) != value(w.SubjectValue) {
+	if v.Worker.State != "running" || value(v.Worker.SubState) != "idle" || v.Worker.RecoveringSinceUS != nil || value(v.Worker.SubjectValue) != value(w.SubjectValue) {
 		t.Fatal(v)
 	}
 	mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: "old"}})
@@ -237,7 +237,7 @@ func TestLinkLostBeforeJoinKeepsWarningCycleUntilJoin(t *testing.T) {
 	clock.advance(8 * time.Second)
 	fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })
 	v = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: value(fresh.LaunchNonce), RoomJoined: true, Reachable: true}})
-	if v.Worker.State != "running" || v.Worker.RecoveringSinceUS == nil {
+	if v.Worker.State != "running" || v.Worker.RecoveringSinceUS != nil {
 		t.Fatal("short join ended cycle", v)
 	}
 	clock.advance(5 * time.Second)
@@ -276,8 +276,8 @@ func TestShortJoinsPreserveRecoveryCycleAndBackoff(t *testing.T) {
 				fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })
 				nonce := value(fresh.LaunchNonce)
 				v = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: nonce, RoomJoined: true, Reachable: true}})
-				if v.Worker.RecoveringSinceUS == nil || *v.Worker.RecoveringSinceUS != since {
-					t.Fatal("join reset cycle", v)
+				if v.Worker.RecoveringSinceUS != nil {
+					t.Fatal("running timestamp must stay null", v)
 				}
 				clock.advance(time.Second)
 				v = lose(nonce)
@@ -295,9 +295,7 @@ func TestShortJoinsPreserveRecoveryCycleAndBackoff(t *testing.T) {
 			clock.advance(4 * time.Second)
 			// A repeated report must not move the healthy interval forward.
 			mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: nonce, RoomJoined: true, Reachable: true}})
-			if v := mustEvent(t, a, ActorEvent{}); v.Worker.RecoveringSinceUS == nil {
-				t.Fatal("cleared before healthy threshold")
-			}
+			mustEvent(t, a, ActorEvent{})
 			clock.advance(time.Second)
 			waitWorker(t, s, func(w WorkerRecord) bool { return w.RecoveringSinceUS == nil && w.Reason == nil })
 			v = lose(nonce)
