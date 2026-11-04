@@ -349,7 +349,7 @@ func TestA23UnreadableDefaultFolder(t *testing.T) {
 			if code != 0 || path == "" {
 				t.Fatalf("--to backup with an unreadable default folder: exit %d\n%s", code, out)
 			}
-			want := "Couldn't read the previous backup in " + dir + ": "
+			want := "Couldn't read " + dir + ": "
 			if !strings.Contains(out, want) || !strings.Contains(out, " Every attachment was copied in full.") || strings.Contains(out, "attachment(s) in full because") {
 				t.Errorf("want line 2b (%q... Every attachment was copied in full.) and not line 2:\n%s", want, out)
 			}
@@ -404,4 +404,76 @@ func TestA23UnreadableDefaultFolder(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A-23, second arm: a newer stamp-named folder whose manifest.json cannot be
+// read is not a backup Teamup made (R-10): skipped, never counted, never
+// removed, never the previous backup.
+func TestA23bUnreadableManifestFolderIsSkipped(t *testing.T) {
+	notRoot(t)
+	f := newFixture(t)
+	f.up()
+	f.setConfig("backup_keep", "2")
+	n := 6
+	f.seedAttachments(n, 32*1024, "a23b")
+	dir := f.defaultBackups()
+	if out, code, _ := f.backup(); code != 0 {
+		t.Fatalf("fixture precondition: first default backup: %d\n%s", code, out)
+	}
+	odd := filepath.Join(dir, "20991231T000000.000Z")
+	if err := os.MkdirAll(odd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(odd, "manifest.json")
+	if err := os.WriteFile(manifest, []byte("{}"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(manifest, 0o600) })
+	linkedFrom := func(label, path, prev string) {
+		t.Helper()
+		verifyBackup(t, path)
+		linked := 0
+		for _, e := range readManifest(t, path).Files {
+			if strings.HasPrefix(e.Path, "data/attachments/") {
+				d1, i1 := inode(t, filepath.Join(path, filepath.FromSlash(e.Path)))
+				if d2, i2 := statInode(filepath.Join(prev, filepath.FromSlash(e.Path))); d1 == d2 && i1 == i2 {
+					linked++
+				}
+			}
+		}
+		if linked != n {
+			t.Errorf("%s: %d of %d attachments linked from the newest readable default backup %s", label, linked, n, prev)
+		}
+	}
+	prev := filepath.Join(dir, f.backupDirsExcept("20991231T000000.000Z")[0])
+	for i := 0; i < 2; i++ {
+		out, code, path := f.backup()
+		if code != 0 || path == "" || strings.Contains(out, "Couldn't") {
+			t.Fatalf("default backup %d beside the unreadable folder: exit %d\n%s", i+1, code, out)
+		}
+		linkedFrom(fmt.Sprintf("default backup %d", i+1), path, prev)
+		prev = path
+	}
+	out, code, path := f.backup("--to", filepath.Join(f.root, "explicit-23b"))
+	if code != 0 || path == "" || strings.Contains(out, "Couldn't") {
+		t.Fatalf("--to backup beside the unreadable folder: exit %d\n%s", code, out)
+	}
+	linkedFrom("--to backup", path, prev)
+	if _, err := os.Lstat(manifest); err != nil {
+		t.Errorf("the unreadable folder was changed or removed: %v", err)
+	}
+	if got := f.backupDirsExcept("20991231T000000.000Z"); len(got) != 2 {
+		t.Errorf("%d Teamup backups kept, want backup_keep 2 (the unreadable folder is not counted): %v", len(got), got)
+	}
+}
+
+// backupDirsExcept is backupDirs without the named folder.
+func (f *fixture) backupDirsExcept(name string) []string {
+	var out []string
+	for _, d := range f.backupDirs() {
+		if d != name {
+			out = append(out, d)
+		}
+	}
+	return out
 }
