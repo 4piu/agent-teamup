@@ -15,6 +15,8 @@ export function adapterOffer(member: Member, hosts: WorkerHost[]): AdapterOffer 
     const adapter = hosts.find(host => host.host_id === worker?.host_id)?.report?.adapters.find(adapter => adapter.adapter === worker?.adapter);
     return {compact: adapter?.capabilities.compact ?? false, stop_task: adapter?.capabilities.stop_task ?? false, change_model: adapter?.capabilities.change_model ?? false, autocompact: Boolean(adapter?.autocompact)};
 }
+/** Whether Clear archives the old conversation in the worker's app (SCALEHOST R-10): the adapter offer lists `archive`. */
+export const archivesOnClear = (member: Member, hosts: WorkerHost[]): boolean => hosts.find(host => host.host_id === member.worker?.host_id)?.report?.adapters.find(adapter => adapter.adapter === member.worker?.adapter)?.remove_options.includes("archive") ?? false;
 /** W3b D-R21: lifecycle cells gated by the matching adapter's offer. */
 export function workerActions(member: Member, hostOffline: boolean, offer: AdapterOffer): Array<"start" | "stop" | "stop_task" | "clear" | "compact" | "change_model" | "change_autocompact"> {
     if (!isManaged(member) || !member.worker || hostOffline) return [];

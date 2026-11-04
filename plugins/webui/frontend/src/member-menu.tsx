@@ -7,7 +7,7 @@ import type { RoomController } from "./state";
 import type { Member, RoomView, WorkerHost, WorkerKind } from "./types";
 import { failureText } from "./failure";
 import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
-import { adapterOffer, hostOffline as workerHostOffline, workerActions } from "./member-row-state";
+import { adapterOffer, archivesOnClear, hostOffline as workerHostOffline, workerActions } from "./member-row-state";
 import "./dialog-results.css";
 type MenuDialog = {
     kind: "confirm";
@@ -100,7 +100,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
   {dialog?.kind === "autocompact" && <Dialog open returnTo={opener} title={`Change ${member.display_name}'s auto-compact limit`} onClose={close} actions="none"><ChangeAutocompactForm member={member} controller={controller} onDone={close}/></Dialog>}
   {dialog?.kind === "worker" && <Dialog open returnTo={opener} title={dialog.operation === "clear" ? `Clear ${member.display_name}?` : dialog.operation === "compact" ? `Compact ${member.display_name}'s conversation?` : `${dialog.label} for ${member.display_name}?`} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.operation === "clear" ? "Clear" : dialog.label}>
    {dialog.operation === "pause" && <><p>It is not woken for new messages, which stay unread in its mailbox until you resume.</p><p>Work it is already doing is not stopped, and room history is kept.</p></>}
-   {dialog.operation === "clear" && <p>{member.display_name} starts a new conversation. The old conversation is kept by {adapterName(member.worker!.adapter)}.</p>}
+   {dialog.operation === "clear" && <p>{member.display_name} starts a new conversation. The old conversation is {archivesOnClear(member, workers.hosts) ? "archived in" : "kept by"} {adapterName(member.worker!.adapter)}.</p>}
    {dialog.operation === "compact" && <p>{adapterName(member.worker!.adapter)} shortens it to save space.</p>}
    {dialog.operation === "stop_task" && <p>{adapterName(member.worker!.adapter)} stops what it's doing now. The conversation is kept.</p>}
   </WorkerCommandForm></Dialog>}

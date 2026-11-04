@@ -91,6 +91,20 @@ export class WorkerCommands {
                 this.publish({ hosts: result.hosts, hostsLoaded: true, hostsError: undefined });
         });
     }
+    /** Asks the room to have the host read its conversation lists now; true only for an answer of 204 within 15 s (SCALEHOST R-9). */
+    async requestCandidates(host: string): Promise<boolean> {
+        const abort = new AbortController(), timer = this.transport.later(() => abort.abort(), 15_000);
+        try {
+            await this.transport.fetchJSON<void>(`/api/v1/hosts/${encodeURIComponent(host)}/candidates:refresh`, {method: "POST", signal: abort.signal});
+            return true;
+        }
+        catch {
+            return false;
+        }
+        finally {
+            this.transport.cancelLater(timer);
+        }
+    }
     refreshLatest(member: string): Promise<void> {
         return this.read(`latest:${member}`, async (generation) => {
             const version = ++this.serial;

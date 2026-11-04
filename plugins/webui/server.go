@@ -1043,6 +1043,9 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		if len(segments) == 3 && segments[0] == "workers" && segments[2] == "commands" {
 			return false, true
 		}
+		if len(segments) == 3 && segments[0] == "hosts" && segments[1] != "" && segments[2] == "candidates:refresh" {
+			return false, true
+		}
 		if messageReactionsRoute(segments) || questionBatchActionRoute(segments) {
 			return false, true
 		}

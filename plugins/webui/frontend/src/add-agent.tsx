@@ -64,12 +64,23 @@ export function AddAgentForm({ controller, onClose, mode }: {
     const state = admitted ? "ready" : !answered ? "loading" : workers.hostsError || config.error ? "failed"
         : workers.hosts.length === 0 ? "no_host" : workers.hosts.length > 1 ? "many_hosts" : templates.length === 0 ? "no_template" : "ready";
     const ready = state === "ready";
+    // Add existing asks the host for a fresh conversation list once per opening (SCALEHOST R-9).
+    const [listStale, setListStale] = useState(false), asked = useRef(false);
+    useEffect(() => {
+        if (mode !== "add_existing" || !currentHost || asked.current) return;
+        asked.current = true;
+        void controller.workers.requestCandidates(currentHost.host_id).then(ok => { if (alive.current && !ok) setListStale(true); });
+    }, [mode, currentHost, controller]);
     const [template, setTemplate] = useState(templates[0]?.key ?? "");
     const selected = ready ? templates.find(item => item.key === template) ?? templates[0] : undefined;
     const adapter = host?.report?.adapters.find(item => item.adapter === selected?.value.adapter);
     const [autocompact, setAutocompact] = useState<AutocompactValue>({selection: "auto", text: ""});
     const compactChoice = adapter?.autocompact ? autocompactChoice(autocompact.selection, autocompact.text, adapter.autocompact) : {value: "auto" as const};
     const [model, setModel] = useState(""), [effort, setEffort] = useState(""), [folder, setFolder] = useState(""), [conversation, setConversation] = useState(""), [name, setName] = useState(""), [description, setDescription] = useState("");
+    // A chosen conversation that a fresh list no longer holds is unchosen; one still listed stays chosen.
+    useEffect(() => {
+        if (mode === "add_existing" && ready && !admitted && conversation && adapter && !adapter.candidates.some(item => item.conversation === conversation)) setConversation("");
+    }, [mode, ready, admitted, adapter, conversation]);
     const configured = useRef(""), folderHost = useRef("");
     useEffect(() => {
         if (!ready || !host || !selected || !adapter) return;
@@ -100,7 +111,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
     const valid = Boolean(ready && name.trim() && !problem && "value" in compactChoice && (mode === "create" ? folder.trim() && chosen && (!efforts.length || efforts.includes(effort)) : adapter?.candidates.some(item => item.conversation === conversation)));
     const placeholder = state === "loading" ? "Loading…" : "Unavailable";
     const unavailable = host ? unavailableApps(config.document?.templates, host) : "";
-    const status = state === "failed" ? "Couldn't load the agent choices. Trying again…" : state === "no_host" ? "Managed agents are starting or not running. Check them in Settings." : state === "many_hosts" ? "More than one machine can run agents. Teamup can't choose between them yet." : state === "no_template" ? unavailable || "No template uses an app on this machine." : ready ? unavailable : "";
+    const status = state === "failed" ? "Couldn't load the agent choices. Trying again…" : state === "no_host" ? "Managed agents are starting or not running. Check them in Settings." : state === "many_hosts" ? "More than one machine can run agents. Teamup can't choose between them yet." : state === "no_template" ? unavailable || "No template uses an app on this machine." : ready ? [unavailable, mode === "add_existing" && listStale ? "The conversation list may be out of date." : ""].filter(Boolean).join(" ") : "";
     async function submit() {
         if (busy || command && !terminal)
             return;

@@ -12,6 +12,8 @@ func TestP6WorkerProxyRoutes(t *testing.T) {
 		want         bool
 	}{
 		{"POST", "/v1/workers", true}, {"GET", "/v1/hosts", true},
+		{"POST", "/v1/hosts/svc_a/candidates:refresh", true}, {"GET", "/v1/hosts/svc_a/candidates:refresh", false},
+		{"POST", "/v1/hosts/svc_a/candidates", false}, {"POST", "/v1/hosts/candidates:refresh", false},
 		{"GET", "/v1/workers/open-commands", true},
 		{"POST", "/v1/workers/open-commands", false},
 		{"GET", "/v1/workers/open-commands/extra", false},
