@@ -47,7 +47,7 @@ func modelSeen(c *connectorRoom, id string) bool {
 //   - every shown message is whole, they are the newest unseen ones in order,
 //     at most land_message_count of them;
 //   - the next older unseen message in the window would not have fitted;
-//   - the count line equals the unseen messages not shown;
+//   - the count line equals the waiting messages not shown (a landing covers all mail up to its summary);
 //   - every shown message is Seen once the landing is accepted, and no counted
 //     message is.
 func TestLandwholeA2ModelBasedLandings(t *testing.T) {
@@ -60,7 +60,8 @@ func TestLandwholeA2ModelBasedLandings(t *testing.T) {
 	t.Logf("seed %d", seed)
 	rng := rand.New(rand.NewSource(seed))
 	counts := []int{1, 3, 10, 20, 0, 10, 2}
-	var unseen []modelMsg // oldest first
+	var unseen []modelMsg // oldest first: the mail waiting for this landing (a landing covers everything up to its summary, connector.md 3.4 step 2)
+	var counted []modelMsg // counted at earlier landings: never shown, so never Seen
 	serial := 0
 	for step := 0; step < 14; step++ {
 		limit := counts[rng.Intn(len(counts))]
@@ -85,7 +86,7 @@ func TestLandwholeA2ModelBasedLandings(t *testing.T) {
 			sent = append(sent, modelMsg{m.ID, body})
 		}
 		before := c.app.count()
-		unseen = append(unseen, sent...)
+		unseen = sent
 		c.waitLanding(t, before+1, 30*time.Second)
 		time.Sleep(4 * time.Second)
 		if c.app.count() != before+1 {
@@ -146,9 +147,14 @@ func TestLandwholeA2ModelBasedLandings(t *testing.T) {
 				t.Errorf("LANDWHOLE_PRODUCT_FAILURE: %s: a counted message is Seen", why)
 			}
 		}
-		unseen = unseen[:len(unseen)-shown]
+		counted = append(counted, unseen[:len(unseen)-shown]...)
 		if t.Failed() {
 			return
+		}
+	}
+	for _, msg := range counted {
+		if modelSeen(c, msg.id) {
+			t.Errorf("LANDWHOLE_PRODUCT_FAILURE: a message counted by an earlier landing (%s) was marked Seen", msg.body[:8])
 		}
 	}
 }
