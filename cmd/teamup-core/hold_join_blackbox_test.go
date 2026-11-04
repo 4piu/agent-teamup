@@ -51,20 +51,18 @@ func TestOpenCodeMailboxLandingAndSeenBlackBox(t *testing.T) {
 			}
 		})
 	}
-	t.Run("cut-landing", func(t *testing.T) {
+	// LANDWHOLE: a body over the old 4 KiB cut lands whole and is Seen at
+	// acceptance, with no message-tool read.
+	t.Run("whole-landing", func(t *testing.T) {
 		r.signal("idle")
-		id := r.send(strings.Repeat("y", 5000)+" tail-of-cut", "normal")
+		id := r.send(strings.Repeat("y", 5000)+" tail-of-body", "normal")
 		p := r.land(10 * time.Second)
-		if !strings.Contains(p.Prompt, "… Read the rest with the message tool: "+id) || strings.Contains(p.Prompt, "tail-of-cut") {
+		if strings.Contains(p.Prompt, "Read the rest") || !strings.Contains(p.Prompt, "tail-of-body") {
 			t.Fatal(p.Prompt)
 		}
+		r.seen(id, false)
 		r.result(p, "accepted", "")
 		r.quiet(3 * time.Second)
-		r.seen(id, false)
-		text, why := clifixBridgeTool(r.peer, "chat.message", `{"id":"`+id+`"}`)
-		if why != "" || !strings.Contains(text, "tail-of-cut") {
-			t.Fatal(text, why)
-		}
 		r.seen(id, true)
 	})
 	r.peer.close()
