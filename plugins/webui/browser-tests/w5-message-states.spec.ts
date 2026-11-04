@@ -7,7 +7,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const at = "2026-11-01T04:00:00Z";
 const refusal = "Messages from Teamup can't be answered.";
 const receipt = (member_id: string, seen_at: string | null = null, reply_state: string | null = null) =>
-  ({member_id, seen_at, reply_state, replied_at: reply_state === "replied" ? at : null});
+  ({member_id, owes_reply: reply_state !== null, seen_at, reply_state, replied_at: reply_state === "replied" ? at : null});
 const message = (id: string, patch: Record<string, unknown> = {}) => ({
   id, accepted_sequence: 200, sender_member_id: "mem_codex", channel_id: "chn_global",
   recipient_member_ids: ["human_self"], content: {format: "text/plain", text: `W5 fixture ${id}`},
@@ -112,7 +112,7 @@ for (const count of [0, 1, 3]) test(`W5-T2 W5-2: footer counts ${count} seen, ex
   const extra = {...snapshot.members.find((item: {id: string}) => item.id === "mem_codex"), id: "w5_extra", display_name: "Extra"};
   snapshot.members.push(extra); snapshot.live.members.push(extra);
   await request.post(`${mock}/test/snapshot`, {data: snapshot});
-  await request.post(`${mock}/test/mailbox`, {data: {history: [message("msg_w5_summary", {sender_member_id: "human_self",
+  await request.post(`${mock}/test/mailbox`, {data: {history: [message("msg_w5_summary", {sender_member_id: "human_self", reply_by: "2099-01-01T00:00:00Z",
     recipient_member_ids: [...ids.slice(0,3), "w5_extra"], read_state: [...ids.slice(0,3).map((id, i) => receipt(id, i < count ? at : null)), receipt("w5_extra", null, "notified")]})],
     inbox: {messages: [], has_more: false, next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}});
   await load(page);
