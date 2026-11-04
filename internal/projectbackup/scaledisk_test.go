@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,5 +174,59 @@ func TestOwnedBackupsExcludeForeignSymlink(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(target, "personal.txt")); err != nil || string(data) != "keep" {
 		t.Fatal("foreign target changed")
+	}
+}
+
+func TestExplicitBackupCopiesWhenPreviousCannotBeRead(t *testing.T) {
+	for _, mode := range []string{"default folder", "previous manifest"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			root, id := backupFixture(t)
+			rel := seedAttachment(t, root)
+			folder := filepath.Join(os.Getenv("HOME"), ".local/share/teamup/backups", id)
+			now := time.Date(2026, 11, 4, 2, 0, 0, 0, time.UTC)
+			if mode == "default folder" {
+				if err := os.MkdirAll(filepath.Dir(folder), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(folder, []byte("not readable as a folder"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				first, err := Create(context.Background(), root, id, "", now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				manifest := filepath.Join(first.Path, "manifest.json")
+				if err := os.Remove(manifest); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(manifest, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := filepath.Join(t.TempDir(), "explicit")
+			result, err := Create(context.Background(), root, id, target, now.Add(time.Second))
+			if err != nil {
+				t.Fatalf("explicit backup refused unreadable previous: %v", err)
+			}
+			encoded, _ := json.Marshal(result)
+			var wire map[string]any
+			json.Unmarshal(encoded, &wire)
+			reason, ok := wire["previous_error"].(string)
+			if !ok || !strings.Contains(reason, folder) {
+				t.Fatalf("missing previous error: %s", encoded)
+			}
+			if result.CopiedAttachments != 0 || len(result.Removed) != 0 {
+				t.Fatalf("not a fresh-copy backup: %+v", result)
+			}
+			data, err := os.ReadFile(filepath.Join(target, rel))
+			if err != nil || string(data) != "file" {
+				t.Fatalf("attachment not copied: %q %v", data, err)
+			}
+			if _, err := Create(context.Background(), root, id, "", now.Add(2*time.Second)); err == nil {
+				t.Fatal("default backup must still refuse unreadable previous")
+			}
+		})
 	}
 }
