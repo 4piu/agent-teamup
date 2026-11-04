@@ -95,13 +95,20 @@ func TestScaleconnA7ClaudeTmuxLongTurn(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.root, "hold-provider")); err != nil {
 		t.Fatal(err)
 	}
-	// Up to 90 s for every message; the checks below report what is missing.
-	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
-		got := ""
-		for _, p := range c.prompts() {
-			got += p.Prompt
+	// Up to 90 s for every message to be pasted. What reaches the conversation is
+	// what was pasted: Claude Code's hook prompt repeats the whole input queue, so
+	// the hook prompts are not counted.
+	pasted := func() string {
+		all := ""
+		files, _ := filepath.Glob(filepath.Join(f.root, "paste-*.txt"))
+		for _, name := range files {
+			raw, _ := os.ReadFile(name)
+			all += string(raw) + "\n"
 		}
-		missing := false
+		return all
+	}
+	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+		got, missing := pasted(), false
 		for _, id := range ids {
 			missing = missing || !strings.Contains(got, id)
 		}
@@ -110,13 +117,10 @@ func TestScaleconnA7ClaudeTmuxLongTurn(t *testing.T) {
 		}
 	}
 	time.Sleep(5 * time.Second)
-	all := ""
-	for _, p := range c.prompts() {
-		all += p.Prompt + "\n"
-	}
+	all := pasted()
 	for _, id := range ids {
 		if n := strings.Count(all, id); n != 1 {
-			t.Errorf("SCALECONN_PRODUCT_FAILURE: message %s reached the conversation %d times, want exactly 1", id, n)
+			t.Errorf("SCALECONN_PRODUCT_FAILURE: message %s was pasted into the conversation %d times, want exactly 1", id, n)
 		}
 	}
 	if len(during) == 0 {

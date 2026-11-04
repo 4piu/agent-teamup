@@ -180,7 +180,7 @@ if v.get('hook_event_name')=='UserPromptSubmit' and v.get('prompt','').startswit
 	if err := os.MkdirAll(shim, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(shim, "tmux"), []byte("#!/bin/sh\necho \"$(date +%s%N) $*\" >> "+filepath.Join(f.root, "tmux-calls.log")+"\nexec /usr/bin/tmux \"$@\"\n"), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(shim, "tmux"), []byte("#!/bin/sh\necho \"$(date +%s%N) $*\" >> "+filepath.Join(f.root, "tmux-calls.log")+"\nif [ \"$1\" = load-buffer ]; then tee \""+f.root+"/paste-$(date +%s%N).txt\" | /usr/bin/tmux \"$@\"; exit $?; fi\nexec /usr/bin/tmux \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	env = append(env, "PATH="+shim+":"+os.Getenv("PATH"))
