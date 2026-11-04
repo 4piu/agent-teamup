@@ -19,6 +19,8 @@ import (
 //	                     later ones are answered ok)
 //	TEAMUP_TEST_JOIN     ready | offline | refused; the membership event is
 //	                     sent at once and the reply after TEAMUP_TEST_JOIN_DELAY ms
+//	TEAMUP_TEST_ATTACHED false makes chat.onboard answer attached:false
+//	TEAMUP_TEST_EXIT     1 makes the connector exit after a chat.status reply
 const runtimeFakeConnector = `#!/usr/bin/env node
 const fs = require("node:fs");
 let buffer = "", generation = 0, runtimeRequests = 0;
@@ -37,10 +39,10 @@ process.stdin.on("data", (chunk) => {
     if (frame.kind === "hello") output({ version: 1, kind: "event", method: "bridge.ready", payload: { adapter_id: "teamup.opencode", adapter_version: "1", native_subject: frame.payload.session_id, chat_enabled: true } });
     else if (frame.kind === "goodbye") process.exit(0);
     else if (frame.method === "bridge.ping") reply(frame.id, { ok: true, chat_enabled: true });
-    else if (frame.method === "chat.onboard") reply(frame.id, { attached: true, hint: "hint", attachment: { member_id: "mem_00000000000000000000000000", authority_epoch: 1 } });
+    else if (frame.method === "chat.onboard") reply(frame.id, { attached: process.env.TEAMUP_TEST_ATTACHED !== "false", hint: "hint", attachment: { member_id: "mem_00000000000000000000000000", authority_epoch: 1 } });
     else if (frame.method === "chat.instruction_updates") reply(frame.id, { changed: false });
     else if (frame.method === "session.signal") reply(frame.id, { recorded: true });
-    else if (frame.method === "chat.status") reply(frame.id, "Teamup status");
+    else if (frame.method === "chat.status") { reply(frame.id, "Teamup status"); if (process.env.TEAMUP_TEST_EXIT === "1") setTimeout(() => process.exit(0), 20); }
     else if (frame.method === "chat.join") {
       const mode = process.env.TEAMUP_TEST_JOIN ?? "ready";
       if (mode !== "refused") output({ version: 1, kind: "event", method: "bridge.membership", payload: { child_generation: generation, pinned_member: { member_id: "mem_00000000000000000000000000" }, fresh_join: true } });
@@ -79,6 +81,7 @@ console.warn = (message) => warnings.push(String(message));
 const info = { id: sessionID, location: { directory: process.env.TEAMUP_TEST_ROOT },
   model: { providerID: "anthropic", id: "claude-haiku-4-5-20251001", variant: "default" }, cost: 0.0144714 };
 let holdNext = 0, rejectNext = 0, shapeNext = null;
+const hooks = {};
 const held = [];
 const ctx = {
   location: { directory: process.env.TEAMUP_TEST_ROOT, project: { canonical: process.env.TEAMUP_TEST_ROOT } },
@@ -89,7 +92,7 @@ const ctx = {
       if (holdNext > 0) { holdNext--; return new Promise((resolve) => held.push(() => resolve({ ...info, id }))); }
       return Promise.resolve({ ...info, id });
     },
-    hook: async () => ({ dispose: async () => {} }),
+    hook: async (name, callback) => { hooks[name] = callback; return { dispose: async () => {} }; },
     prompt: async () => ({}),
   },
   event: { subscribe: ({ signal }) => ({ async *[Symbol.asyncIterator]() {
@@ -113,6 +116,9 @@ const goodbyes = () => frames().filter((frame) => frame.kind === "goodbye");
 const unload = await plugin.setup(ctx);
 const call = async (name, args = {}) => (await tools.get(name).execute(args, { sessionID, signal: new AbortController().signal })).content;
 const tryCall = async (name, args = {}) => { try { return await call(name, args); } catch (error) { return "error: " + error.message; } };
+const sessionNamed = (n) => "ses_" + String(n).padStart(16, "0");
+const prompt = async (id, text = "hello") => { const event = { sessionID: id, prompt: { text } }; await hooks.prompt(event); return event.prompt.text; };
+const joinAs = (id) => tools.get("join").execute({ idempotency_key: "j-" + id }, { sessionID: id, signal: new AbortController().signal });
 const finish = async (result) => { await unload(); process.stdout.write(JSON.stringify({ ...result, warnings })); };
 `
 
@@ -219,8 +225,9 @@ await finish({ afterJoin, payload, signalsWhileHeld, runtimesWhileHeld, total: r
 	}
 }
 
-// A read that outlives its bridge is dropped silently, and the replacement
-// bridge reads for itself.
+// A read that outlives its bridge is dropped silently. The deleted session's
+// state goes with it, so a replacement bridge is not a joined one and reads
+// nothing for itself.
 func TestPluginRuntimeDropsAReadThatOutlivedItsBridge(t *testing.T) {
 	result := runRuntimeFixture(t, `
 await call("join", { idempotency_key: "j1" });
@@ -239,7 +246,7 @@ await finish({ status, first: runtimes(1).length, second: runtimes(2).length, he
 	if result["status"] != "Teamup status" || number(t, result, "hellos") != 2 {
 		t.Fatalf("replacement: %v", result)
 	}
-	if number(t, result, "first") != 1 || number(t, result, "second") != 1 || len(sendWarnings(result)) != 0 {
+	if number(t, result, "first") != 1 || number(t, result, "second") != 0 || len(sendWarnings(result)) != 0 {
 		t.Fatalf("a stale read was sent or warned: %v", result)
 	}
 }
@@ -397,5 +404,49 @@ await finish({ before, afterBad, signals, total: runtimes().length, status, good
 				t.Fatalf("warnings = %q", warnings)
 			}
 		})
+	}
+}
+
+// A bridge starts for a joined session, or once per session for its
+// onboarding text; one that did not join stops after its onboarding (R-3).
+func TestPluginStartsBridgesOnlyForJoinedSessions(t *testing.T) {
+	result := runRuntimeFixture(t, `
+for (const n of [1, 2, 3]) await joinAs(sessionNamed(n));
+const texts = [];
+for (let n = 1; n <= 40; n++) texts.push(await prompt(sessionNamed(n)));
+await sleep(1500);
+const afterFirst = { hellos: hellos().length, goodbyes: goodbyes().length };
+for (let n = 1; n <= 40; n++) texts.push(await prompt(sessionNamed(n)));
+await sleep(500);
+await finish({ afterFirst, hellos: hellos().length, onboards: count("chat.onboard"), updates: count("chat.instruction_updates"), firstTexts: texts.slice(0, 40).filter((t) => t.startsWith("hint")).length, secondTexts: texts.slice(40).filter((t) => t.startsWith("hint")).length });
+`, "TEAMUP_TEST_ATTACHED=false")
+	afterFirst := result["afterFirst"].(map[string]any)
+	if afterFirst["hellos"].(float64) != 40 || afterFirst["goodbyes"].(float64) != 37 {
+		t.Fatalf("after the first prompts: %v", result)
+	}
+	// 40 onboardings, then only the 3 joined sessions' bridges answer again.
+	if number(t, result, "hellos") != 40 || number(t, result, "onboards") != 40 || number(t, result, "updates") != 3 ||
+		number(t, result, "firstTexts") != 40 || number(t, result, "secondTexts") != 0 {
+		t.Fatalf("repeat prompts: %v", result)
+	}
+}
+
+// A joined session whose bridge ended (the connector stops itself when idle)
+// gets a new one, carrying its membership, at its next prompt, and is not
+// onboarded again.
+func TestPluginRestartsAJoinedSessionsBridgeAtItsNextPrompt(t *testing.T) {
+	result := runRuntimeFixture(t, `
+await call("join", { idempotency_key: "j1" });
+const first = await prompt(sessionID);
+await call("status");
+await sleep(300);
+const second = await prompt(sessionID);
+await sleep(100);
+const all = hellos();
+await finish({ hellos: all.length, pinned: all[1]?.payload?.pinned_member?.member_id ?? "", generation: all[1]?.payload?.child_generation ?? 0, firstHint: first.startsWith("hint"), secondHint: second.startsWith("hint"), onboards: count("chat.onboard") });
+`, "TEAMUP_TEST_EXIT=1")
+	if number(t, result, "hellos") != 2 || result["pinned"] != "mem_00000000000000000000000000" || number(t, result, "generation") != 2 ||
+		result["firstHint"] != true || result["secondHint"] != false || number(t, result, "onboards") != 1 {
+		t.Fatalf("restart: %v", result)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -382,7 +383,9 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 	bridgeCtx = connectorchat.WithPinOwner(bridgeCtx, pins)
 	owner := newOwner(bridgeCtx, hello)
 	owner.projectRoot = projectRoot
+	var idleExit atomic.Bool
 	owner.onLand = func(land mailLandEvent) error {
+		owner.touch()
 		err := encoder.encode(landFrame(land))
 		if err != nil {
 			cancelBridge()
@@ -425,12 +428,22 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 		return err
 	}
 	owner.start()
+	go owner.watchIdle(bridgeCtx, func() {
+		idleExit.Store(true)
+		cancelBridge()
+		if closer, ok := input.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	})
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		var frame bridgeFrame
 		err := decoder.decode(&frame)
+		if idleExit.Load() {
+			return nil
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -444,6 +457,7 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 		case "goodbye":
 			return nil
 		case "event":
+			owner.touch()
 			if frame.Method != "mail.land_result" {
 				return fmt.Errorf("unexpected OpenCode bridge event %s", frame.Method)
 			}
@@ -451,6 +465,9 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 				return err
 			}
 		case "request":
+			if frame.Method != "bridge.ping" {
+				owner.touch()
+			}
 			handlers.Add(1)
 			go func(request bridgeFrame) {
 				defer handlers.Done()

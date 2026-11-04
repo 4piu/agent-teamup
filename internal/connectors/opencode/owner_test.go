@@ -819,3 +819,45 @@ func (room *ownerRoom) WithdrawQuestionBatch(context.Context, string, string) (m
 func (room *ownerRoom) QuestionBatches(context.Context, connectorchat.QuestionBatchesRequest) (map[string]any, error) {
 	return nil, nil
 }
+
+// A bridge with no prompt, tool call, execution event or hand-over for the idle
+// bound exits cleanly; ping frames are not activity (R-4).
+func TestBYOCBridgeStopsWhenIdle(t *testing.T) {
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		done <- runBYOCBridge(context.Background(), inputReader, outputWriter, false, func(parent context.Context, hello bridgeHello) *byocOwner {
+			o := newBYOCOwner(parent, hello.SessionID, func(setup, _ context.Context) (ownedRoom, error) {
+				return nil, fmt.Errorf("bootstrap: %w", localroom.ErrNotEnrolled)
+			}, func(context.Context, string) (localroom.JoinResult, error) {
+				return localroom.JoinResult{}, errors.New("unexpected enrollment")
+			})
+			o.idleBoundOverride = 600 * time.Millisecond
+			return o
+		})
+		_ = outputWriter.Close()
+	}()
+	go func() { _, _ = io.Copy(io.Discard, outputReader) }()
+	go func() {
+		_, _ = io.WriteString(inputWriter, byocHello(t)+"\n")
+		for i := 0; i < 20; i++ {
+			time.Sleep(100 * time.Millisecond)
+			if _, err := io.WriteString(inputWriter, fmt.Sprintf(`{"version":1,"kind":"request","id":"request-%d","method":"bridge.ping","payload":{}}`+"\n", i)); err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("idle exit = %v", err)
+		}
+		if elapsed := time.Since(start); elapsed < 600*time.Millisecond || elapsed > 3*time.Second {
+			t.Fatalf("stopped after %v, want about the idle bound", elapsed)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("an idle bridge kept running")
+	}
+}

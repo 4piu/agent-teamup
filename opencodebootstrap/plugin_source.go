@@ -47,6 +47,8 @@ export default {
 	// Host-owned state survives every ensureBridge child replacement.
 	const memberships = new Map();
 	const childGenerations = new Map();
+	// Sessions that have had their onboarding text once in this process.
+	const onboarded = new Set();
 	    const starting = new Map();
     const registrations = [];
     const eventAbort = new AbortController();
@@ -63,7 +65,7 @@ export default {
         this.buffer = Buffer.alloc(0);
         this.readyState = false;
         this.stopping = false;
-        this.onboarded = false;
+        this.inUse = 0;
         // Runtime telemetry: at most one read-and-send in flight, and one
         // coalesced follow-up for boundaries that arrive meanwhile.
         this.runtimeBusy = false;
@@ -235,7 +237,7 @@ export default {
 
       async decoratePrompt(event) {
         this.contextTail = this.contextTail.then(async () => {
-          if (!this.onboarded) {
+          if (!onboarded.has(this.sessionID)) {
             // Identity and guidance only: channel instructions accompany the
             // first Teamup tool result.
             const onboard = await this.request("chat.onboard", {});
@@ -243,7 +245,10 @@ export default {
               const policy = onboard.room_instructions ? "\n\n" + JSON.stringify({room_instructions: onboard.room_instructions, guidance: onboard.guidance}) : "";
               event.prompt.text = onboard.hint + policy + "\n\n" + event.prompt.text;
             }
-            this.onboarded = true;
+            onboarded.add(this.sessionID);
+            // A bridge started only for this onboarding goes away when the
+            // session did not join: a bridge lives for a joined session.
+            if (onboard?.attached === false && !memberships.has(this.sessionID) && this.inUse === 0) void this.stop(new Error("The OpenCode session has not joined Teamup"));
             return;
           }
           const update = await this.request("chat.instruction_updates", {});
@@ -444,7 +449,13 @@ export default {
       const bridge = await ensureBridge(context.sessionID, true);
       // Attachment setup is bounded at 20 seconds inside the bridge; a send
       // returns at admission.
-      const result = await bridge.request("chat." + method, args ?? {}, context.signal, 30000);
+      bridge.inUse++;
+      let result;
+      try {
+        result = await bridge.request("chat." + method, args ?? {}, context.signal, 30000);
+      } finally {
+        bridge.inUse--;
+      }
       // A join that left the conversation ready gives a newly joined member
       // its first runtime observation.
       if (method === "join" && result?.outcome === "joined_ready") wantRuntime(bridge);
@@ -460,6 +471,15 @@ export default {
           const sessionID = event?.data?.sessionID;
           if (!validSessionID(sessionID)) continue;
           const bridge = bridges.get(sessionID);
+          if (event.type === "session.deleted") {
+            // Everything kept for the session goes with it.
+            memberships.delete(sessionID);
+            childGenerations.delete(sessionID);
+            onboarded.delete(sessionID);
+            starting.delete(sessionID);
+            if (bridge) void bridge.stop(new Error("The bound OpenCode session was deleted"));
+            continue;
+          }
           if (!bridge) continue;
           if (event.type === "session.inbox.enqueued" && typeof event.data.inboxID === "string") {
             console.warn("Teamup: OpenCode inbox enqueued " + boundedError(event.data.inboxID) + " in " + sessionID);
@@ -469,8 +489,6 @@ export default {
           } else if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
             bridge.signal("idle");
             wantRuntime(bridge);
-          } else if (event.type === "session.deleted") {
-            void bridge.stop(new Error("The bound OpenCode session was deleted"));
           }
         }
         if (!closing) throw new Error("OpenCode event stream ended");
@@ -485,6 +503,9 @@ export default {
     registrations.push(await ctx.session.hook("prompt", async (event) => {
       // Teamup context is optional here: it never fails the user's prompt.
       try {
+        // A bridge starts for a joined session, or once per session for its
+        // onboarding text; any other prompt leaves the session without one.
+        if (!bridges.has(event.sessionID) && !memberships.has(event.sessionID) && onboarded.has(event.sessionID)) return;
         const bridge = await ensureBridge(event.sessionID, false);
         if (bridge) await bridge.decoratePrompt(event);
       } catch {}

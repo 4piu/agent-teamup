@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // C3: a BYOC bridge reports ready before any core session, joins explicitly,
@@ -59,7 +61,17 @@ type byocOwner struct {
 	pins     *connectorchat.PinOwner
 	onPin    func(connectorchat.PinnedMember, bool) error
 	onLand   func(mailLandEvent) error
-	port     *ownLandPort
+	// lastActivity is the latest prompt, tool call, execution event or
+	// hand-over, as UnixNano; the idle bridge stops by it (R-4).
+	lastActivity atomic.Int64
+	// idleBoundOverride replaces the idle bound in tests.
+	idleBoundOverride time.Duration
+	// firstAttach is closed when the startup attach has made its first
+	// attempt; chat.onboard waits for it so a previously joined session is
+	// reported attached (nil until start runs).
+	firstAttach     chan struct{}
+	firstAttachOnce sync.Once
+	port            *ownLandPort
 	// projectRoot is the hello's verified root; it selects the settings
 	// that bound every model-facing result.
 	projectRoot string
@@ -176,10 +188,12 @@ func (o *byocOwner) start() {
 	if err != nil {
 		return
 	}
+	o.firstAttach = make(chan struct{})
 	go func() {
 		defer done()
 		_ = connectorchat.AttachWhenRunning(ctx, func(ctx context.Context) error {
 			a, err := o.borrow(ctx)
+			o.firstAttachOnce.Do(func() { close(o.firstAttach) })
 			if err == nil {
 				a.operations.Done()
 			}
@@ -558,6 +572,12 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 		}
 		// Presentation only: never attaches and never consumes instructions.
 		// Identity only: instructions accompany the first tool result.
+		if o.firstAttach != nil {
+			select {
+			case <-o.firstAttach:
+			case <-requestCtx.Done():
+			}
+		}
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		if a := o.active; a != nil && !roomFenced(a.room) {
@@ -778,5 +798,61 @@ func (p *instructionPresentation) consumePresented(shown []connectorchat.Instruc
 			continue
 		}
 		delete(p.pending, value.ChannelID)
+	}
+}
+
+// touch records activity on the bridge.
+func (o *byocOwner) touch() { o.lastActivity.Store(time.Now().UnixNano()) }
+
+// idleBound is how long a bridge may go without activity: the member's
+// low_delay_ms, never shorter than the fetch interval; the default low delay
+// applies while no room is attached or low delay is off (connector.md §4.2).
+func (o *byocOwner) idleBound() time.Duration {
+	if o.idleBoundOverride > 0 {
+		return o.idleBoundOverride
+	}
+	bound := settings.Defaults().LowDelayMS
+	var fetch int64 = settings.Defaults().FetchIntervalMS
+	o.mu.Lock()
+	var room ownedRoom
+	if o.active != nil {
+		room = o.active.room
+	}
+	o.mu.Unlock()
+	if source, ok := room.(interface {
+		PresentationSettings(context.Context) (settings.Settings, error)
+	}); ok {
+		if current, err := source.PresentationSettings(connectorchat.Passive(o.ctx)); err == nil {
+			fetch = current.FetchIntervalMS
+			if current.LowDelayMS >= 0 {
+				bound = current.LowDelayMS
+			}
+		}
+	}
+	return time.Duration(max(bound, fetch)) * time.Millisecond
+}
+
+// watchIdle calls stop once the bridge has had no activity for the idle bound
+// and no batch is in flight (R-4). The plugin then starts a new bridge at the
+// session's next prompt or tool call.
+func (o *byocOwner) watchIdle(ctx context.Context, stop func()) {
+	o.touch()
+	for {
+		wait := time.Until(time.Unix(0, o.lastActivity.Load()).Add(o.idleBound()))
+		if wait <= 0 {
+			o.port.mu.Lock()
+			inFlight := o.port.pending != nil
+			o.port.mu.Unlock()
+			if !inFlight {
+				stop()
+				return
+			}
+			wait = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
 	}
 }
