@@ -412,12 +412,13 @@ func TestP4bOwnRouteConstructionFailures(t *testing.T) {
 	})
 }
 
-// §4.3 capacity 327 680 and R-35: at land_batch_bytes' ceiling (262 144) the
-// whole batch fits the route, so a large batch is handed over whole (above
-// Codex's argument limit) with no capacity diagnostic.
+// §4.3 capacity 327 680: the whole batch fits the route, so a large batch is
+// handed over whole (above Codex's argument limit) with no capacity diagnostic.
+// LANDWHOLE: land_message_bytes and land_batch_bytes no longer exist, so the
+// settings drop them; every expectation is unchanged.
 func TestP4bOwnCapacity(t *testing.T) {
 	r := newP4bRoom(t, "p4b-cap", p4bRoute{socket: true, sessionTail: "07", settings: map[string]int64{
-		"normal_delay_ms": 3000, "max_message_bytes": 65536, "land_message_bytes": 65536, "land_batch_bytes": 262144, "max_tool_result_bytes": 4 << 20}})
+		"normal_delay_ms": 3000, "max_message_bytes": 65536, "max_tool_result_bytes": 4 << 20}})
 	filler := strings.Repeat("c", 60000-16)
 	for i := 0; i < 3; i++ {
 		r.send(fmt.Sprintf("p4b-cap-%d-%s", i, filler), "")
@@ -428,7 +429,7 @@ func TestP4bOwnCapacity(t *testing.T) {
 	}
 	for _, l := range r.diagnostics() {
 		if strings.Contains(l, "accepts at most") {
-			t.Errorf("no capacity diagnostic when the route's capacity is above land_batch_bytes: %q", l)
+			t.Errorf("no capacity diagnostic when the batch fits the route's capacity: %q", l)
 		}
 	}
 }

@@ -660,25 +660,26 @@ func TestP4a2C10ReadItself(t *testing.T) {
 	}
 }
 
-// C-13 (R-32): a body over land_message_bytes is cut at a UTF-8 boundary with
-// the exact pointer line, and the message is not Seen.
+// C-13 (LANDWHOLE L-1): a long body is shown whole at a UTF-8 boundary, with no
+// pointer line. Reason for the change: land_message_bytes (which cut the body)
+// is removed, so the case no longer sets it and asserts the opposite of the cut.
 func TestP4a2C13LongMessage(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	c := newConnectorRoom(t, f)
-	c.setLanding(t, "normal_delay_ms", "1000", "land_message_bytes", "512")
-	body := strings.Repeat("é", 2000) // 4000 bytes of two-byte characters
+	c.setLanding(t, "normal_delay_ms", "1000")
+	body := strings.Repeat("é", 6000) // 12000 bytes of two-byte characters, over the old 4096-byte default cut
 	m := c.f.post(c.person, c.chanID, c.member, body, nil)
 	c.waitLanding(t, 1, 15*time.Second)
 	got := c.app.text(0)
-	if !strings.Contains(got, "… Read the rest with the message tool: "+m.ID) {
-		t.Errorf("missing the pointer line `… Read the rest with the message tool: %s`:\n%s", m.ID, got)
+	if strings.Contains(got, "Read the rest with the message tool") {
+		t.Errorf("a body is never cut, so there is no pointer line for %s:\n%.400s", m.ID, got)
 	}
 	if !utf8.ValidString(got) {
 		t.Errorf("the landed text is not valid UTF-8")
 	}
-	if strings.Count(got, "é") > 256 {
-		t.Errorf("the body was not cut to land_message_bytes (512): %d characters shown", strings.Count(got, "é"))
+	if n := strings.Count(got, "é"); n != 6000 {
+		t.Errorf("the whole body is shown: %d of 6000 characters", n)
 	}
 }
 
@@ -716,33 +717,27 @@ func TestP4a2C18Backlog(t *testing.T) {
 	}
 }
 
-// C-32 (R-28, R-30, R-35): land_batch_bytes 8192 and three 4 KiB messages: the
-// newest is shown with `2 earlier messages are waiting. Read them with the inbox
-// tool.`; with the default, all three are shown.
+// C-32 (LANDWHOLE L-2): four 12 000-byte messages (48 000 bytes, over the old 4096-byte cut) all land whole with no count line.
+// Reason for the change: land_batch_bytes (which cut the batch to the newest
+// message at 8192) is removed; the batch is bounded by the route's capacity only.
 func TestP4a2C32ByteThreshold(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	c := newConnectorRoom(t, f)
-	c.setLanding(t, "normal_delay_ms", "1000", "land_batch_bytes", "8192")
-	filler := strings.Repeat("y", 4096-16)
-	for i := 0; i < 3; i++ {
+	c.setLanding(t, "normal_delay_ms", "1000")
+	filler := strings.Repeat("y", 12000-16)
+	for i := 0; i < 4; i++ {
 		c.send(fmt.Sprintf("c32-%d-%s", i, filler))
 	}
 	c.waitLanding(t, 1, 15*time.Second)
 	got := c.app.text(0)
-	if !strings.Contains(got, "2 earlier messages are waiting. Read them with the inbox tool.") || !strings.Contains(got, "c32-2-") || strings.Contains(got, "c32-0-") {
-		t.Errorf("only the newest is shown with the 2-earlier count line:\n%.500s", got)
-	}
-	c.setLanding(t, "normal_delay_ms", "1000", "land_batch_bytes", "49152")
-	for i := 0; i < 3; i++ {
-		c.send(fmt.Sprintf("c32b-%d-%s", i, filler))
-	}
-	c.waitLanding(t, 2, 15*time.Second)
-	second := c.app.text(1)
-	for i := 0; i < 3; i++ {
-		if !strings.Contains(second, fmt.Sprintf("c32b-%d-", i)) {
-			t.Errorf("with the default batch size all three are shown; c32b-%d missing", i)
+	for i := 0; i < 4; i++ {
+		if !strings.Contains(got, fmt.Sprintf("c32-%d-%s", i, filler)) {
+			t.Errorf("all four are shown whole; c32-%d missing or cut", i)
 		}
+	}
+	if strings.Contains(got, "earlier messages are waiting") {
+		t.Errorf("nothing is counted when all fit the route: %.400s", got)
 	}
 }
 

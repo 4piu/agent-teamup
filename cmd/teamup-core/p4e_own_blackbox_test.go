@@ -158,8 +158,6 @@ func p4eRoomStart(t *testing.T, delay int64, capacity bool) *p4eRoom {
 	if capacity {
 		setConfigInt(t, path, "max_tool_result_bytes", 262144)
 		setConfigInt(t, path, "max_message_bytes", 32768)
-		setConfigInt(t, path, "land_message_bytes", 32768)
-		setConfigInt(t, path, "land_batch_bytes", 262144)
 	}
 	h.mustRun(t, path, "server", "up", "-d")
 	r := &p4eRoom{t: t, h: h, path: path}

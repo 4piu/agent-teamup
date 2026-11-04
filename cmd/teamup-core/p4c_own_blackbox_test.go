@@ -662,14 +662,14 @@ func TestP4cOwnRefusedCannotStart(t *testing.T) {
 	r.waitSeen(id, 10*time.Second)
 }
 
-// §4.1 "Size" and R-35: capacity is 131 071 bytes of prompt (as ruled). With
-// land_batch_bytes 262 144 and four 60 000-byte messages, the hand-over's
-// --message argument stays within 131 071 bytes, holds the newest message and
-// counts the rest, and diagnostics name the capacity.
+// §4.1 "Size": capacity is 131 071 bytes of prompt (as ruled). With four
+// 60 000-byte messages, the hand-over's --message argument stays within
+// 131 071 bytes, holds the newest message and counts the rest.
+// LANDWHOLE: the two land_* byte settings are removed, so they leave the
+// settings, and the split diagnostic no longer exists (it is asserted absent).
 func TestP4cOwnCapacity(t *testing.T) {
 	r := newP4cOwnRoom(t, "p4c-own-cap", map[string]int64{
-		"normal_delay_ms": 3000, "max_message_bytes": 65536, "land_message_bytes": 65536,
-		"land_batch_bytes": 262144, "max_tool_result_bytes": 1 << 20,
+		"normal_delay_ms": 3000, "max_message_bytes": 65536, "max_tool_result_bytes": 1 << 20,
 	})
 	filler := strings.Repeat("z", 60000-16)
 	for i := 0; i < 4; i++ {
@@ -687,7 +687,11 @@ func TestP4cOwnCapacity(t *testing.T) {
 	if !regexp.MustCompile(`\d+ earlier messages? (is|are) waiting\. Read (it|them) with the inbox tool\.`).MatchString(msg) {
 		t.Errorf("messages that do not fit are counted: %.400q", msg)
 	}
-	r.waitDiagnostic(regexp.MustCompile(`^\S.* accepts at most 131071 bytes per batch; batches are split to fit\.$`), 5*time.Second)
+	for _, l := range r.diagnostics() {
+		if strings.Contains(l, "accepts at most") {
+			t.Errorf("the split diagnostic no longer exists: %q", l)
+		}
+	}
 }
 
 // §4.1 capacity boundary (as ruled): a prompt of exactly 131 071 bytes is
@@ -696,8 +700,7 @@ func TestP4cOwnCapacity(t *testing.T) {
 // not shown whole). The prompt overhead is measured from an earlier landing.
 func TestP4cOwnCapacityBoundary(t *testing.T) {
 	r := newP4cOwnRoom(t, "p4c-own-edge", map[string]int64{
-		"normal_delay_ms": 1000, "max_message_bytes": 200000, "land_message_bytes": 200000,
-		"land_batch_bytes": 262144, "max_tool_result_bytes": 4 << 20,
+		"normal_delay_ms": 1000, "max_message_bytes": 200000, "max_tool_result_bytes": 4 << 20,
 	})
 	// The first landing also carries the room's instruction line, so the
 	// overhead is measured on a second landing, sent the same way as the
@@ -730,7 +733,11 @@ func TestP4cOwnCapacityBoundary(t *testing.T) {
 		if len(msg) > 131071 || strings.Contains(msg, body) {
 			t.Errorf("a message whose prompt would be %d bytes is planned smaller (R-35): argument %d bytes, body shown whole %v", size, len(msg), strings.Contains(msg, body))
 		}
-		r.waitDiagnostic(regexp.MustCompile(`accepts at most 131071 bytes per batch; batches are split to fit\.$`), 5*time.Second)
+		for _, l := range r.diagnostics() {
+			if strings.Contains(l, "accepts at most") {
+				t.Errorf("the split diagnostic no longer exists: %q", l)
+			}
+		}
 	}
 }
 

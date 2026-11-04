@@ -94,7 +94,7 @@ func TestIntegrationManagedCodexPlannerCeiling(t *testing.T) {
 		Revision string `json:"revision"`
 	}
 	r.f.do("GET", "/v1/config", r.owner, nil).decode(t, &current)
-	settings := map[string]any{"normal_delay_ms": 5000, "max_message_bytes": 262144, "max_tool_result_bytes": 1048576, "land_message_bytes": 262144, "land_batch_bytes": 262144, "land_message_count": 10}
+	settings := map[string]any{"normal_delay_ms": 5000, "max_message_bytes": 262144, "max_tool_result_bytes": 1048576, "land_message_count": 10}
 	if v := r.f.do("PUT", "/v1/config/settings", r.owner, map[string]any{"expected_revision": current.Revision, "values": settings}); v.Status != 200 {
 		t.Fatalf("ceiling settings %d %s", v.Status, v.Body)
 	}
