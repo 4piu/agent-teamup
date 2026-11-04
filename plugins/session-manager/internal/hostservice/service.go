@@ -223,7 +223,11 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		ids     []string // the apps read; none means all
 	}
 	capabilitiesRead := make(chan capabilityRead, 1)
-	readingCapabilities, rereadCapabilities := false, false
+	// An app's list is read by one thing at a time: a capability build or a conversation-list read (R-2). What cannot start
+	// waits in queuedAll (every app) or queuedIDs, and drain starts it when the running read ends.
+	readingCapabilities, queuedAll := false, false
+	var queuedIDs []string
+	var drain func()
 	readCtx, stopReads := context.WithCancel(ctx)
 	var capabilityReads sync.WaitGroup
 	defer func() {
@@ -244,12 +248,24 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	}
 	// requestCapabilityRead rebuilds every app's report: host start, reconnect
 	// and a configuration change (host.md §14).
+	var refreshing bool
 	requestCapabilityRead := func() {
-		if readingCapabilities {
-			rereadCapabilities = true
+		if readingCapabilities || refreshing {
+			queuedAll = true
 			return
 		}
 		startCapabilityRead(nil)
+	}
+	askCapabilities := func(ids []string) {
+		if readingCapabilities || refreshing {
+			for _, id := range ids {
+				if !slices.Contains(queuedIDs, id) {
+					queuedIDs = append(queuedIDs, id)
+				}
+			}
+			return
+		}
+		startCapabilityRead(ids)
 	}
 	cursor := int64(0)
 	if service.Config != nil {
@@ -359,7 +375,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	}
 	// Conversation lists are read on request, when an app is due, and at the
 	// capability build; never per heartbeat (SCALEHOST R-1, R-2).
-	refreshing, requested := false, false
+	requested := false
 	candidatesRead := make(chan candidateRead, 1)
 	refreshInterval := func() time.Duration {
 		interval, e := current.Load().CandidateRefresh()
@@ -384,7 +400,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	// readIfNeeded starts the one read that may run: all available apps for a
 	// request that arrived, otherwise the apps that are due.
 	readIfNeeded := func() {
-		if refreshing {
+		if refreshing || readingCapabilities {
 			return
 		}
 		if requested {
@@ -399,6 +415,23 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			startCandidateRead(ids)
 		}
 	}
+	drain = func() {
+		if refreshing || readingCapabilities {
+			return
+		}
+		if queuedAll {
+			queuedAll, queuedIDs = false, nil
+			startCapabilityRead(nil)
+			return
+		}
+		if len(queuedIDs) > 0 {
+			ids := queuedIDs
+			queuedIDs = nil
+			startCapabilityRead(ids)
+			return
+		}
+		readIfNeeded()
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -406,7 +439,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		case <-heartbeat.C:
 			if configurationPending {
 				refreshConfiguration()
-			} else if capabilityPending && !readingCapabilities {
+			} else if capabilityPending {
 				// An unavailable app is read again only when a refresh interval has passed since its failed read (R-11).
 				interval, now := refreshInterval(), clock()
 				var due []string
@@ -416,7 +449,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 					}
 				}
 				if len(due) > 0 {
-					startCapabilityRead(due)
+					askCapabilities(due)
 				}
 			}
 			readIfNeeded()
@@ -431,9 +464,9 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			}
 		case got := <-capabilitiesRead:
 			readingCapabilities = false
-			if rereadCapabilities {
-				rereadCapabilities = false
-				startCapabilityRead(nil)
+			if queuedAll {
+				// A configuration change superseded this read.
+				drain()
 				continue
 			}
 			noteCapabilities(got.report, got.ids)
@@ -447,6 +480,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 				capabilityPending = capabilityPending || !item.Available
 			}
 			publishCapabilities()
+			drain()
 		case got := <-candidatesRead:
 			refreshing = false
 			now := clock()
@@ -456,8 +490,8 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			if applyCandidateRead(&caps, got.lists) {
 				publishCapabilities()
 			}
-			// A request that arrived during the read causes exactly one more.
-			readIfNeeded()
+			// A request that arrived during the read causes exactly one more; a capability read that waited starts first.
+			drain()
 		case <-candidatesWake:
 			requested = true
 			readIfNeeded()

@@ -91,18 +91,24 @@ export class WorkerCommands {
                 this.publish({ hosts: result.hosts, hostsLoaded: true, hostsError: undefined });
         });
     }
-    /** Asks the room to have the host read its conversation lists now; true only for an answer of 204 within 15 s (SCALEHOST R-9). */
+    /**
+     * Asks the room to have the host read its conversation lists now; true only for an answer of 204 within 15 s (SCALEHOST R-9).
+     * The 15 s bound covers the whole request, including any wait for the browser session, not only the fetch.
+     */
     async requestCandidates(host: string): Promise<boolean> {
-        const abort = new AbortController(), timer = this.transport.later(() => abort.abort(), 15_000);
+        const abort = new AbortController();
+        let timer: unknown;
+        const deadline = new Promise<boolean>((resolve) => {
+            timer = this.transport.later(() => { abort.abort(); resolve(false); }, 15_000);
+        });
+        // A 204 reaches here as undefined; any other successful answer carries a body and is stale.
+        const request = this.transport.fetchJSON<void>(`/api/v1/hosts/${encodeURIComponent(host)}/candidates:refresh`, {method: "POST", signal: abort.signal})
+            .then((result) => result === undefined, () => false);
         try {
-            await this.transport.fetchJSON<void>(`/api/v1/hosts/${encodeURIComponent(host)}/candidates:refresh`, {method: "POST", signal: abort.signal});
-            return true;
-        }
-        catch {
-            return false;
+            return await Promise.race([request, deadline]);
         }
         finally {
-            this.transport.cancelLater(timer);
+            this.transport.cancelLater(timer as number);
         }
     }
     refreshLatest(member: string): Promise<void> {
