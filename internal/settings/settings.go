@@ -9,6 +9,10 @@ import (
 )
 
 type Settings struct {
+	LogMaxBytes          int64 `json:"log_max_bytes"`
+	LogKeep              int64 `json:"log_keep"`
+	BackupKeep           int64 `json:"backup_keep"`
+	AttachmentsWarnBytes int64 `json:"attachments_warn_bytes"`
 	// IdleTimeoutMS is how long a server with no use stays up. The server
 	// reads it when it starts.
 	IdleTimeoutMS int64 `json:"idle_timeout_ms"`
@@ -67,6 +71,7 @@ const MaxAttachmentBytesCeiling = 1<<53 - 1
 
 func Defaults() Settings {
 	return Settings{
+		LogMaxBytes: 10 << 20, LogKeep: 3, BackupKeep: 5, AttachmentsWarnBytes: 5 << 30,
 		IdleTimeoutMS: 600000, DormantProbeIntervalMS: 2000, ConnectionTimeoutMS: 90000,
 		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 2048,
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
@@ -102,6 +107,10 @@ func (s Settings) ValidationErrors() []error {
 		name            string
 		value, min, max int64
 	}{
+		{"log_max_bytes", s.LogMaxBytes, 65536, 1 << 30},
+		{"log_keep", s.LogKeep, 1, 100},
+		{"backup_keep", s.BackupKeep, 1, 1000},
+		{"attachments_warn_bytes", s.AttachmentsWarnBytes, 1 << 20, 1<<53 - 1},
 		{"idle_timeout_ms", s.IdleTimeoutMS, 10000, 86400000},
 		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
 		{"connection_timeout_ms", s.ConnectionTimeoutMS, 10000, 600000},

@@ -16,6 +16,10 @@ import (
 // RoomValues is the immutable running-room subset of Settings. Lifecycle-only
 // settings are deliberately absent from this wire value.
 type RoomValues struct {
+	LogMaxBytes           int64 `json:"log_max_bytes"`
+	LogKeep               int64 `json:"log_keep"`
+	BackupKeep            int64 `json:"backup_keep"`
+	AttachmentsWarnBytes  int64 `json:"attachments_warn_bytes"`
 	IdleTimeoutMS         int64 `json:"idle_timeout_ms"`
 	ConnectionTimeoutMS   int64 `json:"connection_timeout_ms"`
 	MaxMessageBytes       int64 `json:"max_message_bytes"`
@@ -63,13 +67,14 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 		return errors.New("trailing settings values data")
 	}
 	names := []string{
+		"log_max_bytes", "log_keep", "backup_keep", "attachments_warn_bytes",
 		"idle_timeout_ms", "connection_timeout_ms", "max_message_bytes",
 		"max_tool_result_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
 		"low_delay_ms", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms",
 		"fetch_interval_ms", "land_message_count", "land_message_bytes", "land_batch_bytes",
 	}
 	if len(fields) != len(names) {
-		return errors.New("settings values must contain exactly 17 fields")
+		return errors.New("settings values must contain exactly 21 fields")
 	}
 	for _, name := range names {
 		raw, ok := fields[name]
@@ -97,6 +102,7 @@ type Snapshot struct {
 
 func RoomValuesFrom(s Settings) RoomValues {
 	return RoomValues{
+		s.LogMaxBytes, s.LogKeep, s.BackupKeep, s.AttachmentsWarnBytes,
 		s.IdleTimeoutMS, s.ConnectionTimeoutMS,
 		s.MaxMessageBytes, s.MaxToolResultBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
 		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.FetchIntervalMS, s.LandMessageCount, s.LandMessageBytes, s.LandBatchBytes,
@@ -106,6 +112,7 @@ func RoomValuesFrom(s Settings) RoomValues {
 
 func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 	return Settings{
+		LogMaxBytes: v.LogMaxBytes, LogKeep: v.LogKeep, BackupKeep: v.BackupKeep, AttachmentsWarnBytes: v.AttachmentsWarnBytes,
 		IdleTimeoutMS:          v.IdleTimeoutMS,
 		ConnectionTimeoutMS:    v.ConnectionTimeoutMS,
 		DormantProbeIntervalMS: dormantProbeIntervalMS, MaxMessageBytes: v.MaxMessageBytes,

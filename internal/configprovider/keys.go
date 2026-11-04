@@ -39,6 +39,10 @@ var specialKeys = []Key{
 }
 
 var settingMeanings = map[string]string{
+	"log_max_bytes":             "Largest size of one Teamup log file before it is rotated.",
+	"log_keep":                  "Rotated files kept for each Teamup log, besides the current one.",
+	"backup_keep":               "Backups kept in the default backup folder; older ones Teamup made there are removed.",
+	"attachments_warn_bytes":    "Attachment space above which Diagnostics shows a notice. Nothing is removed.",
 	"idle_timeout_ms":           "How long an unused room stays up before it stops.",
 	"dormant_probe_interval_ms": "How often a dormant connector looks for the room.",
 	"connection_timeout_ms":     "How long a silent connection stays online before the room closes it.",

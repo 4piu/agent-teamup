@@ -4,10 +4,13 @@ package runtime
 
 import (
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -16,44 +19,30 @@ const (
 	serverPreviousLog = "server.previous.log"
 )
 
-// openServerLog rotates the prior start and atomically installs a new private
-// current log. Renaming entries never follows a symlink at either name.
+// openServerLog appends to the current private log and removes retired names.
 func openServerLog(logDir string) (*os.File, error) {
-	if err := os.MkdirAll(logDir, 0o700); err != nil {
+	if err := os.MkdirAll(logDir, 0700); err != nil {
 		return nil, err
 	}
-	for _, legacy := range []string{"server.stderr.log", "latest-startup.json"} {
+	for _, legacy := range []string{"server.stderr.log", "latest-startup.json", serverPreviousLog} {
 		if err := os.Remove(filepath.Join(logDir, legacy)); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
 	}
-	current := filepath.Join(logDir, serverLog)
-	previous := filepath.Join(logDir, serverPreviousLog)
-	if info, err := os.Lstat(current); err == nil && info.IsDir() {
-		return nil, fmt.Errorf("%s is a directory", current)
-	} else if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	if err := os.Rename(current, previous); err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	file, err := os.CreateTemp(logDir, ".server-log-*")
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Rename(file.Name(), current); err != nil {
-		file.Close()
-		os.Remove(file.Name())
-		return nil, err
-	}
-	return file, nil
+	return os.OpenFile(filepath.Join(logDir, serverLog), os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 }
 
 func prepareServerLog(logDir, version string, started time.Time, warnings io.Writer) (*os.File, error) {
 	file, err := openServerLog(logDir)
 	if err == nil {
-		if _, writeErr := fmt.Fprintf(file, "Teamup %s starting at %s\n", version, started.UTC().Format(time.RFC3339)); writeErr == nil {
-			return file, nil
+		writer := logrotate.New(filepath.Join(logDir, serverLog), func() logrotate.Policy {
+			s := configprovider.SavedSettings(filepath.Dir(filepath.Dir(logDir)))
+			return logrotate.Policy{MaxBytes: s.LogMaxBytes, Keep: int(s.LogKeep)}
+		}, warnings)
+		if _, writeErr := fmt.Fprintf(writer, "Teamup %s starting at %s\n", version, started.UTC().Format(time.RFC3339)); writeErr == nil {
+			writer.Close()
+			file.Close()
+			return openServerLog(logDir)
 		} else {
 			err = writeErr
 			_ = file.Close()

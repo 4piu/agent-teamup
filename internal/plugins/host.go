@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -508,6 +509,12 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 	}
 	defer writePipe.Close()
 	diagnostics, err := openServiceLog(host.repository.registry.root, pluginID)
+	if diagnostics != nil {
+		diagnostics.writer = logrotate.New(diagnostics.path, func() logrotate.Policy {
+			s := host.repository.Settings()
+			return logrotate.Policy{MaxBytes: s.LogMaxBytes, Keep: int(s.LogKeep)}
+		}, os.Stderr)
+	}
 	if err != nil {
 		_ = readPipe.Close()
 		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "log_unavailable")

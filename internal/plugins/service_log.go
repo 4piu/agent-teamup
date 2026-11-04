@@ -3,6 +3,7 @@ package plugins
 import (
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,34 +13,32 @@ import (
 
 // Service diagnostics retain two small files per plugin, not native protocol
 // stdout. The budget matches the managed ACP controller's stderr buffer.
-const serviceLogBytes = 64 << 10
+const serviceLogBytes = 10 << 20
 
 // IsServiceLogFile recognizes reserved generated filenames for room cleanup.
 func IsServiceLogFile(name string) bool {
-	name = strings.TrimSuffix(name, ".1")
+	if base, ok := logrotate.IsRotation(name); ok {
+		name = base
+	}
 	id, found := strings.CutSuffix(name, ".stderr.log")
 	return found && validateIdentifier(id, MaxPluginIDBytes) == nil
 }
 
 type serviceLog struct {
 	mu     sync.Mutex
-	path   string
-	file   *os.File
-	size   int64
 	closed bool
+	path   string
+	writer *logrotate.Writer
 }
 
 func openServiceLog(root, pluginID string) (*serviceLog, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return nil, err
 	}
-	state := filepath.Join(root, ".teamup")
-	directory := filepath.Join(state, "logs", "plugins")
-	for _, path := range []string{state, filepath.Dir(directory), directory} {
-		if path != state {
-			if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-				return nil, err
-			}
+	directory := filepath.Join(root, ".teamup", "logs", "plugins")
+	for _, path := range []string{filepath.Join(root, ".teamup"), filepath.Dir(directory), directory} {
+		if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
 		}
 		info, err := os.Lstat(path)
 		if err != nil {
@@ -49,80 +48,22 @@ func openServiceLog(root, pluginID string) (*serviceLog, error) {
 			return nil, fmt.Errorf("unsafe service log directory %s", path)
 		}
 	}
-	log := &serviceLog{path: filepath.Join(directory, pluginID+".stderr.log")}
-	for _, path := range []string{log.path, log.path + ".1"} {
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+	path := filepath.Join(directory, pluginID+".stderr.log")
+	// Existing sizes are deliberately accepted; the first write rotates them.
+	for _, name := range []string{path, path + ".1"} {
+		if info, err := os.Lstat(name); err == nil {
+			if !info.Mode().IsRegular() || !privateLogPath(info) {
+				return nil, fmt.Errorf("unsafe service log file %s", name)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
-		if !info.Mode().IsRegular() || !privateLogPath(info) || info.Size() > serviceLogBytes {
-			return nil, fmt.Errorf("unsafe or oversized service log file %s", path)
-		}
 	}
-	if err := log.open(); err != nil {
-		return nil, err
-	}
-	return log, nil
+	return &serviceLog{path: path, writer: logrotate.New(path, nil, os.Stderr)}, nil
 }
-
 func privateLogPath(info os.FileInfo) bool {
 	owner, ok := info.Sys().(*syscall.Stat_t)
-	return ok && owner.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o077 == 0 && info.Mode()&os.ModeSymlink == 0
+	return ok && owner.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0077 == 0 && info.Mode()&os.ModeSymlink == 0
 }
-
-func (log *serviceLog) open() error {
-	file, err := os.OpenFile(log.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return err
-	}
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || !privateLogPath(info) {
-		_ = file.Close()
-		return errors.Join(err, errors.New("service log is not a private regular file"))
-	}
-	log.file, log.size = file, info.Size()
-	return nil
-}
-
-func (log *serviceLog) Write(value []byte) (int, error) {
-	log.mu.Lock()
-	defer log.mu.Unlock()
-	if log.closed {
-		return 0, os.ErrClosed
-	}
-	written := 0
-	for written < len(value) {
-		if log.size == serviceLogBytes {
-			if err := log.file.Close(); err != nil {
-				return written, err
-			}
-			if err := os.Rename(log.path, log.path+".1"); err != nil {
-				return written, err
-			}
-			if err := log.open(); err != nil {
-				return written, err
-			}
-		}
-		count := min(len(value)-written, serviceLogBytes-int(log.size))
-		n, err := log.file.Write(value[written : written+count])
-		log.size += int64(n)
-		written += n
-		if err != nil {
-			return written, err
-		}
-	}
-	return written, nil
-}
-
-func (log *serviceLog) Close() error {
-	log.mu.Lock()
-	defer log.mu.Unlock()
-	if log.closed {
-		return nil
-	}
-	log.closed = true
-	return log.file.Close()
-}
+func (log *serviceLog) Write(data []byte) (int, error) { return log.writer.Write(data) }
+func (log *serviceLog) Close() error                   { return log.writer.Close() }
