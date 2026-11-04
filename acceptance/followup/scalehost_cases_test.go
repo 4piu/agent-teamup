@@ -199,4 +199,23 @@ func TestSCALEHOSTA6NativeAppLimits(t *testing.T) {
 	}
 	waitCounts(50)
 	t.Logf("after live setting, native lists: %v", counts())
+	config["max_candidates"] = 0
+	raw, e = json.Marshal(config)
+	if e != nil {
+		t.Fatal(e)
+	}
+	h.f.writeCfg("plugins/"+sessionManagerID+".json", string(raw))
+	out, code = h.f.reload()
+	t.Logf("invalid native limit reload exit=%d output=%s", code, out)
+	var doc map[string]any
+	h.f.do(http.MethodGet, "/v1/config", h.owner, nil).decode(t, &doc)
+	problems, _ := json.Marshal(doc["problems"])
+	if !strings.Contains(string(problems), "max_candidates") {
+		t.Errorf("invalid native limit must expose max_candidates problem: %s", problems)
+	}
+	for _, app := range apps {
+		if n := counts()[app]; n != 50 {
+			t.Errorf("invalid zero must preserve %s list at 50; got %d", app, n)
+		}
+	}
 }
