@@ -184,10 +184,13 @@ func TestScaleconnA1CodexRolloutSearch(t *testing.T) {
 	_ = filepath.WalkDir(filepath.Join(h.root, "sessions"), func(path string, d os.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			dirs = append(dirs, path)
-			_ = os.Chtimes(path, past, time.Now())
 		}
 		return nil
 	})
+	// set the times after the walk: setting them inside the walk made the walk's own listing of each folder reset them
+	for _, dir := range dirs {
+		_ = os.Chtimes(dir, past, time.Now())
+	}
 	time.Sleep(90 * time.Second)
 	listed := 0
 	for _, dir := range dirs {
