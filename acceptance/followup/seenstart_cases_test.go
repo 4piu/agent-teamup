@@ -82,7 +82,12 @@ for line in child.stdout:
             os.remove(cfg["hold"])
         except Exception:
             held = 0
-        time.sleep(held / 1000.0)
+        end = time.time() + held / 1000.0
+        while time.time() < end and child.poll() is None:
+            time.sleep(0.05)
+        if child.poll() is not None:
+            # the app died holding its receipt: the receipt dies with it
+            continue
     sys.stdout.buffer.write(line); sys.stdout.buffer.flush()
     log("out", line, native=native, held_ms=held)
 sys.exit(child.wait())
@@ -289,6 +294,17 @@ func (s *ssRoom) lifecycle(uuid, state string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// startedFrames counts the started receipts the app has delivered to the host.
+func (s *ssRoom) startedFrames() int {
+	n := 0
+	for _, fr := range s.frames() {
+		if fr.Dir == "out" && strings.Contains(fr.Line, `"command_lifecycle"`) && strings.Contains(fr.Line, `"state":"started"`) {
+			n++
+		}
+	}
+	return n
+}
+
 // transcript counts the user turns in the app's own transcript that carry marker.
 func (s *ssRoom) transcript(marker string) int {
 	n := 0
@@ -430,12 +446,16 @@ func TestSeenstartA3ClaudeKilled(t *testing.T) {
 		t.Fatalf("fixture: kill the app %d: %v", pid, err)
 	}
 	_ = os.Remove(s.hold)
-	s.notSeenFor(m.ID, 4*time.Second, "while the worker is down")
-	s.f.waitFor(240*time.Second, func() bool {
+	// Until a started receipt for the message is on the wire again (the app was
+	// killed holding its only one), the message must not show Seen, for as long
+	// as the worker takes to recover.
+	s.f.waitFor(300*time.Second, func() bool {
+		if _, ok := s.seenAt(m.ID); ok && s.startedFrames() == 0 {
+			t.Fatalf("SEENSTART_PRODUCT_FAILURE: the message shows Seen while the worker is down, before any app took it into a turn")
+		}
 		state, sub, _ := s.worker(s.member)
-		return state == "running" && sub == "idle"
-	}, "the worker recovered to running idle")
-	s.landed("SS-A3) message", 2, 120*time.Second, "SEENSTART_PRODUCT_FAILURE: after recovery the message lands again")
+		return state == "running" && sub == "idle" && len(s.landings("SS-A3) message")) >= 2
+	}, "SEENSTART_PRODUCT_FAILURE: the worker recovered to running idle and the message lands again")
 	s.seenWithin(m.ID, 120*time.Second, "after recovery the message is Seen")
 	// the app writes its transcript a moment after the turn starts
 	s.f.waitFor(30*time.Second, func() bool { return s.transcript("SS-A3) message") >= 1 }, "after recovery the message appears in the conversation at least once")
