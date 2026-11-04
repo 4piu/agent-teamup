@@ -9,19 +9,19 @@ import {Alert, Badge, Button, ListRow, Time, TruncatedText} from "./ui";
 import {failureText} from "./failure";
 
 import {usePersonalWindow} from "./personal-window";
-export {readInvolvingRange} from "./personal-window";
 
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
-export function ForYou({snapshot, feed, head, controller, memberByID, open, onChannel}: {
+export function ForYou({snapshot, feed, head, refresh, controller, memberByID, open, onChannel}: {
   /** Moves when the room announced new messages the open channel may not hold (AT-134): this list reads again. */
   feed?: number;
   /** The newest message sequence the feed has seen; a re-read goes up to it, as the snapshot may be older. */
   head?: number;
+  refresh?: number;
   snapshot: RoomSnapshot; controller: RoomController; memberByID: Map<string, Member>;
   open: (message: Message) => Promise<boolean | undefined>;
   onChannel:(id:string)=>void;
 }) {
-  const {results,busy,error,run} = usePersonalWindow(snapshot,feed,head,controller,"involving");
+  const {results,busy,error,run} = usePersonalWindow(snapshot,feed,head,controller,"involving",refresh);
   const [notice,setNotice] = useState<string>();
   const memberID = snapshot.caller.member_id;
 

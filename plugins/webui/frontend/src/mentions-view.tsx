@@ -9,8 +9,8 @@ import {Alert,Badge,Button,ListRow,Time,TruncatedText} from "./ui";
 import {usePersonalWindow} from "./personal-window";
 import {failureText} from "./failure";
 
-export function MentionsView({snapshot,feed,head,controller,memberByID,open,onChannel}:{snapshot:RoomSnapshot;feed?:number;head?:number;controller:RoomController;memberByID:Map<string,Member>;open:(m:Message)=>Promise<boolean|undefined>;onChannel:(id:string)=>void}){
- const {results,busy,error,run:load}=usePersonalWindow(snapshot,feed,head,controller,"mentions");
+export function MentionsView({snapshot,feed,head,refresh,controller,memberByID,open,onChannel}:{snapshot:RoomSnapshot;feed?:number;head?:number;refresh?:number;controller:RoomController;memberByID:Map<string,Member>;open:(m:Message)=>Promise<boolean|undefined>;onChannel:(id:string)=>void}){
+ const {results,busy,error,run:load}=usePersonalWindow(snapshot,feed,head,controller,"mentions",refresh);
  const messages=results?.messages,more=results?.hasMore,id=snapshot.caller.member_id;
  const [notice,setNotice]=useState<string>();
  const activate=async(message:Message)=>{setNotice(undefined);try{if(await open(message)===false)setNotice("This message isn't available.");}catch(cause){setNotice(failureText(cause));}};

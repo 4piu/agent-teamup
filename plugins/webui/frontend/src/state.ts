@@ -725,7 +725,7 @@ export class RoomController {
         // cursor_reset (A9): the whole view is replaced in one patch, so nothing is blanked on the way.
         this.pendingReset = undefined;
         this.durableCursor = Math.max(this.durableCursor, reset.cursor);
-        this.patch({snapshot, live: reset.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
+        this.patch({snapshot, live: reset.live, personalRefreshRevision:(this.state.personalRefreshRevision??0)+1, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
       } else if (keepStream) {
         // The open stream owns the durable cursor and the live member state;
         // a snapshot read beside it may be older than what it delivered.
@@ -746,7 +746,7 @@ export class RoomController {
         this.patch({snapshot, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...history, messages, messageChange: this.messageChange(reason)});
       } else {
         this.durableCursor = snapshot.through_sequence;
-        this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
+        this.patch({snapshot, live: snapshot.live, personalRefreshRevision:(this.state.personalRefreshRevision??0)+1, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
         this.openEvents(generation, snapshot.through_sequence);
       }
       // The history just read carries the current ticks, reactions and question card of every message it holds.
@@ -935,6 +935,7 @@ export class RoomController {
 
     source.onopen = () => {
       if (!current()) return;
+      const refreshPersonal = resumed && !opened;
       // A refused resumed stream must still use only the existing guarded probe.
       if (!opened) {
         // R-34: retry precisely the reads that failed, once for this stream opening.
@@ -948,7 +949,7 @@ export class RoomController {
       }
       opened = true;
       this.retry = 0;
-      this.patch({connection: "connected", error: undefined});
+      this.patch({connection: "connected", error: undefined,...(refreshPersonal?{personalRefreshRevision:(this.state.personalRefreshRevision??0)+1}:{})});
       void this.resendReadMarks();
     };
     source.addEventListener("connection.closed", (event) => {

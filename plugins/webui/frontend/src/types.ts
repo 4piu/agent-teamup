@@ -438,6 +438,8 @@ export interface RoomView {
   messageFeedRevision?: number;
   /** The newest sequence among the messages read that way; a list that reads again reads up to it, not up to the snapshot's older watermark. */
   messageFeedHead?: number;
+  /** Personal-list catch-up boundary: a new stream generation or an explicit room resync. */
+  personalRefreshRevision?: number;
   /** A background read failed and older data is still shown (AT-144 D1). Cleared by the next read of the same thing, or by Refresh. */
   outOfDate?: boolean;
   /** Marking messages as read failed (AT-144 D1): the sentence for why, shown with Try again; "retrying" while that request runs. */

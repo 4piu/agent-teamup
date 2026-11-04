@@ -1,5 +1,6 @@
 import {describe, expect, it} from "vitest";
-import {preview, readInvolvingRange} from "./for-you";
+import {preview} from "./for-you";
+import {readPersonalChanges} from "./personal-window";
 import {RoomController} from "./state";
 import type {Message, MessagePage} from "./types";
 import type {RoomTransport} from "./transport";
@@ -18,20 +19,20 @@ describe("For you paging", () => {
       {involving_member_id: "mem_self", at_or_before_sequence: "199", limit: "20"}]);
     expect(paths.every((path) => path.startsWith("/api/v1/messages?"))).toBe(true);
   });
-  it("refreshes only the already-loaded range, including a new arrival and a deleted oldest item", async () => {
+  it("reconnect merges at a loaded message within two pages", async () => {
     const cursors: number[] = [];
     const pages: MessagePage[] = [
       {messages: [message(30), message(40)], has_more: true, next_at_or_before_sequence: 29},
       {messages: [message(9), message(20)], has_more: true, next_at_or_before_sequence: 8}];
-    const result = await readInvolvingRange(async (before) => {cursors.push(before); return pages.shift()!;}, 100, 10);
+    const result = await readPersonalChanges(async (before) => {cursors.push(before); return pages.shift()!;}, 100, [message(20)]);
     expect(cursors).toEqual([100, 29]);
-    expect(result.messages.map((item) => item.accepted_sequence)).toEqual([30, 40, 20]);
+    expect(result.messages.map((item) => item.accepted_sequence)).toEqual([30, 40, 9, 20]);
     expect(result.has_more).toBe(true);
-    expect(result.next_at_or_before_sequence).toBe(9);
+    expect(result.next_at_or_before_sequence).toBe(8);
   });
   it("accepts an empty/end page without looping and rejects a non-progressing continuation", async () => {
-    expect(await readInvolvingRange(async () => ({messages: [], has_more: false}), 100, 10)).toEqual({messages: [], has_more: false});
-    await expect(readInvolvingRange(async () => ({messages: [message(30)], has_more: true, next_at_or_before_sequence: 30}), 100, 10))
+    expect(await readPersonalChanges(async () => ({messages: [], has_more: false}), 100, [message(10)])).toEqual({messages: [], has_more: false,reachedLoaded:false});
+    await expect(readPersonalChanges(async () => ({messages: [message(30)], has_more: true, next_at_or_before_sequence: 30}), 100, [message(10)]))
       .rejects.toThrow("invalid message cursor");
   });
   it("summaries keep Unicode code points intact and mark omitted text", () => {
