@@ -36,6 +36,17 @@ type Client interface {
 }
 type Factory func() adapter.Adapter
 
+func newClaudeFactory(current *atomic.Pointer[config.Document]) Factory {
+	return func() adapter.Adapter {
+		d := current.Load()
+		binary := d.ClaudeBinary
+		if binary == "" {
+			binary = "claude"
+		}
+		return &claudeadapter.Adapter{Executable: binary, ConfigDir: claudeConfigDir(), Project: d.Workspace}
+	}
+}
+
 func Run(ctx context.Context, b teamup.Bootstrap, room Client) error { return run(ctx, b, room, nil) }
 
 func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) (runErr error) {
@@ -70,14 +81,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	if factory != nil {
 		factories[factory().ID()] = factory
 	} else {
-		factories[config.ClaudeAdapterID] = func() adapter.Adapter {
-			d := current.Load()
-			binary := d.ClaudeBinary
-			if binary == "" {
-				binary = "claude"
-			}
-			return &claudeadapter.Adapter{Executable: binary, ConfigDir: claudeConfigDir(), Project: d.Workspace}
-		}
+		factories[config.ClaudeAdapterID] = newClaudeFactory(&current)
 		factories[config.CodexAdapterID] = func() adapter.Adapter {
 			d := current.Load()
 			binary := d.CodexBinary
