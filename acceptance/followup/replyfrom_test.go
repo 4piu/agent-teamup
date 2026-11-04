@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 type rfReceipt struct {
@@ -320,5 +322,40 @@ func TestReplyFromA10ThreadedReplyStillCounts(t *testing.T) {
 	got := r.receipt(r.read(m.ID), "B")
 	if got.State == nil || *got.State != "replied" {
 		t.Fatalf("threaded reply: %+v", got)
+	}
+}
+
+// A-7's landing boundary uses the real admitted wire document and the shared
+// native landing planner. The MCP case above separately crosses the actual
+// selected connector executable for send, inbox and message. No app/model is
+// needed to inspect the text that is handed to the native route.
+func TestReplyFromA7LandingHeading(t *testing.T) {
+	r := newRF(t)
+	m := r.request([]string{r.ag["B"].id, r.ag["C"].id, r.ag["D"].id}, map[string]any{"reply_by": time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano), "reply_from_member_ids": []string{r.ag["B"].id}})
+	res := r.f.do("GET", "/v1/messages/"+m.ID, r.human, nil)
+	if res.Status != 200 {
+		t.Fatalf("landing input: %d %s", res.Status, res.Body)
+	}
+	var wire connectorchat.Message
+	res.decode(t, &wire)
+	for _, name := range []string{"B", "C"} {
+		cfg := connectorchat.LandingSettings{MessageCount: 1, RouteCapacity: 65536, BatchID: "rf-landing-" + name, Attempt: 1, SelfMemberID: r.ag[name].id, App: "claude"}
+		plan := connectorchat.PlanLanding(connectorchat.LandingSummary{ThroughSequence: wire.AcceptedSequence, Count: 1}, []connectorchat.Message{wire}, connectorchat.EmptyDeliveryRecord(), cfg, func(p connectorchat.Prompt) int { return len(p.Text) })
+		if plan.Err != nil || plan.Batch == nil {
+			t.Fatalf("%s landing not produced: %v", name, plan.Err)
+		}
+		heading := ""
+		for _, line := range strings.Split(plan.Prompt.Text, "\n") {
+			if strings.HasPrefix(line, "— "+m.ID+" ·") {
+				heading = line
+				break
+			}
+		}
+		if heading == "" {
+			t.Fatalf("%s landing omitted message heading: %s", name, plan.Prompt.Text)
+		}
+		if strings.Contains(heading, " · Reply by ") != (name == "B") {
+			t.Errorf("%s landing heading: %s", name, heading)
+		}
 	}
 }
