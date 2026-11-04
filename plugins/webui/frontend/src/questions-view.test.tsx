@@ -13,22 +13,23 @@ const page = (sequences: number[], hasMore: boolean, total = 99): QuestionBatchP
 describe("reading the first page again (P-6)", () => {
   const results = (sequences: number[], hasMore: boolean, next: number) => ({items: sequences.map(item), next, hasMore, total: 7});
   const many = (from: number, to: number) => Array.from({length: to - from + 1}, (_, index) => from + index);
+  const seqs = (merged: {items: Message[]}) => merged.items.map(message => message.accepted_sequence);
   it("a list that never went past its first page is replaced by the fresh page", () => {
     const merged = mergeFirstQuestionPage(results(many(1, 50), true, 50), results(many(2, 51), true, 51));
-    expect(merged.items.map(message => message.accepted_sequence)).toEqual(many(2, 51));
+    expect(seqs(merged)).toEqual(many(2, 51));
     expect(merged).toMatchObject({next: 51, hasMore: true, total: 7});
   });
-  it("deeper rows stay after the fresh first page, with the cursor they were read with, and a row is never shown twice", () => {
-    const merged = mergeFirstQuestionPage(results(many(1, 120), true, 120), results([1, 2, ...many(60, 107)], true, 107));
-    const sequences = merged.items.map(message => message.accepted_sequence);
-    expect(new Set(sequences).size).toBe(sequences.length);
-    expect(sequences.slice(0, 50)).toEqual([1, 2, ...many(60, 107)]);
-    expect(sequences.slice(50)).toEqual([...many(51, 59), ...many(108, 120)]);
-    expect(merged.next).toBe(120);
+  it("a row pushed past the page boundary by one new row stays, with the cursor the tail was read with", () => {
+    const merged = mergeFirstQuestionPage(results(many(1, 100).reverse(), true, 1), results(many(52, 101).reverse(), true, 52));
+    expect(seqs(merged)).toContain(51);
+    expect(new Set(seqs(merged)).size).toBe(seqs(merged).length);
+    expect(seqs(merged)).toEqual(many(1, 101).reverse());
+    expect(merged.next).toBe(1);
   });
-  it("keeps at most 300 rows", () => {
-    const merged = mergeFirstQuestionPage(results(many(1, 400), true, 400), results(many(1, 50), true, 50));
-    expect(merged.items).toHaveLength(300);
+  it("a list that would pass 300 rows starts again from the fresh page and its cursor", () => {
+    const merged = mergeFirstQuestionPage(results(many(1, 300), true, 300), results([301, ...many(1, 49)], true, 49));
+    expect(merged.items).toHaveLength(50);
+    expect(merged.next).toBe(49);
   });
 });
 

@@ -141,12 +141,12 @@ describe("P-4 member, channel and question events do not refresh the page", () =
   });
   it("a question event for the person reads the Questions badge and moves the lists' revision", async () => {
     const {room, controller} = await started({[channelA]: range(1, 60)});
-    const mark = room.requests.length, revision = controller.current().questionRevision ?? 0;
+    const mark = room.requests.length, revision = controller.current().questionListRevision ?? 0;
     room.durable(500, "message.question_batch.updated", "message", "msg_chn_b_1");
     room.runTimers();
     await settle(60);
     expect(room.since(mark).filter(path => path.includes("/question-batches?"))).toHaveLength(1);
-    expect(controller.current().questionRevision).toBe(revision + 1);
+    expect(controller.current().questionListRevision).toBe(revision + 1);
     controller.stop();
   });
 });
@@ -154,13 +154,25 @@ describe("P-4 member, channel and question events do not refresh the page", () =
 describe("P-5 the attachment list", () => {
   const entry = (index: number): AttachmentEntry => ({id: `att_${index}`, file_name: `f${index}`, media_type: "text/plain", size_bytes: index, sha256: "x", removed: false, message_id: `msg_${index}`, channel_id: channelA, sender_member_id: "mem_other", created_at: "2026-01-01T00:00:00Z"} as unknown as AttachmentEntry);
   const listing = (from: number, to: number, cursor: string | null): AttachmentPage => ({attachments: Array.from({length: to - from + 1}, (_, index) => entry(from + index)), next_cursor: cursor, total_count: 9000, total_bytes: 9} as unknown as AttachmentPage);
-  it("a fresh first page replaces the first page, deeper rows stay, nothing is listed twice, and at most 300 rows are kept", () => {
-    const old = listing(1, 400, "deep");
-    const merged = mergeFirstAttachmentPage(old, listing(1, 50, "next"));
-    expect(merged.attachments).toHaveLength(300);
-    expect(new Set(merged.attachments.map(item => item.id)).size).toBe(300);
-    expect(merged.attachments.slice(0, 50).map(item => item.id)).toEqual(listing(1, 50, null).attachments.map(item => item.id));
+  it("rows that moved past the page boundary stay, nothing is listed twice, and the loaded tail keeps its cursor", () => {
+    const merged = mergeFirstAttachmentPage(listing(1, 100, "deep"), {...listing(1, 49, "49"), attachments: [entry(101), ...listing(1, 49, null).attachments]} as AttachmentPage);
+    const idsOf = merged.attachments.map(item => item.id);
+    expect(idsOf).toContain("att_50");
+    expect(new Set(idsOf).size).toBe(idsOf.length);
+    expect(idsOf.slice(0, 3)).toEqual(["att_101", "att_1", "att_2"]);
+    expect(idsOf.at(-1)).toBe("att_100");
     expect(merged.next_cursor).toBe("deep");
+  });
+  it("a row deleted inside the fresh page's range disappears", () => {
+    const fresh = {...listing(1, 50, "x"), attachments: listing(1, 50, null).attachments.filter(item => item.id !== "att_7")};
+    const merged = mergeFirstAttachmentPage(listing(1, 100, "deep"), fresh as AttachmentPage);
+    expect(merged.attachments.map(item => item.id)).not.toContain("att_7");
+    expect(merged.attachments).toHaveLength(99);
+  });
+  it("a list that would pass 300 rows starts again from the fresh page and its cursor", () => {
+    const merged = mergeFirstAttachmentPage(listing(1, 300, "deep"), {...listing(1, 50, "next"), attachments: [entry(301), ...listing(1, 49, null).attachments]} as AttachmentPage);
+    expect(merged.attachments).toHaveLength(50);
+    expect(merged.next_cursor).toBe("next");
   });
   it("a list that never went deeper takes the fresh page whole, with its totals", () => {
     const merged = mergeFirstAttachmentPage(listing(1, 50, "a"), {...listing(2, 51, "b"), total_count: 9001});
@@ -183,6 +195,78 @@ describe("P-6 questions", () => {
     const {room, controller} = await started({[channelA]: range(1, 5)});
     room.extra.set("/api/v1/members/mem_me/question-batches", () => ({items: [], next_after_sequence: 0, has_more: false, total: null}));
     await expect(controller.questionBatches({state: "answered", before: 99})).rejects.toThrow("invalid question list");
+    controller.stop();
+  });
+});
+
+describe("review findings: the real paths", () => {
+  const questionFor = (answerer: string, state = "open", sequence = 1) => ({id: "qb_test", state, sequence, asker_member_id: "mem_other", answerer_member_id: answerer, questions: [], answers: null}) as never;
+  it("an ordinary stream reconnect after 600 arrivals reads the window once, not each replayed message", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 400)});
+    const mark = room.requests.length;
+    room.sources.at(-1)!.onerror?.();
+    room.channels.set(channelA, range(1, 1000));
+    room.runTimers();
+    await settle();
+    room.sources.at(-1)!.onopen?.();
+    room.emit("live.snapshot", {members: [], runtime: {state: "ready"}});
+    const base = room.through() + 10;
+    for (let n = 401; n <= 1000; n++) room.durable(base + n, "message.accepted", "message", `msg_chn_a_${n}`);
+    room.runTimers();
+    await settle(100);
+    const made = room.since(mark);
+    expect(made.filter(path => /^\/api\/v1\/messages\/msg_/.test(path))).toHaveLength(0);
+    expect(made.filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
+    expect(history(room, mark).length).toBeLessThanOrEqual(2);
+    expect(ids(controller).at(-1)).toBe(1000);
+    controller.stop();
+  });
+  it("a shown question update moves the Questions lists once", async () => {
+    const {room, controller} = await started({[channelA]: [range(1, 1)[0]].map(m => ({...m, question_batch: questionFor(me)}))});
+    const before = controller.current().questionListRevision ?? 0;
+    room.channels.set(channelA, [{...room.channels.get(channelA)![0], question_batch: questionFor(me, "answered", 2)}]);
+    room.durable(room.through() + 5, "message.question_batch.updated", "message", "msg_chn_a_1");
+    room.runTimers();
+    await settle(80);
+    expect((controller.current().questionListRevision ?? 0) - before).toBe(1);
+    controller.stop();
+  });
+  it("a question put to someone else, and ordinary arrivals, leave the Questions lists alone", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 5)});
+    const before = controller.current().questionListRevision ?? 0;
+    room.channels.get(channelA)!.push({...range(6, 6)[0], recipient_member_ids: ["mem_someoneelse"], question_batch: questionFor("mem_someoneelse", "open", 6)});
+    room.durable(room.through() + 5, "message.accepted", "message", "msg_chn_a_6");
+    for (let n = 7; n <= 30; n++) { room.channels.get(channelA)!.push(range(n, n)[0]); room.durable(room.through() + 10 + n, "message.accepted", "message", `msg_chn_a_${n}`); }
+    room.runTimers();
+    await settle(80);
+    expect(controller.current().questionListRevision ?? 0).toBe(before);
+    controller.stop();
+  });
+  it("a question put to the person moves the lists once", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 5)});
+    const before = controller.current().questionListRevision ?? 0;
+    room.channels.get(channelA)!.push({...range(6, 6)[0], question_batch: questionFor(me, "open", 6)});
+    room.durable(room.through() + 5, "message.accepted", "message", "msg_chn_a_6");
+    room.runTimers();
+    await settle(80);
+    expect((controller.current().questionListRevision ?? 0) - before).toBe(1);
+    controller.stop();
+  });
+  it("a successful own channel edit applies the response and reads nothing else", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 10)});
+    room.extra.set("/api/v1/channels/chn_a", () => ({...room.snapshot().channels[0], name: "Edited", revision: 2}));
+    const mark = room.requests.length;
+    await controller.updateChannel(channelA, {expected_revision: 1, name: "Edited", description: ""});
+    expect(room.since(mark)).toEqual(["/api/v1/channels/chn_a"]);
+    expect(controller.current().snapshot?.channels.find(channel => channel.id === channelA)?.name).toBe("Edited");
+    controller.stop();
+  });
+  it("a refused own write reads the snapshot once so the winning revision shows", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 10)});
+    room.failing.set("/api/v1/channels/chn_a", 409);
+    const mark = room.requests.length;
+    await expect(controller.updateChannel(channelA, {expected_revision: 1, name: "X", description: ""})).rejects.toBeTruthy();
+    expect(room.since(mark)).toEqual(["/api/v1/channels/chn_a", "/api/v1/snapshot"]);
     controller.stop();
   });
 });

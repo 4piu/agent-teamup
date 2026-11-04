@@ -316,7 +316,7 @@ export function App({controller, browserAccess}: AppProps) {
   // Unsent answers and frozen submissions in this browser (contract E7); storage may be absent.
   const questionStore = useMemo(() => snapshot?.caller.member_id ? new QuestionStore(() => window.localStorage, snapshot.project.project_id, snapshot.caller.member_id) : undefined,
     [snapshot?.project.project_id, snapshot?.caller.member_id]);
-  useQuestionCount(controller, snapshot, room.questionRevision);
+  useQuestionCount(controller, snapshot, room.questionListRevision);
   const channelArchived = (channelID: string) => { const channel = snapshot?.channels.find((item) => item.id === channelID); return Boolean(channel && (channel.status === "archived" || channel.archived_at)); };
   const theme = useTheme();
   const accent = useAccent();
@@ -634,7 +634,7 @@ export function App({controller, browserAccess}: AppProps) {
       <NoticeStack notices={notices} />
       {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "mentions" && snapshot ? <MentionsView snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
-        : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={(room.questionRevision ?? 0) + (room.messageFeedRevision ?? 0)} controller={controller} store={questionStore} memberByID={memberByID}
+        : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={room.questionListRevision} controller={controller} store={questionStore} memberByID={memberByID}
           open={openSearchResult} openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} /> : <>
       <div className="message-pane">
       {room.unreadEntry && room.unreadEntry.channelID === selected?.id && (unreadError && unreadError.entry.id === room.unreadEntry.id && unreadError.entry.channelID === selected.id

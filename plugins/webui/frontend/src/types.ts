@@ -439,6 +439,8 @@ export interface RoomView {
   questionCount?: number;
   /** Bumped whenever a question batch copy changes, so views re-read their lists. */
   questionRevision?: number;
+  /** Moves once for each question event that can concern the person; the Questions lists read their first page again on it. */
+  questionListRevision?: number;
   /**
    * Advances once for every batch of new messages the room told this tab about and it read, in any channel, and when one it knew
    * turned out to be deleted (AT-134). Mentions, For you and Questions read again when it moves.

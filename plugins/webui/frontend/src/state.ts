@@ -124,6 +124,7 @@ export class RoomController {
   private unreadDirty = false;
   private unreadTimer?: number;
   private questionCountTimer?: number;
+  private readonly questionEventPending = new Set<string>();
   private snapshotTimer?: number;
   private following = true;
   private readonly channelHeads = new Map<string, number>();
@@ -218,9 +219,7 @@ export class RoomController {
     const result = await this.transport.fetchJSON<{human_status: HumanStatus}>("/api/v1/session/human-status", {
       method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({state, automatic}), signal
     });
-    // Member/live events are authoritative. A late PUT response cannot roll
-    // back a newer manual choice in the view. Re-read, rather than merging it.
-    if (!signal?.aborted && !this.stopped) void this.readSnapshotOnly(this.generation);
+    // Member/live events are authoritative: a late PUT response cannot roll back a newer manual choice in the view.
     return result.human_status;
   }
 
@@ -602,14 +601,7 @@ export class RoomController {
           if (this.stopped || generation !== this.generation) return;
           if (reading.retired) continue;
           if (!validLiveMember(member) || member.id !== memberID) throw new Error("The room sent an invalid member update.");
-          const snapshot = this.state.snapshot;
-          const members = snapshot?.members.some(item => item.id === memberID)
-            ? snapshot.members.map(item => item.id === memberID ? member : item)
-            : [...(snapshot?.members ?? []), member];
-          this.patch({
-            ...(this.state.live ? {live: replaceLiveMember(this.state.live, member)} : {}),
-            ...(snapshot ? {snapshot: {...snapshot, members}} : {})
-          });
+          this.applyMember(member);
           this.readSucceeded(`member:${memberID}`);
         } catch (error) {
           if (!this.stopped && generation === this.generation) this.readFailed(`member:${memberID}`, error, () => this.refreshWorkerMember(memberID));
@@ -656,19 +648,32 @@ export class RoomController {
     }
     this.pendingChannelCreation = undefined;
     this.patch({channelCreation: undefined});
+    this.applyChannel(channel);
     if (pending.instruction.trim()) {
       try { await this.updateInstruction(channel.id, {expected_revision: 0, text: pending.instruction}); }
       catch (error) {
         throw new OwnWording(`# ${channel.name} was created, but its instruction was not saved (${failureText(error)}). Set it in the channel's details.`);
       }
-      return;
     }
-    await this.readSnapshotOnly(this.generation);
   }
-  async updateChannel(channelID: string, body: {expected_revision: number; name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}`, "PATCH", body); }
-  async archiveChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:archive`, "POST", body); }
-  async deleteChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:delete`, "POST", body); }
-  async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body); }
+  async updateChannel(channelID: string, body: {expected_revision: number; name: string; description: string}): Promise<void> { this.applyChannel(await this.roomMutation<Channel>(`/api/v1/channels/${encodeURIComponent(channelID)}`, "PATCH", body)); }
+  async archiveChannel(channelID: string, body: {expected_revision: number}): Promise<void> { this.applyChannel(await this.roomMutation<Channel>(`/api/v1/channels/${encodeURIComponent(channelID)}:archive`, "POST", body)); }
+  async deleteChannel(channelID: string, body: {expected_revision: number}): Promise<void> {
+    await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:delete`, "POST", body);
+    this.channelHeads.delete(channelID);
+    const snapshot = this.state.snapshot;
+    if (!snapshot) return;
+    const next = {...snapshot, channels: snapshot.channels.filter(item => item.id !== channelID), cohorts: snapshot.cohorts.filter(item => item.channel_id !== channelID),
+      instructions: snapshot.instructions.filter(item => item.channel_id !== channelID)};
+    this.patch({snapshot: next});
+    await this.leaveRemovedChannel(next);
+  }
+  async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> {
+    const result = await this.roomMutation<{channel: Channel; member_ids: string[]}>(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body);
+    this.applyChannel(result.channel);
+    const snapshot = this.state.snapshot;
+    if (snapshot && Array.isArray(result.member_ids)) this.patch({snapshot: {...snapshot, cohorts: [...snapshot.cohorts.filter(item => item.channel_id !== channelID), {channel_id: channelID, member_ids: result.member_ids}]}});
+  }
   async channelInstruction(channelID: string): Promise<import("./types").Instruction> {
     let value: import("./types").Instruction;
     try {value = await this.transport.fetchJSON<import("./types").Instruction>(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`);}
@@ -682,18 +687,49 @@ export class RoomController {
     if (this.state.snapshot) this.patch({snapshot:{...this.state.snapshot,instructions:[...this.state.snapshot.instructions.filter(item => item.channel_id !== channelID),value]}});
     return value;
   }
-  async updateInstruction(channelID: string, body: {expected_revision: number; text: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`, "PUT", body); }
-  async updateMember(memberID: string, body: {expected_revision: number; display_name?: string; description?: string; avatar_seed?: string}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body); }
+  async updateInstruction(channelID: string, body: {expected_revision: number; text: string}): Promise<void> {
+    const value = await this.roomMutation<import("./types").Instruction>(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`, "PUT", body);
+    const snapshot = this.state.snapshot;
+    if (snapshot && value && typeof value === "object") this.patch({snapshot: {...snapshot, instructions: [...snapshot.instructions.filter(item => item.channel_id !== channelID), value]}});
+  }
+  async updateMember(memberID: string, body: {expected_revision: number; display_name?: string; description?: string; avatar_seed?: string}): Promise<void> { this.applyMember(await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body)); }
   async dismissMember(memberID: string, body: DismissBody): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST", body); }
   async dismissal(memberID: string): Promise<Dismissal> { return this.transport.fetchJSON<Dismissal>(`/api/v1/members/${encodeURIComponent(memberID)}/dismissal`); }
-  async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); }
+  async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { this.applyMember(await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body)); }
 
-  private async roomMutation(path: string, method: string, body?: unknown, idempotencyKey?: string): Promise<void> {
-    let failure: unknown;
-    try { await this.transport.fetchJSON(path, {method, headers: {...(body === undefined ? {} : {"Content-Type": "application/json"}), ...(idempotencyKey ? {"Idempotency-Key": idempotencyKey} : {})}, ...(body === undefined ? {} : {body: JSON.stringify(body)})}); }
-    catch (error) { failure = error; }
-    await this.readSnapshotOnly(this.generation);
-    if (failure) throw failure;
+  /**
+   * A write returns the changed resource, which the caller applies (P-4); nothing else is read. A refused write reads the
+   * snapshot once, so the person sees the revision that won.
+   */
+  private async roomMutation<T = unknown>(path: string, method: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+    try { return await this.transport.fetchJSON<T>(path, {method, headers: {...(body === undefined ? {} : {"Content-Type": "application/json"}), ...(idempotencyKey ? {"Idempotency-Key": idempotencyKey} : {})}, ...(body === undefined ? {} : {body: JSON.stringify(body)})}); }
+    catch (error) { await this.readSnapshotOnly(this.generation); throw error; }
+  }
+
+  /** A channel as a write returned it joins the snapshot unless the snapshot already holds a newer revision. */
+  private applyChannel(channel: Channel): void {
+    const snapshot = this.state.snapshot;
+    if (!snapshot || typeof channel !== "object" || channel === null) return;
+    const known = snapshot.channels.find(item => item.id === channel.id);
+    if (known && known.revision > channel.revision) return;
+    this.patch({snapshot: {...snapshot, channels: known ? snapshot.channels.map(item => item.id === channel.id ? channel : item) : [...snapshot.channels, channel]}});
+  }
+
+  /** A member as a read or write returned it replaces the held one in the snapshot and the live view. */
+  private applyMember(member: Member): void {
+    const snapshot = this.state.snapshot;
+    this.patch({
+      ...(this.state.live ? {live: replaceLiveMember(this.state.live, member)} : {}),
+      ...(snapshot ? {snapshot: {...snapshot, members: snapshot.members.some(item => item.id === member.id) ? snapshot.members.map(item => item.id === member.id ? member : item) : [...snapshot.members, member]}} : {})
+    });
+  }
+
+  /** The open channel is gone from the snapshot: open the one the room offers instead. */
+  private async leaveRemovedChannel(snapshot: RoomSnapshot): Promise<void> {
+    const selected = this.state.selectedChannelID;
+    if (!selected || activeChannels(snapshot).some(channel => channel.id === selected)) return;
+    const next = initialChannel(snapshot, selected);
+    if (next && next !== selected) await this.selectChannel(next);
   }
 
   /**
@@ -1106,7 +1142,7 @@ export class RoomController {
         if (document.resource_type === "message" && typeof id === "string" && id.length > 0 &&
           ["message.reactions.updated", "message.read_state.updated", "message.mentions.updated", "message.question_batch.updated", "message.attachment_removed"].includes(type)) {
           if (this.retainedMessageIDs().has(id)) this.scheduleReadStateRefetch(generation, id);
-          if (type === "message.question_batch.updated") this.scheduleQuestionCount();
+          if (type === "message.question_batch.updated") this.scheduleQuestionCount(id);
           if (type === "message.read_state.updated") this.scheduleUnreadRead();
         } else if (type.startsWith("member.") && document.resource_type === "member" && typeof id === "string" && id.length > 0) void this.refreshWorkerMember(id);
         else if (type.startsWith("channel.")) { this.scheduleSnapshotRefetch(generation); this.scheduleUnreadRead(); }
@@ -1180,12 +1216,17 @@ export class RoomController {
     }, 50);
   }
 
-  private scheduleQuestionCount(): void {
+  /** A question event: the badge is read again, and the Questions lists once if it can concern the person (P-6). */
+  private scheduleQuestionCount(messageID: string): void {
+    this.questionEventPending.add(messageID);
     if (this.questionCountTimer !== undefined || this.stopped) return;
     this.questionCountTimer = this.transport.later(() => {
       this.questionCountTimer = undefined;
-      // A question event for the person also moves the Questions lists, which read their first page again on this revision.
-      this.patch({questionRevision: (this.state.questionRevision ?? 0) + 1});
+      const me = this.state.snapshot?.caller.member_id;
+      // A copy known to be put to someone else leaves the lists alone; an unknown message may be the person's.
+      const concerns = [...this.questionEventPending].some(id => { const known = this.messageCopies.get(id); return !known || !known.question_batch || known.question_batch.answerer_member_id === me; });
+      this.questionEventPending.clear();
+      if (concerns) this.patch({questionListRevision: (this.state.questionListRevision ?? 0) + 1});
       void this.refreshQuestionCount();
     }, 100);
   }
@@ -1207,11 +1248,7 @@ export class RoomController {
       this.roomInstructions.accept(snapshot.room_instructions);
       snapshot.room_instructions = this.roomInstructions.current().value!;
       this.patch({snapshot});
-      const selected = this.state.selectedChannelID;
-      if (selected && !activeChannels(snapshot).some(channel => channel.id === selected)) {
-        const next = initialChannel(snapshot, selected);
-        if (next && next !== selected) await this.selectChannel(next);
-      }
+      await this.leaveRemovedChannel(snapshot);
       this.readSucceeded("snapshot");
     } catch (error) {
       if (generation === this.generation && !this.stopped) this.readFailed("snapshot", error, () => this.readSnapshotOnly(generation));
@@ -1226,6 +1263,8 @@ export class RoomController {
       const ids = [...this.acceptedPending];
       this.acceptedPending.clear();
       if (generation !== this.generation || this.stopped) return;
+      // A burst (typically the replay after a dropped stream) is one window read, not one read per message (P-1).
+      if (ids.length > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
       void this.applyAccepted(generation, ids);
     }, 50);
   }
@@ -1285,8 +1324,11 @@ export class RoomController {
       if (unreadChanged) this.scheduleUnreadRead();
       // Only an announcement with files moves the attachment lists (P-5).
       if (filesAnnounced) this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
-      // A question put to the caller moves the badge on the Questions tab.
-      if (outcomes.some((outcome) => outcome.message?.question_batch)) void this.refreshQuestionCount();
+      // A question put to the caller moves the badge on the Questions tab and the Questions lists, once.
+      if (outcomes.some((outcome) => outcome.message?.question_batch?.answerer_member_id === memberID)) {
+        this.patch({questionListRevision: (this.state.questionListRevision ?? 0) + 1});
+        void this.refreshQuestionCount();
+      }
     }
   }
 

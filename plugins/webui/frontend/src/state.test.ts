@@ -1299,21 +1299,21 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_agent","unseen"]]))];
       await fire(transport);
       expect(snapshots()).toBe(3);
-      // PS-6: a burst larger than a history page still avoids a full inbox/room scan.
+      // PS-6: a burst of up to 40 announcements is applied message by message, with no room scan.
       const messageReads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_bulk/.test(path)).length;
-      for(let index=0;index<41;index++){
+      for(let index=0;index<40;index++){
         transport.messageReads.set(`msg_bulk_${index}`,[tracked(`msg_bulk_${index}`,10+index,[["mem_agent","unseen"]])]);
         source.emit("durable.event",accepted(10+index,`msg_bulk_${index}`));
       }
       await fire(transport);await fire(transport);
-      expect(messageReads()).toBe(41);
+      expect(messageReads()).toBe(40);
       expect(snapshots()).toBe(3);
       // A deleted message: dropped with its copy, no read of the room, and the views move.
       transport.messageReads.set("msg_1",[new HTTPError(404)]);
       const feed=controller.current().messageFeedRevision??0;
       source.emit("durable.event",accepted(70,"msg_1"));await fire(transport);
       expect(idsOf(controller)).not.toContain("msg_1");
-      expect(idsOf(controller).filter(id=>id.startsWith("msg_bulk_"))).toHaveLength(41);
+      expect(idsOf(controller).filter(id=>id.startsWith("msg_bulk_"))).toHaveLength(40);
       expect(snapshots()).toBe(3);
       expect(controller.current().messageFeedRevision).toBe(feed+1);
       spy.mockRestore();
@@ -1330,7 +1330,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
     });
 
-    it("PS-6 announced bursts either side of a history page update only their messages",async()=>{
+    it("PS-6 a burst of 40 announcements updates only their messages; a larger one reads the window once",async()=>{
       const {transport,controller,source}=await started();
       const reads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_page_/.test(path)).length;
       const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
@@ -1342,14 +1342,13 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(reads()).toBe(40);
       expect(snapshots()).toBe(1);
       expect(idsOf(controller)).toHaveLength(40);
-      for(let index=0;index<41;index++){
-        transport.messageReads.set(`msg_page_extra_${index}`,[tracked(`msg_page_extra_${index}`,60+index,[["mem_agent","unseen"]])]);
-        source.emit("durable.event",accepted(60+index,`msg_page_extra_${index}`));
-      }
+      // P-1: more than 40 announced together (the replay after a dropped stream) is one window read, not one read each.
+      transport.responses=[snapshot(101),history(...Array.from({length:40},(_,index)=>tracked(`msg_latest_${index}`,62+index,[["mem_agent","unseen"]])))];
+      for(let index=0;index<41;index++) source.emit("durable.event",accepted(60+index,`msg_page_extra_${index}`));
       await fire(transport);await fire(transport);
-      expect(reads()).toBe(81);
-      expect(snapshots()).toBe(1);
-      expect(idsOf(controller)).toHaveLength(81);
+      expect(reads()).toBe(40);
+      expect(snapshots()).toBe(2);
+      expect(idsOf(controller)).toHaveLength(40);
     });
 
     it("a message already shown keeps its mentions and its newer reactions when the new read lacks them",async()=>{

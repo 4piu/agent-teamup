@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState, type RefObject} from "react";
 import {Icon, IconButton} from "./icons";
 import {useBrowserResource} from "./browser-resources";
+import {joinFirstPage} from "./first-page-merge";
 import {FileDownload, ImageViewer} from "./image-viewer";
 import {ScrollMore} from "./scroll-more";
 import type {RoomController} from "./state";
@@ -171,13 +172,11 @@ export const attachmentRowLimit = 300;
 const attachmentPageSize = 50;
 export const attachmentRefreshMilliseconds = 5000;
 
-/** The first page read again replaces the first page of the loaded rows; deeper rows stay, and a file is never listed twice. */
+/** The first page read again joins the loaded rows without losing any that moved past the page boundary. */
 export function mergeFirstAttachmentPage(old: AttachmentPage | undefined, fresh: AttachmentPage): AttachmentPage {
   if (!old) return fresh;
-  const ids = new Set(fresh.attachments.map(item => item.id));
-  const deeper = old.attachments.slice(attachmentPageSize).filter(item => !ids.has(item.id));
-  if (deeper.length === 0) return fresh;
-  return {...fresh, attachments: [...fresh.attachments, ...deeper].slice(0, attachmentRowLimit), next_cursor: old.next_cursor};
+  const {rows, keptTail} = joinFirstPage(old.attachments, fresh.attachments, item => item.id, attachmentRowLimit);
+  return {...fresh, attachments: rows, next_cursor: keptTail ? old.next_cursor : fresh.next_cursor};
 }
 
 export function AttachmentList({room, controller, channelID, showMessage}: {

@@ -10,6 +10,7 @@ import {MentionMarkdown,MentionPreview} from "./mentions";
 import type {RoomController} from "./state";
 import {Alert, Button, ListRow, Time, TruncatedText} from "./ui";
 import {failureText} from "./failure";
+import {joinFirstPage} from "./first-page-merge";
 
 type Tab = "open" | "answered";
 interface Results {items: Message[]; next: number; hasMore: boolean; total: number | null}
@@ -20,13 +21,11 @@ const questionPageSize = 50;
 /** Answered is read newest first from the top of the sequence range. */
 const newest = Number.MAX_SAFE_INTEGER;
 
-/** The first page read again joins the rows already loaded: it replaces the first page, and deeper rows stay (P-6). */
+/** The first page read again joins the loaded rows without losing any that moved past the page boundary (P-6). */
 export function mergeFirstQuestionPage(old: Results | undefined, fresh: Results): Results {
   if (!old) return fresh;
-  const ids = new Set(fresh.items.map(item => item.id));
-  const deeper = old.items.slice(questionPageSize).filter(item => !ids.has(item.id));
-  if (deeper.length === 0) return fresh;
-  return {items: [...fresh.items, ...deeper].slice(0, questionRowLimit), next: old.next, hasMore: old.hasMore, total: fresh.total};
+  const {rows, keptTail} = joinFirstPage(old.items, fresh.items, item => item.id, questionRowLimit);
+  return keptTail ? {items: rows, next: old.next, hasMore: old.hasMore, total: fresh.total} : {...fresh, items: rows};
 }
 
 /** What the Questions view needs from the room controller. */
