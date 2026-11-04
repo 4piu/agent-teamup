@@ -71,3 +71,22 @@ it("SCALEDISK: Plugins reads no storage and closing Diagnostics rejects its late
  await act(async()=>finish({attachments_bytes:20*1024**3,attachments_warn_bytes:5*1024**3}));
  expect(host.textContent).not.toContain('Attachments use');expect(s.runtime.current().loading).toBe(false);
 });
+
+it("SCALEDISK/UIFIX: dismissing a plugin error preserves the first storage notice and its polling",async()=>{
+ const s=setup(), fetch=s.fetchJSON.getMockImplementation()!;
+ s.fetchJSON.mockImplementation(async path=>{
+  if(path==='/api/v1/plugins')throw new HTTPError(500,{error:{code:'internal_error',message:'private plugin detail',details:{}}});
+  return fetch(path);
+ });
+ await act(async()=>root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
+ const panel=host.querySelector('.diagnostics')!;
+ expect(panel.firstElementChild?.textContent).toBe('Attachments use 20 GB. Nothing is removed automatically.');
+ expect(host.textContent).toContain(serverText);
+ const dismiss=host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss error"]')!;
+ await act(async()=>dismiss.click());
+ expect(host.textContent).not.toContain(serverText);
+ expect(panel.firstElementChild?.textContent).toContain('Attachments use 20 GB.');
+ s.setThreshold(30*1024**3);await act(async()=>s.timers.shift()!());
+ expect(host.textContent).not.toContain('Attachments use');
+ expect(host.textContent).toContain(serverText);
+});
