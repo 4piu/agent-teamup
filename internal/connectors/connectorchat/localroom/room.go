@@ -631,6 +631,10 @@ func cloneAttachment(source connectorchat.Attachment) connectorchat.Attachment {
 	return value
 }
 
+// WaitConnected waits for the connection actor without a project HTTP read.
+// Status uses this seam to start its shared read budget at the HTTP boundary.
+func (room *Room) WaitConnected(ctx context.Context) error { return room.awaitConnected(ctx) }
+
 func (room *Room) EnsureConnected(ctx context.Context) error {
 	var project map[string]string
 	return room.do(ctx, http.MethodGet, "/v1/project", nil, nil, &project)

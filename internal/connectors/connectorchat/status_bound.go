@@ -51,6 +51,19 @@ func (bound *StatusBound) Reads() {
 	}
 }
 
+// Connected waits for the connection actor, then starts the shared read budget
+// before EnsureConnected performs its project check. Lightweight room doubles
+// without a connection actor need no wait. Production rooms expose WaitConnected.
+func (bound *StatusBound) Connected(ctx context.Context, room any) error {
+	if waiting, ok := room.(interface{ WaitConnected(context.Context) error }); ok {
+		if err := waiting.WaitConnected(ctx); err != nil {
+			return err
+		}
+	}
+	bound.Reads()
+	return ctx.Err()
+}
+
 // RunStatus runs one status handler under the bound. The handler calls Reads
 // after it has waited for the connection. When the bound passes, the handler's
 // room requests are cancelled and the call answers the tool error

@@ -49,7 +49,7 @@ type Connector struct {
 	factory  roomFactory
 	validate subjectValidator
 
-	mu        sync.Mutex
+	mu        connectorchat.BindingMutex
 	subject   string
 	room      Room
 	managed   bool
@@ -205,8 +205,11 @@ func (connector *Connector) statusCall(ctx context.Context, bound *connectorchat
 	if err != nil {
 		return nil, nil, err
 	}
-	room, err := connector.bindTrusted(trusted)
+	room, err := connector.bindTrustedContext(ctx, trusted)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := bound.Connected(ctx, room); err != nil {
 		return nil, nil, err
 	}
 	connected := true
@@ -216,7 +219,6 @@ func (connector *Connector) statusCall(ctx context.Context, bound *connectorchat
 		}
 		connected = connectedRoom.isConnected()
 	}
-	bound.Reads()
 	ctx, presentation, err := connector.boundReceiptPresentation(ctx, request, room)
 	if err != nil {
 		return nil, nil, err
@@ -359,7 +361,13 @@ func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest, attachIf
 }
 
 func (connector *Connector) bindTrusted(trusted string) (Room, error) {
-	connector.mu.Lock()
+	return connector.bindTrustedContext(connector.ctx, trusted)
+}
+
+func (connector *Connector) bindTrustedContext(ctx context.Context, trusted string) (Room, error) {
+	if err := connector.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer connector.mu.Unlock()
 	if connector.closed {
 		return nil, errors.New("Codex connector is closed")
@@ -375,7 +383,9 @@ func (connector *Connector) bindTrusted(trusted string) (Room, error) {
 			return nil, fmt.Errorf("validate Codex root thread: %w", err)
 		}
 	}
-	room, err := connector.factory(connector.ctx, trusted)
+	room, err := connectorchat.AttachWithContext(ctx, connector.ctx, func(setup context.Context) (Room, error) {
+		return connector.factory(setup, trusted)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("attach Teamup room: %w", err)
 	}

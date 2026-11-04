@@ -33,8 +33,10 @@ func (router *byocRouter) receiptWithProblems(ctx context.Context, request *mcp.
 		if bound != nil {
 			// The status call's connection wait ends here; its room reads share
 			// one budget from now on.
+			if err := bound.Connected(ctx, captured); err != nil {
+				return nil, err
+			}
 			_ = captured.ensureConnected(ctx)
-			bound.Reads()
 		}
 		policy, settingsErr := router.projectSettings(ctx)
 		if source, ok := room.(interface {

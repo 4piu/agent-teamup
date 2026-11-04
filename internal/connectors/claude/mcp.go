@@ -97,7 +97,7 @@ type Connector struct {
 	// presentMu serializes instruction presentation across results.
 	presentMu sync.Mutex
 
-	mu                  sync.Mutex
+	mu                  connectorchat.BindingMutex
 	room                Room
 	onboarded           bool // managed only: the manager-fenced attach completed
 	closed              bool
@@ -319,18 +319,25 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 }
 
 func (connector *Connector) statusCall(ctx context.Context, bound *connectorchat.StatusBound, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
-	room, err := connector.boundRoom()
+	var room Room
+	var err error
 	if connector.byoc {
-		room, err = connector.roomForTool()
+		var ready readyAttachment
+		ready, err = connector.readyBYOCIntent(ctx, false, false)
+		room = ready.room
+	} else {
+		room, err = connector.boundRoomContext(ctx)
 	}
 	if err != nil {
-		if connector.byoc {
+		if connector.byoc || ctx.Err() != nil {
 			return nil, nil, err
 		}
 		return connector.receiptResult(ctx, request, nil, statusOutput{Attached: false})
 	}
+	if err := bound.Connected(ctx, room); err != nil {
+		return nil, nil, err
+	}
 	_ = room.EnsureConnected(ctx)
-	bound.Reads()
 	attachment := room.Attachment()
 	ctx, resolveSettings := connectorchat.BindOperationSettings(ctx, room)
 	snapshot, snapshotErr := room.Snapshot(ctx)
@@ -799,7 +806,13 @@ func (connector *Connector) bind() (Room, error) {
 // bindIntent binds like bind. A passive bind only finds a running server and
 // never starts one: it is the background reattach, not a use.
 func (connector *Connector) bindIntent(passive bool) (Room, error) {
-	connector.mu.Lock()
+	return connector.bindIntentContext(connector.ctx, passive)
+}
+
+func (connector *Connector) bindIntentContext(ctx context.Context, passive bool) (Room, error) {
+	if err := connector.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer connector.mu.Unlock()
 	if connector.closed {
 		return nil, errors.New("managed Claude connector is closed")
@@ -827,7 +840,9 @@ func (connector *Connector) bindIntent(passive bool) (Room, error) {
 	if passive {
 		roomCtx = connectorchat.Passive(roomCtx)
 	}
-	room, err := connector.factory(roomCtx, connector.expectedSubject)
+	room, err := connectorchat.AttachWithContext(ctx, roomCtx, func(setup context.Context) (Room, error) {
+		return connector.factory(setup, connector.expectedSubject)
+	})
 	if explained, refused := enrollmentRefusal(err); refused {
 		connector.refusal, connector.refusalUntil = explained, time.Now().Add(refusalTTL)
 		if errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, localroom.ErrReplaced) || errors.Is(err, connectorchat.ErrPinConflict) {
@@ -983,7 +998,13 @@ func (connector *Connector) hasRoom() bool {
 }
 
 func (connector *Connector) boundRoom() (Room, error) {
-	connector.mu.Lock()
+	return connector.boundRoomContext(connector.ctx)
+}
+
+func (connector *Connector) boundRoomContext(ctx context.Context) (Room, error) {
+	if err := connector.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer connector.mu.Unlock()
 	if connector.stale {
 		return nil, errors.New("Claude conversation changed; reload Teamup MCP or restart Claude")
@@ -1034,8 +1055,12 @@ func (connector *Connector) readyBYOCPassive() (Room, error) {
 }
 
 func (connector *Connector) readyBYOCIntent(ctx context.Context, passive, captureSettings bool) (readyAttachment, error) {
-	fresh := !connector.hasRoom()
-	room, err := connector.bindIntent(passive)
+	if err := connector.mu.LockContext(ctx); err != nil {
+		return readyAttachment{}, err
+	}
+	fresh := connector.room == nil
+	connector.mu.Unlock()
+	room, err := connector.bindIntentContext(ctx, passive)
 	if err != nil {
 		return readyAttachment{}, err
 	}

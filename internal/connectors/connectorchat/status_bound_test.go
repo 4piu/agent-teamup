@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -111,4 +112,36 @@ func TestRunStatusLeavesOrdinaryOutcomesAlone(t *testing.T) {
 	}); !errors.Is(err, failure) {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+type statusConnectionWait struct{ delay time.Duration }
+
+func (w statusConnectionWait) WaitConnected(ctx context.Context) error {
+	select {
+	case <-time.After(w.delay):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// The read budget begins after connection, and subsequent checks cannot renew it.
+func TestStatusConnectionWaitThenOneSharedReadBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		result, _, err := RunStatus(context.Background(), func(ctx context.Context, bound *StatusBound) (*mcp.CallToolResult, any, error) {
+			if err := bound.Connected(ctx, statusConnectionWait{20 * time.Second}); err != nil {
+				return nil, nil, err
+			}
+			time.Sleep(5 * time.Second)
+			if err := bound.Connected(ctx, statusConnectionWait{}); err != nil {
+				return nil, nil, err
+			}
+			<-ctx.Done()
+			return nil, nil, ctx.Err()
+		})
+		if err != nil || statusText(t, result) != StatusUnreachable || time.Since(start) != 30*time.Second {
+			t.Fatalf("elapsed=%v, result=%+v, error=%v", time.Since(start), result, err)
+		}
+	})
 }

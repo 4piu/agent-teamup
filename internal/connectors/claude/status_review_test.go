@@ -127,7 +127,8 @@ func TestReviewStatusRecoveryKeepsSameAttachment(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := &reviewRecoveringRoom{byocRoom(), true}
 		builds := 0
-		c, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { builds++; return r, nil })
+		var factoryCtx context.Context
+		c, err := NewBYOCConnector(context.Background(), testSessionID, func(ctx context.Context, _ string) (Room, error) { factoryCtx = ctx; builds++; return r, nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,6 +136,9 @@ func TestReviewStatusRecoveryKeepsSameAttachment(t *testing.T) {
 		first, _, err := c.status(context.Background(), &mcp.CallToolRequest{}, statusInput{})
 		if err != nil || first == nil || !first.IsError {
 			t.Fatalf("first=%+v %v", first, err)
+		}
+		if factoryCtx.Err() != nil {
+			t.Fatalf("expired status cancelled established room: %v", factoryCtx.Err())
 		}
 		r.broken = false
 		second, _, err := c.status(context.Background(), &mcp.CallToolRequest{}, statusInput{})
@@ -156,13 +160,44 @@ func TestStatusBindingMutexHonorsCallerDeadline(t *testing.T) {
 		}
 		defer c.Close(context.Background())
 		c.mu.Lock()
-		go func() { time.Sleep(100 * time.Millisecond); c.mu.Unlock() }()
+		go func() { time.Sleep(time.Second); c.mu.Unlock() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 		defer cancel()
 		start := time.Now()
 		_, _, statusErr := c.status(ctx, &mcp.CallToolRequest{}, statusInput{})
-		if time.Since(start) > 80*time.Millisecond || statusErr == nil {
+		if time.Since(start) > 500*time.Millisecond || statusErr == nil {
 			t.Fatalf("binding wait took %s, err=%v", time.Since(start), statusErr)
 		}
 	}
+}
+
+type statusWaitingRoom struct{ *fakeRoom }
+
+func (r statusWaitingRoom) WaitConnected(ctx context.Context) error {
+	select {
+	case <-time.After(20 * time.Second):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (r statusWaitingRoom) EnsureConnected(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+func (r statusWaitingRoom) Snapshot(ctx context.Context) (map[string]any, error) {
+	return nil, ctx.Err()
+}
+
+func TestStatusConnectionWaitPrecedesProjectReadBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := statusWaitingRoom{byocRoom()}
+		c, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return r, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close(context.Background())
+		start := time.Now()
+		result, _, statusErr := c.status(context.Background(), &mcp.CallToolRequest{}, statusInput{})
+		if time.Since(start) != 30*time.Second || statusErr != nil || result == nil || !result.IsError {
+			t.Fatalf("elapsed=%s result=%+v error=%v", time.Since(start), result, statusErr)
+		}
+	})
 }
