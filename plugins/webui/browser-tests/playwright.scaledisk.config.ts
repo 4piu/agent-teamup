@@ -1,0 +1,12 @@
+import {defineConfig} from "@playwright/test";
+
+// SCALEDISK page cases against a real room (W6RealRoom environment).
+export default defineConfig({
+  testDir: ".",
+  testMatch: ["scaledisk-notice.real.spec.ts"],
+  timeout: 120_000,
+  expect: {timeout: 10_000},
+  fullyParallel: false,
+  workers: 1,
+  use: {browserName: "chromium", viewport: {width: 1280, height: 900}, trace: "retain-on-failure"}
+});

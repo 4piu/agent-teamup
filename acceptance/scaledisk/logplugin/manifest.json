@@ -1,0 +1,61 @@
+{
+  "manifest_version": 2,
+  "plugin_id": "sd.logplugin",
+  "component_kind": "service",
+  "display_name": "SCALEDISK log writer",
+  "plugin_version": "1.0.0",
+  "protocol": {
+    "min": 2,
+    "max": 2
+  },
+  "entrypoint": {
+    "executable": "teamup-sd-logplugin",
+    "arguments": []
+  },
+  "operations": [
+    {
+      "id": "logplugin.echo",
+      "version": 1,
+      "description": "Return the supplied text.",
+      "destructive": false,
+      "allowed_callers": [
+        "operator"
+      ],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "resource_disclosures": {
+    "network": "Connects only to the project-local Teamup Unix socket supplied at launch.",
+    "files": "Appends what it receives to the test-owned ledger named in its own configuration section."
+  },
+  "config_schemas": {
+    "plugins/sd.logplugin.json": "schemas/plugin.schema.json"
+  }
+}
