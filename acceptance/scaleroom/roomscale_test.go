@@ -35,6 +35,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -921,5 +922,152 @@ func TestRSA8QuestionsNewestFirst(t *testing.T) {
 	both := f.do(http.MethodGet, fmt.Sprintf("/v1/members/%s/question-batches?state=answered&before_sequence=%d&after_sequence=1", info.Person, maxSeq+1), op, nil)
 	if both.Status != http.StatusBadRequest || both.errorCode() != "invalid_request" || both.errorMessage() != "Use after_sequence or before_sequence, not both." {
 		t.Errorf("A-8: both cursors: %d %s %q, want 400 invalid_request \"Use after_sequence or before_sequence, not both.\"", both.Status, both.errorCode(), both.errorMessage())
+	}
+}
+
+// ---- A-6 -------------------------------------------------------------------
+
+// A-6 (B-1): migration 0045 on a fresh snapshot of the owner's live room, run
+// inside the bubblewrap sandbox like SCALEROOM A-16 (same SR_A16_* inputs, from
+// a compiled test binary): every row is backfilled as the schema section says,
+// the room starts at schema 45, and for the owner the unread summary equals
+// paging the whole inbox.
+func TestRSA6Migration(t *testing.T) {
+	pre := os.Getenv("SR_A16_PRE")
+	if pre == "" {
+		t.Skip("SR_A16_PRE not set: A-6 is the live-snapshot rehearsal")
+	}
+	f := newFixture(t)
+	root := f.teamup()
+	dbPath := filepath.Join(root, "data", "room.sqlite3")
+	copyFile(t, os.Getenv("SR_A16_PROJECT"), filepath.Join(root, "project.json"))
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		_ = os.Remove(p)
+	}
+	copyFile(t, pre, dbPath)
+	if out, err := exec.Command("cp", "-rf", os.Getenv("SR_A16_CONFIG")+"/.", filepath.Join(root, "config")).CombinedOutput(); err != nil {
+		t.Fatalf("copy config: %v %s", err, out)
+	}
+	_ = os.RemoveAll(filepath.Join(root, "data", "attachments"))
+	if out, err := exec.Command("cp", "-r", os.Getenv("SR_A16_ATT"), filepath.Join(root, "data", "attachments")).CombinedOutput(); err != nil {
+		t.Fatalf("copy attachments: %v %s", err, out)
+	}
+	var projectDoc struct {
+		ProjectID string `json:"project_id"`
+	}
+	raw, _ := os.ReadFile(filepath.Join(root, "project.json"))
+	_ = json.Unmarshal(raw, &projectDoc)
+	db := f.openDB("rwc")
+	if _, err := db.Exec(`UPDATE plugin_enablements SET enabled=0, disabled_at_us=?`, time.Now().UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	var applied int
+	_ = db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&applied)
+	var msgs, receipts, mentions, replies int64
+	_ = db.QueryRow(`SELECT count(*) FROM messages`).Scan(&msgs)
+	_ = db.QueryRow(`SELECT count(*) FROM message_receipts`).Scan(&receipts)
+	_ = db.QueryRow(`SELECT count(*) FROM message_mentions`).Scan(&mentions)
+	_ = db.QueryRow(`SELECT count(*) FROM messages WHERE reply_to_message_id IS NOT NULL`).Scan(&replies)
+	db.Close()
+	t.Logf("snapshot: %d migrations applied, %d messages, %d receipts, %d mentions, %d replies", applied, msgs, receipts, mentions, replies)
+	started := time.Now()
+	out, err := exec.Command(os.Getenv("SR_A16_MIGRATE"), projectDoc.ProjectID, dbPath).CombinedOutput()
+	t.Logf("MIGRATION %s: %s", time.Since(started).Round(time.Millisecond), strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("hand migration: %v\n%s", err, out)
+	}
+	db = f.openDB("ro")
+	count := func(q string) int64 {
+		var c int64
+		if err := db.QueryRow(q).Scan(&c); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return c
+	}
+	var after int
+	_ = db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&after)
+	if after != applied+1 {
+		t.Errorf("A-6: schema_migrations holds %d rows after, %d before; want one more (0045)", after, applied)
+	}
+	checks := []struct {
+		what string
+		got  int64
+	}{
+		{"receipts with a NULL channel_id", count(`SELECT count(*) FROM message_receipts WHERE channel_id IS NULL`)},
+		{"receipts whose channel_id isn't their message's", count(`SELECT count(*) FROM message_receipts r JOIN messages m ON m.message_id=r.message_id WHERE r.channel_id IS NOT m.channel_id`)},
+		{"mentions with a NULL accepted_sequence", count(`SELECT count(*) FROM message_mentions WHERE accepted_sequence IS NULL`)},
+		{"mentions whose accepted_sequence isn't their message's", count(`SELECT count(*) FROM message_mentions x JOIN messages m ON m.message_id=x.message_id WHERE x.accepted_sequence IS NOT m.accepted_sequence`)},
+		{"replies without reply_to_sender_member_id", count(`SELECT count(*) FROM messages WHERE reply_to_message_id IS NOT NULL AND reply_to_sender_member_id IS NULL`)},
+		{"non-replies with reply_to_sender_member_id", count(`SELECT count(*) FROM messages WHERE reply_to_message_id IS NULL AND reply_to_sender_member_id IS NOT NULL`)},
+		{"replies whose reply_to_sender_member_id isn't the original's sender", count(`SELECT count(*) FROM messages r JOIN messages o ON o.message_id=r.reply_to_message_id WHERE r.reply_to_sender_member_id IS NOT o.sender_member_id`)},
+	}
+	for _, c := range checks {
+		if c.got != 0 {
+			t.Errorf("A-6: %d %s", c.got, c.what)
+		}
+	}
+	if n := count(`SELECT count(*) FROM sqlite_master WHERE name IN ('message_receipts_unseen_channel','message_mentions_by_target_sequence','messages_by_reply_sender')`); n != 3 {
+		t.Errorf("A-6: %d of the three new indexes exist", n)
+	}
+	if n := count(`SELECT count(*) FROM sqlite_master WHERE name='message_mentions_by_target'`); n != 0 {
+		t.Errorf("A-6: the old message_mentions_by_target index remains")
+	}
+	var integrity string
+	_ = db.QueryRow(`PRAGMA integrity_check`).Scan(&integrity)
+	if integrity != "ok" {
+		t.Errorf("A-6: integrity_check: %s", integrity)
+	}
+	if count(`SELECT count(*) FROM messages`) != msgs || count(`SELECT count(*) FROM message_receipts`) != receipts || count(`SELECT count(*) FROM message_mentions`) != mentions {
+		t.Errorf("A-6: row counts changed across the migration")
+	}
+	db.Close()
+	f.up()
+	person := f.sender()
+	owner := ""
+	for _, m := range f.members(f.operator()) {
+		if m.Kind == "human" {
+			owner = m.ID
+		}
+	}
+	if owner == "" {
+		t.Fatal("A-6: no human member in the migrated room")
+	}
+	want := map[string]int64{}
+	var total int64
+	path := "/v1/members/" + owner + "/inbox?limit=100"
+	for {
+		p, r := rsGet(t, f, person, path)
+		if r.Status != http.StatusOK {
+			t.Fatalf("A-6: GET %s = %d %.200s", path, r.Status, r.Body)
+		}
+		for _, m := range p.Messages {
+			want[m.ChannelID]++
+			total++
+		}
+		if !p.HasMore || p.NextAfter == nil {
+			break
+		}
+		path = fmt.Sprintf("/v1/members/%s/inbox?limit=100&after_sequence=%d", owner, *p.NextAfter)
+	}
+	r := f.do(http.MethodGet, "/v1/members/"+owner+"/unread", person, nil)
+	if r.Status != http.StatusOK {
+		t.Fatalf("A-6: GET unread = %d %.200s", r.Status, r.Body)
+	}
+	var s struct {
+		Total    int64 `json:"total"`
+		Channels []struct {
+			ChannelID string `json:"channel_id"`
+			Unread    int64  `json:"unread"`
+		} `json:"channels"`
+	}
+	r.decode(t, &s)
+	t.Logf("A-6: the owner's inbox holds %d unseen in %d channels; the summary says %d in %d", total, len(want), s.Total, len(s.Channels))
+	if s.Total != total || len(s.Channels) != len(want) {
+		t.Errorf("A-6: summary total %d / %d channels, paged inbox %d / %d", s.Total, len(s.Channels), total, len(want))
+	}
+	for _, c := range s.Channels {
+		if want[c.ChannelID] != c.Unread {
+			t.Errorf("A-6: channel %s: summary %d, paged inbox %d", c.ChannelID, c.Unread, want[c.ChannelID])
+		}
 	}
 }
