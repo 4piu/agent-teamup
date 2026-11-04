@@ -183,3 +183,37 @@ test("W3-9 R-19/D-R21: host offline shows last reported time and keeps only room
  await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
  await expect(page.getByRole("menuitem",{name:"Pause room delivery",exact:true})).toBeVisible();await expect(page.getByRole("menuitem",{name:"Remove from room",exact:true})).toBeVisible();
 });
+
+// Failure-only diagnostics (Alice ruling 2026-11-04). Case bodies and oracles stay unchanged.
+const w316NodeEvents: Array<Record<string, unknown>> = [];
+test.beforeEach(async ({page}, info) => {
+ if (!info.title.startsWith("W3-16 R-22:")) return;
+ w316NodeEvents.length = 0;
+ page.on("request", req => { const u=new URL(req.url()); if(u.pathname.includes("/commands")||u.pathname.endsWith("/snapshot")||u.pathname.endsWith("/events"))w316NodeEvents.push({kind:"request",at:Date.now(),method:req.method(),path:u.pathname.replace(/^\/c\/[^/]+\/api/, ""),limit:u.searchParams.get("limit")}); });
+ page.on("response", res => { const u=new URL(res.url()); if(u.pathname.includes("/commands")||u.pathname.endsWith("/snapshot")||u.pathname.endsWith("/events"))w316NodeEvents.push({kind:"response",at:Date.now(),path:u.pathname.replace(/^\/c\/[^/]+\/api/, ""),limit:u.searchParams.get("limit"),status:res.status()}); });
+ page.on("pageerror",error=>w316NodeEvents.push({kind:"pageerror",at:Date.now(),message:error.message}));
+ await page.addInitScript(() => {
+  const records:Array<Record<string,unknown>>=[]; (window as any).__tessW316={records,timeOrigin:performance.timeOrigin};
+  let serial=0; const ids=new WeakMap<Element,number>();const id=(e:Element|null)=>{if(!e)return null;if(!ids.has(e))ids.set(e,++serial);return ids.get(e)};
+  const desc=(e:Element|null)=>e?{id:id(e),tag:e.tagName,role:e.getAttribute("role"),text:(e.textContent??"").trim().slice(0,100),connected:e.isConnected}:null;
+  const emit=(v:Record<string,unknown>)=>{if(records.length<4000)records.push({at:performance.now(),wall:Date.now(),...v})};
+  const read=()=>{
+   const card=document.querySelector(".member-card, .member-sheet");
+   const history=Array.from(card?.querySelectorAll("button")??[]).find(x=>x.textContent?.trim()==="History")??null;
+   const r=history?.getBoundingClientRect();const connection=document.querySelector(".connection");
+   return {focus:desc(document.activeElement),card:desc(card),history:desc(history),expanded:history?.getAttribute("aria-expanded"),box:r?{x:r.x,y:r.y,width:r.width,height:r.height}:null,connectionState:connection?.getAttribute("data-state"),connectionText:connection?.textContent,lossNotice:Array.from(document.querySelectorAll(".ui-notice-stack .ui-alert")).map(x=>x.textContent?.slice(0,160))};
+  };
+  for(const kind of ["pointerdown","pointerup","click","focusin","focusout"])for(const capture of [true,false])document.addEventListener(kind,event=>{
+   const e=event as PointerEvent;emit({kind,capture,eventTime:event.timeStamp,target:desc(event.target instanceof Element?event.target:null),pointer:{x:e.clientX,y:e.clientY},state:read()});
+  },{capture,passive:true});
+  let previous="";setInterval(()=>{const state=read();const key=JSON.stringify(state);if(key!==previous){previous=key;emit({kind:"state-change",state})}},250);
+  try{new PerformanceObserver(list=>{for(const entry of list.getEntries())emit({kind:"longtask",start:entry.startTime,duration:entry.duration,name:entry.name})}).observe({entryTypes:["longtask"]})}catch(error){emit({kind:"longtask-unavailable",error:String(error)})}
+  emit({kind:"observer-installed"});
+ });
+});
+test.afterEach(async ({page}, info) => {
+ if (!info.title.startsWith("W3-16 R-22:")) return;
+ if (info.status !== "failed" && info.status !== "timedOut") return;
+ const browser=await page.evaluate(()=>(window as any).__tessW316).catch(error=>({readError:String(error)}));
+ await info.attach("W3-16-observations.json",{body:JSON.stringify({purpose:"failure diagnostics only; original assertions and timeout unchanged",browser,node:w316NodeEvents},null,2),contentType:"application/json"});
+});
