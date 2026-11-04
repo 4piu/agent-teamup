@@ -50,6 +50,10 @@ func newStandIn() *standIn {
 // P4d-own shared replay seam; this stand-in keeps existing R-38 new-ID replay.
 func (s *standIn) ReplayMode() localroom.ReplayMode       { return localroom.ReplayNewID }
 func (s *standIn) Name() string                           { return "p4a2-stand-in" }
+
+// RouteID: the stand-in has one native route for its whole life (SCALECONN R-6).
+func (s *standIn) RouteID() string { return "p4a2-route" }
+
 func (s *standIn) Capacity() int64                        { return s.capacity }
 func (s *standIn) EncodedSize(p connectorchat.Prompt) int { return len(p.Text) }
 func (s *standIn) State() localroom.DeliveryAppState {
