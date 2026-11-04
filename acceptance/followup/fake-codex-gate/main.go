@@ -10,6 +10,13 @@
 // including every other turn's completion, pass through untouched. It records
 // what it saw in `gate-record.jsonl` beside this executable, one JSON object
 // per line, so a case can require the native turn ID before it starts timing.
+// HOSTFIX modes, each switched by a file beside this executable and read on
+// every frame, so a case turns them on and off while the app runs:
+// `no-model` answers every turn/start itself (a started and completed turn,
+// never forwarded), so no model call is made; `drop-settings` swallows the
+// first thread/settings/update (the app never reports the new pair); `hold-read`
+// swallows thread/read (the read-back never answers). `record-methods` records
+// the method of every client request in `gate-record.jsonl`.
 // On SIGTERM or SIGINT it stops its child and removes both sockets, so a
 // capability read that closes it leaves nothing behind.
 package main
@@ -22,6 +29,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -95,7 +103,7 @@ func main() {
 		os.Exit(0)
 	}()
 	_, observeErr := os.Stat(filepath.Join(dir, "observe-only"))
-	state := &gateState{path: recordPath, observeOnly: observeErr == nil}
+	state := &gateState{path: recordPath, dir: dir, observeOnly: observeErr == nil}
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -129,14 +137,14 @@ func relay(client net.Conn, realSocket string, state *gateState) {
 	sum := sha1.Sum([]byte(req.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
 	_, _ = io.WriteString(client, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "+base64.StdEncoding.EncodeToString(sum[:])+"\r\n\r\n")
 	done := make(chan struct{}, 2)
-	go func() { pump(cr, upstream, true, false, state); done <- struct{}{} }()
-	go func() { pump(ur, client, false, true, state); done <- struct{}{} }()
+	go func() { pump(cr, upstream, true, false, state, client); done <- struct{}{} }()
+	go func() { pump(ur, client, false, true, state, nil); done <- struct{}{} }()
 	<-done
 }
 
 // pump copies WebSocket frames. maskOut masks frames written (client role);
 // filter drops whole text messages that carry a turn/completed notification.
-func pump(in *bufio.Reader, out net.Conn, maskOut, filter bool, state *gateState) {
+func pump(in *bufio.Reader, out net.Conn, maskOut, filter bool, state *gateState, reply net.Conn) {
 	var observedText []byte
 	for {
 		var head [2]byte
@@ -192,6 +200,12 @@ func pump(in *bufio.Reader, out net.Conn, maskOut, filter bool, state *gateState
 			}
 		} else if fin && op == 1 {
 			if !filter {
+				if answers, drop := state.hostfix(payload); drop {
+					for _, a := range answers {
+						_, _ = reply.Write(textFrame(a))
+					}
+					continue
+				}
 				state.clientFrame(payload)
 			} else if state.serverFrame(payload) {
 				continue
@@ -239,9 +253,11 @@ func pump(in *bufio.Reader, out net.Conn, maskOut, filter bool, state *gateState
 type gateState struct {
 	mu          sync.Mutex
 	path        string
+	dir         string
 	requestID   string // raw JSON id of the onboarding turn/start request
 	turnID      string
-	observeOnly bool // transparent native-boundary recording, with no withheld frame
+	reads       map[string]bool // ids of thread/read requests, for record-methods
+	observeOnly bool            // transparent native-boundary recording, with no withheld frame
 }
 
 func (g *gateState) record(kind string, fields map[string]any) {
@@ -303,6 +319,14 @@ func (g *gateState) serverFrame(payload []byte) bool {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if m.Method == "" && g.reads[string(m.ID)] {
+		delete(g.reads, string(m.ID))
+		shown := payload
+		if len(shown) > 6000 {
+			shown = shown[:6000]
+		}
+		go g.record("thread_read_result", map[string]any{"frame": string(shown)})
+	}
 	if m.Method == "" && g.requestID != "" && string(m.ID) == g.requestID && m.Result.Turn.ID != "" && g.turnID == "" {
 		g.turnID = m.Result.Turn.ID
 		go g.record("onboarding_turn_id", map[string]any{"turn_id": g.turnID})
@@ -319,4 +343,73 @@ func (g *gateState) serverFrame(payload []byte) bool {
 		}
 	}
 	return false
+}
+
+func (g *gateState) flag(name string) bool {
+	_, err := os.Stat(filepath.Join(g.dir, name))
+	return err == nil
+}
+
+// textFrame is one unmasked, final text frame (server to client).
+func textFrame(payload []byte) []byte {
+	n := len(payload)
+	var frame []byte
+	switch {
+	case n < 126:
+		frame = []byte{0x81, byte(n)}
+	case n < 65536:
+		frame = []byte{0x81, 126, byte(n >> 8), byte(n)}
+	default:
+		frame = []byte{0x81, 127}
+		frame = binary.BigEndian.AppendUint64(frame, uint64(n))
+	}
+	return append(frame, payload...)
+}
+
+// hostfix applies the HOSTFIX modes to one client frame. It returns the frames
+// to send back to the client in place of forwarding, and whether the frame is
+// swallowed.
+func (g *gateState) hostfix(payload []byte) (answers [][]byte, drop bool) {
+	var m struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params struct {
+			ThreadID string `json:"threadId"`
+			Model    string `json:"model"`
+			Effort   string `json:"effort"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(payload, &m) != nil || m.Method == "" {
+		return nil, false
+	}
+	if g.flag("record-methods") {
+		g.record("native_method", map[string]any{"method": m.Method, "model": m.Params.Model, "effort": m.Params.Effort})
+		if m.Method == "thread/read" {
+			g.mu.Lock()
+			if g.reads == nil {
+				g.reads = map[string]bool{}
+			}
+			g.reads[string(m.ID)] = true
+			g.mu.Unlock()
+		}
+	}
+	switch {
+	case m.Method == "turn/start" && g.flag("no-model"):
+		var raw [16]byte
+		_, _ = rand.Read(raw[:])
+		turn := fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16])
+		started, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "result": map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress", "items": []any{}}}})
+		done, _ := json.Marshal(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": m.Params.ThreadID, "turn": map[string]any{"id": turn, "status": "completed", "items": []any{}}}})
+		g.record("model_free_turn", map[string]any{"turn_id": turn})
+		return [][]byte{started, done}, true
+	case m.Method == "thread/settings/update" && g.flag("drop-settings"):
+		// One-shot: the first update is swallowed, so the undo that follows reaches the app.
+		_ = os.Remove(filepath.Join(g.dir, "drop-settings"))
+		g.record("withheld_settings_update", map[string]any{"model": m.Params.Model, "effort": m.Params.Effort})
+		return nil, true
+	case m.Method == "thread/read" && g.flag("hold-read"):
+		g.record("withheld_thread_read", map[string]any{})
+		return nil, true
+	}
+	return nil, false
 }

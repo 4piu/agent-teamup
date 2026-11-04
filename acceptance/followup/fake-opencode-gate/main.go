@@ -1,0 +1,152 @@
+//go:build acceptance
+
+// fake-opencode-gate stands in for `opencode` as the host's opencode_binary in
+// the HOSTFIX cases. Anything but `serve --stdio` runs the real OpenCode named
+// in `real-opencode` beside this executable, unchanged. `serve --stdio` runs
+// the real server behind a loopback HTTP relay and reports the relay's URL in
+// the startup record, so the host talks to the relay. The relay forwards every
+// request unchanged and records `POST /api/session/<id>/model` bodies, the
+// session reads and their order in `gate-record.jsonl` beside this executable.
+// Two files beside this executable switch a withholding, read on every request
+// so a case turns them on and off while the app runs:
+//   - `hold-get`: a session read (GET /api/session/<id>) is held until the file
+//     is removed (the read-back never answers);
+//   - `hold-get-once`: the first session read is held until the host gives up
+//     on it, then the file is removed (a read-back that never confirms, once).
+//
+// On SIGTERM or SIGINT, or when its stdin closes, it stops the real server.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+var sessionPath = regexp.MustCompile(`^/api/session/[^/]+$`)
+var modelPath = regexp.MustCompile(`^/api/session/[^/]+/model$`)
+
+func main() {
+	self, _ := os.Executable()
+	dir := filepath.Dir(self)
+	raw, err := os.ReadFile(filepath.Join(dir, "real-opencode"))
+	if err != nil {
+		os.Exit(97)
+	}
+	real := strings.TrimSpace(string(raw))
+	if len(os.Args) < 3 || os.Args[1] != "serve" || os.Args[2] != "--stdio" {
+		_ = syscall.Exec(real, append([]string{real}, os.Args[1:]...), os.Environ())
+		os.Exit(98)
+	}
+	cmd := exec.Command(real, os.Args[1:]...)
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	childIn, _ := cmd.StdinPipe()
+	childOut, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		os.Exit(99)
+	}
+	kill := func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	go func() { <-stop; kill(); os.Exit(0) }()
+	go func() { _, _ = io.Copy(childIn, os.Stdin); _ = childIn.Close() }()
+	go func() { _ = cmd.Wait(); os.Exit(0) }()
+
+	out := bufio.NewReader(childOut)
+	line, err := out.ReadBytes('\n')
+	if err != nil {
+		kill()
+		os.Exit(95)
+	}
+	var startup struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(line, &startup) != nil {
+		kill()
+		os.Exit(94)
+	}
+	target, err := url.Parse(startup.URL)
+	if err != nil {
+		kill()
+		os.Exit(93)
+	}
+	g := &gate{dir: dir, proxy: httputil.NewSingleHostReverseProxy(target)}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		kill()
+		os.Exit(92)
+	}
+	go func() { _ = http.Serve(ln, g) }()
+	front, _ := json.Marshal(map[string]string{"url": "http://" + ln.Addr().String()})
+	_, _ = os.Stdout.Write(append(front, '\n'))
+	_, _ = io.Copy(os.Stdout, out)
+	select {}
+}
+
+type gate struct {
+	dir   string
+	proxy *httputil.ReverseProxy
+	mu    sync.Mutex
+}
+
+func (g *gate) flag(name string) bool {
+	_, err := os.Stat(filepath.Join(g.dir, name))
+	return err == nil
+}
+
+func (g *gate) record(kind string, fields map[string]any) {
+	fields["event"] = kind
+	fields["at"] = time.Now().UTC().Format(time.RFC3339Nano)
+	line, _ := json.Marshal(fields)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f, err := os.OpenFile(filepath.Join(g.dir, "gate-record.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(line, '\n'))
+}
+
+func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.Method == http.MethodPost && modelPath.MatchString(r.URL.Path):
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		g.record("switch_model", map[string]any{"body": json.RawMessage(body)})
+	case r.Method == http.MethodGet && sessionPath.MatchString(r.URL.Path):
+		g.record("session_read", map[string]any{})
+		if g.flag("hold-get-once") {
+			_ = os.Remove(filepath.Join(g.dir, "hold-get-once"))
+			g.record("withheld_session_read", map[string]any{})
+			<-r.Context().Done()
+			return
+		}
+		if g.flag("hold-get") {
+			g.record("withheld_session_read", map[string]any{})
+			for g.flag("hold-get") {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+		}
+	}
+	g.proxy.ServeHTTP(w, r)
+}
