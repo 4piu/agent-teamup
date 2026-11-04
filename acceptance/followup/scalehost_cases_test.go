@@ -126,12 +126,8 @@ func TestSCALEHOSTA6LiveLimitAndInvalidConfiguration(t *testing.T) {
 	write()
 	out, code = h.f.reload()
 	t.Logf("invalid configuration reload exit=%d output=%s", code, out)
-	var doc map[string]any
-	h.f.do(http.MethodGet, "/v1/config", h.owner, nil).decode(t, &doc)
-	raw, _ := json.Marshal(doc)
-	problems, _ := json.Marshal(doc["problems"])
-	if !strings.Contains(string(problems), "max_candidates") {
-		t.Errorf("configuration problem must identify max_candidates: %s", raw)
+	if code != 1 || !strings.Contains(out, "Nothing applied.") || !strings.Contains(out, "/max_candidates:") {
+		t.Errorf("reload must refuse and identify /max_candidates: exit=%d output=%s", code, out)
 	}
 	if n := candidates(); n != 50 {
 		t.Errorf("invalid 0 must preserve 50, got %d", n)
@@ -207,11 +203,8 @@ func TestSCALEHOSTA6NativeAppLimits(t *testing.T) {
 	h.f.writeCfg("plugins/"+sessionManagerID+".json", string(raw))
 	out, code = h.f.reload()
 	t.Logf("invalid native limit reload exit=%d output=%s", code, out)
-	var doc map[string]any
-	h.f.do(http.MethodGet, "/v1/config", h.owner, nil).decode(t, &doc)
-	problems, _ := json.Marshal(doc["problems"])
-	if !strings.Contains(string(problems), "max_candidates") {
-		t.Errorf("invalid native limit must expose max_candidates problem: %s", problems)
+	if code != 1 || !strings.Contains(out, "Nothing applied.") || !strings.Contains(out, "/max_candidates:") {
+		t.Errorf("reload must refuse and identify /max_candidates: exit=%d output=%s", code, out)
 	}
 	for _, app := range apps {
 		if n := counts()[app]; n != 50 {
