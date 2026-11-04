@@ -3,8 +3,8 @@
 package followup
 
 // HOSTFIX (AT-244) acceptance A-1 to A-3, on a scratch room with the real
-// session-manager host and no model call. Codex: the real app-server behind
-// fake-codex-gate, which answers each turn itself (`no-model`) and withholds
+// session-manager host. Codex: the real app-server behind fake-codex-gate
+// (one onboarding turn per worker is its only model call) which withholds
 // the app's settings report or read-back on demand. OpenCode: the real server
 // behind fake-opencode-gate and a loopback provider stub. The operation runs
 // through the room API (the worker command), and the result is read there.
@@ -57,7 +57,10 @@ func touch(t *testing.T, dir, name string) {
 func hostfixCodexRoom(t *testing.T) *p62Room {
 	t.Helper()
 	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
-		for _, name := range []string{"gate-on", "no-model", "record-methods"} {
+		// The onboarding turn is the one real model call per worker (owner standing
+		// permission, AGENTS 7; Alice and Dave, option 1): the real app refuses to read
+		// a thread that has had no turn. The `no-model` mode of the gate stays unused.
+		for _, name := range []string{"gate-on", "record-methods"} {
 			touch(t, room.wrapper, name)
 		}
 	}
