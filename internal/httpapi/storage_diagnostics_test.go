@@ -49,10 +49,10 @@ func TestStorageDiagnosticsMeasuresAndUsesLiveThreshold(t *testing.T) {
 	if response.Code != 500 || !strings.Contains(response.Body.String(), "storage_unavailable") || !strings.Contains(response.Body.String(), "Couldn't measure attachments:") {
 		t.Fatal(response.Code, response.Body.String())
 	}
+	assertContractSchema(t, "/components/schemas/ErrorBody", response.Body.Bytes())
 }
 
-// SCALEDISK's normative ErrorBody forbids fields besides code/message;
-// the existing shared API encoder emits details on every error.
+// SCALEDISK retains the shared error envelope, including empty details.
 func TestStorageErrorMatchesSliceInterface(t *testing.T) {
 	f := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	agent, _ := bootstrapTestAgent(t, f, "storage-error-reader")
@@ -61,7 +61,11 @@ func TestStorageErrorMatchesSliceInterface(t *testing.T) {
 		Error map[string]any `json:"error"`
 	}
 	json.Unmarshal(response.Body.Bytes(), &body)
-	if len(body.Error) != 2 || body.Error["code"] != "forbidden" || body.Error["message"] != "operation is not authorized" {
+	assertContractSchema(t, "/components/schemas/ErrorBody", response.Body.Bytes())
+	if details, ok := body.Error["details"].(map[string]any); !ok || len(details) != 0 {
+		t.Fatalf("details: %s", response.Body.String())
+	}
+	if len(body.Error) != 3 || body.Error["code"] != "forbidden" || body.Error["message"] != "operation is not authorized" {
 		t.Fatalf("does not match slice ErrorBody: %s", response.Body.String())
 	}
 }

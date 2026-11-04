@@ -2,12 +2,14 @@ package projectbackup
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/settings"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func TestScaleDiskDefaultRetention(t *testing.T) {
@@ -50,5 +52,67 @@ func TestExplicitStampBackupSurvivesLaterDefaultRetention(t *testing.T) {
 	}
 	if _, err := os.Stat(explicit); err != nil {
 		t.Fatalf("R-12 explicit backup was pruned: %v", err)
+	}
+}
+
+// Only current-format default manifests participate in retention or linking.
+func TestOwnedBackupsExcludeExplicitAndOtherFormats(t *testing.T) {
+	folder := t.TempDir()
+	for i, tc := range []struct {
+		version       int
+		kind, project string
+		want          bool
+	}{
+		{2, "default", "room", true}, {2, "explicit", "room", false},
+		{1, "default", "room", false}, {2, "", "room", false},
+		{2, "default", "other", false},
+	} {
+		name := time.Date(2026, 11, 4, 0, 0, i, 0, time.UTC).Format("20060102T150405.000Z")
+		path := filepath.Join(folder, name)
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(map[string]any{"format_version": tc.version, "backup_kind": tc.kind, "project_id": tc.project})
+		if err := os.WriteFile(filepath.Join(path, "manifest.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ownedBackups(folder, "room")
+	if err != nil || len(got) != 1 || filepath.Base(got[0]) != "20261104T000000.000Z" {
+		t.Fatalf("owned=%v err=%v", got, err)
+	}
+}
+
+func TestExplicitBackupIsNotPreviousLinkSource(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root, id := backupFixture(t)
+	rel := seedAttachment(t, root)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 4, 2, 0, 0, 0, time.UTC)
+	first, err := Create(ctx, root, id, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".teamup", rel), []byte("next"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	explicit, err := Create(ctx, root, id, filepath.Join(filepath.Dir(first.Path), now.Add(time.Second).Format("20060102T150405.000Z")), now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := Create(ctx, root, id, "", now.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := os.Stat(filepath.Join(explicit.Path, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.Stat(filepath.Join(next.Path, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(a, b) {
+		t.Fatal("explicit backup used as previous link source")
 	}
 }
