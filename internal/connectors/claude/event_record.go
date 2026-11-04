@@ -280,3 +280,17 @@ func (connector *Connector) publishNewerStatus(ctx context.Context, room Room, s
 	connector.statusRoom, connector.statusAt = room, *status.ObservedAt
 	return nil
 }
+
+// removeRecords removes this session's record files after its member was
+// removed from the room (R-10); a failure is reported once.
+func (connector *Connector) removeRecords() {
+	connector.mu.Lock()
+	root := connector.recordRoot
+	connector.mu.Unlock()
+	if root == "" {
+		return
+	}
+	if err := removeSessionRecords(root, connector.expectedSubject); err != nil && connector.diagnostics != nil {
+		fmt.Fprintf(connector.diagnostics, "teamup: Claude session records not removed (tried again at the next start): %v\n", err)
+	}
+}

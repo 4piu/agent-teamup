@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -282,5 +283,49 @@ func TestS3FailedRecordWriteKeepsItemsPending(t *testing.T) {
 	}
 	if state, _ := readS3State(root, testSessionID); state.Pending != nil {
 		t.Fatal("pending items were not cleared after the write succeeded")
+	}
+}
+
+// The subagent map holds the running subagents and at most stoppedAgentsKept
+// stopped ones, and stays small in a session that runs many subagents (R-11).
+func TestS3SubagentMapIsBounded(t *testing.T) {
+	root := statusLineProject(t)
+	at := time.Now().UTC().Add(-time.Hour)
+	for n := 0; n < 1000; n++ {
+		id := fmt.Sprintf("agent-%04d", n)
+		at = at.Add(time.Second)
+		if err := recordS3Event(root, testSessionID, s3Event{Event: "SubagentStart", AgentID: id, At: at}); err != nil {
+			t.Fatal(err)
+		}
+		at = at.Add(time.Second)
+		if n != 500 { // one subagent keeps running
+			if err := recordS3Event(root, testSessionID, s3Event{Event: "SubagentStop", AgentID: id, At: at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	state, err := readS3State(root, testSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, stopped := 0, 0
+	for _, agent := range state.Agents {
+		if agent.Running {
+			running++
+		} else {
+			stopped++
+		}
+	}
+	if running != 1 || stopped != stoppedAgentsKept {
+		t.Fatalf("running %d, stopped %d", running, stopped)
+	}
+	if info, err := os.Stat(s3StatePath(root, testSessionID)); err != nil || info.Size() > 64<<10 {
+		t.Fatalf("state file = %v %v", info, err)
+	}
+	if _, kept := state.Agents["agent-0999"]; !kept {
+		t.Fatal("the most recent stopped subagent was dropped")
+	}
+	if _, kept := state.Agents["agent-0000"]; kept {
+		t.Fatal("the oldest stopped subagent was kept")
 	}
 }

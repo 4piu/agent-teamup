@@ -910,6 +910,9 @@ func (connector *Connector) detachFencedLocked(room Room, cause error) (context.
 	connector.room = nil
 	connector.deliver = nil
 	connector.onboarded = false
+	if errors.Is(cause, localroom.ErrMemberDismissed) {
+		go connector.removeRecords()
+	}
 	if connector.roomStop != nil {
 		close(connector.roomStop)
 		connector.roomStop = nil
@@ -1332,6 +1335,7 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 		router.EnablePush(push)
 	}
 	router.recordRoot = projectRoot
+	go sweepSessionRecords(projectRoot, sessionID, os.Stderr)
 	return router.Run(ctx, input, output)
 }
 

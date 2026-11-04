@@ -20,5 +20,6 @@ func (connector *Connector) leave(ctx context.Context, request *mcp.CallToolRequ
 	if err != nil {
 		return nil, nil, err
 	}
+	connector.removeRecords()
 	return connector.receiptResultWithSettings(ctx, request, room, value, resolveSettings)
 }

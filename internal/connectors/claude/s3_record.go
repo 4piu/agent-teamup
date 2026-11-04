@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 	"unicode/utf8"
 
@@ -151,6 +152,7 @@ func applyS3Event(state *s3State, event s3Event, computed time.Time) (connectorc
 		subagentsChanged = true
 	}
 	if event.AgentID != "" {
+		pruneStoppedAgents(state)
 		// Every other event from inside a subagent describes that subagent.
 		return withSubagents(patch, state, subagentsChanged, computed), nil
 	}
@@ -193,6 +195,7 @@ func applyS3Event(state *s3State, event s3Event, computed time.Time) (connectorc
 			state.BoundaryAt = event.At
 		}
 	}
+	pruneStoppedAgents(state)
 	patch = withSubagents(patch, state, subagentsChanged, computed)
 	if compactionChanged {
 		item := &connectorchat.RuntimeCompaction{ObservedAt: computed, Source: compactionSource}
@@ -208,6 +211,27 @@ func applyS3Event(state *s3State, event s3Event, computed time.Time) (connectorc
 	}
 	patch.Title = title
 	return patch, errors.Join(problems...)
+}
+
+// stoppedAgentsKept is how many stopped subagents the map remembers, so a late
+// event of a stopped subagent still can't revive it; the least recently used
+// are dropped first (connector.md §4.3, R-11).
+const stoppedAgentsKept = 256
+
+func pruneStoppedAgents(state *s3State) {
+	var stopped []string
+	for id, agent := range state.Agents {
+		if !agent.Running {
+			stopped = append(stopped, id)
+		}
+	}
+	if len(stopped) <= stoppedAgentsKept {
+		return
+	}
+	sort.Slice(stopped, func(i, j int) bool { return state.Agents[stopped[i]].At.Before(state.Agents[stopped[j]].At) })
+	for _, id := range stopped[:len(stopped)-stoppedAgentsKept] {
+		delete(state.Agents, id)
+	}
 }
 
 func withSubagents(patch connectorchat.RuntimePatch, state *s3State, changed bool, computed time.Time) connectorchat.RuntimePatch {
