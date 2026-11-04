@@ -55,12 +55,18 @@ func TestCLIFIX2AutocompactWire(t *testing.T) {
 					}
 					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(response))}, nil
 				})}}
-				code, err := runWorkerWithClient(context.Background(), client, "test", c, io.Discard)
+				var out bytes.Buffer
+				code, err := runWorkerWithClient(context.Background(), client, "test", c, &out)
 				wantCode := 0
 				if value == "50000" {
 					wantCode = 1
+					if err == nil || err.Error() != "The auto-compact limit for Codex must be between 100000 and 1000000 tokens." || out.Len() != 0 {
+						t.Fatalf("host refusal: err=%v output=%q", err, out.String())
+					}
+				} else if err != nil {
+					t.Fatal(err)
 				}
-				if err != nil || code != wantCode || calls != 1 {
+				if code != wantCode || calls != 1 {
 					t.Fatalf("code=%d err=%v calls=%d", code, err, calls)
 				}
 			})
