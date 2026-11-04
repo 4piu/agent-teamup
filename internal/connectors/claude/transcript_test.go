@@ -218,3 +218,54 @@ func TestTranscriptInvalidCountersAreRefused(t *testing.T) {
 		}
 	}
 }
+
+// A hook reads only the last transcriptTailWindow bytes: a title or assistant
+// record before the window is not seen, one inside it is, and the window's
+// partial first line is never parsed.
+func TestTranscriptReadIsBoundedToTheTailWindow(t *testing.T) {
+	meta := func(kind, field, text string) string {
+		return `{"type":"` + kind + `","` + field + `":"` + text + `","sessionId":"` + testSessionID + `"}` + "\n"
+	}
+	user := `{"type":"user","uuid":"u1","sessionId":"` + testSessionID + `"}` + "\n"
+	filler := `{"type":"user","uuid":"f","message":{"content":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
+	build := func(head, tail string) string {
+		path := filepath.Join(t.TempDir(), "session.jsonl")
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		file.WriteString(head)
+		for written := 0; written < transcriptTailWindow+len(filler); written += len(filler) {
+			file.WriteString(filler)
+		}
+		file.WriteString(tail)
+		return path
+	}
+	old := meta("custom-title", "customTitle", "Old") + user + transcriptAssistantLine("2026-10-12T02:01:00Z", "old", "main", false) + "\n"
+	path := build(old, user)
+	_, found, title, err := scanTranscript(path, testSessionID)
+	if err != nil || found || title != nil {
+		t.Fatalf("record before the window was read: found %v title %+v err %v", found, title, err)
+	}
+	path = build(old, meta("custom-title", "customTitle", "New")+user+transcriptAssistantLine("2026-10-12T02:03:00Z", "new", "main", false)+"\n")
+	record, found, title, err := scanTranscript(path, testSessionID)
+	if err != nil || !found || record.Message.Model != "new" || title == nil || title.Text != "New" {
+		t.Fatalf("tail records = %+v %v %+v %v", record.Message, found, title, err)
+	}
+	// A record that straddles the window's start is partial and is skipped.
+	straddle := transcriptAssistantLine("2026-10-12T02:01:00Z", "straddle", "main", false)
+	padded := strings.Replace(straddle, `"cwd":"/work"`, `"cwd":"/work","pad":"`+strings.Repeat("y", 2000)+`"`, 1) + "\n"
+	path = filepath.Join(t.TempDir(), "session.jsonl")
+	body := padded + strings.Repeat(filler, (transcriptTailWindow-len(padded)/2)/len(filler))
+	info := int64(len(body)) - transcriptTailWindow
+	if info <= 0 || info >= int64(len(padded)) {
+		t.Fatalf("test layout: window starts at %d of a %d-byte record", info, len(padded))
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if record, found, _, err := scanTranscript(path, testSessionID); err != nil || found {
+		t.Fatalf("partial first line parsed: %+v %v %v", record.Message, found, err)
+	}
+}

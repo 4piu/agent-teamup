@@ -29,10 +29,18 @@ type ownDeliveryPort struct {
 	mu             sync.Mutex
 	busy           bool
 	pending        *ownSubmission
+	// The headers of every hand-over of the batch in flight, and whether any of
+	// them reached the conversation (R-9). lookedUp marks the next Submit as a
+	// replay of the same batch rather than a new one.
+	lineage  []string
+	landed   bool
+	lookedUp bool
+	// changed is closed and replaced whenever the session's busy state changes.
+	changed chan struct{}
 }
 
 func newOwnDeliveryPort(subject, route string, handOver func(context.Context, connectorchat.Prompt) error) *ownDeliveryPort {
-	return &ownDeliveryPort{routeID: localroom.NewRouteID("claude-" + route), subject: subject, route: route, handOver: handOver, receiptTimeout: 60 * time.Second, busy: true}
+	return &ownDeliveryPort{routeID: localroom.NewRouteID("claude-" + route), subject: subject, route: route, handOver: handOver, receiptTimeout: 60 * time.Second, busy: true, changed: make(chan struct{})}
 }
 
 func (p *ownDeliveryPort) RouteID() string                           { return p.routeID }
@@ -51,11 +59,14 @@ func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Pr
 	if err := parent.Err(); err != nil {
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: err}
 	}
-	ctx, cancel := context.WithTimeout(parent, p.receiptTimeout)
-	defer cancel()
 	header, _, _ := strings.Cut(prompt.Text, "\n")
 	pending := &ownSubmission{header: header, accepted: make(chan struct{}, 1)}
 	p.mu.Lock()
+	if !p.lookedUp {
+		p.lineage, p.landed = nil, false
+	}
+	p.lookedUp = false
+	p.lineage = append(p.lineage, header)
 	p.pending = pending
 	p.mu.Unlock()
 	defer func() {
@@ -65,7 +76,10 @@ func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Pr
 		}
 		p.mu.Unlock()
 	}()
-	if err := p.handOver(ctx, prompt); err != nil {
+	handCtx, cancel := context.WithTimeout(parent, p.receiptTimeout)
+	err := p.handOver(handCtx, prompt)
+	cancel()
+	if err != nil {
 		outcome := localroom.DeliveryUncertain
 		var driver *DriverError
 		if errors.As(err, &driver) && driver.DefiniteNoEffect {
@@ -76,17 +90,57 @@ func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Pr
 		}
 		return localroom.DeliveryResult{Outcome: outcome, Err: err}
 	}
-	select {
-	case <-pending.accepted:
-		return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
-	case <-ctx.Done():
-		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
+	return p.awaitReceipt(parent, pending)
+}
+
+// awaitReceipt waits for the hook that shows the app took the prompt. Only
+// time while the session reports idle counts against receiptTimeout; a busy
+// session holds a pasted prompt in its input queue (R-9).
+func (p *ownDeliveryPort) awaitReceipt(ctx context.Context, pending *ownSubmission) localroom.DeliveryResult {
+	remaining := p.receiptTimeout
+	for {
+		p.mu.Lock()
+		busy, changed := p.busy, p.changed
+		p.mu.Unlock()
+		var expired <-chan time.Time
+		started := time.Now()
+		var timer *time.Timer
+		if !busy {
+			timer = time.NewTimer(remaining)
+			expired = timer.C
+		}
+		select {
+		case <-pending.accepted:
+			if timer != nil {
+				timer.Stop()
+			}
+			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
+			return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
+		case <-expired:
+			return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
+		case <-changed:
+			if timer != nil {
+				timer.Stop()
+				remaining -= time.Since(started)
+			}
+		}
 	}
 }
 
-func (*ownDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
-	// Claude offers no restart lookup for a submitted prompt. The shared
-	// actor re-renders uncertainty under a fresh batch ID.
+// Lookup answers accepted when a hook showed a prompt of this batch, also
+// after the wait for that hand-over ended.
+func (p *ownDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.landed {
+		p.lineage, p.landed, p.lookedUp = nil, false, false
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+	}
+	p.lookedUp = true
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
 }
 
@@ -100,17 +154,26 @@ func (p *ownDeliveryPort) observe(input sessionEventInput) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.busy = status.Status != "idle"
-	if input.Event != "user_prompt_submit" || input.Prompt == nil || p.pending == nil {
+	if busy := status.Status != "idle"; busy != p.busy {
+		p.busy = busy
+		close(p.changed)
+		p.changed = make(chan struct{})
+	}
+	if input.Event != "user_prompt_submit" || input.Prompt == nil {
 		return
 	}
 	for _, line := range strings.Split(*input.Prompt, "\n") {
-		if line == p.pending.header {
-			select {
-			case p.pending.accepted <- struct{}{}:
-			default:
+		for _, header := range p.lineage {
+			if line != header {
+				continue
 			}
-			return
+			p.landed = true
+			if p.pending != nil && line == p.pending.header {
+				select {
+				case p.pending.accepted <- struct{}{}:
+				default:
+				}
+			}
 		}
 	}
 }

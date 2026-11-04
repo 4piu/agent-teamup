@@ -80,6 +80,7 @@ func TestOwnPortOutcomesAndReplay(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newOwnDeliveryPort(testSessionID, "socket", func(context.Context, connectorchat.Prompt) error { return tc.err })
 			p.receiptTimeout = time.Millisecond
+			p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 			if got := p.Submit(context.Background(), ownTestPrompt(), false); got.Outcome != tc.want {
 				t.Fatalf("result=%+v", got)
 			}
@@ -113,5 +114,83 @@ func TestOwnPortBusyStateCapacityAndTimeout(t *testing.T) {
 		if p.State().Busy != (route == "socket") {
 			t.Fatalf("busy state %s", route)
 		}
+	}
+}
+
+func TestOwnPortReceiptWaitCountsOnlyIdleTime(t *testing.T) {
+	prompt := ownTestPrompt()
+	p := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
+	p.receiptTimeout = 150 * time.Millisecond
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	result := make(chan localroom.DeliveryResult, 1)
+	go func() { result <- p.Submit(context.Background(), prompt, false) }()
+	time.Sleep(60 * time.Millisecond)
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "pre_tool_use"})
+	// Busy for far longer than the timeout: no answer, no second paste.
+	select {
+	case got := <-result:
+		t.Fatalf("busy session ended the wait: %+v", got)
+	case <-time.After(400 * time.Millisecond):
+	}
+	// Idle again: only the remaining ~90 ms of idle time is left.
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	select {
+	case got := <-result:
+		if got.Outcome != localroom.DeliveryUncertain {
+			t.Fatalf("result = %+v", got)
+		}
+	case <-time.After(130 * time.Millisecond):
+		// 60 ms idle already counted, so it must end well before another 150 ms.
+		t.Fatal("idle time before the busy period did not count")
+	}
+}
+
+func TestOwnPortBusyThenMatchingHookAccepts(t *testing.T) {
+	prompt := ownTestPrompt()
+	p := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
+	p.receiptTimeout = 50 * time.Millisecond
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "pre_tool_use"})
+	result := make(chan localroom.DeliveryResult, 1)
+	go func() { result <- p.Submit(context.Background(), prompt, false) }()
+	time.Sleep(200 * time.Millisecond)
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)})
+	select {
+	case got := <-result:
+		if got.Outcome != localroom.DeliveryAccepted {
+			t.Fatalf("result = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("hook not accepted after a long busy turn")
+	}
+}
+
+func TestOwnPortLateHookOfEarlierHandOverIsAcceptedByLookup(t *testing.T) {
+	first := ownTestPrompt()
+	second := connectorchat.Prompt{BatchID: "bat_00000000000000000000000002", Text: strings.ReplaceAll(first.Text, "0001", "0002")}
+	p := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
+	p.receiptTimeout = time.Millisecond
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	if got := p.Submit(context.Background(), first, false); got.Outcome != localroom.DeliveryUncertain {
+		t.Fatalf("first = %+v", got)
+	}
+	if got := p.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryUncertain {
+		t.Fatalf("lookup before the hook = %+v", got)
+	}
+	if got := p.Submit(context.Background(), second, false); got.Outcome != localroom.DeliveryUncertain {
+		t.Fatalf("second = %+v", got)
+	}
+	// The first paste is submitted by the person after both waits ended.
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(first.Text)})
+	if got := p.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryAccepted {
+		t.Fatalf("lookup after the late hook = %+v", got)
+	}
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	// A new batch starts a new lineage: the old hook no longer counts.
+	third := connectorchat.Prompt{BatchID: "bat_00000000000000000000000003", Text: strings.ReplaceAll(first.Text, "0001", "0003")}
+	if got := p.Submit(context.Background(), third, false); got.Outcome != localroom.DeliveryUncertain {
+		t.Fatalf("third = %+v", got)
+	}
+	if got := p.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryUncertain {
+		t.Fatalf("lookup of a new batch = %+v", got)
 	}
 }

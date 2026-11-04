@@ -25,6 +25,9 @@ import (
 const (
 	transcriptSource    = "claude.transcript"
 	transcriptChunkSize = 64 << 10
+	// transcriptTailWindow bounds a hook's read: only the last 4 MiB of a
+	// transcript are scanned, whatever its size (connector.md §4.3, R-2).
+	transcriptTailWindow = 4 << 20
 )
 
 // transcriptAssistant is the part of a transcript assistant record Teamup reads.
@@ -75,8 +78,9 @@ func scanTranscript(path, sessionID string) (record transcriptAssistant, found b
 	return record, found, titles.result(), err
 }
 
-// scanTranscriptBackward calls visit with each complete line, newest first,
-// until visit returns true or the file's start.
+// scanTranscriptBackward calls visit with each complete line of the last
+// transcriptTailWindow bytes, newest first, until visit returns true or the
+// window's start. A partial first line of the window is never visited.
 func scanTranscriptBackward(path string, visit func(line []byte) bool) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -88,17 +92,15 @@ func scanTranscriptBackward(path string, visit func(line []byte) bool) error {
 		return err
 	}
 	end := info.Size()
+	limit := max(0, end-transcriptTailWindow)
 	// pending holds the bytes after the last newline seen so far: the start
 	// of a line whose beginning is in an earlier chunk.
 	var pending []byte
 	// An unterminated last line is still being written: it is discarded up
 	// to the newline before it, which may lie several chunks back.
 	inPartialTail := false
-	for end > 0 {
-		start := end - transcriptChunkSize
-		if start < 0 {
-			start = 0
-		}
+	for end > limit {
+		start := max(limit, end-transcriptChunkSize)
 		chunk := make([]byte, end-start)
 		if _, err := file.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
 			return err
@@ -121,8 +123,12 @@ func scanTranscriptBackward(path string, visit func(line []byte) bool) error {
 		}
 		for {
 			index := bytes.LastIndexByte(data, '\n')
-			if index < 0 && start > 0 {
+			if index < 0 && start > limit {
 				break // the line continues in an earlier chunk
+			}
+			if index < 0 && limit > 0 {
+				data = nil // its beginning is outside the window
+				break
 			}
 			if visit(data[index+1:]) {
 				return nil
