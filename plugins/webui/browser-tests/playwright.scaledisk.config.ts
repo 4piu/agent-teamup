@@ -8,5 +8,6 @@ export default defineConfig({
   expect: {timeout: 10_000},
   fullyParallel: false,
   workers: 1,
+  preserveOutput: "always",
   use: {browserName: "chromium", viewport: {width: 1280, height: 900}, trace: "retain-on-failure"}
 });
