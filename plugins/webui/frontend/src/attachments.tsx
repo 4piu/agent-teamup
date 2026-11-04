@@ -216,12 +216,17 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
       // Past the limit the rows already passed drop off the start; changing the sort or refreshing reads them again.
       const lastRead = result.attachments.at(-1);
       if (lastRead && result.next_cursor) resume.current.set(lastRead.id, result.next_cursor);
-      const all = more ? [...base!.attachments, ...result.attachments] : result.attachments;
+      // A page read earlier joins what the list holds now (a refresh may have merged a newer first page meanwhile), not the rows
+      // the read started from; the newer totals stay.
+      const held = more ? current.current ?? base! : undefined;
+      const heldIDs = new Set(held?.attachments.map(item => item.id));
+      const all = held ? [...held.attachments, ...result.attachments.filter(item => !heldIDs.has(item.id))] : result.attachments;
       // The scroll position follows the rows it was on when the passed ones drop off the start.
       if (!more) headDropped.current = false;
       if (all.length > attachmentRowLimit) headDropped.current = true;
       if (all.length > attachmentRowLimit) slid.current = slideShift(listRef.current, all.length - attachmentRowLimit);
-      const next = {...result, attachments: all.slice(-attachmentRowLimit)};
+      const totals = held && held !== base ? {total_count: held.total_count, total_bytes: held.total_bytes} : {};
+      const next = {...result, ...totals, attachments: all.slice(-attachmentRowLimit)};
       current.current = next; setPage(next);
     } catch (cause) { if (request === latest.current) setError(attachmentFailure(cause)); }
     finally { if (request === latest.current) { reading.current = false; setBusy(false); } }
