@@ -13,13 +13,17 @@ import (
 
 type restartModelApp struct {
 	nativeActorApp
-	id      string
-	started bool
-	applied bool
+	id        string
+	started   bool
+	applied   bool
+	failStart bool
 }
 
 func (a *restartModelApp) ID() string { return a.id }
 func (a *restartModelApp) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if a.failStart {
+		return nil, errors.New("app start failed")
+	}
 	events, err := a.nativeActorApp.Start(ctx, l)
 	a.mu.Lock()
 	a.started = true
@@ -41,7 +45,7 @@ func (a *restartModelApp) ReadModel(ctx context.Context, s adapter.Subject) (str
 
 func TestHostfixPendingModelStartsBeforeRead(t *testing.T) {
 	for _, id := range []string{"codex-app-server", "opencode-service"} {
-		for _, state := range []string{"applied", "previous", "stopped"} {
+		for _, state := range []string{"applied", "previous", "stopped", "policy-off", "start-failed"} {
 			for _, pending := range []string{"set_model", "read_back"} {
 				t.Run(id+"/"+state+"/"+pending, func(t *testing.T) {
 					ctx := context.Background()
@@ -61,7 +65,7 @@ func TestHostfixPendingModelStartsBeforeRead(t *testing.T) {
 					if err := s.save(ctx, &w, &op); err != nil {
 						t.Fatal(err)
 					}
-					app := &restartModelApp{id: id, applied: state == "applied"}
+					app := &restartModelApp{id: id, applied: state == "applied", failStart: state == "start-failed"}
 					room := &actorRoom{}
 					a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "App", Wait: func(context.Context, time.Duration) error { return nil }})
 					if err != nil {
@@ -69,8 +73,12 @@ func TestHostfixPendingModelStartsBeforeRead(t *testing.T) {
 					}
 					defer a.Close()
 					mustEvent(t, a, ActorEvent{Connected: true})
-					v := mustEvent(t, a, ActorEvent{Startup: &Startup{Purpose: "server_start", RestartPolicy: "last_state"}})
-					if state != "stopped" {
+					policy := "last_state"
+					if state == "policy-off" {
+						policy = "off"
+					}
+					v := mustEvent(t, a, ActorEvent{Startup: &Startup{Purpose: "server_start", RestartPolicy: policy}})
+					if state == "applied" || state == "previous" {
 						if v.Worker.LaunchNonce == nil {
 							t.Fatal("restart did not start app", v)
 						}
@@ -86,7 +94,7 @@ func TestHostfixPendingModelStartsBeforeRead(t *testing.T) {
 					if result.Outcome != want || value(v.Worker.Model) != model || v.OperationID != "" {
 						t.Fatal(result, v)
 					}
-					if state == "stopped" && app.started {
+					if (state == "stopped" || state == "policy-off") && app.started {
 						t.Fatal("started a stopped worker")
 					}
 				})
@@ -135,5 +143,45 @@ func TestHostfixAutocompactUsesLastHostReport(t *testing.T) {
 	}
 	if app.reads != 0 {
 		t.Fatal("native reads", app.reads)
+	}
+}
+
+type rejectedModelApp struct{ nativeActorApp }
+
+func (a *rejectedModelApp) SetModel(ctx context.Context, s adapter.Subject, model string, effort *string) error {
+	if err := a.nativeActorApp.SetModel(ctx, s, model, effort); err != nil {
+		return err
+	}
+	if model == "new" {
+		return errors.New("lost reply after native write")
+	}
+	return nil
+}
+
+func TestHostfixRejectedModelRestoresNativePair(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openActorStore(t)
+	w := sampleWorker()
+	w.State, w.RunSwitch, w.SubState = "running", "run", stringPtr("idle")
+	w.Model, w.Effort = stringPtr("old"), stringPtr("low")
+	if err := s.save(ctx, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	app := &rejectedModelApp{nativeActorApp: nativeActorApp{nativeModel: "old", nativeEffort: stringPtr("low"), models: []adapter.ModelChoice{{Model: "new", Efforts: []string{"high"}}}}}
+	room := &actorRoom{}
+	a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "Claude Code", Wait: func(context.Context, time.Duration) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	c := cmd("change", "change_model")
+	c.Args = json.RawMessage(`{"model":"new","effort":"high"}`)
+	v := mustEvent(t, a, ActorEvent{Command: &c})
+	room.mu.Lock()
+	result := room.results[c.ID]
+	room.mu.Unlock()
+	model, effort, err := app.ReadModel(ctx, a.subject())
+	if err != nil || result.Outcome != "failed" || result.Text != "The app didn't confirm the change." || model != "old" || value(effort) != "low" || value(v.Worker.Model) != "old" || value(v.Worker.Effort) != "low" {
+		t.Fatal(result, v, model, effort, err)
 	}
 }

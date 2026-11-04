@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 )
 
@@ -51,7 +52,13 @@ func (a *Actor) startPending(ctx context.Context, start Startup) error {
 	}
 	nonce, err := a.startApp(ctx, w)
 	if err != nil {
-		return a.loseApp(ctx, err)
+		if e := a.loseApp(ctx, err); e != nil {
+			return e
+		}
+		if a.resumeAfterJoin {
+			return a.failLostModelChange(ctx)
+		}
+		return nil
 	}
 	w.LaunchNonce = &nonce
 	w.State = "starting"
@@ -70,19 +77,64 @@ func (a *Actor) readJoinedModel(ctx context.Context) error {
 		return err
 	}
 	w := cloneWorker(a.worker)
-	w.Model = &model
-	w.Effort = effort
 	if a.resumeAfterJoin {
 		w.State = "running"
-		w.SubState = stringPtr("idle")
+		if w.SubState == nil {
+			w.SubState = stringPtr("idle")
+		}
 		w.Reason = nil
 		w.RecoveringSinceUS = nil
+		op := cloneOperation(*a.operation)
+		if op.Phase == "forward" {
+			var request struct {
+				Model  string
+				Effort *string
+			}
+			if err := json.Unmarshal(op.Args, &request); err != nil {
+				return err
+			}
+			if model == request.Model && equalEffort(effort, request.Effort) {
+				w.Model, w.Effort = &model, effort
+				// Persist the entire confirmed operation before deleting it, so a
+				// second crash cannot leave a native read pending before startup.
+				op.Steps = nil
+				for _, step := range operationSteps["change_model"] {
+					op.Steps = append(op.Steps, journalStep{Step: step, Status: "done"})
+				}
+				op.Commit.State = "committed"
+				if err := a.write(ctx, w, &op); err != nil {
+					return err
+				}
+				a.resumeAfterJoin, a.resuming = false, false
+				return a.complete(ctx, "done", "", nil, false)
+			}
+		}
+		if err := a.write(ctx, w, &op); err != nil {
+			return err
+		}
+		// Claude's uncommitted setting died with its process. Other apps
+		// retain settings, so an interrupted native write must be undone.
+		if a.app.ID() == "claude-stream-json" {
+			return a.failLostModelChange(ctx)
+		}
+		for i := range op.Steps {
+			if op.Steps[i].Step == "set_model" && op.Steps[i].Status == "pending" {
+				op.Steps[i].Status = "done"
+			}
+		}
+		if err := a.write(ctx, w, &op); err != nil {
+			return err
+		}
+		a.resumeAfterJoin, a.resuming = false, false
+		if op.Phase == "undo" {
+			return nil
+		}
+		return a.beginUndo(ctx, "The host restarted during this command.")
 	}
+	w.Model = &model
+	w.Effort = effort
 	if err = a.write(ctx, w, a.operation); err != nil {
 		return err
-	}
-	if a.resumeAfterJoin {
-		return a.failLostModelChange(ctx)
 	}
 	return nil
 }

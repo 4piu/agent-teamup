@@ -48,6 +48,7 @@ type ActorEvent struct {
 	Quota                              []teamup.WorkerQuota
 	Landing                            *Landing
 	Startup                            *Startup
+	CapabilityReport                   *teamup.AdapterCapabilities
 }
 type Landing struct{ Nonce, RequestID, Prompt string }
 type Startup struct {
@@ -171,7 +172,8 @@ type Actor struct {
 	launchedBy string
 	// queued holds the landings the app accepted but hasn't taken into a
 	// turn. Only the actor goroutine touches it.
-	queued map[string]bool
+	queued           map[string]bool
+	autocompactRange *adapter.AutocompactRange
 }
 
 func NewActor(ctx context.Context, s *HostStore, member string, app adapter.Adapter, room HostRoom, options ActorOptions) (*Actor, error) {
@@ -246,12 +248,20 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 	if err == nil {
 		a.operation = &op
 		a.resuming = true
-		a.resumeAfterJoin = app.ID() == "claude-stream-json" && options.StartApp == nil && op.Kind == "change_model" && op.Commit.State != "committed"
+		a.resumeAfterJoin = options.StartApp == nil && op.Kind == "change_model" && op.Commit.State != "committed"
 	}
 	go a.run(actorCtx)
 	return a, nil
 }
 func cloneActorEvent(event ActorEvent) ActorEvent {
+	if event.CapabilityReport != nil {
+		c := *event.CapabilityReport
+		if c.Autocompact != nil {
+			r := *c.Autocompact
+			c.Autocompact = &r
+		}
+		event.CapabilityReport = &c
+	}
 	if event.Command != nil {
 		c := *event.Command
 		c.Args = append(json.RawMessage(nil), c.Args...)
@@ -370,6 +380,12 @@ func (a *Actor) run(ctx context.Context) {
 	}
 }
 func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
+	if c := e.CapabilityReport; c != nil && c.Adapter == a.worker.Adapter {
+		a.autocompactRange = nil
+		if c.Autocompact != nil {
+			a.autocompactRange = &adapter.AutocompactRange{Min: c.Autocompact.Min, Max: c.Autocompact.Max}
+		}
+	}
 	if a.resuming && !a.resumeAfterJoin {
 		if err := a.resume(ctx); err != nil {
 			return err

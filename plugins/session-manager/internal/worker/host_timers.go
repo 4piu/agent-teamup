@@ -112,6 +112,9 @@ func (a *Actor) joinFailed(ctx context.Context) error {
 	if err = a.loseApp(ctx, errors.New(joinFailureText(a.joinBound))); err != nil {
 		return err
 	}
+	if a.resumeAfterJoin {
+		return a.failLostModelChange(ctx)
+	}
 	if action.outcome != "" {
 		return a.complete(ctx, action.outcome, "", nil, false)
 	}

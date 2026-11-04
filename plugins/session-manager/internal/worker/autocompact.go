@@ -55,10 +55,7 @@ func (a *Actor) changeAutocompact(ctx context.Context, c teamup.HostCommand) err
 	if err := json.Unmarshal(c.Args, &args); err != nil {
 		return err
 	}
-	caps, err := a.capabilities(ctx)
-	if err != nil {
-		return err
-	}
+	caps := adapter.Capabilities{Autocompact: a.autocompactRange}
 	limit, err := ValidateAutocompact(caps, a.options.AppName, args.Autocompact)
 	if err != nil {
 		return a.recordRefusal(ctx, c, err.Error())

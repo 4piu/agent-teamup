@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 type limitApp struct{ actorApp }
@@ -29,6 +30,7 @@ func TestChangeAutocompactPreservesRunningLimitAndReplaysOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	mustEvent(t, a, ActorEvent{CapabilityReport: &teamup.AdapterCapabilities{Adapter: w.Adapter, Autocompact: &teamup.AutocompactRange{Min: 100000, Max: 1000000}}})
 	c := cmd("limit-change", "change_autocompact")
 	c.Args = json.RawMessage(`{"autocompact":200000}`)
 	v := mustEvent(t, a, ActorEvent{Command: &c})

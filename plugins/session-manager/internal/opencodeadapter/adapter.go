@@ -16,6 +16,7 @@ import (
 )
 
 var errSignIn = errors.New("OpenCode sign-in is required.")
+var errQuotaExhausted = errors.New("OpenCode quota is used up. Start again after it resets.")
 var errConversationUnavailable = errors.New("The conversation can't be opened. Clear it to start a new one, or remove the worker.")
 var eventOpenTimeout = 10 * time.Second
 var errEventOpen = errors.New("OpenCode's event stream didn't open.")
@@ -300,14 +301,23 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 				return
 			case opencode.EventStarted:
 				kind = adapter.Busy
-			case opencode.EventSucceeded, opencode.EventFailed, opencode.EventInterrupted:
+			case opencode.EventFailed:
+				kind = adapter.Idle
+				if e.ErrorType == "provider.quota" {
+					kind = adapter.Error
+				}
+			case opencode.EventSucceeded, opencode.EventInterrupted:
 				kind = adapter.Idle
 			default:
 				return
 			}
 			a.mu.Lock()
 			a.busy = kind == adapter.Busy
-			publish(adapter.Event{Kind: kind})
+			event := adapter.Event{Kind: kind}
+			if kind == adapter.Error {
+				event.Err = errQuotaExhausted
+			}
+			publish(event)
 			a.mu.Unlock()
 		})
 	}()
@@ -499,6 +509,9 @@ func (a *Adapter) ArchiveSession(context.Context, adapter.Subject) error {
 	return adapter.ErrUnsupported
 }
 func (a *Adapter) Classify(err error) adapter.Class {
+	if errors.Is(err, errQuotaExhausted) {
+		return adapter.QuotaExhausted
+	}
 	if errors.Is(err, errSignIn) {
 		return adapter.AuthRequired
 	}

@@ -17,16 +17,17 @@ import (
 // Native work on one actor never holds a registry lock or another actor's
 // mailbox. The executable uses this registry and the replacement store.
 type Host struct {
-	registryMu  sync.RWMutex
-	bootMembers []string
-	async       bool
-	receipts    []<-chan actorReply
-	store       *HostStore
-	room        HostConnection
-	actors      map[string]*Actor
-	makeActor   func(context.Context, WorkerRecord) (*Actor, error)
-	reserve     func(context.Context, teamup.HostCommand) (WorkerRecord, error)
-	now         func() time.Time
+	registryMu   sync.RWMutex
+	bootMembers  []string
+	async        bool
+	receipts     []<-chan actorReply
+	store        *HostStore
+	room         HostConnection
+	actors       map[string]*Actor
+	makeActor    func(context.Context, WorkerRecord) (*Actor, error)
+	reserve      func(context.Context, teamup.HostCommand) (WorkerRecord, error)
+	now          func() time.Time
+	capabilities map[string]teamup.AdapterCapabilities
 }
 type HostConnection interface {
 	HostRoom
@@ -124,6 +125,13 @@ func (h *Host) Dispatch(ctx context.Context, c teamup.HostCommand) error {
 		h.registryMu.Lock()
 		h.actors[w.MemberID] = a
 		h.registryMu.Unlock()
+		if report, ok := h.capabilities[w.Adapter]; ok {
+			receipt, err := a.post(ctx, ActorEvent{CapabilityReport: &report})
+			if err != nil {
+				return err
+			}
+			h.receipts = append(h.receipts, receipt)
+		}
 	}
 	receipt, err := h.actors[c.MemberID].post(ctx, ActorEvent{Command: &c})
 	if err != nil {
@@ -140,7 +148,33 @@ func (h *Host) Connect(ctx context.Context, capabilities teamup.HostCapabilityRe
 	if err := h.room.PutHostReport(ctx, capabilities); err != nil {
 		return err
 	}
+	if err := h.UpdateCapabilities(ctx, capabilities); err != nil {
+		return err
+	}
 	return h.fetch(ctx, true)
+}
+
+// UpdateCapabilities delivers the last published ranges through each actor's
+// mailbox. Newly reserved actors receive the same report before their command.
+func (h *Host) UpdateCapabilities(ctx context.Context, report teamup.HostCapabilityReport) error {
+	h.capabilities = make(map[string]teamup.AdapterCapabilities, len(report.Adapters))
+	for _, item := range report.Adapters {
+		if item.Autocompact != nil {
+			r := *item.Autocompact
+			item.Autocompact = &r
+		}
+		h.capabilities[item.Adapter] = item
+	}
+	for _, id := range h.memberIDs() {
+		item := h.capabilities[h.actors[id].app.ID()]
+		item.Adapter = h.actors[id].app.ID()
+		receipt, err := h.actors[id].post(ctx, ActorEvent{CapabilityReport: &item})
+		if err != nil {
+			return err
+		}
+		h.receipts = append(h.receipts, receipt)
+	}
+	return nil
 }
 func (h *Host) Fetch(ctx context.Context) error { return h.fetch(ctx, false) }
 func (h *Host) fetch(ctx context.Context, connected bool) error {

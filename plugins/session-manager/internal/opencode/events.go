@@ -33,9 +33,10 @@ type ExecutionEvent struct {
 	Text      string
 	Delivery  string
 	// Error is the failure's message, Reason an interrupt's reason.
-	Error  string
-	Reason string
-	At     time.Time
+	Error     string
+	ErrorType string
+	Reason    string
+	At        time.Time
 }
 
 // WatchExecutions follows the owned server's event stream (`/api/event`) and
@@ -178,6 +179,7 @@ func parseExecutionEvent(raw []byte) (ExecutionEvent, bool) {
 			Message string `json:"message"`
 		}
 		if json.Unmarshal(envelope.Data.Error, &failure) == nil {
+			event.ErrorType = failure.Type
 			event.Error = strings.TrimSpace(failure.Type + ": " + failure.Message)
 		}
 	case "session.execution.interrupted":

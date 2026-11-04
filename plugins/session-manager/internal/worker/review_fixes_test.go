@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"testing"
@@ -110,7 +109,7 @@ func (a *capabilityCheckingApp) ReadModel(context.Context, adapter.Subject) (str
 	return "new", nil, nil
 }
 func TestCommandCapabilityPathsAreBounded(t *testing.T) {
-	for _, kind := range []string{"compact", "stop_task", "change_model", "change_autocompact"} {
+	for _, kind := range []string{"compact", "stop_task", "change_model"} {
 		t.Run(kind, func(t *testing.T) {
 			w := sampleWorker()
 			w.Adapter = "codex-app-server"
@@ -136,9 +135,6 @@ func TestCommandCapabilityPathsAreBounded(t *testing.T) {
 			if kind == "change_model" {
 				c.Args = []byte(`{"model":"new","effort":null}`)
 			}
-			if kind == "change_autocompact" {
-				c.Args = []byte(`{"autocompact":200000}`)
-			}
 			mustEvent(t, a, ActorEvent{Command: &c})
 			room.mu.Lock()
 			result := room.results[c.ID]
@@ -149,31 +145,30 @@ func TestCommandCapabilityPathsAreBounded(t *testing.T) {
 		})
 	}
 }
-func TestActorCommandCapabilityExpiryReleasesActor(t *testing.T) {
+func TestAutocompactWithoutReportRefusesWithoutNativeRead(t *testing.T) {
 	w := sampleWorker()
 	w.Adapter = "codex-app-server"
 	s, _ := openActorStore(t)
 	if err := s.save(context.Background(), &w, nil); err != nil {
 		t.Fatal(err)
 	}
-	a, err := NewActor(context.Background(), s, w.MemberID, &capabilityCheckingApp{t: t, stall: true}, &actorRoom{}, ActorOptions{AppName: "Codex"})
+	room := &actorRoom{}
+	a, err := NewActor(context.Background(), s, w.MemberID, &capabilityCheckingApp{t: t, stall: true}, room, ActorOptions{AppName: "Codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
 	c := cmd("stalled-limit", "change_autocompact")
 	c.Args = []byte(`{"autocompact":200000}`)
-	started := time.Now()
-	_, err = a.Handle(context.Background(), ActorEvent{Command: &c})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("stalled lookup: %v", err)
-	}
-	if elapsed := time.Since(started); elapsed > 17*time.Second {
-		t.Fatalf("read exceeded bound: %s", elapsed)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if _, err := a.Handle(ctx, ActorEvent{Connected: true}); err != nil {
-		t.Fatalf("actor still blocked: %v", err)
+	if _, err := a.Handle(ctx, ActorEvent{Command: &c}); err != nil {
+		t.Fatalf("command made a native read: %v", err)
+	}
+	room.mu.Lock()
+	result := room.results[c.ID]
+	room.mu.Unlock()
+	if result.Outcome != "refused" || result.Text != "Codex doesn't let Teamup set when it compacts." {
+		t.Fatal(result)
 	}
 }

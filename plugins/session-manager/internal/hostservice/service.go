@@ -305,6 +305,9 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	configurationPending, capabilityReportPending := false, false
 	publishCapabilities := func() {
 		e := room.PutHostReport(ctx, caps)
+		if e == nil {
+			e = host.UpdateCapabilities(ctx, caps)
+		}
 		capabilityReportPending = e != nil
 		if e != nil {
 			log.Printf("Host capability report failed: %v", e)
