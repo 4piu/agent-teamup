@@ -173,7 +173,7 @@ func TestA4PruningAfterStart(t *testing.T) {
 	f.up()
 	op := f.operator()
 	oldest := f.do(http.MethodGet, "/v1/messages?limit=1&order=asc", op, nil)
-	if oldest.Status != http.StatusOK || !strings.Contains(oldest.text(), "msg_00000000000000000000000001") {
+	if oldest.Status != http.StatusOK || !strings.Contains(oldest.text(), "msg_"+hex26(1)) {
 		t.Errorf("history does not return the oldest message: %d %.200s", oldest.Status, oldest.text())
 	}
 	search := f.do(http.MethodGet, "/v1/messages?q=topic&limit=1", op, nil)
@@ -212,6 +212,7 @@ func TestA5SendsDuringPruningPass(t *testing.T) {
 			}(w)
 		}
 		wg.Wait()
+		f.down() // both runs copy one room ID: the first must be gone before the second starts
 		after := f.dbQueryInt(`SELECT count(*) FROM durable_events`)
 		return p95(lat), before - after
 	}
@@ -243,7 +244,7 @@ func TestA6ReplayDuringPruning(t *testing.T) {
 	f.waitFor(2*time.Minute, func() bool {
 		return stream.count("durable.event") >= 1 || strings.Contains(stream.text(), "live.snapshot")
 	}, "the first replayed frame")
-	time.Sleep(15 * time.Second)
+	f.waitFor(2*time.Minute, func() bool { return stream.count("durable.event") >= 4000 }, "4,000 replayed events")
 	stream.stop()
 	text := stream.text()
 	if strings.Contains(text, "cursor_reset") {
@@ -400,6 +401,17 @@ func TestA8InstructionsAfterLongAbsence(t *testing.T) {
 	if chID == "" {
 		chID = created.ID
 	}
+	var chDoc struct {
+		Channel struct {
+			Revision int64 `json:"revision"`
+		} `json:"channel"`
+		Revision int64 `json:"revision"`
+	}
+	f.do(http.MethodGet, "/v1/channels/"+chID, op, nil).decode(t, &chDoc)
+	chRev := chDoc.Channel.Revision + chDoc.Revision
+	if r := f.do(http.MethodPut, "/v1/channels/"+chID+"/cohort", op, map[string]any{"expected_revision": chRev, "member_ids": []string{agent}}); r.Status >= 300 {
+		t.Fatalf("fixture precondition: channel cohort: %d %s", r.Status, r.Body)
+	}
 	if r := f.do(http.MethodPut, "/v1/channels/"+chID+"/instructions", op, map[string]any{"expected_revision": f.instructionRevision(op, "/v1/channels/"+chID+"/instructions"), "text": "A8 channel instruction"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: channel instruction: %d %s", r.Status, r.Body)
 	}
@@ -484,24 +496,30 @@ func TestA10IdempotencyWindow(t *testing.T) {
 		_ = json.Unmarshal(r.Body, &out)
 		return out.Message.ID, out.Replayed, r.Status
 	}
-	react := func(key string, emoji string, msg string) (replayed bool, status int) {
+	// a reaction answers {changed, reactions_sequence}: the first request
+	// changes the state; the same key again returns that first answer; a new
+	// request for a reaction already there changes nothing
+	type reacted struct {
+		Changed bool  `json:"changed"`
+		Seq     int64 `json:"reactions_sequence"`
+	}
+	react := func(key string, emoji string, msg string) (out reacted, status int) {
 		r := f.doKey(http.MethodPost, "/v1/messages/"+msg+"/reactions", conn.Handle, map[string]any{"emoji": emoji}, key)
-		var out struct {
-			Replayed bool `json:"idempotency_replayed"`
-		}
 		_ = json.Unmarshal(r.Body, &out)
-		return out.Replayed, r.Status
+		return out, r.Status
 	}
 	m1, _, s1 := send("sr-a10-recent", "recent")
 	m2, _, s2 := send("sr-a10-old", "old")
 	if s1 != http.StatusCreated || s2 != http.StatusCreated {
 		t.Fatalf("fixture precondition: sends %d %d", s1, s2)
 	}
-	if _, s := react("sr-a10-r-recent", "👍", m1); s >= 300 {
-		t.Fatalf("fixture precondition: reaction %d", s)
+	firstRecent, s := react("sr-a10-r-recent", "👍", m1)
+	if s >= 300 || !firstRecent.Changed {
+		t.Fatalf("fixture precondition: reaction %d %+v", s, firstRecent)
 	}
-	if _, s := react("sr-a10-r-old", "🎉", m1); s >= 300 {
-		t.Fatalf("fixture precondition: reaction %d", s)
+	firstOld, s := react("sr-a10-r-old", "🎉", m1)
+	if s >= 300 || !firstOld.Changed {
+		t.Fatalf("fixture precondition: reaction %d %+v", s, firstOld)
 	}
 	f.down()
 	db := f.openDB("rwc")
@@ -532,11 +550,11 @@ func TestA10IdempotencyWindow(t *testing.T) {
 	if status != http.StatusCreated || replayed || fresh == m2 || fresh == "" {
 		t.Errorf("25 hour old key: want a new message, got %s (first %s) replayed=%v status %d", fresh, m2, replayed, status)
 	}
-	if rep, s := react("sr-a10-r-recent", "👍", m1); s >= 300 || !rep {
-		t.Errorf("1 hour old reaction key: want replayed, got replayed=%v status %d", rep, s)
+	if got, s := react("sr-a10-r-recent", "👍", m1); s >= 300 || got != firstRecent {
+		t.Errorf("1 hour old reaction key: want the first answer %+v again, got %+v (status %d)", firstRecent, got, s)
 	}
-	if rep, s := react("sr-a10-r-old", "🎉", m1); s >= 300 || rep {
-		t.Errorf("25 hour old reaction key: want a new request, got replayed=%v status %d", rep, s)
+	if got, s := react("sr-a10-r-old", "🎉", m1); s >= 300 || got.Changed {
+		t.Errorf("25 hour old reaction key: want a new request (the reaction is already there, changed false), got %+v (status %d)", got, s)
 	}
 }
 
@@ -733,7 +751,7 @@ func TestA14Attachments(t *testing.T) {
 		if orphans {
 			dir := f.attachmentsDir()
 			for i := 0; i < 3; i++ {
-				writeSparse(t, dir+fmt.Sprintf("/att_%026x", 900000000+i), 10)
+				writeSparse(t, dir+"/att_"+hex26(int64(900000000+i)), 10)
 			}
 			removed := 0
 			db := f.openDB("ro")
@@ -776,7 +794,7 @@ func TestA14Attachments(t *testing.T) {
 	within(t, "attachments, size, first page", bigSize, smallSize, 2)
 	var orphanLeft int
 	for i := 0; i < 3; i++ {
-		if fileExists(f.attachmentsDir() + fmt.Sprintf("/att_%026x", 900000000+i)) {
+		if fileExists(f.attachmentsDir() + "/att_" + hex26(int64(900000000+i))) {
 			orphanLeft++
 		}
 	}
@@ -803,6 +821,9 @@ func TestA15Settings(t *testing.T) {
 			t.Errorf("`teamup config show` lacks the line:\n%s\n--- got:\n%s", want, shown)
 		}
 	}
+	// control: how an existing setting is refused out of range
+	cout, cerr, ccode := f.run("config", "set", "excerpt_bytes", "1")
+	t.Logf("control: config set excerpt_bytes 1 -> exit %d stdout %q stderr %q", ccode, cout, cerr)
 	for _, k := range []struct {
 		key      string
 		min, max int64
@@ -810,8 +831,8 @@ func TestA15Settings(t *testing.T) {
 		before := f.must("config", "show")
 		for _, bad := range []int64{k.min - 1, k.max + 1} {
 			out, errOut, code := f.run("config", "set", k.key, fmt.Sprint(bad))
-			if code == 0 || !strings.Contains(out+errOut, "settings.json: "+k.key+":") {
-				t.Errorf("%s=%d: want a refusal with a `settings.json: %s: <reason>` line, got exit %d:\n%s%s", k.key, bad, k.key, code, out, errOut)
+			if code == 0 || !strings.Contains(errOut, "Nothing written.") {
+				t.Errorf("%s=%d: want a refusal like an existing setting's (exit non-zero, \"Nothing written.\"), got exit %d:\n%s%s", k.key, bad, code, out, errOut)
 			}
 		}
 		if after := f.must("config", "show"); after != before {

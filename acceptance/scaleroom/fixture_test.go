@@ -16,6 +16,7 @@ package scaleroom
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base32"
 	"encoding/hex"
 	"fmt"
 	"math/rand"
@@ -60,7 +61,16 @@ func envInt(name string, def int) int {
 	return def
 }
 
-func hex26(n int64) string { return fmt.Sprintf("%026x", n) }
+// hex26 is the 26-character canonical Crockford encoding of 128 bits whose
+// low 64 bits are n (the encoding the room's ID check accepts: the last
+// character's two low bits are padding).
+func hex26(n int64) string {
+	var raw [16]byte
+	for i := 0; i < 8; i++ {
+		raw[15-i] = byte(uint64(n) >> (8 * i))
+	}
+	return strings.ToLower(base32.NewEncoding("0123456789ABCDEFGHJKMNPQRSTVWXYZ").WithPadding(base32.NoPadding).EncodeToString(raw[:]))
+}
 
 // room is a restored copy of a template: a project whose database already
 // holds the history. Members and channels are listed for the cases.
@@ -117,7 +127,7 @@ func templateRoot() string { return filepath.Join(scratchParent(), "templates") 
 func scaleRoom(t *testing.T, sc scale) (*fixture, roomInfo) {
 	t.Helper()
 	sum, _ := sha256File2(binary)
-	key := fmt.Sprintf("%s-%d-%d", sum[:12], sc.Messages, sc.Attachments)
+	key := fmt.Sprintf("v3-%s-%d-%d", sum[:12], sc.Messages, sc.Attachments)
 	dir := filepath.Join(templateRoot(), key)
 	if _, err := os.Stat(filepath.Join(dir, "done")); err != nil {
 		buildTemplate(t, sc, dir)
@@ -255,6 +265,11 @@ func buildTemplate(t *testing.T, sc scale, dir string) {
 	startUS := nowUS - int64(60*day/time.Microsecond)
 	spanUS := nowUS - startUS - int64(time.Hour/time.Microsecond)
 	attList := &strings.Builder{}
+	// the set-up events come first in the log, so they are the oldest: a log's
+	// times rise with its sequence
+	if _, err := db.Exec(`UPDATE durable_events SET committed_at_us = ? + sequence WHERE sequence < ?`, startUS-int64(time.Hour/time.Microsecond), seq); err != nil {
+		t.Fatal(err)
+	}
 
 	tx, err := db.Begin()
 	if err != nil {
