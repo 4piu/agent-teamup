@@ -41,6 +41,38 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   const [unseen, setUnseen] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [atBottomView, setAtBottomView] = useState(true);
+  const scrollIntent = useRef(false);
+  const intentBinding = useRef<{element: HTMLElement; dispose: () => void}>(undefined);
+  useEffect(() => () => intentBinding.current?.dispose(), []);
+  useLayoutEffect(() => {
+    const element = scrollerRef.current;
+    if (intentBinding.current?.element === element) return;
+    intentBinding.current?.dispose();
+    intentBinding.current = undefined;
+    scrollIntent.current = false;
+    if (!element) return;
+    const arm = () => { scrollIntent.current = true; };
+    const reset = () => { scrollIntent.current = false; };
+    const key = (event: KeyboardEvent) => { if (scrollKeys.has(event.key) && !inTextField(event.target)) arm(); };
+    const pointer = (event: PointerEvent) => {
+      if (event.button === 0 && event.clientX >= element.getBoundingClientRect().left + element.clientWidth) arm();
+    };
+    element.addEventListener("wheel", arm, {passive: true});
+    element.addEventListener("touchmove", arm, {passive: true});
+    element.addEventListener("keydown", key);
+    element.addEventListener("pointerdown", pointer);
+    element.addEventListener("scrollend", reset);
+    window.addEventListener("pointerup", reset);
+    window.addEventListener("keyup", reset);
+    window.addEventListener("blur", reset);
+    intentBinding.current = {element, dispose: () => {
+      element.removeEventListener("wheel", arm);element.removeEventListener("touchmove", arm);
+      element.removeEventListener("keydown", key);element.removeEventListener("pointerdown", pointer);
+      element.removeEventListener("scrollend", reset);window.removeEventListener("pointerup", reset);
+      window.removeEventListener("keyup", reset);window.removeEventListener("blur", reset);
+    }};
+  });
+  useLayoutEffect(() => { scrollIntent.current = false; }, [channelID]);
 
   const scrollToBottom = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -158,10 +190,17 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   const onScroll = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
+    const before = previous.current;
+    const resized = scroller.scrollHeight !== before.scrollHeight || scroller.clientHeight !== before.clientHeight;
+    // Browser anchoring and late row/composer layout can emit scroll before
+    // ResizeObserver repairs it. Keep a following reader following in that
+    // event too; an actual gesture, or a stable-size programmatic scroll,
+    // still enters browsing immediately.
+    if (!scrollIntent.current && resized && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack) scrollToBottom();
     recordPosition(Math.abs(scroller.scrollTop - previous.current.scrollTop) > 1);
     previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
     if (atBottom.current) setUnseen(0);
-  }, [recordPosition]);
+  }, [recordPosition, scrollToBottom]);
 
   const jumpToLatest = useCallback(() => {
     atBottom.current = true;
