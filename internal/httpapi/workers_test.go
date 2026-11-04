@@ -214,3 +214,39 @@ func TestHTTPOpenWorkerCommandsContract(t *testing.T) {
 		t.Fatalf("closed: %d %s", response.Code, response.Body)
 	}
 }
+
+func TestHTTPHostCandidatesRefreshAnswers(t *testing.T) {
+	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	_, directory := installHTTPWorkerHost(t, fixture)
+	operator, _ := bootstrapOperator(t, fixture, true)
+	path := "/v1/hosts/" + directory.info.ServiceID + "/candidates:refresh"
+	agentResponse := fixture.joinAndBootstrap(`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"refresher","display_name":"Refresher"}`)
+	var agent struct {
+		SessionHandle string `json:"session_handle"`
+	}
+	decodeResponse(t, agentResponse, &agent)
+	response := fixture.request(http.MethodPost, path+"?x=1", `{"a":1}`, agent.SessionHandle, nil)
+	if response.Code != 403 || !strings.Contains(response.Body.String(), "You can't control this worker.") {
+		t.Fatalf("non-controller: %d %s", response.Code, response.Body)
+	}
+	for _, c := range []struct{ query, body, message string }{{"?x=1", "", "query is invalid"}, {"", `{}`, "body is invalid"}} {
+		response = fixture.request(http.MethodPost, path+c.query, c.body, operator, nil)
+		if response.Code != 400 || !strings.Contains(response.Body.String(), c.message) {
+			t.Fatalf("%q %q: %d %s", c.query, c.body, response.Code, response.Body)
+		}
+	}
+	response = fixture.request(http.MethodPost, path, "", operator, nil)
+	if response.Code != 204 || response.Body.Len() != 0 {
+		t.Fatalf("refresh: %d %s", response.Code, response.Body)
+	}
+	unknown := "svc_1111111111111111111111111b"
+	response = fixture.request(http.MethodPost, "/v1/hosts/"+unknown+"/candidates:refresh", "", operator, nil)
+	if response.Code != 409 || !strings.Contains(response.Body.String(), `"code":"host_not_connected"`) || !strings.Contains(response.Body.String(), "The host "+unknown+" isn't connected.") {
+		t.Fatalf("unknown host: %d %s", response.Code, response.Body)
+	}
+	directory.connected = false
+	response = fixture.request(http.MethodPost, path, "", operator, nil)
+	if response.Code != 409 || !strings.Contains(response.Body.String(), "The host Fixture host isn't connected.") {
+		t.Fatalf("disconnected: %d %s", response.Code, response.Body)
+	}
+}

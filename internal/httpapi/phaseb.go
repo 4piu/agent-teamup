@@ -548,5 +548,5 @@ func viewerFromSession(s session.Session) chat.EventViewer {
 	case session.RoleService:
 		kind = chat.ViewerService
 	}
-	return chat.EventViewer{MemberID: s.ActingMemberID, Kind: kind}
+	return chat.EventViewer{MemberID: s.ActingMemberID, ServiceID: s.ActingServiceID, Kind: kind}
 }

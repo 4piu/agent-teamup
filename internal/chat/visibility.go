@@ -50,7 +50,7 @@ func viewerFromActor(actor Actor) EventViewer {
 	if actor.Role == "service" {
 		kind = ViewerService
 	}
-	return EventViewer{MemberID: actor.MemberID, Kind: kind}
+	return EventViewer{MemberID: actor.MemberID, ServiceID: actor.ServiceID, Kind: kind}
 }
 
 // Private channels cannot be administered by a room member or service.

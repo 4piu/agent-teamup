@@ -258,6 +258,9 @@ func (v EventViewer) sees(event PublicDurableEvent) bool {
 	if strings.HasPrefix(event.EventType, "service.command.") {
 		return v.Kind != ViewerAgent
 	}
+	if event.EventType == "host.candidates_requested" {
+		return v.Kind == ViewerService && v.ServiceID != "" && v.ServiceID == event.TargetServiceID
+	}
 	if v.Kind == ViewerService {
 		return visibleToService(event)
 	}

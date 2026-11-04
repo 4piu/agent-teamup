@@ -60,3 +60,22 @@ func TestP6ServiceEventsReachPeopleAndServices(t *testing.T) {
 		}
 	}
 }
+
+func TestHostCandidatesRequestedReachesOnlyItsHost(t *testing.T) {
+	host, other := "svc_00000000000000000000000000", "svc_10000000000000000000000000"
+	event, ok := projectPublicEvent(storedPublicEvent{source: "event", sequence: 1, schemaVersion: 1, eventType: "host.candidates_requested", actorRole: "system", entityType: "host", entityID: host, committedAtUS: 1, targetServiceID: sql.NullString{String: host, Valid: true}})
+	if !ok {
+		t.Fatal("event filtered")
+	}
+	for viewer, want := range map[EventViewer]bool{
+		{Kind: ViewerService, ServiceID: host}:  true,
+		{Kind: ViewerService, ServiceID: other}: false,
+		{Kind: ViewerService}:                   false,
+		{Kind: ViewerPerson}:                    false,
+		{Kind: ViewerAgent, MemberID: "mem_1"}:  false,
+	} {
+		if got := viewer.sees(event); got != want {
+			t.Errorf("%+v sees=%v, want %v", viewer, got, want)
+		}
+	}
+}

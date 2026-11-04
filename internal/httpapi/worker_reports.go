@@ -148,3 +148,45 @@ func (server *Server) listHosts(writer http.ResponseWriter, request *http.Reques
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"hosts": hosts})
 }
+
+// refreshHostCandidates asks a connected host to read its conversation lists
+// now (SCALEHOST R-7).
+func (server *Server) refreshHostCandidates(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if !server.workerCaller(writer, request, actor, false) {
+		return
+	}
+	if !workerNoQuery(writer, request) {
+		return
+	}
+	if request.ContentLength > 0 || request.ContentLength < 0 && !emptyBody(request) {
+		workerBodyError(writer, errors.New("body"))
+		return
+	}
+	hostID := request.PathValue("host_id")
+	name, connected := hostID, false
+	if server.hostDirectory != nil {
+		for _, info := range server.hostDirectory.ConnectedHosts() {
+			if info.ServiceID == hostID {
+				connected = true
+			}
+		}
+		if info, ok := server.hostDirectory.Host(hostID); ok {
+			name = info.DisplayName
+		}
+	}
+	if err := server.repository.RequestHostCandidates(request.Context(), actor, hostID, name, connected); err != nil {
+		writeWorkerError(writer, err)
+		return
+	}
+	writer.WriteHeader(http.StatusNoContent)
+}
+
+func emptyBody(request *http.Request) bool {
+	var one [1]byte
+	if request.Body == nil {
+		return true
+	}
+	n, _ := request.Body.Read(one[:])
+	return n == 0
+}

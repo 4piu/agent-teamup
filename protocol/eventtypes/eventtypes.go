@@ -29,6 +29,7 @@ var public = map[string]Resource{
 	"channel.instructions.updated":    {Type: "channel", IDPrefix: "chn"},
 	"channel.updated":                 {Type: "channel", IDPrefix: "chn"},
 	"config.changed":                  {Type: "room", IDPrefix: "prj"},
+	"host.candidates_requested":       {Type: "host", IDPrefix: "svc"},
 	"host.updated":                    {Type: "host", IDPrefix: "svc"},
 	"member.created":                  {Type: "member", IDPrefix: "mem"},
 	"member.dismissed":                {Type: "member", IDPrefix: "mem"},

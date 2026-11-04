@@ -453,7 +453,9 @@ const (
 
 type EventViewer struct {
 	MemberID string
-	Kind     ViewerKind
+	// ServiceID is the calling service when Kind is ViewerService.
+	ServiceID string
+	Kind      ViewerKind
 }
 
 // MemberRevision names a member and the effective settings revision it is told.
