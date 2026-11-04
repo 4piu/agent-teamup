@@ -132,6 +132,58 @@ const page = (sequence: number, hasMore = false, next?: number): MessagePage => 
 const inbox = (patch: Partial<InboxPage> = {}): InboxPage => ({messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0, ...patch});
 const settle = async () => { for (let index = 0; index < 12; index++) await Promise.resolve(); };
 
+describe("PAGESCALE bounded conversations and incremental inbox", () => {
+  const range = (first: number, last: number, more = false): MessagePage => ({
+    messages: Array.from({length: last - first + 1}, (_, i) => page(first + i).messages[0]),
+    has_more: more, next_at_or_before_sequence: more ? first - 1 : undefined
+  });
+  it("bounds live history while retaining unchanged row objects and an older reload cursor", async () => {
+    const transport = new FakeTransport(); transport.responses = [snapshot(300), range(1, 300)];
+    const controller = new RoomController(transport); await controller.start();
+    const retained = controller.current().messages[39];
+    const source = transport.sources[0]; source.onopen?.(); source.emit("live.snapshot", live());
+    for (let sequence = 301; sequence <= 330; sequence++) {
+      transport.messageReads.set(`msg_${sequence}`, [page(sequence).messages[0]]);
+      source.emit("durable.event", {sequence, event_type:"message.accepted", resource_type:"message", resource_id:`msg_${sequence}`});
+    }
+    transport.runTimer(transport.timers.length - 1); await settle();
+    expect(controller.current().messages).toHaveLength(300);
+    expect(controller.current().messages[0].accepted_sequence).toBe(31);
+    expect(controller.current().hasMore).toBe(true);
+    expect(controller.current().olderCursor).toBe(30);
+    // An existing row outside the dropped prefix keeps its identity.
+    expect(controller.current().messages.find(m => m.id === "msg_40")).toBe(retained);
+    controller.stop();
+  });
+  it("older browsing drops the far end, then loads newer oldest-first without exceeding the window", async () => {
+    const transport = new FakeTransport(); transport.responses = [snapshot(400), range(101, 400, true), range(61, 100, true)];
+    const controller = new RoomController(transport); await controller.start(); await controller.loadOlder();
+    expect(controller.current().messages).toHaveLength(300);
+    expect(controller.current().messages.at(-1)?.accepted_sequence).toBe(360);
+    expect(controller.current()).toMatchObject({hasNewer:true});
+    transport.responses.push(range(361, 400));
+    await controller.loadNewer();
+    expect(transport.requests.at(-1)).toBe("/api/v1/messages?channel_id=chn_global&after_sequence=360&limit=40");
+    expect(controller.current().messages.map(m => m.accepted_sequence)).toEqual(range(101,400).messages.map(m => m.accepted_sequence));
+    expect(controller.current()).toMatchObject({hasNewer:false});
+    controller.stop();
+  });
+  it("adds addressed announcements and removes own Seen without rescanning the inbox", async () => {
+    const transport = new FakeTransport(); transport.responses = [snapshot(1), range(1,1)];
+    const controller = new RoomController(transport); await controller.start(); await settle();
+    const source = transport.sources[0]; source.onopen?.(); source.emit("live.snapshot",live());
+    const unread = {...page(2).messages[0], recipient_member_ids:["mem_human"], read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+    transport.messageReads.set("msg_2",[unread]);
+    source.emit("durable.event",{sequence:2,event_type:"message.accepted",resource_type:"message",resource_id:"msg_2"});
+    transport.runTimer(transport.timers.length-1); await settle();
+    expect(controller.current().inbox).toMatchObject({unreadTotal:1,byChannel:{chn_global:1},firstUnread:{chn_global:{id:"msg_2",sequence:2}}});
+    await controller.markPresentedSeen(["msg_2"]); await settle();
+    expect(controller.current().inbox?.unreadTotal).toBe(0);
+    expect(transport.requests.filter(path=>path.includes("/inbox?"))).toHaveLength(1);
+    controller.stop();
+  });
+});
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
