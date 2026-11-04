@@ -96,13 +96,13 @@ func TestSCALEHOSTA4ActualCodexConversationAppearsInOpenDialog(t *testing.T) {
 		res := f.do(http.MethodGet, "/v1/hosts", r.owner, nil)
 		return res.Status == 200 && strings.Contains(string(res.Body), "codex-app-server")
 	}, "Codex host before native creation")
-	native := r.native(r.work)
+	native := r.native(r.f.project)
 	var created struct {
 		Thread struct {
 			ID string `json:"id"`
 		} `json:"thread"`
 	}
-	result := native.call("thread/start", map[string]any{"cwd": r.work, "approvalPolicy": "never", "sandbox": "read-only"})
+	result := native.call("thread/start", map[string]any{"cwd": r.f.project, "approvalPolicy": "never", "sandbox": "read-only"})
 	if e := json.Unmarshal([]byte(result), &created); e != nil || created.Thread.ID == "" {
 		t.Fatalf("fixture create native conversation: %s", result)
 	}
