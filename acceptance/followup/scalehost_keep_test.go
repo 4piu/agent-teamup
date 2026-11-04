@@ -63,7 +63,7 @@ func TestSCALEHOSTA8ClearKeepsOtherAppsConversations(t *testing.T) {
 			r.f.down()
 			if member != "" {
 				var current string
-				if db.QueryRow("SELECT connector_subject_value FROM agent_members WHERE member_id=?", member).Scan(&current) == nil {
+				if db.QueryRow("SELECT connector_subject_value FROM agent_members WHERE member_id=?", member).Scan(&current) == nil && p62bSubjectRE.MatchString(current) {
 					owned[current] = true
 				}
 			}
@@ -81,10 +81,16 @@ func TestSCALEHOSTA8ClearKeepsOtherAppsConversations(t *testing.T) {
 			}
 		})
 		app := r.adapters()["claude-stream-json"]
-		model := app.DefaultModel
-		if model == "" {
-			t.Fatal("fixture Claude capability unavailable")
+		if len(app.Models) == 0 {
+			t.Fatal("fixture Claude offers no models")
 		}
+		model := app.Models[0].Model
+		for _, offered := range app.Models {
+			if offered.Model == app.DefaultModel {
+				model = offered.Model
+			}
+		}
+		t.Logf("fixture chooses listed Claude model %q (default %q)", model, app.DefaultModel)
 		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "scale-keep-claude", "args": map[string]any{"host": r.hostID, "template": "claude-worker", "folder": r.work, "model": model, "effort": nil, "display_name": "scale-keep-claude", "description": "", "autocompact": "auto"}})
 		var c struct {
 			MemberID string `json:"member_id"`
