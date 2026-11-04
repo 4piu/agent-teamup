@@ -1,0 +1,25 @@
+#!/usr/bin/python3
+# Observe actual host file reads, without retaining transcript contents.
+import os,sys,pathlib,subprocess,threading,re,json,time,signal
+base=pathlib.Path(__file__).resolve().parent
+rd,wr=os.pipe();bootstrap=int(os.environ.get('TEAMUP_BOOTSTRAP_FD','3'))
+cmd=[STRACE,'--kill-on-exit','-f','-b','execve','-ttt','-qq','-yy','-s','0','-e','trace=read,pread64','-o','/proc/self/fd/'+str(wr),str(base/'teamup-session-manager.real'),*sys.argv[1:]]
+p=subprocess.Popen(cmd,pass_fds=(bootstrap,wr));os.close(wr)
+for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda signum,frame:p.send_signal(signum))
+output=pathlib.Path(OUTPUT).parent/'file-reads.jsonl'
+def observe():
+ pending={}
+ with os.fdopen(rd,errors='replace') as lines,output.open('a',buffering=1) as out:
+  for line in lines:
+   m=re.match(r'(\d+)\s+(\d+\.\d+)\s+(.*)',line)
+   if not m:continue
+   pid,stamp,body=m.groups();start=re.match(r'(?:read|pread64)\(\d+<([^>]+)>',body)
+   if start:
+    path=start.group(1)
+    if '<unfinished ...>' in body:pending[pid]=path;continue
+   elif re.match(r'<\.\.\. (?:read|pread64) resumed>',body):path=pending.pop(pid,'')
+   else:continue
+   n=re.search(r'= (\d+)',body)
+   if n and '/claude/projects/' in path and path.endswith('.jsonl'):
+    out.write(json.dumps({'at_us':int(float(stamp)*1e6),'path':path,'bytes':int(n.group(1))})+'\n')
+t=threading.Thread(target=observe,daemon=True);t.start();rc=p.wait();t.join(timeout=3);sys.exit(rc)

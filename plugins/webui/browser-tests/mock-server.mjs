@@ -838,6 +838,23 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   }
   if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins:workerRoom?.plugins ?? []});
   if (request.method === "GET" && path === "/api/v1/hosts") return json(response, {hosts:workerRoom?.hosts ?? []});
+  // SCALEHOST R-7: the browser asks the connected host for fresh candidates.
+  // Reading/reporting a changed list is a later host action (/test/hosts), not
+  // a side effect fabricated by this room route.
+  const candidateRefresh = path.match(/^\/api\/v1\/hosts\/([^/]+)\/candidates:refresh$/);
+  if (request.method === "POST" && candidateRefresh) {
+    if (!["operator", "coordinator"].includes(snapshot.caller?.role))
+      return workerError(response, "forbidden", "You can't control this worker.", 403);
+    const chunks = []; for await (const chunk of request) chunks.push(chunk);
+    if (Buffer.concat(chunks).length) return workerError(response, "invalid_request", "body is invalid", 400);
+    if ([...url.searchParams].length) return workerError(response, "invalid_request", "query is invalid", 400);
+    const hostID = candidateRefresh[1], host = workerRoom?.hosts?.find(item => item.host_id === hostID);
+    if (!host) return workerError(response, "host_not_connected", `The host ${hostID} isn't connected.`, 409);
+    // This hint belongs only on the host service stream, which this browser
+    // fixture does not implement. Never emit it into roomStreams.
+    response.writeHead(204, securityHeaders); return response.end();
+  }
+
   if (request.method === "GET" && path === "/api/v1/workers/open-commands") {
     commandRequestCount++;
     return workerCommandPage(response,url);

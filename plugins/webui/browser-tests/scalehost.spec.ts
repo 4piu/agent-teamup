@@ -1,0 +1,60 @@
+import {expect, test} from "@playwright/test";
+import {mock, p6Fixture, openP6Add, p6Worker} from "./p6-fixture";
+import {personRow} from "./member-card-helpers";
+import {openPaired} from "./auth-helpers";
+
+test.afterEach(async ({request}) => {await request.post(`${mock}/test/reset`);});
+
+// A-4 page boundary (R-9). Actual Codex/host route integration is the Go/native
+// companion. This caller test uses explicit host.updated, not a timer or reload.
+test("SCALEHOST A-4: asks once per opening and refreshes choices in the open dialog", async ({page}) => {
+  const f=await p6Fixture(page), refreshes:string[]=[];
+  await page.route(/\/hosts\/[^/]+\/candidates:refresh$/,async route=>{
+    refreshes.push(route.request().url());expect(route.request().postData()).toBeNull();
+    await route.fulfill({status:204});
+  });
+  const dialog=await openP6Add(page,"add_existing"), choices=dialog.getByRole("combobox",{name:"Conversation",exact:true});
+  await expect(choices.locator('option[value="existing-1"]')).toHaveCount(1);
+  await expect.poll(()=>refreshes.length).toBe(1);
+  await choices.selectOption("existing-1");
+  f.hosts[0].report.adapters[0].candidates.push({conversation:"new-after-opening",title:"Fresh work",folder:"/project/fresh"});
+  await page.request.post(`${mock}/test/p6-event`,{data:{event_type:"host.updated",resource_type:"host",resource_id:f.hosts[0].host_id}});
+  await expect(choices.locator('option[value="new-after-opening"]')).toHaveCount(1,{timeout:20_000});
+  await expect(choices).toHaveValue("existing-1");
+  f.hosts[0].report.adapters[0].candidates=f.hosts[0].report.adapters[0].candidates.filter(c=>c.conversation!=="existing-1");
+  await page.request.post(`${mock}/test/p6-event`,{data:{event_type:"host.updated",resource_type:"host",resource_id:f.hosts[0].host_id}});
+  await expect(choices).toHaveValue("");
+  expect(refreshes).toHaveLength(1);
+  await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByRole("button",{name:"Add agent",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Add existing conversation",exact:true}).click();
+  await expect.poll(()=>refreshes.length).toBe(2);
+});
+
+for(const fault of ["refused","timeout"] as const)test(`SCALEHOST R-9: ${fault} refresh preserves a usable last list`,async({page})=>{
+  test.setTimeout(45_000);await p6Fixture(page);
+  await page.route(/\/hosts\/[^/]+\/candidates:refresh$/,async route=>{
+    if(fault==="refused")return route.fulfill({status:409,json:{error:{code:"host_not_connected",message:"The host Browser test host isn't connected."}}});
+    await new Promise(resolve=>setTimeout(resolve,16_000));await route.fulfill({status:204}).catch(()=>{});
+  });
+  const dialog=await openP6Add(page,"add_existing");
+  await expect(dialog.getByText("The conversation list may be out of date.",{exact:true})).toBeVisible({timeout:16_000});
+  const choices=dialog.getByRole("combobox",{name:"Conversation",exact:true});
+  await choices.selectOption("existing-1");await expect(choices).toBeEnabled();
+  await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("Still usable");
+  await expect(dialog.getByRole("button",{name:"Add",exact:true})).toBeEnabled();
+});
+
+for(const [adapter,app,archives] of [["claude-stream-json","Claude Code",false],["copilot-acp","Copilot",false],["opencode-service","OpenCode",false],["codex-app-server","Codex",true]] as const)
+ test(`SCALEHOST A-8: Clear confirmation for ${app}`,async({page})=>{
+  const f=await p6Fixture(page);f.hosts[0].report.adapters[0].adapter=adapter;
+  f.hosts[0].report.adapters[0].remove_options=archives?["keep","archive","delete"]:["keep"];
+  const s=await(await page.request.get(`${mock}/test/snapshot`)).json();
+  for(const list of [s.members,s.live.members]){const m=list.find((m:any)=>m.id==="mem_worker1");m.worker={...p6Worker("running","idle"),adapter};m.control_mode="managed";}
+  await page.request.post(`${mock}/test/snapshot`,{data:s});await openPaired(page);
+  if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
+  const name=s.members.find((m:any)=>m.id==="mem_worker1").display_name;
+  await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
+  await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:`Clear ${name}?`,exact:true}).getByText(`${name} starts a new conversation. The old conversation is ${archives?"archived in":"kept by"} ${app}.`,{exact:true})).toBeVisible();
+});
