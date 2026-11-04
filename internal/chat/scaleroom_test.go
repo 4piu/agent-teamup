@@ -466,3 +466,116 @@ func TestAttachmentTotalsLeaveOutOtherMembersPrivateMail(t *testing.T) {
 		}
 	}
 }
+
+// A driver that cuts its own rows at one page plus one still gives the exact
+// page when another filter removes the first rows it gathered (R-13).
+func TestHistoryDriversCutAtAPageWithoutLosingFilteredMatches(t *testing.T) {
+	room := newRoomFixture(t)
+	involved, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/x", Value: "involved"}, "Involved", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/x", Value: "other"}, "Other", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := room.store.DB()
+	var urgent []int64
+	for i := 1; i <= 12; i++ {
+		id := fmt.Sprintf("msg_%026x", i)
+		seq := int64(1000000 + i)
+		priority := "low"
+		if i > 9 {
+			priority = "urgent"
+			urgent = append(urgent, seq)
+		}
+		for _, statement := range []struct {
+			query string
+			args  []any
+		}{
+			{`INSERT INTO messages(message_id,accepted_sequence,sender_member_id,channel_id,content_format,content_text,priority,created_at_us) VALUES(?,?,?,?,'text/plain','x',?,?)`, []any{id, seq, other.ID, room.boot.Global.ID, priority, i}},
+			{`INSERT INTO message_recipients(message_id,recipient_member_id,accepted_sequence) VALUES(?,?,?)`, []any{id, involved.ID, seq}},
+			{`INSERT INTO message_mentions(message_id,position,start,length,kind,target_id,source,created_at_us) VALUES(?,0,0,5,'member',?,'author',1)`, []any{id, involved.ID}},
+			{`INSERT INTO message_mentions(message_id,position,start,length,kind,target_id,source,created_at_us) VALUES(?,1,6,5,'member',?,'author',1)`, []any{id, involved.ID}},
+		} {
+			if _, err := db.Exec(statement.query, statement.args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, filter := range map[string]MessageFilter{
+		"involving": {InvolvingMemberID: involved.ID},
+		"mention":   {MentionsMemberID: involved.ID},
+	} {
+		for _, backward := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s backward=%v", name, backward), func(t *testing.T) {
+				filter := filter
+				filter.Priority, filter.Limit = "urgent", 2
+				want := urgent[:2]
+				if backward {
+					latest := int64(1 << 40)
+					filter.AtOrBeforeSequence = &latest
+					want = urgent[1:]
+				}
+				page, err := room.repo.ListMessages(room.ctx, filter)
+				if err != nil || !page.HasMore || len(page.Messages) != 2 || page.Messages[0].AcceptedSequence != want[0] || page.Messages[1].AcceptedSequence != want[1] {
+					t.Fatalf("page = %+v, %v; want %v with more", page, err, want)
+				}
+			})
+		}
+	}
+}
+
+// A report that carries a rebind is a change even when nothing else differs
+// (room.md R-1).
+func TestWorkerReportWithARebindAppendsAStateEvent(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "scaleroom-rebind")
+	host, actor := installWorkerHost(t, room)
+	if err := room.repo.PutWorkerReport(room.ctx, actor, host, agent.Member.ID, validWorkerReport()); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.repo.PutWorkerReport(room.ctx, actor, host, agent.Member.ID, validWorkerReport()); err != nil {
+		t.Fatal(err)
+	}
+	if got := countEvents(t, room, "worker.state"); got != 1 {
+		t.Fatalf("worker.state events = %d, want 1", got)
+	}
+	// The member's current conversation is the one the rebind names, so the
+	// rebind is accepted as a replay of an applied command.
+	var namespace, value string
+	if err := room.store.DB().QueryRow(`SELECT connector_namespace,connector_subject_value FROM agent_members WHERE member_id=?`, agent.Member.ID).Scan(&namespace, &value); err != nil {
+		t.Fatal(err)
+	}
+	command := mustGenerateID(t, "cmd")
+	if _, err := room.store.DB().Exec(`INSERT INTO worker_commands(command_id,member_id,kind,args_json,sender_kind,idempotency_key,state,created_at_us,updated_at_us) VALUES(?,?,'clear','{}','operator','rebind-key','pending',1,1)`, command, agent.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	host.Adapters = map[string]string{"test-adapter": namespace}
+	report := validWorkerReport()
+	report.Rebind = &WorkerRebind{CommandID: command, Subject: WorkerSubject{Namespace: namespace, Value: value}}
+	if err := room.repo.PutWorkerReport(room.ctx, actor, host, agent.Member.ID, report); err != nil {
+		t.Fatal(err)
+	}
+	if got := countEvents(t, room, "worker.state"); got != 2 {
+		t.Fatalf("worker.state events after a rebind = %d, want 2", got)
+	}
+}
+
+// R-14: an attachment is admitted with its message's accepted sequence, so the
+// list can walk by sequence without joining messages.
+func TestAttachmentAdmissionStoresTheMessageSequence(t *testing.T) {
+	room := newRoomFixture(t)
+	request := basicMessageRequest(room, "scaleroom-att-seq", []string{room.boot.Human.ID})
+	request.Attachments = []StagedAttachment{stage(t, room, "a.log", []byte("abc")), stage(t, room, "b.log", []byte("de"))}
+	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); err != nil {
+		t.Fatal(err)
+	}
+	db := room.store.DB()
+	if got := queryCount(t, db, "SELECT count(*) FROM message_attachments"); got != 2 {
+		t.Fatalf("attachments = %d", got)
+	}
+	if got := queryCount(t, db, "SELECT count(*) FROM message_attachments a JOIN messages m USING(message_id) WHERE a.accepted_sequence = m.accepted_sequence AND a.accepted_sequence > 0"); got != 2 {
+		t.Fatalf("attachments carrying their message's sequence = %d, want 2", got)
+	}
+}

@@ -242,11 +242,11 @@ func workerReportKey(state string, subState, reason, model, effort *string, quot
 }
 
 // workerReportIsNew is the only place that decides whether an accepted report
-// appends a worker.state hint (room.md R-1): it does when no report was stored
-// or the stored and incoming change keys differ. It compares values and never
-// interprets a state.
+// appends a worker.state hint (room.md R-1): it does when no report was stored,
+// the report carries a rebind, or the stored and incoming change keys differ.
+// It compares values and never interprets a state.
 func workerReportIsNew(stored *Worker, report WorkerReport) bool {
-	return stored == nil || storedWorkerKey(stored) != incomingWorkerKey(report)
+	return stored == nil || report.Rebind != nil || storedWorkerKey(stored) != incomingWorkerKey(report)
 }
 
 func storedWorkerKey(w *Worker) string {

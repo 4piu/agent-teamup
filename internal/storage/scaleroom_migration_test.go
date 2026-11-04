@@ -32,6 +32,14 @@ func TestScaleroomMigrationDropsEventKeysAndKeepsEveryRow(t *testing.T) {
 			mustExec(t, db, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence) SELECT ?,?,accepted_sequence FROM messages WHERE message_id=?`, id, recipient, id)
 		}
 	}
+	// A fourth message with a deadline whose question set was withdrawn: its
+	// receipt is not an open deadline either.
+	withdrawn := "msg_0000000000000000000000000c"
+	mustExec(t, db, `INSERT INTO durable_events(event_id,event_type,schema_version,committed_at_us,actor_role,affected_entity_type,affected_entity_id,payload_json) VALUES('evt_00000000000000000000000009','message.accepted',1,1,'system','message',?,'{}')`, withdrawn)
+	mustExec(t, db, `INSERT INTO messages(message_id,accepted_sequence,sender_member_id,channel_id,content_format,content_text,priority,created_at_us,reply_by_us) SELECT ?,sequence,?,?,'text/plain','question',  'normal',1,100 FROM durable_events WHERE affected_entity_id=?`, withdrawn, testMemberA, testChannelA, withdrawn)
+	mustExec(t, db, `INSERT INTO message_recipients(message_id,recipient_member_id,accepted_sequence) SELECT ?,?,accepted_sequence FROM messages WHERE message_id=?`, withdrawn, testMemberB, withdrawn)
+	mustExec(t, db, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence) SELECT ?,?,accepted_sequence FROM messages WHERE message_id=?`, withdrawn, testMemberB, withdrawn)
+	mustExec(t, db, `INSERT INTO question_batches(message_id,answerer_member_id,state,questions_json,created_sequence,closed_sequence,closed_by_member_id,closed_at_us) SELECT ?,?,'withdrawn','[]',accepted_sequence,accepted_sequence,?,5 FROM messages WHERE message_id=?`, withdrawn, "mem_0000000000000000000000000c", testMemberA, withdrawn)
 	// The second message's agent receipt is already replied: not an open deadline.
 	mustExec(t, db, `UPDATE message_receipts SET reply_state='replied',replied_at_us=5 WHERE message_id=? AND member_id=?`, scaleMessageB, testMemberB)
 	mustExec(t, db, `INSERT INTO message_attachments(attachment_id,message_id,position,file_name,media_type,size_bytes,sha256) VALUES('att_00000000000000000000000000',?,0,'a.txt','text/plain',3,zeroblob(32))`, scaleMessageC)
@@ -65,6 +73,7 @@ func TestScaleroomMigrationDropsEventKeysAndKeepsEveryRow(t *testing.T) {
 	// to the agent, and the third has no deadline, the second was replied.
 	assertSingleInt(t, db, `SELECT count(*) FROM message_receipts WHERE open_reply_by_us IS NOT NULL`, 1)
 	assertSingleInt(t, db, `SELECT count(*) FROM message_receipts WHERE open_reply_by_us=100 AND message_id='`+testMessageA+`' AND member_id='`+testMemberB+`'`, 1)
+	assertSingleInt(t, db, `SELECT count(*) FROM message_receipts WHERE message_id='`+withdrawn+`' AND open_reply_by_us IS NULL`, 1)
 	assertSingleInt(t, db, `SELECT count(*) FROM message_attachments a JOIN messages m USING(message_id) WHERE a.accepted_sequence=m.accepted_sequence AND a.accepted_sequence>0`, 1)
 	for _, name := range []string{"messages_fts_insert", "messages_fts_delete", "messages_fts_update", "message_attachments_immutable", "service_command_final_outcome_immutable"} {
 		assertSingleInt(t, db, `SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name='`+name+`'`, 1)
