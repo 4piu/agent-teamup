@@ -249,6 +249,45 @@ func TestChatClientDoesNotImportDomainOrStorage(t *testing.T) {
 	}
 }
 
+func TestFiniteChatAlwaysClosesAndCleanupFailureDoesNotHideSuccess(t *testing.T) {
+	t.Run("successful result survives close failure", func(t *testing.T) {
+		transport := &sequenceTransport{steps: []transportStep{
+			{status: http.StatusOK, body: `{"id":"` + testMessageID + `","accepted_sequence":1,"read_state":[{"member_id":"mem_x","state":"unread"}]}`},
+			{status: http.StatusInternalServerError, body: `{"error":{"code":"storage_unavailable","message":"close failed","details":{}}}`},
+		}}
+		client := &chatAPIClient{http: &http.Client{Transport: transport}}
+		options, err := parseChat([]string{"show", testMessageID, "--json"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var output bytes.Buffer
+		if err := runFiniteChatWithSession(context.Background(), client, options, strings.NewReader(""), &output, chatSession{Handle: "secret"}); err != nil {
+			t.Fatalf("close failure hid success: %v", err)
+		}
+		if transport.calls != 2 || transport.paths[1] != "/v1/session" || transport.methods[1] != http.MethodDelete || !json.Valid(output.Bytes()) || !bytes.Contains(output.Bytes(), []byte(`"id":"`+testMessageID+`"`)) {
+			t.Fatalf("calls=%d output=%q", transport.calls, output.String())
+		}
+	})
+
+	t.Run("command error still closes", func(t *testing.T) {
+		transport := &sequenceTransport{steps: []transportStep{
+			{status: http.StatusNotFound, body: `{"error":{"code":"not_found","message":"missing","details":{}}}`},
+			{status: http.StatusNoContent},
+		}}
+		client := &chatAPIClient{http: &http.Client{Transport: transport}}
+		options, err := parseChat([]string{"show", testOtherMessageID, "--json"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := runFiniteChatWithSession(context.Background(), client, options, strings.NewReader(""), io.Discard, chatSession{Handle: "secret"}); err == nil {
+			t.Fatal("missing message unexpectedly succeeded")
+		}
+		if transport.calls != 2 || transport.paths[1] != "/v1/session" || transport.methods[1] != http.MethodDelete {
+			t.Fatalf("cleanup calls=%d methods=%v paths=%v", transport.calls, transport.methods, transport.paths)
+		}
+	})
+}
+
 func TestDeleteChannelRequiresExplicitConfirmationBeforeMutation(t *testing.T) {
 	channel := `{"id":"chn_example","name":"temporary","global":false,"revision":3}`
 	for _, test := range []struct {
