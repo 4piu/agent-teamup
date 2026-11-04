@@ -39,10 +39,10 @@ test("external restart config, absent policy and a literal unknown value are exp
 });
 
 for(const status of [404,500] as const){
- test(`a restart config read ${status} keeps its read error and recovers on Try again`,async({page,request})=>{
+ test(`a restart config read ${status} keeps its read error and recovers on Retry`,async({page,request})=>{
   await request.post(`${mock}/test/at12`,{data:{setting:{mode:String(status)}}});
   const panel=await settings(page);const error=panel.getByRole("alert").filter({hasText:"Couldn't load restart behavior"});
-  await expect(error).toBeVisible();const retry=error.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeVisible();
+  await expect(error).toBeVisible();const retry=error.getByRole("button",{name:"Retry",exact:true});await expect(retry).toBeVisible();
   await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
   await request.post(`${mock}/test/at12`,{data:{setting:{mode:"absent"}}});await retry.click();
   await readonlyRestart(panel,"Not set.");await expect(error).toHaveCount(0);

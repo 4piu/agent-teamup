@@ -426,7 +426,7 @@ for (const theme of ["light", "dark"]) {
     const historyRetry = page.getByRole("button", {name: "Retry", exact: true});
     await historyRetry.click();
     await request.post(`${mock}/test/core-down`);
-    await expect(page.locator(".connection")).toHaveAttribute("data-state", "disconnected");
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "lost");
     const paging = (await page.locator(".history-paging").boundingBox())!;
     // In the flow, top to bottom: the disconnected notice, the unread error, then the history controls. None covers another.
     const notice = (await page.locator(".ui-notice-stack .ui-alert").boundingBox())!;

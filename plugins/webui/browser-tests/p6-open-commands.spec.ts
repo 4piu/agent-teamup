@@ -123,7 +123,7 @@ test("P6 R-47: reconnect re-reads open commands without a worker.command hint", 
     await load(page);
     await expect.poll(() => state.reads.length).toBeGreaterThan(0);
     await request.post(`${mock}/test/core-down`);
-    await expect(page.locator(".connection")).toHaveAttribute("data-state", "disconnected");
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "lost");
     const before = state.reads.length;
     state.items = [command("change_model")];
     await request.post(`${mock}/test/core-up`);

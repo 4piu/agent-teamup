@@ -52,8 +52,9 @@ test("SH-3 S1-3: phone drawer dialogs are panel divs and lose their roles when c
 test("SH-4 S1-4: desktop panel, main and separator boxes equal the recorded base at zero pixels", async ({page, room, agent}, info) => {
   test.skip(info.project.name !== "desktop", "S1-4 pins1280x800 base boxes; unchanged drawer cases cover phone");
   void agent;
-  await openRoom(page, room);
   const baseline = JSON.parse(readFileSync(new URL("./s1s2-shell-base.json", import.meta.url), "utf8"));
+  await page.setViewportSize(baseline.viewport);
+  await openRoom(page, room);
   expect(page.viewportSize()).toEqual(baseline.viewport);
   const actual = await panelBoxes(page);
   await info.attach("SH-4-boxes.json", {body: JSON.stringify({baseline, actual}), contentType: "application/json"});

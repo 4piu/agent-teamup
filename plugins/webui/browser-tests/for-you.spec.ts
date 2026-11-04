@@ -187,7 +187,7 @@ test("a reconnect refreshes the view without switching channels or acknowledging
   await load(page);
   await forYou(page);
   await request.post(`${mock}/test/core-down`);
-  await expect(page.locator(".connection")).toHaveAttribute("data-state", "disconnected");
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "lost");
   await request.post(`${mock}/test/append-message`, {data: message(201, {accepted_sequence: 201})});
   await request.post(`${mock}/test/core-up`);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");

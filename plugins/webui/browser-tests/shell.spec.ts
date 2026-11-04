@@ -78,7 +78,8 @@ test("a reconnect announces a missed arrival once and counts it as new", async (
   await scroller(page).evaluate((element) => { element.scrollTop = element.scrollHeight / 3; });
   await scroller(page).dispatchEvent("scroll");
   await request.post(`${mock}/test/core-down`);
-  await expect(page.locator(".connection").filter({hasText: /Reconnecting|Disconnected/})).toBeVisible();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "lost");
+  await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toBeVisible();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_while_down", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Sent while the stream was down"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:32:00Z", read_state: [p5Receipt("human_self")]}});

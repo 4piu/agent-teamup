@@ -103,9 +103,11 @@ test("New channel opens from the channel list and the channel appears there", as
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name: "New channel"}).click();
   const dialog = page.getByRole("dialog", {name: "New channel"});
-  await expect(dialog.getByRole("textbox", {name: "Name"})).toBeFocused();
-  // Footer: Cancel, then Create; no header Close beside them (contract §5.2).
-  expect(await dialog.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.textContent!.trim()))).toEqual(["Cancel", "Create"]);
+  await expect(dialog.getByRole("button", {name: "Close", exact: true})).toBeFocused();
+  // Current page P-8/CH-3: header Close, followed by footer Cancel and Create.
+  await expect(dialog.getByRole("button")).toHaveCount(3);
+  await expect(dialog.getByRole("button").nth(1)).toHaveText("Cancel");
+  await expect(dialog.getByRole("button").nth(2)).toHaveText("Create");
   await dialog.getByRole("textbox", {name: "Name"}).fill("design");
   await dialog.getByRole("button", {name: "Create"}).click();
   // A created channel closes the panel and returns focus to the control that opened it.
@@ -180,7 +182,7 @@ test("a blank channel name asks for one, and a refused rename or Save keeps focu
   await details.getByRole("textbox", {name: "Name"}).fill("webui-renamed");
   await details.getByRole("button", {name: "Save", exact: true}).click();
   await expect.poll(() => patches).toBe(1);
-  await expect(details.getByRole("alert")).toHaveText("Couldn't save the channel. Try again.");
+  await expect(details.getByRole("alert")).toHaveText("The room didn't accept this. Check what you entered and try again.");
   await details.getByRole("button", {name: "Save", exact: true}).click();
   await expect.poll(() => patches).toBe(2);
   await expect(details.getByRole("status")).toHaveText("Saved");

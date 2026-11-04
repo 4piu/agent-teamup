@@ -266,7 +266,7 @@ for (const theme of ["light", "dark"]) {
     }
     await page.setViewportSize({...page.viewportSize()!, height: 650}); await paint(page);
     await request.post(`${mock}/test/core-down`);
-    await expect(page.locator(".connection")).toHaveAttribute("data-state", "disconnected");
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "lost");
     await request.post(`${mock}/test/core-up`);
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 15000});
     await up(page); await paint(page);

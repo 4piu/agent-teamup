@@ -85,7 +85,9 @@ test("a wide table scrolls inside its message without widening the page", async 
 test("a keyboard user can focus a wide table and scroll horizontally", async ({page, request}) => {
   await append(request, "msg_keyboard_table", wideTable);
   const message = await load(page, "msg_keyboard_table");
-  const scroll = message.getByRole("region", {name: "Table", exact: true});
+  const scroll = message.locator(".table-scroll");
+  await expect(scroll).not.toHaveAttribute("role");
+  await expect(scroll).not.toHaveAttribute("aria-label");
   await (await actionControl(page, message, "Copy text")).focus();
   await page.keyboard.press("Tab");
   await expect(scroll).toBeFocused();

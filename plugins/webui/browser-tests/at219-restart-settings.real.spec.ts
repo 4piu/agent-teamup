@@ -44,13 +44,13 @@ test("AT219-03 slice: absent restart policy is explicitly Not set",async({page},
  await expect(panel.getByText(`Not set. ${change}`,{exact:false})).toBeVisible({timeout:5000});
  await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
 });
-test("AT219-04 slice: config 500 keeps restart read-error and recovers on Try again",async({page},info)=>{
+test("AT219-04 slice: config 500 keeps restart read-error and recovers on Retry",async({page},info)=>{
  await setPolicy(undefined,info);let fail=true,hits=0;
  await page.route(url => url.pathname.endsWith("/api/v1/config"),async route=>{if(fail){hits++;await route.fulfill({status:500,contentType:"application/json",body:JSON.stringify({error:{code:"internal",message:"Injected config read failure",details:{}}})});}else await route.continue();});
  const panel=await settings(page);
  try{
   const error=panel.getByRole("alert").filter({hasText:"Couldn't load restart behavior"});await expect(error).toBeVisible({timeout:5000});
-  const retry=error.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeVisible();expect(hits,"setup: real config-read fault reached").toBeGreaterThan(0);
+  const retry=error.getByRole("button",{name:"Retry",exact:true});await expect(retry).toBeVisible();expect(hits,"setup: real config-read fault reached").toBeGreaterThan(0);
   fail=false;await retry.click();
   await expect(panel.getByText(`Not set. ${change}`,{exact:false})).toBeVisible({timeout:5000});await expect(error).toHaveCount(0);
  }finally{await info.attach("at219-config-fault.json",{body:JSON.stringify({status:500,config_reads_injected:hits,recovery_enabled:!fail},null,2),contentType:"application/json"});}

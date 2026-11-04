@@ -69,7 +69,7 @@ test("connection loss greys the profile dot without changing declared status", a
   const lossAt = Date.now();
   await request.post(`${mock}/test/core-down`);
   await expect(notice.locator(".ui-alert-title")).toHaveText("Lost the live connection. Reconnecting…", {timeout: Math.max(1, lossAt + 1000 - Date.now())});
-  await expect(page.locator(".connection")).toHaveAttribute("data-state", "disconnected", {timeout: 15000});
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "lost", {timeout: 15000});
   await expect(dot).toHaveAttribute("data-status", "offline");
   await expect(picker).toHaveAttribute("data-status", "available"); await expect(picker).toHaveAttribute("title", /Offline/);
   await page.screenshot({path: info.outputPath("profile-offline.png")});
