@@ -2,6 +2,7 @@ package claudehistory
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,35 @@ func TestSummaryForwardBound(t *testing.T) {
 			title, folder, e := Summary(context.Background(), p)
 			if e != nil || title != tc.title || folder != tc.folder {
 				t.Fatalf("got %q %q %v; want %q %q", title, folder, e, tc.title, tc.folder)
+			}
+		})
+	}
+}
+
+type countedSummaryReader struct {
+	r     io.Reader
+	bytes int
+}
+
+func (r *countedSummaryReader) Read(p []byte) (int, error) {
+	n, e := r.r.Read(p)
+	r.bytes += n
+	return n, e
+}
+func TestSummaryReadCostAndEarlyStop(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		max        int
+	}{
+		{"early", "{\"cwd\":\"/project\",\"type\":\"user\",\"message\":{\"content\":\"hello\"}}\n" + strings.Repeat("x", 2<<20), 4096},
+		{"bounded", strings.Repeat(" \n", 1<<20), 256 << 10},
+		{"oversized record", strings.Repeat("x", 1<<20), 256 << 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &countedSummaryReader{r: strings.NewReader(tc.body)}
+			_, _, e := summaryReader(context.Background(), r)
+			if e != nil || r.bytes > tc.max {
+				t.Fatalf("bytes=%d max=%d error=%v", r.bytes, tc.max, e)
 			}
 		})
 	}

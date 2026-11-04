@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
@@ -35,11 +36,19 @@ type Launcher func(context.Context, claude.LaunchOptions) (Native, error)
 type Adapter struct {
 	Executable, ConfigDir, Project string
 	Launch                         Launcher
+	candidateMu                    sync.Mutex
+	candidateCache                 map[string]candidateSummary
 	native                         Native
 	subject                        adapter.Subject
 	events                         <-chan adapter.Event
 	eventsDone                     <-chan struct{}
 	cancel                         context.CancelFunc
+}
+
+type candidateSummary struct {
+	size          int64
+	modified      time.Time
+	title, folder string
 }
 
 var _ adapter.Adapter = (*Adapter)(nil)
@@ -94,12 +103,15 @@ func (a *Adapter) Candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	return a.candidates(ctx)
 }
 func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
+	a.candidateMu.Lock()
+	defer a.candidateMu.Unlock()
 	files, err := filepath.Glob(filepath.Join(a.ConfigDir, "projects", "*", "*.jsonl"))
 	if err != nil {
 		return nil, err
 	}
 	type item struct {
 		path     string
+		size     int64
 		modified time.Time
 	}
 	list := make([]item, 0, len(files))
@@ -109,7 +121,7 @@ func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
 			return nil, e
 		}
 		if info.Mode().IsRegular() {
-			list = append(list, item{p, info.ModTime()})
+			list = append(list, item{path: p, size: info.Size(), modified: info.ModTime()})
 		}
 	}
 	sort.Slice(list, func(i, j int) bool {
@@ -121,6 +133,7 @@ func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	if len(list) > 200 {
 		list = list[:200]
 	}
+	nextCache := make(map[string]candidateSummary, len(list))
 	result := []adapter.Candidate{}
 	for _, p := range list {
 		if err = ctx.Err(); err != nil {
@@ -131,15 +144,22 @@ func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
 		if e != nil || parsed.String() != id {
 			continue
 		}
-		title, folder, e := claudehistory.Summary(ctx, p.path)
-		if e != nil {
-			return nil, e
+		cached, hit := a.candidateCache[p.path]
+		if !hit || cached.size != p.size || !cached.modified.Equal(p.modified) {
+			title, folder, e := claudehistory.Summary(ctx, p.path)
+			if e != nil {
+				return nil, e
+			}
+			cached = candidateSummary{size: p.size, modified: p.modified, title: title, folder: folder}
 		}
+		nextCache[p.path] = cached
+		title, folder := cached.title, cached.folder
 		if !filepath.IsAbs(folder) {
 			continue
 		}
 		result = append(result, adapter.Candidate{Conversation: id, Title: title, Folder: folder})
 	}
+	a.candidateCache = nextCache
 	return result, nil
 }
 func (a *Adapter) Create(ctx context.Context, _ string, _ map[string]json.RawMessage, _ string, _ adapter.Effort) (adapter.Subject, error) {

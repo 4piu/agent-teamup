@@ -2,6 +2,7 @@ package claudeadapter
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,4 +63,47 @@ func TestCandidatesCacheFileIdentity(t *testing.T) {
 		t.Fatal(e)
 	}
 	check("return")
+}
+
+func TestCandidatesCacheDropsOutsideNewest200(t *testing.T) {
+	dir := t.TempDir()
+	project := filepath.Join(dir, "projects", "p")
+	if e := os.MkdirAll(project, 0700); e != nil {
+		t.Fatal(e)
+	}
+	a := &Adapter{ConfigDir: dir}
+	stamp := time.Now()
+	old := ""
+	for i := 0; i < 201; i++ {
+		p := filepath.Join(project, fmt.Sprintf("%08x-1234-4234-8234-123456789abc.jsonl", i))
+		if e := os.WriteFile(p, []byte("{\"cwd\":\"/project\"}\n"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		mtime := stamp.Add(time.Duration(i) * time.Second)
+		if e := os.Chtimes(p, mtime, mtime); e != nil {
+			t.Fatal(e)
+		}
+		if i == 0 {
+			old = p
+		}
+	}
+	rows, e := a.Candidates(context.Background())
+	if e != nil || len(rows) != 200 {
+		t.Fatal(len(rows), e)
+	}
+	if _, ok := a.candidateCache[old]; ok {
+		t.Fatal("oldest file cached outside selection")
+	}
+	// Promote the previously excluded file and evict the next oldest.
+	newest := stamp.Add(202 * time.Second)
+	if e := os.Chtimes(old, newest, newest); e != nil {
+		t.Fatal(e)
+	}
+	rows, e = a.Candidates(context.Background())
+	if e != nil || len(rows) != 200 || len(a.candidateCache) != 200 {
+		t.Fatal(len(rows), len(a.candidateCache), e)
+	}
+	if _, ok := a.candidateCache[old]; !ok {
+		t.Fatal("promoted file missing")
+	}
 }
