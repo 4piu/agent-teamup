@@ -17,6 +17,9 @@ import (
 const (
 	pruneInterval  = time.Hour
 	pruneBatchRows = 1000
+	// pruneYield is the pause between two batches, so waiting writers take the
+	// room write lock between them.
+	pruneYield = 2 * time.Millisecond
 )
 
 // ledgers are the request ledgers that expire after idempotency_ttl_ms (R-10),
@@ -67,6 +70,7 @@ func (r *Repository) Prune(ctx context.Context) error {
 		if !more {
 			break
 		}
+		time.Sleep(pruneYield)
 	}
 	for _, ledger := range ledgers {
 		for {
@@ -77,6 +81,7 @@ func (r *Repository) Prune(ctx context.Context) error {
 			if !more {
 				break
 			}
+			time.Sleep(pruneYield)
 		}
 	}
 	return nil

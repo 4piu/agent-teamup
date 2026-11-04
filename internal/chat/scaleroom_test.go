@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,38 @@ func TestPruneExpiresRequestLedgersAfterTheConfiguredTime(t *testing.T) {
 	assertCount(t, room.store.DB(), `SELECT count(*) FROM idempotency_records`, 0)
 	if later := mustSend(t, room, request); later.Replayed || later.Message.ID == first.Message.ID {
 		t.Fatalf("a retry after the window = %+v", later)
+	}
+}
+
+func TestPruneExpiresEveryLedgerNotOnlyMessageCreates(t *testing.T) {
+	room := longLeaseRoom(t)
+	agent := mustAttachAgent(t, room, "scaleroom-ledgers")
+	host, _ := installWorkerHost(t, room)
+	sent := mustSend(t, room, basicMessageRequest(room, "ledgers", []string{agent.Member.ID}))
+	project := room.repo.store.ProjectID()
+	old := room.clock.Now().UnixMicro()
+	fresh := room.clock.Now().Add(48 * time.Hour).UnixMicro()
+	digest := make([]byte, 32)
+	for _, age := range []int64{old, fresh} {
+		key := fmt.Sprintf("key-%d", age)
+		for _, statement := range []string{
+			`INSERT INTO consumed_channel_create_keys(project_id,actor_scope,idempotency_key,request_digest_sha256,deleted_at_us) VALUES(?,'operator',?,?,?)`,
+			`INSERT INTO bridge_message_idempotency(project_id,service_id,idempotency_key,request_digest_sha256,result_message_id,created_at_us) VALUES(?,'` + host.HostID + `',?,?,'` + sent.Message.ID + `',?)`,
+			`INSERT INTO reaction_requests(project_id,actor_scope,operation,idempotency_key,request_digest_sha256,message_id,emoji,changed,reactions_sequence,created_at_us) VALUES(?,'operator','reaction.add',?,?,'` + sent.Message.ID + `','ok',1,0,?)`,
+			`INSERT INTO question_batch_requests(project_id,actor_scope,operation,idempotency_key,request_digest_sha256,message_id,result_json,created_at_us) VALUES(?,'operator','question_batch.submit',?,?,'` + sent.Message.ID + `','{}',?)`,
+		} {
+			if _, err := room.store.DB().Exec(statement, project, key, digest, age); err != nil {
+				t.Fatalf("%v\n%s", err, statement)
+			}
+		}
+	}
+	room.clock.Advance(25 * time.Hour)
+	if err := room.repo.Prune(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"consumed_channel_create_keys", "bridge_message_idempotency", "reaction_requests", "question_batch_requests"} {
+		assertCount(t, room.store.DB(), `SELECT count(*) FROM `+table, 1)
+		assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM `+table+` WHERE idempotency_key=?`, 1, fmt.Sprintf("key-%d", fresh))
 	}
 }
 

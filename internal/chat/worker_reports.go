@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -216,31 +216,37 @@ func canonicalHostReport(report CapabilityReport) string {
 	return string(data)
 }
 
-// workerReportChanged reports whether the report differs from the stored one in
-// state, sub-state, reason, model, effort or quota (room.md R-1). A quota
-// compares as its set of (account, figure) pairs; a new as_of alone is no change.
-func workerReportChanged(stored *Worker, report WorkerReport) bool {
-	if stored == nil || stored.State != report.State || !sameOptionalString(stored.SubState, report.SubState) ||
-		!sameOptionalString(stored.Reason, report.Reason) || !sameOptionalString(stored.Model, report.Model) || !sameOptionalString(stored.Effort, report.Effort) {
-		return true
+// workerReportKey is the part of a report that makes a new worker.state hint
+// (room.md R-1): state, sub-state, reason, model, effort and the set of quota
+// (account, figure) pairs. A new as_of, context or adapter alone is not in it.
+// Reports are compared by this opaque key, so the diff never reads a worker's
+// state as a decision of its own.
+func workerReportKey(state string, subState, reason, model, effort *string, quota []WorkerQuota) string {
+	optional := func(value *string) string {
+		if value == nil {
+			return "-"
+		}
+		return "+" + *value
 	}
-	type pair struct{ account, figure string }
-	old := make(map[pair]bool, len(stored.Quota))
-	for _, q := range stored.Quota {
-		old[pair{q.Account, q.Figure}] = true
+	pairs := make([]string, 0, len(quota))
+	for _, q := range quota {
+		pairs = append(pairs, q.Account+"\x00"+q.Figure)
 	}
-	now := make(map[pair]bool, len(report.Quota))
-	for _, q := range report.Quota {
-		now[pair{q.Account, q.Figure}] = true
+	sort.Strings(pairs)
+	pairs = slices.Compact(pairs)
+	key, err := json.Marshal([]any{state, optional(subState), optional(reason), optional(model), optional(effort), pairs})
+	if err != nil {
+		return ""
 	}
-	return !reflect.DeepEqual(old, now)
+	return string(key)
 }
 
-func sameOptionalString(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
+func storedWorkerKey(w *Worker) string {
+	return workerReportKey(w.State, w.SubState, w.Reason, w.Model, w.Effort, w.Quota)
+}
+
+func incomingWorkerKey(r WorkerReport) string {
+	return workerReportKey(r.State, r.SubState, r.Reason, r.Model, r.Effort, r.Quota)
 }
 
 // HostReports reads reports only for the host directory snapshot supplied by
@@ -325,7 +331,7 @@ sub_state=excluded.sub_state,reason=excluded.reason,detail_json=excluded.detail_
 			memberID, report.Adapter, host.HostID, report.State, report.SubState, report.Reason, string(detail), r.now().UnixMicro()); err != nil {
 			return fmt.Errorf("store worker report: %w", err)
 		}
-		if !workerReportChanged(stored, report) {
+		if stored != nil && storedWorkerKey(stored) == incomingWorkerKey(report) {
 			return nil
 		}
 		return r.appendEvent(ctx, tx, actor, "worker.state", "member", memberID, nil)
