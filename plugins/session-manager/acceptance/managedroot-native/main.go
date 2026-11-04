@@ -78,6 +78,10 @@ func main() {
 			}
 			defer conn.Close()
 			serve(app, func() ([]byte, error) { _, b, e := conn.ReadMessage(); return b, e }, conn.WriteJSON)
+			// The owned App Server lifetime ends with its sole controller.
+			_ = conn.Close()
+			_ = listener.Close()
+			os.Exit(0)
 		}))
 		return
 	}
