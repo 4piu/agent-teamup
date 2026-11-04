@@ -311,16 +311,35 @@ func TestCF2A5Usage(t *testing.T) {
 	}
 }
 
-// A-5 (B-3), range half: the number goes to the host, whose refusal is printed
-// with exit 1.
+// A-5 (B-3), range half: the number goes to the host. The command is admitted
+// (exit 0, "Creating <name>…"); it then ends with the host's range text as its
+// result, which `worker history` shows.
 func TestCF2A5HostRangeRefusal(t *testing.T) {
 	h := newP6RealHost(t)
 	out, errOut, code := h.f.run("worker", "create", "--template", "claude-worker", "--folder", h.f.project,
 		"--model", "sonnet", "--effort", "medium", "--autocompact", "50000", "--name", "cf2-range")
-	want := regexp.MustCompile(`The auto-compact limit for .+ must be between 100000 and 1000000 tokens\.`)
-	if code != 1 || !want.MatchString(out+errOut) {
-		t.Errorf("A-5: --autocompact 50000: want exit 1 with the host's range refusal, got exit %d\n%s%s", code, out, errOut)
+	if code != 0 || !strings.Contains(out+errOut, "Creating cf2-range") {
+		t.Fatalf("A-5: --autocompact 50000: want exit 0 and Creating cf2-range…, got exit %d\n%s%s", code, out, errOut)
 	}
+	member := ""
+	for _, m := range h.f.members(h.owner) {
+		if m.Name == "cf2-range" {
+			member = m.ID
+		}
+	}
+	if member == "" {
+		t.Fatalf("A-5: the admitted create made no member named cf2-range")
+	}
+	want := regexp.MustCompile(`create\s+refused\s+The auto-compact limit for .+ must be between 100000 and 1000000 tokens\.`)
+	last := ""
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+		o, e, c := h.f.run("worker", "history", member)
+		last = fmt.Sprintf("exit %d stdout=%q stderr=%q", c, o, e)
+		if want.MatchString(o) {
+			return
+		}
+	}
+	t.Errorf("A-5: worker history never showed the host's range refusal as the create's result; last: %s", last)
 }
 
 // A-6 (B-4): the two help lines, exactly.
