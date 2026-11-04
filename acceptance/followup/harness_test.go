@@ -85,7 +85,14 @@ func newFixtureAt(t *testing.T, relativeProject string) *fixture {
 			t.Fatal(err)
 		}
 	}
-	f.env = append(os.Environ(),
+	// Managed launch credentials belong to the fixture's own children. In
+	// particular, a missing-variable case must not inherit its worker's value.
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "TEAMUP_MANAGED_") {
+			f.env = append(f.env, entry)
+		}
+	}
+	f.env = append(f.env,
 		"HOME="+filepath.Join(root, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
 		"XDG_DATA_HOME="+filepath.Join(root, "data"),
