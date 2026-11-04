@@ -29,8 +29,17 @@ func serviceLogFixture(t *testing.T) *serviceLog {
 
 func TestServiceLogRetainsBoundedRecentStderrAcrossGenerations(t *testing.T) {
 	log := serviceLogFixture(t)
-	if n, err := log.Write([]byte(strings.Repeat(strings.Repeat("x", 1023)+"\n", 3*serviceLogBytes/1024) + "recent diagnostic\n")); err != nil || n != 3*serviceLogBytes+len("recent diagnostic\n") {
+	if n, err := log.Write([]byte(strings.Repeat("x", 3*serviceLogBytes))); err != nil || n != 3*serviceLogBytes {
 		t.Fatalf("write=%d %v", n, err)
+	}
+	for _, suffix := range []string{"", ".1"} {
+		info, err := os.Stat(log.path + suffix)
+		if err != nil || info.Size() > serviceLogBytes {
+			t.Fatalf("unbounded no-newline stderr: %v %v", info, err)
+		}
+	}
+	if _, err := log.Write([]byte("recent diagnostic\n")); err != nil {
+		t.Fatal(err)
 	}
 	if err := log.Close(); err != nil {
 		t.Fatal(err)

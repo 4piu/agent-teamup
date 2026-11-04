@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -115,9 +116,8 @@ func RunServerChild() error {
 		return logrotate.Policy{MaxBytes: s.LogMaxBytes, Keep: int(s.LogKeep)}
 	}, os.Stderr)
 	writer.RedirectStderr()
-	previous := serverLogOutput
-	serverLogOutput = writer
-	defer func() { writer.Close(); serverLogOutput = previous }()
+	restoreLogging := routeServerLogs(writer)
+	defer func() { restoreLogging(); writer.Close() }()
 
 	if os.Getenv(childMarkerEnvironment) != "1" {
 		return errors.New("internal server child marker is missing")
@@ -220,7 +220,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	}
 	server.api = api
 	api.Register(mux)
-	httpServer := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second}
+	httpServer := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second, ErrorLog: newServerHTTPLogger()}
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- httpServer.Serve(&verifiedListener{UnixListener: listener}) }()
 	go func() {
@@ -756,3 +756,11 @@ func filepathDir(path string) string {
 	}
 	return "."
 }
+
+func routeServerLogs(writer io.Writer) func() {
+	previous := serverLogOutput
+	serverLogOutput = writer
+	return func() { serverLogOutput = previous }
+}
+
+func newServerHTTPLogger() *log.Logger { return log.New(os.Stderr, "", log.LstdFlags) }

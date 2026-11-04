@@ -169,7 +169,14 @@ func TestStatusDoesNotClaimLiveDataFromUnreachableProcess(t *testing.T) {
 }
 
 func TestServerLogAppendsAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.T) {
-	logDir := t.TempDir()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logDir := filepath.Join(root, "logs")
+	if err := os.Mkdir(logDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	for _, legacy := range []string{"server.stderr.log", "latest-startup.json"} {
 		if err := os.WriteFile(filepath.Join(logDir, legacy), []byte("legacy"), 0o600); err != nil {
 			t.Fatal(err)
@@ -221,7 +228,14 @@ func TestServerLogAppendsAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.
 }
 
 func TestPrepareServerLogWritesVersionAndRFC3339Header(t *testing.T) {
-	logDir := t.TempDir()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logDir := filepath.Join(root, "logs")
+	if err := os.Mkdir(logDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	started := time.Date(2026, 10, 27, 15, 45, 12, 0, time.UTC)
 	var warning strings.Builder
 	file, err := prepareServerLog(logDir, "v1.2.3", started, &warning)
@@ -242,7 +256,14 @@ func TestPrepareServerLogWritesVersionAndRFC3339Header(t *testing.T) {
 }
 
 func TestPrepareServerLogFailureWarnsAndReturnsSink(t *testing.T) {
-	logDir := t.TempDir()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logDir := filepath.Join(root, "logs")
+	if err := os.Mkdir(logDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(filepath.Join(logDir, serverLog), 0o700); err != nil {
 		t.Fatal(err)
 	}

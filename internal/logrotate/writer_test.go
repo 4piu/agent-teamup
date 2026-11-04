@@ -12,7 +12,7 @@ import (
 )
 
 func TestConcurrentDescriptorsPreserveWholeLinesAcrossRotation(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "logs", "member.log")
+	path := filepath.Join(privateTempDir(t), "logs", "member.log")
 	policy := func() Policy { return Policy{256, 100} }
 	var warnings bytes.Buffer
 	a, b := New(path, policy, &warnings), New(path, policy, &warnings)
@@ -62,7 +62,7 @@ func TestConcurrentDescriptorsPreserveWholeLinesAcrossRotation(t *testing.T) {
 }
 
 func TestOversizedLineAndLivePolicy(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "logs", "server.log")
+	path := filepath.Join(privateTempDir(t), "logs", "server.log")
 	p := Policy{10, 3}
 	w := New(path, func() Policy { return p }, os.Stderr)
 	defer w.Close()
@@ -87,7 +87,7 @@ func TestOversizedLineAndLivePolicy(t *testing.T) {
 }
 
 func TestWriteFailureWarnsOnceAndRecovers(t *testing.T) {
-	parent := filepath.Join(t.TempDir(), "logs")
+	parent := filepath.Join(privateTempDir(t), "logs")
 	os.Mkdir(parent, 0700)
 	path := filepath.Join(parent, "bad.log")
 	os.Mkdir(path, 0700)
@@ -107,7 +107,7 @@ func TestWriteFailureWarnsOnceAndRecovers(t *testing.T) {
 }
 
 func TestDismissalFencesAnAlreadyOpenWriter(t *testing.T) {
-	root := t.TempDir()
+	root := privateTempDir(t)
 	path := filepath.Join(root, ".teamup/logs/connectors/mem_example.log")
 	var warnings bytes.Buffer
 	w := New(path, func() Policy { return Policy{8, 3} }, &warnings)
@@ -123,7 +123,7 @@ func TestDismissalFencesAnAlreadyOpenWriter(t *testing.T) {
 }
 
 func TestRotationKeepsDirectStderrPanicAttached(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "logs", "server.log")
+	path := filepath.Join(privateTempDir(t), "logs", "server.log")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestRotationStderrHelper$")
 	cmd.Env = append(os.Environ(), "TEAMUP_ROTATION_HELPER="+path)
 	if output, err := cmd.CombinedOutput(); err == nil {
@@ -155,7 +155,7 @@ func TestRotationStderrHelper(t *testing.T) {
 }
 
 func TestOutageWarningsFollowFileAcrossWriterReplacement(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "logs")
+	root := filepath.Join(privateTempDir(t), "logs")
 	path := filepath.Join(root, "plugin.log")
 	other := filepath.Join(root, "other.log")
 	if err := os.MkdirAll(path, 0700); err != nil {
@@ -193,5 +193,48 @@ func TestOutageWarningsFollowFileAcrossWriterReplacement(t *testing.T) {
 	write(path)
 	if strings.Count(warnings.String(), "Couldn't write ") != 3 {
 		t.Fatalf("recovery didn't rearm exactly once: %s", warnings.String())
+	}
+}
+
+func privateTempDir(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestStaleDescriptorReopensCurrentAfterAnotherWriterRotates(t *testing.T) {
+	path := filepath.Join(privateTempDir(t), "logs", "shared.log")
+	p := func() Policy { return Policy{16, 1} }
+	a, b := New(path, p, os.Stderr), New(path, p, os.Stderr)
+	defer a.Close()
+	defer b.Close()
+	a.Write([]byte("first\n"))
+	b.Write([]byte("second-line\nthird-line\n"))
+	a.Write([]byte("tail\n"))
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(got, []byte("tail\n")) {
+		t.Fatalf("stale descriptor lost current tail: %q %v", got, err)
+	}
+	for _, suffix := range []string{"", ".1"} {
+		info, err := os.Stat(path + suffix)
+		if err != nil || info.Size() > 16 {
+			t.Fatalf("kept file bound: %v %v", info, err)
+		}
+	}
+}
+
+func TestNoNewlineChunksBeforeClose(t *testing.T) {
+	path := filepath.Join(privateTempDir(t), "logs", "plugin.log")
+	w := New(path, func() Policy { return Policy{16, 1} }, os.Stderr)
+	defer w.Close()
+	w.Write([]byte(strings.Repeat("x", 48)))
+	for _, suffix := range []string{"", ".1"} {
+		info, err := os.Stat(path + suffix)
+		if err != nil || info.Size() > 16 {
+			t.Fatalf("unchunked stderr: %v %v", info, err)
+		}
 	}
 }

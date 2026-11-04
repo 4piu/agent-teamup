@@ -151,3 +151,27 @@ func TestRetentionRemovalFailureIsReportedAndRetried(t *testing.T) {
 		t.Fatalf("old backup not retried: %v", err)
 	}
 }
+
+func TestOwnedBackupsExcludeForeignSymlink(t *testing.T) {
+	folder, target := t.TempDir(), t.TempDir()
+	data, err := json.Marshal(Manifest{FormatVersion: 2, BackupKind: "default", ProjectID: "room-id"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "manifest.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "personal.txt"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(folder, "20261104T010000.000Z")); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := ownedBackups(folder, "room-id")
+	if err != nil || len(paths) != 0 {
+		t.Fatalf("foreign symlink classified for pruning: %v %v", paths, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(target, "personal.txt")); err != nil || string(data) != "keep" {
+		t.Fatal("foreign target changed")
+	}
+}
