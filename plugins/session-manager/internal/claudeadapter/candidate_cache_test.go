@@ -91,7 +91,7 @@ func TestCandidatesCacheDropsOutsideNewest200(t *testing.T) {
 	if e != nil || len(rows) != 200 {
 		t.Fatal(len(rows), e)
 	}
-	if _, ok := a.candidateCache[old]; ok {
+	if _, ok := a.candidateCache.entries[old]; ok {
 		t.Fatal("oldest file cached outside selection")
 	}
 	// Promote the previously excluded file and evict the next oldest.
@@ -100,10 +100,10 @@ func TestCandidatesCacheDropsOutsideNewest200(t *testing.T) {
 		t.Fatal(e)
 	}
 	rows, e = a.Candidates(context.Background())
-	if e != nil || len(rows) != 200 || len(a.candidateCache) != 200 {
-		t.Fatal(len(rows), len(a.candidateCache), e)
+	if e != nil || len(rows) != 200 || len(a.candidateCache.entries) != 200 {
+		t.Fatal(len(rows), len(a.candidateCache.entries), e)
 	}
-	if _, ok := a.candidateCache[old]; !ok {
+	if _, ok := a.candidateCache.entries[old]; !ok {
 		t.Fatal("promoted file missing")
 	}
 }

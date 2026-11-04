@@ -37,13 +37,14 @@ type Client interface {
 type Factory func() adapter.Adapter
 
 func newClaudeFactory(current *atomic.Pointer[config.Document]) Factory {
+	cache := &claudeadapter.CandidateCache{}
 	return func() adapter.Adapter {
 		d := current.Load()
 		binary := d.ClaudeBinary
 		if binary == "" {
 			binary = "claude"
 		}
-		return &claudeadapter.Adapter{Executable: binary, ConfigDir: claudeConfigDir(), Project: d.Workspace}
+		return &claudeadapter.Adapter{Executable: binary, ConfigDir: claudeConfigDir(), Project: d.Workspace, CandidateCache: cache}
 	}
 }
 

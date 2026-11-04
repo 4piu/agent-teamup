@@ -36,13 +36,22 @@ type Launcher func(context.Context, claude.LaunchOptions) (Native, error)
 type Adapter struct {
 	Executable, ConfigDir, Project string
 	Launch                         Launcher
-	candidateMu                    sync.Mutex
-	candidateCache                 map[string]candidateSummary
-	native                         Native
-	subject                        adapter.Subject
-	events                         <-chan adapter.Event
-	eventsDone                     <-chan struct{}
-	cancel                         context.CancelFunc
+	// CandidateCache is shared by the host factory across short-lived probes
+	// and worker adapters. Native worker state remains per adapter.
+	CandidateCache *CandidateCache
+	candidateCache CandidateCache
+	native         Native
+	subject        adapter.Subject
+	events         <-chan adapter.Event
+	eventsDone     <-chan struct{}
+	cancel         context.CancelFunc
+}
+
+// CandidateCache retains transcript metadata for one host lifetime. Its zero
+// value is ready to use. Standalone adapters use their own private cache.
+type CandidateCache struct {
+	mu      sync.Mutex
+	entries map[string]candidateSummary
 }
 
 type candidateSummary struct {
@@ -103,8 +112,12 @@ func (a *Adapter) Candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	return a.candidates(ctx)
 }
 func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
-	a.candidateMu.Lock()
-	defer a.candidateMu.Unlock()
+	cache := a.CandidateCache
+	if cache == nil {
+		cache = &a.candidateCache
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
 	files, err := filepath.Glob(filepath.Join(a.ConfigDir, "projects", "*", "*.jsonl"))
 	if err != nil {
 		return nil, err
@@ -144,7 +157,7 @@ func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
 		if e != nil || parsed.String() != id {
 			continue
 		}
-		cached, hit := a.candidateCache[p.path]
+		cached, hit := cache.entries[p.path]
 		if !hit || cached.size != p.size || !cached.modified.Equal(p.modified) {
 			title, folder, e := claudehistory.Summary(ctx, p.path)
 			if e != nil {
@@ -159,7 +172,7 @@ func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
 		}
 		result = append(result, adapter.Candidate{Conversation: id, Title: title, Folder: folder})
 	}
-	a.candidateCache = nextCache
+	cache.entries = nextCache
 	return result, nil
 }
 func (a *Adapter) Create(ctx context.Context, _ string, _ map[string]json.RawMessage, _ string, _ adapter.Effort) (adapter.Subject, error) {
