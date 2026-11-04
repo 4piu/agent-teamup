@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +26,7 @@ func TestLandwholeA5CopilotCapacity(t *testing.T) {
 	harness.deferDown(t, projectPath)
 	setConfigInt(t, projectPath, "normal_delay_ms", 3000)
 	setConfigInt(t, projectPath, "fetch_interval_ms", 2000)
-	setConfigInt(t, projectPath, "max_message_bytes", 16384)
+	setConfigInt(t, projectPath, "max_message_bytes", 262144)
 	setConfigInt(t, projectPath, "land_message_count", 20)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
@@ -87,7 +88,7 @@ func TestLandwholeA5CopilotCapacity(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		send(body("lw-cq", i))
 	}
-	prompt, _ = land()
+	prompt, batch = land()
 	if len(prompt) > 196608 {
 		t.Errorf("LANDWHOLE_PRODUCT_FAILURE: the landing is %d bytes, over the route's 196 608-byte capacity", len(prompt))
 	}
@@ -113,4 +114,45 @@ func TestLandwholeA5CopilotCapacity(t *testing.T) {
 	if strings.Contains(string(logs)+peer.stderr.String(), "accepts at most") {
 		t.Errorf("LANDWHOLE_PRODUCT_FAILURE: the split diagnostic no longer exists: %s", logs)
 	}
+
+	// A-1, Copilot: a 200 000-byte message does not fit 196 608 bytes and is a
+	// count, never cut.
+	accept(batch)
+	time.Sleep(2 * time.Second)
+	peer.request(t, "session.signal", map[string]any{"kind": "idle"})
+	big := "lw-bigcp-" + strings.Repeat("g", 200000-len("lw-bigcp-"))
+	landwholeSendAPI(t, harness, projectPath, channel, member, big) // over the CLI's 64 KiB --text bound
+	prompt, _ = land()
+	if strings.Contains(prompt, "lw-bigcp-") || len(prompt) > 196608 {
+		t.Errorf("LANDWHOLE_PRODUCT_FAILURE: a 200 000-byte message is counted, not shown or cut: %d bytes", len(prompt))
+	}
+	if !strings.Contains(prompt, "1 new message is waiting.") {
+		t.Errorf("LANDWHOLE_PRODUCT_FAILURE: the landing counts the message: %.300q", prompt)
+	}
+}
+
+// landwholeSendAPI sends a normal message as the operator through POST
+// /v1/messages, for texts over the CLI's 64 KiB --text bound.
+func landwholeSendAPI(t *testing.T, harness *runtimeHarness, projectPath, channel, member, text string) string {
+	t.Helper()
+	api := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
+	code, data := api.request(t, "POST", "/v1/sessions/operator", fmt.Sprintf(`{"attach_human":true,"connector_protocol":%d}`, connectorprotocol.Current()), "", nil)
+	var session struct {
+		Handle string `json:"session_handle"`
+	}
+	if code != 201 || json.Unmarshal(data, &session) != nil || session.Handle == "" {
+		t.Fatalf("fixture precondition: operator session: %d %.300s", code, data)
+	}
+	body, _ := json.Marshal(map[string]any{"channel_id": channel, "recipient_member_ids": []string{member}, "priority": "normal",
+		"content": map[string]any{"format": "text/plain", "text": text}})
+	code, data = api.request(t, "POST", "/v1/messages", string(body), session.Handle, map[string]string{"Idempotency-Key": fmt.Sprintf("lw-api-%d", time.Now().UnixNano())})
+	var sent struct {
+		Message struct {
+			ID string `json:"id"`
+		} `json:"message"`
+	}
+	if code != 201 || json.Unmarshal(data, &sent) != nil || sent.Message.ID == "" {
+		t.Fatalf("fixture precondition: API send: %d %.300s", code, data)
+	}
+	return sent.Message.ID
 }

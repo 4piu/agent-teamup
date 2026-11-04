@@ -60,7 +60,7 @@ func TestLandwholeA3ManagedWorkerGetsWholeMessages(t *testing.T) {
 		t.Fatalf("fixture precondition: the create ends done: %+v", cmd)
 	}
 	h.waitState(c.MemberID, "running", 30*time.Second)
-	h.f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "5000", "fetch_interval_ms", "2000"))
+	h.f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "5000", "fetch_interval_ms", "2000", "max_message_bytes", "262144"))
 	if out, code := h.f.reload(); code != 0 {
 		t.Fatalf("fixture precondition: reload settings.json: %d\n%s", code, out)
 	}
@@ -109,4 +109,13 @@ func TestLandwholeA3ManagedWorkerGetsWholeMessages(t *testing.T) {
 		id := id
 		h.f.waitFor(10*time.Second, func() bool { return landSeen(h.f, id, c.MemberID) }, "LANDWHOLE_PRODUCT_FAILURE: every shown message Seen at the landing")
 	}
+
+	// A-1, managed capacity 524 288: a 200 000-byte message lands whole.
+	big := body("lw-big-", 200000)
+	bigMsg := h.f.post(person, channel, c.MemberID, big, nil)
+	frames = h.waitFrames(baseline+3, 40*time.Second)
+	if got := frames[len(frames)-1]; !strings.Contains(got, big) {
+		t.Errorf("LANDWHOLE_PRODUCT_FAILURE: the 200 000-byte message is shown whole on the managed route (%d bytes landed)", len(got))
+	}
+	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, bigMsg.ID, c.MemberID) }, "LANDWHOLE_PRODUCT_FAILURE: the 200 000-byte message Seen at its landing")
 }
