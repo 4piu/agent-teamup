@@ -103,7 +103,10 @@ func (m *session) notify(f Frame) {
 		return
 	}
 	if !l.resulted {
-		l.pending = &f
+		// Held until the result is written: the first verdict is the only one.
+		if l.pending == nil {
+			l.pending = &f
+		}
 		m.mu.Unlock()
 		return
 	}
