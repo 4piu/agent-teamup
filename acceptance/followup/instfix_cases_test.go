@@ -151,6 +151,19 @@ func ifSlowSource(t *testing.T, f *fixture) (string, *os.File) {
 	t.Helper()
 	source := ifCheckout(t, f)
 	gate := filepath.Join(source, "00-copy-gate")
+	// git omits an untracked FIFO. Track the regular source entry first,
+	// then replace only its fixture read with the controlled pipe.
+	ifWrite(t, gate, []byte("slow source fixture\n"), 0600)
+	for _, args := range [][]string{{"add", "00-copy-gate"}, {"-c", "user.name=INSTFIX", "-c", "user.email=instfix@example.invalid", "commit", "--quiet", "-m", "track copy fixture"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = source, f.env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("track copy fixture: %v %s", err, out)
+		}
+	}
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
 	if err := syscall.Mkfifo(gate, 0600); err != nil {
 		t.Fatal(err)
 	}
