@@ -75,33 +75,32 @@ by the periodic check.
 |---|---:|---|
 | `fetch_interval_ms` | 30000 | 1000–600000 |
 | `land_message_count` | 10 | 0–100 |
-| `land_message_bytes` | 4096 | 512–`max_message_bytes` |
-| `land_batch_bytes` | 49152 | `land_message_bytes`–262144 |
 
 These settings can be overridden per member. Changes apply to the next plan;
-a batch already in flight retains its original rendering limits. The complete
-native envelope must fit the smaller of `land_batch_bytes` and any app limit.
+a batch already in flight keeps its shown messages. The complete native
+request must fit the app's capacity.
 
 Each landing reads one fixed window of the newest `land_message_count`
 messages. It leaves out messages already read whole, without fetching older
-replacements, and shows the selected messages oldest first. Earlier or oversized
-items are represented by a count. A zero message count produces only the count
-and batch identity. Message bodies longer than `land_message_bytes` are cut at
-a UTF-8 boundary and point to the message tool. Instruction changes are
+replacements, and shows the selected messages oldest first. From the
+newest backwards each message is added while the whole request still fits the
+app's capacity; the first that does not fit ends the selection, and it and
+everything older are represented by a count. A message is always shown whole,
+never cut. A zero message count produces only the count and batch identity.
+Instruction changes are
 announced with the next mail landing; they do not start a landing themselves.
 
 A saved batch records its identity and rebuild inputs before native admission.
-Only an accepted landing advances the checkpoint and marks its whole, uncut
-messages Seen. Excerpts and counts stay unseen. Reading a whole message through
+Only an accepted landing advances the checkpoint and marks every
+shown message Seen. Counts stay unseen. Reading a whole message through
 the inbox or message tool also reports Seen. An uncertain handover survives a
 restart: the connector checks the app and, if admission cannot be confirmed,
-rebuilds the same batch selection, cuts, counts and instruction references with
+rebuilds the same batch selection, counts and instruction references with
 a new attempt identity. Names and Seen-by information use current values. If
-that re-render exceeds the stored batch-byte setting or the app's capacity, it
-is rendered once more without Seen-by information. If it still exceeds the
-app's capacity, the attempt is refused and the next due evaluation plans again.
-Name growth alone can exceed the stored batch-byte setting. This can repeat
-mail after an uncertain outcome.
+that re-render exceeds the app's capacity, it is rendered once more without
+Seen-by information. If it still exceeds the app's capacity, the attempt is
+refused and the next due evaluation plans again. This can repeat mail after an
+uncertain outcome.
 
 Seen failures do not stop landings. The connector retains at most 100 pending
 Seen IDs, independent of the current message-count setting, and retries on its
@@ -119,11 +118,9 @@ until Seen next succeeds. Connector records contain bounded metadata, with a
 | One waiting item, no shown message | `1 new message is waiting. Read it with the inbox tool.` |
 | Earlier waiting items | `<n> earlier messages are waiting. Read them with the inbox tool.` |
 | Waiting items include urgent mail | `<n> earlier messages (<v> urgent) are waiting. Read them with the inbox tool.` |
-| Cut body | `… Read the rest with the message tool: <id>` |
 | Room instruction change | `Instructions changed (room revision <r>). Read them with read_instructions.` |
 | Channel instruction change | `Instructions changed (#<name> revision <r>). Read them with read_instructions.` |
 | Collapsed instruction changes | `Instructions changed in <k> places. Read them with read_instructions.` |
-| App capacity below configured batch bytes | `<app> accepts at most <n> bytes per batch; batches are split to fit.` |
 | Definitively refused Seen | `Seen not recorded for <id>: <reason>.` |
 | Pending Seen IDs dropped | `Seen could not be recorded for <n> messages: the room did not accept Seen reports.` |
 | Record rejected as oversized | `Delivery record could not be saved: <bytes> bytes is over the room's 65536-byte limit.` |

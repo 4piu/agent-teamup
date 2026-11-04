@@ -10,7 +10,7 @@ import (
 )
 
 func landingTestSettings() LandingSettings {
-	return LandingSettings{MessageCount: 10, MessageBytes: 4096, BatchBytes: 49152,
+	return LandingSettings{MessageCount: 10, RouteCapacity: 49152,
 		BatchID: deliveryTestID("bat", 1), Attempt: 1, SelfMemberID: "self", App: "Fake",
 		Members: []Member{{ID: "sender", DisplayName: "Sender"}}, ChannelNames: map[string]string{"channel": "general"}}
 }
@@ -34,7 +34,7 @@ func TestPlanLandingFixedWindowDoesNotBackfillReadAhead(t *testing.T) {
 	if p.Err != nil || p.Batch == nil || len(p.Batch.Shown) != 9 || p.Batch.K != 2 {
 		t.Fatalf("plan: %+v", p)
 	}
-	if p.Batch.Shown[0].ID != deliveryTestID("msg", 3) || p.Batch.Shown[8].ID != deliveryTestID("msg", 11) {
+	if p.Batch.Shown[0] != deliveryTestID("msg", 3) || p.Batch.Shown[8] != deliveryTestID("msg", 11) {
 		t.Fatal(p.Batch.Shown)
 	}
 	if !strings.Contains(p.Prompt.Text, "2 earlier messages are waiting. Read them with the inbox tool.") {
@@ -42,11 +42,10 @@ func TestPlanLandingFixedWindowDoesNotBackfillReadAhead(t *testing.T) {
 	}
 }
 
-func TestPlanLandingHeaderFormsAndUTF8Cut(t *testing.T) {
+func TestPlanLandingHeaderFormsAndWholeBodies(t *testing.T) {
 	for _, n := range []int{0, 1, 2} {
 		cfg := landingTestSettings()
 		cfg.MessageCount = n
-		cfg.MessageBytes = 512
 		newest := []Message{landingTestMessage(2), landingTestMessage(1)}
 		newest[0].Content.Text = strings.Repeat("界", 300)
 		p := PlanLanding(LandingSummary{ThroughSequence: 2, Count: 2}, newest, EmptyDeliveryRecord(), cfg, landingTestSize)
@@ -63,7 +62,7 @@ func TestPlanLandingHeaderFormsAndUTF8Cut(t *testing.T) {
 		if !strings.HasPrefix(p.Prompt.Text, prefix) {
 			t.Fatal(p.Prompt.Text)
 		}
-		if n > 0 && (!p.Batch.Shown[len(p.Batch.Shown)-1].Cut || !strings.Contains(p.Prompt.Text, strings.Repeat("界", 170)+"\n… Read the rest with the message tool: ")) {
+		if n > 0 && (!strings.Contains(p.Prompt.Text, strings.Repeat("界", 300)) || strings.Contains(p.Prompt.Text, "Read the rest")) {
 			t.Fatal(p.Prompt.Text)
 		}
 	}
@@ -78,21 +77,20 @@ func TestPlanLandingUsesRouteCapacity(t *testing.T) {
 	if p.Err != nil || landingTestSize(p.Prompt) > 512 {
 		t.Fatalf("plan %v, bytes %d", p.Err, landingTestSize(p.Prompt))
 	}
-	if p.CapacityDiagnostic != "Fake accepts at most 512 bytes per batch; batches are split to fit." {
-		t.Fatal(p.CapacityDiagnostic)
+	// A message that cannot fit whole is counted, never cut.
+	if len(p.Batch.Shown) != 0 || p.Batch.K != 1 || strings.Contains(p.Prompt.Text, "xxx") {
+		t.Fatalf("over-capacity message shown: %+v %q", p.Batch, p.Prompt.Text)
 	}
 }
 
-func TestLandingRebuildUsesStoredCutsAndLimits(t *testing.T) {
+func TestLandingRebuildIsStableWhenSettingsChange(t *testing.T) {
 	cfg := landingTestSettings()
-	cfg.MessageBytes = 512
 	msg := landingTestMessage(1)
 	msg.Content.Text = strings.Repeat("x", 800)
 	p := PlanLanding(LandingSummary{ThroughSequence: 1, Count: 1}, []Message{msg}, EmptyDeliveryRecord(), cfg, landingTestSize)
 	if p.Err != nil {
 		t.Fatal(p.Err)
 	}
-	cfg.MessageBytes = 4096
 	cfg.MessageCount = 0
 	got, err := RebuildLanding(*p.Batch, []Message{msg}, cfg)
 	if err != nil || got.Text != p.Prompt.Text {
@@ -117,11 +115,11 @@ func TestLandingCountDecisionTableAndInstructionLines(t *testing.T) {
 		{2, 2, false, "2 new messages (2 urgent) are waiting. Read them with the inbox tool."},
 	} {
 		cfg := landingTestSettings()
-		b := LandingBatch{ID: cfg.BatchID, K: tc.k, V: tc.v, MessageBytes: cfg.MessageBytes, BatchBytes: cfg.BatchBytes}
+		b := LandingBatch{ID: cfg.BatchID, K: tc.k, V: tc.v}
 		msg := landingTestMessage(1)
 		var messages []Message
 		if tc.shown {
-			b.Shown = []ShownMessage{{ID: msg.ID}}
+			b.Shown = []string{msg.ID}
 			messages = []Message{msg}
 		}
 		got, err := RebuildLanding(b, messages, cfg)

@@ -33,6 +33,7 @@ type actorBackend struct {
 	messages               []connectorchat.Message
 	covered                map[string]int
 	allowedSeen            map[string]bool
+	seenSent               []string
 	bad                    string
 	seenStatus, saveStatus int
 }
@@ -145,6 +146,7 @@ func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(body.IDs) == 0 {
 			b.bad = "empty Seen unit request"
 		}
+		b.seenSent = append(b.seenSent, body.IDs...)
 		for _, id := range body.IDs {
 			if !b.allowedSeen[id] {
 				b.bad = "Seen for an item not shown/read whole: " + id
@@ -217,10 +219,8 @@ func (p *actorPort) Submit(_ context.Context, prompt connectorchat.Prompt, urgen
 		p.backend.bad = "native submission before in-flight save"
 	}
 	if r.Batch != nil && p.outcome != DeliveryRefused {
-		for _, shown := range r.Batch.Shown {
-			if !shown.Cut {
-				p.backend.allowedSeen[shown.ID] = true
-			}
+		for _, id := range r.Batch.Shown {
+			p.backend.allowedSeen[id] = true
 		}
 	}
 	p.submissions++
@@ -291,7 +291,6 @@ func newActorFixture(t *testing.T) *actorFixture {
 	cfg.FetchIntervalMS = 1000
 	cfg.NormalDelayMS = 1000
 	cfg.LowDelayMS = 2000
-	cfg.LandMessageBytes = 512
 	snapshot, err := settings.NewSnapshot(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -417,8 +416,6 @@ func TestDeliveryActorRandomSequencesMatchReferenceCoverage(t *testing.T) {
 		case 4:
 			cfg := f.room.deliverySettings()
 			cfg.LandMessageCount = int64(rng.Intn(11))
-			cfg.LandMessageBytes = int64(512 + 512*rng.Intn(2))
-			cfg.LandBatchBytes = int64(8192 + 8192*rng.Intn(3))
 			snapshot, _ := settings.NewSnapshot(cfg)
 			f.room.mu.Lock()
 			f.room.session.settings = snapshot
@@ -669,5 +666,30 @@ func TestDeliveryActorSeenLossEpisodeIsBoundedPersistentAndNeverGates(t *testing
 	f.pump()
 	if f.actor.record.SeenDropped != 0 || len(f.actor.record.SeenPending) != 0 || strings.Contains(strings.Join(f.room.DeliveryDiagnostics(), "\n"), "Seen could not") || len(f.logs) != 1 {
 		t.Fatalf("Seen recovery did not clear episode: %+v %v", f.actor.record, f.logs)
+	}
+}
+
+// LANDWHOLE L-1, L-3: a message far over the old 4 KiB cut lands whole, and
+// every shown message goes to Seen when its landing is accepted.
+func TestDeliveryActorLandsALargeMessageWholeAndMarksItSeen(t *testing.T) {
+	f := newActorFixture(t)
+	f.port.outcome = DeliveryAccepted
+	f.add("urgent", 20000)
+	f.pump()
+	if f.port.submissions != 1 {
+		t.Fatalf("submissions = %d", f.port.submissions)
+	}
+	prompt := f.port.prompts[0].Text
+	if !strings.Contains(prompt, strings.Repeat("x", 20000)) || strings.Contains(prompt, "Read the rest") {
+		t.Fatalf("the 20 000-byte body was not landed whole (%d bytes of prompt)", len(prompt))
+	}
+	if f.actor.record.DeliveredThrough != 1 || f.actor.record.Batch != nil {
+		t.Fatalf("record = %+v", f.actor.record)
+	}
+	f.backend.mu.Lock()
+	sent := append([]string(nil), f.backend.seenSent...)
+	f.backend.mu.Unlock()
+	if len(sent) != 1 || sent[0] != actorTestID(1) || len(f.actor.record.SeenPending) != 0 {
+		t.Fatalf("Seen went out for %v (pending %v), want the shown message", sent, f.actor.record.SeenPending)
 	}
 }

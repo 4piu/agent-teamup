@@ -47,11 +47,11 @@ func TestDeliveryRecordMaxSettingsCompactJSONIsBounded(t *testing.T) {
 	r.SeenDropped = maxDeliveryInteger
 	r.Batch = &LandingBatch{ID: deliveryTestID("bat", 1), Attempt: maxDeliveryInteger,
 		Through: maxDeliveryInteger, InstructionsThrough: maxDeliveryInteger,
-		MessageBytes: 262144, BatchBytes: 262144, K: maxDeliveryInteger, V: maxDeliveryInteger}
+		K: maxDeliveryInteger, V: maxDeliveryInteger}
 	for i := 0; i < 100; i++ {
 		r.SeenPending = append(r.SeenPending, deliveryTestID("msg", i))
 		r.ReadAhead = append(r.ReadAhead, ReadAheadItem{ID: deliveryTestID("msg", i), Sequence: maxDeliveryInteger - int64(i), Urgent: false})
-		r.Batch.Shown = append(r.Batch.Shown, ShownMessage{ID: deliveryTestID("msg", i), Cut: false})
+		r.Batch.Shown = append(r.Batch.Shown, deliveryTestID("msg", i))
 		r.Batch.Instructions = append(r.Batch.Instructions, LandingInstruction{Source: "channel", ChannelID: deliveryTestID("chn", i), Revision: maxDeliveryInteger})
 	}
 	for _, collapsed := range []bool{false, true} {
@@ -98,7 +98,7 @@ func TestDeliveryRecordRejectsUnsupportedOrIncompleteState(t *testing.T) {
 
 func TestDeliveryRecordRejectsExplicitEmptyOptionalRebuildFields(t *testing.T) {
 	r := EmptyDeliveryRecord()
-	r.Batch = &LandingBatch{ID: deliveryTestID("bat", 1), Attempt: 1, Through: 1, Shown: []ShownMessage{}, MessageBytes: 512, BatchBytes: 8192}
+	r.Batch = &LandingBatch{ID: deliveryTestID("bat", 1), Attempt: 1, Through: 1, Shown: []string{}}
 	body, err := EncodeDeliveryRecord(r)
 	if err != nil {
 		t.Fatal(err)

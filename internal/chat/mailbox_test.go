@@ -21,7 +21,6 @@ func TestFullReadIsWholeAboveLoweredLimit(t *testing.T) {
 	sent := mustSend(t, room, request)
 	lowered := settings.Defaults()
 	lowered.MaxMessageBytes = 1024
-	lowered.LandMessageBytes = 512
 	lowered.MaxToolResultBytes = 8192
 	lowered.MaxMessageAttachments = 1
 	reopened, err := New(room.ctx, room.store, room.sessions, Config{Clock: room.clock, Settings: &lowered})

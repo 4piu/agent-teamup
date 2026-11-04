@@ -21,7 +21,7 @@ func TestDeliveryHeadingUsesSnapshotChannelKind(t *testing.T) {
 		{"public-id", "#general (public-id)"},
 	} {
 		msg := connectorchat.Message{ID: "message", ChannelID: tc.channel, SenderMemberID: "system", SenderLabel: "Teamup", CreatedAt: "2026-10-30T00:00:00Z"}
-		batch := connectorchat.LandingBatch{ID: "batch", Shown: []connectorchat.ShownMessage{{ID: msg.ID}}, MessageBytes: cfg.MessageBytes, BatchBytes: cfg.BatchBytes}
+		batch := connectorchat.LandingBatch{ID: "batch", Shown: []string{msg.ID}}
 		prompt, err := connectorchat.RebuildLanding(batch, []connectorchat.Message{msg}, cfg)
 		if want := "— message · " + tc.where + " · Teamup · 00:00"; err != nil || !strings.Contains(prompt.Text, want) {
 			t.Fatalf("snapshot channel %s: %q, error %v; want %q", tc.channel, prompt.Text, err, want)

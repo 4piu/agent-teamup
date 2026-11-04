@@ -30,10 +30,6 @@ type ReadAheadItem struct {
 	Sequence int64  `json:"sequence"`
 	Urgent   bool   `json:"urgent"`
 }
-type ShownMessage struct {
-	ID  string `json:"id"`
-	Cut bool   `json:"cut"`
-}
 type LandingInstruction struct {
 	Source    string `json:"src"`
 	ChannelID string `json:"id,omitempty"`
@@ -44,11 +40,9 @@ type LandingBatch struct {
 	Attempt             int64                `json:"attempt"`
 	Through             int64                `json:"through"`
 	InstructionsThrough int64                `json:"instructions_through"`
-	Shown               []ShownMessage       `json:"shown"`
+	Shown               []string             `json:"shown"`
 	K                   int64                `json:"k"`
 	V                   int64                `json:"v"`
-	MessageBytes        int64                `json:"mb"`
-	BatchBytes          int64                `json:"bb"`
 	Instructions        []LandingInstruction `json:"ins,omitempty"`
 	InstructionCount    int64                `json:"ic,omitempty"`
 }
@@ -62,7 +56,7 @@ func (r DeliveryRecord) Clone() DeliveryRecord {
 	r.ReadAhead = append([]ReadAheadItem{}, r.ReadAhead...)
 	if r.Batch != nil {
 		b := *r.Batch
-		b.Shown = append([]ShownMessage{}, b.Shown...)
+		b.Shown = append([]string{}, b.Shown...)
 		b.Instructions = append([]LandingInstruction(nil), b.Instructions...)
 		r.Batch = &b
 	}
@@ -93,7 +87,7 @@ func DecodeDeliveryRecord(body []byte) (DeliveryRecord, error) {
 
 func (b *LandingBatch) UnmarshalJSON(body []byte) error {
 	type plain LandingBatch
-	if err := recordObject(body, (*plain)(b), []string{"id", "attempt", "through", "instructions_through", "shown", "k", "v", "mb", "bb"}, ""); err != nil {
+	if err := recordObject(body, (*plain)(b), []string{"id", "attempt", "through", "instructions_through", "shown", "k", "v"}, ""); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -105,10 +99,6 @@ func (b *LandingBatch) UnmarshalJSON(body []byte) error {
 		return errors.New("invalid delivery instruction count")
 	}
 	return nil
-}
-func (v *ShownMessage) UnmarshalJSON(body []byte) error {
-	type plain ShownMessage
-	return recordObject(body, (*plain)(v), []string{"id", "cut"}, "")
 }
 func (v *ReadAheadItem) UnmarshalJSON(body []byte) error {
 	type plain ReadAheadItem
@@ -187,15 +177,15 @@ func (r DeliveryRecord) Validate() error {
 		ids[v.ID] = true
 	}
 	if b := r.Batch; b != nil {
-		if identity.Validate(b.ID, "bat") != nil || !deliveryInteger(b.Attempt) || b.Attempt < 1 || !deliveryInteger(b.Through) || b.Through <= r.DeliveredThrough || !deliveryInteger(b.InstructionsThrough) || b.Shown == nil || len(b.Shown) > 100 || !deliveryInteger(b.K) || !deliveryInteger(b.V) || b.V > b.K || b.MessageBytes < 512 || b.MessageBytes > b.BatchBytes || b.BatchBytes > 262144 || !deliveryInteger(b.InstructionCount) || len(b.Instructions) > 100 || (len(b.Instructions) > 0 && b.InstructionCount > 0) {
+		if identity.Validate(b.ID, "bat") != nil || !deliveryInteger(b.Attempt) || b.Attempt < 1 || !deliveryInteger(b.Through) || b.Through <= r.DeliveredThrough || !deliveryInteger(b.InstructionsThrough) || b.Shown == nil || len(b.Shown) > 100 || !deliveryInteger(b.K) || !deliveryInteger(b.V) || b.V > b.K || !deliveryInteger(b.InstructionCount) || len(b.Instructions) > 100 || (len(b.Instructions) > 0 && b.InstructionCount > 0) {
 			return bad()
 		}
 		ids = map[string]bool{}
-		for _, v := range b.Shown {
-			if identity.Validate(v.ID, "msg") != nil || ids[v.ID] {
+		for _, id := range b.Shown {
+			if identity.Validate(id, "msg") != nil || ids[id] {
 				return bad()
 			}
-			ids[v.ID] = true
+			ids[id] = true
 		}
 		ids = map[string]bool{}
 		for _, v := range b.Instructions {

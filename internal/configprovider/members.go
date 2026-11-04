@@ -68,7 +68,11 @@ func parseMemberFile(name string, data []byte, room settings.Snapshot) (string, 
 			allowed = allowed || name == key
 		}
 		if !allowed {
-			problems = append(problems, Problem{File: name, Key: key, Reason: "is not a setting a member can override"})
+			reason := "is not a setting a member can override"
+			if why, removed := RemovedKeys[key]; removed {
+				reason = why
+			}
+			problems = append(problems, Problem{File: name, Key: key, Reason: reason})
 			continue
 		}
 		var value int64

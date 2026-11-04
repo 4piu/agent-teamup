@@ -15,7 +15,6 @@ func setBoundSettings(t *testing.T, f *actorFixture, fetchMS, lowMS int64) {
 	cfg.FetchIntervalMS = fetchMS
 	cfg.NormalDelayMS = 1000
 	cfg.LowDelayMS = lowMS
-	cfg.LandMessageBytes = 512
 	snapshot, err := settings.NewSnapshot(cfg)
 	if err != nil {
 		t.Fatal(err)

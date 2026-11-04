@@ -85,32 +85,32 @@ type deliveryEvent struct {
 // Only this goroutine owns or writes the record. Native helpers return
 // immutable results through events and never touch this state.
 type deliveryActor struct {
-	room                                *Room
-	events                              chan deliveryEvent
-	port                                DeliveryPort
-	record                              connectorchat.DeliveryRecord
-	revision                            int64
-	generation                          uint64
-	loaded                              bool
-	unloadedReads                       bool
-	summary                             connectorchat.LandingSummary
-	dirty                               bool
-	summaryRequested                    atomic.Bool
-	nextCheck, nextDue, retryAt         time.Time
-	pending                             *connectorchat.DeliveryRecord
-	prompt                              connectorchat.Prompt
-	promptUrgent                        bool
-	needsSubmission                     bool
-	skipPlan                            bool
-	afterSave                           string
-	nativeActive                        bool
-	submitStartedAt                     time.Time
-	nativeCancel                        context.CancelFunc
-	workers                             sync.WaitGroup
-	now                                 func() time.Time
-	log                                 func(string)
-	capacityLine, saveLine, problemLine string
-	lastInterval                        int64
+	room                        *Room
+	events                      chan deliveryEvent
+	port                        DeliveryPort
+	record                      connectorchat.DeliveryRecord
+	revision                    int64
+	generation                  uint64
+	loaded                      bool
+	unloadedReads               bool
+	summary                     connectorchat.LandingSummary
+	dirty                       bool
+	summaryRequested            atomic.Bool
+	nextCheck, nextDue, retryAt time.Time
+	pending                     *connectorchat.DeliveryRecord
+	prompt                      connectorchat.Prompt
+	promptUrgent                bool
+	needsSubmission             bool
+	skipPlan                    bool
+	afterSave                   string
+	nativeActive                bool
+	submitStartedAt             time.Time
+	nativeCancel                context.CancelFunc
+	workers                     sync.WaitGroup
+	now                         func() time.Time
+	log                         func(string)
+	saveLine, problemLine       string
+	lastInterval                int64
 	// Hand-over state of the batch in flight, in memory only (connector.md §3.7).
 	handed     int
 	batchRoute string
@@ -228,9 +228,6 @@ func (room *Room) DeliveryDiagnostics() []string {
 }
 func (a *deliveryActor) publishDeliveryDiagnostics() {
 	lines := []string{}
-	if a.capacityLine != "" {
-		lines = append(lines, a.capacityLine)
-	}
 	if a.saveLine != "" {
 		lines = append(lines, a.saveLine)
 	}
@@ -302,7 +299,7 @@ func (a *deliveryActor) interval() int64 {
 func (a *deliveryActor) settings() connectorchat.LandingSettings {
 	s := a.room.deliverySettings()
 	a.room.mu.RLock()
-	cfg := connectorchat.LandingSettings{MessageCount: int(s.LandMessageCount), MessageBytes: s.LandMessageBytes, BatchBytes: s.LandBatchBytes,
+	cfg := connectorchat.LandingSettings{MessageCount: int(s.LandMessageCount),
 		SelfMemberID: a.room.attachment.MemberID, Members: append([]connectorchat.Member(nil), a.room.contextSnapshot.Members...), ChannelNames: map[string]string{}, PrivateMailChannels: map[string]bool{}}
 	for _, c := range a.room.contextSnapshot.Channels {
 		cfg.ChannelNames[c.ID] = c.Name
@@ -731,10 +728,6 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	cfg.BatchID = id
 	cfg.Attempt = 1
 	plan := connectorchat.PlanLanding(a.summary, newest, a.record, cfg, a.port.EncodedSize)
-	if plan.CapacityDiagnostic != "" && plan.CapacityDiagnostic != a.capacityLine {
-		a.log(plan.CapacityDiagnostic)
-	}
-	a.capacityLine = plan.CapacityDiagnostic
 	a.publishDeliveryDiagnostics()
 	if plan.Err != nil {
 		a.fail(plan.Err)
@@ -896,10 +889,7 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 		} else {
 			// Fresh plans already fit their stored budget. Only re-rendered names
 			// receive the ruled exception after the Seen fallback above.
-			budget := b.BatchBytes
-			if cap := a.port.Capacity(); cap > 0 && cap < budget {
-				budget = cap
-			}
+			budget := a.port.Capacity()
 			if n := a.port.EncodedSize(prompt); n < 0 || int64(n) > budget {
 				a.refuse(ctx, connectorchat.ErrLandingRouteCapacity)
 				return
@@ -946,7 +936,7 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 func (a *deliveryActor) batchMessages(ctx context.Context, b connectorchat.LandingBatch) ([]connectorchat.Message, error) {
 	messages := make([]connectorchat.Message, 0, len(b.Shown))
 	for _, shown := range b.Shown {
-		document, err := a.room.Message(connectorchat.Passive(ctx), shown.ID)
+		document, err := a.room.Message(connectorchat.Passive(ctx), shown)
 		if err != nil {
 			return nil, err
 		}
@@ -1013,13 +1003,7 @@ func (a *deliveryActor) accept(ctx context.Context) {
 	r.Batch = nil
 	a.batchRoute = ""
 	a.clearHandover()
-	ids := []string{}
-	for _, v := range b.Shown {
-		if !v.Cut {
-			ids = append(ids, v.ID)
-		}
-	}
-	mergePendingSeen(&r, ids)
+	mergePendingSeen(&r, b.Shown)
 	read := []connectorchat.ReadAheadItem{}
 	for _, v := range r.ReadAhead {
 		if v.Sequence > b.Through {

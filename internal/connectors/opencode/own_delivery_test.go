@@ -29,8 +29,8 @@ func TestP4dOwnPortFramesAndOutcomes(t *testing.T) {
 			if got := owner.port.Submit(context.Background(), connectorchat.Prompt{BatchID: "bat_00000000000000000000000004", Text: "private FMT-31 mail"}, urgent); got.Outcome != localroom.DeliveryAccepted {
 				t.Fatalf("outcome = %+v", got)
 			}
-			if owner.port.State().Busy || owner.port.Capacity() != 0 {
-				t.Fatal("native queue gated or constrained below the configured ceiling")
+			if owner.port.State().Busy || owner.port.Capacity() != 1048576 {
+				t.Fatal("native queue gated, or capacity not the measured 1 MiB floor")
 			}
 			owner.onLand = func(land mailLandEvent) error {
 				return owner.landResult(json.RawMessage(`{"batch_id":"bat_00000000000000000000000004","outcome":"refused","reason":"native rejection"}`))

@@ -31,8 +31,6 @@ type RoomValues struct {
 	LowDelayMS            int64 `json:"low_delay_ms"`
 	FetchIntervalMS       int64 `json:"fetch_interval_ms"`
 	LandMessageCount      int64 `json:"land_message_count"`
-	LandMessageBytes      int64 `json:"land_message_bytes"`
-	LandBatchBytes        int64 `json:"land_batch_bytes"`
 	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
 	ServiceChangeBurst    int64 `json:"service_change_burst"`
 	EventBatchWindowMS    int64 `json:"event_batch_window_ms"`
@@ -71,10 +69,10 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 		"idle_timeout_ms", "connection_timeout_ms", "max_message_bytes",
 		"max_tool_result_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
 		"low_delay_ms", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms",
-		"fetch_interval_ms", "land_message_count", "land_message_bytes", "land_batch_bytes",
+		"fetch_interval_ms", "land_message_count",
 	}
 	if len(fields) != len(names) {
-		return errors.New("settings values must contain exactly 20 fields")
+		return errors.New("settings values must contain exactly 18 fields")
 	}
 	for _, name := range names {
 		raw, ok := fields[name]
@@ -105,7 +103,7 @@ func RoomValuesFrom(s Settings) RoomValues {
 		s.LogMaxBytes, s.LogKeep, s.BackupKeep, s.AttachmentsWarnBytes,
 		s.IdleTimeoutMS, s.ConnectionTimeoutMS,
 		s.MaxMessageBytes, s.MaxToolResultBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
-		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.FetchIntervalMS, s.LandMessageCount, s.LandMessageBytes, s.LandBatchBytes,
+		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.FetchIntervalMS, s.LandMessageCount,
 		s.ServiceChangeRatePerS, s.ServiceChangeBurst, s.EventBatchWindowMS,
 	}
 }
@@ -123,7 +121,7 @@ func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 		MaxToolResultBytes: v.MaxToolResultBytes, MaxAttachmentBytes: v.MaxAttachmentBytes,
 		MaxMessageAttachments: v.MaxMessageAttachments, ExcerptBytes: v.ExcerptBytes,
 		NormalDelayMS: v.NormalDelayMS, LowDelayMS: v.LowDelayMS,
-		FetchIntervalMS: v.FetchIntervalMS, LandMessageCount: v.LandMessageCount, LandMessageBytes: v.LandMessageBytes, LandBatchBytes: v.LandBatchBytes,
+		FetchIntervalMS: v.FetchIntervalMS, LandMessageCount: v.LandMessageCount,
 		ServiceChangeRatePerS: v.ServiceChangeRatePerS,
 		ServiceChangeBurst:    v.ServiceChangeBurst, EventBatchWindowMS: v.EventBatchWindowMS,
 	}

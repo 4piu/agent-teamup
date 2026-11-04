@@ -141,3 +141,11 @@ func TestManagedSupportDoesNotAdvertiseQueuePreferenceAsSteering(t *testing.T) {
 		t.Fatalf("support=%+v err=%v", support, err)
 	}
 }
+
+// LANDWHOLE L-5: the managed hold reports the managed link's frame limit.
+func TestManagedDeliveryReportsThePositiveFrameCapacity(t *testing.T) {
+	pump, _, _ := managedPortFixture(t, "")
+	if pump.Capacity() != 524288 {
+		t.Fatalf("capacity = %d, want the managed link's 524288-byte frame limit", pump.Capacity())
+	}
+}

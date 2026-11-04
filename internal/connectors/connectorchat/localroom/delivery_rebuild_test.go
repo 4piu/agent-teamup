@@ -32,19 +32,6 @@ func addCurrentSeenForRebuild(f *actorFixture) {
 	f.backend.mu.Unlock()
 }
 
-func TestDeliveryActorReplayDropsSeenAfterStoredBudgetOverflow(t *testing.T) {
-	f, bare := pendingRebuildFixture(t)
-	r := f.actor.record.Clone()
-	r.Batch.BatchBytes = bare + 1
-	f.actor.save(f.room.ctx, r, "")
-	addCurrentSeenForRebuild(f)
-	f.port.outcome = DeliveryAccepted
-	f.newActor()
-	f.pump()
-	if f.port.submissions != 2 || f.actor.record.DeliveredThrough != 1 || strings.Contains(f.port.prompts[len(f.port.prompts)-1].Text, "Seen by") {
-		t.Fatalf("overflow did not drop Seen and complete: submissions=%d record=%+v prompts=%v", f.port.submissions, f.actor.record, f.port.prompts)
-	}
-}
 func TestDeliveryActorReplayDropsSeenAfterRouteCapacityOverflow(t *testing.T) {
 	f, bare := pendingRebuildFixture(t)
 	f.port.capacity = bare + 1
@@ -54,25 +41,6 @@ func TestDeliveryActorReplayDropsSeenAfterRouteCapacityOverflow(t *testing.T) {
 	f.pump()
 	if f.port.submissions != 2 || f.actor.record.DeliveredThrough != 1 || strings.Contains(f.port.prompts[len(f.port.prompts)-1].Text, "Seen by") {
 		t.Fatalf("route overflow did not drop Seen: submissions=%d record=%+v", f.port.submissions, f.actor.record)
-	}
-}
-func TestDeliveryActorReplayAllowsNameGrowthPastStoredBudget(t *testing.T) {
-	f, bare := pendingRebuildFixture(t)
-	r := f.actor.record.Clone()
-	r.Batch.BatchBytes = bare + 1
-	f.actor.save(f.room.ctx, r, "")
-	f.room.mu.Lock()
-	f.room.contextSnapshot.Members = append(f.room.contextSnapshot.Members, connectorchat.Member{ID: "other", DisplayName: strings.Repeat("n", 64)})
-	f.room.mu.Unlock()
-	f.port.outcome = DeliveryAccepted
-	f.newActor()
-	f.pump()
-	if f.port.submissions != 2 || f.actor.record.DeliveredThrough != 1 {
-		t.Fatalf("name growth was not admitted: submissions=%d record=%+v", f.port.submissions, f.actor.record)
-	}
-	prompt := f.port.prompts[len(f.port.prompts)-1]
-	if int64(f.port.EncodedSize(prompt)) <= bare+1 || !strings.Contains(prompt.Text, strings.Repeat("n", 64)) {
-		t.Fatal("fixture did not exceed stored budget with current name", prompt.Text)
 	}
 }
 func TestDeliveryActorReplayOverCapacityRefusesThenReplansAtNextEvaluation(t *testing.T) {

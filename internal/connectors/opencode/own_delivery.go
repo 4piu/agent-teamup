@@ -40,10 +40,14 @@ type ownLandPort struct {
 	pending *ownLandSubmission
 }
 
+// ownLandCapacity is the measured OpenCode floor: the largest request every
+// tested build accepted (connector.md §4).
+const ownLandCapacity = 1048576
+
 func (p *ownLandPort) RouteID() string                { return p.routeID }
 func (*ownLandPort) Name() string                     { return "OpenCode" }
 func (*ownLandPort) ReplayMode() localroom.ReplayMode { return localroom.ReplaySameID }
-func (*ownLandPort) Capacity() int64                  { return 0 }
+func (*ownLandPort) Capacity() int64                  { return ownLandCapacity }
 func (*ownLandPort) State() localroom.DeliveryAppState {
 	// Native queue scheduling accepts normal/low even while the app is busy.
 	return localroom.DeliveryAppState{}

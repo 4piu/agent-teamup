@@ -50,7 +50,6 @@ connector_outcomes:   # Submit's result, in this order
   - {when: "land_result accepted", outcome: "accepted (DT-37)"}
   - {when: "land_result refused", outcome: "refused (DT-37)", diagnostic: "Copilot didn't accept the mail: <reason>."}
   - {when: "no land_result within 35 000 ms, or the bridge closes first", outcome: "uncertain"}
-capacity_diagnostic: "Copilot accepts at most 196608 bytes per batch; batches are split to fit."   # R-35, when land_batch_bytes > 196608
 error_text_cut:   # every text the Go bridge cuts to a byte bound (response errors, reasons)
   rule: "trim spaces, cut to at most the bound at a UTF-8 character boundary, then trim again; never split a character"
 stale_text_removed:

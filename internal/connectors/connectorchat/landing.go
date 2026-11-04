@@ -33,46 +33,40 @@ type LandingSummary struct {
 	} `json:"instructions"`
 }
 type LandingSettings struct {
-	MessageCount                            int
-	MessageBytes, BatchBytes, RouteCapacity int64
-	BatchID                                 string
-	Attempt                                 int64
-	SelfMemberID, App                       string
-	Members                                 []Member
-	ChannelNames                            map[string]string
-	PrivateMailChannels                     map[string]bool
+	MessageCount        int
+	RouteCapacity       int64
+	BatchID             string
+	Attempt             int64
+	SelfMemberID, App   string
+	Members             []Member
+	ChannelNames        map[string]string
+	PrivateMailChannels map[string]bool
 }
 type Prompt struct {
 	BatchID string
 	Text    string
 }
 type LandingPlan struct {
-	Batch              *LandingBatch
-	Prompt             Prompt
-	AdvanceOnly        bool
-	CapacityDiagnostic string
-	Err                error
+	Batch       *LandingBatch
+	Prompt      Prompt
+	AdvanceOnly bool
+	Err         error
 }
 
 // PlanLanding has no clock or I/O. The caller supplies one fixed newest-L
 // window and the actual native encoder. Read-ahead never causes backfill.
 func PlanLanding(summary LandingSummary, newest []Message, rec DeliveryRecord, cfg LandingSettings, size func(Prompt) int) LandingPlan {
 	var plan LandingPlan
-	if cfg.MessageCount < 0 || cfg.MessageCount > 100 || cfg.MessageBytes < 512 || cfg.BatchBytes < cfg.MessageBytes || cfg.BatchBytes > 262144 || size == nil {
+	if cfg.MessageCount < 0 || cfg.MessageCount > 100 || cfg.RouteCapacity < 1 || size == nil {
 		plan.Err = errors.New("invalid landing settings or encoder")
 		return plan
 	}
 	if summary.Count == 0 {
 		return plan
 	}
-	budget := cfg.BatchBytes
-	if cfg.RouteCapacity > 0 && cfg.RouteCapacity < budget {
-		budget = cfg.RouteCapacity
-		plan.CapacityDiagnostic = fmt.Sprintf("%s accepts at most %d bytes per batch; batches are split to fit.", cfg.App, cfg.RouteCapacity)
-	}
+	budget := cfg.RouteCapacity
 	b := LandingBatch{ID: cfg.BatchID, Attempt: cfg.Attempt, Through: summary.ThroughSequence,
-		InstructionsThrough: summary.Instructions.ThroughSequence, Shown: []ShownMessage{}, K: summary.Count, V: summary.Urgent.Count,
-		MessageBytes: cfg.MessageBytes, BatchBytes: cfg.BatchBytes}
+		InstructionsThrough: summary.Instructions.ThroughSequence, Shown: []string{}, K: summary.Count, V: summary.Urgent.Count}
 	if b.InstructionsThrough < rec.InstructionsThrough {
 		b.InstructionsThrough = rec.InstructionsThrough
 	}
@@ -126,13 +120,8 @@ func PlanLanding(summary LandingSummary, newest []Message, rec DeliveryRecord, c
 	}
 	selected := []Message{}
 	for _, m := range eligible {
-		body, err := landingBody(m, cfg)
-		if err != nil {
-			plan.Err = err
-			return plan
-		}
 		candidate := b
-		candidate.Shown = append(append([]ShownMessage{}, b.Shown...), ShownMessage{ID: m.ID, Cut: int64(len(body)) > cfg.MessageBytes})
+		candidate.Shown = append(append([]string{}, b.Shown...), m.ID)
 		candidate.K--
 		if m.Priority == "urgent" {
 			candidate.V--
@@ -173,7 +162,7 @@ func PlanLanding(summary LandingSummary, newest []Message, rec DeliveryRecord, c
 }
 
 // RebuildLanding uses the frozen batch inputs, even if current limits changed.
-// Identity and cuts are frozen; names and Seen are current presentation values.
+// Identity is frozen; names and Seen are current presentation values.
 func RebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings) (Prompt, error) {
 	return rebuildLanding(b, messages, cfg, true)
 }
@@ -196,7 +185,7 @@ func RebuildLandingAttempt(b LandingBatch, messages []Message, cfg LandingSettin
 	if n < 0 {
 		return Prompt{}, errors.New("native landing encoder failed")
 	}
-	if int64(n) > b.BatchBytes || cfg.RouteCapacity > 0 && int64(n) > cfg.RouteCapacity {
+	if int64(n) > cfg.RouteCapacity {
 		prompt, err = rebuildLanding(b, messages, cfg, false)
 		if err != nil {
 			return Prompt{}, err
@@ -206,10 +195,9 @@ func RebuildLandingAttempt(b LandingBatch, messages []Message, cfg LandingSettin
 			return Prompt{}, errors.New("native landing encoder failed")
 		}
 	}
-	if cfg.RouteCapacity > 0 && int64(n) > cfg.RouteCapacity {
+	if int64(n) > cfg.RouteCapacity {
 		return Prompt{}, ErrLandingRouteCapacity
 	}
-	// Name growth can exceed the stored batch byte setting after Seen is removed.
 	return prompt, nil
 }
 
@@ -255,9 +243,9 @@ func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, inc
 		byID[m.ID] = m
 	}
 	for i, shown := range b.Shown {
-		m, ok := byID[shown.ID]
+		m, ok := byID[shown]
 		if !ok {
-			return Prompt{}, fmt.Errorf("landing rebuild missing message %s", shown.ID)
+			return Prompt{}, fmt.Errorf("landing rebuild missing message %s", shown)
 		}
 		if i > 0 || b.K > 0 {
 			text.WriteString("\n\n")
@@ -305,13 +293,7 @@ func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, inc
 			fmt.Fprintf(&text, " · Seen by %s", strings.Join(names, ", "))
 		}
 		text.WriteByte('\n')
-		if shown.Cut {
-			body = utf8Excerpt(body, int(b.MessageBytes))
-		}
 		text.WriteString(body)
-		if shown.Cut {
-			fmt.Fprintf(&text, "\n… Read the rest with the message tool: %s", m.ID)
-		}
 		if len(m.Attachments) > 0 {
 			text.WriteString("\nAttachments: ")
 			for j, a := range m.Attachments {

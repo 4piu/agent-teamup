@@ -55,8 +55,6 @@ var settingMeanings = map[string]string{
 	"low_delay_ms":              "The same wait for a low message; -1 means never by itself.",
 	"fetch_interval_ms":         "How often a connector checks its member's waiting mail.",
 	"land_message_count":        "Most newest messages shown per landing; 0 shows only a count.",
-	"land_message_bytes":        "Most UTF-8 body bytes shown per landed message.",
-	"land_batch_bytes":          "Largest complete encoded native landing request.",
 	"service_change_rate_per_s": "Plugin resource changes accepted per second.",
 	"service_change_burst":      "Plugin resource changes accepted in one burst.",
 	"event_batch_window_ms":     "How long events are gathered into one batch.",
@@ -80,7 +78,7 @@ func buildKeys() []Key {
 // OverrideKeys are the only settings a member may override in
 // config/members/<member-id>.json. It is the single list; the allowed set and
 // the ranges (the same as the room-wide ones) are enforced when a file loads.
-var OverrideKeys = []string{"normal_delay_ms", "low_delay_ms", "fetch_interval_ms", "land_message_count", "land_message_bytes", "land_batch_bytes"}
+var OverrideKeys = []string{"normal_delay_ms", "low_delay_ms", "fetch_interval_ms", "land_message_count"}
 
 // RemovedKeys are refused with a message that says why, instead of a bare
 // unknown key. The first three predate this release; the nine after them were
@@ -104,6 +102,8 @@ var RemovedKeys = map[string]string{
 	"recovery_backoff_min_ms":     "was removed; nothing used this setting; delete the key",
 	"recovery_backoff_max_ms":     "was removed; nothing used this setting; delete the key",
 	"operation_queue_capacity":    "was removed; nothing used this setting; delete the key",
+	"land_message_bytes":          "was removed; a landed message is always shown whole; delete the key",
+	"land_batch_bytes":            "was removed; a landing holds as many whole messages as the app accepts, up to land_message_count; delete the key",
 	"agents_after_server_restart": "retired; it is now restart_policy.default in plugins/teamup.session-manager.json",
 }
 

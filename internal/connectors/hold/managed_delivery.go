@@ -242,10 +242,15 @@ func (pump *managedWakePump) run(ctx context.Context) {
 	}
 	<-ctx.Done()
 }
+
+// managedLandCapacity is the managed link's frame limit, the largest request
+// the worker-side hold can pass on.
+const managedLandCapacity = 524288
+
 func (pump *managedWakePump) Name() string                     { return pump.displayName }
 func (pump *managedWakePump) RouteID() string                  { return pump.routeID }
 func (pump *managedWakePump) ReplayMode() localroom.ReplayMode { return localroom.ReplayNewID }
-func (pump *managedWakePump) Capacity() int64                  { return 0 } // no lower native route limit is declared here
+func (pump *managedWakePump) Capacity() int64                  { return managedLandCapacity }
 func (pump *managedWakePump) State() localroom.DeliveryAppState {
 	pump.mu.Lock()
 	defer pump.mu.Unlock()

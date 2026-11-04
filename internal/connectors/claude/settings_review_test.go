@@ -72,7 +72,6 @@ func (r *reconnectingSettingsRoom) Leave(context.Context, connectorchat.LeaveInp
 func TestForegroundHistoryLetsTheOperationReconnectAndServeReplacementSettings(t *testing.T) {
 	replacement := settings.Defaults()
 	replacement.MaxMessageBytes, replacement.MaxToolResultBytes, replacement.MaxMessageAttachments = 1024, 8192, 1
-	replacement.LandMessageBytes = 512
 	room := &reconnectingSettingsRoom{fakeRoom: byocRoom(), current: settings.Defaults(), replacement: replacement}
 	factoryCalls := 0
 	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
@@ -250,7 +249,6 @@ func TestSendReceiptUsesServedNotLatestSnapshot(t *testing.T) {
 func TestRoomAdminPresentationUsesServedNotLatestSnapshot(t *testing.T) {
 	chosen := settings.Defaults()
 	chosen.MaxMessageBytes, chosen.MaxToolResultBytes, chosen.MaxMessageAttachments = 1024, 8192, 1
-	chosen.LandMessageBytes = 512
 	base := byocRoom()
 	base.adminResponse = map[string]any{"id": "chn_new", "revision": json.Number("1"), "name": "ops"}
 	policy := claudeTestPolicy(2, strings.Repeat("p", 10000))
@@ -273,7 +271,6 @@ func TestRoomAdminPresentationUsesServedNotLatestSnapshot(t *testing.T) {
 func TestJoinResultUsesAttachedRoomSnapshot(t *testing.T) {
 	chosen := settings.Defaults()
 	chosen.MaxMessageBytes, chosen.MaxToolResultBytes, chosen.MaxMessageAttachments = 1024, 8192, 1
-	chosen.LandMessageBytes = 512
 	policy := claudeTestPolicy(3, strings.Repeat("p", 9000))
 	member := claudeRouterMember(testSessionID)
 	room := &servingSettingsRoom{fakeRoom: byocRoom(), latest: chosen}
@@ -300,7 +297,6 @@ func TestJoinResultUsesAttachedRoomSnapshot(t *testing.T) {
 func TestJoinResultCarriesReadyGenerationSnapshotAcrossReplacement(t *testing.T) {
 	served := settings.Defaults()
 	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
-	served.LandMessageBytes = 512
 	replacement := settings.Defaults()
 	policy := claudeTestPolicy(4, strings.Repeat("p", 9000))
 	member := claudeRouterMember(testSessionID)
@@ -356,7 +352,6 @@ func TestJoinResultCarriesReadyGenerationSnapshotAcrossReplacement(t *testing.T)
 func TestJoinResultKeepsSnapshotAcrossActiveRoomReplacement(t *testing.T) {
 	served := settings.Defaults()
 	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
-	served.LandMessageBytes = 512
 	policy := claudeTestPolicy(7, strings.Repeat("p", 9000))
 	member := claudeRouterMember(testSessionID)
 	firstRoom := &joinRaceSettingsRoom{fakeRoom: byocRoom(), selected: served}
@@ -411,7 +406,6 @@ func TestJoinResultKeepsSnapshotAcrossActiveRoomReplacement(t *testing.T) {
 func TestJoinResultUsesReplacementCommittedBeforeReadinessPoint(t *testing.T) {
 	served := settings.Defaults()
 	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
-	served.LandMessageBytes = 512
 	replacement := settings.Defaults()
 	policy := claudeTestPolicy(5, strings.Repeat("p", 9000))
 	member := claudeRouterMember(testSessionID)
@@ -457,7 +451,6 @@ func TestJoinResultUsesReplacementCommittedBeforeReadinessPoint(t *testing.T) {
 func TestJoinResultKeepsSnapshotAfterReadinessPoint(t *testing.T) {
 	served := settings.Defaults()
 	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
-	served.LandMessageBytes = 512
 	replacement := settings.Defaults()
 	policy := claudeTestPolicy(6, strings.Repeat("p", 9000))
 	member := claudeRouterMember(testSessionID)
@@ -498,7 +491,6 @@ func TestJoinResultKeepsSnapshotAfterReadinessPoint(t *testing.T) {
 func TestLeaveReceiptUsesServingSnapshot(t *testing.T) {
 	chosen := settings.Defaults()
 	chosen.MaxMessageBytes, chosen.MaxToolResultBytes, chosen.MaxMessageAttachments = 1024, 8192, 1
-	chosen.LandMessageBytes = 512
 	room := &servingSettingsRoom{fakeRoom: byocRoom(), latest: chosen}
 	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
 	if err != nil {
@@ -518,7 +510,6 @@ func TestWorkerHistoryUsesLateServingSnapshot(t *testing.T) {
 	initial := settings.Defaults()
 	served := initial
 	served.MaxMessageBytes, served.MaxToolResultBytes, served.MaxMessageAttachments = 1024, 8192, 1
-	served.LandMessageBytes = 512
 	room := &servingSettingsRoom{fakeRoom: byocRoom(), latest: initial, served: &served}
 	room.adminResponse = map[string]any{"items": []any{strings.Repeat("x", 9000)}}
 	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
