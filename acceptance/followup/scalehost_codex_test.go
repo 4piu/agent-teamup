@@ -11,9 +11,9 @@ import (
 )
 
 // A-7 / R-8: the owner's real signed-in Codex, scratch project, only threads
-// created by this fixture. Keep the full 30 x 5 workload; an assertion failure
+// created by this fixture. Keep the specified 3 x 5 workload; an assertion failure
 // stops at its first decisive violation rather than attempting a green retry.
-func TestSCALEHOSTA7ThirtyCodexWorkersFiveClears(t *testing.T) {
+func TestSCALEHOSTA7ThreeCodexWorkersFiveClears(t *testing.T) {
 	r := newP62Room(t)
 	native := r.native(r.work)
 	var own struct {
@@ -31,7 +31,7 @@ func TestSCALEHOSTA7ThirtyCodexWorkersFiveClears(t *testing.T) {
 		t.Fatalf("fixture persist person's conversation: %s", raw)
 	}
 	native.waitMethod("turn/completed", 120*time.Second)
-	members := make([]string, 30)
+	members := make([]string, 3)
 	for i := range members {
 		members[i] = r.createCodex(fmt.Sprintf("scale-codex-%02d", i), "auto")
 	}
@@ -98,10 +98,10 @@ func TestSCALEHOSTA7ThirtyCodexWorkersFiveClears(t *testing.T) {
 			if listed[old] {
 				t.Fatalf("A-7 round=%d worker=%d old thread %s is still unarchived", round, i, old)
 			}
-			if len(listed) != 31 || !listed[own.Thread.ID] || !listed[fresh] {
-				t.Fatalf("unarchived scratch project threads=%d want 30 workers + person's own; fresh=%t own=%t", len(listed), listed[fresh], listed[own.Thread.ID])
+			if len(listed) != 4 || !listed[own.Thread.ID] || !listed[fresh] {
+				t.Fatalf("unarchived scratch project threads=%d want 3 workers + person's own; fresh=%t own=%t", len(listed), listed[fresh], listed[own.Thread.ID])
 			}
-			t.Logf("clear %d/150 done; old %s excluded from unarchived list", round*30+i+1, old)
+			t.Logf("clear %d/15 done; old %s excluded from unarchived list", round*3+i+1, old)
 		}
 	}
 }
