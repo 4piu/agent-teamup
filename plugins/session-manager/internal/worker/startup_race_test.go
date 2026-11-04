@@ -263,3 +263,87 @@ func TestStartCreatedExactlyAtServerStartIsHonoured(t *testing.T) {
 		})
 	}
 }
+
+// host.md §10: a start the room admitted before this server start is covered
+// by restart_policy even when the host launched it during Connect. Under
+// policy off the app it launched is stopped, whether the connector joined
+// before the startup pass or after it; later starts keep running.
+func TestCoveredStartLaunchedDuringConnectObeysPolicyOff(t *testing.T) {
+	serverStart := time.Date(2026, 11, 3, 23, 0, 0, 0, time.UTC)
+	for _, joinFirst := range []bool{true, false} {
+		for _, tc := range []struct {
+			name      string
+			created   time.Time
+			wantState string
+			wantStops int
+		}{
+			{"before the server start", serverStart.Add(-time.Microsecond), "stopped", 1},
+			{"at the server start", serverStart, "running", 0},
+			{"after the host", serverStart.Add(3 * time.Second), "running", 0},
+		} {
+			name := tc.name + ", startup before join"
+			if joinFirst {
+				name = tc.name + ", join before startup"
+			}
+			t.Run(name, func(t *testing.T) {
+				ctx := context.Background()
+				s, _ := openActorStore(t)
+				w := sampleWorker()
+				if err := s.save(ctx, &w, nil); err != nil {
+					t.Fatal(err)
+				}
+				room := &hostRoom{}
+				app := &actorApp{}
+				launches := 0
+				now := func() time.Time { return serverStart.Add(2 * time.Second) }
+				h, err := NewHost(ctx, s, room, func(ctx context.Context, w WorkerRecord) (*Actor, error) {
+					return newActor(ctx, s, w, app, room, ActorOptions{AppName: "Claude Code", StartApp: func(context.Context, WorkerRecord) (string, error) {
+						launches++
+						return "nonce", nil
+					}})
+				}, func(context.Context, teamup.HostCommand) (WorkerRecord, error) {
+					t.Fatal("unexpected reserve")
+					return WorkerRecord{}, nil
+				}, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer h.Close()
+				c := cmd("pending-start", "start")
+				c.CreatedAt = tc.created.Format(time.RFC3339Nano)
+				room.commands = []teamup.HostCommand{c}
+				if err = h.Connect(ctx, teamup.HostCapabilityReport{}); err != nil {
+					t.Fatal(err)
+				}
+				join := func() {
+					v, err := h.Link(ctx, w.MemberID, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+					if err != nil || v.Worker.State != "running" {
+						t.Fatalf("join: %+v %v", v, err)
+					}
+				}
+				if joinFirst {
+					join()
+				}
+				if err = h.Startup(ctx, "server_start", "off", serverStart.UnixMicro()); err != nil {
+					t.Fatal(err)
+				}
+				if !joinFirst && tc.wantState == "running" {
+					join()
+				}
+				v, err := h.Link(ctx, w.MemberID, ActorEvent{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				app.mu.Lock()
+				stops := app.stops
+				app.mu.Unlock()
+				if launches != 1 || stops != tc.wantStops || v.Worker.State != tc.wantState {
+					t.Fatalf("state=%s nonce=%v launches=%d stops=%d, want %s with %d stop", v.Worker.State, v.Worker.LaunchNonce, launches, stops, tc.wantState, tc.wantStops)
+				}
+				if tc.wantState == "stopped" && v.Worker.LaunchNonce != nil {
+					t.Fatalf("stopped worker keeps nonce %v", v.Worker.LaunchNonce)
+				}
+			})
+		}
+	}
+}
