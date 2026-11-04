@@ -4,6 +4,7 @@ package hostservice
 
 import (
 	"context"
+	"errors"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"sync/atomic"
@@ -77,5 +78,57 @@ func TestCapabilityAndCandidateReadsOfAnAppAreSerialized(t *testing.T) {
 			case <-time.After(200 * time.Millisecond):
 			}
 		})
+	}
+}
+
+// slowUnavailable fails every capability read; the second one stays open until released.
+type slowUnavailable struct {
+	serviceApp
+	reads   atomic.Int32
+	entered chan int32
+	release chan struct{}
+}
+
+func (a *slowUnavailable) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	n := a.reads.Add(1)
+	a.entered <- n
+	if n == 2 {
+		select {
+		case <-a.release:
+		case <-ctx.Done():
+			return adapter.Capabilities{}, ctx.Err()
+		}
+	}
+	return adapter.Capabilities{}, errors.New("unavailable")
+}
+
+// R-11: a retry of an unavailable app that spans several heartbeats is not followed at once by another retry the running one covered.
+func TestSlowUnavailableRetryIsNotRepeatedBeforeTheInterval(t *testing.T) {
+	advance := frozenClock(t)
+	b, room, _ := serviceFixture(t)
+	app := &slowUnavailable{entered: make(chan int32, 16), release: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
+	defer func() {
+		cancel()
+		if err := receive(t, done); err != nil {
+			t.Error(err)
+		}
+	}()
+	_ = receive(t, room.watch)
+	if n := receive(t, app.entered); n != 1 {
+		t.Fatal(n)
+	}
+	advance(11 * time.Minute)
+	if n := receive(t, app.entered); n != 2 {
+		t.Fatal(n)
+	}
+	time.Sleep(350 * time.Millisecond)
+	close(app.release)
+	select {
+	case n := <-app.entered:
+		t.Fatalf("capability read %d began right after the failed read 2, before another refresh interval", n)
+	case <-time.After(350 * time.Millisecond):
 	}
 }

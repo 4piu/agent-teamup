@@ -425,10 +425,19 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			return
 		}
 		if len(queuedIDs) > 0 {
-			ids := queuedIDs
+			// A queued retry is background: one the read that just ended covered, or whose app is up again, is dropped (R-11).
+			interval, now := refreshInterval(), clock()
+			var ids []string
+			for _, item := range caps.Adapters {
+				if !item.Available && slices.Contains(queuedIDs, item.Adapter) && now.Sub(failedAt[item.Adapter]) >= interval {
+					ids = append(ids, item.Adapter)
+				}
+			}
 			queuedIDs = nil
-			startCapabilityRead(ids)
-			return
+			if len(ids) > 0 {
+				startCapabilityRead(ids)
+				return
+			}
 		}
 		readIfNeeded()
 	}
