@@ -37,33 +37,39 @@ func TestSCALEHOSTA2OnlyFiveChangedTranscriptHeadsReadDuringHour(t *testing.T) {
 		At    int64  `json:"at_us"`
 		Path  string `json:"path"`
 		Bytes int64  `json:"bytes"`
-	} { raw, e := os.ReadFile(filepath.Join(h.f.root, "file-reads.jsonl")); if e != nil {
-		t.Fatal(e)
-	}; var out []struct {
-		At    int64  `json:"at_us"`
-		Path  string `json:"path"`
-		Bytes int64  `json:"bytes"`
-	}; for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if line == "" {
-			continue
+	} {
+		raw, e := os.ReadFile(filepath.Join(h.f.root, "file-reads.jsonl"))
+		if e != nil {
+			t.Fatal(e)
 		}
-		var row struct {
+		var out []struct {
 			At    int64  `json:"at_us"`
 			Path  string `json:"path"`
 			Bytes int64  `json:"bytes"`
 		}
-		if e = json.Unmarshal([]byte(line), &row); e != nil {
-			t.Fatal(e)
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if line == "" {
+				continue
+			}
+			var row struct {
+				At    int64  `json:"at_us"`
+				Path  string `json:"path"`
+				Bytes int64  `json:"bytes"`
+			}
+			if e = json.Unmarshal([]byte(line), &row); e != nil {
+				t.Fatal(e)
+			}
+			out = append(out, row)
 		}
-		out = append(out, row)
-	}; return out }
+		return out
+	}
 	prior := rows()
 	if len(prior) == 0 {
 		t.Fatal("fixture must observe actual initial transcript reads before measuring cache")
 	}
 	baseline := len(prior)
 	changed := map[string]bool{}
-	dir := filepath.Join(h.f.root, "claude", "projects", "scale")
+	dir := filepath.Join(h.f.root, "home", ".claude", "projects", "scale")
 	for i := 1995; i < 2000; i++ {
 		p := filepath.Join(dir, fmt.Sprintf("00000000-0000-4000-8000-%012d.jsonl", i))
 		f, e := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0600)

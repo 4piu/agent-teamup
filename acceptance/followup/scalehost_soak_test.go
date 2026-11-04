@@ -36,7 +36,7 @@ func scaleHost(t *testing.T, history bool, failingCodex bool) *p6RealHost {
 	}
 	dir := filepath.Join(f.root, "fakeclaude")
 	f.goBuildTagged(".", filepath.Join(dir, "claude"), "./acceptance/followup/fake-claude", "acceptance")
-	claudeDir := filepath.Join(f.root, "claude")
+	claudeDir := filepath.Join(f.root, "home", ".claude")
 	f.env = append(f.env, "CLAUDE_CONFIG_DIR="+claudeDir)
 	if history {
 		scaleTranscripts(t, filepath.Join(claudeDir, "projects", "scale"), f.project)
@@ -65,6 +65,30 @@ func scaleHost(t *testing.T, history bool, failingCodex bool) *p6RealHost {
 		h.hostID = d.Hosts[0].ID
 		return true
 	}, "SCALEHOST real host report")
+	if history {
+		var d struct {
+			Hosts []struct {
+				Report struct {
+					Adapters []struct {
+						Adapter    string `json:"adapter"`
+						Candidates []any  `json:"candidates"`
+					} `json:"adapters"`
+				} `json:"report"`
+			} `json:"hosts"`
+		}
+		f.do(http.MethodGet, "/v1/hosts", h.owner, nil).decode(t, &d)
+		count := 0
+		for _, host := range d.Hosts {
+			for _, app := range host.Report.Adapters {
+				if app.Adapter == "claude-stream-json" {
+					count = len(app.Candidates)
+				}
+			}
+		}
+		if count != 200 {
+			t.Fatalf("fixture precondition: host must see 200 candidates from the 2000 physical transcripts; got %d", count)
+		}
+	}
 	return h
 }
 

@@ -20,6 +20,6 @@ def observe():
    elif re.match(r'<\.\.\. (?:read|pread64) resumed>',body):path=pending.pop(pid,'')
    else:continue
    n=re.search(r'= (\d+)',body)
-   if n and '/claude/projects/' in path and path.endswith('.jsonl'):
+   if n and '/.claude/projects/' in path and path.endswith('.jsonl'):
     out.write(json.dumps({'at_us':int(float(stamp)*1e6),'path':path,'bytes':int(n.group(1))})+'\n')
 t=threading.Thread(target=observe,daemon=True);t.start();rc=p.wait();t.join(timeout=3);sys.exit(rc)

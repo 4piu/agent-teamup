@@ -113,6 +113,7 @@ func main() {
 		for {
 			var q map[string]json.RawMessage
 			if c.ReadJSON(&q) != nil {
+				l.Close()
 				return
 			}
 			if q["id"] == nil {
