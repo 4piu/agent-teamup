@@ -133,9 +133,9 @@ const channelBadges = (page: Page) => page.evaluate(() => {
   }
   return out;
 });
-const freshInbox = async (request: APIRequestContext): Promise<{perChannel: Record<string, number>; total: number}> => (await request.get(`${mock}/test/inbox-truth`)).json();
+const freshInbox = async (request: APIRequestContext): Promise<{perChannel: Record<string, number>; firstUnread: Record<string, string>; total: number}> => (await request.get(`${mock}/test/inbox-truth`)).json();
 
-test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere and a deletion: badges equal a fresh inbox read, which ran only once", async ({page, request}) => {
+test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere and a deletion: badges and first-unread targets equal a fresh inbox read, which ran only once", async ({page, request}) => {
   test.setTimeout(240_000);
   const room = await seedBusyRoom(request);
   const snap = await (await request.get(`${mock}/test/snapshot`)).json();
@@ -168,6 +168,15 @@ test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere 
     expect.soft(shown[name] ?? 0, `badge of # ${name} equals a fresh full inbox read (PS-6)`).toBe(expected.perChannel[channel] ?? 0);
   }
   expect.soft(fullReads.length, `the inbox is read in full exactly once, at start (PS-6); the page made ${reads.length} inbox requests`).toBe(1);
+  // each first-unread target equals the fresh read's: the entry of each channel lands on that message, focused
+  for (const channel of room.channels) {
+    const name = names.get(channel)!, id = expected.firstUnread[channel];
+    if (!id) continue;
+    if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    await page.getByRole("button", {name: new RegExp(`^Jump to first unread in # ${name}:`)}).click();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest("li[data-message-id]")?.getAttribute("data-message-id")),
+      {message: `the first unread of # ${name} is ${id} (PS-6)`, timeout: 20_000}).toBe(id);
+  }
   const sawSeen = (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((c: {path: string}) => c.path.endsWith("inbox:seen"));
   expect(sawSeen.length, "setup: this page wrote Seen for messages it showed").toBeGreaterThan(0);
 });

@@ -404,9 +404,12 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (url.pathname === "/test/read-log") { const log = readLog; if (url.searchParams.get("clear")) readLog = []; return json(response, {reads: log}); }
   // The truth a fresh full inbox read would give: unread entries per channel, from the messages' read state.
   if (url.pathname === "/test/inbox-truth") {
-    const perChannel = {};
-    for (const m of history) if ((m.read_state ?? []).some(r => r.member_id === "human_self" && r.seen_at === null)) perChannel[m.channel_id] = (perChannel[m.channel_id] ?? 0) + 1;
-    return json(response, {perChannel, total: Object.values(perChannel).reduce((a, b) => a + b, 0)});
+    const perChannel = {}, first = {};
+    for (const m of [...history].sort((x, y) => x.accepted_sequence - y.accepted_sequence)) if ((m.read_state ?? []).some(r => r.member_id === "human_self" && r.seen_at === null)) {
+      perChannel[m.channel_id] = (perChannel[m.channel_id] ?? 0) + 1;
+      first[m.channel_id] ??= m.id;
+    }
+    return json(response, {perChannel, firstUnread: first, total: Object.values(perChannel).reduce((a, b) => a + b, 0)});
   }
   if (url.pathname === "/test/derived-inbox" && request.method === "POST") { derivedInbox = (await body(request)).on !== false; return json(response, {ok: true}); }
   // Appends many messages to one channel at once and announces none: a room that

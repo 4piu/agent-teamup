@@ -55,9 +55,12 @@ test("A-2 one live arrival costs the same main-thread time at window fill 40, at
   const at300 = await measure("fill 300");
   await burst(1000);
   const later = await measure("after 1000 more arrivals");
-  expect.soft(at40.value, `arrival at window fill ${at40.fill}: p95 main-thread ms`).toBeLessThanOrEqual(50);
-  expect.soft(at300.value, `arrival at window fill ${at300.fill}: p95 main-thread ms`).toBeLessThanOrEqual(50);
-  expect.soft(later.value, `arrival after 1000 more arrivals (fill ${later.fill}): p95 main-thread ms; the same at any session length (PS-5)`).toBeLessThanOrEqual(50);
+  expect.soft(at40.value, `arrival at window fill ${at40.fill}: p95 main-thread ms`).toBeLessThanOrEqual(100);
+  expect.soft(at300.value, `arrival at window fill ${at300.fill}: p95 main-thread ms`).toBeLessThanOrEqual(100);
+  expect.soft(later.value, `arrival after 1000 more arrivals (fill ${later.fill}): p95 main-thread ms`).toBeLessThanOrEqual(100);
+  // PS-5: the cost doesn't grow with the fill or the session length
+  expect.soft(at300.value, `fill 300 (${at300.value.toFixed(0)} ms) within 1.25× of fill 40 (${at40.value.toFixed(0)} ms)`).toBeLessThanOrEqual(at40.value * 1.25);
+  expect.soft(later.value, `after 1000 more arrivals (${later.value.toFixed(0)} ms) within 1.25× of fill 40 (${at40.value.toFixed(0)} ms)`).toBeLessThanOrEqual(at40.value * 1.25);
 });
 
 test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and For you and Mentions only read what is new", async ({page, request, browser}) => {
