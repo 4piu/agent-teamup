@@ -60,7 +60,7 @@ func TestLandwholeA2ModelBasedLandings(t *testing.T) {
 	t.Logf("seed %d", seed)
 	rng := rand.New(rand.NewSource(seed))
 	counts := []int{1, 3, 10, 20, 0, 10, 2}
-	var unseen []modelMsg // oldest first: the mail waiting for this landing (a landing covers everything up to its summary, connector.md 3.4 step 2)
+	var unseen []modelMsg  // oldest first: the mail waiting for this landing (a landing covers everything up to its summary, connector.md 3.4 step 2)
 	var counted []modelMsg // counted at earlier landings: never shown, so never Seen
 	serial := 0
 	for step := 0; step < 14; step++ {
