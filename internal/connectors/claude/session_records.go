@@ -17,7 +17,7 @@ import (
 // and at each connector start for every session no running Claude Code
 // process holds (connector.md §4.3, R-10).
 
-var sessionRecordName = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(json|runtime\.json|s3\.json|lock|[^.]+\.tmp)$`)
+var sessionRecordName = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(json|runtime\.json|s3\.json|lock|(?:(?:json|runtime\.json|s3\.json)\.)?[^.]+\.tmp)$`)
 
 // removeSessionRecords removes the session's record files under its lock.
 func removeSessionRecords(projectRoot, sessionID string) error {

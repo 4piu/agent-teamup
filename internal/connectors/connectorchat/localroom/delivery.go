@@ -28,6 +28,11 @@ const (
 	DeliveryAccepted  DeliveryOutcome = "accepted"
 	DeliveryRefused   DeliveryOutcome = "refused"
 	DeliveryUncertain DeliveryOutcome = "uncertain"
+	// DeliveryNotTaken is a definite "the app did not take the prompt" (a managed
+	// app that dropped it before take-in). Unlike an uncertain outcome it cannot
+	// have reached the conversation, so it doesn't count toward the hand-over
+	// bound and shows no diagnostic (SCALECONN R-6).
+	DeliveryNotTaken DeliveryOutcome = "not_taken"
 )
 
 type DeliveryResult struct {
@@ -412,6 +417,15 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 		}
 		if e.result.Outcome == DeliveryRefused {
 			a.refuse(ctx, e.result.Err)
+			return
+		}
+		if e.result.Outcome == DeliveryNotTaken {
+			// Definite: forget this hand-over and offer the batch again at the
+			// normal spacing, when the app is next idle.
+			if a.handed > 0 {
+				a.handed--
+			}
+			a.retryAt = a.submitStartedAt.Add(time.Duration(a.interval()) * time.Millisecond)
 			return
 		}
 		// Space repeated handovers from their start. A native timeout has

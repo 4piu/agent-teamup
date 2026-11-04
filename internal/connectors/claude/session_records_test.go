@@ -103,3 +103,103 @@ func TestRemoveSessionRecordsLeavesOtherSessions(t *testing.T) {
 		t.Fatalf("records = %v", found)
 	}
 }
+
+func writeTemporaryRecords(t *testing.T, root, session string) []string {
+	t.Helper()
+	directory := eventRecordDirectory(root)
+	var names []string
+	for _, name := range []string{session + ".4821.tmp", session + ".runtime.json.7734.tmp", session + ".s3.json.2290.tmp"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+func recordFilesOf(t *testing.T, root, session string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(eventRecordDirectory(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), session) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+// The leftovers of an interrupted write go with their session's records, at
+// member removal and in the start-up sweep; a live session's are kept (R-10).
+func TestSessionRecordRemovalIncludesLeftoverTemporaryFiles(t *testing.T) {
+	root := statusLineProject(t)
+	for _, n := range []int{1, 2, 3} {
+		writeSessionRecords(t, root, sessionIDNumber(n))
+		writeTemporaryRecords(t, root, sessionIDNumber(n))
+	}
+	if err := removeSessionRecords(root, sessionIDNumber(1)); err != nil {
+		t.Fatal(err)
+	}
+	if left := recordFilesOf(t, root, sessionIDNumber(1)); len(left) != 0 {
+		t.Fatalf("member removal left %v", left)
+	}
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	process := exec.Command("sleep", "60")
+	if err := process.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = process.Process.Kill(); _ = process.Wait() })
+	if err := os.MkdirAll(filepath.Join(config, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"pid":%d,"sessionId":%q}`, process.Process.Pid, sessionIDNumber(2))
+	if err := os.WriteFile(filepath.Join(config, "sessions", "live.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(eventRecordDirectory(root), "notes.txt")
+	if err := os.WriteFile(stray, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sweepSessionRecords(root, sessionIDNumber(9), io.Discard)
+	if left := recordFilesOf(t, root, sessionIDNumber(3)); len(left) != 0 {
+		t.Fatalf("the sweep left %v of a session that is not live", left)
+	}
+	if left := recordFilesOf(t, root, sessionIDNumber(2)); len(left) != 7 {
+		t.Fatalf("a live session's files = %v, want its 4 records and 3 temporaries", left)
+	}
+	if _, err := os.Stat(stray); err != nil {
+		t.Fatalf("an unrelated file was removed: %v", err)
+	}
+}
+
+// One registry entry that can't be read means the list is unknown: nothing is
+// removed, even though the other entries read fine (R-10).
+func TestSweepRemovesNothingWhenOneRegistryEntryIsUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file permissions do not stop root")
+	}
+	root := statusLineProject(t)
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	if err := os.MkdirAll(filepath.Join(config, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	good := fmt.Sprintf(`{"pid":%d,"sessionId":%q}`, os.Getpid(), sessionIDNumber(1))
+	if err := os.WriteFile(filepath.Join(config, "sessions", "a.json"), []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := filepath.Join(config, "sessions", "b.json")
+	if err := os.WriteFile(unreadable, []byte(good), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	writeSessionRecords(t, root, sessionIDNumber(2))
+	var diagnostics strings.Builder
+	sweepSessionRecords(root, sessionIDNumber(9), &diagnostics)
+	if !sessionsWithRecords(t, root)[sessionIDNumber(2)] || !strings.Contains(diagnostics.String(), "Couldn't read Claude Code's session list: ") {
+		t.Fatalf("records removed or no diagnostic: %q", diagnostics.String())
+	}
+}

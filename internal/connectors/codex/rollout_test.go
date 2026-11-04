@@ -388,3 +388,53 @@ func TestRolloutSearchIsBounded(t *testing.T) {
 		t.Fatalf("searches in 61 s = %d, want 3 (at 0, 30 and 60 s)", searches)
 	}
 }
+
+// The followed path is searched for once. It is searched again, at most once
+// per rolloutSearchSpacing, when the file at that path is no longer the same
+// file (replaced under the same name), and not while it can still be read (R-1).
+func TestRolloutObserverSearchesAgainOnlyWhenTheFollowedFileIsNotTheSameFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	subject := "123e4567-e89b-12d3-a456-426614174000"
+	base := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
+	line := func(kind, turn string, at time.Time) string {
+		return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":%q,"turn_id":%q}}`+"\n", at.Format(time.RFC3339Nano), kind, turn)
+	}
+	failedLine := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"t0","error":{"message":"boom"}}}`+"\n", base.Add(time.Second).Format(time.RFC3339Nano))
+	path := writeRolloutFile(t, home, "04", "rollout-x-"+subject+".jsonl", line("task_started", "t0", base)+failedLine, base)
+	observer := newRolloutObserver(subject)
+	locate, searches := observer.locate, 0
+	observer.locate = func() (string, error) { searches++; return locate() }
+	now := base.Add(time.Hour)
+	for i := 0; i < 5; i++ {
+		if activity, _ := observer.poll(now); activity.Reason == nil || activity.Reason.Code != "unknown_failure" {
+			t.Fatalf("poll %d: %+v", i, activity)
+		}
+		now = now.Add(rolloutPollInterval)
+	}
+	if searches != 1 {
+		t.Fatalf("searches while the followed file stayed the same = %d, want 1", searches)
+	}
+	// The same name now holds another file (a new inode) whose last turn is idle.
+	replacement := path + ".new"
+	if err := os.WriteFile(replacement, []byte(line("task_started", "t1", base.Add(time.Minute))+line("task_complete", "t1", base.Add(2*time.Minute))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(rolloutSearchSpacing)
+	if activity, _ := observer.poll(now); activity.Status != "idle" {
+		t.Fatalf("replaced file: %+v", activity)
+	}
+	if searches != 2 {
+		t.Fatalf("searches after the replacement = %d, want 2", searches)
+	}
+	for i := 0; i < 5; i++ {
+		now = now.Add(rolloutPollInterval)
+		observer.poll(now)
+	}
+	if searches != 2 {
+		t.Fatalf("searches after settling = %d, want 2", searches)
+	}
+}

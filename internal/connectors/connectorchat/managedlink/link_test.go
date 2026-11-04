@@ -411,23 +411,25 @@ func TestManagedLandingIsAcceptedOnlyWhenTheAppTakesItIn(t *testing.T) {
 }
 
 // B-5: a drop or a closed link leaves the batch unaccepted, to be landed again.
+// A drop is a definite "not taken"; a lost link is uncertain (SCALECONN R-6).
 func TestManagedLandingDroppedOrLostLinkIsNeverAccepted(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		after  func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string)
 		reason string
+		want   localroom.DeliveryOutcome
 	}{
 		{"dropped", func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
 			_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": id, "reason": "Example needs you."})
 			time.Sleep(200 * time.Millisecond)
-		}, "Example needs you."},
-		{"link closed after queued", func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) { c.Close() }, ""},
+		}, "Example needs you.", localroom.DeliveryNotTaken},
+		{"link closed after queued", func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) { c.Close() }, "", localroom.DeliveryUncertain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, done, _ := submitAsync(t, takeInServer(t, tc.after))
 			select {
 			case r := <-done:
-				if r.Outcome != localroom.DeliveryUncertain || r.Err == nil || !strings.Contains(r.Err.Error(), tc.reason) {
+				if r.Outcome != tc.want || r.Err == nil || !strings.Contains(r.Err.Error(), tc.reason) {
 					t.Fatalf("result=%+v", r)
 				}
 			case <-time.After(3 * time.Second):

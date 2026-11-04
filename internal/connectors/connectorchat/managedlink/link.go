@@ -341,7 +341,7 @@ func (link *Link) awaitTakeIn(ctx context.Context, pending *pendingLanding) loca
 		if frame.Type == "land_started" {
 			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
 		}
-		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: errors.New(frame.Reason)}
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryNotTaken, Err: errors.New(frame.Reason)}
 	}
 	select {
 	case frame := <-pending.settled:

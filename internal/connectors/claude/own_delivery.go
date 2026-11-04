@@ -168,7 +168,8 @@ func (p *ownDeliveryPort) observe(input sessionEventInput) {
 				continue
 			}
 			p.landed = true
-			if p.pending != nil && line == p.pending.header {
+			// Any hand-over of the batch counts, also while a later one waits.
+			if p.pending != nil {
 				select {
 				case p.pending.accepted <- struct{}{}:
 				default:

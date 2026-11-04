@@ -861,3 +861,34 @@ func TestBYOCBridgeStopsWhenIdle(t *testing.T) {
 		t.Fatal("an idle bridge kept running")
 	}
 }
+
+// A bridge with a batch in flight is not stopped by the idle bound; once the
+// batch ends and the bound has passed it stops (R-4).
+func TestBYOCIdleWatchWaitsForABatchInFlight(t *testing.T) {
+	o := newBYOCOwner(context.Background(), "ses_idle", func(setup, _ context.Context) (ownedRoom, error) {
+		return nil, localroom.ErrNotEnrolled
+	}, func(context.Context, string) (localroom.JoinResult, error) {
+		return localroom.JoinResult{}, errors.New("unexpected enrollment")
+	})
+	o.idleBoundOverride = 50 * time.Millisecond
+	o.port.mu.Lock()
+	o.port.pending = &ownLandSubmission{}
+	o.port.mu.Unlock()
+	stopped := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go o.watchIdle(ctx, func() { close(stopped) })
+	select {
+	case <-stopped:
+		t.Fatal("the bridge stopped with a batch in flight")
+	case <-time.After(400 * time.Millisecond):
+	}
+	o.port.mu.Lock()
+	o.port.pending = nil
+	o.port.mu.Unlock()
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the bridge did not stop once the batch ended")
+	}
+}

@@ -93,6 +93,16 @@ func scanTranscriptBackward(path string, visit func(line []byte) bool) error {
 	}
 	end := info.Size()
 	limit := max(0, end-transcriptTailWindow)
+	// The window's first line is whole only when the byte before the window
+	// ends a line; otherwise it is partial and never visited.
+	wholeFirstLine := limit == 0
+	if limit > 0 {
+		before := make([]byte, 1)
+		if _, err := file.ReadAt(before, limit-1); err != nil {
+			return err
+		}
+		wholeFirstLine = before[0] == '\n'
+	}
 	// pending holds the bytes after the last newline seen so far: the start
 	// of a line whose beginning is in an earlier chunk.
 	var pending []byte
@@ -126,7 +136,7 @@ func scanTranscriptBackward(path string, visit func(line []byte) bool) error {
 			if index < 0 && start > limit {
 				break // the line continues in an earlier chunk
 			}
-			if index < 0 && limit > 0 {
+			if index < 0 && !wholeFirstLine {
 				data = nil // its beginning is outside the window
 				break
 			}

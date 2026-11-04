@@ -177,6 +177,8 @@ type actorPort struct {
 	prompts     []connectorchat.Prompt
 	capacity    int64
 	route       string
+	// onSubmit runs inside Submit, to model a native call that takes time.
+	onSubmit func()
 }
 
 func (p *actorPort) RouteID() string {
@@ -222,6 +224,9 @@ func (p *actorPort) Submit(_ context.Context, prompt connectorchat.Prompt, urgen
 	}
 	p.submissions++
 	p.prompts = append(p.prompts, prompt)
+	if p.onSubmit != nil {
+		p.onSubmit()
+	}
 	return DeliveryResult{Outcome: p.outcome}
 }
 func (p *actorPort) Lookup(context.Context, connectorchat.LandingBatch) DeliveryResult {

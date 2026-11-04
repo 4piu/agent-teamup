@@ -269,3 +269,82 @@ func TestTranscriptReadIsBoundedToTheTailWindow(t *testing.T) {
 		t.Fatalf("partial first line parsed: %+v %v %v", record.Message, found, err)
 	}
 }
+
+// transcriptWithWindowAt builds a transcript whose tail window starts shift
+// bytes after the first byte of the record "first" (so 0 is exactly that
+// line's start). A record "before" precedes it and is never in the window.
+func transcriptWithWindowAt(t *testing.T, shift int) string {
+	t.Helper()
+	before := transcriptAssistantLine("2026-10-12T02:00:00Z", "before", "main", false) + "\n"
+	first := transcriptAssistantLine("2026-10-12T02:01:00Z", "first", "main", false) + "\n"
+	user := `{"type":"user","uuid":"u1","sessionId":"` + testSessionID + `"}` + "\n"
+	filler := `{"type":"user","uuid":"f","message":{"content":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
+	// Bytes from the window's start to the end of the file.
+	inWindow := transcriptTailWindow
+	tailBytes := inWindow - (len(first) - shift)
+	body := before + first
+	for tailBytes > len(filler)+len(user)+64 {
+		body += filler
+		tailBytes -= len(filler)
+	}
+	body += user
+	tailBytes -= len(user)
+	pad := `{"type":"user","uuid":"p","pad":"` + strings.Repeat("y", max(0, tailBytes-len(`{"type":"user","uuid":"p","pad":""}`)-1)) + `"}` + "\n"
+	if len(pad) != tailBytes {
+		t.Fatalf("test layout: pad %d bytes, want %d", len(pad), tailBytes)
+	}
+	body += pad
+	if got := len(body) - transcriptTailWindow; got != len(before)+shift {
+		t.Fatalf("test layout: window starts at %d, want %d", got, len(before)+shift)
+	}
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The line that starts exactly where the window starts is whole and is read; a
+// line the window cuts is partial and is not, while the valid record after it
+// still is (R-2).
+func TestTranscriptWindowStartingOnALineBoundaryReadsThatLine(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		shift int
+		want  string
+	}{
+		{"window starts on the newline before the line", -1, "first"},
+		{"window starts exactly at the line", 0, "first"},
+		{"window starts one byte into the line", 1, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record, found, _, err := scanTranscript(transcriptWithWindowAt(t, test.shift), testSessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.want == "" && found || test.want != "" && (!found || record.Message.Model != test.want) {
+				t.Fatalf("found %v record %+v, want %q", found, record.Message, test.want)
+			}
+		})
+	}
+}
+
+func TestTranscriptPartialFirstLineIsSkippedButTheNextValidRecordIsRead(t *testing.T) {
+	straddle := strings.Replace(transcriptAssistantLine("2026-10-12T02:01:00Z", "straddle", "main", false), `"cwd":"/work"`, `"cwd":"/work","pad":"`+strings.Repeat("y", 3000)+`"`, 1) + "\n"
+	valid := transcriptAssistantLine("2026-10-12T02:02:00Z", "valid", "main", false) + "\n"
+	filler := `{"type":"user","uuid":"f","message":{"content":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
+	rest := transcriptTailWindow - len(straddle)/2 - len(valid)
+	body := straddle + valid + strings.Repeat(filler, rest/len(filler))
+	cut := len(body) - transcriptTailWindow
+	if cut <= 0 || cut >= len(straddle) {
+		t.Fatalf("test layout: window starts at %d of a %d-byte record", cut, len(straddle))
+	}
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record, found, _, err := scanTranscript(path, testSessionID)
+	if err != nil || !found || record.Message.Model != "valid" {
+		t.Fatalf("record %+v found %v err %v, want the valid in-window record", record.Message, found, err)
+	}
+}

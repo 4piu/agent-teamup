@@ -1478,3 +1478,57 @@ func TestRouterServesAnyNumberOfThreadsAndEvictsIdleState(t *testing.T) {
 		t.Fatalf("first thread's room was created %d times, want 2 (once after eviction)", created[thread(0)])
 	}
 }
+
+// A thread with a call in flight, and the thread of the active attachment, keep
+// their state however long ago they were last used; once idle they age out like
+// the rest (R-5).
+func TestRouterNeverEvictsABusyOrActiveThread(t *testing.T) {
+	// Only testThreadID is joined; the others are refused but still take a slot.
+	room := newRouterTestRoom(testThreadID)
+	router := newBYOCRouter(context.Background(), nil, func(_ context.Context, _ context.Context, subject string) (pushRoom, error) {
+		if subject != testThreadID {
+			return nil, localroom.ErrNotEnrolled
+		}
+		return room, nil
+	}, nil)
+	routerTestCleanup(t, router)
+	thread := func(n int) string { return fmt.Sprintf("%08x-e89b-12d3-a456-426614174000", n+1) }
+	has := func(subject string) bool {
+		router.mu.Lock()
+		defer router.mu.Unlock()
+		return router.slots[subject] != nil
+	}
+	pass := func(from, to int) {
+		t.Helper()
+		for n := from; n < to; n++ {
+			_, _, _ = router.status(context.Background(), routerRequest(thread(n)), statusInput{})
+		}
+	}
+	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); err != nil {
+		t.Fatal(err)
+	}
+	// Thread 0 stays inside a call.
+	_, _, done, err := router.begin(context.Background(), routerRequest(thread(0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass(1, 1+3*codexIdleThreads)
+	router.mu.Lock()
+	active := router.active != nil && router.active.slot == router.slots[testThreadID]
+	router.mu.Unlock()
+	if !active || !has(testThreadID) || !has(thread(0)) {
+		t.Fatalf("active attachment %v, active thread kept %v, busy thread kept %v", active, has(testThreadID), has(thread(0)))
+	}
+	router.mu.Lock()
+	kept := len(router.slots)
+	router.mu.Unlock()
+	if kept > codexIdleThreads+2 {
+		t.Fatalf("idle state beyond the bound was kept: %d slots", kept)
+	}
+	// Once idle, the busy thread ages out like the rest.
+	done()
+	pass(1+3*codexIdleThreads, 1+5*codexIdleThreads)
+	if has(thread(0)) {
+		t.Fatal("an idle thread kept its state")
+	}
+}

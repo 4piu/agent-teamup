@@ -194,3 +194,37 @@ func TestOwnPortLateHookOfEarlierHandOverIsAcceptedByLookup(t *testing.T) {
 		t.Fatalf("lookup of a new batch = %+v", got)
 	}
 }
+
+// A hook that shows an earlier hand-over of the batch accepts it at once, also
+// while a later hand-over's wait is running (R-9).
+func TestOwnPortEarlierHandOverHookAcceptsWhileALaterWaitRuns(t *testing.T) {
+	first := ownTestPrompt()
+	second := connectorchat.Prompt{BatchID: "bat_00000000000000000000000002", Text: strings.ReplaceAll(first.Text, "0001", "0002")}
+	for _, route := range []string{"tmux", "socket"} {
+		t.Run(route, func(t *testing.T) {
+			p := newOwnDeliveryPort(testSessionID, route, func(context.Context, connectorchat.Prompt) error { return nil })
+			p.receiptTimeout = time.Millisecond
+			p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+			if got := p.Submit(context.Background(), first, false); got.Outcome != localroom.DeliveryUncertain {
+				t.Fatalf("first = %+v", got)
+			}
+			if got := p.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryUncertain {
+				t.Fatalf("lookup = %+v", got)
+			}
+			p.receiptTimeout = 30 * time.Second
+			result := make(chan localroom.DeliveryResult, 1)
+			started := time.Now()
+			go func() { result <- p.Submit(context.Background(), second, false) }()
+			time.Sleep(100 * time.Millisecond)
+			p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(first.Text)})
+			select {
+			case got := <-result:
+				if got.Outcome != localroom.DeliveryAccepted || time.Since(started) > 5*time.Second {
+					t.Fatalf("result = %+v after %v", got, time.Since(started))
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the earlier hand-over's hook did not accept the batch while the later wait ran")
+			}
+		})
+	}
+}
