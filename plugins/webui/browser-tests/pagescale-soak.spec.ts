@@ -1,7 +1,8 @@
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {appendFileSync, mkdirSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
-import {arrive, cdp, elements, expectConnected, heapAfterGC, mock, p95, paint, readLog, responsiveness, rows, seedBusyRoom, taskSeconds, watchResponsiveness, type Seeded} from "./pagescale-helpers";
+import {observeArrivalFrames, awaitArrivalFrames, readArrivalFrames} from "./arrival-frame-observer";
+import {arrive, cdp, elements, expectConnected, heapAfterGC, mock, p95, paint, readLog, responsiveness, rows, seedBusyRoom, watchResponsiveness, type Seeded} from "./pagescale-helpers";
 
 // Spec PAGESCALE acceptance A-1, A-2, A-7: the soak. Run by
 // playwright.pagescale-soak.config.ts (2 hours); PAGESCALE_SOAK_MIN scales the
@@ -32,37 +33,48 @@ async function personal(page: Page, name: "For you" | "Mentions") {
 test("A-2 one live arrival costs the same main-thread time at window fill 40, at 300 and after 1000 arrivals", async ({page, request}) => {
   test.setTimeout(30 * 60_000);
   const room = await seedBusyRoom(request);
+  const expectedIDs = [10_000, 10_320, 11_340].flatMap(start => Array.from({length: 20}, (_, i) => `msg_ps_${start + i}`));
+  await observeArrivalFrames(page, expectedIDs);
   await openPaired(page);
   await expectConnected(page);
   await expect(rows(page).first()).toBeVisible();
-  const session = await cdp(page);
   let n = 10_000;
-  const idle = async () => { const a = await taskSeconds(session); await sleep(800); return ((await taskSeconds(session)) - a) * 1000; };
+  const phases: Array<{label: string; ids: string[]; fill: number}> = [];
   async function measure(label: string) {
-    const baseline = [] as number[];
-    for (let i = 0; i < 5; i++) baseline.push(await idle());
-    const base = baseline.reduce((x, y) => x + y, 0) / baseline.length;
-    const costs: number[] = [];
+    await sleep(4000); // Same quiet baseline interval, outside the timed spans.
+    const ids: string[] = [];
     for (let i = 0; i < 20; i++) {
-      const before = await taskSeconds(session);
       const message = await arrive(request, room, n++, {channel_id: "chn_global", recipient_member_ids: []});
-      await expect(page.locator(`#message-scroller li[data-message-id="${message.id}"]`)).toBeVisible();
-      await sleep(500);
-      costs.push(Math.max(0, ((await taskSeconds(session)) - before) * 1000 - 500 * base / 800 - 0));
-      await sleep(300);
+      ids.push(message.id);
+      await sleep(800);
     }
-    const value = p95(costs), fill = await rows(page).count();
-    note({case: "A-2", label, fill, p95_ms: value, costs});
-    return {value, fill};
+    await awaitArrivalFrames(page, ids);
+    phases.push({label, ids, fill: await rows(page).count()});
   }
   const burst = async (count: number) => { for (let i = 0; i < count; i++) { await arrive(request, room, n++, {channel_id: "chn_global", recipient_member_ids: []}); if (i % 25 === 0) await sleep(150); } await sleep(1500); };
-  const at40 = await measure("fill 40");
-  await burst(300);
-  const at300 = await measure("fill 300");
-  await burst(1000);
-  const later = await measure("after 1000 more arrivals");
-  // Owner-approved known gap (spec 23e6ebb, AT-270): the three times are recorded, not gated. Every arrival must appear (measure() waits for each).
-  test.info().annotations.push({type: "A-2 times (p95 ms)", description: `fill ${at40.fill}: ${at40.value.toFixed(1)}; fill ${at300.fill}: ${at300.value.toFixed(1)}; fill ${later.fill} after 1000 more arrivals: ${later.value.toFixed(1)}`});
+  try {
+    await measure("fill 40");
+    await burst(300);
+    await measure("fill 300");
+    await burst(1000);
+    await measure("after 1000 more arrivals");
+  } finally {
+    // Read the page's timestamps once per run, including on failure.
+    const frames = await readArrivalFrames(page);
+    note({case: "A-2", method: "durable-event-receipt-to-visible-animation-frame", frames, phases});
+    for (const phase of phases) {
+      const costs = phase.ids.map(id => { const frame = frames.find(f => f.id === id)!; return frame.visible! - frame.received; });
+      const value = p95(costs);
+      note({case: "A-2", label: phase.label, fill: phase.fill, p95_ms: value, costs});
+      test.info().annotations.push({type: "A-2 times (p95 ms)", description: `${phase.label}, fill ${phase.fill}: ${value.toFixed(1)}`});
+    }
+    expect(frames.map(f => f.id).sort(), "every measured arrival reached the page").toEqual([...expectedIDs].sort());
+    for (const frame of frames) {
+      expect(frame.visible, `${frame.id} became visible`).toBeDefined();
+      expect(frame.visible! - frame.received, `${frame.id} visible within the original arrival deadline`).toBeLessThanOrEqual(15_000);
+    }
+  }
+  // Spec 23e6ebb: timing is recorded, not gated; every arrival remains required.
 });
 
 test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and For you and Mentions only read what is new", async ({page, request, browser}) => {
