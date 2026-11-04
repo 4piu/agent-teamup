@@ -414,7 +414,7 @@ func TestP52C8SeveralRecipients(t *testing.T) {
 	r := newP52(t, map[string]string{"s": "online", "x": "online", "y": "online", "z": "offline"})
 	s, x, y, z := r.ag["s"], r.ag["x"], r.ag["y"], r.ag["z"]
 	const text = "p52 c8 three agents and a person"
-	m := r.send(s.handle, []string{x.id, y.id, z.id, r.humanID}, text, 6*time.Second, nil)
+	m := r.send(s.handle, []string{x.id, y.id, z.id, r.humanID}, text, 6*time.Second, map[string]any{"reply_from_member_ids": []string{x.id, y.id, z.id, r.humanID}})
 	r.reply(x.handle, []string{s.id}, m, "p52 c8 x answers")
 	r.reply(r.human, []string{s.id}, m, "p52 c8 the person answers")
 	got := r.waitState(s.handle, m.ID, y.id, "reminded", 6*time.Second+p52Gap)
