@@ -440,12 +440,15 @@ func TestManagedLandingDroppedOrLostLinkIsNeverAccepted(t *testing.T) {
 // B-7: no take-in deadline. The link stays open and the caller's context alone
 // ends the wait, without closing the link.
 func TestManagedLandingWaitsPastTheReceiptWindowUntilCancelled(t *testing.T) {
-	launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) { time.Sleep(time.Second) })
+	window := managedLinkTimeout
+	managedLinkTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { managedLinkTimeout = window })
+	launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) { time.Sleep(2 * time.Second) })
 	link, done, cancel := submitAsync(t, launch)
 	select {
 	case r := <-done:
-		t.Fatalf("settled early: %+v", r)
-	case <-time.After(300 * time.Millisecond):
+		t.Fatalf("settled within the receipt window's reach: %+v", r)
+	case <-time.After(600 * time.Millisecond):
 	}
 	cancel()
 	select {
@@ -492,5 +495,113 @@ func TestManagedLinkRejectsMalformedTakeInFrames(t *testing.T) {
 				t.Fatal("malformed frame left the landing waiting")
 			}
 		})
+	}
+}
+
+func expectUnsettled(t *testing.T, done <-chan localroom.DeliveryResult, why string) {
+	t.Helper()
+	select {
+	case r := <-done:
+		t.Fatalf("%s: %+v", why, r)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// A-6: a take-in frame for another request never settles the landing; the
+// right one does, and a repeat for it is ignored without closing the link.
+func TestManagedLandingIgnoresTakeInForAnotherRequest(t *testing.T) {
+	release := make(chan struct{})
+	launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
+		other := "00000000-0000-4000-8000-000000000000"
+		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": other})
+		_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": other, "reason": "not ours"})
+		<-release
+		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": id})
+		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": id})
+		time.Sleep(500 * time.Millisecond)
+	})
+	link, done, _ := submitAsync(t, launch)
+	expectUnsettled(t, done, "settled by a frame for another request")
+	close(release)
+	select {
+	case r := <-done:
+		if r.Outcome != localroom.DeliveryAccepted {
+			t.Fatalf("result=%+v", r)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("land_started for the request did not settle it")
+	}
+	select {
+	case <-link.Done():
+		t.Fatal("a repeated land_started closed the link")
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// B-1/I-1: a take-in frame that arrives before `queued` is ignored.
+func TestManagedLandingIgnoresTakeInBeforeQueued(t *testing.T) {
+	release := make(chan struct{})
+	launch := managedLinkServer(t, func(c *net.UnixConn) {
+		d, enc := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
+		if d == nil {
+			return
+		}
+		var land map[string]any
+		if d.Decode(&land) != nil {
+			return
+		}
+		id := land["request_id"].(string)
+		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": id})
+		_ = enc.Encode(map[string]any{"type": "land_result", "request_id": id, "receipt_state": "queued"})
+		<-release
+		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": id})
+		time.Sleep(300 * time.Millisecond)
+	})
+	_, done, _ := submitAsync(t, launch)
+	expectUnsettled(t, done, "settled by a land_started sent before queued")
+	close(release)
+	select {
+	case r := <-done:
+		if r.Outcome != localroom.DeliveryAccepted {
+			t.Fatalf("result=%+v", r)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("land_started after queued did not settle it")
+	}
+}
+
+// host.md §8: at most one take-in verdict per request. A second frame for a
+// settled request is dropped, so it can never fill the verdict slot.
+func TestManagedLinkTakesOnlyTheFirstVerdictPerRequest(t *testing.T) {
+	armed := make(chan struct{})
+	launch := managedLinkServer(t, func(c *net.UnixConn) {
+		d, enc := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
+		if d == nil {
+			return
+		}
+		<-armed
+		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": "req"})
+		_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": "req", "reason": "late"})
+		// An unknown land_result ends the link, which shows both frames were read.
+		_ = enc.Encode(map[string]any{"type": "land_result", "request_id": "none", "receipt_state": "queued"})
+		time.Sleep(time.Second)
+	})
+	link, err := Open(context.Background(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { link.Close() })
+	pending := &pendingLanding{id: "req", queued: true, settled: make(chan managedLinkFrame, 1)}
+	link.mu.Lock()
+	link.pending = pending
+	link.mu.Unlock()
+	close(armed)
+	select {
+	case <-link.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("the reader stopped reading after a second verdict")
+	}
+	if len(pending.settled) != 1 || (<-pending.settled).Type != "land_started" {
+		t.Fatal("the first verdict was not the only one kept")
 	}
 }
