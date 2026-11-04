@@ -10,7 +10,6 @@ const jump = (page: Page, text: string | RegExp) => page.getByRole("button", {na
 const newer = (page: Page) => page.getByRole("button", {name: "Load newer messages", exact: true});
 const older = (page: Page) => page.getByRole("button", {name: "Load older messages", exact: true});
 
-test.beforeEach(({}, info) => { test.skip(info.project.name !== "desktop", "desktop only"); });
 test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
 async function bulk(request: APIRequestContext, room: Seeded, count: number, extra: Record<string, unknown> = {}, start = 1, channel = "chn_global", prefix = "bulk") {
