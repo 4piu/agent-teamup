@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -41,9 +43,24 @@ func (r *p62Room) seenAtFor(id, member string) (time.Time, bool) {
 // A-1 Codex: the rollout's user line for the message carries the time Codex
 // took it into a turn.
 func TestSeenstartA1Codex(t *testing.T) {
-	r := newP62Room(t)
+	var r *p62Room
+	var thread string
+	// registered first, so it runs after the room's own cleanup
+	t.Cleanup(func() {
+		if thread == "" {
+			return
+		}
+		if files, _ := filepath.Glob(filepath.Join(r.codexHome, "sessions", "*", "*", "*", "rollout-*-"+thread+".jsonl")); len(files) == 0 {
+			t.Logf("native thread %s: removed", thread)
+		} else {
+			t.Logf("native thread %s: still present after cleanup", thread)
+		}
+	})
+	r = newP62Room(t)
+	model, effort := r.cheapModel()
 	m := r.createCodex("ss-a1-codex", "auto")
-	thread := r.thread(m)
+	thread = r.thread(m)
+	t.Logf("scratch model: codex %s effort %s; native thread created: %s", model, effort, thread)
 	sent := r.f.post(r.person, r.channel, m, "(SS-A1-CODEX) Do nothing and end your turn.", nil)
 	var seen time.Time
 	r.f.waitFor(150*time.Second, func() bool { var ok bool; seen, ok = r.seenAtFor(sent.ID, m); return ok }, "the room shows Seen")
@@ -79,6 +96,7 @@ func TestSeenstartA1OpenCode(t *testing.T) {
 	r := newP63Room(t)
 	_, withoutLevels := r.defaultEffortModels()
 	m, ses := r.createOCModel("ss-a1-opencode", withoutLevels)
+	t.Logf("scratch model: opencode %s (free route); native session created: %s (removed by the room's session cleanup)", withoutLevels, ses)
 	s := r.mustWorkerServer(ses)
 	sent := r.f.post(r.person, r.channel, m, "(SS-A1-OPENCODE) Do nothing and end your turn.", nil)
 	var seen time.Time
@@ -125,8 +143,22 @@ func ocMessageTime(msg map[string]any) (time.Time, bool) {
 // prompt into a turn with its first session/update after the host's
 // session/prompt; the room must show Seen no earlier.
 func TestSeenstartA1Copilot(t *testing.T) {
-	r := newP62bRoom(t)
-	m, id := r.createCP("ss-a1-copilot")
+	var r *p62bRoom
+	var id string
+	t.Cleanup(func() {
+		if id == "" {
+			return
+		}
+		if _, err := os.Stat(r.stateDir(id)); err != nil {
+			t.Logf("native session %s: removed", id)
+		} else {
+			t.Logf("native session %s: still present after cleanup", id)
+		}
+	})
+	r = newP62bRoom(t)
+	m, sid := r.createCP("ss-a1-copilot")
+	id = sid
+	t.Logf("scratch model: copilot auto; native session created: %s", id)
 	sent := r.f.post(r.person, r.channel, m, "(SS-A1-COPILOT) Do nothing and end your turn.", nil)
 	var prompt p62bPrompt
 	r.f.waitFor(240*time.Second, func() bool {
