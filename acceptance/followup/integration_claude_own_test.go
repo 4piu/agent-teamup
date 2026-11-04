@@ -102,9 +102,19 @@ if v.get('hook_event_name')=='UserPromptSubmit' and v.get('prompt','').startswit
 			_, _ = io.WriteString(w, `{"input_tokens":1}`)
 			return
 		}
-		if !strings.HasSuffix(r.URL.Path, "/messages") || calls.Add(1) > 4 {
+		if !strings.HasSuffix(r.URL.Path, "/messages") || calls.Add(1) > 40 {
 			http.Error(w, "owned fixture inference cap", 400)
 			return
+		}
+		// A turn the test keeps open: the request stays unanswered while the file exists.
+		if _, err := os.Stat(filepath.Join(f.root, "hold-provider")); err == nil {
+			_ = os.WriteFile(filepath.Join(f.root, "provider-blocked"), nil, 0600)
+			for r.Context().Err() == nil {
+				if _, err := os.Stat(filepath.Join(f.root, "hold-provider")); err != nil {
+					break
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
 		}
 		var req struct {
 			Model  string
@@ -164,6 +174,16 @@ if v.get('hook_event_name')=='UserPromptSubmit' and v.get('prompt','').startswit
 		privateEnv = append(privateEnv, kv)
 	}
 	env = append(privateEnv, "HOME="+appHome, "CLAUDE_CONFIG_DIR="+appConfig, "XDG_CONFIG_HOME="+filepath.Join(appHome, ".config"), "XDG_DATA_HOME="+filepath.Join(appHome, ".local/share"), "XDG_STATE_HOME="+filepath.Join(appHome, ".local/state"))
+	// A pass-through tmux that logs the connector's load-buffer / paste-buffer
+	// / send-keys calls, one line each with the time in ns: the hand-overs.
+	shim := filepath.Join(f.root, "shim")
+	if err := os.MkdirAll(shim, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shim, "tmux"), []byte("#!/bin/sh\necho \"$(date +%s%N) $*\" >> "+filepath.Join(f.root, "tmux-calls.log")+"\nexec /usr/bin/tmux \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	env = append(env, "PATH="+shim+":"+os.Getenv("PATH"))
 	env = append(env, "PWD="+f.project, "TMPDIR="+f.root, "TERM=xterm-256color", "ANTHROPIC_API_KEY=owned-loopback-only", "ANTHROPIC_BASE_URL="+provider.URL, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1")
 	c := &ownClaude{ownOC: o, mux: filepath.Join(f.root, "mux"), calls: &calls}
 	tm := func(args ...string) []byte {
