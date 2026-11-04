@@ -304,6 +304,7 @@ func TestA7ReplayBound(t *testing.T) {
 			f.appendEvents(tc.extra, agent)
 			f.up()
 			op = f.operator()
+			person = f.sender()
 			stream := f.openLedger(op, cursor)
 			f.waitFor(30*time.Second, func() bool { return stream.count("durable.event")+stream.count("live.snapshot") > 0 }, "the first frame")
 			time.Sleep(3 * time.Second)
@@ -399,7 +400,18 @@ func TestA8InstructionsAfterLongAbsence(t *testing.T) {
 	if chID == "" {
 		chID = created.ID
 	}
-	if r := f.do(http.MethodPut, "/v1/channels/"+chID+"/instructions", op, map[string]any{"expected_revision": 1, "text": "A8 channel instruction"}); r.Status >= 300 {
+	var chDoc struct {
+		Channel struct {
+			Revision int64 `json:"revision"`
+		} `json:"channel"`
+		Revision int64 `json:"revision"`
+	}
+	f.do(http.MethodGet, "/v1/channels/"+chID, op, nil).decode(t, &chDoc)
+	chRev := chDoc.Channel.Revision
+	if chRev == 0 {
+		chRev = chDoc.Revision
+	}
+	if r := f.do(http.MethodPut, "/v1/channels/"+chID+"/instructions", op, map[string]any{"expected_revision": chRev, "text": "A8 channel instruction"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: channel instruction: %d %s", r.Status, r.Body)
 	}
 	_ = ch

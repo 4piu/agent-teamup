@@ -123,6 +123,7 @@ func scaleRoom(t *testing.T, sc scale) (*fixture, roomInfo) {
 		buildTemplate(t, sc, dir)
 	}
 	f := newFixture(t)
+	f.limit = 3 * time.Minute // a scale room takes longer than a small one to start
 	copyFile(t, filepath.Join(dir, "project.json"), filepath.Join(f.teamup(), "project.json"))
 	if err := os.MkdirAll(filepath.Join(f.teamup(), "data", "attachments"), 0o700); err != nil {
 		t.Fatal(err)

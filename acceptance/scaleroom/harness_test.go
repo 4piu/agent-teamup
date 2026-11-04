@@ -65,6 +65,7 @@ type fixture struct {
 	sockOnce      sync.Once
 	sockCache     string
 	forceKey      string
+	limit         time.Duration // action limit; 0 = actionTimeout
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -173,7 +174,11 @@ func (f *fixture) executable() string {
 
 func (f *fixture) run(args ...string) (stdout, stderr string, code int) {
 	f.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
+	limit := actionTimeout
+	if f.limit > 0 {
+		limit = f.limit
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	executable := f.executable()
 	cmd := exec.CommandContext(ctx, executable, args...)
@@ -182,7 +187,7 @@ func (f *fixture) run(args ...string) (stdout, stderr string, code int) {
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		f.t.Fatalf("P3 action exceeded %s: %s %s", actionTimeout, executable, strings.Join(args, " "))
+		f.t.Fatalf("P3 action exceeded %s: %s %s", limit, executable, strings.Join(args, " "))
 	}
 	var exit *exec.ExitError
 	switch {
