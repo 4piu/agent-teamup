@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 )
 
@@ -72,18 +73,31 @@ func validateCodexRootThread(subject string) error {
 // a rollout either "...-<thread>.jsonl" or "...-<subject>_<thread>.jsonl"; when
 // several files carry the thread, the newest by modification time wins and the
 // lexically greatest name breaks a tie, so a later file replaces an older one.
+// It looks first in the date folders of the thread's creation day and the days
+// on either side (a thread ID is a UUID v7), and in the whole sessions tree
+// only when those hold no match (connector.md §4.1, R-1).
 func codexRolloutPath(subject string) (string, error) {
 	home, err := codexStateHome()
 	if err != nil {
 		return "", err
 	}
+	sessions := filepath.Join(home, "sessions")
 	var matches []string
-	for _, name := range []string{"*-" + subject + ".jsonl", "*-" + subject + "_*.jsonl"} {
-		found, err := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", name))
-		if err != nil {
-			return "", fmt.Errorf("locate Codex session metadata: %w", err)
+	if created, ok := threadCreated(subject); ok {
+		for _, offset := range []int{-1, 0, 1} {
+			day := created.AddDate(0, 0, offset)
+			found, err := globRollouts(filepath.Join(sessions, day.Format("2006"), day.Format("01"), day.Format("02")), subject)
+			if err != nil {
+				return "", err
+			}
+			matches = append(matches, found...)
 		}
-		matches = append(matches, found...)
+	}
+	if len(matches) == 0 {
+		matches, err = globRollouts(filepath.Join(sessions, "*", "*", "*"), subject)
+		if err != nil {
+			return "", err
+		}
 	}
 	var best string
 	var bestTime time.Time
@@ -101,6 +115,30 @@ func codexRolloutPath(subject string) (string, error) {
 		return "", errors.New("Codex session metadata was not found")
 	}
 	return best, nil
+}
+
+func globRollouts(directory, subject string) ([]string, error) {
+	var matches []string
+	for _, name := range []string{"*-" + subject + ".jsonl", "*-" + subject + "_*.jsonl"} {
+		found, err := filepath.Glob(filepath.Join(directory, name))
+		if err != nil {
+			return nil, fmt.Errorf("locate Codex session metadata: %w", err)
+		}
+		matches = append(matches, found...)
+	}
+	return matches, nil
+}
+
+// threadCreated reads the creation time (UTC) from a UUID v7 thread ID.
+func threadCreated(subject string) (time.Time, bool) {
+	if len(subject) != 36 || subject[14] != '7' || subject[8] != '-' || subject[13] != '-' {
+		return time.Time{}, false
+	}
+	milliseconds, err := strconv.ParseUint(subject[:8]+subject[9:13], 16, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(int64(milliseconds)).UTC(), true
 }
 
 func codexStateHome() (string, error) {

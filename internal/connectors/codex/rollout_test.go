@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -272,8 +273,8 @@ func TestCodexRolloutPathTakesTheNewestMatchingFile(t *testing.T) {
 	}
 }
 
-// An old unsuffixed rollout ends in a failed turn; Codex now writes a newer suffixed one that is idle. With no further
-// writes to either file the observer must still move to the newer file.
+// The followed rollout is kept while it can be read (R-1); once it is gone the
+// next search, at least rolloutSearchSpacing later, moves to the newer file.
 func TestRolloutObserverMovesToANewerIdleFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)
@@ -292,6 +293,17 @@ func TestRolloutObserverMovesToANewerIdleFile(t *testing.T) {
 	idle := line("task_started", "t1", "", base.Add(time.Minute)) + line("task_complete", "t1", "", base.Add(2*time.Minute))
 	writeRolloutFile(t, home, "05", "rollout-x-"+subject+"_a.jsonl", idle, base.Add(time.Minute))
 	now = now.Add(rolloutPollInterval)
+	if activity, _ := observer.poll(now); activity.Reason == nil || activity.Reason.Code != "unknown_failure" {
+		t.Fatalf("a readable followed file was left: %+v", activity)
+	}
+	if err := os.Remove(filepath.Join(home, "sessions", "2026", "10", "04", "rollout-x-"+subject+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(rolloutPollInterval)
+	if activity, _ := observer.poll(now); activity.Status != "unknown" {
+		t.Fatalf("searched again within the spacing: %q", activity.Status)
+	}
+	now = now.Add(rolloutSearchSpacing)
 	if activity, _ := observer.poll(now); activity.Status != "idle" {
 		t.Fatalf("after the newer file appeared: %q", activity.Status)
 	}
@@ -334,4 +346,45 @@ func TestRolloutIgnoredTerminalRetainsPublishedObservation(t *testing.T) {
 		fixture.record("turn_aborted", "never-started", "")
 		expectActivity(t, fixture.poll(), "busy", &busyAt)
 	})
+}
+
+// A search looks in the thread's creation day and the days on either side
+// first, and in the whole tree only when those hold no match; a missing
+// rollout is searched for at most once per rolloutSearchSpacing.
+func TestRolloutSearchIsBounded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	// UUID v7 created 2026-10-05T12:00:00Z.
+	created := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	subject := fmt.Sprintf("%08x-%04x-7000-8000-000000000001", uint64(created.UnixMilli())>>16, uint64(created.UnixMilli())&0xffff)
+	if got, ok := threadCreated(subject); !ok || !got.Equal(created) {
+		t.Fatalf("threadCreated = %v %v", got, ok)
+	}
+	// A match in a day far from the creation day is found only by the whole-tree search.
+	far := writeRolloutFile(t, home, "20", "rollout-x-"+subject+".jsonl", "", created)
+	if got, err := codexRolloutPath(subject); err != nil || got != far {
+		t.Fatalf("whole-tree fallback = %q %v", got, err)
+	}
+	// With a match near the creation day, the far one is never looked at.
+	near := writeRolloutFile(t, home, "06", "rollout-x-"+subject+"_n.jsonl", "", created.Add(-time.Hour))
+	if got, err := codexRolloutPath(subject); err != nil || got != near {
+		t.Fatalf("near search = %q %v", got, err)
+	}
+	if _, ok := threadCreated("123e4567-e89b-12d3-a456-426614174000"); ok {
+		t.Fatal("a version 1 ID has no creation time")
+	}
+
+	searches := 0
+	observer := &rolloutObserver{locate: func() (string, error) { searches++; return "", errors.New("not found") }}
+	observer.reset()
+	now := created
+	for i := 0; i < 61; i++ {
+		if activity, _ := observer.poll(now); activity.Status != "unknown" {
+			t.Fatalf("status = %q", activity.Status)
+		}
+		now = now.Add(rolloutPollInterval)
+	}
+	if searches != 3 {
+		t.Fatalf("searches in 61 s = %d, want 3 (at 0, 30 and 60 s)", searches)
+	}
 }

@@ -16,6 +16,9 @@ const (
 	rolloutMaxLineBytes = 1 << 20
 	rolloutReadChunk    = 64 << 10
 	rolloutPollInterval = time.Second
+	// rolloutSearchSpacing keeps searches for a missing rollout apart
+	// (connector.md §4.1, R-1).
+	rolloutSearchSpacing = 30 * time.Second
 	// A larger backlog than this after a reader stall is rescanned from the
 	// bounded tail instead of being read in one polling pass.
 	rolloutMaxFollowBytes = 2 * rolloutTailWindow
@@ -29,6 +32,7 @@ var rolloutLifecycleTypes = [][]byte{[]byte(`"task_started"`), []byte(`"task_com
 // display retains the last observation, including a historical root start.
 type rolloutObserver struct {
 	locate          func() (string, error)
+	lastSearch      time.Time
 	publishRuntime  func(connectorchat.RuntimePatch) error
 	runtimeError    func(error)
 	runtimePending  connectorchat.RuntimePatch // temporary batch, cleared after each poll
@@ -87,7 +91,7 @@ func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
 		observer.runtimeOverflow = false
 	}()
 	previous := observer.display
-	observer.status = observer.observe()
+	observer.status = observer.observe(now)
 	candidate := observer.status
 	if start := observer.busyRoot(); start != nil {
 		candidate = busyActivity(start)
@@ -110,15 +114,19 @@ func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
 	return observer.status, !sameActivity(previous, observer.display)
 }
 
-func (observer *rolloutObserver) observe() nativeActivity {
-	path, err := observer.locate()
-	switch {
-	case err == nil && path != observer.path:
-		// A newer rollout for the thread replaces the one being followed;
-		// start over with the bounded tail scan of the new file.
-		observer.path = path
-		observer.reset()
-	case err != nil && observer.path == "":
+func (observer *rolloutObserver) observe(now time.Time) nativeActivity {
+	// The path is found once and then followed. It is searched again only
+	// when the followed file can't be read or is no longer the same file.
+	if observer.lost() && (observer.lastSearch.IsZero() || now.Sub(observer.lastSearch) >= rolloutSearchSpacing) {
+		observer.lastSearch = now
+		if path, err := observer.locate(); err == nil && path != observer.path {
+			// A newer or replacing rollout for the thread: start over with the
+			// bounded tail scan of the new file.
+			observer.path = path
+			observer.reset()
+		}
+	}
+	if observer.path == "" {
 		return unknownActivity()
 	}
 	info, err := os.Stat(observer.path)
@@ -136,6 +144,16 @@ func (observer *rolloutObserver) observe() nativeActivity {
 	}
 	observer.info = info
 	return observer.follow(info.Size())
+}
+
+// lost reports that no rollout is followed, or the followed one is gone,
+// unreadable or no longer the same file.
+func (observer *rolloutObserver) lost() bool {
+	if observer.path == "" {
+		return true
+	}
+	info, err := os.Stat(observer.path)
+	return err != nil || !info.Mode().IsRegular() || observer.info != nil && !os.SameFile(observer.info, info)
 }
 
 func (observer *rolloutObserver) reset() {
