@@ -1,5 +1,5 @@
 import {expect, test, type Page} from "@playwright/test";
-import {appendFileSync, mkdirSync} from "node:fs";
+import {appendFileSync, mkdirSync, writeFileSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
 import {arrive, cdp, elements, expectConnected, heapAfterGC, mock, p95, paint, readLog, responsiveness, rows, seedBusyRoom, taskSeconds, watchResponsiveness, type Seeded} from "./pagescale-helpers";
 
@@ -11,6 +11,9 @@ const MINUTES = Number(process.env.PAGESCALE_SOAK_MIN ?? 120);
 const SAMPLE_MIN = Number(process.env.PAGESCALE_SAMPLE_MIN ?? Math.max(1, MINUTES / 24));
 const WINDOW = 300;
 const out = process.env.PAGESCALE_OUT;
+// PAGESCALE_A7_ONLY=1: the focused A-7 run. The boundaries stay at 10, 20 and 30 minutes (MINUTES 120) and the run ends at the
+// 30-minute window; the A-1 checks belong to the full run.
+const focused = process.env.PAGESCALE_A7_ONLY === "1";
 const note = (line: Record<string, unknown>) => { if (out) { mkdirSync(out.replace(/\/[^/]*$/, ""), {recursive: true}); appendFileSync(out, JSON.stringify(line) + "\n"); } };
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 const forYouRows = (page: Page) => page.locator("[data-for-you-id]");
@@ -93,8 +96,14 @@ test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and 
   const loadedFY = await forYouRows(fy.view).count(), loadedMN = await mentionRows(mn.view).count();
   await readLog(request, true);
 
-  const t0 = Date.now(), end = t0 + MINUTES * 60_000, quarter = t0 + MINUTES * 15_000, checkpoint = MINUTES * 15_000;
+  const t0 = Date.now(), end = t0 + MINUTES * (focused ? 15_000 : 60_000), quarter = t0 + MINUTES * 15_000, checkpoint = MINUTES * 15_000;
   let n = 0, arrivalsInQuarter = 0, quarterCut = false, reads30: {fy: number; mn: number} | undefined;
+  // A-7 (PS-7): at 1/12 of the run (10 min of 120) the room sets automatic Away; at 1/6 (20 min) each personal view's
+  // stream is cut once and reconnects. The arrival producer pauses before each, so the reads that follow are the event's.
+  const awayAt = t0 + MINUTES * 5_000, reconnectAt = t0 + MINUTES * 10_000;
+  let awayDone = false, reconnectDone = false;
+  const boundary: Record<string, number> = {};
+  const viewReads = async (since: number, key: string) => (await readLog(request)).filter(r => r.query.includes(key) && r.at >= since);
   const mentioned: number[] = [];
   const samples: Array<{min: number; elements: number; rows: number; heap: number; clicks: number[]}> = [];
   const composer = page.locator("#composer-text");
@@ -107,10 +116,37 @@ test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and 
     const s = {min: +((Date.now() - t0) / 60000).toFixed(1), elements: await elements(page), rows: await rows(page).count(), heap: await heapAfterGC(session), clicks};
     samples.push(s);
     note({case: "A-1", ...s, click_p95: p95(clicks)});
+    if (out) writeFileSync(out + ".reads.json", JSON.stringify((await readLog(request)).filter(r => /involving_member_id|mentions_member_id/.test(r.query))));
   };
   let nextSample = t0;
   while (Date.now() < end) {
     if (Date.now() >= nextSample) { await sample(); nextSample += SAMPLE_MIN * 60_000; }
+    if (!awayDone && Date.now() >= awayAt) {
+      awayDone = true;
+      await sleep(3000); // the one-second announcement work settles
+      const from = Date.now();
+      const snap = await (await request.get(`${mock}/test/snapshot`)).json();
+      const away = {state: "away", automatic: true, updated_at: new Date().toISOString()};
+      const set = (list: Array<{id: string}>) => list.map(m => m.id === "human_self" ? {...m, human_status: away} : m);
+      await request.post(`${mock}/test/snapshot`, {data: {...snap, through_sequence: snap.through_sequence + 1, members: set(snap.members), live: {...snap.live, members: set(snap.live.members)}}});
+      await sleep(10_000);
+      boundary.awayFy = (await viewReads(from, "involving_member_id")).length;
+      boundary.awayMn = (await viewReads(from, "mentions_member_id")).length;
+    }
+    if (!reconnectDone && Date.now() >= reconnectAt) {
+      reconnectDone = true;
+      await sleep(3000);
+      const from = Date.now();
+      const own = (await page.context().cookies()).map(c => c.value);
+      const cookies = [...await fy.context.cookies(), ...await mn.context.cookies()].map(c => c.value).filter(v => !own.includes(v));
+      expect(cookies.length, "setup: the personal views' browsers hold their own cookies").toBeGreaterThan(0);
+      const cut = (await (await request.post(`${mock}/test/recovery`, {data: {drop_cookies: cookies}})).json()).cut as number;
+      boundary.cut = cut;
+      expect(cut, "setup: each personal view's stream was cut once").toBe(2);
+      await sleep(15_000);
+      boundary.backFy = (await viewReads(from, "involving_member_id")).length;
+      boundary.backMn = (await viewReads(from, "mentions_member_id")).length;
+    }
     n++;
     const isMention = n % 5 === 0;
     const message = await arrive(request, room, n, {...(isMention ? {mentionsPerson: true} : {}), channel_id: n % 5 < 2 ? "chn_global" : room.channels[n % room.channels.length]});
@@ -125,8 +161,13 @@ test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and 
     await sleep(3000 + Math.floor(Math.random() * 2000));
   }
   await sample();
+  if (!reads30) {
+    const all = await readLog(request);
+    reads30 = {fy: all.filter(r => r.query.includes("involving_member_id")).length, mn: all.filter(r => r.query.includes("mentions_member_id")).length};
+  }
 
   // A-1
+  if (!focused) {
   const first = samples.find(s => s.min * 60_000 >= checkpoint)!, last = samples.at(-1)!;
   expect.soft(last.elements, `page elements at the end (${last.elements}) within 1.2× of the first quarter (${first.elements}) (PS-1, PS-5)`).toBeLessThanOrEqual(first.elements * 1.2);
   expect.soft(last.heap, `JS heap after a forced collection at the end (${last.heap}) within 1.5× of the first quarter (${first.heap}) (PS-8)`).toBeLessThanOrEqual(first.heap * 1.5);
@@ -136,11 +177,18 @@ test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and 
   const slow = (await responsiveness(page)).longTasks.filter(t => t.at >= MINUTES * 7_500 && t.ms > 250);
   expect.soft(slow, "no long task over 250 ms after the first eighth of the run").toEqual([]);
 
+  }
+
   // A-7
   const log = await readLog(request);
   note({case: "A-7", arrivalsInQuarter, reads30, loadedFY, loadedMN});
   expect.soft(reads30!.fy, `For you: reads in the first quarter (${reads30?.fy}) for ${arrivalsInQuarter} announcements: only new pages (PS-7)`).toBeLessThanOrEqual(arrivalsInQuarter + 3);
   expect.soft(reads30!.mn, `Mentions: reads in the first quarter (${reads30?.mn}) for ${arrivalsInQuarter} announcements: only new pages (PS-7)`).toBeLessThanOrEqual(arrivalsInQuarter + 3);
+  note({case: "A-7", ...boundary});
+  expect.soft(boundary.awayFy, "For you: automatic Away reads nothing (PS-7)").toBe(0);
+  expect.soft(boundary.awayMn, "Mentions: automatic Away reads nothing (PS-7)").toBe(0);
+  expect.soft(boundary.backFy, "For you: one reconnect reads at most 2 pages (PS-7)").toBeLessThanOrEqual(2);
+  expect.soft(boundary.backMn, "Mentions: one reconnect reads at most 2 pages (PS-7)").toBeLessThanOrEqual(2);
   const fyCount = await forYouRows(fy.view).count(), mnCount = await mentionRows(mn.view).count();
   expect.soft(fyCount, "For you keeps the pages it loaded and holds at most 300 rows (PS-7)").toBeGreaterThanOrEqual(Math.min(loadedFY, WINDOW));
   expect.soft(fyCount).toBeLessThanOrEqual(WINDOW);

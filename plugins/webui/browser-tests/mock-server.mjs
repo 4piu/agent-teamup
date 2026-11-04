@@ -118,6 +118,7 @@ function events(request, response, event, value, quiet = false) {
   response.writeHead(200, {...securityHeaders, "Content-Type": "text/event-stream", "X-Accel-Buffering": "no"});
   response.flushHeaders();
   if (!quiet) response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
+  response.cookieHeader = request.headers.cookie ?? "";
   const heartbeat = setInterval(() => {
     if (!response.destroyed && !response.writableEnded) response.write(": heartbeat\n\n");
   }, 1000);
@@ -313,7 +314,10 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (url.pathname === "/test/recovery" && request.method === "POST") {
     const input=await body(request);recovery={...recovery,...input};
     if(input.drop){recovery.recording=true;for(const stream of roomStreams)stream.end();}
-    return json(response,{ok:true});
+    // PAGESCALE: cut only the streams of the browsers holding one of these cookie values (a reconnect of those pages, not of the others).
+    let cut=0;
+    if(Array.isArray(input.drop_cookies)){recovery.recording=true;for(const stream of roomStreams)if(input.drop_cookies.some(value=>value&&stream.cookieHeader.includes(value))){stream.end();cut++;}}
+    return json(response,{ok:true,cut});
   }
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
   // P6 caller tests supply payload-free hints; no native/model process is used.
