@@ -102,7 +102,7 @@ func TestManagedEntryAttachesBeforeAnyToolCall(t *testing.T) {
 	defer cancel()
 	var output bytes.Buffer
 	done := make(chan error, 1)
-	go func() { done <- RunManagedMCP(ctx, input, &output, launch) }()
+	go func() { done <- RunManagedMCP(ctx, input, &output, launch, endpoint.ProjectRoot) }()
 	for _, want := range []string{"hello", "attach", "joined", "status:connected"} {
 		select {
 		case got := <-events:
@@ -176,7 +176,7 @@ func TestManagedEntryEOFStopsAnInFlightInitialAttach(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- RunManagedMCP(ctx, input, io.Discard, launch) }()
+	go func() { done <- RunManagedMCP(ctx, input, io.Discard, launch, "/project") }()
 	<-entered
 	_ = writer.Close()
 	select {

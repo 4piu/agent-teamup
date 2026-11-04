@@ -1281,7 +1281,7 @@ func (connector *Connector) Run(ctx context.Context, input io.Reader, output io.
 }
 
 // RunManagedMCP attaches at process start, independently of model tool calls.
-func RunManagedMCP(parent context.Context, input io.Reader, output io.Writer, launch managedlink.Launch) error {
+func RunManagedMCP(parent context.Context, input io.Reader, output io.Writer, launch managedlink.Launch, projectRoot string) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	link, err := managedlink.Open(ctx, launch)
@@ -1290,7 +1290,7 @@ func RunManagedMCP(parent context.Context, input io.Reader, output io.Writer, la
 	}
 	defer link.Close()
 	connector, err := NewManagedConnector(ctx, launch.Subject, func(factoryCtx context.Context, subject string) (Room, error) {
-		return NewManagedLocalRoom(factoryCtx, subject, launch.Member, link)
+		return NewManagedLocalRoom(factoryCtx, subject, launch.Member, link, projectRoot)
 	})
 	if err != nil {
 		return err

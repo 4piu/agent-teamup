@@ -481,7 +481,7 @@ func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary,
 }
 
 // RunManagedMCP joins at process start using only the host's launch identity.
-func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch) error {
+func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch, projectRoot string) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	link, err := managedlink.Open(ctx, launch)
@@ -490,7 +490,7 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 	}
 	defer link.Close()
 	connector := newConnector(ctx, func(ctx context.Context, subject string) (Room, error) {
-		return NewManagedLocalRoom(ctx, subject, launch.Member, link)
+		return NewManagedLocalRoom(ctx, subject, launch.Member, link, projectRoot)
 	})
 	connector.managed = true
 	connector.subject = launch.Subject

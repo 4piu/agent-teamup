@@ -19,7 +19,7 @@ func TestClaudeManagedMCPRequiresEveryLaunchVariable(t *testing.T) {
 				t.Setenv(variable, v)
 			}
 			var out, errout bytes.Buffer
-			code := runClaudeConnector([]string{"mcp", "--managed"}, strings.NewReader(""), &out, &errout)
+			code := runClaudeConnector([]string{"mcp", "--managed"}, "", strings.NewReader(""), &out, &errout)
 			if code != 2 || !strings.Contains(errout.String(), "Managed start is missing "+missing+".") || out.Len() != 0 {
 				t.Fatalf("code=%d stdout=%q stderr=%q", code, out.String(), errout.String())
 			}

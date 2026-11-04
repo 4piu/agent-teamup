@@ -17,8 +17,8 @@ const (
 func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{AdapterID: ManagedAdapterID, AdapterVersion: ManagedAdapterVersion, SubjectNamespace: managedSubjectNamespace, DisplayPrefix: "Claude", Description: "Claude managed conversation"}
 }
-func NewManagedLocalRoom(parent context.Context, subject, member string, link *managedlink.Link) (Room, error) {
-	options := localroom.Options{Profile: managedBootstrapProfile(), Subject: subject, ManagedMemberID: member,
+func NewManagedLocalRoom(parent context.Context, subject, member string, link *managedlink.Link, projectRoot string) (Room, error) {
+	options := localroom.Options{ProjectRoot: projectRoot, Profile: managedBootstrapProfile(), Subject: subject, ManagedMemberID: member,
 		NativeSupport: connectorchat.NativeSupport{Queue: true}}
 	if link != nil {
 		options.OnAttached = func(ctx context.Context) { _ = link.Joined(ctx) }

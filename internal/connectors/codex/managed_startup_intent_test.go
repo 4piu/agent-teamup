@@ -38,7 +38,7 @@ func TestCodexConstructorsRetryEnsureUntilCanceled(t *testing.T) {
 					var err error
 					switch mode {
 					case "managed":
-						room, e := NewManagedLocalRoom(ctx, testThreadID, codexFixtureMember, nil)
+						room, e := NewManagedLocalRoom(ctx, testThreadID, codexFixtureMember, nil, "/project")
 						err = e
 						if room != nil {
 							err = errors.New("failed managed constructor returned a room")

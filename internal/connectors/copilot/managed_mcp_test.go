@@ -107,7 +107,7 @@ func TestManagedToolCatalog(t *testing.T) {
 func TestManagedURLPublishedBeforeHostLink(t *testing.T) {
 	// An invalid host link must fail only after the URL was printed.
 	var out strings.Builder
-	err := RunManagedMCP(context.Background(), &out, managedlink.Launch{}, strings.Repeat("a", 64))
+	err := RunManagedMCP(context.Background(), &out, managedlink.Launch{}, strings.Repeat("a", 64), "/project")
 	if err == nil {
 		t.Fatal("expected invalid link")
 	}
@@ -154,7 +154,7 @@ func TestManagedCatalogServedBeforeHostWelcome(t *testing.T) {
 	done := make(chan error, 1)
 	token := strings.Repeat("c", 64)
 	go func() {
-		done <- RunManagedMCP(ctx, writer, managedlink.Launch{Socket: socket, Member: "mem_zvgx9grn9nn3xmggh61qp50dzg", Nonce: strings.Repeat("d", 64), Namespace: "copilot", Subject: "12345678-1234-1234-1234-123456789abc"}, token)
+		done <- RunManagedMCP(ctx, writer, managedlink.Launch{Socket: socket, Member: "mem_zvgx9grn9nn3xmggh61qp50dzg", Nonce: strings.Repeat("d", 64), Namespace: "copilot", Subject: "12345678-1234-1234-1234-123456789abc"}, token, "/project")
 	}()
 	line, err := bufio.NewReader(reader).ReadBytes('\n')
 	if err != nil {

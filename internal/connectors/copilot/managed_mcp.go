@@ -9,12 +9,10 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
-	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"regexp"
 	"sync"
 	"time"
@@ -167,7 +165,7 @@ func managedHTTPHandler(server *mcp.Server, host, token string) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
-func RunManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.Launch, token string) error {
+func RunManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.Launch, token, projectRoot string) error {
 	if !managedTokenPattern.MatchString(token) {
 		return errors.New("Managed Copilot needs the host's launch environment.")
 	}
@@ -203,15 +201,7 @@ func RunManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.
 		return err
 	}
 	defer link.Close()
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	selected, err := project.Discover(ctx, cwd)
-	if err != nil {
-		return err
-	}
-	options := localroom.Options{Profile: managedCopilotProfile(), Subject: launch.Subject, ManagedMemberID: launch.Member, NativeSupport: connectorchat.NativeSupport{Queue: true}, InitialStatus: localroom.AgentStatus{Status: "unknown"}, OnAttached: func(ctx context.Context) { _ = link.Joined(ctx) }, OnConnection: func(ctx context.Context, connected bool) {
+	options := localroom.Options{ProjectRoot: projectRoot, Profile: managedCopilotProfile(), Subject: launch.Subject, ManagedMemberID: launch.Member, NativeSupport: connectorchat.NativeSupport{Queue: true}, InitialStatus: localroom.AgentStatus{Status: "unknown"}, OnAttached: func(ctx context.Context) { _ = link.Joined(ctx) }, OnConnection: func(ctx context.Context, connected bool) {
 		send, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer stop()
 		state := "lost"
@@ -229,7 +219,7 @@ func RunManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.
 		defer stop()
 		_ = shared.Close(closeCtx)
 	}()
-	room := &copilotRoom{Room: shared, subject: launch.Subject, projectRoot: selected.Root}
+	room := &copilotRoom{Room: shared, subject: launch.Subject, projectRoot: projectRoot}
 	attached = room
 	close(roomReady)
 	ready := make(chan error, 1)

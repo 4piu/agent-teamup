@@ -121,7 +121,9 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	}
 	root, managed, err := ManagedConnectorProject(append([]string{"connector"}, args...))
 	if err == nil && managed {
-		_, err = project.Discover(context.Background(), root)
+		var selected project.Project
+		selected, err = project.Discover(context.Background(), root)
+		root = selected.Root
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -133,13 +135,13 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	code := ExitUsage
 	switch args[0] {
 	case "claude":
-		code = runClaudeConnector(args[1:], stdin, stdout, stderr)
+		code = runClaudeConnector(args[1:], root, stdin, stdout, stderr)
 	case "codex":
-		code = runCodexConnector(args[1:], stdin, stdout, stderr)
+		code = runCodexConnector(args[1:], root, stdin, stdout, stderr)
 	case "copilot":
-		code = runCopilotConnector(args[1:], stdin, stdout, stderr)
+		code = runCopilotConnector(args[1:], root, stdin, stdout, stderr)
 	case "opencode":
-		code = runOpenCodeConnector(args[1:], stdin, stdout, stderr)
+		code = runOpenCodeConnector(args[1:], root, stdin, stdout, stderr)
 	default:
 		return connectorUsage(stderr)
 	}
@@ -159,7 +161,7 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	return code
 }
 
-func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runClaudeConnector(args []string, projectRoot string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
 		install := args[0] == "install"
 		dryRun := false
@@ -210,7 +212,7 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := claude.RunManagedMCP(ctx, stdin, stdout, *launch); err != nil && !errors.Is(err, context.Canceled) {
+	if err := claude.RunManagedMCP(ctx, stdin, stdout, *launch, projectRoot); err != nil && !errors.Is(err, context.Canceled) {
 		return commandError(stderr, "run managed Claude connector", err)
 	}
 	return ExitOK
@@ -223,7 +225,7 @@ func claudeConnectorUsage(stderr io.Writer, install bool) int {
 	return usageError(stderr, "usage: teamup connector claude uninstall [--dry-run]")
 }
 
-func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runCodexConnector(args []string, projectRoot string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
 		return connectorHarnessUsage(stderr, "codex")
 	}
@@ -256,7 +258,7 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 				err = errors.New("Managed Codex needs the host's launch environment.")
 			}
 			if err == nil {
-				err = codex.RunManagedMCP(ctx, stdin, stdout, *launch)
+				err = codex.RunManagedMCP(ctx, stdin, stdout, *launch, projectRoot)
 			}
 		} else {
 			err = codex.RunMCP(ctx, stdin, stdout, codexBinary, expectedRoomID)
@@ -269,7 +271,7 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 	return connectorHarnessUsage(stderr, "codex")
 }
 
-func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runCopilotConnector(args []string, projectRoot string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
 		return connectorHarnessUsage(stderr, "copilot")
 	}
@@ -301,7 +303,7 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := copilot.RunManagedMCP(ctx, stdout, *launch, token); err != nil && !errors.Is(err, context.Canceled) {
+		if err := copilot.RunManagedMCP(ctx, stdout, *launch, token, projectRoot); err != nil && !errors.Is(err, context.Canceled) {
 			return commandError(stderr, "run Copilot connector", err)
 		}
 		return ExitOK
@@ -310,7 +312,7 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 	return connectorHarnessUsage(stderr, "copilot")
 }
 
-func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runOpenCodeConnector(args []string, projectRoot string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 2 && args[0] == "mcp" && args[1] == "--managed" {
 		launch, err := managedlink.FromEnvironment(os.Getenv, "opencode", func(s string) bool { return regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`).MatchString(s) })
 		if err == nil && launch == nil {
@@ -319,7 +321,7 @@ func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writ
 		if err == nil {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			err = teamupopencode.RunManagedMCP(ctx, stdin, stdout, *launch)
+			err = teamupopencode.RunManagedMCP(ctx, stdin, stdout, *launch, projectRoot)
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			return commandError(stderr, "run managed OpenCode connector", err)

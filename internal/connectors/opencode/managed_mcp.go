@@ -7,10 +7,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
-	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"io"
-	"os"
 	"sync"
 	"time"
 )
@@ -132,7 +130,7 @@ func managedServer(room persistentRoom, root string) *mcp.Server {
 type managedWriter struct{ io.Writer }
 
 func (managedWriter) Close() error { return nil }
-func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch) error {
+func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch, projectRoot string) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	link, err := managedlink.Open(ctx, launch)
@@ -140,15 +138,7 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 		return err
 	}
 	defer link.Close()
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	selected, err := project.Discover(ctx, cwd)
-	if err != nil {
-		return err
-	}
-	options := localroom.Options{Profile: managedBootstrapProfile(), Subject: launch.Subject, ManagedMemberID: launch.Member, NativeSupport: connectorchat.NativeSupport{Queue: true}, InitialStatus: localroom.AgentStatus{Status: "unknown"}, OnAttached: func(ctx context.Context) { _ = link.Joined(ctx) }, OnConnection: func(ctx context.Context, connected bool) {
+	options := localroom.Options{ProjectRoot: projectRoot, Profile: managedBootstrapProfile(), Subject: launch.Subject, ManagedMemberID: launch.Member, NativeSupport: connectorchat.NativeSupport{Queue: true}, InitialStatus: localroom.AgentStatus{Status: "unknown"}, OnAttached: func(ctx context.Context) { _ = link.Joined(ctx) }, OnConnection: func(ctx context.Context, connected bool) {
 		send, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer stop()
 		state := "lost"
@@ -166,7 +156,7 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 		defer stop()
 		_ = room.Close(closeCtx)
 	}()
-	server := managedServer(room, selected.Root)
+	server := managedServer(room, projectRoot)
 	catalogued := managedCatalogued(server)
 	ready := make(chan error, 1)
 	go func() {

@@ -32,7 +32,7 @@ func TestManagedStartupRetriesEnsureUntilCanceled(t *testing.T) {
 		done := make(chan error, 1)
 
 		go func() {
-			room, err := NewManagedLocalRoom(ctx, testSessionID, "mem_00000000000000000000000000", nil)
+			room, err := NewManagedLocalRoom(ctx, testSessionID, "mem_00000000000000000000000000", nil, "/project")
 			if room != nil {
 				err = errors.New("failed constructor returned a room")
 			}

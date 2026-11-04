@@ -65,8 +65,8 @@ func newPreparedRoom(setup, lifetime context.Context, subject, codexBinary, expe
 
 // NewManagedLocalRoom joins the host's exact worker without native queue or
 // activity observation. The worker actor owns native state and turn creation.
-func NewManagedLocalRoom(parent context.Context, subject, member string, link *managedlink.Link) (*localRoom, error) {
-	options := localroom.Options{Profile: managedBootstrapProfile(), Subject: subject, ManagedMemberID: member,
+func NewManagedLocalRoom(parent context.Context, subject, member string, link *managedlink.Link, projectRoot string) (*localRoom, error) {
+	options := localroom.Options{ProjectRoot: projectRoot, Profile: managedBootstrapProfile(), Subject: subject, ManagedMemberID: member,
 		NativeSupport: connectorchat.NativeSupport{Queue: true}}
 	if link != nil {
 		options.OnAttached = func(ctx context.Context) { _ = link.Joined(ctx) }
