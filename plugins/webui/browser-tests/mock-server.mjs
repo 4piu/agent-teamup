@@ -58,6 +58,8 @@ let inbox = emptyInbox();
 // inbox derived from the messages' read state (paged by after_sequence).
 let readLog = [];
 let derivedInbox = false;
+// When on, a plain send is kept in the room like one with files (other suites keep the old behaviour).
+let persistSends = false;
 function derivedInboxPage(url) {
   const after = Number(url.searchParams.get("after_sequence") ?? 0), limit = Math.min(Number(url.searchParams.get("limit") ?? 100), 100);
   const unseen = history.filter(m => (m.read_state ?? []).some(r => r.member_id === "human_self" && r.seen_at === null)).sort((x, y) => x.accepted_sequence - y.accepted_sequence);
@@ -331,7 +333,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     projectDisplayName = null;
     formerMemberReads=0;failFormerMemberReads=0;failMentionPages=0;
     sidebarOrder = {revision: 0, channels: [], members: []}; sidebarOrderPuts = []; sidebarOrderFailNext = undefined;
-    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); readLog = []; derivedInbox = false; mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
+    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastMemberMutation = undefined; history = []; inbox = emptyInbox(); readLog = []; derivedInbox = false; persistSends = false; mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     for (const release of heldMessageReleases.splice(0)) release(); holdNextMessageResponse = false; loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false; paginate = false; workerRoom = null; resetWorkerScript();
     reactionCalls = []; reactionOperations = new Map(); reactionLose = {POST: 0, DELETE: 0}; reactionSummaryConflict = false; reactionReactorConflict = false;
     for (const group of heldReactionReads.splice(0)) for (const release of group) release();
@@ -411,6 +413,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     }
     return json(response, {perChannel, firstUnread: first, total: Object.values(perChannel).reduce((a, b) => a + b, 0)});
   }
+  if (url.pathname === "/test/persist-sends" && request.method === "POST") { persistSends = (await body(request)).on !== false; return json(response, {ok: true}); }
   if (url.pathname === "/test/derived-inbox" && request.method === "POST") { derivedInbox = (await body(request)).on !== false; return json(response, {ok: true}); }
   // Appends many messages to one channel at once and announces none: a room that
   // already holds them. unseen_for_human: true makes every one an unread entry for the person, a list of numbers only those (the others read).
@@ -845,7 +848,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
       if (files.length > attachmentLimits.max_message_attachments) return json(response, {error: {code: "invalid_request", message: `max_message_attachments is ${attachmentLimits.max_message_attachments}`}}, 400);
       if (files.some((file) => file.size_bytes > attachmentLimits.max_attachment_bytes)) return json(response, {error: {code: "invalid_request", message: `max_attachment_bytes is ${attachmentLimits.max_attachment_bytes}`}}, 400);
       messageAdmissions++; lastMessage = input;
-      const messageID = files.length ? `msg_upload_${messageAdmissions}` : "msg_browser";
+      const messageID = files.length ? `msg_upload_${messageAdmissions}` : persistSends ? `msg_sent_${messageAdmissions}` : "msg_browser";
       const attachments = files.map((file, index) => {
         const id = `att_browser_${messageAdmissions}_${index}`;
         attachmentFiles.set(id, {...file, id, removed: false, message_id: messageID, channel_id: input.channel_id,
@@ -855,7 +858,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
       const message = {id: messageID, accepted_sequence: snapshot.through_sequence + 1, sender_member_id: "human_self", ...input, created_at: now, attachments,
         read_state: input.recipient_member_ids.map((member_id) => ({member_id, seen_at: null, reply_state: null, replied_at: null}))};
       messagesByKey.set(key, {input, files: declarations, message});
-      if (files.length) {
+      if (files.length || persistSends) {
         history.push(message); snapshot = {...snapshot, through_sequence: message.accepted_sequence};
         for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: message.id})}\n\n`);
       }

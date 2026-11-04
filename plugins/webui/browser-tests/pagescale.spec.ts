@@ -80,6 +80,7 @@ test("A-3 320 messages, scrolled up to the 10th, then 30 live arrivals: the read
 test("A-4 Jump to latest from A-3's position, and the person's own send 600 messages back, show the latest at the bottom", async ({page, request}) => {
   test.setTimeout(180_000);
   const room = await open(page, request, 1000);
+  await request.post(`${mock}/test/persist-sends`, {data: {on: true}});
   await loadOlderUntil(page, () => rowOf(page, 300));
   await rowOf(page, 300).scrollIntoViewIfNeeded();
   const arrivals: string[] = [];
