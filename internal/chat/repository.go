@@ -124,7 +124,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		gate:                     config.Gate,
 		onMemberDismissed:        config.OnMemberDismissed,
 		replyDeadlineAfter:       live.config.AfterFunc,
-		pruneAfter:               live.config.AfterFunc,
+		pruneAfter:               func(delay time.Duration, callback func()) LiveTimer { return time.AfterFunc(delay, callback) },
 		reportReplyDeadlineError: func(err error) { log.Printf("teamup: reply deadline scheduler: %v", err) },
 	}
 	if repository.missingAttachmentFiles, err = repository.sweepAttachments(ctx); err != nil {
@@ -136,7 +136,6 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if err := repository.ReconcileReplyDeadlines(ctx); err != nil {
 		repository.reportReplyDeadlineError(err)
 	}
-	repository.startPruning()
 	return repository, nil
 }
 

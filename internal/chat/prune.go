@@ -29,12 +29,15 @@ var ledgers = []struct{ table, age, key string }{
 	{"question_batch_requests", "created_at_us", "rowid"},
 }
 
-// startPruning runs a pass now and then every pruneInterval until the room
-// drains.
-func (r *Repository) startPruning() {
+// StartPruning runs a pass now and then every pruneInterval until the room
+// drains. The runtime calls it once the room is ready; a second call does
+// nothing.
+func (r *Repository) StartPruning() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.schedulePruning(0)
+	if r.pruneTimer == nil {
+		r.schedulePruning(0)
+	}
 }
 
 func (r *Repository) schedulePruning(delay time.Duration) {

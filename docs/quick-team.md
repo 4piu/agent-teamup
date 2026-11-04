@@ -396,6 +396,21 @@ together; `0` delivers at once.
 | `service_change_burst` | 500 | 1–100000 |
 | `event_batch_window_ms` | 100 | 0–2000 |
 
+The room keeps messages, receipts, reactions and attachments for its whole life,
+but its internal change log, which brings reconnecting apps and pages up to date,
+keeps a bounded window. An app or page that was away longer than
+`event_retention_ms`, or that missed more than `max_replay_events` changes,
+reloads its whole view in one step instead of catching up change by change.
+A request retried with the same key within `idempotency_ttl_ms` returns its
+first result; after that it is a new request. All three apply live, at the next
+hourly cleanup or the next reconnect.
+
+| Key | Default | Range |
+|---|---|---|
+| `event_retention_ms` | 604800000 (7 days) | 3600000–31536000000 |
+| `max_replay_events` | 5000 | 100–1000000 |
+| `idempotency_ttl_ms` | 86400000 (24 hours) | 3600000–31536000000 |
+
 Reply deadlines act once, without a grace step. At the deadline an agent that
 can act receives one private Teamup reminder; otherwise the sender receives
 one private Teamup message explaining why. People never receive deadline

@@ -702,6 +702,9 @@ func (server *childServer) setState(state string) {
 	if changed && server.repository != nil && (state == "ready" || state == "stopping") {
 		_ = server.repository.SetLiveRuntime(state)
 	}
+	if changed && state == "ready" && server.repository != nil {
+		server.repository.StartPruning()
+	}
 	if state == "stopping" && server.api != nil {
 		server.api.StopStreams()
 	}
