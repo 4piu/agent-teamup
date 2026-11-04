@@ -187,7 +187,7 @@ func main() {
 			var result any
 			switch m {
 			case "initialize":
-				result = map[string]any{"userAgent": "codex-cli/0.134.0", "platformFamily": "unix", "platformOs": "linux", "codexHome": os.Getenv("HOME")}
+				result = map[string]any{"userAgent": "codex-cli/0.153.4", "platformFamily": "unix", "platformOs": "linux", "codexHome": os.Getenv("HOME")}
 			case "model/list":
 				result = map[string]any{"data": []any{map[string]any{"id": "fixture", "model": "fixture-model", "displayName": "Fixture model", "defaultReasoningEffort": "medium", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "medium", "description": "Fixture"}}}}}
 			case "thread/list":
