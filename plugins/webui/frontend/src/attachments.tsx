@@ -166,6 +166,20 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   </>;
 }
 
+/** Rows kept in the list, the rows read on each page, and the least time between two refreshes of an open list (P-5). */
+export const attachmentRowLimit = 300;
+const attachmentPageSize = 50;
+export const attachmentRefreshMilliseconds = 5000;
+
+/** The first page read again replaces the first page of the loaded rows; deeper rows stay, and a file is never listed twice. */
+export function mergeFirstAttachmentPage(old: AttachmentPage | undefined, fresh: AttachmentPage): AttachmentPage {
+  if (!old) return fresh;
+  const ids = new Set(fresh.attachments.map(item => item.id));
+  const deeper = old.attachments.slice(attachmentPageSize).filter(item => !ids.has(item.id));
+  if (deeper.length === 0) return fresh;
+  return {...fresh, attachments: [...fresh.attachments, ...deeper].slice(0, attachmentRowLimit), next_cursor: old.next_cursor};
+}
+
 export function AttachmentList({room, controller, channelID, showMessage}: {
   room: RoomView; controller: RoomController; channelID?: string; showMessage: (item: AttachmentEntry) => Promise<boolean | undefined>;
 }) {
@@ -173,7 +187,6 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   const [order, setOrder] = useState<"size" | "newest">("size");
   const [page, setPage] = useState<AttachmentPage>();
   const current = useRef<AttachmentPage>(undefined);
-  const loadedCount = useRef(50);
   const latest = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -183,28 +196,42 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     if (more && !base?.next_cursor) return;
     setBusy(true); setError(undefined);
     try {
-      const target = more ? 50 : loadedCount.current;
-      let cursor = more ? base?.next_cursor ?? undefined : undefined;
-      let result: AttachmentPage;
-      const entries: AttachmentEntry[] = [];
-      do {
-        result = await controller.listAttachments(order, channelID, cursor, Math.min(50, target - entries.length));
-        if (request !== latest.current) return;
-        entries.push(...result.attachments);
-        if (result.next_cursor === cursor) throw new Error("The room returned an invalid attachment cursor.");
-        cursor = result.next_cursor ?? undefined;
-      } while (cursor && entries.length < target);
-      const next = {...result!, attachments: more ? [...base!.attachments, ...entries] : entries};
-      if (more) loadedCount.current = Math.max(50, next.attachments.length);
+      const result = await controller.listAttachments(order, channelID, more ? base!.next_cursor ?? undefined : undefined, attachmentPageSize);
+      if (request !== latest.current) return;
+      if (result.next_cursor === (more ? base!.next_cursor : undefined) && result.next_cursor) throw new Error("The room returned an invalid attachment cursor.");
+      // Past the limit the rows already passed drop off the start; changing the sort or refreshing reads them again.
+      const next = {...result, attachments: more ? [...base!.attachments, ...result.attachments].slice(-attachmentRowLimit) : result.attachments};
       current.current = next; setPage(next);
     } catch (cause) { if (request === latest.current) setError(attachmentFailure(cause)); }
     finally { if (request === latest.current) setBusy(false); }
   };
-  useEffect(() => { void read(false); return () => { latest.current++; }; }, [order, channelID, room.attachmentRevision, room.connection]);
+  // A background refresh reads the first page and the totals only, and never more often than every five seconds.
+  const refreshed = useRef({at: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined, serial: 0});
+  const refresh = async () => {
+    refreshed.current.at = Date.now();
+    const serial = ++refreshed.current.serial, request = latest.current;
+    try {
+      const result = await controller.listAttachments(order, channelID, undefined, attachmentPageSize);
+      if (serial !== refreshed.current.serial || request !== latest.current || !current.current) return;
+      const next = mergeFirstAttachmentPage(current.current, result);
+      current.current = next; setPage(next);
+    } catch (cause) { if (serial === refreshed.current.serial && request === latest.current) setError(attachmentFailure(cause)); }
+  };
+  const refreshRef = useRef(refresh); refreshRef.current = refresh;
+  useEffect(() => { void read(false); return () => { latest.current++; }; }, [order, channelID, room.connection]);
+  const seenRevision = useRef(room.attachmentRevision);
+  useEffect(() => {
+    if (seenRevision.current === room.attachmentRevision) return;
+    seenRevision.current = room.attachmentRevision;
+    const state = refreshed.current, wait = state.at + attachmentRefreshMilliseconds - Date.now();
+    if (wait <= 0) void refreshRef.current();
+    else if (state.timer === undefined) state.timer = setTimeout(() => { state.timer = undefined; void refreshRef.current(); }, wait);
+  }, [room.attachmentRevision]);
+  useEffect(() => () => { if (refreshed.current.timer !== undefined) clearTimeout(refreshed.current.timer); refreshed.current.serial++; }, []);
   useEffect(() => { if (error) requestAnimationFrame(() => region.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block:"nearest"})); }, [error]);
   return <section ref={region} tabIndex={-1} className="attachment-list" aria-label={channelID ? "Channel attachments" : "Room attachments"} aria-busy={busy}>
     <div className="attachment-list-heading"><h3>Attachments</h3>
-      <label>Sort <Select value={order} onChange={(event) => { latest.current++; current.current = undefined; loadedCount.current = 50; setPage(undefined); setOrder(event.target.value as "size" | "newest"); }}>
+      <label>Sort <Select value={order} onChange={(event) => { latest.current++; current.current = undefined; setPage(undefined); setOrder(event.target.value as "size" | "newest"); }}>
         <option value="size">Largest first</option><option value="newest">Newest first</option>
       </Select></label></div>
     {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}

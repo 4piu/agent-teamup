@@ -51,6 +51,12 @@ export class PathsRoom implements RoomTransport {
     for (const [prefix, handler] of this.extra) if (path.startsWith(prefix)) return handler(path, init) as T;
     if (path === "/api/v1/snapshot") return this.snapshot() as T;
     if (path === "/api/v1/hosts") return {hosts: []} as T;
+    const memberRead = /^\/api\/v1\/members\/(mem_[^/?]+)$/.exec(path);
+    if (memberRead) return {...this.members[0], id: memberRead[1]} as T;
+    if (/\/question-batches\?/.test(path)) {
+      const open = path.includes("state=open");
+      return {items: [], next_after_sequence: 0, next_before_sequence: 0, has_more: false, total: open ? 0 : null} as T;
+    }
     if (path.startsWith("/api/v1/workers/open-commands")) return {items: [], has_more: false} as T;
     if (path.startsWith(`/api/v1/members/${me}/unread`)) return this.unread as T;
     if (path.startsWith(`/api/v1/members/${me}/inbox`)) return {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0} as T;

@@ -220,7 +220,7 @@ export class RoomController {
     });
     // Member/live events are authoritative. A late PUT response cannot roll
     // back a newer manual choice in the view. Re-read, rather than merging it.
-    if (!signal?.aborted && !this.stopped) void this.resynchronize("refresh");
+    if (!signal?.aborted && !this.stopped) void this.readSnapshotOnly(this.generation);
     return result.human_status;
   }
 
@@ -651,7 +651,7 @@ export class RoomController {
         this.pendingChannelCreation = undefined;
         this.patch({channelCreation: undefined});
       }
-      void this.resynchronize("refresh");
+      void this.readSnapshotOnly(this.generation);
       throw error;
     }
     this.pendingChannelCreation = undefined;
@@ -663,7 +663,7 @@ export class RoomController {
       }
       return;
     }
-    await this.resynchronize("refresh");
+    await this.readSnapshotOnly(this.generation);
   }
   async updateChannel(channelID: string, body: {expected_revision: number; name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}`, "PATCH", body); }
   async archiveChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:archive`, "POST", body); }
@@ -692,7 +692,7 @@ export class RoomController {
     let failure: unknown;
     try { await this.transport.fetchJSON(path, {method, headers: {...(body === undefined ? {} : {"Content-Type": "application/json"}), ...(idempotencyKey ? {"Idempotency-Key": idempotencyKey} : {})}, ...(body === undefined ? {} : {body: JSON.stringify(body)})}); }
     catch (error) { failure = error; }
-    await this.resynchronize("refresh");
+    await this.readSnapshotOnly(this.generation);
     if (failure) throw failure;
   }
 
@@ -1182,7 +1182,12 @@ export class RoomController {
 
   private scheduleQuestionCount(): void {
     if (this.questionCountTimer !== undefined || this.stopped) return;
-    this.questionCountTimer = this.transport.later(() => { this.questionCountTimer = undefined; void this.refreshQuestionCount(); }, 100);
+    this.questionCountTimer = this.transport.later(() => {
+      this.questionCountTimer = undefined;
+      // A question event for the person also moves the Questions lists, which read their first page again on this revision.
+      this.patch({questionRevision: (this.state.questionRevision ?? 0) + 1});
+      void this.refreshQuestionCount();
+    }, 100);
   }
 
   /** Channel changes re-read the snapshot (channels and members) only; the messages are not read again (P-4). */
@@ -1329,13 +1334,15 @@ export class RoomController {
    * source message's acceptance sequence. Server-filtered: no client scan of
    * history builds this list.
    */
-  async questionBatches(input: {state: "open" | "answered"; after?: number; limit?: number}): Promise<QuestionBatchPage> {
+  async questionBatches(input: {state: "open" | "answered"; after?: number; before?: number; limit?: number}): Promise<QuestionBatchPage> {
     const memberID = this.state.snapshot?.caller.member_id;
     if (!memberID) throw new OwnWording("Only a room member has questions to answer.");
-    const query = new URLSearchParams({state: input.state, after_sequence: String(input.after ?? 0), limit: String(input.limit ?? 50)});
+    // A `before` page is newest first and continues with next_before_sequence; otherwise the queue is oldest first.
+    const query = new URLSearchParams({state: input.state, ...(input.before !== undefined ? {before_sequence: String(input.before)} : {after_sequence: String(input.after ?? 0)}), limit: String(input.limit ?? 50)});
     const page = await this.transport.fetchJSON<QuestionBatchPage>(`/api/v1/members/${encodeURIComponent(memberID)}/question-batches?${query}`);
     if (typeof page !== "object" || page === null || !Array.isArray(page.items) || !Number.isSafeInteger(page.next_after_sequence) ||
-      typeof page.has_more !== "boolean" || !(Number.isSafeInteger(page.total) || (input.state !== "open" && page.total === null))) throw new Error("The room returned an invalid question list.");
+      typeof page.has_more !== "boolean" || !(Number.isSafeInteger(page.total) || (input.state !== "open" && page.total === null)) ||
+      (input.before !== undefined && !Number.isSafeInteger(page.next_before_sequence))) throw new Error("The room returned an invalid question list.");
     return {...page, items: this.noteRead(page.items)};
   }
 

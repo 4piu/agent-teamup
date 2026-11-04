@@ -14,9 +14,24 @@ import {failureText} from "./failure";
 type Tab = "open" | "answered";
 interface Results {items: Message[]; next: number; hasMore: boolean; total: number | null}
 
+/** Rows kept in a list (P-6); the pages read again to fill the first rows are the same size as the first read. */
+export const questionRowLimit = 300;
+const questionPageSize = 50;
+/** Answered is read newest first from the top of the sequence range. */
+const newest = Number.MAX_SAFE_INTEGER;
+
+/** The first page read again joins the rows already loaded: it replaces the first page, and deeper rows stay (P-6). */
+export function mergeFirstQuestionPage(old: Results | undefined, fresh: Results): Results {
+  if (!old) return fresh;
+  const ids = new Set(fresh.items.map(item => item.id));
+  const deeper = old.items.slice(questionPageSize).filter(item => !ids.has(item.id));
+  if (deeper.length === 0) return fresh;
+  return {items: [...fresh.items, ...deeper].slice(0, questionRowLimit), next: old.next, hasMore: old.hasMore, total: fresh.total};
+}
+
 /** What the Questions view needs from the room controller. */
 export interface QuestionsController extends QuestionController {
-  questionBatches(input: {state: Tab; after?: number; limit?: number}): Promise<QuestionBatchPage>;
+  questionBatches(input: {state: Tab; after?: number; before?: number; limit?: number}): Promise<QuestionBatchPage>;
   refreshQuestionCount(): Promise<void>;
   currentQuestion(message: Message): Message;
   questionGone(messageID: string): boolean;
@@ -26,24 +41,7 @@ export interface QuestionsController extends QuestionController {
 
 /** Keeps the open-question count current: on each room refresh and each batch change. */
 export function useQuestionCount(controller: QuestionsController, snapshot: RoomSnapshot | undefined, revision: number | undefined): void {
-  useEffect(() => { if (snapshot?.caller.member_id) void controller.refreshQuestionCount(); }, [controller, snapshot, revision]);
-}
-
-/**
- * Re-reads a queue from its start through the last item already shown, so
- * a refresh keeps the range the reader loaded, as For you does. Each page
- * continues from the previous one's cursor; nothing is skipped.
- */
-export async function readQueueRange(read: (after: number) => Promise<QuestionBatchPage>, through: number | undefined): Promise<Results> {
-  let page = await read(0);
-  const items = [...page.items];
-  while (through !== undefined && page.has_more && (items.at(-1)?.accepted_sequence ?? 0) < through) {
-    const cursor = page.next_after_sequence;
-    page = await read(cursor);
-    if (page.items.length > 0 && page.items[0].accepted_sequence <= cursor) throw new Error("Teamup returned an invalid question cursor.");
-    items.push(...page.items);
-  }
-  return {items, next: page.next_after_sequence, hasMore: page.has_more, total: page.total};
+  useEffect(() => { if (snapshot?.caller.member_id) void controller.refreshQuestionCount(); }, [controller, snapshot?.caller.member_id, revision]);
 }
 
 // A visibly marked excerpt: the first question's opening words in quotes.
@@ -81,34 +79,37 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   useEffect(()=>{controller.retainMessageWindow(windowOwner.current,[...(results?.items??[]),...(selected?[selected]:[])]);},[controller,results,selected]);
   useEffect(()=>()=>controller.releaseMessageWindow(windowOwner.current),[controller]);
 
-  const run = async (more: boolean) => {
+  const pageOf = (page: QuestionBatchPage): Results => ({items: page.items, next: tab === "answered" ? page.next_before_sequence ?? 0 : page.next_after_sequence, hasMore: page.has_more, total: page.total ?? 0});
+  const readPage = (cursor: number | undefined) => controller.questionBatches(tab === "answered" ? {state: tab, before: cursor ?? newest, limit: questionPageSize} : {state: tab, after: cursor ?? 0, limit: questionPageSize});
+  // "first": the first read of a tab; "more": the next page; "refresh": the first page again, merged into what is loaded.
+  const run = async (mode: "first" | "more" | "refresh") => {
     const base = current.current;
-    if (more && (!base?.hasMore || busy)) return;
+    if (mode === "more" && (!base?.hasMore || busy)) return;
     const request = ++latest.current;
     setBusy(true); setError(undefined);
     try {
-      const read = (after: number) => {
-        if (request !== latest.current) throw new Error("The question list refresh was superseded.");
-        return controller.questionBatches({state: tab, after});
-      };
-      let next: Results;
-      if (more) {
-        const page = await read(base!.next);
-        next = {items: [...base!.items, ...page.items], next: page.next_after_sequence, hasMore: page.has_more, total: page.total};
-      } else next = await readQueueRange(read, base?.items.at(-1)?.accepted_sequence);
+      const page = await readPage(mode === "more" ? base!.next : undefined);
       if (request !== latest.current) return;
+      const read = pageOf(page);
+      // Past the limit the rows already passed drop off the start; refreshing or changing tab reads them again.
+      const next: Results = mode === "more" ? {...read, items: [...base!.items, ...read.items].slice(-questionRowLimit)}
+        : mode === "refresh" ? mergeFirstQuestionPage(current.current, read) : read;
       current.current = next; setResults(next);
     } catch (cause) {
       if (request === latest.current) setError(failureText(cause));
     } finally { if (request === latest.current) setBusy(false); }
   };
 
+  // A tab (or a new controller) starts its list; a question event for the person reads the first page again (P-6).
+  const started = useRef<{tab: Tab; controller: QuestionsController}>(undefined);
   useEffect(() => {
-    void run(false);
-    // A newer refresh owns the list; an older page still in flight is dropped.
+    const fresh = started.current?.tab !== tab || started.current?.controller !== controller;
+    started.current = {tab, controller};
+    void run(fresh ? "first" : "refresh");
+    // A newer read owns the list; an older page still in flight is dropped.
     return () => { latest.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snapshot, revision, tab, controller]);
+  }, [revision, tab, controller]);
   useEffect(() => { if (selected) detailHeading.current?.focus(); }, [selected?.id]);
   useEffect(() => {
     if (selected || !back.current) return;
@@ -173,8 +174,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
           time={<Time value={message.created_at}/>} summary={excerpt(message)} body={body} footer={questionCount(message.question_batch?.questions.length??0)} onActivate={()=>setSelected(message)}/>;
       })}
     </ol>}
-    {error ? <Alert tone="error" title="Couldn't load questions." detail={error} action={{label:"Retry",onClick:()=>void run(Boolean(results))}} />
-      : results?.hasMore && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading…" : "More questions"} />}
+    {error ? <Alert tone="error" title="Couldn't load questions." detail={error} action={{label:"Retry",onClick:()=>void run(results ? "refresh" : "first")}} />
+      : results?.hasMore && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run("more")} label={busy ? "Loading…" : "More questions"} />}
     {!results && !error && <p className="empty" role="status">Loading…</p>}
   </section>;
 }

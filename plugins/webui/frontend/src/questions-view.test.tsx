@@ -3,38 +3,32 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {QuestionStore} from "./question-batch";
 import {MemoryStorage} from "./question-fixtures";
-import {QuestionsView, readQueueRange, type QuestionsController} from "./questions-view";
+import {mergeFirstQuestionPage, QuestionsView, type QuestionsController} from "./questions-view";
 import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
 
 const item = (sequence: number): Message => ({id: `msg_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["mem_human"],
   content: {format: "text/plain", text: "q"}, priority: "normal", created_at: "2026-01-01T00:00:00Z", question_batch: null});
 const page = (sequences: number[], hasMore: boolean, total = 99): QuestionBatchPage => ({items: sequences.map(item), next_after_sequence: sequences.at(-1) ?? 0, has_more: hasMore, total});
 
-describe("reading a queue from its start", () => {
-  it("one page when nothing was loaded before", async () => {
-    const reads: number[] = [];
-    const result = await readQueueRange(async (after) => { reads.push(after); return page([3, 4], true); }, undefined);
-    expect(reads).toEqual([0]);
-    expect(result).toMatchObject({next: 4, hasMore: true, total: 99});
-    expect(result.items.map((message) => message.accepted_sequence)).toEqual([3, 4]);
+describe("reading the first page again (P-6)", () => {
+  const results = (sequences: number[], hasMore: boolean, next: number) => ({items: sequences.map(item), next, hasMore, total: 7});
+  const many = (from: number, to: number) => Array.from({length: to - from + 1}, (_, index) => from + index);
+  it("a list that never went past its first page is replaced by the fresh page", () => {
+    const merged = mergeFirstQuestionPage(results(many(1, 50), true, 50), results(many(2, 51), true, 51));
+    expect(merged.items.map(message => message.accepted_sequence)).toEqual(many(2, 51));
+    expect(merged).toMatchObject({next: 51, hasMore: true, total: 7});
   });
-
-  it("keeps the range the reader had loaded, page by page from the previous cursor", async () => {
-    const pages = new Map([[0, page([1, 2], true)], [2, page([3, 4], true)], [4, page([5, 6], false)]]);
-    const reads: number[] = [];
-    const result = await readQueueRange(async (after) => { reads.push(after); return pages.get(after)!; }, 4);
-    expect(reads).toEqual([0, 2]);
-    expect(result.items.map((message) => message.accepted_sequence)).toEqual([1, 2, 3, 4]);
-    expect(result).toMatchObject({next: 4, hasMore: true});
+  it("deeper rows stay after the fresh first page, with the cursor they were read with, and a row is never shown twice", () => {
+    const merged = mergeFirstQuestionPage(results(many(1, 120), true, 120), results([1, 2, ...many(60, 107)], true, 107));
+    const sequences = merged.items.map(message => message.accepted_sequence);
+    expect(new Set(sequences).size).toBe(sequences.length);
+    expect(sequences.slice(0, 50)).toEqual([1, 2, ...many(60, 107)]);
+    expect(sequences.slice(50)).toEqual([...many(51, 59), ...many(108, 120)]);
+    expect(merged.next).toBe(120);
   });
-
-  it("stops when the queue ends before the loaded range", async () => {
-    const result = await readQueueRange(async () => page([1], false), 50);
-    expect(result).toMatchObject({hasMore: false, next: 1});
-  });
-
-  it("refuses a page that does not move forward", async () => {
-    await expect(readQueueRange(async (after) => after === 0 ? page([5], true) : page([5], true), 9)).rejects.toThrow("invalid question cursor");
+  it("keeps at most 300 rows", () => {
+    const merged = mergeFirstQuestionPage(results(many(1, 400), true, 400), results(many(1, 50), true, 50));
+    expect(merged.items).toHaveLength(300);
   });
 });
 

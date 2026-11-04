@@ -295,7 +295,7 @@ export interface QuestionBatchResult {
   reply_message_id?: string | null;
 }
 /** One page of the caller's own answerer queue, oldest first. */
-export interface QuestionBatchPage { items: Message[]; next_after_sequence: number; has_more: boolean; total: number | null }
+export interface QuestionBatchPage { items: Message[]; next_after_sequence: number; next_before_sequence?: number; has_more: boolean; total: number | null }
 
 export interface Attachment {
   id: string;
