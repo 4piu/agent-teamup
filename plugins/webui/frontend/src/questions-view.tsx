@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {Avatar} from "./avatar";
 import {IconButton} from "./icons";
 import {questionCount, type QuestionStore} from "./question-batch";
@@ -10,7 +10,7 @@ import {MentionMarkdown,MentionPreview} from "./mentions";
 import type {RoomController} from "./state";
 import {Alert, Button, ListRow, Time, TruncatedText} from "./ui";
 import {failureText} from "./failure";
-import {joinFirstPage} from "./first-page-merge";
+import {joinFirstPage, slideShift, trimFarEnd} from "./first-page-merge";
 
 type Tab = "open" | "answered";
 interface Results {items: Message[]; next: number; hasMore: boolean; total: number | null}
@@ -24,8 +24,11 @@ const newest = Number.MAX_SAFE_INTEGER;
 /** The first page read again joins the loaded rows without losing any that moved past the page boundary (P-6). */
 export function mergeFirstQuestionPage(old: Results | undefined, fresh: Results): Results {
   if (!old) return fresh;
-  const {rows, keptTail} = joinFirstPage(old.items, fresh.items, item => item.id, questionRowLimit);
-  return keptTail ? {items: rows, next: old.next, hasMore: old.hasMore, total: fresh.total} : {...fresh, items: rows};
+  const {rows, keptTail} = joinFirstPage(old.items, fresh.items, item => item.id);
+  const merged: Results = keptTail ? {items: rows, next: old.next, hasMore: old.hasMore, total: fresh.total} : {...fresh, items: rows};
+  // Past the limit the far end drops; a question list continues after any row by that row's sequence.
+  const cut = trimFarEnd(rows, questionRowLimit, row => row.accepted_sequence);
+  return cut ? {...merged, items: cut.rows, next: cut.cursor!, hasMore: true} : merged;
 }
 
 /** What the Questions view needs from the room controller. */
@@ -73,6 +76,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const back = useRef<string>(undefined);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
+  const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
+  useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [results]);
   const viewerID = snapshot.caller.member_id ?? "";
   const windowOwner=useRef(Symbol("questions"));
   useEffect(()=>{controller.retainMessageWindow(windowOwner.current,[...(results?.items??[]),...(selected?[selected]:[])]);},[controller,results,selected]);
@@ -91,7 +96,9 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
       if (request !== latest.current) return;
       const read = pageOf(page);
       // Past the limit the rows already passed drop off the start; refreshing or changing tab reads them again.
-      const next: Results = mode === "more" ? {...read, items: [...base!.items, ...read.items].slice(-questionRowLimit)}
+      const all = mode === "more" ? [...base!.items, ...read.items] : [];
+      if (all.length > questionRowLimit) slid.current = slideShift(listRef.current, all.length - questionRowLimit);
+      const next: Results = mode === "more" ? {...read, items: all.slice(-questionRowLimit)}
         : mode === "refresh" ? mergeFirstQuestionPage(current.current, read) : read;
       current.current = next; setResults(next);
     } catch (cause) {

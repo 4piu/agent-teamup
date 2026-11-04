@@ -19,6 +19,7 @@ const historyPageSize = 40;
 const jumpPageSize = 20;
 const unreadIntervalMilliseconds = 1000;
 const shownEventLimit = 40;
+const heldQuietMilliseconds = 250;
 const seenBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
 function activeChannels(snapshot: RoomSnapshot): Channel[] {
@@ -95,6 +96,7 @@ function parseEvent<T>(event: MessageEvent<string>): T {
 }
 
 /** Durable events that describe a service's lifecycle or its published resources, not the room (E1 C-14): explicit no-ops. */
+interface DurableDocument {sequence: number; event_type?: string; resource_type?: string; resource_id?: string; resource_revision?: number; correlation_id?: string}
 const serviceStateEvents: ReadonlySet<string> = new Set(["service.resource.updated", "service.resources.reset", "service.runtime.updated"]);
 
 export class RoomController {
@@ -125,6 +127,14 @@ export class RoomController {
   private unreadTimer?: number;
   private questionCountTimer?: number;
   private readonly questionEventPending = new Set<string>();
+  // After a dropped stream the replayed message events are held: a small replay is applied one by one once it goes quiet, a
+  // large one (over shownEventLimit announcements, however it is chunked) is replaced by one window read (P-1).
+  private holding = false;
+  private recoveryRefresh = false;
+  private heldEvents: Array<{sequence: number; document: DurableDocument}> = [];
+  private heldTimer?: number;
+  private heldAt = 0;
+  private replayFloor = 0;
   private snapshotTimer?: number;
   private following = true;
   private readonly channelHeads = new Map<string, number>();
@@ -274,7 +284,7 @@ export class RoomController {
     if (this.refetchTimer !== undefined) this.transport.cancelLater(this.refetchTimer);
     if (this.readStateTimer !== undefined) this.transport.cancelLater(this.readStateTimer);
     if (this.acceptedTimer !== undefined) this.transport.cancelLater(this.acceptedTimer);
-    for (const timer of [this.unreadTimer, this.questionCountTimer, this.snapshotTimer]) if (timer !== undefined) this.transport.cancelLater(timer);
+    for (const timer of [this.unreadTimer, this.questionCountTimer, this.snapshotTimer, this.heldTimer]) if (timer !== undefined) this.transport.cancelLater(timer);
     this.runtime.stop();
     this.workers.stop();
   }
@@ -718,6 +728,9 @@ export class RoomController {
   /** A member as a read or write returned it replaces the held one in the snapshot and the live view. */
   private applyMember(member: Member): void {
     const snapshot = this.state.snapshot;
+    // A write response or read older than what the page already holds does not roll the member back.
+    const known = snapshot?.members.find(item => item.id === member.id);
+    if (known && known.revision > member.revision) return;
     this.patch({
       ...(this.state.live ? {live: replaceLiveMember(this.state.live, member)} : {}),
       ...(snapshot ? {snapshot: {...snapshot, members: snapshot.members.some(item => item.id === member.id) ? snapshot.members.map(item => item.id === member.id ? member : item) : [...snapshot.members, member]}} : {})
@@ -862,6 +875,8 @@ export class RoomController {
         if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
       }
       this.scheduleUnreadRead();
+      // A window read stands in for the arrivals it covers, so the lists that follow them read again once (A-7, A-8).
+      this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1, questionListRevision: (this.state.questionListRevision ?? 0) + 1});
     } catch (error) {
       if (stale()) return;
       console.warn("Teamup room synchronization failed:", error);
@@ -1048,6 +1063,7 @@ export class RoomController {
         // Keep failed keys until their own success; a failed retry remains visible.
         const recoveringLoss = this.state.connection === "lost";
         if (resumed && recoveringLoss && !this.staleReads.has("inbox")) this.scheduleUnreadRead();
+        if (resumed && recoveringLoss) { this.holding = true; this.heldEvents = []; }
         const failed = recoveringLoss ? [...this.staleReads.values()] : [];
         const retryOpen = recoveringLoss && this.staleReads.has("worker:open");
         for (const retry of failed) void retry().catch(() => undefined);
@@ -1112,7 +1128,7 @@ export class RoomController {
       if (!current() || !requireSnapshotFirst("durable.event")) return;
       const cursor = this.durableCursor;
       try {
-        const document = parseEvent<{sequence: number; event_type?: string; resource_type?: string; resource_id?: string; resource_revision?:number;correlation_id?:string}>(event);
+        const document = parseEvent<DurableDocument>(event);
         if (!Number.isSafeInteger(document.sequence) || document.sequence < this.durableCursor) throw new Error();
         // The durable stream is at-least-once. An equal sequence is the last
         // event observed again and has no new invalidation to apply.
@@ -1135,19 +1151,12 @@ export class RoomController {
         if (document.event_type !== undefined && serviceStateEvents.has(document.event_type)) return;
         if (document.event_type === "config.changed") { void this.configSettings.load(); return; }
         if (document.event_type === "room.instructions.updated") { void this.roomInstructions.load(); return; }
-        // A new message names only itself: that message alone is read, and the rest of the room is not read again (AT-134).
-        if (document.event_type === "message.accepted" && document.resource_type === "message" &&
-          typeof document.resource_id === "string" && document.resource_id.length > 0) { this.scheduleAcceptedRead(generation, document.resource_id); return; }
-        // The per-message changes touch only what is shown (P-3); a member change reads that member (P-4).
-        if (document.resource_type === "message" && typeof id === "string" && id.length > 0 &&
-          ["message.reactions.updated", "message.read_state.updated", "message.mentions.updated", "message.question_batch.updated", "message.attachment_removed"].includes(type)) {
-          if (this.retainedMessageIDs().has(id)) this.scheduleReadStateRefetch(generation, id);
-          if (type === "message.question_batch.updated") this.scheduleQuestionCount(id);
-          if (type === "message.read_state.updated") this.scheduleUnreadRead();
+        if (type.startsWith("message.")) {
+          if (document.sequence <= this.replayFloor) return;
+          if (this.holding) { this.holdEvent(generation, document); return; }
+          this.dispatchMessageEvent(generation, document);
         } else if (type.startsWith("member.") && document.resource_type === "member" && typeof id === "string" && id.length > 0) void this.refreshWorkerMember(id);
         else if (type.startsWith("channel.")) { this.scheduleSnapshotRefetch(generation); this.scheduleUnreadRead(); }
-        // An announcement that names no message cannot be applied alone: the window is read again rather than missing it.
-        else if (type === "message.accepted") this.scheduleAuthoritativeRefetch(generation);
       } catch { this.durableCursor = cursor; this.recoverStream(generation, "The room sent an invalid durable event."); }
     });
     source.addEventListener("durable.cursor", (event) => {
@@ -1167,6 +1176,57 @@ export class RoomController {
         this.recoverStream(generation, undefined, resumed && !opened);
       }
     };
+  }
+
+  /** A message event, by what it names: an arrival is read and applied, a change is read when the message is shown (P-3). */
+  private dispatchMessageEvent(generation: number, document: DurableDocument): void {
+    const type = document.event_type ?? "", id = document.resource_id;
+    // A new message names only itself: that message alone is read, and the rest of the room is not read again (AT-134).
+    if (type === "message.accepted") {
+      if (document.resource_type === "message" && typeof id === "string" && id.length > 0) this.scheduleAcceptedRead(generation, id);
+      // An announcement that names no message cannot be applied alone: the window is read again rather than missing it.
+      else this.scheduleAuthoritativeRefetch(generation);
+      return;
+    }
+    // The per-message changes touch only what is shown (P-3).
+    if (document.resource_type === "message" && typeof id === "string" && id.length > 0 &&
+      ["message.reactions.updated", "message.read_state.updated", "message.mentions.updated", "message.question_batch.updated", "message.attachment_removed"].includes(type)) {
+      if (this.retainedMessageIDs().has(id)) this.scheduleReadStateRefetch(generation, id);
+      if (type === "message.question_batch.updated") this.scheduleQuestionCount(id);
+      if (type === "message.read_state.updated") this.scheduleUnreadRead();
+    }
+  }
+
+  private holdEvent(generation: number, document: DurableDocument): void {
+    this.heldEvents.push({sequence: document.sequence, document});
+    this.heldAt = Date.now();
+    const announced = new Set(this.heldEvents.filter(event => event.document.event_type === "message.accepted").map(event => event.document.resource_id));
+    if (announced.size > shownEventLimit && !this.recoveryRefresh) { this.startRecoveryRefresh(generation); return; }
+    if (this.heldTimer === undefined && !this.recoveryRefresh) this.armHeldTimer(generation);
+  }
+
+  private armHeldTimer(generation: number): void {
+    this.heldTimer = this.transport.later(() => {
+      this.heldTimer = undefined;
+      if (generation !== this.generation || this.stopped || this.recoveryRefresh) return;
+      // Events were still arriving: wait for the replay to go quiet. Then a small replay is applied as it is.
+      if (Date.now() - this.heldAt < heldQuietMilliseconds) { this.armHeldTimer(generation); return; }
+      const held = this.heldEvents;
+      this.heldEvents = []; this.holding = false;
+      for (const event of held) this.dispatchMessageEvent(generation, event.document);
+    }, heldQuietMilliseconds);
+  }
+
+  /** The replay is large: read the window once, then apply only the replayed events newer than that read (P-1, A-2). */
+  private startRecoveryRefresh(generation: number): void {
+    this.recoveryRefresh = true;
+    if (this.heldTimer !== undefined) { this.transport.cancelLater(this.heldTimer); this.heldTimer = undefined; }
+    void this.resynchronize("refresh", "live").finally(() => {
+      const through = this.state.snapshot?.through_sequence ?? 0, held = this.heldEvents;
+      this.heldEvents = []; this.holding = false; this.recoveryRefresh = false; this.replayFloor = Math.max(this.replayFloor, through);
+      if (generation !== this.generation || this.stopped) return;
+      for (const event of held) if (event.sequence > through) this.dispatchMessageEvent(generation, event.document);
+    });
   }
 
   private recoverStream(generation: number, error?: string, probeFirst = false): void {

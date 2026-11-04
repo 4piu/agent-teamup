@@ -1,7 +1,7 @@
-import {useEffect, useRef, useState, type RefObject} from "react";
+import {useEffect, useLayoutEffect, useRef, useState, type RefObject} from "react";
 import {Icon, IconButton} from "./icons";
 import {useBrowserResource} from "./browser-resources";
-import {joinFirstPage} from "./first-page-merge";
+import {joinFirstPage, slideShift, trimFarEnd} from "./first-page-merge";
 import {FileDownload, ImageViewer} from "./image-viewer";
 import {ScrollMore} from "./scroll-more";
 import type {RoomController} from "./state";
@@ -158,7 +158,7 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   const activate=()=>{if(kind==="image")setImage(true);else window.open(url,"_blank","noopener,noreferrer");};
   return <>
     <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} onActivate={activate}
-      meta={<span className="attachment-details"><span>{sender} · # {channel}</span><Time value={item.created_at}/></span>} footer={error}
+      meta={<span className="attachment-details"><span>{sender} · # {channel}</span><Time value={item.created_at}/></span>} footer={error ? <span role="alert">{error}</span> : undefined}
       trailing={<><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><FileDownload url={url} name={item.file_name}/>
         <IconButton icon="message" label="Show message" onClick={()=>void showMessage(item).catch(cause=>setError(failureText(cause)))}/>
         <IconButton icon="trash" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}/>
@@ -172,11 +172,18 @@ export const attachmentRowLimit = 300;
 const attachmentPageSize = 50;
 export const attachmentRefreshMilliseconds = 5000;
 
-/** The first page read again joins the loaded rows without losing any that moved past the page boundary. */
-export function mergeFirstAttachmentPage(old: AttachmentPage | undefined, fresh: AttachmentPage): AttachmentPage {
+/**
+ * The first page read again joins the loaded rows without losing any that moved past the page boundary. `resume` holds, for
+ * rows that ended a page, the cursor that continues after them; past the limit the list is cut back to such a row.
+ */
+export function mergeFirstAttachmentPage(old: AttachmentPage | undefined, fresh: AttachmentPage, resume: Map<string, string> = new Map()): AttachmentPage {
+  const lastFresh = fresh.attachments.at(-1);
+  if (lastFresh && fresh.next_cursor) resume.set(lastFresh.id, fresh.next_cursor);
   if (!old) return fresh;
-  const {rows, keptTail} = joinFirstPage(old.attachments, fresh.attachments, item => item.id, attachmentRowLimit);
-  return {...fresh, attachments: rows, next_cursor: keptTail ? old.next_cursor : fresh.next_cursor};
+  const {rows, keptTail} = joinFirstPage(old.attachments, fresh.attachments, item => item.id);
+  const merged = {...fresh, attachments: rows, next_cursor: keptTail ? old.next_cursor : fresh.next_cursor};
+  const cut = trimFarEnd(rows, attachmentRowLimit, row => resume.get(row.id));
+  return cut ? {...merged, attachments: cut.rows, next_cursor: cut.cursor ?? null} : merged;
 }
 
 export function AttachmentList({room, controller, channelID, showMessage}: {
@@ -187,6 +194,9 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   const [page, setPage] = useState<AttachmentPage>();
   const current = useRef<AttachmentPage>(undefined);
   const latest = useRef(0);
+  const resume = useRef(new Map<string, string>());
+  const listRef = useRef<HTMLUListElement>(null);
+  const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const read = async (more: boolean) => {
@@ -199,7 +209,12 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
       if (request !== latest.current) return;
       if (result.next_cursor === (more ? base!.next_cursor : undefined) && result.next_cursor) throw new Error("The room returned an invalid attachment cursor.");
       // Past the limit the rows already passed drop off the start; changing the sort or refreshing reads them again.
-      const next = {...result, attachments: more ? [...base!.attachments, ...result.attachments].slice(-attachmentRowLimit) : result.attachments};
+      const lastRead = result.attachments.at(-1);
+      if (lastRead && result.next_cursor) resume.current.set(lastRead.id, result.next_cursor);
+      const all = more ? [...base!.attachments, ...result.attachments] : result.attachments;
+      // The scroll position follows the rows it was on when the passed ones drop off the start.
+      if (all.length > attachmentRowLimit) slid.current = slideShift(listRef.current, all.length - attachmentRowLimit);
+      const next = {...result, attachments: all.slice(-attachmentRowLimit)};
       current.current = next; setPage(next);
     } catch (cause) { if (request === latest.current) setError(attachmentFailure(cause)); }
     finally { if (request === latest.current) setBusy(false); }
@@ -212,11 +227,12 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     try {
       const result = await controller.listAttachments(order, channelID, undefined, attachmentPageSize);
       if (serial !== refreshed.current.serial || request !== latest.current || !current.current) return;
-      const next = mergeFirstAttachmentPage(current.current, result);
+      const next = mergeFirstAttachmentPage(current.current, result, resume.current);
       current.current = next; setPage(next);
     } catch (cause) { if (serial === refreshed.current.serial && request === latest.current) setError(attachmentFailure(cause)); }
   };
   const refreshRef = useRef(refresh); refreshRef.current = refresh;
+  useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [page]);
   useEffect(() => { void read(false); return () => { latest.current++; }; }, [order, channelID, room.connection]);
   const seenRevision = useRef(room.attachmentRevision);
   useEffect(() => {
@@ -230,13 +246,13 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   useEffect(() => { if (error) requestAnimationFrame(() => region.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block:"nearest"})); }, [error]);
   return <section ref={region} tabIndex={-1} className="attachment-list" aria-label={channelID ? "Channel attachments" : "Room attachments"} aria-busy={busy}>
     <div className="attachment-list-heading"><h3>Attachments</h3>
-      <label>Sort <Select value={order} onChange={(event) => { latest.current++; current.current = undefined; setPage(undefined); setOrder(event.target.value as "size" | "newest"); }}>
+      <label>Sort <Select value={order} onChange={(event) => { latest.current++; current.current = undefined; resume.current.clear(); setPage(undefined); setOrder(event.target.value as "size" | "newest"); }}>
         <option value="size">Largest first</option><option value="newest">Newest first</option>
       </Select></label></div>
     {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
     {busy && !page && <p className="empty" role="status">Loading attachments…</p>}
     {page?.attachments.length === 0 && <p className="empty">No attachments.</p>}
-    <ul className="ui-list">{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller} showMessage={async(entry)=>{const shown=await showMessage(entry);if(shown===false)setError("This message isn't available.");return shown;}} removed={() => {
+    <ul className="ui-list" ref={listRef}>{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller} showMessage={async(entry)=>{const shown=await showMessage(entry);if(shown===false)setError("This message isn't available.");return shown;}} removed={() => {
         const shown = current.current;
         if (!shown) return;
         const next = {...shown, attachments: shown.attachments.filter((entry) => entry.id !== item.id)};

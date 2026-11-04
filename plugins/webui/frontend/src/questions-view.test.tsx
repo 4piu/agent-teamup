@@ -26,10 +26,13 @@ describe("reading the first page again (P-6)", () => {
     expect(seqs(merged)).toEqual(many(1, 101).reverse());
     expect(merged.next).toBe(1);
   });
-  it("a list that would pass 300 rows starts again from the fresh page and its cursor", () => {
+  it("past 300 rows the far end drops and the list continues after the last kept row; deeper rows stay", () => {
     const merged = mergeFirstQuestionPage(results(many(1, 300), true, 300), results([301, ...many(1, 49)], true, 49));
-    expect(merged.items).toHaveLength(50);
-    expect(merged.next).toBe(49);
+    expect(merged.items).toHaveLength(300);
+    expect(seqs(merged)).toContain(250);
+    expect(merged.items.at(-1)!.accepted_sequence).toBe(299);
+    expect(merged.next).toBe(299);
+    expect(merged.hasMore).toBe(true);
   });
 });
 

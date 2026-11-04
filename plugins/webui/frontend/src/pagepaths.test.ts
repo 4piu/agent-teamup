@@ -169,10 +169,18 @@ describe("P-5 the attachment list", () => {
     expect(merged.attachments.map(item => item.id)).not.toContain("att_7");
     expect(merged.attachments).toHaveLength(99);
   });
-  it("a list that would pass 300 rows starts again from the fresh page and its cursor", () => {
-    const merged = mergeFirstAttachmentPage(listing(1, 300, "deep"), {...listing(1, 50, "next"), attachments: [entry(301), ...listing(1, 49, null).attachments]} as AttachmentPage);
-    expect(merged.attachments).toHaveLength(50);
-    expect(merged.next_cursor).toBe("next");
+  it("past 300 rows the far end drops back to a row the list can continue after, and the deeper rows stay", () => {
+    const resume = new Map<string, string>();
+    for (let n = 50; n <= 300; n += 50) resume.set(`att_${n}`, `c${n}`);
+    const merged = mergeFirstAttachmentPage(listing(1, 300, "c300"), {...listing(1, 49, "c49"), attachments: [entry(301), ...listing(1, 49, null).attachments]} as AttachmentPage, resume);
+    const idsOf = merged.attachments.map(item => item.id);
+    expect(idsOf).toContain("att_50");
+    expect(idsOf).toContain("att_200");
+    expect(new Set(idsOf).size).toBe(idsOf.length);
+    expect(idsOf.length).toBeLessThanOrEqual(300);
+    expect(idsOf.length).toBeGreaterThanOrEqual(250);
+    expect(idsOf.at(-1)).toBe("att_250");
+    expect(merged.next_cursor).toBe("c250");
   });
   it("a list that never went deeper takes the fresh page whole, with its totals", () => {
     const merged = mergeFirstAttachmentPage(listing(1, 50, "a"), {...listing(2, 51, "b"), total_count: 9001});
@@ -267,6 +275,70 @@ describe("review findings: the real paths", () => {
     const mark = room.requests.length;
     await expect(controller.updateChannel(channelA, {expected_revision: 1, name: "X", description: ""})).rejects.toBeTruthy();
     expect(room.since(mark)).toEqual(["/api/v1/channels/chn_a", "/api/v1/snapshot"]);
+    controller.stop();
+  });
+});
+
+describe("review delta findings", () => {
+  it("a reconnect replay split into small groups still reads the window once, whatever the chunking", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 400)});
+    const mark = room.requests.length;
+    room.sources.at(-1)!.onerror?.();
+    room.channels.set(channelA, range(1, 1000));
+    room.runTimers();
+    await settle();
+    room.sources.at(-1)!.onopen?.();
+    room.emit("live.snapshot", {members: [], runtime: {state: "ready"}});
+    const base = room.through() + 10;
+    for (let group = 0; group < 15; group++) {
+      for (let n = 401 + group * 40; n < 441 + group * 40; n++) room.durable(base + n, "message.accepted", "message", `msg_chn_a_${n}`);
+      await settle(30);
+    }
+    await settle(100);
+    const made = room.since(mark);
+    expect(made.filter(path => /^\/api\/v1\/messages\/msg_/.test(path))).toHaveLength(0);
+    expect(made.filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
+    expect(ids(controller).at(-1)).toBe(1000);
+    controller.stop();
+  });
+  it("events newer than the recovery read are still applied after it", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 50)});
+    room.sources.at(-1)!.onerror?.();
+    room.runTimers();
+    await settle();
+    room.sources.at(-1)!.onopen?.();
+    room.emit("live.snapshot", {members: [], runtime: {state: "ready"}});
+    room.channels.get(channelA)!.push(...range(51, 51));
+    room.durable(room.through() + 100, "message.accepted", "message", "msg_chn_a_51");
+    room.runTimers();
+    await settle(100);
+    room.runTimers();
+    await settle(100);
+    expect(ids(controller)).toContain(51);
+    controller.stop();
+  });
+  it("a refresh that replaces many arrivals moves the attachment and Questions lists once", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 100)});
+    const files = controller.current().attachmentRevision ?? 0, lists = controller.current().questionListRevision ?? 0;
+    room.channels.set(channelA, range(1, 200));
+    const base = room.through() + 10;
+    for (let n = 101; n <= 160; n++) room.durable(base + n, "message.accepted", "message", `msg_chn_a_${n}`);
+    room.runTimers();
+    await settle(100);
+    expect((controller.current().attachmentRevision ?? 0) - files).toBe(1);
+    expect((controller.current().questionListRevision ?? 0) - lists).toBe(1);
+    controller.stop();
+  });
+  it("a write response older than the member the page already holds does not roll it back", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 10)});
+    const newer = {...room.members[0], id: "mem_agent01", revision: 3, display_name: "New"};
+    room.extra.set("/api/v1/members/mem_agent01", (path: string, init?: RequestInit) => init?.method === "PATCH" ? {...newer, revision: 2, display_name: "Old"} : newer);
+    room.durable(room.through() + 5, "member.updated", "member", "mem_agent01");
+    room.runTimers();
+    await settle(60);
+    expect(controller.current().snapshot?.members.find(member => member.id === "mem_agent01")?.revision).toBe(3);
+    await controller.updateMember("mem_agent01", {expected_revision: 1, display_name: "Old"});
+    expect(controller.current().snapshot?.members.find(member => member.id === "mem_agent01")?.display_name).toBe("New");
     controller.stop();
   });
 });
