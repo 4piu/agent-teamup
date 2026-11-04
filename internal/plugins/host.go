@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -445,7 +446,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 			host.mu.Lock()
 			host.schemaBlocked[pluginID] = true
 			host.mu.Unlock()
-			fmt.Fprintf(os.Stderr, "teamup: warning: %s\n", problem)
+			log.Printf("teamup: warning: %s", problem)
 			return ProcessStatus{}, errors.New(problem)
 		}
 	}

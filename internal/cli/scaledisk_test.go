@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/4piu/agent-teamup/internal/diskusage"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/projectbackup"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,5 +57,27 @@ func TestOfflineDiagnosticsAttachmentWarningAndInvalidSettings(t *testing.T) {
 func TestBackupRequestDistinguishesDefaultAndExplicit(t *testing.T) {
 	if len(backupRequestBody("")) != 0 || backupRequestBody("/chosen")["target"] != "/chosen" {
 		t.Fatal("backup intent lost")
+	}
+}
+
+func TestBackupResultOutputOrderAndExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result projectbackup.Result
+		code   int
+		want   string
+	}{
+		{"complete", projectbackup.Result{Path: "/backups/new"}, ExitOK, "Backed up to /backups/new.\n"},
+		{"maintenance failure", projectbackup.Result{Path: "/backups/new", CopiedAttachments: 2, Removed: []string{"/backups/old"}, RemoveFailed: []projectbackup.RemovalFailure{{Path: "/backups/locked", Reason: "permission denied"}}}, ExitFailure,
+			"Backed up to /backups/new.\nCopied 2 attachment(s) in full because they couldn't be linked to the previous backup.\nRemoved 1 older backup(s) from /backups.\nCouldn't remove older backup /backups/locked: permission denied.\n"},
+		{"missing", projectbackup.Result{Path: "/backups/new", Missing: []string{"att_missing"}}, ExitFailure, "Backed up to /backups/new, but 1 attachment(s) were already missing from the room: att_missing.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			code := writeBackupResult(&out, tc.result)
+			if code != tc.code || out.String() != tc.want {
+				t.Fatalf("code=%d output=%q; want %d %q", code, out.String(), tc.code, tc.want)
+			}
+		})
 	}
 }

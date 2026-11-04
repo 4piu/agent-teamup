@@ -52,6 +52,10 @@ func runBackup(args []string, getenv Environment, stdout, stderr io.Writer) int 
 		}
 		return ExitFailure
 	}
+	return writeBackupResult(stdout, result)
+}
+
+func writeBackupResult(stdout io.Writer, result projectbackup.Result) int {
 	code := ExitOK
 	if len(result.Missing) > 0 {
 		fmt.Fprintf(stdout, "Backed up to %s, but %d attachment(s) were already missing from the room: %s.\n", result.Path, len(result.Missing), strings.Join(result.Missing, ", "))

@@ -759,8 +759,10 @@ func filepathDir(path string) string {
 
 func routeServerLogs(writer io.Writer) func() {
 	previous := serverLogOutput
+	previousStandard := log.Writer()
 	serverLogOutput = writer
-	return func() { serverLogOutput = previous }
+	log.SetOutput(writer)
+	return func() { log.SetOutput(previousStandard); serverLogOutput = previous }
 }
 
-func newServerHTTPLogger() *log.Logger { return log.New(os.Stderr, "", log.LstdFlags) }
+func newServerHTTPLogger() *log.Logger { return log.New(serverLogOutput, "", log.LstdFlags) }
