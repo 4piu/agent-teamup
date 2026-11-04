@@ -291,6 +291,10 @@ func TestA15BackupAnswerShape(t *testing.T) {
 		for k := range raw {
 			switch k {
 			case "path", "missing", "copied_attachments", "removed", "remove_failed":
+			case "previous_error": // R-15: only when a --to backup couldn't read the default folder
+				if !explicit {
+					t.Errorf("%s: previous_error on a default backup: %s", label, r.Body)
+				}
 			default:
 				t.Errorf("%s: answer has the extra field %q", label, k)
 			}
@@ -316,4 +320,88 @@ func TestA15BackupAnswerShape(t *testing.T) {
 	check("omitted target", map[string]any{}, false)
 	check("empty target", map[string]any{"target": ""}, false)
 	check("explicit target", map[string]any{"target": filepath.Join(f.root, "explicit-15")}, true)
+}
+
+// A-23: a --to backup whose default folder cannot be read still succeeds and
+// copies every attachment (R-15), with the room running and stopped.
+func TestA23UnreadableDefaultFolder(t *testing.T) {
+	notRoot(t)
+	for _, running := range []bool{true, false} {
+		name := map[bool]string{true: "room running", false: "room stopped"}[running]
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.up()
+			n := 8
+			f.seedAttachments(n, 32*1024, "a23")
+			dir := f.defaultBackups()
+			if out, code, _ := f.backup(); code != 0 {
+				t.Fatalf("fixture precondition: default backup: %d\n%s", code, out)
+			}
+			if !running {
+				f.down()
+			}
+			if err := os.Chmod(dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			target := filepath.Join(f.root, "explicit-23")
+			out, code, path := f.backup("--to", target)
+			if code != 0 || path == "" {
+				t.Fatalf("--to backup with an unreadable default folder: exit %d\n%s", code, out)
+			}
+			want := "Couldn't read the previous backup in " + dir + ": "
+			if !strings.Contains(out, want) || !strings.Contains(out, " Every attachment was copied in full.") || strings.Contains(out, "attachment(s) in full because") {
+				t.Errorf("want line 2b (%q... Every attachment was copied in full.) and not line 2:\n%s", want, out)
+			}
+			m := verifyBackup(t, path)
+			attachments := 0
+			for _, e := range m.Files {
+				if strings.HasPrefix(e.Path, "data/attachments/") && e.Status == "ok" {
+					attachments++
+					if info, err := os.Stat(filepath.Join(path, filepath.FromSlash(e.Path))); err != nil || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+						t.Errorf("%s is linked, not copied", e.Path)
+					}
+				}
+			}
+			if attachments != n {
+				t.Errorf("backup holds %d attachments, want %d", attachments, n)
+			}
+			if running {
+				op := f.operator()
+				r := f.do(http.MethodPost, "/v1/backup", op, map[string]any{"target": filepath.Join(f.root, "explicit-23b")})
+				var answer struct {
+					PreviousError *string `json:"previous_error"`
+				}
+				r.decode(t, &answer)
+				if r.Status != http.StatusCreated || answer.PreviousError == nil || *answer.PreviousError == "" {
+					t.Errorf("POST /v1/backup with --to: %d %s; want 201 with previous_error", r.Status, r.Body)
+				}
+			}
+			// Restored, a default backup links from the earlier default backup as usual.
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if !running {
+				f.up()
+			}
+			before := f.backupDirs()
+			out, code, next := f.backup()
+			if code != 0 || next == "" {
+				t.Fatalf("default backup after restoring the folder: exit %d\n%s", code, out)
+			}
+			prev := filepath.Join(dir, before[len(before)-1])
+			linked := 0
+			for _, e := range readManifest(t, next).Files {
+				if strings.HasPrefix(e.Path, "data/attachments/") {
+					d1, i1 := inode(t, filepath.Join(next, filepath.FromSlash(e.Path)))
+					if d2, i2 := statInode(filepath.Join(prev, filepath.FromSlash(e.Path))); d1 == d2 && i1 == i2 {
+						linked++
+					}
+				}
+			}
+			if linked != n {
+				t.Errorf("only %d of %d attachments are linked from the earlier default backup", linked, n)
+			}
+		})
+	}
 }

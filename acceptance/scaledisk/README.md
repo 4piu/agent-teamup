@@ -40,6 +40,7 @@ A verdict run uses no override.
 | A-5 to A-8 | `TestA5` to `TestA8` | A-7 pre-fills `server.log` by hand (nothing can drive the room's log) |
 | A-9, A-10 | `TestA9TenBackupsRoomRunning`, `TestA10TenBackupsRoomStopped` | |
 | A-11 to A-15 | `TestA11` to `TestA15` | |
+| A-23 | `TestA23UnreadableDefaultFolder` | `--to` with the default folder at mode 0000, room running and stopped |
 | A-16, A-17 | `TestA16AttachmentNoticeCLI`, `TestA17RaisedThresholdHidesNotice` and `plugins/webui/browser-tests/scaledisk-notice.real.spec.ts` | the page half needs `npm ci` and the W6 real-room environment |
 | A-18 | `TestA18StorageRoute` | |
 | A-19 | `TestA19SupersededBuildsRemoved` | uses plugin-only `install --from <clone> --plugin session-manager` (the Web UI plugin needs `npm ci`); an install that includes the core is refused while the room runs |
