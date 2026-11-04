@@ -48,3 +48,24 @@ it("PAGESCALE forward auto-paging requires downward intent and allows only one p
   element.dispatchEvent(new WheelEvent("wheel",{deltaY:50}));await scroll(1550);expect(loadNewer).toHaveBeenCalledTimes(2);
   expect(loadOlder).not.toHaveBeenCalled();
 });
+
+
+it.each(["involving","mentions"] as const)("PS-7 %s reconnect catches up in two pages and replaces an unbridged gap",async kind=>{
+  const snapshot={through_sequence:160,caller:{member_id:"self"}} as RoomSnapshot;
+  const read=vi.fn(async(_id:string,before:number)=>page(before));
+  const controller={involvingMessages:read,mentionedMessages:read,retainMessageWindow:vi.fn(),releaseMessageWindow:vi.fn()} as unknown as RoomController;
+  function View({refresh,head}:{refresh:number;head:number}){
+    const {results,run}=usePersonalWindow(snapshot,0,head,controller,kind,refresh);
+    return <><button onClick={()=>void run(true)}>Older</button><ol>{results?.messages.map(m=><li key={m.id}>{m.id}</li>)}</ol></>;
+  }
+  await act(async()=>root.render(<View refresh={1} head={160}/>));
+  for(let i=0;i<3;i++)await act(async()=>host.querySelector("button")!.click());
+  expect(host.querySelectorAll("li")).toHaveLength(80);read.mockClear();
+  await act(async()=>root.render(<View refresh={2} head={400}/>));
+  expect(read.mock.calls.map(call=>call[1])).toEqual([400,380]);
+  expect(host.querySelectorAll("li")).toHaveLength(40);
+  expect(host.querySelector("li:last-child")!.textContent).toBe("m361");
+  await act(async()=>host.querySelector("button")!.click());
+  expect(read.mock.calls.at(-1)?.[1]).toBe(360);
+  expect(host.querySelectorAll("li")).toHaveLength(60);
+});
