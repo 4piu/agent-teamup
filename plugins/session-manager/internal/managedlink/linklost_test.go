@@ -13,7 +13,7 @@ import (
 )
 
 func TestWelcomedLinkLossNotifiesExactlyOnce(t *testing.T) {
-	for _, cause := range []string{"eof", "protocol", "oversize", "server-close", "write"} {
+	for _, cause := range []string{"eof", "unjoined-eof", "protocol", "oversize", "server-close", "write"} {
 		t.Run(cause, func(t *testing.T) {
 			lost := make(chan string, 4)
 			joined := make(chan struct{}, 1)
@@ -44,16 +44,18 @@ func TestWelcomedLinkLossNotifiesExactlyOnce(t *testing.T) {
 			if _, err = bufio.NewReader(c).ReadString('\n'); err != nil {
 				t.Fatal(err)
 			}
-			if err = enc.Encode(Frame{Type: "joined"}); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case <-joined:
-			case <-time.After(time.Second):
-				t.Fatal("fixture join not handled")
+			if cause != "unjoined-eof" {
+				if err = enc.Encode(Frame{Type: "joined"}); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-joined:
+				case <-time.After(time.Second):
+					t.Fatal("fixture join not handled")
+				}
 			}
 			switch cause {
-			case "eof":
+			case "eof", "unjoined-eof":
 				c.Close()
 			case "protocol":
 				enc.Encode(Frame{Type: "invalid"})

@@ -21,6 +21,7 @@ type linkLossLog struct {
 }
 
 func (l *linkLossLog) write(s string) { l.Lock(); defer l.Unlock(); l.lines = append(l.lines, s) }
+func (l *linkLossLog) line() string   { l.Lock(); defer l.Unlock(); return l.lines[0] }
 func (l *linkLossLog) count() int     { l.Lock(); defer l.Unlock(); return len(l.lines) }
 func linkLossActor(t *testing.T, w WorkerRecord, landed ...func(string, bool, string)) (*Actor, *HostStore, *linkLossApp, *actorClock, *linkLossLog) {
 	t.Helper()
@@ -87,7 +88,7 @@ func TestLinkLostStateTableAndNonceFence(t *testing.T) {
 					}
 					return
 				}
-				if logs.count() != 1 {
+				if logs.count() != 1 || logs.line() != "Managed link lost for "+w.MemberID+"; restarting Claude Code." {
 					t.Fatalf("handled loss log count=%d", logs.count())
 				}
 				if state == "running-busy" {
