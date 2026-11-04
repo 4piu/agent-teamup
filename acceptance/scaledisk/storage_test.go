@@ -20,13 +20,16 @@ const (
 
 // sparseAttachments makes n sparse files of size bytes directly in
 // data/attachments (the folder the notice measures: R-19).
-func (f *fixture) sparseAttachments(n int, size int64) int64 {
+func (f *fixture) sparseAttachments(n int, size int64, first ...int) int64 {
 	f.t.Helper()
 	if err := os.MkdirAll(f.attachmentsDir(), 0o700); err != nil {
 		f.t.Fatal(err)
 	}
 	var total int64
 	for i := 0; i < n; i++ {
+		if len(first) > 0 {
+			i = first[0]
+		}
 		path := filepath.Join(f.attachmentsDir(), fmt.Sprintf("att_sd%04d", i))
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -39,6 +42,27 @@ func (f *fixture) sparseAttachments(n int, size int64) int64 {
 		total += size
 	}
 	return total
+}
+
+// sparse20GiB makes 200 sparse files whose sizes add up to exactly 20 GiB
+// (200 x 100 MiB is 19.5 GiB and reads "19.5 GB"; the contract's "20 GB" needs 20 GiB).
+func (f *fixture) sparse20GiB() int64 {
+	f.t.Helper()
+	const total = int64(20) << 30
+	each := total / 200
+	extra := total - each*200
+	var sum int64
+	for i := 0; i < 200; i++ {
+		size := each
+		if i == 199 {
+			size += extra
+		}
+		sum += f.sparseAttachments(1, size, i)
+	}
+	if sum != total {
+		f.t.Fatalf("fixture precondition: %d bytes, want %d", sum, total)
+	}
+	return sum
 }
 
 func countFiles(t *testing.T, dir string) int {
@@ -62,7 +86,7 @@ type storageJSON struct {
 func TestA16AttachmentNoticeCLI(t *testing.T) {
 	f := newFixture(t)
 	f.up()
-	want := f.sparseAttachments(200, 100*mib)
+	want := f.sparse20GiB()
 	before := countFiles(t, f.attachmentsDir())
 	check := func(label string) {
 		out := f.must("diagnostics")
@@ -98,7 +122,7 @@ func TestA16AttachmentNoticeCLI(t *testing.T) {
 func TestA17RaisedThresholdHidesNotice(t *testing.T) {
 	f := newFixture(t)
 	f.up()
-	f.sparseAttachments(200, 100*mib)
+	f.sparse20GiB()
 	if !strings.Contains(f.must("diagnostics"), attText20) {
 		t.Fatalf("fixture precondition: the notice is not showing at the default threshold")
 	}
@@ -129,7 +153,8 @@ func TestA18StorageRoute(t *testing.T) {
 		t.Errorf("operator read: %d %s; want exactly {attachments_bytes %d, attachments_warn_bytes 5368709120}", r.Status, r.Body, want)
 	}
 	// An agent session is refused with the shared envelope.
-	agent := f.connect("sd-a18", "SD A18", nil)
+	f.enroll("sd-a18-agent", "SD A18")
+	agent := f.connect("sd-a18-agent", "SD A18", nil)
 	denied := f.do(http.MethodGet, "/v1/diagnostics/storage", agent.Handle, nil)
 	var env struct {
 		Error struct {

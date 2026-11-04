@@ -7,7 +7,7 @@ import {W6RealRoom} from "./w6-real-fixture";
 
 // SCALEDISK A-16 (page) and A-17 (page): the attachment notice in
 // Settings → Diagnostics (R-22), against a real room with 20 GiB of sparse
-// attachment files (200 files of 100 MiB, R-19).
+// attachment files (200 sparse files adding up to 20 GiB, R-19).
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const text = "Attachments use 20 GB. Nothing is removed automatically.";
 let room: W6RealRoom;
@@ -17,9 +17,11 @@ test.beforeEach(async ({}, info) => {
   await room.start(pluginRoot);
   const dir = join(room.project, ".teamup", "data", "attachments");
   mkdirSync(dir, {recursive: true, mode: 0o700});
+  // 20 GiB exactly (200 x 100 MiB is 19.5 GiB and would read "19.5 GB").
+  const total = 20 * 1024 ** 3, each = Math.floor(total / 200);
   for (let i = 0; i < 200; i++) {
     const fd = openSync(join(dir, `att_sd${String(i).padStart(4, "0")}`), "w", 0o600);
-    ftruncateSync(fd, 100 * 1024 * 1024);
+    ftruncateSync(fd, i === 199 ? each + (total - each * 200) : each);
     closeSync(fd);
   }
 });
