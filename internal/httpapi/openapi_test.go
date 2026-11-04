@@ -169,12 +169,12 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	serviceContextSchema := schemas["ServiceContext"].(map[string]any)
 	serviceContextProperties := serviceContextSchema["properties"].(map[string]any)
 	serviceContextRequired := serviceContextSchema["required"].([]any)
-	// Four required lifecycle fields, plus the optional configuration the room
+	// Five required lifecycle fields, plus the optional configuration the room
 	// hands the plugin (P2 D2).
-	if _, hasConfig := serviceContextProperties["config"]; len(serviceContextProperties) != 5 || !hasConfig || len(serviceContextRequired) != 4 || containsJSONText(serviceContextRequired, "config") {
-		t.Fatalf("ServiceContext must expose its four required lifecycle fields and the optional config: %#v", serviceContextSchema)
+	if _, hasConfig := serviceContextProperties["config"]; len(serviceContextProperties) != 6 || !hasConfig || len(serviceContextRequired) != 5 || containsJSONText(serviceContextRequired, "config") {
+		t.Fatalf("ServiceContext must expose its five required lifecycle fields and the optional config: %#v", serviceContextSchema)
 	}
-	for _, name := range []string{"service_id", "enablement_revision", "intentional_stop_count", "launch_purpose"} {
+	for _, name := range []string{"service_id", "enablement_revision", "intentional_stop_count", "launch_purpose", "server_started_at_us"} {
 		if _, ok := serviceContextProperties[name]; !ok || !containsJSONText(serviceContextRequired, name) {
 			t.Errorf("ServiceContext is missing required field %s: %#v", name, serviceContextSchema)
 		}

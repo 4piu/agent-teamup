@@ -35,9 +35,12 @@ type Client struct {
 	http     *http.Client
 }
 type ServiceContext struct {
-	ServiceID     string        `json:"service_id"`
-	LaunchPurpose string        `json:"launch_purpose"`
-	Config        *PluginConfig `json:"config,omitempty"`
+	ServiceID     string `json:"service_id"`
+	LaunchPurpose string `json:"launch_purpose"`
+	// ServerStartedAtUS is when the room process started, on the clock of
+	// every created_at it writes (microseconds).
+	ServerStartedAtUS int64         `json:"server_started_at_us"`
+	Config            *PluginConfig `json:"config,omitempty"`
 }
 
 func (c *Client) ServiceContext(ctx context.Context) (ServiceContext, error) {
@@ -53,6 +56,9 @@ func (c *Client) ServiceContext(ctx context.Context) (ServiceContext, error) {
 	case "server_start", "requested", "recovery":
 	default:
 		return r, errors.New("Teamup returned an invalid launch purpose")
+	}
+	if r.ServerStartedAtUS < 1 {
+		return r, errors.New("Teamup returned an invalid server start time")
 	}
 	return r, nil
 }

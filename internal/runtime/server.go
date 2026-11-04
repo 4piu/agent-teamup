@@ -389,6 +389,8 @@ func (server *childServer) shutdownHTTP(httpServer *http.Server) error {
 }
 
 func (server *childServer) initializeDomain() error {
+	// The room process's start, before any command can be created (host.md §10).
+	serverStartedAtUS := time.Now().UnixMicro()
 	paths, err := localruntime.ResolvePaths(server.projectRoot, server.projectID)
 	if err != nil {
 		return fmt.Errorf("resolve chat paths: %w", err)
@@ -481,6 +483,7 @@ func (server *childServer) initializeDomain() error {
 		SettingsHolder:          roomConfig.holder,
 		Gate:                    server.gate,
 		PluginConfig:            roomConfig.pluginConfig,
+		ServerStartedAtUS:       serverStartedAtUS,
 	})
 	if err != nil {
 		_ = store.Close()

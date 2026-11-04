@@ -9,7 +9,7 @@ func (a *Actor) startPending(ctx context.Context, start Startup) error {
 	op := a.operation
 	// An operation the room admitted after this server start is live, not
 	// interrupted. One loaded at open, or admitted before it, is covered.
-	if at, ok := a.admittedAt[op.CommandID]; ok && !at.Before(start.ServerStart) {
+	if at, ok := a.admittedAtUS[op.CommandID]; ok && at >= start.ServerStartedAtUS {
 		return nil
 	}
 	relaunch := a.resumeAfterJoin

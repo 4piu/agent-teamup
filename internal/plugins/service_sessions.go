@@ -80,6 +80,10 @@ type ServiceContext struct {
 	EnablementRevision   int64         `json:"enablement_revision"`
 	IntentionalStopCount int64         `json:"intentional_stop_count"`
 	LaunchPurpose        LaunchPurpose `json:"launch_purpose"`
+	// ServerStartedAtUS is when this room process started, on the clock of
+	// every created_at_us the room writes. It is the same for every service
+	// session of one room process.
+	ServerStartedAtUS int64 `json:"server_started_at_us"`
 	// Config is the room's current configuration revision with only the
 	// sections this plugin uses. Unlike launch purpose it follows the
 	// room, not the launch. Absent when the room offers none.
@@ -384,6 +388,7 @@ func (repository *ProjectRepository) ServiceContext(
 		ServiceID: service.ServiceID, EnablementRevision: service.EnablementRevision,
 		IntentionalStopCount: intentionalStopCount,
 		LaunchPurpose:        launch.purpose,
+		ServerStartedAtUS:    repository.serverStartedUS,
 		Config:               repository.config(service.PluginID),
 	}, nil
 }

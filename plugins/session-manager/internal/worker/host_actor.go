@@ -49,24 +49,25 @@ type ActorEvent struct {
 type Landing struct{ Nonce, RequestID, Prompt string }
 type Startup struct {
 	Purpose, RestartPolicy string
-	// ServerStart is when this server start began; a start or clear the room
-	// admitted at or after it is not covered by the policy.
-	ServerStart time.Time
+	// ServerStartedAtUS is the room's server_started_at_us (host.md §10): a
+	// start or clear created at or after it isn't covered by the policy.
+	ServerStartedAtUS int64
 }
 
-// commandAdmittedAt reads a command's created_at. A value that can't be read
-// counts as admitted now, so a person's start is honoured rather than lost.
-func commandAdmittedAt(createdAt string) time.Time {
+// commandCreatedAtUS reads a command's created_at in microseconds. A value
+// that can't be read counts as created now, so a person's start is honoured
+// rather than lost.
+func commandCreatedAtUS(createdAt string) int64 {
 	if t, err := time.Parse(time.RFC3339Nano, createdAt); err == nil {
-		return t
+		return t.UnixMicro()
 	}
-	return time.Now()
+	return time.Now().UnixMicro()
 }
 
-// admittedSince reports a start or clear admitted at or after the server start.
-func (a *Actor) admittedSince(serverStart time.Time) bool {
-	for _, at := range a.admittedAt {
-		if !at.Before(serverStart) {
+// admittedSince reports a start or clear created at or after the server start.
+func (a *Actor) admittedSince(serverStartedAtUS int64) bool {
+	for _, at := range a.admittedAtUS {
+		if at >= serverStartedAtUS {
 			return true
 		}
 	}
@@ -129,8 +130,8 @@ type Actor struct {
 	// system/host.md §10: restart_policy covers only what the restart
 	// interrupted. admittedAt holds when the room admitted each start or
 	// clear this actor was given; launched records that the app was started.
-	admittedAt map[string]time.Time
-	launched   bool
+	admittedAtUS map[string]int64
+	launched     bool
 }
 
 func NewActor(ctx context.Context, s *HostStore, member string, app adapter.Adapter, room HostRoom, options ActorOptions) (*Actor, error) {
@@ -349,7 +350,7 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 	if e.Startup != nil && a.operation == nil && !a.launched {
 		w := cloneWorker(a.worker)
 		w.LaunchNonce = nil
-		if e.Startup.Purpose == "server_start" && !a.admittedSince(e.Startup.ServerStart) {
+		if e.Startup.Purpose == "server_start" && !a.admittedSince(e.Startup.ServerStartedAtUS) {
 			switch e.Startup.RestartPolicy {
 			case "on":
 				w.RunSwitch = "run"
@@ -454,10 +455,10 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		}
 		a.queue = append(a.queue, command)
 		if command.Kind == "start" || command.Kind == "clear" {
-			if a.admittedAt == nil {
-				a.admittedAt = map[string]time.Time{}
+			if a.admittedAtUS == nil {
+				a.admittedAtUS = map[string]int64{}
 			}
-			a.admittedAt[command.ID] = commandAdmittedAt(command.CreatedAt)
+			a.admittedAtUS[command.ID] = commandCreatedAtUS(command.CreatedAt)
 		}
 	}
 	if e.Connected {

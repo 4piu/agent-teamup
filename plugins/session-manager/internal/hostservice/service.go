@@ -169,7 +169,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	if err = host.Connect(ctx, caps); err != nil {
 		return err
 	}
-	if err = host.Startup(ctx, service.LaunchPurpose, current.Load().RestartDefault()); err != nil {
+	if err = host.Startup(ctx, service.LaunchPurpose, current.Load().RestartDefault(), service.ServerStartedAtUS); err != nil {
 		return err
 	}
 	if err = room.Publish(ctx, true, nil); err != nil {

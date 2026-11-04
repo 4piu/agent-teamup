@@ -56,6 +56,9 @@ type ProjectRepositoryConfig struct {
 	// PluginConfig returns the current configuration revision and the
 	// sections one plugin uses. Nil offers none.
 	PluginConfig func(pluginID string) PluginConfig
+	// ServerStartedAtUS is when the room process started (microseconds). Zero
+	// takes the repository's creation time.
+	ServerStartedAtUS int64
 }
 
 // EnableRequest is the complete owner-selected project configuration. Revision
@@ -81,6 +84,7 @@ type ProjectRepository struct {
 	store                   *storage.Store
 	registry                *Registry
 	serverInstanceID        string
+	serverStartedUS         int64
 	now                     func() time.Time
 	entropy                 io.Reader
 	onDurableEventCommitted func()
@@ -149,8 +153,12 @@ func NewProjectRepository(
 	if config.ServiceSessionManager.ServerInstanceID() != serverInstanceID {
 		return nil, errors.New("plugin service-session manager belongs to another server instance")
 	}
+	if config.ServerStartedAtUS == 0 {
+		config.ServerStartedAtUS = config.Now().UnixMicro()
+	}
 	repository := &ProjectRepository{
-		store: store, registry: registry, serverInstanceID: serverInstanceID,
+		serverStartedUS: config.ServerStartedAtUS,
+		store:           store, registry: registry, serverInstanceID: serverInstanceID,
 		sessions: config.Sessions,
 		now:      config.Now, entropy: config.Entropy, onDurableEventCommitted: config.OnDurableEventCommitted,
 		onHostSessionEnded: config.OnHostSessionEnded,
