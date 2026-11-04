@@ -349,7 +349,6 @@ func TestHistoryAndAttachmentQueriesWalkAnIndex(t *testing.T) {
 			filter := test.filter
 			filter.Limit = 20
 			query, args := historyQuerySQL(filter, test.text)
-			args = append(args[:len(args):len(args)])
 			plan := explainPlan(t, room, query, args)
 			if !strings.Contains(plan, test.index) {
 				t.Fatalf("plan does not use %s:\n%s", test.index, plan)
