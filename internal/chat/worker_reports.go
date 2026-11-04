@@ -241,6 +241,14 @@ func workerReportKey(state string, subState, reason, model, effort *string, quot
 	return string(key)
 }
 
+// workerReportIsNew is the only place that decides whether an accepted report
+// appends a worker.state hint (room.md R-1): it does when no report was stored
+// or the stored and incoming change keys differ. It compares values and never
+// interprets a state.
+func workerReportIsNew(stored *Worker, report WorkerReport) bool {
+	return stored == nil || storedWorkerKey(stored) != incomingWorkerKey(report)
+}
+
 func storedWorkerKey(w *Worker) string {
 	return workerReportKey(w.State, w.SubState, w.Reason, w.Model, w.Effort, w.Quota)
 }
@@ -331,7 +339,7 @@ sub_state=excluded.sub_state,reason=excluded.reason,detail_json=excluded.detail_
 			memberID, report.Adapter, host.HostID, report.State, report.SubState, report.Reason, string(detail), r.now().UnixMicro()); err != nil {
 			return fmt.Errorf("store worker report: %w", err)
 		}
-		if stored != nil && storedWorkerKey(stored) == incomingWorkerKey(report) {
+		if !workerReportIsNew(stored, report) {
 			return nil
 		}
 		return r.appendEvent(ctx, tx, actor, "worker.state", "member", memberID, nil)

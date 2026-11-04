@@ -490,7 +490,23 @@ func (r *Repository) ListAttachments(ctx context.Context, filter AttachmentFilte
 	defer tx.Rollback() //nolint:errcheck
 	var page AttachmentPage
 	var total int64
-	if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(a.size_bytes), 0)
+	if filter.ChannelID == "" {
+		// Every current attachment from a covering index, less those in channels
+		// the viewer can't read (only private mail channels, a handful of
+		// channels): the total doesn't walk each attachment's message (R-14).
+		var hiddenCount, hiddenBytes int64
+		if err := tx.QueryRowContext(ctx, `SELECT
+(SELECT count(*) FROM message_attachments INDEXED BY message_attachments_by_size WHERE removed_at_us IS NULL),
+(SELECT coalesce(sum(size_bytes), 0) FROM message_attachments INDEXED BY message_attachments_by_size WHERE removed_at_us IS NULL)`).Scan(&page.TotalCount, &total); err != nil {
+			return AttachmentPage{}, fmt.Errorf("total attachments: %w", err)
+		}
+		var err error
+		if hiddenCount, hiddenBytes, err = unreadableAttachmentTotals(ctx, tx, filter.Viewer); err != nil {
+			return AttachmentPage{}, fmt.Errorf("total attachments: %w", err)
+		}
+		page.TotalCount -= hiddenCount
+		total -= hiddenBytes
+	} else if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(a.size_bytes), 0)
 FROM message_attachments a JOIN messages m ON m.message_id = a.message_id`+where, args...).Scan(&page.TotalCount, &total); err != nil {
 		return AttachmentPage{}, fmt.Errorf("total attachments: %w", err)
 	}

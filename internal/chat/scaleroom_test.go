@@ -417,3 +417,52 @@ func explainPlan(t *testing.T, room *roomFixture, query string, args []any) stri
 	}
 	return strings.Join(lines, "\n")
 }
+
+// The attachments total counts the attachments the viewer can read: room
+// channels and the viewer's own private mail channel, never another member's.
+func TestAttachmentTotalsLeaveOutOtherMembersPrivateMail(t *testing.T) {
+	room := newRoomFixture(t)
+	mine := mustAttachAgent(t, room, "scaleroom-att-a")
+	other := mustAttachAgent(t, room, "scaleroom-att-b")
+	db := room.store.DB()
+	add := func(channel, tag string, size int) {
+		t.Helper()
+		message := mustGenerateID(t, "msg")
+		if _, err := db.Exec(`INSERT INTO messages(message_id,accepted_sequence,sender_member_id,channel_id,content_format,content_text,priority,created_at_us) VALUES(?,(SELECT coalesce(max(accepted_sequence),0)+1 FROM messages),?,?,'text/plain','x','normal',1)`, message, room.boot.Human.ID, channel); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO message_attachments(attachment_id,message_id,position,file_name,media_type,size_bytes,sha256,accepted_sequence) VALUES(?,?,0,?,'text/plain',?,zeroblob(32),(SELECT accepted_sequence FROM messages WHERE message_id=?))`, mustGenerateID(t, "att"), message, tag, size, message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	privateOf := func(member string) string {
+		t.Helper()
+		var id string
+		err := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error {
+			var e error
+			id, e = room.repo.ensurePrivateChannelTx(room.ctx, tx, member)
+			return e
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	add(room.boot.Global.ID, "room", 10)
+	add(privateOf(mine.Member.ID), "mine", 100)
+	add(privateOf(other.Member.ID), "theirs", 1000)
+	for _, test := range []struct {
+		viewer EventViewer
+		count  int64
+		bytes  string
+	}{
+		{EventViewer{MemberID: mine.Member.ID, Kind: ViewerAgent}, 2, "110"},
+		{EventViewer{MemberID: other.Member.ID, Kind: ViewerAgent}, 2, "1010"},
+		{EventViewer{}, 1, "10"},
+	} {
+		page, err := room.repo.ListAttachments(room.ctx, AttachmentFilter{Order: "newest", Limit: 10, Viewer: test.viewer})
+		if err != nil || page.TotalCount != test.count || page.TotalBytes != test.bytes || int64(len(page.Entries)) != test.count {
+			t.Fatalf("viewer %+v: total %d / %s bytes, %d entries, %v; want %d / %s", test.viewer, page.TotalCount, page.TotalBytes, len(page.Entries), err, test.count, test.bytes)
+		}
+	}
+}
