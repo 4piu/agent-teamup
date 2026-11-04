@@ -1,0 +1,49 @@
+# PAGEPATHS / JUMPTO tester case list
+
+Changelog: 2026-11-04 first cases from frozen PAGEPATHS 28c3ec3,
+9cb6c41/b278cb2 and JUMPTO 41186bd. Base redesign 58aac898.
+
+The slice cases use the shared mock room and committed shipping assets. They
+are browser/interface proofs, not a real-core or live-room acceptance claim.
+The PAGEPATHS volume fixture has 100000 + 9×10000 messages, 50000 unread,
+30 agents, 5000 answered batches and 10000 attachments. JUMPTO's fixture is
+6500 messages with attachments at the three specified depths.
+
+| Contract case | Executable / required oracle |
+|---|---|
+| PAGEPATHS A-1 | pagepaths.spec: jump ~2500 pages back; cursor_reset; ≤1 snapshot/3 history, anchor offset, ≤300 shown. |
+| A-2 | 600 arrivals over a 60s disconnected stream; reconnect; snapshot + ≤2 history +1 unread, latest and exact badges. |
+| A-3 | No inbox; one unread summary; exact badges and first-unread target. |
+| A-4 | 3000 Seen message hints in 60s, 40 shown; no hidden-message reads, ≤40 single reads or one bounded refresh. |
+| A-5 | >40 distinct shown among 5000 replay hints; one refresh, no single-message storm. |
+| A-6 | 30 agents, three member events each over60s; member reads only. Presence/status/mail-pause represent reconnect/status/Away agent state. |
+| A-7 | Traverse2000 attachments;95 plain and5 file announcements; refresh only for files, ≥5s spacing, one first page/totals, ≤300 retained. |
+| A-8 | Answered newest first and before cursor;200 plain arrivals cause0 reads,3 question events cause3 first-page reads, ≤300 retained. |
+| A-9 | 1500 arrivals/200ms +1500 member events; forcedGC at300/1500; DOM≤1.2×,heap≤1.5×,≤300rows,clickp95≤100ms last500,≤6000 requests. |
+| A-10 | At later reviewed batch: existing full default browser cases MB1–10/10.3–10.6/CO21–22/R34–40, unchanged results; asset rebuild equality is developer gate. Not re-run for fail-first authoring. |
+| A-11 | Owner afternoon exploration, install smoke, not gate; not automated or claimed by Tess. |
+| JUMPTO A-1 | jumpto.spec three separate depths ×desktop/390px phone; focus/reveal≤2s, exactly target +two20-row pages, both pages start together, ≤40rows. |
+| A-2 | From oldest target, three newer pages have ordered contiguous IDs, no duplicates; latest jump and arrival shown. |
+| A-3 | Unread2000back centred/focused≤2s; suppress Seen admission at fault seam to observe badge unchanged until Seen. |
+| A-4 | Target404 and older-page500: visible error and unchanged window. |
+| A-5 | Already-shown target revealed with no room GET. |
+| A-6 | Reviewed batch: existing attachments/search/for-you/unread-navigation and pagescale A3–5 +shipping asset equality. Existing MB8 wording follows B1. |
+| A-7 | Owner old-attachment Show message, install smoke, not gate. |
+
+Timed arrival method: arrival-frame-observer records durable-event receipt to
+visible animation frame in page. JUMPTO activation-to-focused-reveal uses an
+in-page click listener and RAF; no Playwright absent-row query/ARIA diagnostics
+occur during either timed span. The gap case waits in-page for its latest row.
+A9 click latency is pointerdown through two RAFs, observed in page.
+Other waits that use toBeVisible on initially absent targets are untimed setup
+(connection/history, attachment/Questions controls, unread entry) and the
+refusal text in A4. Existing unmodified timed-polling patterns are catalogued
+in logs/PAGESCALE/tess/accept-de2af7d1/timed-polling-audit.md; they are not
+reclassified as defects without evidence or changed in this card.
+
+Run: TEAMUP_MOCK_PORT=<owned> PAGEPATHS_OUT=<absolute.jsonl> npx playwright
+test -c playwright.pagepaths.config.ts --workers=1 --retries=0. The dedicated
+config includes PAGEPATHS desktop and JUMPTO desktop+phone. The five-minute
+PAGEPATHS volume cases are excluded from the default broad suite; JUMPTO
+journeys are included there. All raw requests append as they occur to
+<PAGEPATHS_OUT>.requests.jsonl; failures also attach the current trace.

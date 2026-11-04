@@ -6,6 +6,7 @@ import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
 import {demoRoom, realRoom} from "./demo-room.mjs";
 import {searchExcerpt} from "./mock-search.mjs";
+import {pagepathsRoom, unreadSummary} from "./pagepaths-fixture.mjs";
 import {browserRouteAllowed} from "./mock-allowlist.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -63,7 +64,7 @@ const readsFile = process.env.PAGESCALE_READS_FILE ?? "";
 let readTrace = [], traceSeq = 0;
 const keep = line => { if (readsFile) appendFileSync(readsFile, JSON.stringify(line) + "\n"); };
 function traceRead(request, response, url, path) {
-  const entry = {id: ++traceSeq, path, query: url.search, cookie: createHash("sha1").update(request.headers.cookie ?? "").digest("hex").slice(0, 8), start: Date.now()};
+  const entry = {id: ++traceSeq, method: request.method, path, query: url.search, cookie: createHash("sha1").update(request.headers.cookie ?? "").digest("hex").slice(0, 8), start: Date.now()};
   readTrace.push(entry); keep({phase: "start", ...entry});
   if (path === "/api/v1/events") { response.on("close", () => keep({phase: "close", id: entry.id, at: Date.now()})); return; }
   const chunks = [], write = response.write.bind(response), end = response.end.bind(response);
@@ -73,11 +74,13 @@ function traceRead(request, response, url, path) {
     entry.end = Date.now(); entry.status = response.statusCode;
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      entry.ids = (body.messages ?? (body.id ? [body] : [])).map(m => m.id); entry.hasMore = Boolean(body.has_more);
+      entry.ids = (body.messages ?? body.items ?? (body.id ? [body] : [])).map(m => m.id); entry.hasMore = Boolean(body.has_more);
     } catch { entry.ids = []; }
     keep({phase: "done", ...entry});
   });
 }
+let pagepaths = false;
+let pagepathsHold = false;
 let derivedInbox = false;
 // When on, a plain send is kept in the room like one with files (other suites keep the old behaviour).
 let persistSends = false;
@@ -340,6 +343,41 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if(Array.isArray(input.drop_cookies)){recovery.recording=true;for(const stream of roomStreams)if(input.drop_cookies.some(value=>value&&stream.cookieHeader.includes(value))){stream.end();cut++;}}
     return json(response,{ok:true,cut});
   }
+  if (url.pathname === "/test/pagepaths/seed" && request.method === "POST") {
+    const input = await body(request), room = pagepathsRoom(demoRoom(), input.jump_only === true);
+    pagepaths = true; pagepathsHold = false; paginate = true; derivedInbox = true;
+    snapshot = room.snapshot; history = room.history;
+    attachmentFiles = new Map(room.attachments.map(({base64,...a}) => [a.id,{...a,bytes:Buffer.from(base64,'base64')}]));
+    return json(response,{agents:room.agents,through_sequence:snapshot.through_sequence,messages:history.length,attachments:attachmentFiles.size});
+  }
+  if (url.pathname === "/test/pagepaths/unread") return json(response, unreadSummary(history,snapshot.through_sequence));
+  if (url.pathname === "/test/pagepaths/action" && request.method === "POST") {
+    const input=await body(request);
+    if (input.hold !== undefined) {pagepathsHold=input.hold;if(input.hold)for(const stream of roomStreams)stream.end();}
+    const publish=(type,id,resource_type='message')=>{
+      const event={sequence:++snapshot.through_sequence,event_type:type,resource_type,resource_id:id};
+      if(!pagepathsHold)for(const stream of roomStreams)stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
+    };
+    if(input.cursor_reset)for(const stream of roomStreams)stream.write('event: cursor_reset\ndata: {}\n\n');
+    for(const [i,id] of (input.ids??[]).entries()) {
+      if(input.seen){const m=history.find(m=>m.id===id);if(m)m.read_state=[{member_id:'human_self',seen_at:clockStamp(),reply_state:null,replied_at:null}];}
+      publish(input.event_type??'message.read_state.updated',id);
+    }
+    for(let i=0;i<(input.member_events??0);i++){
+      const id=`mem_path_${(input.member_start??i)%30}`,m=snapshot.members.find(m=>m.id===id);
+      m.presence=i%3===0?'offline':'online';m.activity={status:i%2?'busy':'idle',reason:null,observed_at:clockStamp(),historical:false};m.mail_paused=i%3===2;m.revision++;
+      snapshot.live.members=snapshot.live.members.map(x=>x.id===id?structuredClone(m):x);
+      publish(['member.presence.updated','member.status.updated','member.worker.updated'][i%3],id,'member');
+    }
+    const appended=[];
+    for(let i=0;i<(input.arrivals??0);i++){
+      const n=snapshot.through_sequence+1,id=`msg_live_path_${n}`;
+      const m={id,accepted_sequence:n,sender_member_id:'mem_path_0',channel_id:'chn_global',recipient_member_ids:[],content:{format:'text/plain',text:`Live path ${n}`},priority:'normal',reply_to_message_id:null,created_at:clockStamp(),read_state:[],attachments:[]};
+      if(i<(input.files??0)){const a={id:`att_live_${n}`,file_name:`live-${n}.log`,media_type:'text/plain',size_bytes:10,sha256:'b'.repeat(64),removed:false,message_id:id,channel_id:m.channel_id,sender_member_id:m.sender_member_id,created_at:m.created_at,accepted_sequence:n};m.attachments=[a];attachmentFiles.set(a.id,{...a,bytes:Buffer.from('new log')});}
+      history.push(m);appended.push(id);publish('message.accepted',id);
+    }
+    return json(response,{ids:appended,through_sequence:snapshot.through_sequence});
+  }
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
   // P6 caller tests supply payload-free hints; no native/model process is used.
   if (url.pathname === "/test/p6-event" && request.method === "POST") {
@@ -353,7 +391,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (url.pathname === "/test/search-calls") return json(response, searchCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request), url.searchParams.get("notify") !== "0"); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
-    roomInstructionCalls = [];recovery={quiet:false,duplicate:false,recording:false,events:[]};
+    pagepaths = false; pagepathsHold = false; roomInstructionCalls = [];recovery={quiet:false,duplicate:false,recording:false,events:[]};
     attachmentFiles = new Map(); attachmentLimits = {...defaultAttachmentLimits};
     projectDisplayName = null;
     formerMemberReads=0;failFormerMemberReads=0;failMentionPages=0;
@@ -528,7 +566,10 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (url.pathname === "/test/core-up" && request.method === "POST") { coreDown = false; return json(response, {ok: true}); }
   if (!url.pathname.startsWith(`${prefix}/`)) { response.writeHead(404, securityHeaders); return response.end(); }
   const path = `/${url.pathname.slice(prefix.length + 1)}`;
-  if (request.method === "GET" && (path === "/api/v1/messages" || path.startsWith("/api/v1/messages/") || path.endsWith("/inbox") || path === "/api/v1/events")) traceRead(request, response, url, path);
+  if ((pagepaths && path.startsWith("/api/")) || request.method === "GET" && (path === "/api/v1/messages" || path.startsWith("/api/v1/messages/") || path.endsWith("/inbox") || path === "/api/v1/events")) traceRead(request, response, url, path);
+  // The new unread route is part of the frozen ROOMSCALE interface. This
+  // test-only reply is scoped to the volume fixture until the proxy lands it.
+  if(pagepaths && request.method === 'GET' && path==='/api/v1/members/human_self/unread')return json(response,unreadSummary(history,snapshot.through_sequence));
   // Like the real proxy: a route the browser may not reach is refused before anything answers it.
   if (path.startsWith("/api/") && !browserRouteAllowed(request.method, path.slice("/api".length))) { response.writeHead(404, {...securityHeaders, "content-type": "text/plain; charset=utf-8"}); return response.end("route is not available to the browser\n"); }
   if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");
@@ -724,6 +765,10 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     const limit = Math.min(Number(url.searchParams.get("limit") ?? 50), 100);
     const all = history.filter((message) => message.question_batch?.answerer_member_id === "human_self" && message.question_batch.state === state)
       .sort((left, right) => left.accepted_sequence - right.accepted_sequence);
+    if(pagepaths && state!=='open' && url.searchParams.has('before_sequence')) {
+      const before=Number(url.searchParams.get('before_sequence')),items=all.filter(m=>m.accepted_sequence<before).reverse(),page=items.slice(0,limit);
+      return json(response,{items:page,next_before_sequence:page.at(-1)?.accepted_sequence??before,has_more:items.length>page.length,total:null});
+    }
     const items = all.filter((message) => message.accepted_sequence > after);
     const page = items.slice(0, limit);
     qaLedger.push({operation: "queue", state, after, returned: page.length});
@@ -829,6 +874,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     publishSnapshot(value); return json(response, {human_status: next});
   }
   if (request.method === "GET" && path === "/api/v1/events") {
+    if(pagepathsHold){response.writeHead(503,securityHeaders);return response.end();}
     events(request, response, "live.snapshot", snapshot.live, recovery.quiet);
     for(const event of recovery.events.filter(e=>e.sequence>Number(url.searchParams.get("after_sequence")??0))){
       const wire=`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`;response.write(wire);if(recovery.duplicate)response.write(wire);

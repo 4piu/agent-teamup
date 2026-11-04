@@ -1,0 +1,61 @@
+import {expect,test} from '@playwright/test';
+import {attachmentAction,attachments,seed,start,revealWithin,marker,trace,since,historyReads,messageReads,rows,shownIDs,mock,paint,openDrawer,control} from './pagepaths-helpers';
+import {observeArrivalFrames,awaitArrivalFrames} from './arrival-frame-observer';
+
+// JUMPTO 41186bd: real browser uses committed shipping assets and the shared
+// room-API fixture. Both desktop and phone projects exercise each journey.
+test.afterEach(async({request})=>{await request.post(`${mock}/test/reset`);});
+for(const [label,n]of [['oldest',1],['50 pages',4500],['2 pages',6420]]as const){
+ test(`JUMPTO A-1 ${label}: attachment jump is three reads, parallel pages, focused within 2s`,async({page,request})=>{
+  test.setTimeout(60000);await seed(request,true);await start(page);await attachments(page);
+  // Hold the two bounded page requests until both have started. A serial
+  // implementation cannot finish the first within the reveal deadline.
+  let starts=0,release!:()=>void;const both=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/api/v1/messages?**',async route=>{
+   const q=new URL(route.request().url()).searchParams;
+   const matches=q.get('limit')==='20'&&(q.get('at_or_before_sequence')===String(100+n)||q.get('after_sequence')===String(100+n));
+   if(matches){starts++;if(starts===2)release();await Promise.race([both,new Promise(done=>setTimeout(done,2500))]);}
+   await route.continue();
+  });
+  const mark=await marker(request);
+  await revealWithin(page,attachmentAction(page,n),`msg_path_0_${n}`);
+  const reads=since(await trace(request),mark).filter(r=>r.method==='GET'&&(r.path==='/api/v1/messages'||r.path.startsWith('/api/v1/messages/')));
+  expect(reads).toHaveLength(3);expect(messageReads(reads).map(r=>r.path)).toEqual([`/api/v1/messages/msg_path_0_${n}`]);
+  const pages=historyReads(reads);expect(pages).toHaveLength(2);expect(starts,'both bounded pages started before either was released').toBe(2);
+  const older=pages.find(r=>new URLSearchParams(r.query).has('at_or_before_sequence'))!,newer=pages.find(r=>new URLSearchParams(r.query).has('after_sequence'))!;
+  expect(new URLSearchParams(older.query).get('limit')).toBe('20');expect(new URLSearchParams(newer.query).get('limit')).toBe('20');
+  expect(new URLSearchParams(older.query).get('at_or_before_sequence')).toBe(String(100+n));expect(new URLSearchParams(newer.query).get('after_sequence')).toBe(String(100+n));
+  expect(await rows(page).count()).toBeLessThanOrEqual(40);
+ });
+}
+test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gaps or duplicates',async({page,request})=>{
+ test.setTimeout(60000);await seed(request,true);const next=6601;await observeArrivalFrames(page,[`msg_live_path_${next}`]);await start(page);await attachments(page);await revealWithin(page,attachmentAction(page,1),'msg_path_0_1');
+ for(let i=0;i<3;i++){
+  const old=await shownIDs(page);const button=page.getByRole('button',{name:'Load newer messages',exact:true});await button.scrollIntoViewIfNeeded();await button.click();
+  await expect.poll(()=>rows(page).count()).toBeGreaterThan(old.length);
+  const ids=await shownIDs(page);const numbers=ids.map(id=>Number(id.split('_').at(-1)));expect(new Set(ids).size).toBe(ids.length);expect(numbers).toEqual(Array.from({length:numbers.length},(_,j)=>numbers[0]+j));expect(ids.slice(0,old.length)).toEqual(old);
+ }
+ await page.getByRole('button',{name:/^Jump to latest/}).click();await expect(page.locator('[data-message-id="msg_path_0_6500"]')).toBeVisible();
+ await control(request,{arrivals:1});await awaitArrivalFrames(page,[`msg_live_path_${next}`]);
+});
+test('JUMPTO A-3 first unread 2000 messages back is centred and focused without changing its badge until Seen',async({page,request})=>{
+ test.setTimeout(60000);await seed(request,true);
+ // Mark a target and two neighbours unread, all far from the initially shown latest.
+ for(const n of[4500,4501,4502])await request.post(`${mock}/test/update-read-state`,{data:{id:`msg_path_0_${n}`,read_state:[{member_id:'human_self',seen_at:null,reply_state:null,replied_at:null}]}});
+ await page.route('**/inbox:seen',route=>route.fulfill({status:200,contentType:'application/json',body:'{}'}));
+ await start(page);await openDrawer(page);const action=page.getByRole('button',{name:/^Jump to first unread in # global: 3 unread messages/});await expect(action).toBeVisible();
+ await revealWithin(page,action,'msg_path_0_4500');await openDrawer(page);await expect(action).toBeVisible();
+ const geometry=await page.evaluate(()=>{const a=document.querySelector('[data-message-id="msg_path_0_4500"]')!.getBoundingClientRect(),b=document.querySelector('#message-scroller')!.getBoundingClientRect();return {delta:Math.abs(a.top+a.height/2-b.top-b.height/2),height:b.height};});expect(geometry.delta).toBeLessThan(geometry.height*.25);
+});
+test('JUMPTO A-4 target 404 and page 500 leave the original window intact with visible refusal',async({page,request})=>{
+ test.setTimeout(60000);await seed(request,true);await start(page);const before=await shownIDs(page);await attachments(page);
+ await page.route('**/api/v1/messages/msg_path_0_1',r=>r.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:{code:'not_found',message:'No such message.'}})}));
+ await attachmentAction(page,1).click();await expect(page.getByRole('alert').filter({hasText:"This message isn't available."})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
+ await page.unroute('**/api/v1/messages/msg_path_0_1');
+ await page.route('**/api/v1/messages?**',r=>new URL(r.request().url()).searchParams.has('at_or_before_sequence')?r.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:{code:'internal',message:'Injected history failure.'}})}):r.continue());
+ await attachmentAction(page,1).click();await expect(page.getByRole('alert').filter({hasText:/Injected history failure|couldn't|failed|return/i})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
+});
+test('JUMPTO A-5 a target already shown reveals with zero room reads',async({page,request})=>{
+ await seed(request,true);await start(page);await attachments(page);const mark=await marker(request);await revealWithin(page,attachmentAction(page,6500),'msg_path_0_6500');await paint(page);
+ expect(since(await trace(request),mark).filter(r=>r.method==='GET'&&r.path.startsWith('/api/')&&r.path!=='/api/v1/events')).toEqual([]);
+});
