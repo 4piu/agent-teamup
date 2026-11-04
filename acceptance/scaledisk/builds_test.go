@@ -32,7 +32,7 @@ func (f *fixture) cloneSource() string {
 // every install --from yields a new build of each.
 func (f *fixture) changePlugins(src, tag string) {
 	f.t.Helper()
-	for _, p := range []string{"session-manager"} {
+	for _, p := range a19Plugins() {
 		path := filepath.Join(src, "plugins", p, "THIRD_PARTY_NOTICES.txt")
 		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
@@ -53,13 +53,31 @@ func (f *fixture) changePlugins(src, tag string) {
 
 func (f *fixture) installPlugins(src string) {
 	f.t.Helper()
-	cmd := exec.Command(f.entry(), "install", "--from", src, "--plugin", "session-manager")
+	cmd := exec.Command(f.entry(), append([]string{"install", "--from", src}, pluginFlags()...)...)
 	cmd.Dir = f.project
 	cmd.Env = append(append([]string{}, f.env...), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "CGO_ENABLED=0",
 		"GOMODCACHE="+goEnvValue("GOMODCACHE"), "GOCACHE="+goEnvValue("GOCACHE"), "GOROOT="+goEnvValue("GOROOT"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		f.t.Fatalf("fixture precondition: install --from: %v\n%s", err, out)
 	}
+}
+
+// a19Plugins is the plugin set the install cases change: session-manager by
+// default; SD_A19_PLUGINS="session-manager,webui" adds the Web UI plugin, whose
+// install runs npm ci and npm run build.
+func a19Plugins() []string {
+	if v := os.Getenv("SD_A19_PLUGINS"); v != "" {
+		return strings.Split(v, ",")
+	}
+	return []string{"session-manager"}
+}
+
+func pluginFlags() []string {
+	var out []string
+	for _, p := range a19Plugins() {
+		out = append(out, "--plugin", p)
+	}
+	return out
 }
 
 func goEnvValue(name string) string {
