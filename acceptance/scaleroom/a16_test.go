@@ -263,9 +263,24 @@ func TestA16MigrationRehearsal(t *testing.T) {
 	if by.Status != http.StatusOK || !strings.Contains(by.text(), `"id":"msg_`) {
 		t.Errorf("history by recipient: %d", by.Status)
 	}
-	// the first pruning pass
-	time.Sleep(20 * time.Second)
-	t.Logf("events: %d before, %d now; floor %d", evBefore, f.dbQueryInt(`SELECT count(*) FROM durable_events`), f.floor())
+	// the first pruning pass: no event older than 7 days + 1 hour remains, except
+	// each service's newest service.runtime.updated (SCALEFLOOR B-1)
+	cutoff := time.Now().Add(-(7*24 + 1) * time.Hour).UnixMicro()
+	oldEvents := func() int64 {
+		return f.dbQueryInt(`SELECT count(*) FROM durable_events e WHERE e.committed_at_us < ? AND NOT (e.event_type='service.runtime.updated' AND e.sequence = (SELECT max(sequence) FROM durable_events x WHERE x.event_type='service.runtime.updated' AND x.affected_entity_id = e.affected_entity_id))`, cutoff)
+	}
+	oldBefore := int64(0)
+	{
+		pdb, perr := sql.Open("sqlite", "file:"+pre+"?mode=ro")
+		if perr == nil {
+			_ = pdb.QueryRow(`SELECT count(*) FROM durable_events e WHERE e.committed_at_us < ? AND NOT (e.event_type='service.runtime.updated' AND e.sequence = (SELECT max(sequence) FROM durable_events x WHERE x.event_type='service.runtime.updated' AND x.affected_entity_id = e.affected_entity_id))`, cutoff).Scan(&oldBefore)
+			pdb.Close()
+		}
+	}
+	passStarted := time.Now()
+	f.waitFor(2*time.Minute, func() bool { return oldEvents() == 0 }, "the first pruning pass leaves no event older than 7 days + 1 hour")
+	t.Logf("first pass: %d old events in the snapshot, %d now (pass took about %s)", oldBefore, oldEvents(), time.Since(passStarted).Round(time.Second))
+	t.Logf("events: %d before, %d now; floor %d (started at %d)", evBefore, f.dbQueryInt(`SELECT count(*) FROM durable_events`), f.floor(), floorBefore)
 	if g := f.do(http.MethodGet, "/v1/messages/"+sent.Message.ID, op, nil); g.Status != http.StatusOK {
 		t.Errorf("the new request after the first pass: %d", g.Status)
 	}
