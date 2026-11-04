@@ -194,16 +194,18 @@ type statusOutput struct {
 	NativeSubject  string `json:"native_subject,omitempty"`
 }
 
-func (connector *Connector) status(ctx context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
+func (connector *Connector) status(ctx context.Context, request *mcp.CallToolRequest, input statusInput) (*mcp.CallToolResult, any, error) {
+	return connectorchat.RunStatus(ctx, func(ctx context.Context, bound *connectorchat.StatusBound) (*mcp.CallToolResult, any, error) {
+		return connector.statusCall(ctx, bound, request, input)
+	})
+}
+
+func (connector *Connector) statusCall(ctx context.Context, bound *connectorchat.StatusBound, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
 	trusted, err := trustedThreadID(request)
 	if err != nil {
 		return nil, nil, err
 	}
 	room, err := connector.bindTrusted(trusted)
-	if err != nil {
-		return nil, nil, err
-	}
-	ctx, presentation, err := connector.boundReceiptPresentation(ctx, request, room)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -213,6 +215,11 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 			return nil, nil, err
 		}
 		connected = connectedRoom.isConnected()
+	}
+	bound.Reads()
+	ctx, presentation, err := connector.boundReceiptPresentation(ctx, request, room)
+	if err != nil {
+		return nil, nil, err
 	}
 	attachment := room.Attachment()
 	connector.markOnboarded()

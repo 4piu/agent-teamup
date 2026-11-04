@@ -17,10 +17,10 @@ func (router *byocRouter) projectSettings(ctx context.Context) (settings.Setting
 }
 
 func (router *byocRouter) receipt(ctx context.Context, request *mcp.CallToolRequest, effect func(context.Context, pushRoom) (map[string]any, error)) (*mcp.CallToolResult, any, error) {
-	return router.receiptWithProblems(ctx, request, effect, false)
+	return router.receiptWithProblems(ctx, request, effect, false, nil)
 }
 
-func (router *byocRouter) receiptWithProblems(ctx context.Context, request *mcp.CallToolRequest, effect func(context.Context, pushRoom) (map[string]any, error), problems bool) (*mcp.CallToolResult, any, error) {
+func (router *byocRouter) receiptWithProblems(ctx context.Context, request *mcp.CallToolRequest, effect func(context.Context, pushRoom) (map[string]any, error), problems bool, bound *connectorchat.StatusBound) (*mcp.CallToolResult, any, error) {
 	ctx, slot, finish, err := router.begin(ctx, request)
 	if err != nil {
 		return nil, nil, err
@@ -30,6 +30,12 @@ func (router *byocRouter) receiptWithProblems(ctx context.Context, request *mcp.
 	var room pushRoom
 	value, err := router.callInSlot(ctx, slot, true, "", func(ctx context.Context, captured pushRoom) (map[string]any, error) {
 		room = captured
+		if bound != nil {
+			// The status call's connection wait ends here; its room reads share
+			// one budget from now on.
+			_ = captured.ensureConnected(ctx)
+			bound.Reads()
+		}
 		policy, settingsErr := router.projectSettings(ctx)
 		if source, ok := room.(interface {
 			PresentationSettings(context.Context) (settings.Settings, error)

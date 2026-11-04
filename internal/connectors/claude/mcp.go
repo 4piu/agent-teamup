@@ -312,7 +312,13 @@ type statusOutput struct {
 	Member         map[string]any `json:"member,omitempty"`
 }
 
-func (connector *Connector) status(ctx context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
+func (connector *Connector) status(ctx context.Context, request *mcp.CallToolRequest, input statusInput) (*mcp.CallToolResult, any, error) {
+	return connectorchat.RunStatus(ctx, func(ctx context.Context, bound *connectorchat.StatusBound) (*mcp.CallToolResult, any, error) {
+		return connector.statusCall(ctx, bound, request, input)
+	})
+}
+
+func (connector *Connector) statusCall(ctx context.Context, bound *connectorchat.StatusBound, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
 	room, err := connector.boundRoom()
 	if connector.byoc {
 		room, err = connector.roomForTool()
@@ -324,6 +330,7 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 		return connector.receiptResult(ctx, request, nil, statusOutput{Attached: false})
 	}
 	_ = room.EnsureConnected(ctx)
+	bound.Reads()
 	attachment := room.Attachment()
 	ctx, resolveSettings := connectorchat.BindOperationSettings(ctx, room)
 	snapshot, snapshotErr := room.Snapshot(ctx)

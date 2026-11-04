@@ -946,14 +946,20 @@ func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest
 	return output, value, nil
 }
 
-func (router *byocRouter) status(ctx context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
+func (router *byocRouter) status(ctx context.Context, request *mcp.CallToolRequest, input statusInput) (*mcp.CallToolResult, any, error) {
+	return connectorchat.RunStatus(ctx, func(ctx context.Context, bound *connectorchat.StatusBound) (*mcp.CallToolResult, any, error) {
+		return router.statusCall(ctx, bound, request, input)
+	})
+}
+
+func (router *byocRouter) statusCall(ctx context.Context, bound *connectorchat.StatusBound, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
 	return router.receiptWithProblems(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
 		if err := room.ensureConnected(ctx); err != nil {
 			return nil, err
 		}
 		attachment := room.Attachment()
 		return map[string]any{"attached": true, "connected": room.isConnected(), "member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch, "native_subject": attachment.NativeSubject}, nil
-	}, true)
+	}, true, bound)
 }
 
 func (router *byocRouter) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.SnapshotRequest) (*mcp.CallToolResult, any, error) {
