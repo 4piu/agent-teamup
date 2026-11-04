@@ -572,8 +572,8 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   const path = `/${url.pathname.slice(prefix.length + 1)}`;
   if ((pagepaths && path.startsWith("/api/")) || request.method === "GET" && (path === "/api/v1/messages" || path.startsWith("/api/v1/messages/") || path.endsWith("/inbox") || path === "/api/v1/events")) traceRead(request, response, url, path);
   // The new unread route is part of the frozen ROOMSCALE interface. This
-  // test-only reply is scoped to the volume fixture until the proxy lands it.
-  if(pagepaths && request.method === 'GET' && path==='/api/v1/members/human_self/unread')return json(response,unreadSummary(history,snapshot.through_sequence));
+  // test-only reply models the frozen interface until the proxy lands it.
+  if(request.method === 'GET' && path==='/api/v1/members/human_self/unread')return json(response,unreadSummary(history,snapshot.through_sequence));
   // Like the real proxy: a route the browser may not reach is refused before anything answers it.
   if (path.startsWith("/api/") && !browserRouteAllowed(request.method, path.slice("/api".length))) { response.writeHead(404, {...securityHeaders, "content-type": "text/plain; charset=utf-8"}); return response.end("route is not available to the browser\n"); }
   if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");

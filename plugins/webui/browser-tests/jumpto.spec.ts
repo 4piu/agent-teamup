@@ -43,7 +43,7 @@ test('JUMPTO A-3 first unread 2000 messages back is centred and focused without 
  // Mark a target and two neighbours unread, all far from the initially shown latest.
  for(const n of[4500,4501,4502])await request.post(`${mock}/test/update-read-state`,{data:{id:`msg_path_0_${n}`,read_state:[{member_id:'human_self',seen_at:null,reply_state:null,replied_at:null}]}});
  let releaseSeen!:()=>void;const seenGate=new Promise<void>(resolve=>{releaseSeen=resolve;});
- await page.route('**/inbox:seen',async route=>{await seenGate;try{await route.continue();}catch{/* Page teardown may close a held request. */}});
+ await page.route(url=>url.pathname.endsWith('/inbox:seen'),async route=>{await seenGate;try{await route.continue();}catch{/* Page teardown may close a held request. */}});
  try{
  await start(page);await openDrawer(page);const action=page.getByRole('button',{name:/^Jump to first unread in # global: 3 unread messages/});await expect(action).toBeVisible();
  await revealWithin(page,action,'msg_path_0_4500');await openDrawer(page);await expect(action).toBeVisible();
@@ -52,9 +52,9 @@ test('JUMPTO A-3 first unread 2000 messages back is centred and focused without 
 });
 test('JUMPTO A-4 target 404 and page 500 leave the original window intact with visible refusal',async({page,request})=>{
  test.setTimeout(60000);await seed(request,true);await start(page);const before=await shownIDs(page);await attachments(page);
- await page.route('**/api/v1/messages/msg_path_0_1',r=>r.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:{code:'not_found',message:'No such message.'}})}));
+ await page.route('**/api/v1/messages/msg_path_0_1?**',r=>r.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:{code:'not_found',message:'No such message.'}})}));
  await attachmentAction(page,1).click();await expect(page.getByRole('alert').filter({hasText:"This message isn't available."})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
- await page.unroute('**/api/v1/messages/msg_path_0_1');
+ await page.unroute('**/api/v1/messages/msg_path_0_1?**');
  await page.route('**/api/v1/messages?**',r=>new URL(r.request().url()).searchParams.has('at_or_before_sequence')?r.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:{code:'internal',message:'Injected history failure.'}})}):r.continue());
  await attachmentAction(page,1).click();await expect(page.getByRole('alert').filter({hasText:"The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
 });

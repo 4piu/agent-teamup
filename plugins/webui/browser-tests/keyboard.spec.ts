@@ -119,12 +119,14 @@ test("native Tab focus leaves the in-flow unread bar in place, before deferred s
 
 test("landscape focus keeps the captured unread action in place even after the live badge clears", async ({page, request}, info) => {
   await page.setViewportSize({width: 640, height: 360});
-  // b3758db: capture the same initial inbox as the page, before presentation Seen.
-  const inbox = await (await request.get(`${mock}/test/room/api/v1/members/human_self/inbox?after_sequence=0&limit=100`)).json();
+  // P-2: capture the same initial unread summary as the page, before presentation Seen.
+  const unread = await (await request.get(`${mock}/test/room/api/v1/members/human_self/unread`)).json();
+  const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global`)).json()).messages;
+  const unseenIDs = history.filter((m: {id:string;read_state:Array<{member_id:string;seen_at:string|null}>})=>m.read_state.some(r=>r.member_id==='human_self'&&r.seen_at===null)).map((m:{id:string})=>m.id);
   watchSeen(page);
   await loadDemo(page);
   await settleSeen(page);
-  const earliest = [...inbox.messages].filter(item => item.channel_id === "chn_global").sort((a, b) => a.accepted_sequence - b.accepted_sequence)[0];
+  const earliest = {id: unread.channels.find((c:{channel_id:string})=>c.channel_id==="chn_global").first_unread_message_id};
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   await expect(banner).toBeVisible(); const count = await banner.textContent();
   const target = page.locator(`#message-scroller li[data-message-id="${earliest.id}"]`);
@@ -133,7 +135,7 @@ test("landscape focus keeps the captured unread action in place even after the l
   const divider = target.getByText("New messages", {exact: true});
   await expect(divider).toHaveCount(1);
   // Another viewer sends Seen: the mock lowers its inbox totals and emits read-state events.
-  const seen = await request.post(`${mock}/test/room/api/v1/members/human_self/inbox:seen`, {data:{ids:inbox.messages.map((message:{id:string})=>message.id)}});
+  const seen = await request.post(`${mock}/test/room/api/v1/members/human_self/inbox:seen`, {data:{ids:unseenIDs}});
   expect(seen.ok()).toBe(true);
   expect((await seen.json()).items.every((item:{state:string})=>item.state==="seen")).toBe(true);
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
