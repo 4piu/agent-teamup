@@ -822,3 +822,6 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
   .mobile-actions .icon-button { min-width: 2.75rem; min-height: 2.75rem; }
 }
 .ui-sheet .ui-button[aria-label="Close"] { min-width: 2.75rem; min-height: 2.75rem; }
+
+/* Storage diagnostics stays inside the Settings panel at phone widths. */
+.storage-notice { min-width: 0; overflow-wrap: anywhere; }

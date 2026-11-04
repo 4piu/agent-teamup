@@ -1,11 +1,17 @@
 import type { PluginStatus } from "./types";
 import type { RoomTransport } from "./transport";
 import { failureText, OwnWording } from "./failure";
+export interface StorageDiagnostics {
+    attachments_bytes: number;
+    attachments_warn_bytes: number;
+}
 export interface RuntimeView {
     open: boolean;
     loading: boolean;
     loaded: boolean;
     error?: string;
+    storage?: StorageDiagnostics;
+    storageError?: string;
     plugins: PluginStatus[];
     pluginPending: Record<string, string>;
 }
@@ -16,6 +22,7 @@ export class RuntimeController {
     private generation = 0;
     private request = 0;
     private holders = 0;
+    private storageHolders = 0;
     private stopped = false;
     private timer?: number;
     constructor(private readonly transport: RoomTransport) { }
@@ -26,26 +33,46 @@ export class RuntimeController {
     close() { ++this.generation; if (this.timer !== undefined)
         this.transport.cancelLater(this.timer); this.timer = undefined; this.patch({ open: false }); }
     stop() { this.stopped = true; this.close(); }
-    retain() { if (this.holders++ === 0)
-        void this.open(); let released = false; return () => { if (released)
-        return; released = true; if (--this.holders === 0)
-        this.close(); }; }
+    retain(storage = false) {
+        if (storage) this.storageHolders++;
+        if (this.holders++ === 0) void this.open();
+        else if (storage && this.storageHolders === 1) void this.refresh();
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            if (storage) this.storageHolders--;
+            if (--this.holders === 0) this.close();
+        };
+    }
     async refresh() {
-        if (!this.state.open || this.stopped)
-            return;
+        if (!this.state.open || this.stopped) return;
         const generation = this.generation, request = ++this.request;
-        this.patch({ loading: true, error: undefined });
-        try {
-            const result = await this.transport.fetchJSON<{
-                plugins: PluginStatus[];
-            }>("/api/v1/plugins");
-            if (generation === this.generation && request === this.request && !this.stopped)
-                this.patch({ plugins: result.plugins, loading: false, loaded: true });
+        const readStorage = this.storageHolders > 0;
+        this.patch({ loading: true, error: undefined, storageError: undefined });
+        const [plugins, storage] = await Promise.allSettled([
+            this.transport.fetchJSON<{plugins: PluginStatus[]}>("/api/v1/plugins"),
+            readStorage ? this.readStorage() : Promise.resolve(undefined)
+        ]);
+        if (generation !== this.generation || request !== this.request || this.stopped) return;
+        const next: Partial<RuntimeView> = {loading: false};
+        if (plugins.status === "fulfilled") {
+            next.plugins = plugins.value.plugins;
+            next.loaded = true;
+        } else next.error = failureText(plugins.reason);
+        if (readStorage && this.storageHolders > 0) {
+            if (storage.status === "fulfilled") next.storage = storage.value;
+            else { next.storage = undefined; next.storageError = failureText(storage.reason); }
         }
-        catch (error) {
-            if (generation === this.generation && request === this.request && !this.stopped)
-                this.patch({ loading: false, error: failureText(error) });
+        this.patch(next);
+    }
+    private async readStorage(): Promise<StorageDiagnostics> {
+        const value = await this.transport.fetchJSON<StorageDiagnostics>("/api/v1/diagnostics/storage");
+        if (!value || !Number.isInteger(value.attachments_bytes) || value.attachments_bytes < 0 ||
+            !Number.isSafeInteger(value.attachments_warn_bytes) || value.attachments_warn_bytes < 1048576) {
+            throw new Error("The room returned invalid storage diagnostics.");
         }
+        return value;
     }
     async pluginEnable(plugin: PluginStatus): Promise<void> {
         if (plugin.component_kind === "client")

@@ -5,9 +5,10 @@ import type {RuntimeView} from "./runtime";
 import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
-import {Button, Dialog, Input, Select, TruncatedText} from "./ui";
+import {Alert, Button, Dialog, Input, Select, TruncatedText} from "./ui";
 import {formatTime} from "./time-format";
 import {failureText} from "./failure";
+import {attachmentBytes} from "./bytes";
 
 /** Settings retains plugin administration and diagnostics; worker commands belong to the member controls. */
 type SettingsTab = "webui" | "access" | "attachments" | "plugins" | "diagnostics";
@@ -77,13 +78,17 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   const allowed = Boolean(snapshot && roomPermissions(snapshot).pluginAdministration);
   useEffect(() => controller.runtime.subscribe(setRuntime), [controller]);
   useEffect(() => controller.subscribe(setRoom), [controller]);
-  useEffect(() => allowed ? controller.runtime.retain() : undefined, [controller, allowed]);
+  useEffect(() => allowed ? controller.runtime.retain(part === "diagnostics") : undefined, [controller, allowed, part]);
   if (!snapshot || !allowed) return null;
   if (part === "plugins") return <>
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
     <PluginList runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error} />
   </>;
-  return <div className="diagnostics">{runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
+  return <div className="diagnostics">
+    {runtime.storageError ? <Alert tone="error" title={runtime.storageError} className="storage-notice" />
+      : runtime.storage && runtime.storage.attachments_bytes > runtime.storage.attachments_warn_bytes
+        && <Alert tone="warning" title={`Attachments use ${attachmentBytes(runtime.storage.attachments_bytes)}. Nothing is removed automatically.`} className="storage-notice" />}
+    {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
     <div className="runtime-toolbar"><Button variant="ghost" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>Refresh runtime</Button></div>
     <section aria-labelledby="plugins-heading"><h3 id="plugins-heading">Plugins</h3>{runtime.plugins.map(plugin=><PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error}/>)}</section>
   </div>;
