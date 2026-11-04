@@ -24,7 +24,6 @@ import (
 // 42938c9. Existing real-core harness only; no Copilot app, SDK or model.
 const p4eSubject = "44444444-4444-4444-8444-444444444444"
 const p4eOldVersion = "The Teamup extension for Copilot is out of date. Run `teamup-core connector copilot install` in this project again."
-const p4eCapacity = "Copilot accepts at most 196608 bytes per batch; batches are split to fit."
 
 type p4ePeer struct {
 	t       *testing.T
@@ -426,22 +425,17 @@ func TestP4eOwnCapacityAndRoute(t *testing.T) {
 		}
 	}
 	r.quiet(2500 * time.Millisecond)
+	// LANDWHOLE: the split diagnostic ("accepts at most <n> bytes per batch; batches
+	// are split to fit.") no longer exists, so it is asserted absent from the
+	// connector log, stderr and status instead of present.
 	file := filepath.Join(r.path, ".teamup", "logs", "connectors", r.member+".log")
-	end := time.Now().Add(5 * time.Second)
-	for {
-		log, _ := os.ReadFile(file)
-		if strings.Contains(string(log), p4eCapacity) && strings.Contains(r.p.stderr.snapshot(), p4eCapacity) {
-			break
-		}
-		if time.Now().After(end) {
-			t.Fatalf("exact capacity diagnostic missing from file/stderr: file=%q stderr=%q", log, r.p.stderr.snapshot())
-		}
-		time.Sleep(30 * time.Millisecond)
+	log, _ := os.ReadFile(file)
+	if strings.Contains(string(log), "accepts at most") || strings.Contains(r.p.stderr.snapshot(), "accepts at most") {
+		t.Errorf("the split diagnostic no longer exists: file=%q stderr=%q", log, r.p.stderr.snapshot())
 	}
 	status := r.p.call("chat.status", map[string]any{})
-	text := string(status.Payload)
-	if !strings.Contains(text, p4eCapacity) {
-		t.Errorf("status lacks exact capacity diagnostic: %s", text)
+	if text := string(status.Payload); strings.Contains(text, "accepts at most") {
+		t.Errorf("status carries the removed split diagnostic: %s", text)
 	}
 	ev := copilot.Evidence()
 	found := false
