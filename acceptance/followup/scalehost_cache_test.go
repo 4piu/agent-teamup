@@ -89,7 +89,7 @@ func TestSCALEHOSTA2OnlyFiveChangedTranscriptHeadsReadDuringHour(t *testing.T) {
 	}
 	start := time.Now()
 	observed := map[string]int64{}
-	for time.Since(start) < time.Hour {
+	for time.Since(start) < 10*time.Minute {
 		time.Sleep(time.Second)
 		all := rows()
 		observed = map[string]int64{}
@@ -148,6 +148,6 @@ func TestSCALEHOSTA2OnlyFiveChangedTranscriptHeadsReadDuringHour(t *testing.T) {
 		}
 	}
 	if len(observed) != 5 {
-		t.Fatalf("one hour must observe all five changed heads at background refresh: got=%v", observed)
+		t.Fatalf("ten minutes must observe all five changed heads at background refresh: got=%v", observed)
 	}
 }

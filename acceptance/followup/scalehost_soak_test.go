@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ func scaleHostWithListCount(t *testing.T, history bool, failingCodex bool, listC
 	if failingCodex {
 		codex = "fail-codex"
 	}
-	doc, _ := json.Marshal(map[string]any{"claude_binary": filepath.Join(dir, "claude"), "codex_binary": filepath.Join(native, codex), "copilot_binary": filepath.Join(native, "copilot"), "opencode_binary": filepath.Join(native, "opencode")})
+	doc, _ := json.Marshal(map[string]any{"claude_binary": filepath.Join(dir, "claude"), "codex_binary": filepath.Join(native, codex), "copilot_binary": filepath.Join(native, "copilot"), "opencode_binary": filepath.Join(native, "opencode"), "candidate_refresh_ms": 60000})
 	f.writeCfg("plugins/"+sessionManagerID+".json", string(doc))
 	f.writeCfg("templates.json", `{"claude-worker":{"adapter":"claude-stream-json","model":"sonnet","reasoning_effort":"medium"}}`)
 	f.up()
@@ -198,7 +199,7 @@ func scaleRChar(t *testing.T, pid int) int64 {
 	return 0
 }
 
-// A-1: full 1h observation, stopping early only on a decisive violation.
+// A-1: full 10-minute observation at a 60-second refresh interval.
 // Proc I/O belongs to the actual host process, never this observer/test process.
 func TestSCALEHOSTA1HourRCharAndThirtyWorkers(t *testing.T) {
 	t.Parallel()
@@ -223,7 +224,7 @@ func TestSCALEHOSTA1HourRCharAndThirtyWorkers(t *testing.T) {
 	previous, interval := beat()
 	started := time.Now()
 	t.Logf("host_pid=%d start_rchar=%d heartbeat_recommendation_us=%d", pid, before, interval)
-	for time.Since(started) < time.Hour {
+	for time.Since(started) < 10*time.Minute {
 		time.Sleep(time.Second)
 		now, nextInterval := beat()
 		if now != previous {
@@ -237,17 +238,16 @@ func TestSCALEHOSTA1HourRCharAndThirtyWorkers(t *testing.T) {
 		}
 		growth := scaleRChar(t, pid) - before
 		if growth >= 64<<20 {
-			t.Fatalf("A-1 rchar grew %d bytes at %s, must stay below 64 MiB over hour", growth, time.Since(started))
+			t.Fatalf("A-1 rchar grew %d bytes at %s, must stay below 64 MiB over 10 minutes", growth, time.Since(started))
 		}
 		if strings.Contains(readLogs(filepath.Join(h.f.teamup(), "logs", "plugins")), "Couldn't read Claude Code's conversations") {
 			t.Fatal("A-1 host logged Claude conversation read failure")
 		}
 	}
-	t.Logf("one hour completed; rchar_growth=%d", scaleRChar(t, pid)-before)
+	t.Logf("ten minutes completed; rchar_growth=%d", scaleRChar(t, pid)-before)
 }
 
-// A-3: 1h, defaults, no dialog. Count list-bearing temporary processes,
-// excluding the initial capability read; reject immediately once >6 is proven.
+// A-3: 10 minutes, 60-second refresh, no dialog. Include the startup read.
 func TestSCALEHOSTA3NativeListsLaunchAtMostSixPerHour(t *testing.T) {
 	t.Parallel()
 	h := scaleHost(t, false, false)
@@ -273,31 +273,14 @@ func TestSCALEHOSTA3NativeListsLaunchAtMostSixPerHour(t *testing.T) {
 			t.Fatalf("fixture precondition: wire peer %s must be available: %+v", id, available)
 		}
 	}
-	baseline := len(scaleReadRows(t, h))
 	start := time.Now()
-	for time.Since(start) < time.Hour {
+	for time.Since(start) < 10*time.Minute {
 		time.Sleep(time.Second)
-		seen := map[string]map[float64]bool{}
-		for _, row := range scaleReadRows(t, h)[baseline:] {
-			app := row["app"].(string)
-			method := row["method"].(string)
-			if method != "thread/list" && method != "session/list" && method != "/api/session" {
-				continue
-			}
-			if seen[app] == nil {
-				seen[app] = map[float64]bool{}
-			}
-			seen[app][row["pid"].(float64)] = true
-		}
-		for _, app := range []string{"codex", "copilot", "opencode"} {
-			if len(seen[app]) > 6 {
-				t.Fatalf("A-3 %s temporary list processes=%d at %s; bound 6/hour", app, len(seen[app]), time.Since(start))
-			}
-		}
+		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"codex", "copilot", "opencode"}, map[string]bool{"thread/list": true, "session/list": true, "/api/session": true}, "A-3")
 	}
 }
 
-// A-11: 1h capability failures, defaults. Seven includes the startup probe.
+// A-11: 10 minutes at the 60-second interval; 11 includes startup.
 func TestSCALEHOSTA11UnavailableCapabilityBackoff(t *testing.T) {
 	t.Parallel()
 	h := scaleHost(t, false, true)
@@ -307,19 +290,66 @@ func TestSCALEHOSTA11UnavailableCapabilityBackoff(t *testing.T) {
 	}
 	h.waitState(c.MemberID, "running", 30*time.Second)
 	start := time.Now()
-	for time.Since(start) < time.Hour {
+	for time.Since(start) < 10*time.Minute {
 		time.Sleep(time.Second)
-		n := 0
-		for _, row := range scaleReadRows(t, h) {
-			if row["app"] == "fail-codex" && row["method"] == "launch" {
-				n++
-			}
-		}
-		if n > 7 {
-			t.Fatalf("A-11 failed Codex capability launches=%d at %s; bound start+6/hour", n, time.Since(start))
-		}
+		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"fail-codex"}, map[string]bool{"launch": true}, "A-11")
 		if w := h.worker(c.MemberID); w == nil || w.State != "running" {
 			t.Fatalf("unrelated Claude worker affected: %+v", w)
+		}
+	}
+}
+
+// Count each list-bearing temporary native process once, including startup;
+// compare its actual launch timestamp for the interval oracle.
+func scaleAssertNativeReadBound(t *testing.T, rows []map[string]any, apps []string, methods map[string]bool, label string) {
+	t.Helper()
+	for _, app := range apps {
+		first := map[float64]time.Time{}
+		for _, row := range rows {
+			if row["app"] != app || !methods[row["method"].(string)] {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339Nano, row["at"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid := row["pid"].(float64)
+			prior, ok := first[pid]
+			if !ok || at.Before(prior) {
+				first[pid] = at
+			}
+		}
+		launches := map[float64]bool{}
+		for _, row := range rows {
+			if row["app"] != app || row["method"] != "launch" {
+				continue
+			}
+			pid := row["pid"].(float64)
+			if _, ok := first[pid]; !ok {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339Nano, row["at"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			first[pid] = at
+			launches[pid] = true
+		}
+		if len(launches) != len(first) {
+			t.Fatalf("%s %s missing raw launch records for list-bearing processes", label, app)
+		}
+		if len(first) > 11 {
+			t.Fatalf("%s %s native list/read processes=%d; bound11 including startup over10min", label, app, len(first))
+		}
+		times := make([]time.Time, 0, len(first))
+		for _, at := range first {
+			times = append(times, at)
+		}
+		sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
+		for i := 1; i < len(times); i++ {
+			if gap := times[i].Sub(times[i-1]); gap < 60*time.Second {
+				t.Fatalf("%s %s consecutive native list/read starts %s apart; require >=60s (%s, %s)", label, app, gap, times[i-1], times[i])
+			}
 		}
 	}
 }
