@@ -318,6 +318,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members/{member_id}/messages", server.authenticated(server.listOwnMessages))
 	mux.HandleFunc("GET /v1/members/{member_id}/messages:summary", server.authenticated(server.getOwnMessagesSummary))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
+	mux.HandleFunc("GET /v1/members/{member_id}/unread", server.authenticated(server.getUnread))
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen", server.authenticatedFinishNoQuery(server.markInboxSeen))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
 	mux.HandleFunc("GET /v1/diagnostics/storage", server.authenticatedNoQuery(server.storageDiagnostics))
@@ -360,7 +361,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
 		"/v1/members/{member_id}/queue:clear",
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",
-		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
+		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor", "/v1/members/{member_id}/unread",
 		"/v1/members/{member_id}/client-record", "/v1/members/{member_id}/messages", "/v1/members/{member_id}/messages:summary",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/human-status", "/v1/events",
 		"/v1/attachments", "/v1/attachments/{attachment_id}",

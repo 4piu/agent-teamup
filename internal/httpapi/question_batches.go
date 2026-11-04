@@ -90,11 +90,15 @@ func (server *Server) listQuestionBatches(writer http.ResponseWriter, request *h
 	if !ok {
 		return
 	}
-	if err := validateQuery(request, "state", "after_sequence", "limit"); err != nil {
+	if err := validateQuery(request, "state", "after_sequence", "before_sequence", "limit"); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
 	query := request.URL.Query()
+	if query.Has("after_sequence") && query.Has("before_sequence") {
+		writeError(writer, invalidRequest(errors.New("Use after_sequence or before_sequence, not both.")))
+		return
+	}
 	filter := chat.QuestionBatchFilter{Viewer: viewerFromSession(snapshot), AnswererMemberID: memberID, State: query.Get("state")}
 	if value := query.Get("after_sequence"); value != "" {
 		parsed, err := strconv.ParseInt(value, 10, 64)
@@ -103,6 +107,14 @@ func (server *Server) listQuestionBatches(writer http.ResponseWriter, request *h
 			return
 		}
 		filter.AfterSequence = parsed
+	}
+	if value := query.Get("before_sequence"); value != "" {
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || parsed < 1 {
+			writeError(writer, invalidRequest(errors.New("before_sequence must be an integer of at least 1")))
+			return
+		}
+		filter.BeforeSequence = parsed
 	}
 	if value := query.Get("limit"); value != "" {
 		parsed, err := strconv.Atoi(value)
@@ -121,6 +133,10 @@ func (server *Server) listQuestionBatches(writer http.ResponseWriter, request *h
 	for _, item := range page.Items {
 		items = append(items, messageToDocument(item))
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"items": items, "next_after_sequence": page.NextAfterSequence,
-		"has_more": page.HasMore, "total": page.Total})
+	body := map[string]any{"items": items, "next_after_sequence": page.NextAfterSequence,
+		"has_more": page.HasMore, "total": page.Total}
+	if filter.BeforeSequence != 0 {
+		body["next_before_sequence"] = page.NextBeforeSequence
+	}
+	writeJSON(writer, http.StatusOK, body)
 }

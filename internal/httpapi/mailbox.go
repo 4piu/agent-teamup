@@ -69,6 +69,30 @@ func (server *Server) listInbox(writer http.ResponseWriter, request *http.Reques
 	writeJSON(writer, http.StatusOK, map[string]any{"messages": messages, "has_more": page.HasMore, "next_after_sequence": page.NextAfterSequence, "unseen_total": page.Counts.UnseenTotal, "unseen_urgent": page.Counts.UnseenUrgent})
 }
 
+// getUnread answers the caller's per-channel unread summary (ROOMSCALE B-2).
+func (server *Server) getUnread(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chat.Actor) {
+	memberID, ok := actingMember(writer, request, snapshot)
+	if !ok {
+		return
+	}
+	if err := validateQuery(request); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	summary, err := server.repository.UnreadSummary(request.Context(), memberID)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	channels := make([]map[string]any, 0, len(summary.Channels))
+	for _, item := range summary.Channels {
+		channels = append(channels, map[string]any{"channel_id": item.ChannelID, "unread": item.Unread,
+			"first_unread_message_id": item.FirstUnreadMessageID, "first_unread_sequence": item.FirstUnreadSequence})
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"through_sequence": summary.ThroughSequence,
+		"total": summary.Total, "urgent": summary.Urgent, "channels": channels})
+}
+
 type seenRequest struct {
 	IDs []string `json:"ids"`
 }

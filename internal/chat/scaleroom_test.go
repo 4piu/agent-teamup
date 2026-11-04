@@ -496,8 +496,8 @@ func TestHistoryDriversCutAtAPageWithoutLosingFilteredMatches(t *testing.T) {
 		}{
 			{`INSERT INTO messages(message_id,accepted_sequence,sender_member_id,channel_id,content_format,content_text,priority,created_at_us) VALUES(?,?,?,?,'text/plain','x',?,?)`, []any{id, seq, other.ID, room.boot.Global.ID, priority, i}},
 			{`INSERT INTO message_recipients(message_id,recipient_member_id,accepted_sequence) VALUES(?,?,?)`, []any{id, involved.ID, seq}},
-			{`INSERT INTO message_mentions(message_id,position,start,length,kind,target_id,source,created_at_us) VALUES(?,0,0,5,'member',?,'author',1)`, []any{id, involved.ID}},
-			{`INSERT INTO message_mentions(message_id,position,start,length,kind,target_id,source,created_at_us) VALUES(?,1,6,5,'member',?,'author',1)`, []any{id, involved.ID}},
+			{`INSERT INTO message_mentions(message_id,position,start,length,kind,target_id,source,created_at_us,accepted_sequence) VALUES(?,0,0,5,'member',?,'author',1,(SELECT accepted_sequence FROM messages WHERE message_id=?1))`, []any{id, involved.ID}},
+			{`INSERT INTO message_mentions(message_id,position,start,length,kind,target_id,source,created_at_us,accepted_sequence) VALUES(?,1,6,5,'member',?,'author',1,(SELECT accepted_sequence FROM messages WHERE message_id=?1))`, []any{id, involved.ID}},
 		} {
 			if _, err := db.Exec(statement.query, statement.args...); err != nil {
 				t.Fatal(err)
@@ -606,7 +606,7 @@ func TestMentionDriverCutKeepsTheInvolvingMatch(t *testing.T) {
 			args  []any
 		}{
 			{`INSERT INTO messages(message_id,accepted_sequence,sender_member_id,channel_id,content_format,content_text,priority,created_at_us) VALUES(?,?,?,?,'text/plain','x','normal',?)`, []any{id, 1000000 + i, from, room.boot.Global.ID, i}},
-			{`INSERT INTO message_mentions(message_id,position,start,length,kind,target_id,source,created_at_us) VALUES(?,0,0,5,'member',?,'author',1)`, []any{id, mentioned.ID}},
+			{`INSERT INTO message_mentions(message_id,position,start,length,kind,target_id,source,created_at_us,accepted_sequence) VALUES(?,0,0,5,'member',?,'author',1,(SELECT accepted_sequence FROM messages WHERE message_id=?1))`, []any{id, mentioned.ID}},
 		} {
 			if _, err := db.Exec(statement.query, statement.args...); err != nil {
 				t.Fatal(err)

@@ -241,9 +241,7 @@ WHERE mm.kind = 'member' AND mm.target_id = ? AND mm.message_id = m.message_id)`
 func historyInvolvingPredicate(member string) (string, []any) {
 	return ` AND (m.sender_member_id = ? OR EXISTS (
 SELECT 1 FROM message_recipients mr WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?
-) OR EXISTS (
-SELECT 1 FROM messages original WHERE original.message_id = m.reply_to_message_id AND original.sender_member_id = ?
-))`, []any{member, member, member}
+) OR m.reply_to_sender_member_id = ?)`, []any{member, member, member}
 }
 
 // historyMessagePredicates are the filters that read only the message row
@@ -278,7 +276,13 @@ func historyMessagePredicates(filter MessageFilter, expression string, inlineSea
 		args = append(args, filter.Priority)
 	}
 	if inlineSearch && expression != "" {
-		query += " AND m.accepted_sequence IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)"
+		// In one channel the channel's order drives and the match set is only
+		// looked up; the unary plus keeps the planner from walking the matches.
+		column := "m.accepted_sequence"
+		if filter.ChannelID != "" {
+			column = "+m.accepted_sequence"
+		}
+		query += " AND " + column + " IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)"
 		args = append(args, expression)
 	}
 	return query, args
@@ -333,11 +337,13 @@ func historyDriver(filter MessageFilter, expression string) historyQuery {
 		}
 		args := append([]any{filter.MentionsMemberID, bounds}, cutArgs...)
 		return historyQuery{
-			from: "\nFROM (SELECT m.message_id AS message_id FROM message_mentions mm JOIN messages m ON m.message_id = mm.message_id " +
-				"WHERE mm.kind = 'member' AND mm.target_id = ? AND m.accepted_sequence " + bound + " ?" + cut +
-				" GROUP BY m.message_id ORDER BY m.accepted_sequence" + order + " LIMIT ?) mx CROSS JOIN messages m ON m.message_id = mx.message_id",
+			from: "\nFROM (SELECT m.message_id AS message_id, mm.accepted_sequence AS sequence FROM message_mentions mm INDEXED BY message_mentions_by_target_sequence JOIN messages m ON m.message_id = mm.message_id " +
+				"WHERE mm.kind = 'member' AND mm.target_id = ? AND mm.accepted_sequence " + bound + " ?" + cut +
+				// A message that mentions the member twice lists once: at its first mention.
+				" AND mm.position = (SELECT min(x.position) FROM message_mentions x WHERE x.message_id = mm.message_id AND x.kind = 'member' AND x.target_id = mm.target_id)" +
+				" ORDER BY mm.accepted_sequence" + order + " LIMIT ?) mx CROSS JOIN messages m ON m.message_id = mx.message_id",
 			fromArgs:      append(args, limit),
-			sequence:      "m.accepted_sequence",
+			sequence:      "mx.sequence",
 			covers:        "mentions",
 			cutsInvolving: filter.InvolvingMemberID != "",
 		}
@@ -361,12 +367,16 @@ func historyDriver(filter MessageFilter, expression string) historyQuery {
 			with: "WITH involving(sequence) AS (\n" +
 				branch("m.accepted_sequence", "FROM messages m INDEXED BY messages_by_sender_sequence", "m.sender_member_id = ? AND m.accepted_sequence") +
 				"\nUNION " + branch("mr.accepted_sequence", "FROM message_recipients mr INDEXED BY message_recipients_member_sequence JOIN messages m ON m.message_id = mr.message_id", "mr.recipient_member_id = ? AND mr.accepted_sequence") +
-				"\nUNION " + branch("m.accepted_sequence", "FROM messages o INDEXED BY messages_by_sender_sequence JOIN messages m INDEXED BY messages_by_reply ON m.reply_to_message_id = o.message_id", "o.sender_member_id = ? AND m.accepted_sequence") + ")\n",
+				"\nUNION " + branch("m.accepted_sequence", "FROM messages m INDEXED BY messages_by_reply_sender", "m.reply_to_sender_member_id = ? AND m.accepted_sequence") + ")\n",
 			withArgs: withArgs,
 			from:     "\nFROM involving CROSS JOIN messages m ON m.accepted_sequence = involving.sequence",
 			sequence: "involving.sequence",
 			covers:   "involving",
 		}
+	case filter.ChannelID != "" && expression != "":
+		// One channel's search walks the channel in order and stops at the page;
+		// the full-text index only says which sequences match.
+		return historyQuery{from: "\nFROM messages m INDEXED BY messages_by_channel_sequence", sequence: "m.accepted_sequence"}
 	case expression != "":
 		return historyQuery{
 			from:     "\nFROM messages_fts CROSS JOIN messages m ON m.accepted_sequence = messages_fts.rowid",

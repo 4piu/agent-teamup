@@ -108,7 +108,10 @@ type QuestionBatchFilter struct {
 	AnswererMemberID string
 	State            string
 	AfterSequence    int64
-	Limit            int
+	// BeforeSequence, when set, reads newest first below this created sequence
+	// (exclusive). It is not combined with AfterSequence.
+	BeforeSequence int64
+	Limit          int
 }
 
 // QuestionBatchPage is one queue page, oldest first. Total counts every batch
@@ -116,8 +119,11 @@ type QuestionBatchFilter struct {
 type QuestionBatchPage struct {
 	Items             []Message
 	NextAfterSequence int64
-	HasMore           bool
-	Total             int64
+	// NextBeforeSequence continues a newest-first page: the last listed created
+	// sequence, or the request's BeforeSequence when none is listed.
+	NextBeforeSequence int64
+	HasMore            bool
+	Total              int64
 }
 
 // ParseQuestionBatch strictly decodes a batch: unknown fields and JSON null
@@ -637,6 +643,12 @@ func (r *Repository) ListQuestionBatches(ctx context.Context, filter QuestionBat
 	if filter.AfterSequence < 0 {
 		return QuestionBatchPage{}, fmt.Errorf("%w: after_sequence must not be negative", ErrInvalidRequest)
 	}
+	if filter.BeforeSequence < 0 {
+		return QuestionBatchPage{}, fmt.Errorf("%w: before_sequence must be at least 1", ErrInvalidRequest)
+	}
+	if filter.BeforeSequence != 0 && filter.AfterSequence != 0 {
+		return QuestionBatchPage{}, fmt.Errorf("%w: Use after_sequence or before_sequence, not both.", ErrInvalidRequest)
+	}
 	if filter.Limit == 0 {
 		filter.Limit = defaultHistoryLimit
 	}
@@ -655,9 +667,14 @@ func (r *Repository) ListQuestionBatches(ctx context.Context, filter QuestionBat
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM question_batches WHERE answerer_member_id = ? AND state = ?`+where, args...).Scan(&page.Total); err != nil {
 		return QuestionBatchPage{}, fmt.Errorf("count question batches: %w", err)
 	}
+	bound, order, from := "created_sequence > ?", "created_sequence", filter.AfterSequence
+	if filter.BeforeSequence != 0 {
+		bound, order, from = "created_sequence < ?", "created_sequence DESC", filter.BeforeSequence
+		page.NextBeforeSequence = filter.BeforeSequence
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT message_id, created_sequence FROM question_batches
-WHERE answerer_member_id = ? AND state = ?`+where+` AND created_sequence > ? ORDER BY created_sequence LIMIT ?`,
-		append(args, filter.AfterSequence, filter.Limit+1)...)
+WHERE answerer_member_id = ? AND state = ?`+where+` AND `+bound+` ORDER BY `+order+` LIMIT ?`,
+		append(args, from, filter.Limit+1)...)
 	if err != nil {
 		return QuestionBatchPage{}, fmt.Errorf("list question batches: %w", err)
 	}
@@ -686,7 +703,11 @@ WHERE answerer_member_id = ? AND state = ?`+where+` AND created_sequence > ? ORD
 			return QuestionBatchPage{}, err
 		}
 		page.Items = append(page.Items, message)
-		page.NextAfterSequence = item.sequence
+		if filter.BeforeSequence != 0 {
+			page.NextBeforeSequence = item.sequence
+		} else {
+			page.NextAfterSequence = item.sequence
+		}
 	}
 	return page, tx.Commit()
 }

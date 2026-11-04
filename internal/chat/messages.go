@@ -290,9 +290,10 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	if _, err := tx.ExecContext(ctx, `INSERT INTO messages(
 message_id, accepted_sequence, sender_member_id, channel_id, content_format,
 content_text, priority, reply_to_message_id, selector_provenance_json,
-correlation_id, created_at_us, reply_by_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+correlation_id, created_at_us, reply_by_us, reply_to_sender_member_id)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT sender_member_id FROM messages WHERE message_id = ?))`,
 		messageID, sequence, admission.sender.ID, request.ChannelID, request.ContentFormat,
-		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro(), replyByUS); err != nil {
+		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro(), replyByUS, replyID); err != nil {
 		return SendMessageResult{}, fmt.Errorf("insert message: %w", err)
 	}
 	if err := targetMessageEvent(ctx, tx, messageID, sequence); err != nil {

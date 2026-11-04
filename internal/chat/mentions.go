@@ -144,9 +144,9 @@ func insertMentionsTx(ctx context.Context, tx *sql.Tx, messageID string, spans [
 			rule = ruleIDs[position]
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO message_mentions(
-message_id, position, start, length, kind, target_id, source, rule_id, created_at_us)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, messageID, position, span.Start, span.Length, span.Kind, span.TargetID,
-			source, rule, createdAtUS); err != nil {
+message_id, position, start, length, kind, target_id, source, rule_id, created_at_us, accepted_sequence)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT accepted_sequence FROM messages WHERE message_id = ?))`, messageID, position, span.Start, span.Length, span.Kind, span.TargetID,
+			source, rule, createdAtUS, messageID); err != nil {
 			return fmt.Errorf("insert message mention: %w", err)
 		}
 	}

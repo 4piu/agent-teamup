@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/storage"
 	"time"
 	"unicode/utf8"
 )
@@ -35,8 +36,8 @@ type InboxPage struct {
 // sender holds the message's reply_by as its open deadline (room.md R-11).
 func insertMessageReceiptsTx(ctx context.Context, tx *sql.Tx, messageID, senderID string, sequence int64, replyByUS any, recipients []string) error {
 	for _, id := range recipients {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence,open_reply_by_us)
-SELECT ?,?,?,CASE WHEN ?<>? AND kind='agent' THEN ? END FROM members WHERE member_id=?`, messageID, id, sequence, id, senderID, replyByUS, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO message_receipts(message_id,member_id,accepted_sequence,open_reply_by_us,channel_id)
+SELECT ?,?,?,CASE WHEN ?<>? AND kind='agent' THEN ? END,(SELECT channel_id FROM messages WHERE message_id=?) FROM members WHERE member_id=?`, messageID, id, sequence, id, senderID, replyByUS, messageID, id); err != nil {
 			return fmt.Errorf("insert receipt: %w", err)
 		}
 	}
@@ -144,11 +145,69 @@ func (r *Repository) ListInbox(ctx context.Context, memberID string, filter Inbo
 	return page, err
 }
 func inboxCounts(ctx context.Context, db queryer, memberID string) (InboxCounts, error) {
-	visible, args := readableChannelSQL("c", EventViewer{MemberID: memberID})
-	args = append([]any{memberID}, args...)
-	var c InboxCounts
-	err := db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(m.priority='urgent'),0) FROM message_receipts e JOIN messages m ON m.message_id=e.message_id JOIN channels c ON c.channel_id=m.channel_id WHERE e.member_id=? AND e.seen_at_us IS NULL AND `+visible, args...).Scan(&c.UnseenTotal, &c.UnseenUrgent)
-	return c, err
+	summary, err := unreadSummary(ctx, db, memberID)
+	return InboxCounts{UnseenTotal: summary.Total, UnseenUrgent: summary.Urgent}, err
+}
+
+// UnreadChannel is one channel's unread messages for a member.
+type UnreadChannel struct {
+	ChannelID            string
+	Unread               int64
+	FirstUnreadMessageID string
+	FirstUnreadSequence  int64
+}
+
+// UnreadSummary is the inbox's unseen set grouped by channel (room.md §10.4).
+type UnreadSummary struct {
+	ThroughSequence int64
+	Total           int64
+	Urgent          int64
+	Channels        []UnreadChannel
+}
+
+// unreadSummaryQuery reads the member's unseen receipts from the per-channel
+// index: the count, the urgent count and (the bare column of min) the first
+// unread message, per channel, in channel ID order.
+const unreadSummaryQuery = `SELECT e.channel_id,count(*),coalesce(sum(m.priority='urgent'),0),min(e.accepted_sequence),e.message_id
+FROM message_receipts e INDEXED BY message_receipts_unseen_channel JOIN messages m ON m.message_id=e.message_id JOIN channels c ON c.channel_id=e.channel_id
+WHERE e.member_id=? AND e.seen_at_us IS NULL AND (c.kind = 'room' OR c.private_member_id = ?)
+GROUP BY e.channel_id ORDER BY e.channel_id`
+
+// UnreadSummary answers GET /v1/members/{id}/unread from one read.
+func (r *Repository) UnreadSummary(ctx context.Context, memberID string) (UnreadSummary, error) {
+	if err := identity.Validate(memberID, "mem"); err != nil {
+		return UnreadSummary{}, fmt.Errorf("%w: invalid member ID", ErrInvalidRequest)
+	}
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return UnreadSummary{}, err
+	}
+	defer tx.Rollback()
+	return unreadSummary(ctx, tx, memberID)
+}
+
+func unreadSummary(ctx context.Context, db queryer, memberID string) (UnreadSummary, error) {
+	summary := UnreadSummary{Channels: []UnreadChannel{}}
+	var err error
+	if summary.ThroughSequence, err = storage.ProjectSequenceWatermark(ctx, db); err != nil {
+		return UnreadSummary{}, err
+	}
+	rows, err := db.QueryContext(ctx, unreadSummaryQuery, memberID, memberID)
+	if err != nil {
+		return UnreadSummary{}, fmt.Errorf("unread summary: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item UnreadChannel
+		var urgent int64
+		if err := rows.Scan(&item.ChannelID, &item.Unread, &urgent, &item.FirstUnreadSequence, &item.FirstUnreadMessageID); err != nil {
+			return UnreadSummary{}, err
+		}
+		summary.Total += item.Unread
+		summary.Urgent += urgent
+		summary.Channels = append(summary.Channels, item)
+	}
+	return summary, rows.Err()
 }
 
 // Every receipt change appends one hint; the read state itself is read fresh.
