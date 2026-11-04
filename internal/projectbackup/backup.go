@@ -38,6 +38,7 @@ type File struct {
 
 type Manifest struct {
 	FormatVersion int    `json:"format_version"`
+	BackupKind    string `json:"backup_kind"`
 	CreatedAt     string `json:"created_at"`
 	ProjectID     string `json:"project_id"`
 	Consistency   string `json:"consistency"`
@@ -220,7 +221,11 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 		}
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-	manifest := Manifest{FormatVersion: 1, CreatedAt: now.UTC().Format(time.RFC3339Nano), ProjectID: projectID, Consistency: Consistency, Files: files}
+	kind := "explicit"
+	if isDefault {
+		kind = "default"
+	}
+	manifest := Manifest{FormatVersion: 2, BackupKind: kind, CreatedAt: now.UTC().Format(time.RFC3339Nano), ProjectID: projectID, Consistency: Consistency, Files: files}
 	payload, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return result, err
@@ -419,7 +424,7 @@ func ownedBackups(folder, id string) ([]string, error) {
 			continue
 		}
 		var manifest Manifest
-		if json.Unmarshal(data, &manifest) == nil && manifest.ProjectID == id {
+		if json.Unmarshal(data, &manifest) == nil && manifest.FormatVersion == 2 && manifest.BackupKind == "default" && manifest.ProjectID == id {
 			paths = append(paths, path)
 		}
 	}

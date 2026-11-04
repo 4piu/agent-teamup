@@ -57,7 +57,7 @@ func TestCreatePublishesValidatedManifestAndClassifiedState(t *testing.T) {
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.FormatVersion != 1 || manifest.ProjectID != selected.Binding.ProjectID || manifest.CreatedAt != created.Format(time.RFC3339Nano) || len(manifest.Files) < 4 {
+	if manifest.FormatVersion != 2 || manifest.BackupKind != "explicit" || manifest.ProjectID != selected.Binding.ProjectID || manifest.CreatedAt != created.Format(time.RFC3339Nano) || len(manifest.Files) < 4 {
 		t.Fatalf("manifest=%+v", manifest)
 	}
 	for _, rel := range []string{"data/room.sqlite3", "project.json", "config/settings.json", "data/plugins/fixture/state"} {
