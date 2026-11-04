@@ -41,6 +41,7 @@ type Server struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	handler     Handler
+	lost        LinkLostHandler
 	wg          sync.WaitGroup
 	mu          sync.Mutex
 	connections map[*net.UnixConn]struct{}
@@ -68,6 +69,11 @@ func (m *session) write(f Frame) bool {
 	m.conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
 	err := json.NewEncoder(m.conn).Encode(f)
 	m.conn.SetWriteDeadline(time.Time{})
+	if err != nil {
+		// Notifications can write outside serve. Closing wakes its reader and
+		// gives every welcomed connection the same single loss path.
+		m.conn.Close()
+	}
 	return err == nil
 }
 func (m *session) begin(id string) {
@@ -167,7 +173,7 @@ func Listen(ctx context.Context, path string, handle Handler, lost LinkLostHandl
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	s := &Server{listener: l, path: path, ctx: lifetime, cancel: cancel, handler: handle, connections: map[*net.UnixConn]struct{}{}, members: map[string]*session{}}
+	s := &Server{listener: l, path: path, ctx: lifetime, cancel: cancel, handler: handle, lost: lost, connections: map[*net.UnixConn]struct{}{}, members: map[string]*session{}}
 	s.wg.Add(1)
 	go s.accept()
 	return s, nil
@@ -255,11 +261,16 @@ func (s *Server) serve(c *net.UnixConn) {
 	s.members[hello.MemberID] = link
 	s.mu.Unlock()
 	defer func() {
+		// Close before the actor may stop the app and wait for its connector.
+		c.Close()
 		s.mu.Lock()
 		if s.members[hello.MemberID] == link {
 			delete(s.members, hello.MemberID)
 		}
 		s.mu.Unlock()
+		if s.lost != nil {
+			s.lost(s.ctx, hello.MemberID, hello.LaunchNonce)
+		}
 	}()
 	for {
 		f, ok := read()

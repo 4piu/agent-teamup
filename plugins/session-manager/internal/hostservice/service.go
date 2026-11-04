@@ -179,7 +179,11 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			result.Reason = e.Error()
 		}
 		return result
-	}, nil)
+	}, func(ctx context.Context, member, nonce string) {
+		if _, err := host.Link(ctx, member, worker.ActorEvent{LinkLost: &worker.LinkLost{Nonce: nonce}}); err != nil && ctx.Err() == nil {
+			log.Printf("Managed link closed: %s.", err)
+		}
+	})
 	if err != nil {
 		return err
 	}

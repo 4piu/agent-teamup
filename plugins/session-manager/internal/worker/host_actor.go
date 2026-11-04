@@ -150,6 +150,7 @@ type Actor struct {
 	operation       *operationRecord
 	queue           []teamup.HostCommand
 	joined          bool
+	lostLinkNonce   string
 	reportPending   bool
 	observedContext *teamup.WorkerContext
 	quota           []teamup.WorkerQuota
@@ -277,6 +278,10 @@ func cloneActorEvent(event ActorEvent) ActorEvent {
 			p.IDs[k] = v
 		}
 		event.PendingList = &p
+	}
+	if event.LinkLost != nil {
+		lost := *event.LinkLost
+		event.LinkLost = &lost
 	}
 	if event.Connector != nil {
 		c := *event.Connector
@@ -482,6 +487,11 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 			return err
 		}
 	}
+	if e.LinkLost != nil {
+		if err := a.linkLost(ctx, e.LinkLost.Nonce); err != nil {
+			return err
+		}
+	}
 	if e.Connector != nil {
 		c := e.Connector
 		if joinedCurrentLaunch(value(a.worker.LaunchNonce), c.Nonce, c.RoomJoined) && c.Reachable {
@@ -617,6 +627,9 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	}
 	changed := reportStateChanged(a.worker, w)
 	a.worker = w
+	if value(w.LaunchNonce) != a.lostLinkNonce {
+		a.lostLinkNonce = ""
+	}
 	a.operation = op
 	if w.State != "running" {
 		a.dropQueued(a.leftRunningReason(w.State))
@@ -703,7 +716,35 @@ func stringPtr(s string) *string { return &s }
 func (a *Actor) subject() adapter.Subject {
 	return adapter.Subject{Namespace: value(a.worker.SubjectNamespace), Value: value(a.worker.SubjectValue)}
 }
+
+// linkLost runs only on the actor goroutine. Its pending nonce belongs to the
+// current busy turn; native output (not the connector) supplies the later Idle.
+func (a *Actor) linkLost(ctx context.Context, nonce string) error {
+	if nonce == "" || nonce != value(a.worker.LaunchNonce) || a.lostLinkNonce == nonce {
+		return nil
+	}
+	switch a.worker.State {
+	case "starting", "running", "recovering":
+	default:
+		return nil
+	}
+	a.lostLinkNonce = nonce
+	if a.options.Log != nil {
+		a.options.Log(fmt.Sprintf("Managed link lost for %s; restarting %s.", a.worker.MemberID, a.options.AppName))
+	}
+	if a.worker.State == "running" && value(a.worker.SubState) == "busy" {
+		return nil
+	}
+	return a.handleAppEvent(ctx, adapter.Event{Kind: adapter.Exited}, true)
+}
+
 func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
+	return a.handleAppEvent(ctx, e, false)
+}
+
+// stopLiveProcess distinguishes connector loss from a process that already
+// exited, while preserving the existing pre-join/operation/recovery rows.
+func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLiveProcess bool) error {
 	if e.Kind == adapter.Taken {
 		if a.queued[e.RequestID] {
 			delete(a.queued, e.RequestID)
@@ -714,12 +755,16 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 		return nil
 	}
 	if e.Kind == adapter.Exited || e.Kind == adapter.Error {
+		a.lostLinkNonce = ""
 		// The process is gone: whatever it hadn't taken in is lost. A state
 		// change below names the more precise reason first.
 		defer a.dropQueued(a.options.AppName + " stopped before taking the message.")
 	}
 	if a.worker.State == "removed" || a.worker.State == "stopped" || a.worker.State == "needs_you" {
 		return nil
+	}
+	if e.Kind == adapter.Idle && a.lostLinkNonce != "" && a.lostLinkNonce == value(a.worker.LaunchNonce) {
+		return a.handleAppEvent(ctx, adapter.Event{Kind: adapter.Exited}, true)
 	}
 	if e.Kind == adapter.Idle || e.Kind == adapter.Busy {
 		if a.worker.State != "running" && e.Kind != adapter.Busy {
@@ -770,7 +815,7 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 		}
 		return nil
 	}
-	if a.joinAlarm.fire != nil && !a.joined {
+	if !a.joined && (a.joinAlarm.fire != nil || stopLiveProcess && (a.worker.State == "starting" || a.worker.State == "recovering")) {
 		return a.joinFailed(ctx)
 	}
 	if a.operation != nil {
@@ -796,7 +841,7 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 			return a.complete(ctx, "done", "", nil, false)
 		}
 	}
-	if a.appEvents != nil {
+	if a.appEvents != nil || stopLiveProcess {
 		if err := a.app.Stop(ctx, a.subject()); err != nil {
 			return err
 		}
