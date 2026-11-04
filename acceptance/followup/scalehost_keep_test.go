@@ -1,0 +1,156 @@
+//go:build acceptance && p62a && p6one
+
+package followup
+
+import (
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A-8's native half; the four exact confirmation strings are independently
+// exercised in browser-tests/scalehost.spec.ts. Existing native stores are
+// used only through owned conversations in scratch project directories.
+func TestSCALEHOSTA8ClearKeepsOtherAppsConversations(t *testing.T) {
+	t.Run("Claude Code", func(t *testing.T) {
+		binary, e := exec.LookPath("claude")
+		if e != nil {
+			t.Fatal(e)
+		}
+		home, e := os.UserHomeDir()
+		if e != nil {
+			t.Fatal(e)
+		}
+		configDir := os.Getenv("CLAUDE_CONFIG_DIR")
+		if configDir == "" {
+			configDir = filepath.Join(home, ".claude")
+		}
+		p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
+			var env []string
+			for _, kv := range f.env {
+				if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "XDG_") && !strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
+					env = append(env, kv)
+				}
+			}
+			for _, kv := range os.Environ() {
+				if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "XDG_") {
+					env = append(env, kv)
+				}
+			}
+			f.env = append(env, "CLAUDE_CONFIG_DIR="+configDir)
+			section["claude_binary"] = binary
+			section["codex_binary"] = "/nonexistent/scale-codex"
+			section["copilot_binary"] = "/nonexistent/scale-copilot"
+			section["opencode_binary"] = "/nonexistent/scale-opencode"
+		}
+		defer func() { p62RoomHook = nil }()
+		r := newP62Room(t)
+		db := integrationS4DB(t, r.f)
+		subject := func(member string) string {
+			var value string
+			if e := db.QueryRow("SELECT connector_subject_value FROM agent_members WHERE member_id=?", member).Scan(&value); e != nil {
+				t.Fatal(e)
+			}
+			return value
+		}
+		owned := map[string]bool{}
+		member := ""
+		t.Cleanup(func() {
+			r.f.down()
+			if member != "" {
+				var current string
+				if db.QueryRow("SELECT connector_subject_value FROM agent_members WHERE member_id=?", member).Scan(&current) == nil {
+					owned[current] = true
+				}
+			}
+			for id := range owned {
+				if !p62bSubjectRE.MatchString(id) {
+					t.Errorf("refuse cleanup noncanonical owned id %s", id)
+					continue
+				}
+				files, _ := filepath.Glob(filepath.Join(configDir, "projects", "*", id+".jsonl"))
+				for _, p := range files {
+					if e := os.Remove(p); e != nil {
+						t.Error(e)
+					}
+				}
+			}
+		})
+		app := r.adapters()["claude-stream-json"]
+		model := app.DefaultModel
+		if model == "" {
+			t.Fatal("fixture Claude capability unavailable")
+		}
+		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "scale-keep-claude", "args": map[string]any{"host": r.hostID, "template": "claude-worker", "folder": r.work, "model": model, "effort": nil, "display_name": "scale-keep-claude", "description": "", "autocompact": "auto"}})
+		var c struct {
+			MemberID string `json:"member_id"`
+			Command  p62Cmd `json:"command"`
+		}
+		res.decode(t, &c)
+		member = c.MemberID
+		if res.Status != 201 {
+			t.Fatalf("create: %d %s", res.Status, res.Body)
+		}
+		if c := r.waitCmd(member, c.Command.CommandID, 200*time.Second); c.State != "done" {
+			t.Fatal(c)
+		}
+		old := subject(member)
+		owned[old] = true
+		if c := r.run(member, "clear", nil, 200*time.Second); c.State != "done" {
+			t.Fatal(c)
+		}
+		fresh := subject(member)
+		owned[fresh] = true
+		if fresh == old {
+			t.Fatal("clear did not create a new conversation")
+		}
+		helper := filepath.Join(r.f.root, "claude-open")
+		r.f.goBuildTagged("plugins/session-manager", helper, "./acceptance/scalehost-claude-open", "acceptance")
+		cmd := exec.Command(helper, binary, r.work, old)
+		cmd.Dir = r.work
+		cmd.Env = r.f.env
+		output, e := cmd.CombinedOutput()
+		if e != nil {
+			t.Fatalf("old owned Claude conversation must still open natively: %v %s", e, output)
+		}
+		t.Logf("old native Claude opens without a model turn: %s", output)
+	})
+	t.Run("Copilot", func(t *testing.T) {
+		r := newP62bRoom(t)
+		m, old := r.createCP("scale-keep-copilot")
+		if c := r.run(m, "clear", nil, 200*time.Second); c.State != "done" {
+			t.Fatal(c)
+		}
+		fresh := r.conversation(m)
+		r.owned[fresh] = true
+		if fresh == old {
+			t.Fatal("clear did not replace native conversation")
+		}
+		native := r.acpStart(r.work)
+		defer native.close()
+		if _, e := native.call("session/load", map[string]any{"cwd": r.work, "sessionId": old, "mcpServers": []any{}}, 60*time.Second); e != "" {
+			t.Fatalf("old Copilot conversation must still open: %s", e)
+		}
+	})
+	t.Run("OpenCode", func(t *testing.T) {
+		r := newP63Room(t)
+		m, old := r.createOC("scale-keep-opencode")
+		if c := r.run(m, "clear", nil, 180*time.Second); c.State != "done" {
+			t.Fatal(c)
+		}
+		fresh := r.session(m)
+		r.noteSession(m)
+		if fresh == old {
+			t.Fatal("clear did not replace native conversation")
+		}
+		server := r.mustWorkerServer(fresh)
+		code, body := server.do(http.MethodGet, "/api/session/"+old, nil)
+		if code != 200 {
+			t.Fatalf("old OpenCode conversation must still open: %d %s", code, body)
+		}
+	})
+}
