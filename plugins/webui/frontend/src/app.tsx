@@ -97,6 +97,10 @@ export function App({controller, browserAccess}: AppProps) {
   const mentionListID=useId();
   const [files, setFiles] = useState<File[]>([]);
   const draftVersion = useRef(0);
+  const draftEditVersion = useRef(0);
+  // Each uncertain submission belongs to the draft that originally sent it.
+  // Navigation can leave that exact request pending while the person edits.
+  const submittedDraftVersions = useRef(new Map<string, number>());
   const [replyTo, setReplyTo] = useState<string>();
   const [draftChannelID, setDraftChannelID] = useState<string>();
   const [composeError, setComposeError] = useState<string>();
@@ -440,9 +444,9 @@ export function App({controller, browserAccess}: AppProps) {
     (files.length === 0 || attachmentPolicy.limits !== undefined) &&
     room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
 
-  const markDraft = () => { draftVersion.current++; setDraftChannelID((current) => current ?? selected?.id); };
+  const markDraft = () => { draftEditVersion.current++; draftVersion.current++; setDraftChannelID((current) => current ?? selected?.id); };
   const chooseMention = (item:{id:string;name:string}) => {if(composeLocked || !mentionToken)return;const next=insertMention(content,mentionToken,item);markDraft();setContent(next.text);setDraftMentions(current=>[...current,next.mention]);composerSelection.current=next.caret;setMentionOpen(false);setMentionToken(undefined);};
-  const markAddressing = () => { draftVersion.current++; if (hasDraftContent) setDraftChannelID((current) => current ?? selected?.id); };
+  const markAddressing = () => { draftEditVersion.current++; draftVersion.current++; if (hasDraftContent) setDraftChannelID((current) => current ?? selected?.id); };
   const changeFiles = (next: File[]) => {
     if (composeLocked) return;
     markDraft(); setFiles(next);
@@ -476,6 +480,7 @@ export function App({controller, browserAccess}: AppProps) {
     }
     const request = createMessageRequest({channelID: selected.id, recipients, priority, content, replyTo, mentions:sortedMentions(content,draftMentions)});
     const submittedVersion = draftVersion.current;
+    submittedDraftVersions.current.set(request.channel_id, draftEditVersion.current);
     // The composer is disabled while sending, which drops focus from the
     // text box or Send button to the page; a keyboard user gets it back in
     // the text box once the send settles.
@@ -484,18 +489,34 @@ export function App({controller, browserAccess}: AppProps) {
     setComposeError(undefined);
     try {
       await controller.submitMessage(request, files);
+      submittedDraftVersions.current.delete(request.channel_id);
       rememberRecipients(browserStorage, request.channel_id, request.recipient_member_ids);
       const unchanged = draftVersion.current === submittedVersion;
       setPriority((current) => priorityAfterSend(current, true, unchanged));
       if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }
     } catch (error) {
+      if (controller.current().messageSubmissions?.[request.channel_id]?.state !== "uncertain") submittedDraftVersions.current.delete(request.channel_id);
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
     } finally {
       if (focusedInComposer) requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement === null) composerRef.current?.focus(); });
     }
   };
 
-  const messageMember = (target: Member) => { draftVersion.current++; setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
+  const retryMessage = async (channelID: string) => {
+    const submittedVersion = submittedDraftVersions.current.get(channelID);
+    try {
+      const {message} = await controller.retryUncertainMessage(channelID);
+      submittedDraftVersions.current.delete(channelID);
+      rememberRecipients(browserStorage, message.channel_id, message.recipient_member_ids);
+      if (submittedVersion !== undefined && submittedVersion === draftEditVersion.current) {
+        const next = defaultRecipients(selected?.id);
+        setPriority("normal"); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined);
+        setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined);
+      }
+    } catch (error) { setComposeError(failureText(error)); }
+  };
+
+  const messageMember = (target: Member) => { markAddressing(); setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
   return <AvatarContext.Provider value={avatars}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
@@ -591,9 +612,7 @@ export function App({controller, browserAccess}: AppProps) {
       <div className="conversation-top" role="region" aria-label="Channel notices" tabIndex={0}>
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
         <div key={channelID} className="notice warning" role="status"><p>In # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
-          {pending.state === "uncertain" && <Button variant="outline" type="button" onClick={async () => {
-            try { const {message} = await controller.retryUncertainMessage(channelID); rememberRecipients(browserStorage, message.channel_id, message.recipient_member_ids); } catch (cause) { setComposeError(failureText(cause)); }
-          }}>Retry</Button>}
+          {pending.state === "uncertain" && <Button variant="outline" type="button" onClick={() => void retryMessage(channelID)}>Retry</Button>}
         </div>)}
       </div>}
       <div className="conversation-heading">
@@ -695,7 +714,7 @@ export function App({controller, browserAccess}: AppProps) {
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
         {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => void showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
-          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { setReplyTo(undefined); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
+          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { markDraft(); setReplyTo(undefined); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
           aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend className="visually-hidden">To</legend>
@@ -721,10 +740,10 @@ export function App({controller, browserAccess}: AppProps) {
         <PriorityField value={priority} disabled={composeLocked} delays={priorityDelays} onChange={(next) => { markAddressing(); setPriority(next); }} />
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
-          {unavailableRecipients.map((memberID) => <label key={memberID}><Input type="checkbox" disabled={composeLocked} checked onChange={() => { setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
+          {unavailableRecipients.map((memberID) => <label key={memberID}><Input type="checkbox" disabled={composeLocked} checked onChange={() => { markAddressing(); setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
         </div>}
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
-          <Button variant="outline" type="button" disabled={composeLocked} onClick={() => { draftVersion.current++; setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
+          <Button variant="outline" type="button" disabled={composeLocked} onClick={() => { markDraft(); setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
         </div>}
         {!composeLocked&&mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}
         <Textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission !== undefined && !terminalComposer} readOnly={terminalComposer} value={content}
@@ -763,7 +782,7 @@ export function App({controller, browserAccess}: AppProps) {
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && !terminalComposer && <div className="message-actions">
-            <Button variant="outline" type="button" disabled={!composerConnected} onClick={async () => { if (!composerConnected) return; const submittedVersion = draftVersion.current; try { const {message: sent} = await controller.retryUncertainMessage(); rememberRecipients(browserStorage, sent.channel_id, sent.recipient_member_ids); if (submittedVersion === draftVersion.current) { setPriority("normal"); setContent("");setDraftMentions([]); setFiles([]); setReplyTo(undefined); const next = defaultRecipients(selected.id); setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined); } } catch (error) { setComposeError(failureText(error)); } }}>Retry</Button>
+            <Button variant="outline" type="button" disabled={!composerConnected} onClick={() => void retryMessage(selected.id)}>Retry</Button>
           </div>}
         </div>}
         {!composerConnected && !terminalComposer && <p className="field-note" role="status">Not connected. Your message will be ready to send when the connection is back.</p>}

@@ -25,7 +25,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     host = document.createElement("div"); document.body.append(host);
   });
   afterEach(async () => {if(root) await act(async()=>root!.unmount());host.remove();vi.unstubAllGlobals();});
-  it.each([false, true])("keeps only a draft edited since original Send: edited=%s", async edited => {
+  it.each([{edited:false,navigate:false},{edited:false,navigate:true},{edited:true,navigate:true}])("keeps only an edited draft: %j", async ({edited,navigate}) => {
     const wire=transport(); let posts=0;
     wire.fetchJSON.mockImplementation(async(path,init)=>{
       if(path==="/api/v1/messages"&&init?.method==="POST"){
@@ -44,7 +44,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     Object.assign(controller,{state:{connection:"connected",snapshot,selectedChannelID:"channel",messages:[],hasMore:false,loadingOlder:false}});
     const submit=vi.spyOn(controller,"submitMessage");
     const retry=vi.spyOn(controller,"retryUncertainMessage");
-    root=createRoot(host); const preferences=new BrowserPreferenceStore({projectID:`review-${edited}`,publicPrefix:"/test/"});
+    root=createRoot(host); const preferences=new BrowserPreferenceStore({projectID:`review-${edited}-${navigate}`,publicPrefix:"/test/"});
     await act(async()=>root!.render(<BrowserStorageProvider store={preferences}><App controller={controller}/></BrowserStorageProvider>));
     const text=host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
     const fill=async(value:string)=>{await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(text,value);text.dispatchEvent(new Event("input",{bubbles:true}));});};
@@ -52,9 +52,9 @@ describe("CO-25 uncertain retry draft retention", () => {
     await act(async()=>{text.closest("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));});
     expect(submit).toHaveBeenCalledTimes(1);
     expect(controller.current().submission?.state).toBe("uncertain");
-    if(edited) { await act(async()=>{[...host.querySelectorAll<HTMLButtonElement>(".channel-row .channel-button")].find(b=>b.textContent==="# second")!.click();}); }
+    if(navigate) { await act(async()=>{[...host.querySelectorAll<HTMLButtonElement>(".channel-row .channel-button")].find(b=>b.textContent==="# second")!.click();}); }
     if(edited){await fill("next message I have not sent");expect(text.value).toBe("next message I have not sent");}
-    if(edited) { await act(async()=>{[...host.querySelectorAll<HTMLButtonElement>(".channel-row .channel-button")].find(b=>b.textContent==="# global")!.click();}); }
+    if(navigate) { await act(async()=>{[...host.querySelectorAll<HTMLButtonElement>(".channel-row .channel-button")].find(b=>b.textContent==="# global")!.click();}); }
     const button=[...host.querySelectorAll("button")].find(b=>b.textContent==="Retry")!;
     expect(button).toBeDefined();
     await act(async()=>button.click());
