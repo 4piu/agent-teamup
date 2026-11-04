@@ -114,7 +114,7 @@ func TestLandwholeA6HandStep(t *testing.T) {
 	f.writeCfg("settings.json", fileWith(2, "normal_delay_ms", "1000", "land_message_bytes", "4096", "land_batch_bytes", "49152"))
 	f.writeCfg("members/"+memberA+".json", memberJSON("land_message_bytes", "8192", "land_batch_bytes", "65536", "normal_delay_ms", "2000"))
 
-	oldBatch := fmt.Sprintf(`{"delivered_through":%d,"instructions_through":0,"batch":{"id":"bat_0000000000000000000000000a","attempt":1,"through":%d,"instructions_through":0,"shown":[{"id":%q,"cut":false},{"id":%q,"cut":true}],"k":0,"v":0,"mb":4096,"bb":49152},"seen_pending":[],"read_ahead":[]}`, first-1, last, ids[0], ids[1])
+	oldBatch := fmt.Sprintf(`{"delivered_through":%d,"instructions_through":0,"batch":{"id":"bat_00000000000000000000000000","attempt":1,"through":%d,"instructions_through":0,"shown":[{"id":%q,"cut":false},{"id":%q,"cut":true}],"k":0,"v":0,"mb":4096,"bb":49152},"seen_pending":[],"read_ahead":[]}`, first-1, last, ids[0], ids[1])
 	noBatch := `{"delivered_through":0,"instructions_through":0,"batch":null,"seen_pending":[],"read_ahead":[]}`
 	db := openRoomDB(t, f)
 	for _, row := range []struct {
@@ -176,7 +176,7 @@ func TestLandwholeA6HandStep(t *testing.T) {
 			t.Errorf("LANDWHOLE_PRODUCT_FAILURE: message %d lands whole in the replay (%d bytes landed)", i, len(got))
 		}
 	}
-	if strings.Contains(got, "bat_0000000000000000000000000a") {
+	if strings.Contains(got, "bat_00000000000000000000000000") {
 		t.Errorf("LANDWHOLE_PRODUCT_FAILURE: the replay carries a new batch ID (ReplayNewID)")
 	}
 	if strings.Contains(got, "Read the rest with the message tool") {
