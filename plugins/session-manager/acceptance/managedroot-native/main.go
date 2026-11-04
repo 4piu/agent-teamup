@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"github.com/gorilla/websocket"
 	"io"
 	"net"
 	"net/http"
@@ -51,16 +52,57 @@ func main() {
 	if app != "codex" && app != "copilot" {
 		panic("unexpected peer name")
 	}
+	if app == "codex" {
+		endpoint := ""
+		for i, arg := range os.Args {
+			if arg == "--listen" && i+1 < len(os.Args) {
+				endpoint = os.Args[i+1]
+			}
+		}
+		if !strings.HasPrefix(endpoint, "unix://") {
+			panic("missing Unix websocket endpoint")
+		}
+		socket := strings.TrimPrefix(endpoint, "unix://")
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			panic(err)
+		}
+		if err = os.Chmod(socket, 0600); err != nil {
+			panic(err)
+		}
+		upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			serve(app, func() ([]byte, error) { _, b, e := conn.ReadMessage(); return b, e }, conn.WriteJSON)
+		}))
+		return
+	}
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 65536), 4<<20)
 	out := json.NewEncoder(os.Stdout)
-	for in.Scan() {
+	serve(app, func() ([]byte, error) {
+		if in.Scan() {
+			return in.Bytes(), nil
+		}
+		return nil, io.EOF
+	}, out.Encode)
+}
+func serve(app string, read func() ([]byte, error), write func(any) error) {
+	for {
+		message, err := read()
+		if err != nil {
+			return
+		}
 		var q struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
 		}
-		if e := json.Unmarshal(in.Bytes(), &q); e != nil {
+		if e := json.Unmarshal(message, &q); e != nil {
 			panic(e)
 		}
 		if q.ID == nil {
@@ -110,11 +152,11 @@ func main() {
 				panic("unexpected Codex request: " + q.Method)
 			}
 		}
-		if e := out.Encode(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result}); e != nil {
+		if e := write(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result}); e != nil {
 			return
 		}
 		if q.Method == "turn/start" {
-			_ = out.Encode(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": subject, "turn": map[string]any{"id": subject, "status": "completed"}}})
+			_ = write(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": subject, "turn": map[string]any{"id": subject, "status": "completed"}}})
 		}
 	}
 }

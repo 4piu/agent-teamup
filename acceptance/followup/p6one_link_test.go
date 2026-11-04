@@ -92,7 +92,7 @@ func TestP6B13aManagedStartMissingVariable(t *testing.T) {
 	f.up()
 	for _, missing := range []string{"TEAMUP_MANAGED_LINK", "TEAMUP_MANAGED_MEMBER", "TEAMUP_MANAGED_NONCE", "TEAMUP_MANAGED_SUBJECT"} {
 		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
-		cmd := exec.CommandContext(ctx, f.executable(), "connector", "claude", "mcp", "--managed")
+		cmd := exec.CommandContext(ctx, f.executable(), "connector", "claude", "mcp", "--managed", "--project", f.project)
 		cmd.Dir = f.project
 		cmd.Env = append(append([]string{}, f.env...), managedEnv(filepath.Join(f.root, "link.sock"), "mem_00000000000000000000000000", strings.Repeat("ab", 32), p6Namespace+":123e4567-e89b-12d3-a456-4266141740e7", missing)...)
 		var stderr strings.Builder
@@ -200,7 +200,7 @@ func TestP6B13bManagedStartAttachesBeforeAnyToolCall(t *testing.T) {
 	r.rebindWorker(c, value)
 	link := r.f.newFakeLink("welcome")
 	nonce := strings.Repeat("cd", 32)
-	cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed")
+	cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed", "--project", r.f.project)
 	cmd.Dir = r.f.project
 	cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, nonce, p6Namespace+":"+value, "")...)
 	client := mcp.NewClient(&mcp.Implementation{Name: "p6-b13", Version: "1"}, nil)
@@ -247,7 +247,7 @@ func TestP6B13cManagedStartRefusedExits(t *testing.T) {
 	const value = "123e4567-e89b-12d3-a456-4266141740e9"
 	r.rebindWorker(c, value)
 	link := r.f.newFakeLink("refused")
-	cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed")
+	cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed", "--project", r.f.project)
 	cmd.Dir = r.f.project
 	cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, strings.Repeat("ef", 32), p6Namespace+":"+value, "")...)
 	stdin, _ := cmd.StdinPipe()
@@ -287,7 +287,7 @@ func TestP6B13dManagedRestartKeepsOneMember(t *testing.T) {
 	link := r.f.newFakeLink("welcome")
 	nonce := strings.Repeat("ab", 32)
 	start := func() *exec.Cmd {
-		cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed")
+		cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed", "--project", r.f.project)
 		cmd.Dir = r.f.project
 		cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, nonce, p6Namespace+":"+value, "")...)
 		stdin, _ := cmd.StdinPipe()

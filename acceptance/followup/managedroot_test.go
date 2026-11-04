@@ -443,8 +443,8 @@ func TestMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
 						b, _ := os.ReadFile(filepath.Join(p, "cmdline"))
 						args := strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
 						if len(args) >= 5 && args[1] == "connector" && args[2] == "copilot" && args[3] == "mcp" && args[4] == "--managed" {
-							wd, _ := os.Readlink(filepath.Join(p, "cwd"))
-							if wd == f.project {
+							env, _ := os.ReadFile(filepath.Join(p, "environ"))
+							if bytes.Contains(env, []byte("TEAMUP_MANAGED_MEMBER="+c.MemberID+"\x00")) {
 								command = args
 							}
 						}

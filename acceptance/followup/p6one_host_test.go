@@ -175,7 +175,7 @@ func TestP6HostCreateStartsManagedClaude(t *testing.T) {
 		}
 	}
 	core := filepath.Join(h.f.project, ".teamup", "programs", "core", "teamup-core")
-	wantMCP := `{"mcpServers":{"teamup":{"command":"` + core + `","args":["connector","claude","mcp","--managed"]}}}`
+	wantMCP := `{"mcpServers":{"teamup":{"command":"` + core + `","args":["connector","claude","mcp","--managed","--project","` + h.f.project + `"]}}}`
 	if got, _ := argValue(l.Args, "--mcp-config"); got != wantMCP {
 		t.Errorf("--mcp-config is exactly %s, got %s", wantMCP, got)
 	}
