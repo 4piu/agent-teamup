@@ -213,7 +213,7 @@ func (r *p4bRoom) hook(prompt string) string {
 
 func (r *p4bRoom) seen(id string) bool {
 	r.t.Helper()
-	_, seen := blackboxSeen(r.t, r.harness, r.project, id, r.member)
+	seen := blackboxSeen(r.t, r.harness, r.project, id, r.member)
 	return seen
 }
 
