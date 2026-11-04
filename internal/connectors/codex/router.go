@@ -59,7 +59,15 @@ type threadSlot struct {
 	cache   instructionCache
 	pins    *connectorchat.PinOwner
 	refusal error // router.mu; permanent for the pinned incarnation
+	// holds counts the calls, retirements and promotions that use the slot;
+	// lastUsed orders idle slots for eviction. Both are router.mu state.
+	holds    int
+	lastUsed uint64
 }
+
+// codexIdleThreads is how many idle threads keep their state (connector.md
+// §4.1, R-5); the least recently used idle thread beyond it is dropped.
+const codexIdleThreads = 256
 
 type threadAttachment struct {
 	slot       *threadSlot
@@ -158,10 +166,6 @@ func (router *byocRouter) begin(ctx context.Context, request *mcp.CallToolReques
 	}
 	slot := router.slots[subject]
 	if slot == nil {
-		if len(router.slots) >= 256 {
-			router.mu.Unlock()
-			return nil, nil, nil, errors.New("Codex conversation capacity reached; restart the connector")
-		}
 		slot = &threadSlot{subject: subject, gate: make(chan struct{}, 1)}
 		slot.pins, _ = connectorchat.NewPinOwner(nil)
 		router.slots[subject] = slot
@@ -169,6 +173,8 @@ func (router *byocRouter) begin(ctx context.Context, request *mcp.CallToolReques
 	router.operations.Add(1)
 	router.nextCall++
 	sequence := router.nextCall
+	slot.holds++
+	slot.lastUsed = sequence
 	router.mu.Unlock()
 	opCtx, cancel := context.WithCancel(router.ctx)
 	opCtx = context.WithValue(opCtx, codexCallSequenceKey{}, sequence)
@@ -176,7 +182,12 @@ func (router *byocRouter) begin(ctx context.Context, request *mcp.CallToolReques
 	if ctx.Err() != nil {
 		cancel()
 	}
-	finish := func() { stop(); cancel(); router.operations.Done() }
+	finish := func() {
+		stop()
+		cancel()
+		router.releaseSlot(slot)
+		router.operations.Done()
+	}
 	if err := acquireCodex(opCtx, slot.gate); err != nil {
 		finish()
 		return nil, nil, nil, err
@@ -184,10 +195,43 @@ func (router *byocRouter) begin(ctx context.Context, request *mcp.CallToolReques
 	return opCtx, slot, func() { <-slot.gate; finish() }, nil
 }
 
+// releaseSlot ends one hold on the slot and drops idle state beyond the bound.
+func (router *byocRouter) releaseSlot(slot *threadSlot) {
+	router.mu.Lock()
+	slot.holds--
+	router.nextCall++
+	slot.lastUsed = router.nextCall
+	router.evictIdleLocked()
+	router.mu.Unlock()
+}
+
+// evictIdleLocked drops the least recently used idle slots while more than
+// codexIdleThreads are idle. A slot is idle when nothing holds it and it
+// isn't the active attachment; its next call starts as after a connector start.
+func (router *byocRouter) evictIdleLocked() {
+	if len(router.slots) <= codexIdleThreads {
+		return
+	}
+	idle := make([]*threadSlot, 0, len(router.slots))
+	for _, slot := range router.slots {
+		if slot.holds == 0 && (router.active == nil || router.active.slot != slot) {
+			idle = append(idle, slot)
+		}
+	}
+	if len(idle) <= codexIdleThreads {
+		return
+	}
+	sort.Slice(idle, func(i, j int) bool { return idle[i].lastUsed < idle[j].lastUsed })
+	for _, slot := range idle[:len(idle)-codexIdleThreads] {
+		delete(router.slots, slot.subject)
+	}
+}
+
 func (router *byocRouter) retireLocked(attachment *threadAttachment) *codexRetirement {
 	a := attachment.room.Attachment()
 	router.rememberRefusalLocked(attachment.slot, &connectorchat.PinnedMember{MemberID: a.MemberID, AuthorityEpoch: a.AuthorityEpoch}, attachment.room.TerminalCause())
 	attachment.retired = true
+	attachment.slot.holds++
 	if router.active == attachment {
 		router.active = nil
 	}
@@ -202,6 +246,7 @@ func (router *byocRouter) retireLocked(attachment *threadAttachment) *codexRetir
 		attachment.operations.Wait()
 		<-attachment.watchDone
 		attachment.slot.cache.capture(attachment.room)
+		router.releaseSlot(attachment.slot)
 		close(record.done)
 	}()
 	return record
@@ -541,9 +586,11 @@ func (router *byocRouter) schedulePromotion(slot *threadSlot, sequence uint64, m
 	router.promotion = promotion
 	router.promotions = append(router.promotions, promotion)
 	router.operations.Add(1) // admitted under the same lock as Close
+	slot.holds++
 	router.mu.Unlock()
 	go func() {
 		defer router.operations.Done()
+		defer router.releaseSlot(slot)
 		defer cancel()
 		err := router.promote(promotion)
 		if err != nil && !(errors.Is(err, context.Canceled) && ctx.Err() != nil) {

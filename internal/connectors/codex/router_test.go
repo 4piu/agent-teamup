@@ -1444,3 +1444,37 @@ func (room *routerTestRoom) WithdrawQuestionBatch(_ context.Context, messageID, 
 func (room *routerTestRoom) QuestionBatches(context.Context, connectorchat.QuestionBatchesRequest) (map[string]any, error) {
 	return map[string]any{"items": []any{}, "next_after_sequence": 0, "has_more": false, "total": 0}, nil
 }
+
+// A connector serves any number of threads: no call is refused for capacity,
+// idle state beyond codexIdleThreads is dropped least recently used first, and
+// a dropped thread's next call starts as after a connector start.
+func TestRouterServesAnyNumberOfThreadsAndEvictsIdleState(t *testing.T) {
+	created := map[string]int{}
+	router := newBYOCRouter(context.Background(), nil, func(_ context.Context, _ context.Context, subject string) (pushRoom, error) {
+		created[subject]++
+		return newRouterTestRoom(subject), nil
+	}, nil)
+	routerTestCleanup(t, router)
+	thread := func(n int) string { return fmt.Sprintf("%08x-e89b-12d3-a456-426614174000", n+1) }
+	const threads = 1000
+	for n := 0; n < threads; n++ {
+		if _, _, err := router.status(context.Background(), routerRequest(thread(n)), statusInput{}); err != nil {
+			t.Fatalf("thread %d refused: %v", n, err)
+		}
+	}
+	router.mu.Lock()
+	kept, first := len(router.slots), router.slots[thread(0)]
+	router.mu.Unlock()
+	if kept > codexIdleThreads+1 {
+		t.Fatalf("router keeps %d slots after %d threads", kept, threads)
+	}
+	if first != nil {
+		t.Fatal("the least recently used thread kept its state")
+	}
+	if _, _, err := router.status(context.Background(), routerRequest(thread(0)), statusInput{}); err != nil {
+		t.Fatalf("first thread's second call: %v", err)
+	}
+	if created[thread(0)] != 2 {
+		t.Fatalf("first thread's room was created %d times, want 2 (once after eviction)", created[thread(0)])
+	}
+}
