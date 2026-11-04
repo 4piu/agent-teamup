@@ -29,6 +29,7 @@ func main() {
 	start := flag.Int("start", 1, "first sequence number")
 	pause := flag.Duration("pause", 0, "pause between lines")
 	stay := flag.Duration("stay", 0, "stay alive this long after the last line")
+	at := flag.Int64("at", 0, "start writing at this Unix time in milliseconds (so processes overlap)")
 	flag.Parse()
 	if *project == "" {
 		fmt.Fprintln(os.Stderr, "logdriver: -project is required")
@@ -56,6 +57,9 @@ func main() {
 	} else {
 		room = &localroom.Room{}
 		fmt.Println("MEMBER none")
+	}
+	if *at > 0 {
+		time.Sleep(time.Until(time.UnixMilli(*at)))
 	}
 	var written int64
 	seq := *start

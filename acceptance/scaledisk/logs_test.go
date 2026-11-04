@@ -82,8 +82,10 @@ func TestA2TwoProcessesOneMember(t *testing.T) {
 	f.up()
 	f.setConfig("log_max_bytes", "65536")
 	lines := envInt("SD_A2_LINES", 3000)
-	a := f.startDriver("attached", "a", "sd-a2-shared", "-lines", fmt.Sprint(lines), "-line", "1024", "-stay", "1s")
-	b := f.startDriver("attached", "b", "sd-a2-shared", "-lines", fmt.Sprint(lines), "-line", "1024", "-stay", "1s")
+	// Both processes start writing at the same instant, so their lines interleave.
+	at := fmt.Sprint(time.Now().Add(8 * time.Second).UnixMilli())
+	a := f.startDriver("attached", "a", "sd-a2-shared", "-lines", fmt.Sprint(lines), "-line", "1024", "-stay", "1s", "-at", at)
+	b := f.startDriver("attached", "b", "sd-a2-shared", "-lines", fmt.Sprint(lines), "-line", "1024", "-stay", "1s", "-at", at)
 	lastA, _ := a.wait(t, 5*time.Minute)
 	lastB, _ := b.wait(t, 5*time.Minute)
 	if a.member != b.member || a.member == "" || a.member == "none" {
@@ -96,6 +98,9 @@ func TestA2TwoProcessesOneMember(t *testing.T) {
 	}
 	if got := len(rotated(t, current)); got < 2 {
 		t.Fatalf("fixture precondition: the log never rotated (%d files); 20 rotations were required", got)
+	}
+	if len(seqs["a"]) == 0 || len(seqs["b"]) == 0 {
+		t.Fatalf("fixture precondition: both writers must be in the kept files (a %d lines, b %d); they did not overlap", len(seqs["a"]), len(seqs["b"]))
 	}
 	// What is kept is a suffix of the global order, so each writer's kept lines
 	// are consecutive, with none missing and none twice, ending at its last.
@@ -185,7 +190,7 @@ func TestA4LoweredLimitsApplyAtNextWrite(t *testing.T) {
 	lp.enable()
 	var drivers []*driver
 	for i := 0; i < 2; i++ {
-		drivers = append(drivers, f.startDriver("attached", fmt.Sprintf("c%02d", i), fmt.Sprintf("sd-a4-%d", i),
+		drivers = append(drivers, f.startDriver("attached", fmt.Sprintf("c%02d", i), fmt.Sprintf("sd-a4-conn-%d", i),
 			"-lines", "100000", "-line", "1024", "-pause", "2ms"))
 	}
 	lp.send(2*time.Minute, map[string]any{"op": "lines", "n": 7 * 1024, "bytes": 1024, "tag": "p"})
@@ -311,9 +316,11 @@ func TestA7DatabaseRefusalEndsServerLog(t *testing.T) {
 	serverLog := filepath.Join(f.logs(), "server.log")
 	// Precondition: a log just below its limit, written as whole lines.
 	var fill bytes.Buffer
-	for fill.Len() < 65536-80 {
+	for fill.Len() < 65536-200 {
 		fill.WriteString("Teamup filler line " + strings.Repeat("x", 40) + "\n")
 	}
+	// The last filler line leaves 10 bytes: the start line cannot fit.
+	fill.WriteString(strings.Repeat("y", 65536-10-fill.Len()-1) + "\n")
 	if err := os.WriteFile(serverLog, fill.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +370,11 @@ func TestA8UnwritableLogNeverStopsConnector(t *testing.T) {
 	notRoot(t)
 	f := newFixture(t)
 	f.up()
-	d := f.startDriver("attached", "w", "sd-a8-writer", "-lines", "400", "-line", "256", "-pause", "25ms")
+	// A directory that cannot be written stops only what needs a rename or a
+	// create: an open file keeps taking appends. The outage is therefore made
+	// while rotations are due (65 KiB limit, 4 KiB lines).
+	f.setConfig("log_max_bytes", "65536")
+	d := f.startDriver("attached", "w", "sd-a8-writer", "-lines", "600", "-line", "4096", "-pause", "10ms")
 	f.waitFor(30*time.Second, func() bool { return strings.Contains(d.out.String(), "MEMBER mem_") }, "the connector attaching")
 	dir := filepath.Join(f.logs(), "connectors")
 	time.Sleep(500 * time.Millisecond)
@@ -423,14 +434,16 @@ func TestA20DestroyRecognisesRotatedLogs(t *testing.T) {
 func TestA21UnattachedProcessesShareOneLog(t *testing.T) {
 	f := newFixture(t)
 	f.up()
-	f.setConfig("log_max_bytes", "65536")
+	// Before its first attach a connector knows no settings and uses the
+	// defaults (10 MiB, keep 3): 50 processes write 5 MiB each, well over 20
+	// times the limit.
 	procs := envInt("SD_A21_PROCS", 50)
 	var all []*driver
 	for i := 0; i < procs; i++ {
-		all = append(all, f.startDriver("unattached", fmt.Sprintf("u%02d", i), "", "-bytes", fmt.Sprint(2*65536), "-line", "512"))
+		all = append(all, f.startDriver("unattached", fmt.Sprintf("u%02d", i), "", "-bytes", fmt.Sprint(5*mib), "-line", "1024"))
 	}
 	for _, d := range all {
-		d.wait(t, 3*time.Minute)
+		d.wait(t, 5*time.Minute)
 	}
 	entries, _ := os.ReadDir(filepath.Join(f.logs(), "connectors"))
 	for _, e := range entries {
@@ -439,7 +452,10 @@ func TestA21UnattachedProcessesShareOneLog(t *testing.T) {
 		}
 	}
 	current := filepath.Join(f.logs(), "connectors", "unattached.log")
-	checkRotation(t, current, 3, 65536, lineSlack)
+	if len(rotated(t, current)) < 2 {
+		t.Fatalf("fixture precondition: unattached.log never rotated: %v", rotated(t, current))
+	}
+	checkRotation(t, current, 3, 10*mib, lineSlack)
 	if _, bad := sequences(t, current); len(bad) > 0 {
 		t.Errorf("%d split or foreign lines, first: %s", len(bad), bad[0])
 	}
