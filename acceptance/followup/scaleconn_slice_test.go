@@ -167,8 +167,8 @@ func TestScaleconnA9ReplayBound(t *testing.T) {
 }
 
 // A-11 (R-6): the route (a managed link, say) is re-established during an
-// uncertain hand-over. The batch goes to Lookup on the new route at once, with
-// a long fetch_interval_ms, and lands once.
+// uncertain hand-over. The batch goes to Lookup on the new route at the next
+// normal check (Alice's ruling: within fetch_interval_ms + 2 s), and lands once.
 func TestScaleconnA11RouteChangeLooksUp(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -182,8 +182,8 @@ func TestScaleconnA11RouteChangeLooksUp(t *testing.T) {
 	f.waitFor(20*time.Second, func() bool { return port.count() >= 1 }, "the first hand-over (uncertain)")
 	port.setLookupOK(true)
 	port.setRoute("route-2") // the link closed and reconnected
-	f.waitFor(5*time.Second, func() bool { return f.seenByMember(m.ID, member) },
-		"SCALECONN_PRODUCT_FAILURE: the batch goes to Lookup on the new route within 5 s (fetch_interval_ms is 30 s) and is accepted")
+	f.waitFor(32*time.Second, func() bool { return f.seenByMember(m.ID, member) },
+		"SCALECONN_PRODUCT_FAILURE: the batch goes to Lookup on the new route within fetch_interval_ms + 2 s (32 s) and is accepted")
 	time.Sleep(3 * time.Second)
 	if n := port.count(); n != 1 {
 		t.Errorf("SCALECONN_PRODUCT_FAILURE: the batch was handed over %d times, want once (Lookup accepted it on the new route)", n)
