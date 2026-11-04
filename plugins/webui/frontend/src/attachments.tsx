@@ -245,6 +245,8 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   };
   const refresh = async () => {
     const state = refreshed.current;
+    // This refresh serves any trigger still waiting on the timer.
+    if (state.timer !== undefined) { clearTimeout(state.timer); state.timer = undefined; }
     state.running = true;
     const serial = ++state.serial, request = latest.current;
     try {
