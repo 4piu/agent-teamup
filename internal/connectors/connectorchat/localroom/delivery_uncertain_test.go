@@ -83,7 +83,13 @@ func TestDeliveryActorRepeatedImmediateUncertaintyIsBounded(t *testing.T) {
 	for tick := 0; tick <= 20; tick++ {
 		f.now = start.Add(time.Duration(tick) * 500 * time.Millisecond)
 		f.pump()
-		if want := tick/2 + 1; f.port.submissions != want {
+		// Fetch interval 1 s, low delay 2 s: two hand-overs one interval apart,
+		// then one per low delay from the start of the previous one (R-6, R-8).
+		want := 1
+		if tick >= 2 {
+			want = 2 + (tick-2)/4
+		}
+		if f.port.submissions != want {
 			t.Fatalf("at half-interval %d: submissions=%d, want %d", tick, f.port.submissions, want)
 		}
 	}

@@ -86,6 +86,7 @@ type Link struct {
 	readerDone       chan struct{}
 	closeOnce        sync.Once
 	stopCancellation func() bool
+	routeID          string
 }
 
 func Open(ctx context.Context, launch Launch) (*Link, error) {
@@ -97,7 +98,7 @@ func Open(ctx context.Context, launch Launch) (*Link, error) {
 		return nil, err
 	}
 	conn := connection.(*net.UnixConn)
-	link := &Link{conn: conn, done: make(chan struct{}), readerDone: make(chan struct{})}
+	link := &Link{routeID: localroom.NewRouteID("managed-link"), conn: conn, done: make(chan struct{}), readerDone: make(chan struct{})}
 	link.stopCancellation = context.AfterFunc(ctx, link.close)
 	failed := true
 	defer func() {
@@ -364,6 +365,7 @@ type managedDeliveryPort struct {
 }
 
 // A re-landing keeps the batch and counts the next attempt (SEENSTART B-5).
+func (port *managedDeliveryPort) RouteID() string             { return port.link.routeID }
 func (*managedDeliveryPort) ReplayMode() localroom.ReplayMode { return localroom.ReplaySameID }
 func (port *managedDeliveryPort) Name() string                { return port.name }
 func (*managedDeliveryPort) Capacity() int64                  { return managedLinkMaximumFrame }

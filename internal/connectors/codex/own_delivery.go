@@ -38,9 +38,14 @@ func (b *queueOutputBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// One Codex connector process is one route.
+var ownQueueRouteID = localroom.NewRouteID("codex-queue")
+
 // ownQueuePort hands the shared actor's saved FMT-31 batch to Codex. The
 // native queue owns turn-boundary scheduling; observed activity never gates it.
 type ownQueuePort struct{ room *localRoom }
+
+func (ownQueuePort) RouteID() string { return ownQueueRouteID }
 
 func (ownQueuePort) ReplayMode() localroom.ReplayMode { return localroom.ReplayNewID }
 

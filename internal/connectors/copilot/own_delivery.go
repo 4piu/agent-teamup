@@ -34,14 +34,16 @@ type ownSubmission struct {
 // This port owns only a bridge hand-over and its matching native receipt.
 type ownDeliveryPort struct {
 	send           func(landPayload) error
+	routeID        string
 	receiptTimeout time.Duration
 	mu             sync.Mutex
 	pending        *ownSubmission
 }
 
 func newOwnDeliveryPort(send func(landPayload) error) *ownDeliveryPort {
-	return &ownDeliveryPort{send: send, receiptTimeout: 35 * time.Second}
+	return &ownDeliveryPort{routeID: localroom.NewRouteID("copilot-bridge"), send: send, receiptTimeout: 35 * time.Second}
 }
+func (p *ownDeliveryPort) RouteID() string                      { return p.routeID }
 func (*ownDeliveryPort) Name() string                           { return "Copilot" }
 func (*ownDeliveryPort) ReplayMode() localroom.ReplayMode       { return localroom.ReplayNewID }
 func (*ownDeliveryPort) Capacity() int64                        { return ownDeliveryCapacity }

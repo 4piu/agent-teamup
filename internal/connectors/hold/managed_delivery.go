@@ -209,10 +209,11 @@ type managedWakePump struct {
 	plannedBatch, plannedInput string
 	plannedNumber              uint64
 	plannedMethod              ManagedMethod
+	routeID                    string
 }
 
 func newManagedWakePump(store managedWakeStore, stream *managedStream, methods map[string]ManagedMethod, displayName, activity string) *managedWakePump {
-	return &managedWakePump{store: store, stream: stream, methods: methods, displayName: displayName, activity: activity}
+	return &managedWakePump{routeID: localroom.NewRouteID("managed-wake"), store: store, stream: stream, methods: methods, displayName: displayName, activity: activity}
 }
 func (pump *managedWakePump) observeStatus(ctx context.Context, frame managedFrame) error {
 	status := localroom.AgentStatus{Status: frame.Status, ObservedAt: frame.ObservedAt}
@@ -242,6 +243,7 @@ func (pump *managedWakePump) run(ctx context.Context) {
 	<-ctx.Done()
 }
 func (pump *managedWakePump) Name() string                     { return pump.displayName }
+func (pump *managedWakePump) RouteID() string                  { return pump.routeID }
 func (pump *managedWakePump) ReplayMode() localroom.ReplayMode { return localroom.ReplayNewID }
 func (pump *managedWakePump) Capacity() int64                  { return 0 } // no lower native route limit is declared here
 func (pump *managedWakePump) State() localroom.DeliveryAppState {

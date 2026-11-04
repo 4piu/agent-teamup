@@ -85,7 +85,7 @@ func newBYOCOwner(parent context.Context, subject string, factory byocRoomFactor
 		stopping: func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
 		backoff:  func(attempt int) time.Duration { return time.Duration(100<<attempt) * time.Millisecond },
 		gate:     make(chan struct{}, 1), drained: make(chan struct{})}
-	o.port = &ownLandPort{owner: o}
+	o.port = &ownLandPort{owner: o, routeID: localroom.NewRouteID("opencode-bridge")}
 	o.presentation = &toolPresentation{receipt: o.presentCleanup, byoc: true}
 	return o
 }

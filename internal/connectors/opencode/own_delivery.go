@@ -35,10 +35,12 @@ type ownLandSubmission struct {
 // owns only one bridge call and its matching result, cancelled with the actor.
 type ownLandPort struct {
 	owner   *byocOwner
+	routeID string
 	mu      sync.Mutex
 	pending *ownLandSubmission
 }
 
+func (p *ownLandPort) RouteID() string                { return p.routeID }
 func (*ownLandPort) Name() string                     { return "OpenCode" }
 func (*ownLandPort) ReplayMode() localroom.ReplayMode { return localroom.ReplaySameID }
 func (*ownLandPort) Capacity() int64                  { return 0 }

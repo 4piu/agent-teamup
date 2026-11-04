@@ -15,6 +15,13 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
+var routeCounter atomic.Uint64
+
+// NewRouteID returns a route identity no other call in this process returned.
+func NewRouteID(prefix string) string {
+	return fmt.Sprintf("%s-%d", prefix, routeCounter.Add(1))
+}
+
 type DeliveryOutcome string
 
 const (
@@ -41,6 +48,9 @@ const (
 // State and encoding are observations, not another delivery policy owner.
 type DeliveryPort interface {
 	Name() string
+	// RouteID names the native route the next Submit would use. It changes when
+	// that route is re-established and is the same for every call on one route.
+	RouteID() string
 	ReplayMode() ReplayMode
 	Capacity() int64
 	// EncodedSize includes the complete native envelope and batch identity.
@@ -96,6 +106,12 @@ type deliveryActor struct {
 	log                                 func(string)
 	capacityLine, saveLine, problemLine string
 	lastInterval                        int64
+	// Hand-over state of the batch in flight, in memory only (connector.md §3.7).
+	handed     int
+	batchRoute string
+	waiting    bool
+	waitUntil  time.Time
+	waitLine   string
 }
 
 func (room *Room) ensureDeliveryActor() (*deliveryActor, error) {
@@ -215,6 +231,9 @@ func (a *deliveryActor) publishDeliveryDiagnostics() {
 	}
 	if a.problemLine != "" {
 		lines = append(lines, a.problemLine)
+	}
+	if a.waitLine != "" {
+		lines = append(lines, a.waitLine)
 	}
 	if a.record.SeenDropped > 0 {
 		lines = append(lines, fmt.Sprintf("Seen could not be recorded for %d messages: the room did not accept Seen reports.", a.record.SeenDropped))
@@ -380,6 +399,14 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 			return
 		}
 		if e.kind == "lookup" {
+			if a.waiting && a.now().Before(a.waitUntil) {
+				next := a.now().Add(time.Duration(a.interval()) * time.Millisecond)
+				if next.After(a.waitUntil) {
+					next = a.waitUntil
+				}
+				a.retryAt = next
+				return
+			}
 			a.replay(ctx)
 			return
 		}
@@ -395,6 +422,48 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 			a.publishDeliveryDiagnostics()
 		}
 		a.retryAt = a.submitStartedAt.Add(time.Duration(a.interval()) * time.Millisecond)
+		if a.handed >= 2 {
+			// After the second uncertain hand-over on a route the batch waits and
+			// is offered again at most once per low_delay_ms (R-6, R-8).
+			spacing := a.holdSpacing()
+			if !a.waiting {
+				a.waiting = true
+				a.waitLine = fmt.Sprintf("%s hasn't confirmed the last mail. Teamup offers it again every %d minutes until %s takes it.",
+					a.port.Name(), max(int64(1), int64(spacing/time.Minute)), a.port.Name())
+				a.log(a.waitLine)
+				a.publishDeliveryDiagnostics()
+			}
+			a.waitUntil = a.submitStartedAt.Add(spacing)
+			a.retryAt = a.now().Add(time.Duration(a.interval()) * time.Millisecond)
+			if a.retryAt.After(a.waitUntil) {
+				a.retryAt = a.waitUntil
+			}
+		}
+	}
+}
+
+// holdSpacing is the member's low_delay_ms, never shorter than the fetch
+// interval; a low delay of -1 (low mail never lands) uses the default.
+func (a *deliveryActor) holdSpacing() time.Duration {
+	low := a.room.deliverySettings().LowDelayMS
+	if low < 0 {
+		low = settings.Defaults().LowDelayMS
+	}
+	if i := a.interval(); low < i {
+		low = i
+	}
+	return time.Duration(low) * time.Millisecond
+}
+
+// clearHandover forgets the hand-over state of a batch that ended or whose
+// route changed.
+func (a *deliveryActor) clearHandover() {
+	a.handed = 0
+	a.waiting = false
+	a.waitUntil = time.Time{}
+	if a.waitLine != "" {
+		a.waitLine = ""
+		a.publishDeliveryDiagnostics()
 	}
 }
 
@@ -406,6 +475,8 @@ func (a *deliveryActor) resetSession() {
 	}
 	a.nativeActive = false
 	a.submitStartedAt = time.Time{}
+	a.batchRoute = ""
+	a.clearHandover()
 	if a.pending != nil {
 		reads := connectorchat.EmptyDeliveryRecord()
 		known := map[string]bool{}
@@ -550,6 +621,15 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		a.dirty = false
 	}
 	if a.record.Batch != nil {
+		if a.port != nil && !a.nativeActive && a.pending == nil && a.batchRoute != "" && a.port.RouteID() != a.batchRoute {
+			// A new route: the batch goes to Lookup first, then may be handed over
+			// twice at the normal spacing on it (R-6).
+			a.batchRoute = ""
+			a.clearHandover()
+			a.needsSubmission = false
+			a.prompt = connectorchat.Prompt{}
+			a.retryAt = time.Time{}
+		}
 		if !a.nativeActive && !a.retryAt.After(now) && a.port != nil {
 			if a.needsSubmission {
 				a.native(ctx, false, a.prompt)
@@ -818,6 +898,8 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 	a.nativeActive = true
 	if !lookup {
 		a.submitStartedAt = a.now()
+		a.batchRoute = a.port.RouteID()
+		a.handed++
 	}
 	a.workers.Add(1)
 	go func() {
@@ -866,6 +948,8 @@ func (a *deliveryActor) refuse(ctx context.Context, err error) {
 	r.Batch = nil
 	a.needsSubmission = false
 	a.prompt = connectorchat.Prompt{}
+	a.batchRoute = ""
+	a.clearHandover()
 	a.save(ctx, r, "")
 	a.skipPlan = true
 	if err != nil {
@@ -906,6 +990,8 @@ func (a *deliveryActor) accept(ctx context.Context) {
 	r.DeliveredThrough = b.Through
 	r.InstructionsThrough = b.InstructionsThrough
 	r.Batch = nil
+	a.batchRoute = ""
+	a.clearHandover()
 	ids := []string{}
 	for _, v := range b.Shown {
 		if !v.Cut {

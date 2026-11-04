@@ -176,8 +176,14 @@ type actorPort struct {
 	submissions int
 	prompts     []connectorchat.Prompt
 	capacity    int64
+	route       string
 }
 
+func (p *actorPort) RouteID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.route
+}
 func (p *actorPort) Name() string { return "unit-app" }
 func (p *actorPort) Capacity() int64 {
 	p.mu.Lock()

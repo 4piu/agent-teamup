@@ -23,6 +23,7 @@ type ownSubmission struct {
 type ownDeliveryPort struct {
 	subject        string
 	route          string
+	routeID        string
 	handOver       func(context.Context, connectorchat.Prompt) error
 	receiptTimeout time.Duration
 	mu             sync.Mutex
@@ -31,9 +32,10 @@ type ownDeliveryPort struct {
 }
 
 func newOwnDeliveryPort(subject, route string, handOver func(context.Context, connectorchat.Prompt) error) *ownDeliveryPort {
-	return &ownDeliveryPort{subject: subject, route: route, handOver: handOver, receiptTimeout: 60 * time.Second, busy: true}
+	return &ownDeliveryPort{routeID: localroom.NewRouteID("claude-" + route), subject: subject, route: route, handOver: handOver, receiptTimeout: 60 * time.Second, busy: true}
 }
 
+func (p *ownDeliveryPort) RouteID() string                           { return p.routeID }
 func (*ownDeliveryPort) Name() string                                { return "Claude Code" }
 func (*ownDeliveryPort) ReplayMode() localroom.ReplayMode            { return localroom.ReplayNewID }
 func (*ownDeliveryPort) Capacity() int64                             { return ownDeliveryCapacity }
