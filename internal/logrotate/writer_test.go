@@ -153,3 +153,45 @@ func TestRotationStderrHelper(t *testing.T) {
 	w.Write([]byte(strings.Repeat("x", 20) + "\n"))
 	panic("direct-stderr-after-rotation")
 }
+
+func TestOutageWarningsFollowFileAcrossWriterReplacement(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "logs")
+	path := filepath.Join(root, "plugin.log")
+	other := filepath.Join(root, "other.log")
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var warnings bytes.Buffer
+	write := func(path string) {
+		w := New(path, nil, &warnings)
+		defer w.Close()
+		w.Write([]byte("line\n"))
+	}
+	write(path)
+	write(path)
+	if strings.Count(warnings.String(), "Couldn't write ") != 1 {
+		t.Fatalf("writer replacement repeated outage: %s", warnings.String())
+	}
+	write(other)
+	if strings.Count(warnings.String(), "Couldn't write ") != 2 {
+		t.Fatalf("second file lost first warning: %s", warnings.String())
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	write(path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(path)
+	write(path)
+	if strings.Count(warnings.String(), "Couldn't write ") != 3 {
+		t.Fatalf("recovery didn't rearm exactly once: %s", warnings.String())
+	}
+}
