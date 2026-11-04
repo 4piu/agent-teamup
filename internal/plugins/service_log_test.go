@@ -29,7 +29,7 @@ func serviceLogFixture(t *testing.T) *serviceLog {
 
 func TestServiceLogRetainsBoundedRecentStderrAcrossGenerations(t *testing.T) {
 	log := serviceLogFixture(t)
-	if n, err := log.Write([]byte(strings.Repeat("x", 3*serviceLogBytes) + "recent diagnostic\n")); err != nil || n != 3*serviceLogBytes+len("recent diagnostic\n") {
+	if n, err := log.Write([]byte(strings.Repeat(strings.Repeat("x", 1023)+"\n", 3*serviceLogBytes/1024) + "recent diagnostic\n")); err != nil || n != 3*serviceLogBytes+len("recent diagnostic\n") {
 		t.Fatalf("write=%d %v", n, err)
 	}
 	if err := log.Close(); err != nil {
@@ -68,7 +68,7 @@ func TestServiceLogRetainsBoundedRecentStderrAcrossGenerations(t *testing.T) {
 }
 
 func TestServiceLogRejectsUnsafeExistingPaths(t *testing.T) {
-	for _, name := range []string{"current symlink", "rotated symlink", "public file", "directory", "oversized"} {
+	for _, name := range []string{"current symlink", "rotated symlink", "public file", "directory"} {
 		t.Run(name, func(t *testing.T) {
 			log := serviceLogFixture(t)
 			if err := log.Close(); err != nil {
@@ -77,7 +77,7 @@ func TestServiceLogRejectsUnsafeExistingPaths(t *testing.T) {
 			path := log.path
 			if name == "rotated symlink" {
 				path += ".1"
-			} else if err := os.Remove(path); err != nil {
+			} else if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 			switch name {
@@ -87,6 +87,9 @@ func TestServiceLogRejectsUnsafeExistingPaths(t *testing.T) {
 				}
 			case "public file":
 				if err := os.WriteFile(path, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(path, 0644); err != nil {
 					t.Fatal(err)
 				}
 			case "directory":
@@ -176,7 +179,7 @@ exit 0
 	}
 }
 
-func TestHostLogSetupFailureIsVisibleWithoutLaunching(t *testing.T) {
+func TestHostLogSetupFailureDoesNotStopWork(t *testing.T) {
 	fixture, host, _ := newHostFixture(t, false, false)
 	directory := filepath.Join(fixture.registry.root, ".teamup", "logs", "plugins")
 	if err := os.MkdirAll(directory, 0o700); err != nil {
@@ -191,10 +194,13 @@ func TestHostLogSetupFailureIsVisibleWithoutLaunching(t *testing.T) {
 		called = true
 		return original(command)
 	}
-	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err == nil || !strings.Contains(err.Error(), "prepare plugin stderr log") {
-		t.Fatalf("log setup failure lost: %v", err)
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
 	}
-	if called || len(host.processes) != 0 {
-		t.Fatal("unsafe log caused a native service launch")
+	if !called {
+		t.Fatal("log setup failure stopped plugin work")
+	}
+	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
 	}
 }

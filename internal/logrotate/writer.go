@@ -101,6 +101,20 @@ func (w *Writer) Close() error {
 	return nil
 }
 func (w *Writer) open() error {
+	// Inspect existing ancestors before mkdir so a symlink cannot redirect even
+	// directory creation outside the log tree.
+	for dir := filepath.Dir(w.path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("unsafe log directory %s", dir)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(w.path), 0700); err != nil {
 		return err
 	}
@@ -110,7 +124,7 @@ func (w *Writer) open() error {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if !info.IsDir() || !private(info) {
 			return fmt.Errorf("unsafe log directory %s", dir)
 		}
 		if dir == filepath.Dir(filepath.Dir(w.path)) {
@@ -122,15 +136,9 @@ func (w *Writer) open() error {
 		return err
 	}
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+	if err != nil || !info.Mode().IsRegular() || !private(info) {
 		f.Close()
 		return errors.Join(err, errors.New("log must be a private regular file"))
-	}
-	if w.stderr {
-		if err := syscall.Dup2(int(f.Fd()), 2); err != nil {
-			f.Close()
-			return err
-		}
 	}
 	w.file = f
 	return nil
@@ -152,6 +160,12 @@ func (w *Writer) locked() error {
 		}
 		current, err := os.Lstat(w.path)
 		if err == nil && os.SameFile(opened, current) {
+			if w.stderr {
+				if err := syscall.Dup2(int(w.file.Fd()), 2); err != nil {
+					syscall.Flock(int(w.file.Fd()), syscall.LOCK_UN)
+					return err
+				}
+			}
 			return nil
 		}
 		syscall.Flock(int(w.file.Fd()), syscall.LOCK_UN)
@@ -208,6 +222,9 @@ func (w *Writer) line(line []byte, p Policy) error {
 		}
 	}()
 	if w.enabled != nil && !w.enabled() {
+		if err := os.Remove(w.path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		return nil
 	}
 	info, err := w.file.Stat()
@@ -240,4 +257,9 @@ func IsRotation(name string) (string, bool) {
 	}
 	n, err := strconv.Atoi(suffix)
 	return base + ".log", err == nil && n > 0
+}
+
+func private(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0077 == 0 && info.Mode()&os.ModeSymlink == 0
 }

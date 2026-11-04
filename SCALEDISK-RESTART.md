@@ -1,13 +1,23 @@
-SCALEDISK checkpoint (not a review candidate)
+SCALEDISK checkpoint — NOT review-ready
 
-Assignment: msg_kmgp9r2js8szzme1sh2smajc94; due 06:30Z.
-Base: redesign 9fba70b05e6245f1219fb14cab0541d7649260ea. Worktree scaledisk.
-Frozen contract: dev-notes implementation/2026-11-04-scaledisk-files-bounds-contract-claude.md and interfaces/scaledisk.yaml.
-Tests-first: 4c79d26e, behavioral failures retained in logs/SCALEDISK/carol/fail-first.txt.
-Partial implementation: four settings/defaults/ranges/meaning strings and bootstrap snapshot; new logrotate writer implementing inode/flock/line protocol; plugin wrapper and starter header partly wired. Focused settings/snapshot/oversized-plugin-log cases pass (checkpoint-units2.txt). Initial compile failures retained separately in checkpoint-units.txt.
+Assignment: msg_kmgp9r2js8szzme1sh2smajc94; completion due 06:30Z.
+Worktree/branch: teamup-work/worktrees/scaledisk / scaledisk.
+Base 9fba70b05e6245f1219fb14cab0541d7649260ea; current redesign has advanced, reconcile before handoff.
+Spec: dev-notes implementation/2026-11-04-scaledisk-files-bounds-contract-claude.md + interfaces/scaledisk.yaml; latest ruling 801e97f / msg_sr29zsp5jvggm0ydre9jbz9s6w implemented (empty target default; explicit target never prunes during that call).
 
-Remaining: finish runtime writer/fd2+live settings; shared connector writer and dismissal cleanup; replace outdated prior-log/plugin-byte-bound unit expectations with new rules; add meaningful shared writer concurrency/rotation/failure developer units; backup retention/linking/output and schema; attachment measurement/route/CLI; install/start cleanup and destroy ownership; OpenAPI/pinned snapshot field sweep; scoped build/vet/affected units; clean current-base reconciliation and handoff. UI is Uma's, acceptance/ untouched.
+Implemented: four settings/defaults/ranges/meanings and bootstrap snapshot; shared flock/inode/line writer, runtime fd2 and live policy, plugin pipe and connector sinks; dismissal fences/removal/start retry; default retention/staging cleanup/attachment hard-links/fallback counts/API+CLI output; storage measurement/operator route/offline CLI; install/start superseded plugin cleanup; destroy inventory; API schema/route inventory. UI and acceptance/ untouched.
 
-Interface blocker sent to Alice: request shape cannot distinguish default backup from --to pointing to that same default folder. Existing API requires nonempty target and CLI always resolves it. R-11 and R-12 require different retention effects for identical requests. Recommend empty/omitted target designate default (server resolves stamp), nonempty target explicitly --to. Await edited interface/ruling before implementing this seam. No runtime or live action authorized/needed.
+Evidence: teamup-work/logs/SCALEDISK/carol/.
+- fail-first.txt: original base behavioral failures (tests-first 4c79d26e).
+- checkpoint-gates.txt: full affected suites passed except localroom's old unattached-PID expectation (now corrected to shared file).
+- checkpoint-delta.txt: latest plugin/shared writer/connector diagnostic focused suites PASS after fail-soft host + locked fd2 refinements.
+- checkpoint-vet.txt: affected go vet PASS; go build ./cmd/teamup ./cmd/teamup-core PASS.
+- contract-conflicts.txt: TWO INTENTIONAL FAIL-FIRST CASES, awaiting Alice's rule/interface resolution. No broad-green claim.
 
-Cleanup: unit-created fixtures removed; no live/model/native changes. Worktree and evidence retained for continuation.
+Decision blockers:
+1. R-10 classifies a stamp-named explicit --to backup in the default folder as owned; later R-11 default retention deletes it, contradicting R-12's never-removed promise. TestExplicitStampBackupSurvivesLaterDefaultRetention reproduces. Need persistent protection representation / classification ruling. Recommend a manifest flag for explicit targets excluded from pruning; keep eligible as previous backup per R-15 if intended.
+2. Normative slice ErrorBody forbids details, but existing writeError always emits details:{}; existing protocol ErrorBody also has a code enum excluding storage_unavailable. TestStorageErrorMatchesSliceInterface demonstrates the wire mismatch. Need ruling: retain current shared envelope by amending YAML (recommended), or route-local two-field errors / broad shared error change. Do not silently modify all API error surfaces. Current product uses the existing envelope pending ruling.
+
+Next: implement both rulings and turn the two regressions green; check backup removal-failure retry, fd2 subprocess, live policy and build cleanup wiring sufficiently; run final affected suites incl chat and localroom, race focused writer if appropriate; reconcile current redesign and scope overlaps; build/vet; clean exact-head review handoff with units/evidence and limitations. Remove this temporary restart note at final handoff.
+
+Cleanup: model-free unit fixtures/processes removed by tests; no real native app/model calls, live room, owner-store copies or install changes. Owned worktree and evidence retained. No work assigned to subagents.

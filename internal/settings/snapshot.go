@@ -74,7 +74,7 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 		"fetch_interval_ms", "land_message_count", "land_message_bytes", "land_batch_bytes",
 	}
 	if len(fields) != len(names) {
-		return errors.New("settings values must contain exactly 21 fields")
+		return errors.New("settings values must contain exactly 20 fields")
 	}
 	for _, name := range names {
 		raw, ok := fields[name]

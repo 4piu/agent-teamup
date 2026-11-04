@@ -8,7 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"github.com/4piu/agent-teamup/internal/logrotate"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -24,8 +25,9 @@ import (
 // live settings holder, the instruction revisions and the config.changed
 // event all follow a reload or write.
 type roomConfig struct {
-	provider *configprovider.Provider
-	holder   *settings.Holder
+	projectRoot string
+	provider    *configprovider.Provider
+	holder      *settings.Holder
 	// repository is set once the chat repository exists; changes that arrive
 	// before then cannot happen, because the provider is only reachable
 	// through the routes after start.
@@ -60,7 +62,7 @@ func (p providerInstructions) Write(name, text string) error {
 // openRoomConfig loads the folder and builds the live holder from the values
 // the room runs with. Any problem stops the start with one line each.
 func openRoomConfig(folder string) (*roomConfig, error) {
-	config := &roomConfig{}
+	config := &roomConfig{projectRoot: filepath.Dir(filepath.Dir(folder))}
 	opts := hostSchemaOptions(folder)
 	opts.OnChange = config.onChange
 	provider, problems := configprovider.Open(folder, opts)
@@ -73,7 +75,7 @@ func openRoomConfig(folder string) (*roomConfig, error) {
 	}
 	config.provider, config.holder = provider, holder
 	for _, problem := range provider.Current().Problems {
-		fmt.Fprintf(os.Stderr, "teamup: warning: %s\n", problem.String())
+		fmt.Fprintf(serverLogOutput, "teamup: warning: %s\n", problem.String())
 	}
 	return config, nil
 }
@@ -87,7 +89,7 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 	}
 	report := func(err error) {
 		if err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: applying configuration %s: %v\n", change.Revision, err)
+			_, _ = fmt.Fprintf(serverLogOutput, "teamup: warning: applying configuration %s: %v\n", change.Revision, err)
 		}
 	}
 	report(c.holder.Set(running.Room.Settings))
@@ -134,7 +136,7 @@ func (c *roomConfig) snapshotFor(memberID string) settings.Snapshot {
 	room := c.snapshot()
 	effective, err := c.provider.Current().EffectiveFor(room, memberID)
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: member %s is told the room values because its overrides do not apply: %v\n", memberID, err)
+		_, _ = fmt.Fprintf(serverLogOutput, "teamup: warning: member %s is told the room values because its overrides do not apply: %v\n", memberID, err)
 		return room
 	}
 	return effective
@@ -144,6 +146,23 @@ func (c *roomConfig) snapshotFor(memberID string) settings.Snapshot {
 // what each override file's member is. It never refuses; what it did is
 // logged.
 func (c *roomConfig) attachMembers(store *storage.Store) {
+	rows, err := store.DB().Query("SELECT member_id FROM members WHERE status='dismissed'")
+	if err != nil {
+		fmt.Fprintf(serverLogOutput, "Couldn't inspect dismissed connector logs: %v.\n", err)
+	} else {
+		var ids []string
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+		for _, id := range ids {
+			logrotate.RemoveMember(c.projectRoot, id, serverLogOutput)
+		}
+	}
+
 	c.provider.SetMemberState(func(id string) (configprovider.MemberState, error) {
 		var status string
 		err := store.DB().QueryRow("SELECT status FROM members WHERE member_id = ?", id).Scan(&status)
@@ -159,7 +178,7 @@ func (c *roomConfig) attachMembers(store *storage.Store) {
 		}
 	})
 	for _, line := range c.provider.ApplyMemberState() {
-		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %s\n", line)
+		_, _ = fmt.Fprintf(serverLogOutput, "teamup: warning: %s\n", line)
 	}
 }
 
@@ -223,8 +242,9 @@ func (c *roomConfig) Write(_ context.Context, section, expectedRevision string, 
 // memberDismissed removes a dismissed or departed member's override file. It
 // is the chat repository's OnMemberDismissed hook.
 func (c *roomConfig) memberDismissed(memberID string) {
+	logrotate.RemoveMember(c.projectRoot, memberID, serverLogOutput)
 	if err := c.provider.DeleteMemberOverrides(memberID); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: removing the overrides of member %s: %v\n", memberID, err)
+		_, _ = fmt.Fprintf(serverLogOutput, "teamup: warning: removing the overrides of member %s: %v\n", memberID, err)
 	}
 }
 

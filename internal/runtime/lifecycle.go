@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"io"
 	"net"
 	"net/http"
@@ -445,6 +446,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		}
 		return status, nil, nil
 	}
+	plugininstall.MaintainLocked(ctx, resolved.project.Root, os.Stderr)
 	executable, err := selectedCoreExecutable(resolved.project.Root)
 	if err != nil {
 		return Status{}, nil, err

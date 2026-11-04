@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"io/fs"
 	"net"
 	"os"
@@ -427,7 +428,7 @@ func (plan Plan) applyConnectors() error {
 func (plan *Plan) inventory(ctx context.Context) error {
 	state := filepath.Join(plan.Root, ".teamup")
 	allowedDirs := map[string]bool{".": true, "config": true, "config/plugins": true, "data": true, "data/plugins": true,
-		"data/plugins/claude": true, "logs": true, "logs/plugins": true, "programs": true, "programs/core": true,
+		"data/plugins/claude": true, "logs": true, "logs/plugins": true, "logs/connectors": true, "run/dismissed-connector-logs": true, "programs": true, "programs/core": true,
 		"programs/plugins": true, "run": true, "run/exchange": true}
 	allowedFiles := map[string]bool{
 		"project.json": true, ".gitignore": true, "config.json": true,
@@ -439,7 +440,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"run/lifecycle.lock":       true,
 		"run/acquisition.lock":     true,
 		"run/runtime.json":         true,
-		"run/toolchain.lock":       true,
+		"run/toolchain.lock":       true, "run/backup.lock": true,
 	}
 	// The configuration, attachment and worker host store folders are
 	// Teamup's own: every entry in them is owned (install.md §13 rule 1).
@@ -567,7 +568,8 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		// Classify by name first: a recognized name must have its expected
 		// type, so owned state replaced by another type stops destroy.
 		knownDir := allowedDirs[rel]
-		knownFile := allowedFiles[rel] || filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel))
+		knownFile := allowedFiles[rel] || filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel)) || ownedRotatedLog(rel) ||
+			filepath.Dir(rel) == filepath.Join("run", "dismissed-connector-logs") && strings.HasPrefix(filepath.Base(rel), "mem_")
 		if !knownDir && !knownFile {
 			plan.Retained = append(plan.Retained, path)
 			if entry.IsDir() {
@@ -842,4 +844,15 @@ func claimOwnedTree(state, folder string, dirs, files map[string]bool) error {
 		return fmt.Errorf("destroy: %s folder ownership: %w", folder, err)
 	}
 	return nil
+}
+
+func ownedRotatedLog(rel string) bool {
+	base := filepath.Base(rel)
+	if rotated, ok := logrotate.IsRotation(base); ok {
+		base = rotated
+	}
+	if filepath.Dir(rel) == "logs" {
+		return base == "server.log"
+	}
+	return filepath.Dir(rel) == filepath.Join("logs", "connectors") && strings.HasSuffix(base, ".log") && (base == "unattached.log" || strings.HasPrefix(base, "mem_"))
 }

@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 	_ "modernc.org/sqlite"
 )
@@ -42,20 +44,70 @@ type Manifest struct {
 	Files         []File `json:"files"`
 }
 
+type RemovalFailure struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
 type Result struct {
-	Path    string
-	Missing []string
+	Path              string           `json:"path"`
+	Missing           []string         `json:"missing"`
+	CopiedAttachments int              `json:"copied_attachments"`
+	Removed           []string         `json:"removed"`
+	RemoveFailed      []RemovalFailure `json:"remove_failed"`
 }
 
 // Create snapshots a project into a new target folder. It never publishes a
 // partial target: work is staged beside the target and renamed at completion.
-func Create(ctx context.Context, projectRoot, projectID, target string, now time.Time) (result Result, err error) {
+func Create(ctx context.Context, projectRoot, projectID, target string, now time.Time) (Result, error) {
+	return CreateWithSettings(ctx, projectRoot, projectID, target, now, configprovider.SavedSettings(projectRoot))
+}
+func CreateWithSettings(ctx context.Context, projectRoot, projectID, target string, now time.Time, policy settings.Settings) (result Result, err error) {
+	result.Missing = []string{}
+	result.Removed = []string{}
+	result.RemoveFailed = []RemovalFailure{}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return result, err
+	}
+	defaultFolder := filepath.Join(home, ".local", "share", "teamup", "backups", projectID)
+	isDefault := target == ""
+	if isDefault {
+		target = filepath.Join(defaultFolder, now.UTC().Format("20060102T150405.000Z"))
+	}
+	target, err = filepath.Abs(target)
+	if err != nil {
+		return result, err
+	}
 	state := filepath.Join(projectRoot, ".teamup")
 	lock, err := acquire(filepath.Join(state, "run", "backup.lock"))
 	if err != nil {
 		return result, err
 	}
 	defer lock()
+	previous, err := ownedBackups(defaultFolder, projectID)
+	if err != nil {
+		return result, err
+	}
+	if err := clearStages(defaultFolder); err != nil {
+		return result, err
+	}
+	var prior string
+	var oldManifest Manifest
+	if len(previous) > 0 {
+		prior = previous[len(previous)-1]
+		data, e := os.ReadFile(filepath.Join(prior, "manifest.json"))
+		if e != nil {
+			return result, e
+		}
+		if e = json.Unmarshal(data, &oldManifest); e != nil {
+			return result, e
+		}
+	}
+	oldFiles := map[string]File{}
+	for _, file := range oldManifest.Files {
+		oldFiles[file.Path] = file
+	}
+
 	if _, err := os.Lstat(target); err == nil {
 		return result, fmt.Errorf("%s already exists.", target)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -104,15 +156,47 @@ func Create(ctx context.Context, projectRoot, projectID, target string, now time
 	}
 	for _, id := range attachmentIDs {
 		rel := filepath.ToSlash(filepath.Join("data", "attachments", id))
-		if copyErr := copyFile(filepath.Join(state, filepath.FromSlash(rel)), filepath.Join(staging, filepath.FromSlash(rel))); errors.Is(copyErr, os.ErrNotExist) {
+		source := filepath.Join(state, filepath.FromSlash(rel))
+		dest := filepath.Join(staging, filepath.FromSlash(rel))
+		digest, size, hashErr := hashFile(source)
+		if errors.Is(hashErr, os.ErrNotExist) {
 			files = append(files, File{Path: rel, Status: "missing"})
 			result.Missing = append(result.Missing, id)
-		} else if copyErr != nil {
-			return result, copyErr
-		} else if err = addFile(staging, rel, &files); err != nil {
-			return result, err
+			continue
 		}
+		if hashErr != nil {
+			return result, hashErr
+		}
+		linked := false
+		if old, ok := oldFiles[rel]; ok && old.Status == "ok" && old.SHA256 == digest && old.Bytes == size {
+			oldPath := filepath.Join(prior, filepath.FromSlash(rel))
+			info, e := os.Lstat(oldPath)
+			if e == nil && info.Mode().IsRegular() && info.Size() == size {
+				if e = os.MkdirAll(filepath.Dir(dest), 0700); e != nil {
+					return result, e
+				}
+				if e = linkAttachment(oldPath, dest); e == nil {
+					linked = true
+				} else {
+					result.CopiedAttachments++
+				}
+			}
+		}
+		if !linked {
+			if e := copyFile(source, dest); e != nil {
+				return result, e
+			}
+			copiedDigest, copiedSize, e := hashFile(dest)
+			if e != nil {
+				return result, e
+			}
+			if copiedDigest != digest || copiedSize != size {
+				return result, fmt.Errorf("attachment changed while backing up: %s", id)
+			}
+		}
+		files = append(files, File{Path: rel, SHA256: digest, Bytes: size, Status: "ok"})
 	}
+
 	hostRoot := filepath.Join(state, "data", "host")
 	hostEntries, err := os.ReadDir(hostRoot)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -149,6 +233,25 @@ func Create(ctx context.Context, projectRoot, projectID, target string, now time
 		return result, err
 	}
 	result.Path = target
+	if isDefault {
+		retained := append(previous, target)
+		sort.Strings(retained)
+		excess := len(retained) - int(policy.BackupKeep)
+		for _, path := range retained {
+			if excess <= 0 {
+				break
+			}
+			if path == target {
+				continue
+			}
+			excess--
+			if removeErr := os.RemoveAll(path); removeErr != nil {
+				result.RemoveFailed = append(result.RemoveFailed, RemovalFailure{Path: path, Reason: removeErr.Error()})
+			} else {
+				result.Removed = append(result.Removed, path)
+			}
+		}
+	}
 	return result, nil
 }
 
@@ -244,12 +347,11 @@ func copyFile(source, target string) error {
 
 func addFile(root, rel string, files *[]File) error {
 	path := filepath.Join(root, filepath.FromSlash(rel))
-	data, err := os.ReadFile(path)
+	digest, size, err := hashFile(path)
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256(data)
-	*files = append(*files, File{Path: strings.TrimPrefix(filepath.ToSlash(rel), "./"), SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(data)), Status: "ok"})
+	*files = append(*files, File{Path: strings.TrimPrefix(filepath.ToSlash(rel), "./"), SHA256: digest, Bytes: size, Status: "ok"})
 	return nil
 }
 
@@ -269,4 +371,75 @@ func acquire(path string) (func(), error) {
 		return nil, err
 	}
 	return func() { _ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN); _ = file.Close() }, nil
+}
+
+// linkAttachment is a unit-test seam for filesystems refusing links.
+var linkAttachment = os.Link
+
+func hashFile(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", 0, fmt.Errorf("backup refuses non-regular file %s", path)
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+func ownedBackups(folder, id string) ([]string, error) {
+	paths := []string{}
+	entries, err := os.ReadDir(folder)
+	if os.IsNotExist(err) {
+		return paths, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		stamp, err := time.Parse("20060102T150405.000Z", entry.Name())
+		if err != nil || stamp.Format("20060102T150405.000Z") != entry.Name() {
+			continue
+		}
+		path := filepath.Join(folder, entry.Name())
+		data, err := os.ReadFile(filepath.Join(path, "manifest.json"))
+		if err != nil {
+			continue
+		}
+		var manifest Manifest
+		if json.Unmarshal(data, &manifest) == nil && manifest.ProjectID == id {
+			paths = append(paths, path)
+		}
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+func clearStages(folder string) error {
+	entries, err := os.ReadDir(folder)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".teamup-backup-") {
+			if err := os.RemoveAll(filepath.Join(folder, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

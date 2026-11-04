@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"io"
 	"os"
 	"os/exec"
@@ -303,6 +304,7 @@ func Install(options Options) error {
 	if err := recoverPending(*projectRoot, target); err != nil {
 		return fmt.Errorf("finalize installation: %w", err)
 	}
+	plugininstall.MaintainLocked(context.Background(), *projectRoot, os.Stderr)
 	fmt.Printf("installed teamup-core %s (%s) at %s\n", identity.Version, digest, target)
 	refreshOpenCodePlugin(os.Stdout, *projectRoot, target)
 	if oldExists {

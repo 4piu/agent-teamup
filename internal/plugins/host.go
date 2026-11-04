@@ -508,18 +508,16 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		return ProcessStatus{}, fmt.Errorf("create plugin bootstrap pipe: %w", err)
 	}
 	defer writePipe.Close()
-	diagnostics, err := openServiceLog(host.repository.registry.root, pluginID)
-	if diagnostics != nil {
-		diagnostics.writer = logrotate.New(diagnostics.path, func() logrotate.Policy {
-			s := host.repository.Settings()
-			return logrotate.Policy{MaxBytes: s.LogMaxBytes, Keep: int(s.LogKeep)}
-		}, os.Stderr)
+	diagnostics, logErr := openServiceLog(host.repository.registry.root, pluginID)
+	if logErr != nil {
+		// A failed diagnostic destination must not stop the service. The shared
+		// writer refuses unsafe paths, reports the first failed line, and retries.
+		diagnostics = &serviceLog{path: filepath.Join(host.repository.registry.root, ".teamup", "logs", "plugins", pluginID+".stderr.log")}
 	}
-	if err != nil {
-		_ = readPipe.Close()
-		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "log_unavailable")
-		return ProcessStatus{}, fmt.Errorf("prepare plugin stderr log: %w", err)
-	}
+	diagnostics.writer = logrotate.New(diagnostics.path, func() logrotate.Policy {
+		s := host.repository.Settings()
+		return logrotate.Policy{MaxBytes: s.LogMaxBytes, Keep: int(s.LogKeep)}
+	}, os.Stderr)
 	started := false
 	defer func() {
 		if !started {

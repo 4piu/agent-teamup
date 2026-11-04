@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -47,6 +48,36 @@ func CleanupSuperseded(ctx context.Context, projectRoot string) (CleanupResult, 
 	}
 	defer lock.Release()
 	return cleanupSupersededLocked(ctx, projectRoot, paths.DescriptorPath, paths.SocketPath)
+}
+
+// CleanupSupersededLocked is used by install/start transactions already holding
+// the project's lifecycle lock. It never removes a live server's pinned bundles.
+func CleanupSupersededLocked(ctx context.Context, root string) (CleanupResult, error) {
+	binding, err := project.ReadBinding(filepath.Join(root, ".teamup", "project.json"))
+	if err != nil {
+		return CleanupResult{}, err
+	}
+	paths, err := localruntime.ResolvePaths(root, binding.ProjectID)
+	if err != nil {
+		return CleanupResult{}, err
+	}
+	return cleanupSupersededLocked(ctx, root, paths.DescriptorPath, paths.SocketPath)
+}
+
+// MaintainLocked reports cleanup failures separately from the successful install
+// or start. The next install/start retries the retained receipts.
+func MaintainLocked(ctx context.Context, root string, warnings io.Writer) {
+	result, err := CleanupSupersededLocked(ctx, root)
+	if err != nil {
+		fmt.Fprintf(warnings, "Plugin cleanup: %v\n", err)
+		return
+	}
+	if result.Deferred != "" {
+		fmt.Fprintf(warnings, "Plugin cleanup deferred: %s\n", result.Deferred)
+	}
+	for _, problem := range result.Problems {
+		fmt.Fprintf(warnings, "Plugin cleanup: %s\n", problem)
+	}
 }
 
 func cleanupSupersededLocked(ctx context.Context, projectRoot, descriptorPath, socketPath string) (CleanupResult, error) {

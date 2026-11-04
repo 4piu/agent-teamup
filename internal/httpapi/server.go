@@ -320,6 +320,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen", server.authenticatedFinishNoQuery(server.markInboxSeen))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
+	mux.HandleFunc("GET /v1/diagnostics/storage", server.authenticatedNoQuery(server.storageDiagnostics))
 	mux.HandleFunc("POST /v1/backup", server.authenticatedNoQuery(server.createBackup))
 	mux.HandleFunc("GET /v1/config", server.roomReadAuthenticatedNoQuery(server.getConfig))
 	mux.HandleFunc("POST /v1/config:reload", server.authenticatedNoQuery(server.reloadConfig))
@@ -363,7 +364,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/members/{member_id}/client-record", "/v1/members/{member_id}/messages", "/v1/members/{member_id}/messages:summary",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/human-status", "/v1/events",
 		"/v1/attachments", "/v1/attachments/{attachment_id}",
-		"/v1/backup", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
+		"/v1/backup", "/v1/diagnostics/storage", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/services/{service_id}/changes", "/v1/service-commands", "/v1/service-commands/{command_id}",
 		"/v1/service-commands:claim", "/v1/activity",

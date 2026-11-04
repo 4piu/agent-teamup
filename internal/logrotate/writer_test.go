@@ -1,0 +1,122 @@
+package logrotate
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestConcurrentDescriptorsPreserveWholeLinesAcrossRotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs", "member.log")
+	policy := func() Policy { return Policy{256, 100} }
+	var warnings bytes.Buffer
+	a, b := New(path, policy, &warnings), New(path, policy, &warnings)
+	var wg sync.WaitGroup
+	for n, w := range []*Writer{a, b} {
+		wg.Add(1)
+		go func(n int, w *Writer) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				fmt.Fprintf(w, "writer-%d-line-%03d\n", n, i)
+			}
+		}(n, w)
+	}
+	wg.Wait()
+	a.Close()
+	b.Close()
+	if warnings.Len() != 0 {
+		t.Fatal(warnings.String())
+	}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	seen := map[string]int{}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(path), entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(data) > 256 {
+			t.Fatal("file exceeded limit")
+		}
+		for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+			if line != "" {
+				seen[line]++
+			}
+		}
+	}
+	for n := 0; n < 2; n++ {
+		for i := 0; i < 100; i++ {
+			key := fmt.Sprintf("writer-%d-line-%03d", n, i)
+			if seen[key] != 1 {
+				t.Fatalf("%s appears %d times", key, seen[key])
+			}
+		}
+	}
+	if len(seen) != 200 {
+		t.Fatal("split or extra lines", seen)
+	}
+}
+
+func TestOversizedLineAndLivePolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs", "server.log")
+	p := Policy{10, 3}
+	w := New(path, func() Policy { return p }, os.Stderr)
+	defer w.Close()
+	w.Write([]byte("one\n"))
+	line := strings.Repeat("x", 20) + "\n"
+	w.Write([]byte(line))
+	if got, _ := os.ReadFile(path + ".1"); string(got) != line {
+		t.Fatalf("oversize split: %q", got)
+	}
+	if got, _ := os.ReadFile(path); len(got) != 0 {
+		t.Fatal("oversize not immediately rotated")
+	}
+	w.Write([]byte("aa\n"))
+	p = Policy{2, 1}
+	w.Write([]byte("b\n"))
+	if _, err := os.Stat(path + ".2"); !os.IsNotExist(err) {
+		t.Fatal("lowered keep not applied")
+	}
+	if got, _ := os.ReadFile(path + ".1"); string(got) != "aa\n" {
+		t.Fatalf("lowered max: %q", got)
+	}
+}
+
+func TestWriteFailureWarnsOnceAndRecovers(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "logs")
+	os.Mkdir(parent, 0700)
+	path := filepath.Join(parent, "bad.log")
+	os.Mkdir(path, 0700)
+	var warnings bytes.Buffer
+	w := New(path, nil, &warnings)
+	defer w.Close()
+	w.Write([]byte("lost1\n"))
+	w.Write([]byte("lost2\n"))
+	if strings.Count(warnings.String(), "Couldn't write") != 1 {
+		t.Fatal(warnings.String())
+	}
+	os.Remove(path)
+	w.Write([]byte("recovered\n"))
+	if got, _ := os.ReadFile(path); string(got) != "recovered\n" {
+		t.Fatalf("recovery: %q", got)
+	}
+}
+
+func TestDismissalFencesAnAlreadyOpenWriter(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, ".teamup/logs/connectors/mem_example.log")
+	var warnings bytes.Buffer
+	w := New(path, func() Policy { return Policy{8, 3} }, &warnings)
+	w.SetEnabled(func() bool { return MemberEnabled(root, "mem_example") })
+	defer w.Close()
+	w.Write([]byte("first\nsecond\n"))
+	RemoveMember(root, "mem_example", &warnings)
+	w.Write([]byte("late\n"))
+	files, _ := os.ReadDir(filepath.Dir(path))
+	if len(files) != 0 || warnings.Len() != 0 {
+		t.Fatal(files, warnings.String())
+	}
+}

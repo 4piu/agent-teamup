@@ -11,8 +11,7 @@ import (
 	"syscall"
 )
 
-// Service diagnostics retain two small files per plugin, not native protocol
-// stdout. The budget matches the managed ACP controller's stderr buffer.
+// Service diagnostics use the shared room rotation policy.
 const serviceLogBytes = 10 << 20
 
 // IsServiceLogFile recognizes reserved generated filenames for room cleanup.
@@ -66,4 +65,9 @@ func privateLogPath(info os.FileInfo) bool {
 	return ok && owner.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0077 == 0 && info.Mode()&os.ModeSymlink == 0
 }
 func (log *serviceLog) Write(data []byte) (int, error) { return log.writer.Write(data) }
-func (log *serviceLog) Close() error                   { return log.writer.Close() }
+func (log *serviceLog) Close() error {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	log.closed = true
+	return log.writer.Close()
+}

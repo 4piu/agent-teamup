@@ -168,7 +168,7 @@ func TestStatusDoesNotClaimLiveDataFromUnreachableProcess(t *testing.T) {
 	}
 }
 
-func TestServerLogRotatesAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.T) {
+func TestServerLogAppendsAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.T) {
 	logDir := t.TempDir()
 	for _, legacy := range []string{"server.stderr.log", "latest-startup.json"} {
 		if err := os.WriteFile(filepath.Join(logDir, legacy), []byte("legacy"), 0o600); err != nil {
@@ -211,9 +211,12 @@ func TestServerLogRotatesAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.
 		t.Fatal(err)
 	}
 	file.Close()
-	previous, err := os.ReadFile(filepath.Join(logDir, serverPreviousLog))
+	previous, err := os.ReadFile(filepath.Join(logDir, serverLog))
 	if err != nil || !strings.Contains(string(previous), "server child: a long reason") {
-		t.Fatalf("previous log = %q, %v", previous, err)
+		t.Fatalf("appended log = %q, %v", previous, err)
+	}
+	if _, err := os.Stat(filepath.Join(logDir, serverPreviousLog)); !os.IsNotExist(err) {
+		t.Fatal("retired previous log exists")
 	}
 }
 

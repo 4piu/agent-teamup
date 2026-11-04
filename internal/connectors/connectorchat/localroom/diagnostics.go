@@ -2,7 +2,9 @@ package localroom
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"os"
 	"path/filepath"
 	"time"
@@ -40,27 +42,22 @@ func (room *Room) logDiagnostic(text string) {
 		}
 		root = selected.Root
 	}
+
 	if member == "" {
-		member = fmt.Sprintf("unattached-%d", os.Getpid())
+		member = "unattached"
 	}
-	directory := filepath.Join(root, ".teamup", "logs", "connectors")
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return
+	path := filepath.Join(root, ".teamup", "logs", "connectors", member+".log")
+	writer := logrotate.New(path, func() logrotate.Policy {
+		policy := room.deliverySettings()
+		return logrotate.Policy{MaxBytes: policy.LogMaxBytes, Keep: int(policy.LogKeep)}
+	}, os.Stderr)
+	if member != "unattached" {
+		writer.SetEnabled(func() bool {
+			return logrotate.MemberEnabled(root, member) && !errors.Is(room.TerminalCause(), ErrMemberDismissed)
+		})
 	}
-	file, err := os.OpenFile(filepath.Join(directory, member+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return
-	}
-	_, writeErr := fmt.Fprintln(file, line)
-	closeErr := file.Close()
-	if writeErr != nil {
-		fmt.Fprintln(os.Stderr, writeErr)
-	}
-	if closeErr != nil {
-		fmt.Fprintln(os.Stderr, closeErr)
-	}
+	writer.Write([]byte(line + "\n"))
+	writer.Close()
 }
 
 // RecentProblems presents persistent warnings before the bounded history.

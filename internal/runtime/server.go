@@ -21,12 +21,17 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/activity"
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
+
+var serverLogOutput io.Writer = os.Stderr
 
 const (
 	// maxIdleCheckInterval bounds how late an idle check can run.
@@ -59,6 +64,7 @@ type healthDocument struct {
 }
 
 type childServer struct {
+	logPolicy      *atomic.Pointer[settings.Holder]
 	projectRoot    string
 	projectID      string
 	nonce          string
@@ -97,6 +103,22 @@ type stopRequest struct {
 // RunServerChild runs the hidden server process using protected inherited
 // environment. It is not a general daemon command.
 func RunServerChild() error {
+	var policy atomic.Pointer[settings.Holder]
+	root := os.Getenv(childRootEnvironment)
+	writer := logrotate.New(filepath.Join(root, ".teamup", "logs", serverLog), func() logrotate.Policy {
+		s := settings.Defaults()
+		if holder := policy.Load(); holder != nil {
+			s = holder.Get()
+		} else {
+			s = configprovider.SavedSettings(root)
+		}
+		return logrotate.Policy{MaxBytes: s.LogMaxBytes, Keep: int(s.LogKeep)}
+	}, os.Stderr)
+	writer.RedirectStderr()
+	previous := serverLogOutput
+	serverLogOutput = writer
+	defer func() { writer.Close(); serverLogOutput = previous }()
+
 	if os.Getenv(childMarkerEnvironment) != "1" {
 		return errors.New("internal server child marker is missing")
 	}
@@ -135,6 +157,7 @@ func RunServerChild() error {
 		return errors.New("missing internal publication handshake")
 	}
 	defer handshake.Close()
+	server.logPolicy = &policy
 	return server.run(handshake)
 }
 
@@ -403,6 +426,9 @@ func (server *childServer) initializeDomain() error {
 		return fmt.Errorf("read project configuration:\n%w", err)
 	}
 	server.config = roomConfig
+	if server.logPolicy != nil {
+		server.logPolicy.Store(roomConfig.holder)
+	}
 	running := roomConfig.provider.Running().Room
 	store, err := storage.Open(server.projectID, filepath.Join(paths.DataDir, "room.sqlite3"))
 	if err != nil {
@@ -447,7 +473,7 @@ func (server *childServer) initializeDomain() error {
 	roomConfig.setConnectionTimeout = manager.SetConnectionTimeout
 	if missing := repository.MissingAttachmentFiles(); missing > 0 {
 		// Lands in the server's stderr log; the rows stay and read as missing.
-		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: %d attachments have no file in .teamup/data/attachments; they read as unavailable\n", missing)
+		_, _ = fmt.Fprintf(serverLogOutput, "teamup: warning: %d attachments have no file in .teamup/data/attachments; they read as unavailable\n", missing)
 	}
 	if _, err := repository.BootstrapProject(context.Background(), "Owner", ""); err != nil {
 		_ = store.Close()
@@ -472,7 +498,7 @@ func (server *childServer) initializeDomain() error {
 	}
 	onHostSessionEnded := func(hostID, sessionID string) {
 		if err := repository.ExpireHostCommands(context.Background(), hostID, sessionID); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "teamup: reconcile ended host session %s: %v\n", sessionID, err)
+			_, _ = fmt.Fprintf(serverLogOutput, "teamup: reconcile ended host session %s: %v\n", sessionID, err)
 		}
 	}
 	pluginRepository, err := plugins.NewProjectRepository(store, registry, manager.ServerInstanceID(), plugins.ProjectRepositoryConfig{

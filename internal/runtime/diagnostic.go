@@ -29,6 +29,12 @@ func openServerLog(logDir string) (*os.File, error) {
 			return nil, err
 		}
 	}
+	path := filepath.Join(logDir, serverLog)
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	}
 	return os.OpenFile(filepath.Join(logDir, serverLog), os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 }
 

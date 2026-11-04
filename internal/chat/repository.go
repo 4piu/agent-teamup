@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/diskusage"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/projectbackup"
 	"github.com/4piu/agent-teamup/internal/session"
@@ -74,7 +75,7 @@ func (r *Repository) Backup(ctx context.Context, target string) (projectbackup.R
 	}
 	defer finish()
 	projectRoot := filepath.Dir(filepath.Dir(filepath.Dir(r.store.Path())))
-	return projectbackup.Create(ctx, projectRoot, r.ProjectID(), target, r.clock.Now())
+	return projectbackup.CreateWithSettings(ctx, projectRoot, r.ProjectID(), target, r.clock.Now(), r.Settings())
 }
 
 // Settings returns a copy of the validated, currently inert project policy.
@@ -445,4 +446,11 @@ func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, s
 		}
 		return nil
 	})
+}
+
+// StorageDiagnostics uses live room policy and never changes an attachment.
+func (r *Repository) StorageDiagnostics() (diskusage.Storage, error) {
+	root := filepath.Dir(filepath.Dir(filepath.Dir(r.store.Path())))
+	size, err := diskusage.Attachments(root)
+	return diskusage.Storage{AttachmentsBytes: size, AttachmentsWarnBytes: r.Settings().AttachmentsWarnBytes}, err
 }

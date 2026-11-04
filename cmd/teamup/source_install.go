@@ -342,6 +342,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 			return rollback(err)
 		}
 	}
+	plugininstall.MaintainLocked(ctx, selected.Root, os.Stderr)
 	if o.core {
 		coreinstall.ReportInstalled(os.Stdout, selected.Root, activation)
 		fmt.Fprintf(os.Stdout, "Installed core from %s at %.12s%s.\n", source.path, source.commit, dirtySuffix(source.dirty))

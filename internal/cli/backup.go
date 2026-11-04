@@ -37,22 +37,11 @@ func runBackup(args []string, getenv Environment, stdout, stderr io.Writer) int 
 		return ExitFailure
 	}
 	now := time.Now().UTC()
-	if target == "" {
-		home := ""
-		if getenv != nil {
-			home = getenv("HOME")
+	if target != "" {
+		if target, err = filepath.Abs(target); err != nil {
+			fmt.Fprintf(stderr, "teamup: backup: %v\n", err)
+			return ExitFailure
 		}
-		if home == "" {
-			home, err = os.UserHomeDir()
-			if err != nil {
-				_, _ = fmt.Fprintf(stderr, "teamup: backup: %v\n", err)
-				return ExitFailure
-			}
-		}
-		target = filepath.Join(home, ".local", "share", "teamup", "backups", selected.Binding.ProjectID, now.Format("20060102T150405.000Z"))
-	} else if target, err = filepath.Abs(target); err != nil {
-		_, _ = fmt.Fprintf(stderr, "teamup: backup: %v\n", err)
-		return ExitFailure
 	}
 	result, err := backupProject(context.Background(), selected.Root, selected.Binding.ProjectID, target, now)
 	if err != nil {
@@ -63,12 +52,24 @@ func runBackup(args []string, getenv Environment, stdout, stderr io.Writer) int 
 		}
 		return ExitFailure
 	}
+	code := ExitOK
 	if len(result.Missing) > 0 {
-		_, _ = fmt.Fprintf(stdout, "Backed up to %s, but %d attachment(s) were already missing from the room: %s.\n", result.Path, len(result.Missing), strings.Join(result.Missing, ", "))
-		return ExitFailure
+		fmt.Fprintf(stdout, "Backed up to %s, but %d attachment(s) were already missing from the room: %s.\n", result.Path, len(result.Missing), strings.Join(result.Missing, ", "))
+		code = ExitFailure
+	} else {
+		fmt.Fprintf(stdout, "Backed up to %s.\n", result.Path)
 	}
-	_, _ = fmt.Fprintf(stdout, "Backed up to %s.\n", result.Path)
-	return ExitOK
+	if result.CopiedAttachments > 0 {
+		fmt.Fprintf(stdout, "Copied %d attachment(s) in full because they couldn't be linked to the previous backup.\n", result.CopiedAttachments)
+	}
+	if len(result.Removed) > 0 {
+		fmt.Fprintf(stdout, "Removed %d older backup(s) from %s.\n", len(result.Removed), filepath.Dir(result.Removed[0]))
+	}
+	for _, failure := range result.RemoveFailed {
+		fmt.Fprintf(stdout, "Couldn't remove older backup %s: %s.\n", failure.Path, failure.Reason)
+		code = ExitFailure
+	}
+	return code
 }
 
 func backupProject(ctx context.Context, root, projectID, target string, now time.Time) (projectbackup.Result, error) {
@@ -88,7 +89,7 @@ func backupProject(ctx context.Context, root, projectID, target string, now time
 	defer func() {
 		_, _, _ = client.request(context.Background(), http.MethodDelete, "/v1/session", nil, session.Handle, nil)
 	}()
-	body, err := json.Marshal(map[string]string{"target": target})
+	body, err := json.Marshal(backupRequestBody(target))
 	if err != nil {
 		return projectbackup.Result{}, err
 	}
@@ -96,12 +97,16 @@ func backupProject(ctx context.Context, root, projectID, target string, now time
 	if err != nil {
 		return projectbackup.Result{}, err
 	}
-	var response struct {
-		Path    string   `json:"path"`
-		Missing []string `json:"missing"`
-	}
-	if err := json.Unmarshal(data, &response); err != nil || response.Path == "" {
+	var result projectbackup.Result
+	if err := json.Unmarshal(data, &result); err != nil || result.Path == "" {
 		return projectbackup.Result{}, errors.New("local API returned an invalid backup response")
 	}
-	return projectbackup.Result{Path: response.Path, Missing: response.Missing}, nil
+	return result, nil
+}
+
+func backupRequestBody(target string) map[string]string {
+	if target == "" {
+		return map[string]string{}
+	}
+	return map[string]string{"target": target}
 }

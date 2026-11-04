@@ -9,10 +9,12 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
+	"github.com/4piu/agent-teamup/internal/diskusage"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
@@ -20,6 +22,7 @@ import (
 const diagnosticsSchemaVersion = 1
 
 type diagnosticsReport struct {
+	Storage       any                    `json:"storage,omitempty"`
 	SchemaVersion int                    `json:"schema_version"`
 	Operation     string                 `json:"operation"`
 	Outcome       string                 `json:"outcome"`
@@ -90,6 +93,14 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 		return report, false
 	}
 	report.Project = diagnosticsProject{Detected: true, ProjectID: selected.Binding.ProjectID}
+	policy := configprovider.SavedSettings(selected.Root)
+	size, measureErr := diskusage.Attachments(selected.Root)
+	if measureErr != nil {
+		report.Storage = map[string]string{"error": measureErr.Error()}
+	} else {
+		report.Storage = diskusage.Storage{AttachmentsBytes: size, AttachmentsWarnBytes: policy.AttachmentsWarnBytes}
+	}
+
 	for index := range report.Connectors {
 		connector := &report.Connectors[index]
 		switch connector.AdapterID {
@@ -177,6 +188,15 @@ func writeDiagnostics(output io.Writer, report diagnosticsReport, jsonOutput boo
 			_, _ = fmt.Fprintf(&text, "Project: %s\n", report.Project.ProjectID)
 		} else {
 			_, _ = fmt.Fprintln(&text, "Project: not detected")
+		}
+
+		switch storage := report.Storage.(type) {
+		case diskusage.Storage:
+			if storage.AttachmentsBytes > storage.AttachmentsWarnBytes {
+				fmt.Fprintln(&text, diskusage.Notice(storage.AttachmentsBytes))
+			}
+		case map[string]string:
+			fmt.Fprintf(&text, "Couldn't measure attachments: %s.\n", storage["error"])
 		}
 		_, _ = fmt.Fprintln(&text, "Connector evidence:")
 		for _, connector := range report.Connectors {

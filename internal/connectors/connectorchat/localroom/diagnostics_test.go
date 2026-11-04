@@ -43,11 +43,11 @@ func TestConnectorDiagnosticSinkAppendsPrivateUTCLogAndKeepsLastTen(t *testing.T
 	}
 }
 
-func TestConnectorDiagnosticSinkUsesUnattachedPIDBeforeIdentity(t *testing.T) {
+func TestConnectorDiagnosticSinkUsesSharedUnattachedBeforeIdentity(t *testing.T) {
 	root := t.TempDir()
 	r := &Room{options: Options{ProjectRoot: root}}
 	r.noteDeliverySchemaViolation("before attach")
-	path := filepath.Join(root, ".teamup/logs/connectors", fmt.Sprintf("unattached-%d.log", os.Getpid()))
+	path := filepath.Join(root, ".teamup/logs/connectors", "unattached.log")
 	data, err := os.ReadFile(path)
 	if err != nil || !strings.Contains(string(data), " before attach\n") {
 		t.Fatalf("unattached log = %q, %v", data, err)
