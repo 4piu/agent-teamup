@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -119,4 +120,36 @@ func TestDismissalFencesAnAlreadyOpenWriter(t *testing.T) {
 	if len(files) != 0 || warnings.Len() != 0 {
 		t.Fatal(files, warnings.String())
 	}
+}
+
+func TestRotationKeepsDirectStderrPanicAttached(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs", "server.log")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRotationStderrHelper$")
+	cmd.Env = append(os.Environ(), "TEAMUP_ROTATION_HELPER="+path)
+	if output, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected helper panic, output=%s", output)
+	}
+	var all strings.Builder
+	for _, suffix := range []string{"", ".1", ".2", ".3"} {
+		data, err := os.ReadFile(path + suffix)
+		if err == nil {
+			all.Write(data)
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	if strings.Count(all.String(), "panic: direct-stderr-after-rotation") != 1 {
+		t.Fatalf("panic lost or repeated: %s", all.String())
+	}
+}
+func TestRotationStderrHelper(t *testing.T) {
+	path := os.Getenv("TEAMUP_ROTATION_HELPER")
+	if path == "" {
+		return
+	}
+	w := New(path, func() Policy { return Policy{16, 3} }, os.Stderr)
+	w.RedirectStderr()
+	w.Write([]byte("before\n"))
+	w.Write([]byte(strings.Repeat("x", 20) + "\n"))
+	panic("direct-stderr-after-rotation")
 }

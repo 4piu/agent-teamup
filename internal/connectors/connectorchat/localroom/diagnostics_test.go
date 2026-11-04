@@ -3,6 +3,7 @@ package localroom
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,4 +77,42 @@ func TestRecentProblemsKeepsRepeatedHistoryAlongsideActiveWarning(t *testing.T) 
 		}
 		newer = at
 	}
+}
+
+func TestConnectorLogFailureWarnsOnceUntilRecovery(t *testing.T) {
+	root := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestConnectorLogFailureHelper$")
+	cmd.Env = append(os.Environ(), "TEAMUP_DIAGNOSTIC_HELPER="+root)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("helper: %v; %s", err, out)
+	}
+	if strings.Count(string(out), "Couldn't write ") != 2 {
+		t.Fatalf("expected one warning per failed period: %s", out)
+	}
+}
+func TestConnectorLogFailureHelper(t *testing.T) {
+	root := os.Getenv("TEAMUP_DIAGNOSTIC_HELPER")
+	if root == "" {
+		return
+	}
+	r := &Room{options: Options{ProjectRoot: root}}
+	path := filepath.Join(root, ".teamup/logs/connectors/unattached.log")
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r.LogDiagnostic("failed one")
+	r.LogDiagnostic("failed two")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	r.LogDiagnostic("recovered")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r.LogDiagnostic("failed again")
+	r.LogDiagnostic("failed again twice")
 }

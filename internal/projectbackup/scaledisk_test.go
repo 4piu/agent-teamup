@@ -116,3 +116,38 @@ func TestExplicitBackupIsNotPreviousLinkSource(t *testing.T) {
 		t.Fatal("explicit backup used as previous link source")
 	}
 }
+
+func TestRetentionRemovalFailureIsReportedAndRetried(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root, id := backupFixture(t)
+	now := time.Date(2026, 11, 4, 3, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	p := settings.Defaults()
+	p.BackupKeep = 1
+	first, err := CreateWithSettings(ctx, root, id, "", now, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protected := filepath.Join(first.Path, "data")
+	if err := os.Chmod(protected, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(protected, 0700) })
+	second, err := CreateWithSettings(ctx, root, id, "", now.Add(time.Second), p)
+	if err != nil || len(second.RemoveFailed) != 1 || second.RemoveFailed[0].Path != first.Path {
+		t.Fatalf("result=%+v error=%v", second, err)
+	}
+	if _, err := os.Stat(filepath.Join(second.Path, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(protected, 0700); err != nil {
+		t.Fatal(err)
+	}
+	third, err := CreateWithSettings(ctx, root, id, "", now.Add(2*time.Second), p)
+	if err != nil || len(third.RemoveFailed) != 0 {
+		t.Fatalf("result=%+v error=%v", third, err)
+	}
+	if _, err := os.Stat(first.Path); !os.IsNotExist(err) {
+		t.Fatalf("old backup not retried: %v", err)
+	}
+}
