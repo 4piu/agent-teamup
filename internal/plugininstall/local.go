@@ -50,7 +50,11 @@ type Source struct {
 // InstallLocal copies an explicit local bundle into an immutable project-owned
 // directory and selects it. It does not execute or change enablement.
 func InstallLocal(ctx context.Context, projectRoot, bundlePath string) (Result, error) {
-	return InstallBundle(ctx, projectRoot, bundlePath, Source{Kind: "local"})
+	absolute, err := filepath.Abs(bundlePath)
+	if err != nil {
+		return Result{}, err
+	}
+	return InstallBundle(ctx, projectRoot, bundlePath, Source{Kind: "local", Reference: absolute})
 }
 
 // InstallBundle copies and selects a local or downloaded plugin bundle.

@@ -295,22 +295,24 @@ func (doc Document) Validate() error {
 	return nil
 }
 
+// validateSourceRef checks the recorded origin path (install.md §7): an
+// absolute path for dir, file and local, the HTTPS address for url, and the
+// package selector for release.
 func validateSourceRef(source, reference string) error {
-	if source == "dir" || source == "file" {
+	switch source {
+	case "dir", "file", "local":
 		if reference == "" || !filepath.IsAbs(reference) {
 			return errors.New("source path must be absolute")
 		}
-		return nil
-	}
-	if source != "url" {
-		if reference != "" {
-			return errors.New("source_ref is only valid for an explicit URL")
+	case "release":
+		if reference == "" || len(reference) > 2048 {
+			return errors.New("source_ref must be the release selector")
 		}
-		return nil
-	}
-	parsed, err := url.Parse(reference)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || parsed.RawQuery != "" || len(reference) > 2048 {
-		return errors.New("source_ref must be a bounded HTTPS URL without credentials, query, or fragment")
+	case "url":
+		parsed, err := url.Parse(reference)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || parsed.RawQuery != "" || len(reference) > 2048 {
+			return errors.New("source_ref must be a bounded HTTPS URL without credentials, query, or fragment")
+		}
 	}
 	return nil
 }

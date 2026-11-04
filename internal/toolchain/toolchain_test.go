@@ -29,7 +29,7 @@ func TestExactCorePinAndStrictUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", Version: "1.2.3", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}
+	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", SourceRef: "/fixture/local", Version: "1.2.3", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}
 	if err := Create(root, doc); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 	if _, err := project.Init(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
-	base := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", Version: "dev", Commit: "abc", BuildTime: "now", ExecutableSHA256: strings.Repeat("a", 64)}}
+	base := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", SourceRef: "/fixture/local", Version: "dev", Commit: "abc", BuildTime: "now", ExecutableSHA256: strings.Repeat("a", 64)}}
 	data, err := json.Marshal(base)
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 	}
 	base.Plugins = map[string]Plugin{}
 	base.PluginRevisions = map[string]int64{"example.plugin": 1}
-	base.Plugins["example.plugin"] = Plugin{Source: "local", Version: "1.0", Revision: 1, Manifest: ".teamup/programs/plugins/../../escape/manifest.json", ManifestSHA256: strings.Repeat("b", 64), ExecutableSHA256: strings.Repeat("c", 64)}
+	base.Plugins["example.plugin"] = Plugin{Source: "local", SourceRef: "/fixture/local", Version: "1.0", Revision: 1, Manifest: ".teamup/programs/plugins/../../escape/manifest.json", ManifestSHA256: strings.Repeat("b", 64), ExecutableSHA256: strings.Repeat("c", 64)}
 	if err := base.Validate(); err == nil {
 		t.Fatal("accepted traversal manifest path")
 	}
@@ -112,5 +112,33 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 		Manifest: "/tmp/plugin/manifest.json", ManifestSHA256: strings.Repeat("b", 64)}
 	if err := base.Validate(); err == nil {
 		t.Fatal("accepted removed external plugin selection")
+	}
+}
+
+// install.md §7: every origin kind records the path its table names, so a
+// record of any kind is valid and `teamup version` can always show a path.
+func TestSourcePathRulesPerKind(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	for _, test := range []struct {
+		kind, path string
+		valid      bool
+	}{
+		{"dir", "/src/teamup", true},
+		{"file", "/opt/teamup-core", true},
+		{"local", "/opt/bundles/discord", true},
+		{"local", "relative/bundle", false},
+		{"local", "", false},
+		{"release", "webui@1.2.3", true},
+		{"release", "", false},
+		{"url", "https://example.com/teamup.tar.gz", true},
+		{"url", "http://example.com/teamup.tar.gz", false},
+	} {
+		doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: test.kind, SourceRef: test.path, Version: "1", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}
+		if test.kind == "release" || test.kind == "url" {
+			doc.Core.ArchiveSHA256 = digest
+		}
+		if err := doc.Validate(); (err == nil) != test.valid {
+			t.Errorf("%s %q: valid=%v, err=%v", test.kind, test.path, test.valid, err)
+		}
 	}
 }

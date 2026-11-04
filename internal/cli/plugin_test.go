@@ -154,7 +154,7 @@ func withCLIPluginProject(t *testing.T, root string) {
 		FormatVersion: toolchain.FormatVersion,
 		Platform:      toolchain.Platform,
 		Core: toolchain.Core{
-			Source: "local", Version: "dev", Commit: "unknown", BuildTime: "unknown",
+			Source: "local", SourceRef: "/fixture/local", Version: "dev", Commit: "unknown", BuildTime: "unknown",
 			ExecutableSHA256: strings.Repeat("a", 64),
 		},
 	}); err != nil {

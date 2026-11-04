@@ -286,10 +286,10 @@ func runInstall(args []string) error {
 		if len(args) == 3 {
 			return usageError("--sha256 applies to archive/download bytes, not an unpacked plugin directory")
 		}
-		return installPlugin(selected, absolute, plugininstall.Source{Kind: "local"}, "", "")
+		return installPlugin(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, "", "")
 	}
 	if strings.HasSuffix(source, ".tar.gz") {
-		return installArchive(selected, absolute, plugininstall.Source{Kind: "local"}, optionalSHA(args), "", "")
+		return installArchive(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, optionalSHA(args), "", "")
 	}
 	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: absolute,
 		ExpectedSHA256: optionalSHA(args), SourceKind: "file", SourceRef: absolute, CallerDir: selected.Root})
@@ -334,7 +334,7 @@ func installRelease(selected project.Project, name, version string) error {
 		return err
 	}
 	_, _ = fmt.Fprintf(os.Stdout, "Resolved %s@%s; verified published SHA-256 %s.\n", name, release.Version, digest)
-	return installArchive(selected, path, plugininstall.Source{Kind: "release", ArchiveSHA256: digest}, digest, release.Version, name)
+	return installArchive(selected, path, plugininstall.Source{Kind: "release", Reference: name + "@" + version, ArchiveSHA256: digest}, digest, release.Version, name)
 }
 
 func installArchive(selected project.Project, archive string, source plugininstall.Source, expected, version, packageName string) error {

@@ -441,7 +441,7 @@ func TestPartialStateRetainsEnoughBindingToRetry(t *testing.T) {
 		FormatVersion: toolchain.FormatVersion,
 		Platform:      toolchain.Platform,
 		Core: toolchain.Core{
-			Source:           "local",
+			Source: "local", SourceRef: "/fixture/local",
 			Version:          "test",
 			Commit:           "test",
 			BuildTime:        "test",
@@ -466,7 +466,7 @@ func TestPartialStateRetainsEnoughBindingToRetry(t *testing.T) {
 func TestDestroyRecognizesSelectedAndDeselectedManagedBundles(t *testing.T) {
 	root := testRoot(t)
 	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("a", 64)}}
 	if err := toolchain.Create(root, doc); err != nil {
 		t.Fatal(err)
@@ -521,13 +521,13 @@ func TestDestroyRecognizesSelectedAndDeselectedManagedBundles(t *testing.T) {
 
 func TestDestroyAcceptsDownloadedPluginArchiveIdentity(t *testing.T) {
 	for _, source := range []plugininstall.Source{
-		{Kind: "release", ArchiveSHA256: strings.Repeat("b", 64)},
+		{Kind: "release", Reference: "fixture.service@1.0.0", ArchiveSHA256: strings.Repeat("b", 64)},
 		{Kind: "url", ArchiveSHA256: strings.Repeat("c", 64), Reference: "https://example.test/plugin.tar.gz"},
 	} {
 		t.Run(source.Kind, func(t *testing.T) {
 			root := testRoot(t)
 			doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-				Core: toolchain.Core{Source: "local", Version: "test", Commit: "test", BuildTime: "test",
+				Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
 					ExecutableSHA256: strings.Repeat("a", 64)}}
 			if err := toolchain.Create(root, doc); err != nil {
 				t.Fatal(err)
@@ -549,7 +549,7 @@ func TestDestroyAcceptsDownloadedPluginArchiveIdentity(t *testing.T) {
 func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *testing.T) {
 	root := testRoot(t)
 	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("a", 64)}}
 	if err := toolchain.Create(root, doc); err != nil {
 		t.Fatal(err)
@@ -599,7 +599,7 @@ func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *t
 func TestDestroyRejectsPluginConfigSymlinkAndUnknownPlugin(t *testing.T) {
 	root := testRoot(t)
 	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("a", 64)}}
 	if err := toolchain.Create(root, doc); err != nil {
 		t.Fatal(err)

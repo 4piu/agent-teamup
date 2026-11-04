@@ -105,7 +105,7 @@ func TestManagedSelectionVerifiesExecutableIdentity(t *testing.T) {
 	if err := toolchain.Update(root, func(document *toolchain.Document) error {
 		document.PluginRevisions["fixture.service"] = 1
 		document.Plugins["fixture.service"] = toolchain.Plugin{
-			Source: "local", Version: "1.0.0", Revision: 1,
+			Source: "local", SourceRef: "/fixture/local", Version: "1.0.0", Revision: 1,
 			Manifest:       filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json"),
 			ManifestSHA256: manifestHash, ExecutableSHA256: executableHash, BundleSHA256: bundleHash,
 		}
@@ -233,7 +233,7 @@ func privateRegistryDirectory(t *testing.T) string {
 	}
 	document := toolchain.Document{
 		FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("0", 64)},
 		Plugins: map[string]toolchain.Plugin{},
 	}
@@ -299,7 +299,7 @@ func replaceTestBundle(registry *Registry, manifestPath string) error {
 		revision := document.PluginRevisions[manifest.PluginID] + 1
 		document.PluginRevisions[manifest.PluginID] = revision
 		document.Plugins[manifest.PluginID] = toolchain.Plugin{
-			Source: "local", Version: manifest.PluginVersion, Revision: revision,
+			Source: "local", SourceRef: "/fixture/local", Version: manifest.PluginVersion, Revision: revision,
 			Manifest: relative, ManifestSHA256: fingerprint, ExecutableSHA256: executableSHA, BundleSHA256: bundleSHA,
 		}
 		return nil

@@ -86,7 +86,7 @@ func Run(args []string) error {
 		return err
 	}
 	return Install(Options{ProjectRoot: *projectRoot, BinaryPath: *selectedBinary, ExpectedSHA256: *expectedSHA,
-		SourceKind: "local", CallerDir: callerDir})
+		SourceKind: "file", CallerDir: callerDir})
 }
 
 // Install validates and activates one exact core artifact in an initialized
@@ -99,7 +99,7 @@ func Install(options Options) error {
 		return errors.New("core binary path is required")
 	}
 	if options.SourceKind == "" {
-		options.SourceKind = "local"
+		options.SourceKind = "file"
 	}
 	callerDir := options.CallerDir
 	if callerDir == "" {
@@ -122,6 +122,9 @@ func Install(options Options) error {
 	}
 	*projectRoot = canonicalProject
 	*selectedBinary = resolveCallerPath(callerDir, *selectedBinary)
+	if *sourceKind == "file" && *sourceRef == "" {
+		*sourceRef = *selectedBinary
+	}
 	info, err := os.Lstat(*selectedBinary)
 	if err != nil {
 		return err
