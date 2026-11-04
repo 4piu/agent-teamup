@@ -7,6 +7,11 @@ import (
 	"strconv"
 )
 
+// RemovedAgentMessage is the text of the 403 "forbidden" answer to a bootstrap
+// for an agent whose member was removed from the room. A connector reads the
+// answer as that member's removal, which that status and code alone do not say.
+const RemovedAgentMessage = "This agent was removed from the room."
+
 // BuildProtocol is a string so acceptance can build a deliberately newer
 // connector with -ldflags '-X .../internal/connectorprotocol.BuildProtocol=2'.
 // Shipping builds leave it at 1.

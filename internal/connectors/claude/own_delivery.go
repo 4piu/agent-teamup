@@ -162,18 +162,18 @@ func (p *ownDeliveryPort) observe(input sessionEventInput) {
 	if input.Event != "user_prompt_submit" || input.Prompt == nil {
 		return
 	}
-	for _, line := range strings.Split(*input.Prompt, "\n") {
-		for _, header := range p.lineage {
-			if line != header {
-				continue
-			}
-			p.landed = true
-			// Any hand-over of the batch counts, also while a later one waits.
-			if p.pending != nil {
-				select {
-				case p.pending.accepted <- struct{}{}:
-				default:
-				}
+	// The prompt carries the header, which may sit mid-line: Claude Code joins
+	// queued pastes without a newline (R-9).
+	for _, header := range p.lineage {
+		if !strings.Contains(*input.Prompt, header) {
+			continue
+		}
+		p.landed = true
+		// Any hand-over of the batch counts, also while a later one waits.
+		if p.pending != nil {
+			select {
+			case p.pending.accepted <- struct{}{}:
+			default:
 			}
 		}
 	}

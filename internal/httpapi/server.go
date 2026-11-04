@@ -815,7 +815,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 	})
 	if err != nil {
 		if issueAttempted && errors.Is(err, chat.ErrMemberDismissed) {
-			writeError(writer, apiError{Status: http.StatusForbidden, Code: "forbidden", Message: "This agent was removed from the room."})
+			writeError(writer, apiError{Status: http.StatusForbidden, Code: "forbidden", Message: connectorprotocol.RemovedAgentMessage})
 			return
 		}
 		if !issueAttempted && !errors.Is(err, chat.ErrForbidden) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -547,5 +548,56 @@ func TestCodexAttachUsesTheCommittedRoomSnapshot(t *testing.T) {
 				t.Fatalf("attach effects=%d err=%v", effects, err)
 			}
 		})
+	}
+}
+
+// A closed room is not kept by its thread's idle state: the cache lets go of the
+// room it was reading policy from, and only of that room (R-5).
+func TestInstructionCacheReleasesOnlyTheRoomItReads(t *testing.T) {
+	first, second := newPolicyTestRoom("one"), newPolicyTestRoom("two")
+	cache := &instructionCache{}
+	cache.activate(first)
+	cache.release(second)
+	if cache.policySource == nil {
+		t.Fatal("releasing another room dropped the source")
+	}
+	cache.release(first)
+	if cache.policySource != nil {
+		t.Fatal("the cache still holds the closed room")
+	}
+}
+
+// After a thread's attachment is retired by another thread's call, the idle
+// thread's cache no longer holds its closed room.
+func TestRouterRetiredThreadKeepsNoClosedRoom(t *testing.T) {
+	rooms := map[string]*policyTestRoom{}
+	router := newBYOCRouter(context.Background(), nil, func(_ context.Context, _ context.Context, subject string) (pushRoom, error) {
+		room := newPolicyTestRoom("policy")
+		room.routerTestRoom = newRouterTestRoom(subject)
+		rooms[subject] = room
+		return room, nil
+	}, nil)
+	routerTestCleanup(t, router)
+	thread := func(n int) string { return fmt.Sprintf("%08x-e89b-12d3-a456-426614174000", n+1) }
+	for n := 0; n < 2; n++ {
+		if _, _, err := router.status(context.Background(), routerRequest(thread(n)), statusInput{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		router.mu.Lock()
+		slot := router.slots[thread(0)]
+		router.mu.Unlock()
+		slot.cache.mu.Lock()
+		held := slot.cache.policySource != nil
+		slot.cache.mu.Unlock()
+		if !held {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the idle thread's cache still holds its closed room")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

@@ -64,8 +64,8 @@ type byocOwner struct {
 	// lastActivity is the latest prompt, tool call, execution event or
 	// hand-over, as UnixNano; the idle bridge stops by it (R-4).
 	lastActivity atomic.Int64
-	// idleBoundOverride replaces the idle bound in tests.
-	idleBoundOverride time.Duration
+	// idleBoundOverride replaces the idle bound in tests, as nanoseconds.
+	idleBoundOverride atomic.Int64
 	// firstAttach is closed when the startup attach has made its first
 	// attempt; chat.onboard waits for it so a previously joined session is
 	// reported attached (nil until start runs).
@@ -808,8 +808,8 @@ func (o *byocOwner) touch() { o.lastActivity.Store(time.Now().UnixNano()) }
 // low_delay_ms, never shorter than the fetch interval; the default low delay
 // applies while no room is attached or low delay is off (connector.md §4.2).
 func (o *byocOwner) idleBound() time.Duration {
-	if o.idleBoundOverride > 0 {
-		return o.idleBoundOverride
+	if override := time.Duration(o.idleBoundOverride.Load()); override > 0 {
+		return override
 	}
 	bound := settings.Defaults().LowDelayMS
 	var fetch int64 = settings.Defaults().FetchIntervalMS
@@ -832,6 +832,10 @@ func (o *byocOwner) idleBound() time.Duration {
 	return time.Duration(max(bound, fetch)) * time.Millisecond
 }
 
+// idleRecheck is how often the idle bound is read again: the member's settings
+// reach the bridge after it starts, so a bound read at start can be far off.
+const idleRecheck = time.Second
+
 // watchIdle calls stop once the bridge has had no activity for the idle bound
 // and no batch is in flight (R-4). The plugin then starts a new bridge at the
 // session's next prompt or tool call.
@@ -849,6 +853,7 @@ func (o *byocOwner) watchIdle(ctx context.Context, stop func()) {
 			}
 			wait = time.Second
 		}
+		wait = min(wait, idleRecheck)
 		select {
 		case <-ctx.Done():
 			return

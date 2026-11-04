@@ -10,6 +10,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // A response the server did send, but which is oversized or not valid JSON,
@@ -198,6 +199,18 @@ func AttachmentTerminalCause(err error) error {
 		return ErrTeamupUpdated
 	}
 	return nil
+}
+
+// RemovedFromRoom reports whether a bootstrap refusal says the agent's member
+// was removed from the room: the room answers a removed agent with 403
+// "forbidden" and a fixed text, not a 409 (connectorprotocol.RemovedAgentMessage).
+func RemovedFromRoom(err error) bool {
+	var failure interface {
+		APIErrorStatus() int
+		APIErrorCode() string
+	}
+	return errors.As(err, &failure) && failure.APIErrorStatus() == http.StatusForbidden && failure.APIErrorCode() == "forbidden" &&
+		strings.Contains(err.Error(), connectorprotocol.RemovedAgentMessage)
 }
 
 func terminalCause(err error) error { return AttachmentTerminalCause(err) }

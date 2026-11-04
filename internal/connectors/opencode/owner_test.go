@@ -834,7 +834,7 @@ func TestBYOCBridgeStopsWhenIdle(t *testing.T) {
 			}, func(context.Context, string) (localroom.JoinResult, error) {
 				return localroom.JoinResult{}, errors.New("unexpected enrollment")
 			})
-			o.idleBoundOverride = 600 * time.Millisecond
+			o.idleBoundOverride.Store(int64(600 * time.Millisecond))
 			return o
 		})
 		_ = outputWriter.Close()
@@ -870,7 +870,7 @@ func TestBYOCIdleWatchWaitsForABatchInFlight(t *testing.T) {
 	}, func(context.Context, string) (localroom.JoinResult, error) {
 		return localroom.JoinResult{}, errors.New("unexpected enrollment")
 	})
-	o.idleBoundOverride = 50 * time.Millisecond
+	o.idleBoundOverride.Store(int64(50 * time.Millisecond))
 	o.port.mu.Lock()
 	o.port.pending = &ownLandSubmission{}
 	o.port.mu.Unlock()
@@ -890,5 +890,28 @@ func TestBYOCIdleWatchWaitsForABatchInFlight(t *testing.T) {
 	case <-stopped:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the bridge did not stop once the batch ended")
+	}
+}
+
+// The bound is read again while the bridge waits: settings that arrive after
+// the bridge started (the room attaches later) shorten a wait begun on a long
+// default bound (R-4).
+func TestBYOCIdleWatchFollowsASettingThatArrivesLater(t *testing.T) {
+	o := newBYOCOwner(context.Background(), "ses_idle", func(setup, _ context.Context) (ownedRoom, error) {
+		return nil, localroom.ErrNotEnrolled
+	}, func(context.Context, string) (localroom.JoinResult, error) {
+		return localroom.JoinResult{}, errors.New("unexpected enrollment")
+	})
+	o.idleBoundOverride.Store(int64(time.Hour))
+	stopped := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go o.watchIdle(ctx, func() { close(stopped) })
+	time.Sleep(200 * time.Millisecond)
+	o.idleBoundOverride.Store(int64(100 * time.Millisecond))
+	select {
+	case <-stopped:
+	case <-time.After(idleRecheck + 2*time.Second):
+		t.Fatal("the idle bridge kept waiting on the bound it read at start")
 	}
 }

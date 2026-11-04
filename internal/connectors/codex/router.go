@@ -246,6 +246,7 @@ func (router *byocRouter) retireLocked(attachment *threadAttachment) *codexRetir
 		attachment.operations.Wait()
 		<-attachment.watchDone
 		attachment.slot.cache.capture(attachment.room)
+		attachment.slot.cache.release(attachment.room)
 		router.releaseSlot(attachment.slot)
 		close(record.done)
 	}()
@@ -491,6 +492,7 @@ func (router *byocRouter) callInSlot(ctx context.Context, slot *threadSlot, pres
 			if waitErr := waitCodexDone(cleanupCtx, record.done); waitErr != nil && err == nil && value != nil {
 				value["attachment_cleanup"] = fmt.Sprintf("pull-only attachment cleanup incomplete: %v", waitErr)
 			}
+			slot.cache.release(attachment.room)
 			sequence, _ := ctx.Value(codexCallSequenceKey{}).(uint64)
 			router.schedulePromotion(slot, sequence, attachment.room.Attachment().MemberID)
 		}
@@ -1136,6 +1138,17 @@ func (cache *instructionCache) activate(room mailboxRoom) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	cache.policySource, _ = room.(roomPolicyRoom)
+}
+
+// release lets go of room once it is closed, so an idle thread's cache holds
+// its instructions and not the closed room with its whole context snapshot
+// (R-5: an idle thread's state stays small).
+func (cache *instructionCache) release(room mailboxRoom) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if source, ok := room.(roomPolicyRoom); ok && source == cache.policySource {
+		cache.policySource = nil
+	}
 }
 
 // capturePolicy runs under cache.mu; late capture from another source cannot

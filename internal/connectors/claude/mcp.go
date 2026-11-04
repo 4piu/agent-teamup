@@ -910,7 +910,7 @@ func (connector *Connector) detachFencedLocked(room Room, cause error) (context.
 	connector.room = nil
 	connector.deliver = nil
 	connector.onboarded = false
-	if errors.Is(cause, localroom.ErrMemberDismissed) {
+	if errors.Is(cause, localroom.ErrMemberDismissed) || localroom.RemovedFromRoom(cause) {
 		go connector.removeRecords()
 	}
 	if connector.roomStop != nil {

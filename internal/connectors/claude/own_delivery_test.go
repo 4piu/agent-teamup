@@ -228,3 +228,30 @@ func TestOwnPortEarlierHandOverHookAcceptsWhileALaterWaitRuns(t *testing.T) {
 		})
 	}
 }
+
+// Claude Code joins queued pastes without a newline, so a batch's header may sit
+// in the middle of a line of the submitted prompt; it is still accepted (R-9).
+func TestOwnPortHeaderInTheMiddleOfALineAccepts(t *testing.T) {
+	first := ownTestPrompt()
+	second := connectorchat.Prompt{BatchID: "bat_00000000000000000000000002", Text: strings.ReplaceAll(first.Text, "0001", "0002")}
+	p := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
+	p.receiptTimeout = time.Millisecond
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	if got := p.Submit(context.Background(), first, false); got.Outcome != localroom.DeliveryUncertain {
+		t.Fatalf("first = %+v", got)
+	}
+	joined := "an earlier paste ends here" + first.Text + "\nmore text"
+	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(joined)})
+	if got := p.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryAccepted {
+		t.Fatalf("lookup after a hook with the header mid-line = %+v", got)
+	}
+	// A prompt that carries another batch's header does not accept this one.
+	p2 := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
+	p2.receiptTimeout = time.Millisecond
+	p2.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	_ = p2.Submit(context.Background(), first, false)
+	p2.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr("x" + second.Text)})
+	if got := p2.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryUncertain {
+		t.Fatalf("another batch's header accepted this one: %+v", got)
+	}
+}
