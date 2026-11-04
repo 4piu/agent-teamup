@@ -24,6 +24,7 @@ func TestLandwholeA1ClaudeWholeBodies(t *testing.T) {
 	}
 	r.hook(prompts[0]) // the matching hook accepts the landing
 	r.waitSeen(oneID, 10*time.Second)
+	r.event("stop") // the turn ends, so the next landing is due
 	var bodies []string
 	var ids []string
 	for i := 0; i < 10; i++ {
