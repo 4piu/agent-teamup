@@ -23,7 +23,12 @@ try{
  await page.getByRole('menuitem',{name:'Add existing conversation',exact:true}).click();
  assert.ok(opened-created_at_ms>=5000,'five-second creation/open separation');
  const dialog=page.getByRole('dialog');
- const apps=dialog.getByRole('combobox',{name:'App',exact:true});if(await apps.count())await apps.selectOption('codex-app-server');
+ const template=dialog.getByRole('combobox',{name:'Template',exact:true});
+ assert.equal(await template.count(),1,'fixture precondition: required Template selector');
+ await template.selectOption('codex-worker');
+ assert.equal(await template.inputValue(),'codex-worker','fixture precondition: Codex template selected');
+ assert.equal(await dialog.locator('.agent-app').innerText(),'App: Codex','fixture precondition: dialog shows App: Codex');
+ console.log(JSON.stringify({precondition:'Codex template and App: Codex established',at_ms:Date.now()}));
  const result=await response;assert.equal(result.status(),204,'refresh route status');
  const options=dialog.getByRole('combobox',{name:'Conversation',exact:true}).locator('option');
  while(Date.now()-opened<=20_000){if((await options.evaluateAll((els,id)=>els.some(e=>e.value===id),thread)))break;await new Promise(done=>setTimeout(done,25));}
