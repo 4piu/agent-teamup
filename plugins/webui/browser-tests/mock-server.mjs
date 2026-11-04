@@ -74,7 +74,7 @@ function traceRead(request, response, url, path) {
     entry.end = Date.now(); entry.status = response.statusCode;
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      entry.ids = (body.messages ?? body.items ?? (body.id ? [body] : [])).map(m => m.id); entry.hasMore = Boolean(body.has_more);
+      entry.ids = (body.messages ?? body.items ?? body.attachments ?? (body.id ? [body] : [])).map(m => m.id); entry.hasMore = Boolean(body.has_more);
     } catch { entry.ids = []; }
     keep({phase: "done", ...entry});
   });
@@ -358,17 +358,21 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
       const event={sequence:++snapshot.through_sequence,event_type:type,resource_type,resource_id:id};
       if(!pagepathsHold)for(const stream of roomStreams)stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
     };
-    if(input.cursor_reset)for(const stream of roomStreams)stream.write('event: cursor_reset\ndata: {}\n\n');
+    if(input.cursor_reset)for(const stream of roomStreams)stream.write(`event: live.snapshot\ndata: ${JSON.stringify({...snapshot.live,cursor_reset:true,cursor:snapshot.through_sequence})}\n\n`);
     for(const [i,id] of (input.ids??[]).entries()) {
-      if(input.seen){const m=history.find(m=>m.id===id);if(m)m.read_state=[{member_id:'human_self',seen_at:clockStamp(),reply_state:null,replied_at:null}];}
+      if(input.seen){const m=history.find(m=>m.id===id);if(m){const actor=input.agent_seen?`mem_path_${((input.seen_start??0)+i)%20}`:'human_self';m.read_state=[...(m.read_state??[]).filter(r=>r.member_id!==actor),{member_id:actor,seen_at:clockStamp(),reply_state:null,replied_at:null}];}}
       publish(input.event_type??'message.read_state.updated',id);
     }
     for(let i=0;i<(input.member_events??0);i++){
       const id=`mem_path_${(input.member_start??i)%30}`,m=snapshot.members.find(m=>m.id===id);
-      m.presence=i%3===0?'offline':'online';m.activity={status:i%2?'busy':'idle',reason:null,observed_at:clockStamp(),historical:false};m.mail_paused=i%3===2;m.revision++;
-      snapshot.live.members=snapshot.live.members.map(x=>x.id===id?structuredClone(m):x);
-      publish(['member.presence.updated','member.status.updated','member.worker.updated'][i%3],id,'member');
+      const phase=(i+(input.member_phase??0))%3;
+      if(phase===0)m.presence=m.presence==='online'?'offline':'online';
+      if(phase===1)m.activity={status:m.activity?.status==='busy'?'idle':'busy',reason:null,observed_at:clockStamp(),historical:false};
+      if(phase===2&&m.worker)m.worker={...m.worker,state:m.worker.state==='running'?'stopped':'running'};
+      m.revision++;snapshot.live.members=snapshot.live.members.map(x=>x.id===id?structuredClone(m):x);
+      publish(['member.presence.updated','member.status.updated','member.worker.updated'][phase],id,'member');
     }
+    if(input.human_away){const m=snapshot.members.find(m=>m.id==='human_self');m.human_status={state:'away',automatic:true,updated_at:clockStamp()};m.revision++;snapshot.live.members=snapshot.live.members.map(x=>x.id===m.id?structuredClone(m):x);publish('member.status.updated',m.id,'member');}
     const appended=[];
     for(let i=0;i<(input.arrivals??0);i++){
       const n=snapshot.through_sequence+1,id=`msg_live_path_${n}`;

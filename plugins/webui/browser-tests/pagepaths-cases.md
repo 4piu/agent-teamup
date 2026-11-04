@@ -1,7 +1,9 @@
 # PAGEPATHS / JUMPTO tester case list
 
 Changelog: 2026-11-04 first cases from frozen PAGEPATHS 28c3ec3,
-9cb6c41/b278cb2 and JUMPTO 41186bd. Base redesign 58aac898.
+9cb6c41/b278cb2 and JUMPTO 41186bd. Base main 58aac898 (owner branch rename; no source change).
+2026-11-04: f16def0 defines A-6 agent presence/activity/worker churn plus one
+human automatic Away; fixture corrections preserve the original run separately.
 
 The slice cases use the shared mock room and committed shipping assets. They
 are browser/interface proofs, not a real-core or live-room acceptance claim.
@@ -14,9 +16,9 @@ The PAGEPATHS volume fixture has 100000 + 9×10000 messages, 50000 unread,
 | PAGEPATHS A-1 | pagepaths.spec: jump ~2500 pages back; cursor_reset; ≤1 snapshot/3 history, anchor offset, ≤300 shown. |
 | A-2 | 600 arrivals over a 60s disconnected stream; reconnect; snapshot + ≤2 history +1 unread, latest and exact badges. |
 | A-3 | No inbox; one unread summary; exact badges and first-unread target. |
-| A-4 | 3000 Seen message hints in 60s, 40 shown; no hidden-message reads, ≤40 single reads or one bounded refresh. |
+| A-4 | 20 agents mark 3000 global messages Seen in 60s, 40 shown; no hidden-message reads, ≤40 single reads or one bounded refresh. |
 | A-5 | >40 distinct shown among 5000 replay hints; one refresh, no single-message storm. |
-| A-6 | 30 agents, three member events each over60s; member reads only. Presence/status/mail-pause represent reconnect/status/Away agent state. |
+| A-6 | 30 agents, three member events each over60s; member reads only. Presence offline→online, idle↔busy and running↔stopped; one human automatic Away (f16def0); mail pause is excluded. |
 | A-7 | Traverse2000 attachments;95 plain and5 file announcements; refresh only for files, ≥5s spacing, one first page/totals, ≤300 retained. |
 | A-8 | Answered newest first and before cursor;200 plain arrivals cause0 reads,3 question events cause3 first-page reads, ≤300 retained. |
 | A-9 | 1500 arrivals/200ms +1500 member events; forcedGC at300/1500; DOM≤1.2×,heap≤1.5×,≤300rows,clickp95≤100ms last500,≤6000 requests. |
@@ -24,7 +26,7 @@ The PAGEPATHS volume fixture has 100000 + 9×10000 messages, 50000 unread,
 | A-11 | Owner afternoon exploration, install smoke, not gate; not automated or claimed by Tess. |
 | JUMPTO A-1 | jumpto.spec three separate depths ×desktop/390px phone; focus/reveal≤2s, exactly target +two20-row pages, both pages start together, ≤40rows. |
 | A-2 | From oldest target, three newer pages have ordered contiguous IDs, no duplicates; latest jump and arrival shown. |
-| A-3 | Unread2000back centred/focused≤2s; suppress Seen admission at fault seam to observe badge unchanged until Seen. |
+| A-3 | Unread2000back centred/focused≤2s; hold Seen admission at the network seam to observe badge unchanged until Seen. |
 | A-4 | Target404 and older-page500: visible error and unchanged window. |
 | A-5 | Already-shown target revealed with no room GET. |
 | A-6 | Reviewed batch: existing attachments/search/for-you/unread-navigation and pagescale A3–5 +shipping asset equality. Existing MB8 wording follows B1. |
@@ -37,7 +39,7 @@ occur during either timed span. The gap case waits in-page for its latest row.
 A9 click latency is pointerdown through two RAFs, observed in page.
 Other waits that use toBeVisible on initially absent targets are untimed setup
 (connection/history, attachment/Questions controls, unread entry) and the
-refusal text in A4. Existing unmodified timed-polling patterns are catalogued
+refusal text in A4. Existing timed absent-target waits: connection-retry.spec.ts:50–52, uifix-cases.spec.ts:55–57, w6-connection.real.spec.ts:111–113/129–130/172/192–194/217–219/273–282/307/335, w3.real.spec.ts:40–44; related timed text wait profile-settings.spec.ts:69–71. Their source audit is catalogued
 in logs/PAGESCALE/tess/accept-de2af7d1/timed-polling-audit.md; they are not
 reclassified as defects without evidence or changed in this card.
 

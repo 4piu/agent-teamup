@@ -17,8 +17,8 @@ test.afterEach(async({request},info)=>{
 
 test('PAGEPATHS A-1 cursor_reset while reading 2000 pages back retains the anchor with bounded reads',async({page,request})=>{
  test.setTimeout(60000);await seed(request);await start(page);await attachments(page);await revealWithin(page,attachmentAction(page,1),'msg_path_0_1');
- const before=await anchorOffset(page,'msg_path_0_1'),mark=await marker(request);await control(request,{cursor_reset:true});await wait(2500);await paint(page);
- const reads=since(await trace(request),mark);expect.soft(reads.filter(isSnapshot).length).toBeLessThanOrEqual(1);expect.soft(historyReads(reads).length).toBeLessThanOrEqual(3);
+ const before=await anchorOffset(page,'msg_path_0_1');expect(before,'jump established the cursor-reset anchor').not.toBeNull();const mark=await marker(request);await control(request,{cursor_reset:true});await wait(2500);await paint(page);
+ const reads=since(await trace(request),mark);expect.soft(reads.filter(isSnapshot)).toHaveLength(1);expect.soft(historyReads(reads).length).toBeLessThanOrEqual(3);
  expect.soft(await anchorOffset(page,'msg_path_0_1')).toBeCloseTo(before!,0);expect(await rows(page).count()).toBeLessThanOrEqual(300);
 });
 
@@ -45,8 +45,8 @@ test('PAGEPATHS A-3 start uses one unread summary, no inbox, and its badges/firs
 test('PAGEPATHS A-4 3000 Seen updates in one minute only read the 40 shown distinct messages',async({page,request})=>{
  test.setTimeout(100000);await seed(request);await start(page);await wait(2000);const shown=(await shownIDs(page)).slice(-40),mark=await marker(request),started=Date.now();
  for(let i=0;i<60;i++){
-  const ids=Array.from({length:50},(_,j)=>{const n=i*50+j;return n<40?shown[n]:`msg_path_1_${n+1}`;});
-  await control(request,{ids,seen:true,event_type:'message.read_state.updated'});await wait(Math.max(0,started+(i+1)*1000-Date.now()));
+  const ids=Array.from({length:50},(_,j)=>{const n=i*50+j;return n<40?shown[n]:`msg_path_0_${n+1}`;});
+  await control(request,{ids,seen:true,agent_seen:true,seen_start:i*50,event_type:'message.read_state.updated'});await wait(Math.max(0,started+(i+1)*1000-Date.now()));
  }
  await wait(1500);const reads=since(await trace(request),mark),messages=messageReads(reads),allowed=new Set(single(shown));
  expect.soft(messages.every(r=>allowed.has(r.path)),'off-window events do not fetch their messages').toBe(true);
@@ -61,10 +61,10 @@ test('PAGEPATHS A-5 5000 replayed hints cause one refresh and no per-message sto
 
 test('PAGEPATHS A-6 thirty agents reconnect/status/Away within one minute cause member reads only',async({page,request})=>{
  test.setTimeout(100000);await seed(request);await start(page);await wait(2000);const mark=await marker(request),began=Date.now();
- for(let i=0;i<30;i++){await control(request,{member_events:3,member_start:i});await wait(Math.max(0,began+(i+1)*2000-Date.now()));}
+ for(let i=0;i<30;i++){await control(request,{member_events:3,member_start:i,human_away:i===15});await wait(Math.max(0,began+(i+1)*2000-Date.now()));}
  await wait(1500);const reads=since(await trace(request),mark);
  expect.soft(reads.filter(r=>isSnapshot(r)||isInbox(r)||isUnread(r)||r.path==='/api/v1/messages'||/^\/api\/v1\/messages\//.test(r.path))).toHaveLength(0);
- const members=reads.filter(r=>/^\/api\/v1\/members\/mem_path_\d+$/.test(r.path));expect.soft(members.length).toBeGreaterThanOrEqual(30);expect.soft(members.length).toBeLessThanOrEqual(90);
+ const members=reads.filter(r=>/^\/api\/v1\/members\/(mem_path_\d+|human_self)$/.test(r.path));expect.soft(members.length).toBeGreaterThanOrEqual(30);expect.soft(members.length).toBeLessThanOrEqual(91);
 });
 
 test('PAGEPATHS A-7 2000 attachment rows visited; file-bearing announcements alone refresh one page per 5s',async({page,request})=>{
@@ -75,6 +75,7 @@ test('PAGEPATHS A-7 2000 attachment rows visited; file-bearing announcements alo
   await list.locator('.scroll-more').scrollIntoViewIfNeeded();await expect.poll(async()=> (await trace(request)).filter(r=>r.path==='/api/v1/attachments').length).toBeGreaterThan(before);
   await expect(list).not.toHaveAttribute('aria-busy','true');reads=await trace(request);
  }
+ expect(new Set(reads.filter(r=>r.path==='/api/v1/attachments').flatMap(r=>r.ids??[])).size,'2000 attachment rows traversed').toBeGreaterThanOrEqual(2000);
  const mark=await marker(request);await control(request,{arrivals:95});await wait(1500);
  expect.soft(since(await trace(request),mark).filter(r=>r.path==='/api/v1/attachments')).toHaveLength(0);
  const fileMark=await marker(request);await control(request,{arrivals:5,files:5});await wait(6500);
@@ -102,7 +103,7 @@ test('PAGEPATHS A-9 compressed 1500-arrival session bounds DOM/heap/clicks/reque
  await observeArrivalFrames(page,ids);await watchResponsiveness(page);await start(page);await wait(2000);const session=await cdp(page),mark=await marker(request),started=Date.now();
  let baseline:{elements:number;heap:number}|undefined;
  for(let i=0;i<1500;i++){
-  const r=await control(request,{member_events:1,member_start:i%30,arrivals:1});expect(r.ids).toEqual([ids[i]]);
+  const r=await control(request,{member_events:1,member_start:i%30,member_phase:Math.floor(i/30)%3,arrivals:1});expect(r.ids).toEqual([ids[i]]);
   if(i>=1000)await page.locator('#composer-text').click({position:{x:8,y:8}});
   if(i===299||i===1499){
    await awaitArrivalFrames(page,[ids[i]]);const sample={elements:await elements(page),heap:await heapAfterGC(session),rows:await rows(page).count()};note({case:'PAGEPATHS A-9',arrival:i+1,...sample});
