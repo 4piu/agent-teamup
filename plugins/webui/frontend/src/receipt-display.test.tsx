@@ -124,3 +124,14 @@ describe("W5-2 the footer button", () => {
     expect(markup).not.toContain("overdue");
   });
 });
+
+
+describe("REPLYFROM owing rows", () => {
+ it("does not mark a copied recipient Overdue", () => {
+  const copied = {...entry("a", {reply_state:"reminded"}), owes_reply:false};
+  const owing = {...copied, owes_reply:true};
+  const who = {dismissed:false, kind:"agent" as const, isSender:false, withdrawn:false};
+  expect(recipientLabel(copied, who)).toEqual({main:"Sent"});
+  expect(recipientLabel(owing, who)).toEqual({main:"Sent",badge:"Overdue"});
+ });
+});

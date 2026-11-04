@@ -157,3 +157,24 @@ func TestLandingSeenNamesFollowInstantsWithDifferentFractionalPrecision(t *testi
 		t.Fatalf("Seen chronology: %v %s", plan.Err, plan.Prompt.Text)
 	}
 }
+
+func TestReplyFromLandingHeading(t *testing.T) {
+	for _, owes := range []bool{false, true} {
+		cfg := landingTestSettings()
+		cfg.SelfMemberID = "reader"
+		msg := landingTestMessage(1)
+		deadline := "2026-10-11T12:00:00Z"
+		msg.ReplyBy = &deadline
+		raw := fmt.Sprintf(`[{"member_id":"reader","owes_reply":%t}]`, owes)
+		if err := json.Unmarshal([]byte(raw), &msg.ReadState); err != nil {
+			t.Fatal(err)
+		}
+		p := PlanLanding(LandingSummary{ThroughSequence: 1, Count: 1}, []Message{msg}, EmptyDeliveryRecord(), cfg, landingTestSize)
+		if p.Err != nil {
+			t.Fatal(p.Err)
+		}
+		if strings.Contains(p.Prompt.Text, "Reply by") != owes {
+			t.Fatalf("owes=%t: %s", owes, p.Prompt.Text)
+		}
+	}
+}

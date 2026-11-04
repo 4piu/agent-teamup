@@ -293,3 +293,27 @@ func TestRenderMailboxUnnamedChannelHeading(t *testing.T) {
 		t.Fatalf("unnamed channel heading: %s, %v", got.Text, err)
 	}
 }
+
+func TestReplyFromMailboxHeading(t *testing.T) {
+	for _, owes := range []bool{false, true} {
+		msg := renderTestMessage("msg_request", 1, "chn_a", "2026-10-11T00:00:00Z", "request")
+		msg["reply_by"] = "2026-10-11T12:00:00Z"
+		msg["read_state"] = []map[string]any{{"member_id": "mem_self", "owes_reply": owes}}
+		for _, full := range []bool{false, true} {
+			p := renderTestPresentation()
+			var result RenderedMailbox
+			var err error
+			if full {
+				result, err = RenderFullMessage(msg, p)
+			} else {
+				result, err = RenderMailboxPage(MailboxPage{Messages: []map[string]any{msg}}, MailboxRequest{}, p)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(result.Text, "Reply by") != owes {
+				t.Fatalf("owes=%t full=%t: %s", owes, full, result.Text)
+			}
+		}
+	}
+}
