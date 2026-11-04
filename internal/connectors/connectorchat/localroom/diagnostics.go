@@ -26,6 +26,9 @@ func (room *Room) logDiagnostic(text string) {
 		room.recentProblems = room.recentProblems[:10]
 	}
 	fmt.Fprintln(os.Stderr, line)
+	if room.diagnosticClosed {
+		return
+	}
 	room.mu.RLock()
 	root, member := room.options.ProjectRoot, room.attachment.MemberID
 	room.mu.RUnlock()
@@ -47,17 +50,25 @@ func (room *Room) logDiagnostic(text string) {
 		member = "unattached"
 	}
 	path := filepath.Join(root, ".teamup", "logs", "connectors", member+".log")
-	writer := logrotate.New(path, func() logrotate.Policy {
-		policy := room.deliverySettings()
-		return logrotate.Policy{MaxBytes: policy.LogMaxBytes, Keep: int(policy.LogKeep)}
-	}, os.Stderr)
-	if member != "unattached" {
-		writer.SetEnabled(func() bool {
-			return logrotate.MemberEnabled(root, member) && !errors.Is(room.TerminalCause(), ErrMemberDismissed)
-		})
+	if room.diagnosticLog == nil || room.diagnosticLogPath != path {
+		if room.diagnosticLog != nil {
+			room.diagnosticLog.Close()
+		}
+		room.diagnosticLog = logrotate.New(path, func() logrotate.Policy {
+			if member == "unattached" {
+				return logrotate.DefaultPolicy()
+			}
+			policy := room.deliverySettings()
+			return logrotate.Policy{MaxBytes: policy.LogMaxBytes, Keep: int(policy.LogKeep)}
+		}, os.Stderr)
+		room.diagnosticLogPath = path
+		if member != "unattached" {
+			room.diagnosticLog.SetEnabled(func() bool {
+				return logrotate.MemberEnabled(root, member) && !errors.Is(room.TerminalCause(), ErrMemberDismissed)
+			})
+		}
 	}
-	writer.Write([]byte(line + "\n"))
-	writer.Close()
+	room.diagnosticLog.Write([]byte(line + "\n"))
 }
 
 // RecentProblems presents persistent warnings before the bounded history.
@@ -69,4 +80,14 @@ func (room *Room) RecentProblems() []string {
 	defer room.diagnosticMu.Unlock()
 	lines := append([]string(nil), warnings...)
 	return append(lines, room.recentProblems...)
+}
+
+func (room *Room) closeDiagnosticLog() {
+	room.diagnosticMu.Lock()
+	defer room.diagnosticMu.Unlock()
+	room.diagnosticClosed = true
+	if room.diagnosticLog != nil {
+		room.diagnosticLog.Close()
+		room.diagnosticLog = nil
+	}
 }

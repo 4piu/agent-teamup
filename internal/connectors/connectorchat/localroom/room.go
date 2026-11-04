@@ -18,6 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -87,6 +88,9 @@ type Room struct {
 	mailboxReady        chan struct{}
 	delivery            *deliveryActor
 	diagnosticMu        sync.Mutex
+	diagnosticLog       *logrotate.Writer
+	diagnosticLogPath   string
+	diagnosticClosed    bool
 	recentProblems      []string
 	deliveryDiagnostics []string
 }
@@ -812,6 +816,7 @@ func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *htt
 // Close exits: one best-effort DELETE of the currently held generation, with
 // its own two-second budget, then the caller-bounded worker drain.
 func (room *Room) Close(ctx context.Context) error {
+	defer room.closeDiagnosticLog()
 	room.markFenced(nil)
 	room.exitOnce.Do(func() {
 		current := room.currentSession()

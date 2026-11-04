@@ -250,7 +250,7 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 				continue
 			}
 			excess--
-			if removeErr := os.RemoveAll(path); removeErr != nil {
+			if removeErr := removeBackup(path); removeErr != nil {
 				result.RemoveFailed = append(result.RemoveFailed, RemovalFailure{Path: path, Reason: removeErr.Error()})
 			} else {
 				result.Removed = append(result.Removed, path)
@@ -447,4 +447,25 @@ func clearStages(folder string) error {
 		}
 	}
 	return nil
+}
+
+// Preserve the ownership manifest until every other entry is gone. A failed
+// removal remains recognizable on the next backup, even after partial progress.
+func removeBackup(path string) error {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == "manifest.json" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(path, entry.Name())); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(filepath.Join(path, "manifest.json")); err != nil {
+		return err
+	}
+	return os.Remove(path)
 }

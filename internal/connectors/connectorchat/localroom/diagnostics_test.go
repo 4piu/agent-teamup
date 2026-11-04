@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func TestConnectorDiagnosticSinkAppendsPrivateUTCLogAndKeepsLastTen(t *testing.T) {
 	root := t.TempDir()
 	r := &Room{options: Options{ProjectRoot: root}, attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004"}}
+	defer r.closeDiagnosticLog()
 	for i := 0; i < 12; i++ {
 		r.noteDeliverySchemaViolation(fmt.Sprintf("diagnostic %02d", i))
 	}
@@ -47,6 +49,7 @@ func TestConnectorDiagnosticSinkAppendsPrivateUTCLogAndKeepsLastTen(t *testing.T
 func TestConnectorDiagnosticSinkUsesSharedUnattachedBeforeIdentity(t *testing.T) {
 	root := t.TempDir()
 	r := &Room{options: Options{ProjectRoot: root}}
+	defer r.closeDiagnosticLog()
 	r.noteDeliverySchemaViolation("before attach")
 	path := filepath.Join(root, ".teamup/logs/connectors", "unattached.log")
 	data, err := os.ReadFile(path)
@@ -57,6 +60,7 @@ func TestConnectorDiagnosticSinkUsesSharedUnattachedBeforeIdentity(t *testing.T)
 
 func TestRecentProblemsKeepsRepeatedHistoryAlongsideActiveWarning(t *testing.T) {
 	r := &Room{options: Options{ProjectRoot: t.TempDir()}}
+	defer r.closeDiagnosticLog()
 	const warning = "OpenCode didn't accept the mail: storage refused."
 	for range 12 {
 		r.noteDeliverySchemaViolation(warning)
@@ -97,6 +101,7 @@ func TestConnectorLogFailureHelper(t *testing.T) {
 		return
 	}
 	r := &Room{options: Options{ProjectRoot: root}}
+	defer r.closeDiagnosticLog()
 	path := filepath.Join(root, ".teamup/logs/connectors/unattached.log")
 	if err := os.MkdirAll(path, 0700); err != nil {
 		t.Fatal(err)
@@ -115,4 +120,18 @@ func TestConnectorLogFailureHelper(t *testing.T) {
 	}
 	r.LogDiagnostic("failed again")
 	r.LogDiagnostic("failed again twice")
+}
+
+func TestUnattachedDiagnosticsKeepDefaultsUntilFirstAttachment(t *testing.T) {
+	root := t.TempDir()
+	r := &Room{options: Options{ProjectRoot: root}}
+	defer r.closeDiagnosticLog()
+	p := settings.Defaults()
+	p.LogMaxBytes = 65536
+	r.session.settings.Values = settings.RoomValuesFrom(p)
+	r.LogDiagnostic(strings.Repeat("x", 70000))
+	path := filepath.Join(root, ".teamup/logs/connectors/unattached.log")
+	if _, err := os.Stat(path + ".1"); !os.IsNotExist(err) {
+		t.Fatalf("unattached used room policy: %v", err)
+	}
 }
