@@ -1,0 +1,23 @@
+import {describe, expect, it} from "vitest";
+import {readPersonalChanges, mergePersonalWindow} from "./personal-window";
+import type {Message, MessagePage} from "./types";
+
+const message = (n:number): Message => ({id:`msg_${n}`,accepted_sequence:n,channel_id:"c",sender_member_id:"s",recipient_member_ids:[],content:{format:"text/plain",text:String(n)},priority:"normal",created_at:"2026-11-04T00:00:00Z"});
+const page = (...ns:number[]): MessagePage => ({messages:ns.map(message),has_more:true,next_at_or_before_sequence:Math.min(...ns)-1});
+describe("PAGESCALE personal windows",()=>{
+  it("stops on a loaded message and keeps older pages when adding a burst",async()=>{
+    const base=[40,30,20,10].map(message),calls:number[]=[];
+    const pages=[page(40,50),page(20,30)];
+    const delta=await readPersonalChanges(async before=>{calls.push(before);return pages.shift()!;},100,base);
+    expect(calls).toEqual([100]);
+    expect(mergePersonalWindow(base,delta.messages,"new").messages.map(m=>m.accepted_sequence)).toEqual([50,40,30,20,10]);
+  });
+  it("bounds arrival windows and retains an older reload cursor",()=>{
+    const base=Array.from({length:300},(_,i)=>message(300-i));
+    const result=mergePersonalWindow(base,[message(301),message(302)],"new");
+    expect(result.messages).toHaveLength(300);expect(result.messages.at(-1)?.accepted_sequence).toBe(3);
+    expect(result).toMatchObject({hasMore:true,next:2});
+    const older=mergePersonalWindow(result.messages,[message(1),message(2)],"older");
+    expect(older.messages).toHaveLength(300);expect(older.messages.at(-1)?.accepted_sequence).toBe(1);
+  });
+});
