@@ -49,7 +49,7 @@ for (const width of [1280, 390]) {
     const sideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(sideways, "nothing scrolls sideways").toBe(false);
     expect(await panel.evaluate((el) => el.scrollWidth > el.clientWidth), "the panel does not scroll sideways").toBe(false);
-    await info.attach(`a16-${width}.png`, {body: await page.screenshot(), contentType: "image/png"});
+    await page.screenshot({path: info.outputPath(`a16-${width}.png`)});
     const files = readdirSync(join(room.project, ".teamup", "data", "attachments")).length;
     expect(files, "nothing removed").toBe(200);
   });
