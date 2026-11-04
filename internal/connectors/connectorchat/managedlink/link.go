@@ -23,6 +23,7 @@ import (
 )
 
 const managedLinkMaximumFrame = 524288
+
 var managedLinkTimeout = 30 * time.Second
 
 var managedNoncePattern = regexp.MustCompile(`^[0-9a-f]{64}$`)

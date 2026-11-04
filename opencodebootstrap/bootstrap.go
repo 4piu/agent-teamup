@@ -54,7 +54,6 @@ func PlanBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error
 	return planBootstrap(projectRoot, executable, roomID)
 }
 
-
 func PlanRefresh(projectRoot string) (BootstrapPlan, bool, error) {
 	if !filepath.IsAbs(projectRoot) {
 		return BootstrapPlan{}, false, errors.New("project root must be an absolute path")

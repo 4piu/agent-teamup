@@ -83,13 +83,23 @@ func TestWatchExecutionsAuthenticatesAndReportsALostStream(t *testing.T) {
 	}
 }
 
-func TestStreamReadinessPrecedesEventsAndIsOnce(t *testing.T){
- ready:=0;handled:=0
- err:=readEvents(context.Background(),strings.NewReader(eventStream+eventStream),func(){ready++},func(ExecutionEvent){if ready!=1{t.Fatalf("ready=%d before event",ready)};handled++})
- if err==nil||ready!=1||handled!=10{t.Fatal(ready,handled,err)}
- ready=0
- err=readEvents(context.Background(),strings.NewReader("data: {\"type\":\"session.execution.started\",\"data\":{\"sessionID\":\"other\"}}\n\n"),func(){ready++},func(ExecutionEvent){t.Fatal("event before readiness")})
- if err==nil||ready!=0{t.Fatal(ready,err)}
+func TestStreamReadinessPrecedesEventsAndIsOnce(t *testing.T) {
+	ready := 0
+	handled := 0
+	err := readEvents(context.Background(), strings.NewReader(eventStream+eventStream), func() { ready++ }, func(ExecutionEvent) {
+		if ready != 1 {
+			t.Fatalf("ready=%d before event", ready)
+		}
+		handled++
+	})
+	if err == nil || ready != 1 || handled != 10 {
+		t.Fatal(ready, handled, err)
+	}
+	ready = 0
+	err = readEvents(context.Background(), strings.NewReader("data: {\"type\":\"session.execution.started\",\"data\":{\"sessionID\":\"other\"}}\n\n"), func() { ready++ }, func(ExecutionEvent) { t.Fatal("event before readiness") })
+	if err == nil || ready != 0 {
+		t.Fatal(ready, err)
+	}
 }
 
 // The frame is the installed OpenCode's own (2.0.32, recorded in SEEN-1).
