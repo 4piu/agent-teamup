@@ -21,10 +21,11 @@ import (
 )
 
 // These are frozen field names, not values read from product defaults at test time.
-// roomFields is the integer room-value set after P4f: the 26 values the base
-// carried, minus the nine settings P2 removes (D13) and the five wake settings
+// roomFields is the integer room-value set after P4f (26 values minus the nine
+// settings P2 removes (D13) and the five wake settings P4f removes) plus the
+// three SCALEROOM adds (R-15): event_retention_ms, max_replay_events, idempotency_ttl_ms.
 // P4f removes.
-var roomFields = strings.Fields(`idle_timeout_ms max_message_bytes max_tool_result_bytes max_attachment_bytes max_message_attachments excerpt_bytes normal_delay_ms low_delay_ms service_change_rate_per_s service_change_burst event_batch_window_ms reply_grace_ms`)
+var roomFields = strings.Fields(`idle_timeout_ms max_message_bytes max_tool_result_bytes max_attachment_bytes max_message_attachments excerpt_bytes normal_delay_ms low_delay_ms service_change_rate_per_s service_change_burst event_batch_window_ms reply_grace_ms event_retention_ms max_replay_events idempotency_ttl_ms`)
 
 // removedFields are the nine keys P2 D13 removes and the five wake settings P4f
 // removes; none may appear anywhere.
