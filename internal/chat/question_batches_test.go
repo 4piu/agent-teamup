@@ -490,8 +490,8 @@ func TestQuestionBatchQueuePagesOldestFirst(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if page.Total != 4 {
-			t.Fatalf("total = %d", page.Total)
+		if page.Total == nil || *page.Total != 4 {
+			t.Fatalf("total = %v", page.Total)
 		}
 		for _, item := range page.Items {
 			seen = append(seen, item.ID)
@@ -505,11 +505,11 @@ func TestQuestionBatchQueuePagesOldestFirst(t *testing.T) {
 		t.Fatalf("open queue = %v, want %v", seen, open)
 	}
 	empty, err := room.repo.ListQuestionBatches(room.ctx, QuestionBatchFilter{AnswererMemberID: room.boot.Human.ID, AfterSequence: after})
-	if err != nil || len(empty.Items) != 0 || empty.HasMore || empty.NextAfterSequence != after || empty.Total != 4 {
+	if err != nil || len(empty.Items) != 0 || empty.HasMore || empty.NextAfterSequence != after || empty.Total == nil || *empty.Total != 4 {
 		t.Fatalf("empty continuation = %+v, %v", empty, err)
 	}
 	answered, err := room.repo.ListQuestionBatches(room.ctx, QuestionBatchFilter{AnswererMemberID: room.boot.Human.ID, State: QuestionBatchAnswered})
-	if err != nil || answered.Total != 1 || len(answered.Items) != 1 || answered.Items[0].ID != ids[1] {
+	if err != nil || answered.Total != nil || len(answered.Items) != 1 || answered.Items[0].ID != ids[1] {
 		t.Fatalf("answered queue = %+v, %v", answered, err)
 	}
 	if _, err := room.repo.ListQuestionBatches(room.ctx, QuestionBatchFilter{AnswererMemberID: room.boot.Human.ID, State: "closed"}); !errors.Is(err, ErrInvalidRequest) {

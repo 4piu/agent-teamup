@@ -63,6 +63,9 @@ func TestQuestionBatchesBeforeSequenceRefusesAfter(t *testing.T) {
 	assertContractSchema(t, "/components/schemas/QuestionBatchPage", r.Body.Bytes())
 	var page map[string]any
 	decodeResponse(t, r, &page)
+	if value, present := page["total"]; !present || value != nil {
+		t.Fatalf("answered total = %v (present %v), want null", value, present)
+	}
 	if page["next_before_sequence"] != float64(9) {
 		t.Fatalf("empty page next_before_sequence = %v", page["next_before_sequence"])
 	}

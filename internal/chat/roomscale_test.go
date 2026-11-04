@@ -252,11 +252,21 @@ func TestRoomscaleQuestionBatchesNewestFirst(t *testing.T) {
 			t.Fatal("has_more after the oldest")
 		}
 	}
+	// Only the open set is counted; no history-wide count runs for answered.
+	page, err := room.repo.ListQuestionBatches(room.ctx, QuestionBatchFilter{AnswererMemberID: room.boot.Human.ID, State: QuestionBatchAnswered, Limit: 2})
+	if err != nil || page.Total != nil {
+		t.Fatalf("answered total = %v, %v; want none", page.Total, err)
+	}
+	open := room.ask(t, "rs-open", sampleBatch(room.boot.Human.ID)).Message.ID
+	openPage, err := room.repo.ListQuestionBatches(room.ctx, QuestionBatchFilter{AnswererMemberID: room.boot.Human.ID, BeforeSequence: 1 << 40, Limit: 5})
+	if err != nil || openPage.Total == nil || *openPage.Total != 1 || len(openPage.Items) != 1 || openPage.Items[0].ID != open {
+		t.Fatalf("open page = %+v, %v", openPage, err)
+	}
 	want := []string{ids[4], ids[3], ids[2], ids[1], ids[0]}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("newest first = %v, want %v", got, want)
 	}
-	_, err := room.repo.ListQuestionBatches(room.ctx, QuestionBatchFilter{AnswererMemberID: room.boot.Human.ID, State: QuestionBatchAnswered, AfterSequence: 1, BeforeSequence: 9})
+	_, err = room.repo.ListQuestionBatches(room.ctx, QuestionBatchFilter{AnswererMemberID: room.boot.Human.ID, State: QuestionBatchAnswered, AfterSequence: 1, BeforeSequence: 9})
 	if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "Use after_sequence or before_sequence, not both.") {
 		t.Fatalf("both = %v", err)
 	}

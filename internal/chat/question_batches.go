@@ -123,7 +123,9 @@ type QuestionBatchPage struct {
 	// sequence, or the request's BeforeSequence when none is listed.
 	NextBeforeSequence int64
 	HasMore            bool
-	Total              int64
+	// Total counts the answerer's open batches. It is nil for the answered and
+	// withdrawn sets, which grow with history and are never counted.
+	Total *int64
 }
 
 // ParseQuestionBatch strictly decodes a batch: unknown fields and JSON null
@@ -664,8 +666,12 @@ func (r *Repository) ListQuestionBatches(ctx context.Context, filter QuestionBat
 	where := " AND EXISTS(SELECT 1 FROM messages m JOIN channels c ON c.channel_id=m.channel_id WHERE m.message_id=question_batches.message_id AND " + predicate + ")"
 	args = append([]any{filter.AnswererMemberID, filter.State}, args...)
 	page := QuestionBatchPage{Items: []Message{}, NextAfterSequence: filter.AfterSequence}
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM question_batches WHERE answerer_member_id = ? AND state = ?`+where, args...).Scan(&page.Total); err != nil {
-		return QuestionBatchPage{}, fmt.Errorf("count question batches: %w", err)
+	if filter.State == QuestionBatchOpen {
+		var total int64
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM question_batches WHERE answerer_member_id = ? AND state = ?`+where, args...).Scan(&total); err != nil {
+			return QuestionBatchPage{}, fmt.Errorf("count question batches: %w", err)
+		}
+		page.Total = &total
 	}
 	bound, order, from := "created_sequence > ?", "created_sequence", filter.AfterSequence
 	if filter.BeforeSequence != 0 {

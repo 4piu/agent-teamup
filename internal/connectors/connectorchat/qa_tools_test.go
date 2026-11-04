@@ -194,12 +194,12 @@ func TestRenderMessageShowsTheQuestionBatchWithIDs(t *testing.T) {
 // items.
 func TestRenderQuestionBatchPageContinuesAfterThePresentedItem(t *testing.T) {
 	page := QuestionBatchPage{Items: []map[string]any{questionMessage("msg_1", 10, "open"), questionMessage("msg_2", 20, "open"), questionMessage("msg_3", 30, "open")},
-		NextAfterSequence: 30, HasMore: false, Total: 3}
+		NextAfterSequence: 30, HasMore: false, Total: ptrTotal(3)}
 	full, err := RenderQuestionBatchPage(page, QuestionBatchesRequest{}, renderTestPresentation())
 	if err != nil || !strings.Contains(full.Text, "3 open question batches for you in total.") || strings.Contains(full.Text, "More question batches") {
 		t.Fatalf("full page = %q, %v", full.Text, err)
 	}
-	one, err := RenderQuestionBatchPage(QuestionBatchPage{Items: page.Items[:1], NextAfterSequence: 10, Total: 3}, QuestionBatchesRequest{}, renderTestPresentation())
+	one, err := RenderQuestionBatchPage(QuestionBatchPage{Items: page.Items[:1], NextAfterSequence: 10, Total: ptrTotal(3)}, QuestionBatchesRequest{}, renderTestPresentation())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestRenderQuestionBatchPageContinuesAfterThePresentedItem(t *testing.T) {
 		strings.Contains(partial.Text, "msg_2") {
 		t.Fatalf("partial page = %q, %v", partial.Text, err)
 	}
-	empty, err := RenderQuestionBatchPage(QuestionBatchPage{Items: []map[string]any{}, NextAfterSequence: 30, Total: 0},
+	empty, err := RenderQuestionBatchPage(QuestionBatchPage{Items: []map[string]any{}, NextAfterSequence: 30, Total: ptrTotal(0)},
 		QuestionBatchesRequest{State: "answered", AfterSequence: 30}, renderTestPresentation())
 	if err != nil || !strings.Contains(empty.Text, "No answered question batches in this page.") || !strings.Contains(empty.Text, "0 answered question batches") {
 		t.Fatalf("empty page = %q, %v", empty.Text, err)
@@ -320,5 +320,16 @@ func TestQuestionBatchIDsRenderAsExactJSONStrings(t *testing.T) {
 	if !strings.HasPrefix(answer, "  Answer: ") || json.Unmarshal([]byte(strings.TrimPrefix(answer, "  Answer: ")), &submitted) != nil ||
 		strings.Join(submitted, "\x00") != strings.Join(ids[:3], "\x00") {
 		t.Fatalf("submitted choices line %q decoded %q", answer, submitted)
+	}
+}
+
+func ptrTotal(n int64) *int64 { return &n }
+
+// ROOMSCALE B-7: an answered page carries no count and prints no total line.
+func TestRenderQuestionBatchPageOmitsTheTotalWhenNotCounted(t *testing.T) {
+	page := QuestionBatchPage{Items: []map[string]any{questionMessage("msg_1", 10, "answered")}, NextAfterSequence: 10}
+	got, err := RenderQuestionBatchPage(page, QuestionBatchesRequest{State: "answered"}, renderTestPresentation())
+	if err != nil || strings.Contains(got.Text, "in total") {
+		t.Fatalf("answered page = %q, %v", got.Text, err)
 	}
 }

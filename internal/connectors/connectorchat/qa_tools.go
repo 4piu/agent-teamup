@@ -255,7 +255,8 @@ type QuestionBatchPage struct {
 	Items             []map[string]any `json:"items"`
 	NextAfterSequence int64            `json:"next_after_sequence"`
 	HasMore           bool             `json:"has_more"`
-	Total             int64            `json:"total"`
+	// Total counts the open batches; it is null for answered and withdrawn.
+	Total *int64 `json:"total"`
 }
 
 // RenderQuestionBatchPage presents the largest in-order prefix that fits. Its
@@ -307,7 +308,7 @@ func RenderQuestionBatchPage(page QuestionBatchPage, query QuestionBatchesReques
 // questionQueue makes renderMessagePrefix present a queue page footer.
 type questionQueue struct {
 	request QuestionBatchesRequest
-	total   int64
+	total   *int64
 }
 
 func (queue *questionQueue) footer(text *strings.Builder, entries []renderedEntry, more bool) error {
@@ -327,7 +328,9 @@ func (queue *questionQueue) footer(text *strings.Builder, entries []renderedEntr
 		}
 		fmt.Fprintf(text, "More question batches: call question_batches with %s.\n", encoded)
 	}
-	fmt.Fprintf(text, "%d %s question %s for you in total.", queue.total, state, pluralWord(queue.total, "batch", "batches"))
+	if queue.total != nil {
+		fmt.Fprintf(text, "%d %s question %s for you in total.", *queue.total, state, pluralWord(*queue.total, "batch", "batches"))
+	}
 	return nil
 }
 
