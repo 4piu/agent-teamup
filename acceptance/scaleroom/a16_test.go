@@ -107,7 +107,7 @@ func TestA16MigrationRehearsal(t *testing.T) {
 
 	// the live room is already on the previous schema; plugins stay off in the copy
 	db := f.openDB("rwc")
-	if _, err := db.Exec(`UPDATE plugin_enablements SET enabled=0`); err != nil {
+	if _, err := db.Exec(`UPDATE plugin_enablements SET enabled=0, disabled_at_us=?`, time.Now().UnixMicro()); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
