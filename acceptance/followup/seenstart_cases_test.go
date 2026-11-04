@@ -395,7 +395,7 @@ func (s *ssRoom) postSecond(text string) sentMessage {
 func TestSeenstartA1ClaudeIdle(t *testing.T) {
 	s := newSSRoom(t)
 	s.createClaude("ss-a1")
-	if err := os.WriteFile(s.hold, []byte("1500"), 0o600); err != nil {
+	if err := os.WriteFile(s.hold, []byte(ssHoldMS()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m := s.f.post(s.person, s.channel, s.member, "(SS-A1) hello", nil)
@@ -533,4 +533,13 @@ func (s *ssRoom) appPID() int {
 		s.f.t.Fatalf("fixture: pid %d is not the claude app: %q %v", pid, out, err)
 	}
 	return pid
+}
+
+// ssHoldMS is how long A-1 delays the app's started receipt (1500 ms unless
+// SS_HOLD_MS says otherwise, for fixture checks only).
+func ssHoldMS() string {
+	if v := os.Getenv("SS_HOLD_MS"); v != "" {
+		return v
+	}
+	return "1500"
 }
