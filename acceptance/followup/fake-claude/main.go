@@ -88,6 +88,7 @@ func main() {
 				client := mcp.NewClient(&mcp.Implementation{Name: "fake-claude", Version: "1"}, nil)
 				if s, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil); err == nil {
 					defer s.Close()
+					go serveCalls(ctx, s, records)
 				} else {
 					fmt.Fprintln(os.Stderr, "fake-claude: MCP server:", err)
 				}
@@ -161,6 +162,50 @@ func main() {
 		case "user":
 			emit(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
 			emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": session, "user_message_uuid": frame.UUID})
+		}
+	}
+}
+
+// serveCalls lets a test call a tool of this app's MCP server the way the model
+// would: a file records/call-<id>.req holding {"tool","args"} is answered with
+// records/call-<id>.res holding {"text","is_error","took_ms","error"}. No model.
+func serveCalls(ctx context.Context, session *mcp.ClientSession, records string) {
+	for ctx.Err() == nil {
+		time.Sleep(200 * time.Millisecond)
+		requests, _ := filepath.Glob(filepath.Join(records, "call-*.req"))
+		for _, name := range requests {
+			raw, err := os.ReadFile(name)
+			if err != nil {
+				continue
+			}
+			_ = os.Remove(name)
+			var call struct {
+				Tool string         `json:"tool"`
+				Args map[string]any `json:"args"`
+			}
+			if json.Unmarshal(raw, &call) != nil {
+				continue
+			}
+			go func(name string) {
+				callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+				defer cancel()
+				start := time.Now()
+				result, err := session.CallTool(callCtx, &mcp.CallToolParams{Name: call.Tool, Arguments: call.Args})
+				answer := map[string]any{"took_ms": time.Since(start).Milliseconds()}
+				if err != nil {
+					answer["error"] = err.Error()
+				} else {
+					var parts []string
+					for _, part := range result.Content {
+						if p, ok := part.(*mcp.TextContent); ok {
+							parts = append(parts, p.Text)
+						}
+					}
+					answer["text"], answer["is_error"] = strings.Join(parts, "\n"), result.IsError
+				}
+				out, _ := json.Marshal(answer)
+				_ = os.WriteFile(strings.TrimSuffix(name, ".req")+".res", out, 0o600)
+			}(name)
 		}
 	}
 }
