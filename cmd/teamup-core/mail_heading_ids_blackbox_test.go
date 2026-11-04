@@ -18,7 +18,7 @@ import (
 //	channel item:  — <msg id> · #<channel name> (<channel id>) · <name> (<member id>) · <time>
 //	room mail:     — <msg id> · private · Teamup · <time>   (no ID: not a reply target)
 //
-// The route is a real server and two real Pi holds (the same landing prompt
+// The route is a real server and two real OpenCode bridges (the same landing prompt
 // reaches every app, P4 R-31). A (sender) sends B (recipient) a message with a
 // short reply deadline in #global; B's first landing is the channel item
 // (HD-1). B does not reply, so at the deadline the room sends B its reminder
@@ -36,17 +36,18 @@ func TestMailHeadingIDsBlackBox(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "mail-heading-ids")
 	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "connector", "amp", "install")
+	harness.mustRun(t, projectPath, "connector", "opencode", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 
-	sender, _ := startHold(t, harness, projectPath, "pi", "hold", "--session-id", "a0000001-3765-421e-972f-05dc1138c3a3")
-	joined, message := sender.tool("join", `{"idempotency_key":"hd-sender-join"}`)
+	room := externalStatus(t, harness, projectPath)
+	sender := startOpenCodeBridge(t, harness, projectPath, "ses_sender0123456789abcdefghijkl", room.ProjectID)
+	joined, message := clifixBridgeCall(sender, "chat.join", `{"idempotency_key":"hd-sender-join"}`)
 	senderID, _ := joined["member_id"].(string)
 	if message != "" || senderID == "" {
 		t.Fatalf("sender join = %v %q", joined, message)
 	}
-	recipient, _ := startHold(t, harness, projectPath, "pi", "hold", "--session-id", "b0000001-3765-421e-972f-05dc1138c3a3")
-	joined, message = recipient.tool("join", `{"idempotency_key":"hd-recipient-join"}`)
+	recipient := startOpenCodeBridge(t, harness, projectPath, "ses_recipient0123456789abcdefghijkl", room.ProjectID)
+	joined, message = clifixBridgeCall(recipient, "chat.join", `{"idempotency_key":"hd-recipient-join"}`)
 	recipientID, _ := joined["member_id"].(string)
 	if message != "" || recipientID == "" || recipientID == senderID {
 		t.Fatalf("recipient join = %v %q", joined, message)
@@ -56,11 +57,12 @@ func TestMailHeadingIDsBlackBox(t *testing.T) {
 	if senderName == "" {
 		t.Fatalf("sender %s has no display name in the roster", senderID)
 	}
-	recipient.write(map[string]any{"kind": "native_status", "status": "idle", "observed_at": time.Now().UTC()})
-	recipient.write(map[string]any{"kind": "delivery_enable"})
+	if _, why := clifixBridgeCall(recipient, "session.signal", `{"kind":"idle"}`); why != "" {
+		t.Fatal(why)
+	}
 
 	// A sends B a message that is due in 4 s; B reads it and does not reply.
-	sentText, message := sender.toolResult("send", `{"channel_id":"`+channelID+`","recipient_member_ids":["`+recipientID+`"],`+
+	sentText, message := clifixBridgeTool(sender, "chat.send", `{"channel_id":"`+channelID+`","recipient_member_ids":["`+recipientID+`"],`+
 		`"text":"HD request body","reply_within_ms":4000,"idempotency_key":"hd-request"}`)
 	if message != "" {
 		t.Fatalf("send = %q", message)
@@ -76,21 +78,24 @@ func TestMailHeadingIDsBlackBox(t *testing.T) {
 		deadline := time.After(40 * time.Second)
 		for {
 			select {
-			case frame, ok := <-recipient.frames:
+			case line, ok := <-recipient.lines:
 				if !ok {
 					t.Fatalf("hold closed before the %s landed", what)
 				}
-				if frame["kind"] != "delivery_request" {
+				var frame copilotBridgeFrame
+				if err := json.Unmarshal([]byte(line), &frame); err != nil {
+					t.Fatal(err)
+				}
+				if frame.Kind != "event" || frame.Method != "mail.land" {
 					continue
 				}
-				if frame["method"] != "pi/start-wake" {
-					t.Fatalf("%s landing = %v, want pi/start-wake", what, frame)
+				var payload clifixLanding
+				if err := json.Unmarshal(frame.Payload, &payload); err != nil || !clifixBatch.MatchString(payload.BatchID) {
+					t.Fatalf("invalid landing: %s", line)
 				}
-				inputID, _ := frame["input_id"].(string)
-				recipient.write(map[string]any{"kind": "delivery_response", "id": frame["id"], "input_id": inputID,
-					"outcome": "succeeded", "code": "native_message_queued"})
-				text, _ := frame["text"].(string)
-				return text
+				result, _ := json.Marshal(map[string]any{"version": 1, "kind": "event", "method": "mail.land_result", "payload": map[string]string{"batch_id": payload.BatchID, "outcome": "accepted"}})
+				recipient.write(string(result))
+				return payload.Prompt
 			case <-deadline:
 				t.Fatalf("the %s did not land within 40 s", what)
 			}
@@ -144,8 +149,8 @@ func TestMailHeadingIDsBlackBox(t *testing.T) {
 		}
 	})
 
-	sender.stop()
-	recipient.stop()
+	sender.close()
+	recipient.close()
 }
 
 func blackboxMemberNameByID(t *testing.T, harness *runtimeHarness, projectPath, id string) string {
