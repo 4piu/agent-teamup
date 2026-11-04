@@ -525,7 +525,7 @@ export function App({controller, browserAccess}: AppProps) {
   const rowSettings=useMemo<RowSettings>(()=>({members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,
     owner:snapshot?.caller.role==="operator",showReceipts:receiptDisplay.show,hideOwn:receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked}),
     [memberByID,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,receiptDisplay.show,receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked]);
-  const newMessageCount=scroll.unseen+(room.newerCount??0);
+  const newMessageCount=room.hasNewer?(room.newerCount??0):scroll.unseen;
   return <AvatarContext.Provider value={avatars}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
@@ -1057,6 +1057,9 @@ function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, 
   const loaded=useMemo(()=>new Map(messages.map(m=>[m.id,m])),[messages]);
   const wanted=useMemo(()=>new Set([...messages.flatMap(m=>m.reply_to_message_id?[m.reply_to_message_id]:[]),...(draftReplyTo?[draftReplyTo]:[])]),[messages,draftReplyTo]);
   const currentWanted=useRef(wanted);currentWanted.current=wanted;
+  const previewOwner=useRef(Symbol("reply previews"));
+  useEffect(()=>{controller.retainMessageWindow(previewOwner.current,[...fetched.values()].filter((m):m is Message=>Boolean(m&&wanted.has(m.id))));},[fetched,wanted,controller]);
+  useEffect(()=>()=>controller.releaseMessageWindow(previewOwner.current),[controller]);
   useEffect(()=>{
     for(const id of requested.current)if(!wanted.has(id))requested.current.delete(id);
     setFetched(current=>{const kept=new Map([...current].filter(([id])=>wanted.has(id)));return kept.size===current.size?current:kept;});
@@ -1072,7 +1075,8 @@ function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, 
   return useMemo(()=>{
     const next=new Map<string,ReplyPreview>();
     for(const id of wanted){
-      const original=loaded.get(id)??fetched.get(id);
+      const known=controller.knownMessage(id);
+      const original=loaded.get(id)??(known===undefined?fetched.get(id):known);
       const sender=original?messageSenderName(original,memberByID):undefined;
       const state=original===null?"missing":original?"known":"loading";
       const previous=previews.current.get(id);
@@ -1081,7 +1085,7 @@ function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, 
           channelID:original?.channel_id,attachmentCount:original?.attachments?.length??0});
     }
     previews.current=next;return next;
-  },[wanted,loaded,fetched,memberByID]);
+  },[wanted,loaded,fetched,memberByID,controller]);
 }
 
 function snippetOf(text: string): string {

@@ -158,9 +158,12 @@ export class RoomController {
   private readonly questionBatchCopies = new Map<string, QuestionBatch>();
   private readonly goneQuestions = new Set<string>();
   private readonly retainedWindows = new Map<symbol,Set<string>>();
+  private readonly messageCopies = new Map<string,Message|null>();
+  knownMessage(id:string):Message|null|undefined {return this.messageCopies.get(id);}
   retainMessageWindow(owner:symbol,messages:Message[]):void {
     this.retainedWindows.set(owner,new Set(messages.flatMap(m=>[m.id,...(m.reply_to_message_id?[m.reply_to_message_id]:[])])));
-    this.currentBatches(messages,true);
+    const current=this.currentBatches(messages,true).messages;
+    for(const message of current)if(!this.messageCopies.has(message.id))this.messageCopies.set(message.id,message);
     this.pruneMessageCaches();
   }
   releaseMessageWindow(owner:symbol):void {this.retainedWindows.delete(owner);this.pruneMessageCaches();}
@@ -169,6 +172,7 @@ export class RoomController {
   }
   private pruneMessageCaches():void {
     const retained=this.retainedMessageIDs();
+    for(const id of this.messageCopies.keys())if(!retained.has(id))this.messageCopies.delete(id);
     for(const id of this.questionBatchCopies.keys())if(!retained.has(id))this.questionBatchCopies.delete(id);
     for(const id of this.goneQuestions)if(!retained.has(id))this.goneQuestions.delete(id);
     for(const id of this.presentedSeen)if(!retained.has(id))this.presentedSeen.delete(id);
@@ -279,6 +283,7 @@ export class RoomController {
     this.pagingErrorDismissed = false;
     this.following = true;
     this.newerPagingError = undefined;
+    this.newerRead = undefined;
     this.patch({hasNewer: false, newerCount: 0, loadingNewer: false, selectedChannelID: channelID, submission: this.messageSubmission(channelID), messages: [], hasMore: false, olderCursor: undefined, loadingOlder: true, error: undefined, messageChange: this.messageChange("channel")});
     try {
       const page = await this.fetchHistory(channelID, this.firstPageBound());
@@ -365,8 +370,8 @@ export class RoomController {
   }
 
   /**
-   * Loads older history of the open channel until the message is loaded or
-   * nothing older is left. Returns whether the message is now loaded.
+   * Loads history towards the target until it is loaded or
+   * no further page is available. Returns whether the message is now loaded.
    */
   async loadThrough(messageID: string, stillCurrent?: () => boolean): Promise<boolean> {
     // Bound to the channel open now: a channel switch while a page loads
@@ -375,10 +380,20 @@ export class RoomController {
     let request = this.channelRequest;
     const current = stillCurrent ?? (() => true);
     const moved = () => this.state.selectedChannelID !== channelID || (!stillCurrent && this.channelRequest !== request) || !current();
+    // A retained older window may also need to page forward to an unread target.
+    const target = this.state.hasNewer && !this.state.messages.some(m=>m.id===messageID) ? await this.message(messageID) : undefined;
+    if (target && target.channel_id !== channelID) return false;
     for (;;) {
       if (moved()) return false;
       if (stillCurrent && this.refreshRead) { await this.refreshRead; if (moved()) return false; request = this.channelRequest; }
       if (this.state.messages.some((message) => message.id === messageID)) return true;
+      if (target && target.accepted_sequence > (this.state.messages.at(-1)?.accepted_sequence ?? 0) && this.state.hasNewer) {
+        const after = this.state.messages.at(-1)?.accepted_sequence;
+        await this.loadNewer();
+        if (moved()) return false;
+        if (this.state.messages.at(-1)?.accepted_sequence === after) return false;
+        continue;
+      }
       if (this.state.loadingOlder && this.olderRead) { await this.olderRead; continue; }
       const cursor = this.state.olderCursor;
       if (!this.state.hasMore || cursor === undefined) return false;
@@ -1003,7 +1018,7 @@ export class RoomController {
         // message alone is read again, not the whole room.
         if (document.event_type === "message.reactions.updated" && document.resource_type === "message" &&
           typeof document.resource_id === "string" && document.resource_id.length > 0) void this.refreshMessageReactions(document.resource_id).catch((error) => this.readFailed(`message:${document.resource_id}`, error, () => this.refetchReadState(generation, document.resource_id as string)));
-        else if (document.event_type === "message.read_state.updated" && document.resource_type === "message" &&
+        else if (["message.read_state.updated","message.mentions.updated","message.question_batch.updated"].includes(document.event_type ?? "") && document.resource_type === "message" &&
           typeof document.resource_id === "string" && document.resource_id.length > 0) this.scheduleReadStateRefetch(generation, document.resource_id);
         else this.scheduleAuthoritativeRefetch(generation);
       } catch { this.durableCursor = cursor; this.recoverStream(generation, "The room sent an invalid durable event."); }
@@ -1086,14 +1101,8 @@ export class RoomController {
     }, 50);
   }
 
-  /**
-   * Reads each announced message once and puts it where it belongs: the open channel gets it at its sequence, every channel's
-   * announcement moves the feed revision so the open views read again, and the inbox is read only for a message addressed to the
-   * caller. More messages than one history page cost more to read one by one than to read the room once, so that is what happens;
-   * so it does for a read that failed or answered with something else (AT-134 D5).
-   */
+  /** Read announced messages individually, including bursts, and apply mailbox deltas without a full inbox scan. */
   private async applyAccepted(generation: number, ids: string[]): Promise<void> {
-    if (ids.length > historyPageSize) { this.scheduleAuthoritativeRefetch(generation); return; }
     type Outcome = {id: string; message?: Message; gone?: true; failed?: unknown};
     const outcomes = await Promise.all(ids.map(async (id): Promise<Outcome> => {
       try {
@@ -1126,7 +1135,7 @@ export class RoomController {
       this.channelHeads.set(found.channel_id, Math.max(previousHead, found.accepted_sequence));
       if (found.channel_id !== this.state.selectedChannelID) continue;
       if (this.state.hasNewer && found.accepted_sequence > (messages.at(-1)?.accepted_sequence ?? 0)) {
-        if (found.accepted_sequence > previousHead && found.sender_member_id !== memberID) this.patch({newerCount:(this.state.newerCount ?? 0)+1});
+        if (found.accepted_sequence > this.announcementFloor && found.sender_member_id !== memberID) this.patch({newerCount:(this.state.newerCount ?? 0)+1});
         continue;
       }
       added = true;
@@ -1172,7 +1181,8 @@ export class RoomController {
     }
     if (generation !== this.generation || this.stopped) return;
     this.readSucceeded(`message:${messageID}`);
-    const found = message;
+    const found = message ? this.noteRead([message])[0] : undefined;
+    if(!found && this.retainedMessageIDs().has(messageID))this.messageCopies.set(messageID,null);
     // Responses can arrive out of order and after a local Seen write, so
     // read state only moves forward: a final entry is never replaced by unread.
     this.patch({messageChange: this.messageChange("read-state"), messages: found ? this.state.messages.map((item) => item.id === messageID
@@ -1333,6 +1343,8 @@ export class RoomController {
 
   private updateUnread(id: string, message?: Message): void {
     const self = this.state.snapshot?.caller.member_id;
+    const shown=this.state.messages.find(m=>m.id===id);
+    if(message&&shown)message={...message,read_state:mergeReadState(shown.read_state,message.read_state)};
     const entry = message && unreadFor(message,self) && message.recipient_member_ids.includes(self!)
       ? {channel:message.channel_id, sequence:message.accepted_sequence, urgent:message.priority === "urgent"} : null;
     if (this.inboxRead) this.inboxChanges.set(id,entry);
@@ -1496,6 +1508,8 @@ export class RoomController {
   /** A server copy read outside the loaded history; the loaded copy follows a newer batch. */
   private noteRead(messages: Message[]): Message[] {
     const {messages: current, changed} = this.currentBatches(messages);
+    const retained=this.retainedMessageIDs();
+    for(const message of current)if(retained.has(message.id))this.messageCopies.set(message.id,message);
     if (changed) this.patch({messages: this.state.messages, questionRevision: (this.state.questionRevision ?? 0) + 1});
     return current;
   }
@@ -1517,6 +1531,7 @@ export class RoomController {
       patch = {...patch, messages, ...(changed && patch.questionRevision === undefined ? {questionRevision: (this.state.questionRevision ?? 0) + 1} : {})};
     }
     this.state = {...this.state, ...patch};
+    if(patch.messages)for(const message of patch.messages)this.messageCopies.set(message.id,message);
     this.pruneMessageCaches();
     if (patch.snapshot) this.workers.reconcileMembers(new Set(patch.snapshot.members.filter(member => member.membership !== "dismissed").map(member => member.id)));
     this.state.submission = this.messageSubmission(this.state.selectedChannelID);

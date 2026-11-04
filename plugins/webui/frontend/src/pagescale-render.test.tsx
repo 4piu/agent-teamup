@@ -1,0 +1,84 @@
+// @vitest-environment jsdom
+import {act} from "react";
+import {createRoot, type Root} from "react-dom/client";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {App} from "./app";
+import {HTTPError,RoomController,type RoomTransport} from "./state";
+import {BrowserPreferenceStore,BrowserStorageProvider} from "./browser-storage";
+import type {Message,RoomSnapshot} from "./types";
+import * as markdown from "./markdown";
+import {MentionMarkdown} from "./mentions";
+
+const rendered=vi.hoisted(()=>[] as string[]);
+vi.mock("./message-row",async original=>{
+  const actual=await original<typeof import("./message-row")>();
+  return {...actual,MessageRow:(props:import("./message-row").MessageRowProps)=>{
+    rendered.push(props.message.id);return <article>{props.message.content.text}{props.reply?.snippet}{props.reply?.state}</article>;
+  }};
+});
+let root:Root,host:HTMLDivElement;
+beforeEach(()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  vi.stubGlobal("matchMedia",()=>({matches:false,addEventListener(){},removeEventListener(){}}));
+  vi.stubGlobal("ResizeObserver",class{observe(){}disconnect(){}});
+  vi.stubGlobal("requestAnimationFrame",()=>0);vi.stubGlobal("cancelAnimationFrame",()=>undefined);
+  host=document.createElement("div");document.body.append(host);root=createRoot(host);rendered.length=0;
+});
+afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreAllMocks();vi.unstubAllGlobals();});
+const message=(n:number):Message=>({id:`m${n}`,accepted_sequence:n,channel_id:"c",sender_member_id:"me",recipient_member_ids:["me"],content:{format:"text/plain",text:`text ${n}`},priority:"normal",created_at:"2026-11-04T00:00:00Z"});
+const member={id:"me",kind:"human",display_name:"Me",membership:"active",presence:"online",activity:null,runtime:null,worker:null,control_mode:null,authority_epoch:1};
+
+it.each([true,false])("PAGESCALE changes only the source and dependent row, original loaded=%s",async loaded=>{
+  const source={onopen:null,onerror:null,onmessage:null,close(){},addEventListener:vi.fn()};
+  const listeners=new Map<string,(event:MessageEvent<string>)=>void>();
+  source.addEventListener.mockImplementation((type:string,callback:(event:MessageEvent<string>)=>void)=>{listeners.set(type,callback);});
+  const first=message(loaded?1:0),reply={...message(2),reply_to_message_id:first.id},other=message(3);
+  let originalRead:Message|HTTPError=first;
+  let next=message(4);
+  const snapshot={project:{project_id:"p"},through_sequence:3,members:[member],channels:[{id:"c",kind:"room",name:"global",global:true,status:"active"}],cohorts:[],instructions:[],room_instructions:{room_id:"p",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},caller:{role:"operator",member_id:"me"},live:{members:[],runtime:{state:"ready"}}} as unknown as RoomSnapshot;
+  const timers:Array<()=>void>=[];
+  const transport={events:()=>source,later:(callback:()=>void)=>{timers.push(callback);return timers.length-1;},cancelLater(){},fetchJSON:async(path:string)=>{
+    if(path==="/api/v1/snapshot")return snapshot;
+    if(path.startsWith("/api/v1/messages?"))return {messages:[...(loaded?[first]:[]),reply,other],has_more:false};
+    if(path===`/api/v1/messages/${first.id}`){if(originalRead instanceof HTTPError)throw originalRead;return originalRead;}
+    if(path.startsWith("/api/v1/messages/"))return next;
+    if(path.includes("/inbox?"))return {messages:[],has_more:false,unseen_total:0,unseen_urgent:0};
+    if(path==="/api/v1/hosts")return {hosts:[]};
+    if(path.includes("open-commands"))return {items:[],has_more:false};
+    if(path==="/sidebar-order")return {revision:0,channels:[],members:[]};
+    return {revision:"r",entries:[{key:"display_name",running:"Page"},{key:"max_attachment_bytes",running:4096},{key:"max_message_bytes",running:8192},{key:"max_message_attachments",running:3},{key:"normal_delay_ms",running:0},{key:"low_delay_ms",running:0}],templates:{},plugins:{}};
+  }} as unknown as RoomTransport;
+  const controller=new RoomController(transport);
+  vi.spyOn(controller,"setHumanStatus").mockResolvedValue(undefined as never);
+  vi.spyOn(controller,"refreshAfterActivation").mockResolvedValue();vi.spyOn(controller,"refreshQuestionCount").mockResolvedValue();
+  await controller.start();
+  listeners.get("live.snapshot")!({data:JSON.stringify(snapshot.live)} as MessageEvent<string>);
+  const store=new BrowserPreferenceStore({projectID:"render-p",publicPrefix:"/test/"});
+  await act(async()=>root.render(<BrowserStorageProvider store={store}><App controller={controller}/></BrowserStorageProvider>));
+  const emit=async(sequence:number,id:string,kind:string)=>act(async()=>{
+    listeners.get("durable.event")!({data:JSON.stringify({sequence,event_type:kind,resource_type:"message",resource_id:id})} as MessageEvent<string>);
+    timers.at(-1)!();
+  });
+  rendered.length=0;
+  await emit(4,"m4","message.accepted");
+  expect(rendered).toEqual(["m4"]);
+  rendered.length=0;originalRead={...first,content:{...first.content,text:"edited original"}};
+  await emit(5,first.id,"message.read_state.updated");
+  expect(rendered.sort()).toEqual(loaded?["m1","m2"]:["m2"]);
+  expect(host.textContent).toContain("edited original");
+  rendered.length=0;
+  const text=host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(text,"draft");text.dispatchEvent(new Event("input",{bubbles:true}));});
+  expect(rendered).toEqual([]);
+  originalRead=new HTTPError(404);await emit(6,first.id,"message.read_state.updated");
+  expect([...new Set(rendered)]).toEqual(["m2"]);expect(host.textContent).toContain("missing");expect(host.textContent).not.toContain("edited original");controller.stop();
+});
+
+it("PAGESCALE parses annotated Markdown once for unchanged text and spans, then parses an edit",async()=>{
+  const parse=vi.spyOn(markdown,"renderMarkdown");
+  const first={...message(1),content:{format:"text/markdown",text:"**Hello @Me**"},mentions:[{start:8,length:3,kind:"member" as const,id:"me",name:"Me",state:"active",source:"explicit"}]};
+  const render=(m:Message)=>act(async()=>root.render(<MentionMarkdown message={m} members={new Map()} channels={[]}/>));
+  await render(first);expect(parse).toHaveBeenCalledTimes(1);
+  await render({...first,mentions:structuredClone(first.mentions),read_state:[]});expect(parse).toHaveBeenCalledTimes(1);
+  await render({...first,content:{...first.content,text:"**Hello @Me** again"}});expect(parse).toHaveBeenCalledTimes(2);
+});

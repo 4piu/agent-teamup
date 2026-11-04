@@ -75,8 +75,13 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
     finally {if(request===serial.current){reading.current=false;setBusy(false);if(dirty.current){dirty.current=false;void runRef.current?.("new");}}}
   };
   runRef.current=run;
-  useEffect(()=>{void runRef.current?.("replace");return()=>{serial.current++;reading.current=false;};},[snapshot,controller,kind,snapshot.caller.member_id]);
   const previousFeed=useRef(feed),timer=useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(()=>{
+    previousFeed.current=feed;dirty.current=false;
+    if(timer.current!==undefined){clearTimeout(timer.current);timer.current=undefined;}
+    void runRef.current?.("replace");
+    return()=>{serial.current++;reading.current=false;};
+  },[snapshot,controller,kind,snapshot.caller.member_id]);
   useEffect(()=>{
     if(previousFeed.current===feed)return;
     previousFeed.current=feed;

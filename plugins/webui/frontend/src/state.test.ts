@@ -168,6 +168,14 @@ describe("PAGESCALE bounded conversations and incremental inbox", () => {
     expect(controller.current()).toMatchObject({hasNewer:false});
     controller.stop();
   });
+  it("loads an unread target newer than a retained older window",async()=>{
+    const transport=new FakeTransport();transport.responses=[snapshot(400),range(101,400,true),range(61,100,true)];
+    const controller=new RoomController(transport);await controller.start();await controller.loadOlder();
+    transport.messageReads.set("msg_390",[page(390).messages[0]]);transport.responses.push(range(361,400));
+    expect(await controller.loadThrough("msg_390")).toBe(true);
+    expect(controller.current().messages).toHaveLength(300);expect(controller.current().messages.some(m=>m.id==="msg_390")).toBe(true);
+    controller.stop();
+  });
   it("adds addressed announcements and removes own Seen without rescanning the inbox", async () => {
     const transport = new FakeTransport(); transport.responses = [snapshot(1), range(1,1)];
     const controller = new RoomController(transport); await controller.start(); await settle();
@@ -182,6 +190,72 @@ describe("PAGESCALE bounded conversations and incremental inbox", () => {
     expect(transport.requests.filter(path=>path.includes("/inbox?"))).toHaveLength(1);
     controller.stop();
   });
+  it("keeps 30 arrivals outside an older window and counts only announced messages through newer pages",async()=>{
+    const transport=new FakeTransport();transport.responses=[snapshot(400),range(101,400,true),range(61,100,true)];
+    const controller=new RoomController(transport);await controller.start();await controller.loadOlder();
+    const before=controller.current().messages,source=transport.sources[0];source.emit("live.snapshot",live());
+    for(let sequence=401;sequence<=430;sequence++){
+      transport.messageReads.set(`msg_${sequence}`,[{...page(sequence).messages[0],sender_member_id:"peer"}]);
+      source.emit("durable.event",{sequence,event_type:"message.accepted",resource_type:"message",resource_id:`msg_${sequence}`});
+    }
+    transport.runTimer(transport.timers.length-1);await settle();
+    expect(controller.current().messages).toBe(before);expect(controller.current().newerCount).toBe(30);
+    transport.responses.push(range(361,400,true),{...range(401,430),messages:range(401,430).messages.map(m=>({...m,sender_member_id:"peer"}))});
+    await controller.loadNewer();expect(controller.current().newerCount).toBe(30);
+    await controller.loadNewer();expect(controller.current()).toMatchObject({newerCount:0,hasNewer:false});
+    expect(controller.current().messages).toHaveLength(300);expect(controller.current().messages.at(-1)?.accepted_sequence).toBe(430);controller.stop();
+  });
+  it("counts the first arrival dropped while scrolled up and stops automatic newer reads after failure",async()=>{
+    const transport=new FakeTransport();transport.responses=[snapshot(300),range(1,300)];
+    const controller=new RoomController(transport);await controller.start();controller.setFollowingLatest(false);
+    const source=transport.sources[0];source.emit("live.snapshot",live());transport.messageReads.set("msg_301",[{...page(301).messages[0],sender_member_id:"peer"}]);
+    source.emit("durable.event",{sequence:301,event_type:"message.accepted",resource_type:"message",resource_id:"msg_301"});
+    transport.runTimer(transport.timers.length-1);await settle();
+    expect(controller.current()).toMatchObject({hasNewer:true,newerCount:1});expect(controller.current().messages.at(-1)?.accepted_sequence).toBe(300);
+    transport.responses.push(new HTTPError(503));await controller.loadNewer(true);expect(controller.newerError).toBeTruthy();
+    const calls=transport.requests.length;await controller.loadNewer(true);expect(transport.requests).toHaveLength(calls);
+    controller.dismissNewerError();expect(controller.newerErrorHidden).toBe(true);
+    transport.responses.push(range(301,301));await controller.loadNewer();expect(controller.current().hasNewer).toBe(false);expect(controller.newerError).toBeUndefined();controller.stop();
+  });
+  it("replaces an older window for Jump and for an admitted own send",async()=>{
+    const transport=new FakeTransport();transport.responses=[snapshot(700),range(401,700,true),range(361,400,true),range(661,700,true),range(361,400,true)];
+    const controller=new RoomController(transport);await controller.start();await controller.loadOlder();
+    await controller.jumpToLatest();expect(controller.current().messages.map(m=>m.accepted_sequence)).toEqual(range(661,700).messages.map(m=>m.accepted_sequence));
+    await controller.loadOlder();
+    // More older pages force the window away from the latest once again.
+    for(let last=360;last>=80;last-=40){transport.responses.push(range(last-39,last,last>40));await controller.loadOlder();}
+    expect(controller.current().hasNewer).toBe(true);
+    const admitted=page(701).messages[0];transport.messageResponses.push({message:admitted,idempotency_replayed:false});transport.responses.push(range(662,701,true));
+    await controller.submitMessage({channel_id:"chn_global",recipient_member_ids:[],priority:"normal",content:admitted.content as MessageCreateRequest["content"],reply_to_message_id:null,selector_provenance:null});
+    expect(controller.current().messages).toHaveLength(40);expect(controller.current().messages.at(-1)?.id).toBe("msg_701");expect(controller.current().hasNewer).toBe(false);controller.stop();
+  });
+  it("loads an unread target 500 messages back without ever publishing over 300 rows",async()=>{
+    const transport=new FakeTransport();transport.responses=[snapshot(600),range(561,600,true)];
+    for(let last=560;last>=80;last-=40)transport.responses.push(range(last-39,last,true));
+    const controller=new RoomController(transport);await controller.start();
+    const sizes:number[]=[];controller.subscribe(state=>sizes.push(state.messages.length));
+    expect(await controller.loadThrough("msg_100")).toBe(true);expect(controller.current().messages.some(m=>m.id==="msg_100")).toBe(true);expect(Math.max(...sizes)).toBe(300);controller.stop();
+  });
+  it("retains question results only while their view rows remain",async()=>{
+    const controller=new RoomController(new FakeTransport()),owner=Symbol("personal");
+    const message={...page(1).messages[0],question_batch:batch()};
+    controller.retainMessageWindow(owner,[message]);
+    controller.recordQuestionResult(message.id,{message_id:message.id,state:"answered",sequence:30,reply_status:"sent",reply_message_id:"reply"},[]);
+    expect(controller.currentQuestion(message).question_batch?.state).toBe("answered");
+    controller.releaseMessageWindow(owner);
+    expect(controller.currentQuestion(message).question_batch?.state).toBe("open");controller.stop();
+  });
+  it("preserves incoming and Seen changes while the initial inbox scan is in flight",async()=>{
+    const transport=new FakeTransport(),pending=deferred<InboxPage>();transport.responses=[snapshot(1),range(1,1)];transport.inboxResponses=[pending.promise];
+    const controller=new RoomController(transport);await controller.start();
+    const source=transport.sources[0];source.emit("live.snapshot",live());
+    const found={...page(2).messages[0],recipient_member_ids:["mem_human"],read_state:[{member_id:"mem_human",seen_at:null,reply_state:null,replied_at:null}]};
+    transport.messageReads.set(found.id,[found]);source.emit("durable.event",{sequence:2,event_type:"message.accepted",resource_type:"message",resource_id:found.id});
+    transport.runTimer(transport.timers.length-1);await settle();
+    pending.resolve(inbox());await settle();expect(controller.current().inbox?.unreadTotal).toBe(1);
+    await controller.markPresentedSeen([found.id]);expect(controller.current().inbox?.unreadTotal).toBe(0);expect(transport.requests.filter(path=>path.includes("/inbox?"))).toHaveLength(1);controller.stop();
+  });
+
 });
 
 function deferred<T>() {
@@ -1075,7 +1149,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(readers(controller,"msg_own")).toEqual(["mem_agent"]);
     });
 
-    it("C-5 a failed read, a different message, or too many at once is one read of the room; a deleted message is dropped without one",async()=>{
+    it("C-5 failed reads resync; successful bursts and gone messages update only their messages",async()=>{
       const spy=vi.spyOn(console,"warn").mockImplementation(()=>undefined);
       const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]));
       const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
@@ -1094,19 +1168,22 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_agent","unseen"]]))];
       await fire(transport);
       expect(snapshots()).toBe(3);
-      // More than one history page of messages in one window: one read of the room, no message reads.
+      // PS-6: a burst larger than a history page still avoids a full inbox/room scan.
       const messageReads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_bulk/.test(path)).length;
-      for(let index=0;index<41;index++)source.emit("durable.event",accepted(10+index,`msg_bulk_${index}`));
-      transport.responses=[snapshot(60),history(tracked("msg_1",1,[["mem_agent","unseen"]]))];
+      for(let index=0;index<41;index++){
+        transport.messageReads.set(`msg_bulk_${index}`,[tracked(`msg_bulk_${index}`,10+index,[["mem_agent","unseen"]])]);
+        source.emit("durable.event",accepted(10+index,`msg_bulk_${index}`));
+      }
       await fire(transport);await fire(transport);
-      expect(messageReads()).toBe(0);
-      expect(snapshots()).toBe(4);
+      expect(messageReads()).toBe(41);
+      expect(snapshots()).toBe(3);
       // A deleted message: dropped with its copy, no read of the room, and the views move.
       transport.messageReads.set("msg_1",[new HTTPError(404)]);
       const feed=controller.current().messageFeedRevision??0;
       source.emit("durable.event",accepted(70,"msg_1"));await fire(transport);
-      expect(idsOf(controller)).toEqual([]);
-      expect(snapshots()).toBe(4);
+      expect(idsOf(controller)).not.toContain("msg_1");
+      expect(idsOf(controller).filter(id=>id.startsWith("msg_bulk_"))).toHaveLength(41);
+      expect(snapshots()).toBe(3);
       expect(controller.current().messageFeedRevision).toBe(feed+1);
       spy.mockRestore();
     });
@@ -1122,7 +1199,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
     });
 
-    it("exactly one history page of announced messages is read one by one; one more is a single read of the room",async()=>{
+    it("PS-6 announced bursts either side of a history page update only their messages",async()=>{
       const {transport,controller,source}=await started();
       const reads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_page_/.test(path)).length;
       const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
@@ -1134,11 +1211,14 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(reads()).toBe(40);
       expect(snapshots()).toBe(1);
       expect(idsOf(controller)).toHaveLength(40);
-      transport.responses=[snapshot(60),history()];
-      for(let index=0;index<41;index++)source.emit("durable.event",accepted(60+index,`msg_page_extra_${index}`));
+      for(let index=0;index<41;index++){
+        transport.messageReads.set(`msg_page_extra_${index}`,[tracked(`msg_page_extra_${index}`,60+index,[["mem_agent","unseen"]])]);
+        source.emit("durable.event",accepted(60+index,`msg_page_extra_${index}`));
+      }
       await fire(transport);await fire(transport);
-      expect(reads()).toBe(40);
-      expect(snapshots()).toBe(2);
+      expect(reads()).toBe(81);
+      expect(snapshots()).toBe(1);
+      expect(idsOf(controller)).toHaveLength(81);
     });
 
     it("a message already shown keeps its mentions and its newer reactions when the new read lacks them",async()=>{
