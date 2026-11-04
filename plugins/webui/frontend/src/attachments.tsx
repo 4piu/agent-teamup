@@ -198,6 +198,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   const latest = useRef(0);
   const resume = useRef(new Map<string, string>());
   const headDropped = useRef(false);
+  const reading = useRef(false);
   const listRef = useRef<HTMLUListElement>(null);
   const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
   const [busy, setBusy] = useState(false);
@@ -206,6 +207,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     const request = ++latest.current;
     const base = current.current;
     if (more && !base?.next_cursor) return;
+    reading.current = true;
     setBusy(true); setError(undefined);
     try {
       const result = await controller.listAttachments(order, channelID, more ? base!.next_cursor ?? undefined : undefined, attachmentPageSize);
@@ -222,7 +224,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
       const next = {...result, attachments: all.slice(-attachmentRowLimit)};
       current.current = next; setPage(next);
     } catch (cause) { if (request === latest.current) setError(attachmentFailure(cause)); }
-    finally { if (request === latest.current) setBusy(false); }
+    finally { if (request === latest.current) { reading.current = false; setBusy(false); } }
   };
   // A background refresh reads the first page and the totals only, and never more often than every five seconds.
   const refreshed = useRef({at: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined, serial: 0});
@@ -238,16 +240,15 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   };
   const refreshRef = useRef(refresh); refreshRef.current = refresh;
   useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [page]);
-  // A sort or channel change starts a list; a connection change only retries a list that never loaded (a loaded one is merged by
-  // the refresh the reconnect moves, not read again from the start).
-  const loadedFor = useRef("");
+  // A sort or channel change starts a list and drops what the previous one held. A connection change never cancels a read: it
+  // only starts the first read of a list that holds nothing and has none running (a loaded list is merged by the refresh the
+  // reconnect moves).
   useEffect(() => {
-    const key = `${order}|${channelID ?? ""}`;
-    if (current.current && loadedFor.current === key) return;
-    loadedFor.current = key;
+    current.current = undefined; resume.current.clear(); headDropped.current = false; setPage(undefined);
     void read(false);
-    return () => { latest.current++; };
-  }, [order, channelID, room.connection]);
+    return () => { latest.current++; reading.current = false; };
+  }, [order, channelID]);
+  useEffect(() => { if (!current.current && !reading.current) void read(false); }, [room.connection]);
   const seenRevision = useRef(room.attachmentRevision);
   useEffect(() => {
     if (seenRevision.current === room.attachmentRevision) return;
