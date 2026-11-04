@@ -114,6 +114,8 @@ func TestLinkLostDropsQueuedAndRecoversSameSubject(t *testing.T) {
 	w.RunSwitch = "run"
 	w.SubState = stringPtr("idle")
 	w.LaunchNonce = stringPtr("old")
+	w.SubjectNamespace = stringPtr("claude")
+	w.SubjectValue = stringPtr("conversation-kept")
 	// A queued native landing has not yet produced its take-in signal.
 	drops := make(chan string, 2)
 	a, s, app, clock, logs := linkLossActor(t, w, func(id string, started bool, reason string) {
@@ -139,7 +141,7 @@ func TestLinkLostDropsQueuedAndRecoversSameSubject(t *testing.T) {
 	clock.advance(time.Second)
 	fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil && value(w.LaunchNonce) != "old" })
 	v = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: value(fresh.LaunchNonce), RoomJoined: true, Reachable: true}})
-	if v.Worker.State != "running" || value(v.Worker.SubState) != "idle" || v.Worker.RecoveringSinceUS != nil || value(v.Worker.SubjectValue) != value(w.SubjectValue) {
+	if v.Worker.State != "running" || value(v.Worker.SubState) != "idle" || v.Worker.RecoveringSinceUS == nil || value(v.Worker.SubjectValue) != value(w.SubjectValue) {
 		t.Fatal(v)
 	}
 	mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: "old"}})
@@ -234,28 +236,75 @@ func TestLinkLostBeforeJoinKeepsWarningCycleUntilJoin(t *testing.T) {
 	clock.advance(8 * time.Second)
 	fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })
 	v = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: value(fresh.LaunchNonce), RoomJoined: true, Reachable: true}})
-	if v.Worker.State != "running" || v.Worker.Reason != nil || v.Worker.RecoveringSinceUS != nil {
-		t.Fatal("join did not end cycle", v)
+	if v.Worker.State != "running" || v.Worker.RecoveringSinceUS == nil {
+		t.Fatal("short join ended cycle", v)
 	}
+	clock.advance(5 * time.Second)
+	waitWorker(t, s, func(w WorkerRecord) bool { return w.RecoveringSinceUS == nil })
 }
 
-func TestLinkLostAfterEachJoinStartsNewCycle(t *testing.T) {
-	w := sampleWorker()
-	w.State = "running"
-	w.RunSwitch = "run"
-	w.SubState = stringPtr("idle")
-	w.LaunchNonce = stringPtr("old")
-	a, s, _, clock, _ := linkLossActor(t, w)
-	nonce := "old"
-	for i := 0; i < 8; i++ {
-		clock.advance(time.Second)
-		v := mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: nonce}})
-		if v.Worker.RecoveringSinceUS == nil || *v.Worker.RecoveringSinceUS != clock.Now().UnixMicro() || v.Worker.Reason != nil {
-			t.Fatal("new loss reused prior cycle", v)
-		}
-		clock.advance(time.Second)
-		fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })
-		nonce = value(fresh.LaunchNonce)
-		mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: nonce, RoomJoined: true, Reachable: true}})
+// L-5 (29d595d) replaces the old immediate join reset for every loss kind.
+func TestShortJoinsPreserveRecoveryCycleAndBackoff(t *testing.T) {
+	for _, kind := range []string{"link", "exit", "error"} {
+		t.Run(kind, func(t *testing.T) {
+			w := sampleWorker()
+			w.State = "running"
+			w.RunSwitch = "run"
+			w.SubState = stringPtr("idle")
+			w.LaunchNonce = stringPtr("old")
+			a, s, _, clock, _ := linkLossActor(t, w)
+			lose := func(nonce string) ActorView {
+				if kind == "link" {
+					return mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: nonce}})
+				}
+				event := adapter.Event{Kind: adapter.Exited}
+				if kind == "error" {
+					event.Kind = adapter.Error
+				}
+				return mustEvent(t, a, ActorEvent{App: &event})
+			}
+			v := lose("old")
+			since := *v.Worker.RecoveringSinceUS
+			for _, delay := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second} {
+				// The next retry must retain its growing delay, including across joins.
+				clock.advance(delay - time.Millisecond)
+				if v := mustEvent(t, a, ActorEvent{}); v.Worker.LaunchNonce != nil {
+					t.Fatal("retry reset/early", v)
+				}
+				clock.advance(time.Millisecond)
+				fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })
+				nonce := value(fresh.LaunchNonce)
+				v = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: nonce, RoomJoined: true, Reachable: true}})
+				if v.Worker.RecoveringSinceUS == nil || *v.Worker.RecoveringSinceUS != since {
+					t.Fatal("join reset cycle", v)
+				}
+				clock.advance(time.Second)
+				v = lose(nonce)
+				if v.Worker.RecoveringSinceUS == nil || *v.Worker.RecoveringSinceUS != since {
+					t.Fatal("loss reset cycle", v)
+				}
+				if clock.Now().UnixMicro()-since > int64(5*time.Second/time.Microsecond) && value(v.Worker.Reason) != "Can't reach Claude Code. Still trying." {
+					t.Fatal("warning missing", v)
+				}
+			}
+			clock.advance(16 * time.Second)
+			fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })
+			nonce := value(fresh.LaunchNonce)
+			mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: nonce, RoomJoined: true, Reachable: true}})
+			clock.advance(4 * time.Second)
+			// A repeated report must not move the healthy interval forward.
+			mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: nonce, RoomJoined: true, Reachable: true}})
+			if v := mustEvent(t, a, ActorEvent{}); v.Worker.RecoveringSinceUS == nil {
+				t.Fatal("cleared before healthy threshold")
+			}
+			clock.advance(time.Second)
+			waitWorker(t, s, func(w WorkerRecord) bool { return w.RecoveringSinceUS == nil && w.Reason == nil })
+			v = lose(nonce)
+			if v.Worker.RecoveringSinceUS == nil || *v.Worker.RecoveringSinceUS != clock.Now().UnixMicro() {
+				t.Fatal("healthy interval did not end cycle", v)
+			}
+			clock.advance(time.Second)
+			waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })
+		})
 	}
 }
