@@ -147,10 +147,12 @@ export function pluginStateText(plugin:PluginStatus):string {
 
 /** The card's `Running version` row (page.md §18.4). */
 export function runningVersionText(plugin: PluginStatus): string {
+  if (plugin.component_kind === "client") return "not applicable";
   return plugin.runtime_state === "running" ? plugin.running_version ?? "unknown" : plugin.pinned_version ?? "not running";
 }
 /** The card's `Runtime` row (page.md §18.4). */
 export function runtimeRowText(plugin: PluginStatus): string {
+  if (plugin.component_kind === "client") return "Started from the terminal";
   if (plugin.runtime_reason === "stop_unconfirmed") return "Stopping — the old process isn't confirmed gone, so nothing was started";
   return `${plugin.runtime_state ?? "not started"}${plugin.runtime_reason ? ` — ${plugin.runtime_reason}` : ""}`;
 }
