@@ -191,6 +191,13 @@ func TestHostfixA1CodexUnconfirmedChangeIsUndone(t *testing.T) {
 	if gotModel, gotEffort := r.pair(m); gotModel != rowModel || gotEffort != rowEffort {
 		t.Errorf("HOSTFIX_PRODUCT_FAILURE: the worker row is unchanged: %s/%s then %s/%s", rowModel, rowEffort, gotModel, gotEffort)
 	}
+	withheld := false
+	for _, rec := range gateRecords(r.wrapper) {
+		withheld = withheld || rec.str("event") == "withheld_settings_notification"
+	}
+	if !withheld {
+		t.Fatalf("fixture precondition: the app's settings notification was withheld from the host")
+	}
 	// The undo: after the unconfirmed update the host sets the previous pair again.
 	updates := hostfixSettings(gateRecords(r.wrapper))
 	if len(updates) < 2 {

@@ -13,8 +13,9 @@
 // HOSTFIX modes (`no-withhold` lets the onboarding turn complete), each switched by a file beside this executable and read on
 // every frame, so a case turns them on and off while the app runs:
 // `no-model` answers every turn/start itself (a started and completed turn,
-// never forwarded), so no model call is made; `drop-settings` swallows the
-// first thread/settings/update (the app never reports the new pair); `hold-read`
+// never forwarded), so no model call is made; `drop-settings` withholds the
+// settings notification of the next thread/settings/update (the app applies the
+// pair but never reports it); `hold-read`
 // swallows thread/read (the read-back never answers). `record-methods` records
 // the method of every client request in `gate-record.jsonl`.
 // On SIGTERM or SIGINT it stops its child and removes both sockets, so a
@@ -251,13 +252,14 @@ func pump(in *bufio.Reader, out net.Conn, maskOut, filter bool, state *gateState
 // gateState follows the onboarding turn: its turn/start request, the native
 // turn ID in the response, and the completion that is withheld.
 type gateState struct {
-	mu          sync.Mutex
-	path        string
-	dir         string
-	requestID   string // raw JSON id of the onboarding turn/start request
-	turnID      string
-	reads       map[string]string // ids of thread/read and thread/settings/update requests (id to method), for record-methods
-	observeOnly bool              // transparent native-boundary recording, with no withheld frame
+	mu               sync.Mutex
+	path             string
+	dir              string
+	requestID        string // raw JSON id of the onboarding turn/start request
+	turnID           string
+	reads            map[string]string // ids of thread/read and thread/settings/update requests (id to method), for record-methods
+	withholdSettings bool              // the next thread/settings/updated notification is withheld
+	observeOnly      bool              // transparent native-boundary recording, with no withheld frame
 }
 
 func (g *gateState) record(kind string, fields map[string]any) {
@@ -336,6 +338,11 @@ func (g *gateState) serverFrame(payload []byte) bool {
 		go g.record("onboarding_turn_id", map[string]any{"turn_id": g.turnID})
 		return false
 	}
+	if m.Method == "thread/settings/updated" && g.withholdSettings {
+		g.withholdSettings = false
+		go g.record("withheld_settings_notification", map[string]any{"frame": string(payload)})
+		return true
+	}
 	if m.Method == "turn/completed" && !g.flag("no-withhold") {
 		id := m.Params.TurnID
 		if id == "" {
@@ -407,10 +414,13 @@ func (g *gateState) hostfix(payload []byte) (answers [][]byte, drop bool) {
 		g.record("model_free_turn", map[string]any{"turn_id": turn})
 		return [][]byte{started, done}, true
 	case m.Method == "thread/settings/update" && g.flag("drop-settings"):
-		// One-shot: the first update is swallowed, so the undo that follows reaches the app.
+		// One-shot: the app applies this update, but its settings notification is
+		// withheld from the host (serverFrame), so the host never sees the new pair.
 		_ = os.Remove(filepath.Join(g.dir, "drop-settings"))
-		g.record("withheld_settings_update", map[string]any{"model": m.Params.Model, "effort": m.Params.Effort})
-		return nil, true
+		g.mu.Lock()
+		g.withholdSettings = true
+		g.mu.Unlock()
+		return nil, false
 	case m.Method == "thread/read" && g.flag("hold-read"):
 		g.record("withheld_thread_read", map[string]any{})
 		return nil, true
