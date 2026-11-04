@@ -12,7 +12,7 @@ import {Alert, Button, ListRow, Time, TruncatedText} from "./ui";
 import {failureText} from "./failure";
 
 type Tab = "open" | "answered";
-interface Results {items: Message[]; next: number; hasMore: boolean; total: number}
+interface Results {items: Message[]; next: number; hasMore: boolean; total: number | null}
 
 /** What the Questions view needs from the room controller. */
 export interface QuestionsController extends QuestionController {

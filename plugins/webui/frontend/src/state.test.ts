@@ -1926,7 +1926,7 @@ describe("room instruction snapshot and envelope synchronization", () => {
 describe("RoomController question batches", () => {
   const question = (id: string, sequence: number, patch: Partial<QuestionBatch> = {}): Message => ({id, accepted_sequence: sequence, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["mem_human"], content: {format: "text/plain", text: "Please decide"}, priority: "normal", created_at: "2026-01-01T00:00:00Z", question_batch: batch(patch)});
-  const queue = (items: Message[], total = items.length, hasMore = false): QuestionBatchPage => ({items, next_after_sequence: items.at(-1)?.accepted_sequence ?? 0, has_more: hasMore, total});
+  const queue = (items: Message[], total: number | null = items.length, hasMore = false): QuestionBatchPage => ({items, next_after_sequence: items.at(-1)?.accepted_sequence ?? 0, has_more: hasMore, total});
   const answered = {state: "answered" as const, sequence: 20, answers: [], closed_by_member_id: "mem_human", closed_at: "2026-01-01T00:01:00Z", reply_status: "sent" as const, reply_message_id: "msg_reply"};
   async function started(extra: unknown[] = []) {
     const transport = new FakeTransport();
@@ -1984,6 +1984,15 @@ describe("RoomController question batches", () => {
     await controller.questionBatches({state: "open", after: 7, limit: 25});
     expect(transport.requests.at(-1)).toBe("/api/v1/members/mem_human/question-batches?state=open&after_sequence=7&limit=25");
     await expect(controller.questionBatches({state: "open"})).rejects.toThrow("invalid question list");
+  });
+
+  // ROOMSCALE B-7: only the open set is counted; answered pages carry total null.
+  it("an answered page with a null total is accepted, an open page without a count is not", async () => {
+    const {controller} = await started([queue([question("msg_q", 5, answered)], null), queue([question("msg_q", 5)], null), queue([question("msg_q", 5)], 3)]);
+    const answeredPage = await controller.questionBatches({state: "answered"});
+    expect(answeredPage.total).toBeNull();
+    await expect(controller.questionBatches({state: "open"})).rejects.toThrow("invalid question list");
+    expect((await controller.questionBatches({state: "open"})).total).toBe(3);
   });
 
   it("the open count is the queue's total read with limit 1, coalescing overlapping reads", async () => {

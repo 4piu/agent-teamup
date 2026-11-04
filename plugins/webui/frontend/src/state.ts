@@ -1236,7 +1236,7 @@ export class RoomController {
     const query = new URLSearchParams({state: input.state, after_sequence: String(input.after ?? 0), limit: String(input.limit ?? 50)});
     const page = await this.transport.fetchJSON<QuestionBatchPage>(`/api/v1/members/${encodeURIComponent(memberID)}/question-batches?${query}`);
     if (typeof page !== "object" || page === null || !Array.isArray(page.items) || !Number.isSafeInteger(page.next_after_sequence) ||
-      typeof page.has_more !== "boolean" || !Number.isSafeInteger(page.total)) throw new Error("The room returned an invalid question list.");
+      typeof page.has_more !== "boolean" || !(Number.isSafeInteger(page.total) || (input.state !== "open" && page.total === null))) throw new Error("The room returned an invalid question list.");
     return {...page, items: this.noteRead(page.items)};
   }
 
@@ -1250,7 +1250,7 @@ export class RoomController {
           this.questionCountStale = false;
           const page = await this.questionBatches({state: "open", limit: 1});
           if (this.stopped) return;
-          this.patch({questionCount: page.total});
+          this.patch({questionCount: page.total ?? 0});
           this.readSucceeded("question-count");
         } while (this.questionCountStale);
       } catch (error) {
