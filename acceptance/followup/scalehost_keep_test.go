@@ -144,7 +144,8 @@ func TestSCALEHOSTA8ClearKeepsOtherAppsConversations(t *testing.T) {
 	})
 	t.Run("OpenCode", func(t *testing.T) {
 		r := newP63Room(t)
-		m, old := r.createOC("scale-keep-opencode")
+		_, model := r.defaultEffortModels()
+		m, old := r.createOCModel("scale-keep-opencode", model)
 		if c := r.run(m, "clear", nil, 180*time.Second); c.State != "done" {
 			t.Fatal(c)
 		}
