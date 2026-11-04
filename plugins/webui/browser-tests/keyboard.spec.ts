@@ -119,6 +119,8 @@ test("native Tab focus leaves the in-flow unread bar in place, before deferred s
 
 test("landscape focus keeps the captured unread action in place even after the live badge clears", async ({page, request}, info) => {
   await page.setViewportSize({width: 640, height: 360});
+  // Use one receipt source for the legacy page inbox and the new unread summary.
+  await request.post(`${mock}/test/derived-inbox`, {data:{on:true}});
   // P-2: capture the same initial unread summary as the page, before presentation Seen.
   const unread = await (await request.get(`${mock}/test/room/api/v1/members/human_self/unread`)).json();
   const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global`)).json()).messages;
