@@ -3,7 +3,6 @@ package opencode
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/project"
@@ -99,6 +98,7 @@ func TestP63ManagedCatalogFallback(t *testing.T) {
 	}
 	t.Chdir(root)
 	room := new(localroom.Room)
+	defer room.Close(context.Background())
 	expired := make(chan time.Time, 1)
 	expired <- time.Now()
 	calls := 0
@@ -106,7 +106,7 @@ func TestP63ManagedCatalogFallback(t *testing.T) {
 	if err != nil || calls != 1 {
 		t.Fatalf("calls=%d err=%v", calls, err)
 	}
-	path := filepath.Join(root, ".teamup/logs/connectors", fmt.Sprintf("unattached-%d.log", os.Getpid()))
+	path := filepath.Join(root, ".teamup/logs/connectors", "unattached.log")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
