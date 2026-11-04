@@ -90,7 +90,7 @@ test('PAGEPATHS A-12 unread burst refreshes open Attachments once; plain burst r
  test.setTimeout(60000);await seed(request);await start(page);const list=await attachments(page);
  // The burst's new file must belong to the refreshed first page. Largest
  // first would leave its ten-byte file behind thousands of older files.
- await list.getByLabel('Sort',{exact:true}).selectOption('newest');
+ await list.getByRole('combobox').selectOption('newest');
  await expect(list).not.toHaveAttribute('aria-busy','true');
  await expect(list.locator('[data-attachment-id]').first()).toHaveAttribute('data-attachment-id','att_path_10000');await wait(2000);
  const mark=await marker(request);const burst=await control(request,{arrivals:60,files:1});
