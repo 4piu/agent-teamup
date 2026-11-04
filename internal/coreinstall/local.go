@@ -122,7 +122,7 @@ func Install(options Options) error {
 	}
 	*projectRoot = canonicalProject
 	*selectedBinary = resolveCallerPath(callerDir, *selectedBinary)
-	if *sourceKind == "file" && *sourceRef == "" {
+	if (*sourceKind == "file" || *sourceKind == "local") && *sourceRef == "" {
 		*sourceRef = *selectedBinary
 	}
 	info, err := os.Lstat(*selectedBinary)
