@@ -69,6 +69,12 @@ func TestSCALEHOSTA4ActualCodexConversationAppearsInOpenDialog(t *testing.T) {
 	node := exec.Command("node", script, request)
 	node.Dir = f.project
 	node.Env = append(append([]string{}, f.env...), "SCALE_PLAYWRIGHT="+filepath.Join(f.repoRoot(), "plugins", "webui", "node_modules", "playwright", "index.mjs"), "SCALE_CODE="+pairingPattern.FindString(terminal.String()))
+	browserHome, _ := os.UserHomeDir()
+	browserCache := os.Getenv("PLAYWRIGHT_BROWSERS_PATH")
+	if browserCache == "" {
+		browserCache = filepath.Join(browserHome, ".cache", "ms-playwright")
+	}
+	node.Env = append(node.Env, "PLAYWRIGHT_BROWSERS_PATH="+browserCache)
 	node.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var out lockedLauncherLog
 	node.Stdout = &out
@@ -78,7 +84,12 @@ func TestSCALEHOSTA4ActualCodexConversationAppearsInOpenDialog(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- node.Wait() }()
-	t.Cleanup(func() { syscall.Kill(-node.Process.Pid, syscall.SIGKILL) })
+	t.Cleanup(func() {
+		if node.ProcessState == nil {
+			syscall.Kill(-node.Process.Pid, syscall.SIGKILL)
+		}
+		os.WriteFile(filepath.Join(f.root, "browser-result.log"), []byte(pairingPattern.ReplaceAllString(out.String(), "[redacted]")), 0600)
+	})
 	f.waitFor(30*time.Second, func() bool { _, e := os.Stat(ready); return e == nil }, "scratch browser paired and ready")
 	// Ensure the original capability list was already published before creation.
 	f.waitFor(60*time.Second, func() bool {
