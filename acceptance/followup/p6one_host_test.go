@@ -155,13 +155,18 @@ func TestP6HostCreateStartsManagedClaude(t *testing.T) {
 		t.Fatalf("one managed launch, got %d", len(launches))
 	}
 	l := launches[0]
-	for _, want := range []string{"--print", "--verbose", "--strict-mcp-config"} {
+	for _, want := range []string{"--print", "--verbose"} {
 		found := false
 		for _, a := range l.Args {
 			found = found || a == want
 		}
 		if !found {
 			t.Errorf("Start's argv carries %s: %q", want, l.Args)
+		}
+	}
+	for _, a := range l.Args {
+		if a == "--strict-mcp-config" {
+			t.Errorf("Start's argv has no --strict-mcp-config (OWNERTOOLS B-1): %q", l.Args)
 		}
 	}
 	for flag, want := range map[string]string{"--input-format": "stream-json", "--output-format": "stream-json", "--model": "sonnet", "--effort": "medium"} {

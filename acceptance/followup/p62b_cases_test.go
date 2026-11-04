@@ -42,7 +42,7 @@ import (
 var p62bSubjectRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // The launch arguments of interfaces/p6-2b.yaml (copilot_native.launch).
-var p62bLaunch = []string{"--acp", "--allow-all", "--disable-builtin-mcps", "--no-custom-instructions", "--no-auto-update", "--no-color"}
+var p62bLaunch = []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}
 
 const (
 	p62bCompactText     = "Copilot can't compact a conversation from Teamup."
