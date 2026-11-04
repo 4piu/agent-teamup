@@ -335,7 +335,23 @@ func hostfixOpenCodeRoom(t *testing.T) *hostfixOC {
 		if err := os.WriteFile(filepath.Join(wrapper, "real-opencode"), []byte(real), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		f.env = append(f.env, "OPENCODE_CONFIG_CONTENT="+string(cfg))
+		// The host launches OpenCode with its own OPENCODE_CONFIG_CONTENT, so the
+		// loopback provider goes in the global config file of the fixture's home.
+		config := ""
+		for _, kv := range f.env {
+			if v, ok := strings.CutPrefix(kv, "XDG_CONFIG_HOME="); ok {
+				config = v
+			}
+		}
+		if config == "" {
+			t.Fatalf("fixture precondition: the fixture's XDG_CONFIG_HOME")
+		}
+		if err := os.MkdirAll(filepath.Join(config, "opencode"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(config, "opencode", "opencode.json"), cfg, 0o600); err != nil {
+			t.Fatal(err)
+		}
 		section["opencode_binary"] = filepath.Join(wrapper, "opencode")
 		templates["opencode-worker"] = map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access"}
 	}
@@ -357,7 +373,7 @@ func (r *hostfixOC) create(name string) string {
 		return len(models) >= 2
 	}, "the capability report lists the two loopback OpenCode models")
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "hf-c-" + name, "args": map[string]any{
-		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": models[0], "effort": nil,
+		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": models[0], "effort": r.effort(models[0]),
 		"display_name": name, "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		r.f.t.Fatalf("create %s = %d %s, want 201", name, res.Status, res.Body)
@@ -372,6 +388,16 @@ func (r *hostfixOC) create(name string) string {
 	}
 	r.waitIdle(c.MemberID, 90*time.Second)
 	return c.MemberID
+}
+
+// effort is the first effort the report lists for the model, nil for none.
+func (r *hostfixOC) effort(model string) any {
+	for _, m := range r.adapters()["opencode-service"].Models {
+		if m.Model == model && len(m.Efforts) > 0 {
+			return m.Efforts[0]
+		}
+	}
+	return nil
 }
 
 func (r *hostfixOC) other(current string) string {
@@ -402,7 +428,7 @@ func TestHostfixA1OpenCodeUnconfirmedChangeIsUndone(t *testing.T) {
 	next := r.other(rowModel)
 	touch(t, r.wrapper, "hold-get-once")
 	mark := len(gateRecords(r.wrapper))
-	c := r.run(m, "change_model", map[string]any{"model": next, "effort": nil}, 120*time.Second)
+	c := r.run(m, "change_model", map[string]any{"model": next, "effort": r.effort(next)}, 120*time.Second)
 	if c.State != "failed" || c.text() != hostfixUnconfirmed {
 		t.Errorf("HOSTFIX_PRODUCT_FAILURE: change_model with an unconfirmed read-back ends failed with %q, got %+v", hostfixUnconfirmed, c)
 	}
@@ -423,7 +449,7 @@ func TestHostfixA2OpenCodeRestartSettlesModelChange(t *testing.T) {
 	next := r.other(rowModel)
 	touch(t, r.wrapper, "hold-get")
 	mark := len(gateRecords(r.wrapper))
-	cmd := r.startChange(m, next, "")
+	cmd := r.startChange(m, next, fmt.Sprint(r.effort(next)))
 	r.f.waitFor(60*time.Second, func() bool {
 		for _, rec := range gateRecords(r.wrapper)[mark:] {
 			if rec.str("event") == "withheld_session_read" {
