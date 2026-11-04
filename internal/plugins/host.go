@@ -514,6 +514,9 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		// writer refuses unsafe paths, reports the first failed line, and retries.
 		diagnostics = &serviceLog{path: filepath.Join(host.repository.registry.root, ".teamup", "logs", "plugins", pluginID+".stderr.log")}
 	}
+	if diagnostics.writer != nil {
+		diagnostics.writer.Close()
+	}
 	diagnostics.writer = logrotate.New(diagnostics.path, func() logrotate.Policy {
 		s := host.repository.Settings()
 		return logrotate.Policy{MaxBytes: s.LogMaxBytes, Keep: int(s.LogKeep)}

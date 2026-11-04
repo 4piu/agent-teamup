@@ -32,12 +32,35 @@ type Writer struct {
 	enabled  func() bool
 	warnings io.Writer
 	stderr   bool
-	failed   bool
+	outage   *fileOutage
 	closed   bool
 }
 
+// Failure state follows the file within this process, including a plugin's
+// replacement writer. Successful unreferenced state is released immediately;
+// an outstanding outage remains until a later write to the file succeeds.
+type fileOutage struct {
+	mu     sync.Mutex
+	failed bool
+	refs   int // guarded by fileOutages
+}
+
+var fileOutages = struct {
+	sync.Mutex
+	byPath map[string]*fileOutage
+}{byPath: make(map[string]*fileOutage)}
+
 func New(path string, policy func() Policy, warnings io.Writer) *Writer {
-	return &Writer{path: path, policy: policy, warnings: warnings}
+	path = filepath.Clean(path)
+	fileOutages.Lock()
+	state := fileOutages.byPath[path]
+	if state == nil {
+		state = &fileOutage{}
+		fileOutages.byPath[path] = state
+	}
+	state.refs++
+	fileOutages.Unlock()
+	return &Writer{path: path, policy: policy, warnings: warnings, outage: state}
 }
 func (w *Writer) SetEnabled(f func() bool) { w.mu.Lock(); defer w.mu.Unlock(); w.enabled = f }
 func (w *Writer) RedirectStderr()          { w.mu.Lock(); defer w.mu.Unlock(); w.stderr = true }
@@ -51,12 +74,16 @@ func (w *Writer) limits() Policy {
 	}
 	return p
 }
-func (w *Writer) warn(err error) {
-	if err != nil && !w.failed && w.warnings != nil {
+func (w *Writer) writeLine(line []byte, policy Policy) {
+	w.outage.mu.Lock()
+	defer w.outage.mu.Unlock()
+	err := w.line(line, policy)
+	if err != nil && !w.outage.failed && w.warnings != nil {
 		fmt.Fprintf(w.warnings, "Couldn't write %s: %v.\n", w.path, err)
 	}
-	w.failed = err != nil
+	w.outage.failed = err != nil
 }
+
 func (w *Writer) Write(data []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -78,8 +105,7 @@ func (w *Writer) Write(data []byte) (int, error) {
 			n = int(p.MaxBytes)
 		}
 		line := w.pending[:n]
-		err := w.line(line, p)
-		w.warn(err)
+		w.writeLine(line, p)
 		w.pending = w.pending[n:]
 	}
 	return len(data), nil // Logging failure must never stop a plugin's stderr drain.
@@ -92,9 +118,17 @@ func (w *Writer) Close() error {
 	}
 	w.closed = true
 	if len(w.pending) > 0 && (w.enabled == nil || w.enabled()) {
-		w.warn(w.line(w.pending, w.limits()))
+		w.writeLine(w.pending, w.limits())
 	}
 	w.pending = nil
+	w.outage.mu.Lock()
+	fileOutages.Lock()
+	w.outage.refs--
+	if w.outage.refs == 0 && !w.outage.failed {
+		delete(fileOutages.byPath, w.path)
+	}
+	fileOutages.Unlock()
+	w.outage.mu.Unlock()
 	if w.file != nil {
 		return w.file.Close()
 	}
