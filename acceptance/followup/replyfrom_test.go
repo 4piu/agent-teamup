@@ -182,7 +182,7 @@ func TestReplyFromA1OnlyNamedRecipientOwes(t *testing.T) {
 	}
 	// A copied recipient must not produce a sender-facing No reply from notice.
 	for _, mail := range r.teamupMail(r.human) {
-		if strings.Contains(mail.Content.Text, m.ID) && strings.Contains(mail.Content.Text, "No reply from") {
+		if strings.Contains(mail.Content.Text, "No reply from") {
 			t.Errorf("unexpected sender escalation: %s", mail.Content.Text)
 		}
 	}
