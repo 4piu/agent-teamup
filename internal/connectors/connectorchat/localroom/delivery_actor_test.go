@@ -172,6 +172,7 @@ type actorPort struct {
 	room        *Room
 	state       DeliveryAppState
 	outcome     DeliveryOutcome
+	err         error
 	known       bool
 	submissions int
 	prompts     []connectorchat.Prompt
@@ -227,7 +228,7 @@ func (p *actorPort) Submit(_ context.Context, prompt connectorchat.Prompt, urgen
 	if p.onSubmit != nil {
 		p.onSubmit()
 	}
-	return DeliveryResult{Outcome: p.outcome}
+	return DeliveryResult{Outcome: p.outcome, Err: p.err}
 }
 func (p *actorPort) Lookup(context.Context, connectorchat.LandingBatch) DeliveryResult {
 	p.mu.Lock()
@@ -246,6 +247,21 @@ type actorFixture struct {
 	port    *actorPort
 	now     time.Time
 	logs    []string
+	// clockMu guards now where a port callback on the Submit goroutine moves it.
+	clockMu sync.Mutex
+}
+
+func (f *actorFixture) clock() time.Time {
+	f.clockMu.Lock()
+	defer f.clockMu.Unlock()
+	return f.now
+}
+
+func (f *actorFixture) advance(d time.Duration) time.Time {
+	f.clockMu.Lock()
+	defer f.clockMu.Unlock()
+	f.now = f.now.Add(d)
+	return f.now
 }
 
 func newActorFixture(t *testing.T) *actorFixture {
@@ -295,7 +311,7 @@ func newActorFixture(t *testing.T) *actorFixture {
 	return f
 }
 func (f *actorFixture) newActor() {
-	f.actor = &deliveryActor{room: f.room, port: f.port, events: make(chan deliveryEvent, 1), record: connectorchat.EmptyDeliveryRecord(), now: func() time.Time { return f.now }, log: func(s string) { f.logs = append(f.logs, s) }}
+	f.actor = &deliveryActor{room: f.room, port: f.port, events: make(chan deliveryEvent, 1), record: connectorchat.EmptyDeliveryRecord(), now: f.clock, log: func(s string) { f.logs = append(f.logs, s) }}
 }
 func (f *actorFixture) add(priority string, n int) {
 	f.backend.mu.Lock()
@@ -306,7 +322,7 @@ func (f *actorFixture) add(priority string, n int) {
 }
 func (f *actorFixture) pump() {
 	f.t.Helper()
-	f.actor.step(f.room.ctx, f.now)
+	f.actor.step(f.room.ctx, f.clock())
 	for turns := 0; f.actor.nativeActive; turns++ {
 		if turns > 20 {
 			f.t.Fatal("unbounded immediate native retry")
@@ -320,7 +336,7 @@ func (f *actorFixture) pump() {
 			if e.kind == "native" && e.result.Outcome == DeliveryUncertain {
 				break
 			}
-			f.actor.step(f.room.ctx, f.now)
+			f.actor.step(f.room.ctx, f.clock())
 		case <-time.After(time.Second):
 			f.t.Fatal("native unit completion missing")
 		}

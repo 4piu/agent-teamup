@@ -425,6 +425,13 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 			if a.handed > 0 {
 				a.handed--
 			}
+			// The reason is shown once per drop (connector.md §5); the "hasn't
+			// confirmed" wait text is not, because nothing is being waited on.
+			if e.result.Err != nil {
+				a.log(e.result.Err.Error())
+				a.problemLine = e.result.Err.Error()
+				a.publishDeliveryDiagnostics()
+			}
 			a.retryAt = a.submitStartedAt.Add(time.Duration(a.interval()) * time.Millisecond)
 			return
 		}

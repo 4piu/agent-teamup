@@ -348,3 +348,30 @@ func TestTranscriptPartialFirstLineIsSkippedButTheNextValidRecordIsRead(t *testi
 		t.Fatalf("record %+v found %v err %v, want the valid in-window record", record.Message, found, err)
 	}
 }
+
+// The window starts inside a line whose in-window fragment is itself a valid
+// assistant record (the line is junk followed by that record). The partial
+// line must be skipped, so nothing is found.
+func TestTranscriptPartialFirstLineWhoseFragmentIsAValidRecordIsSkipped(t *testing.T) {
+	junk := strings.Repeat("y", 3000)
+	fragment := transcriptAssistantLine("2026-10-12T02:01:00Z", "straddle", "main", false)
+	head := junk + fragment + "\n"
+	// One filler line sized so the window starts exactly at the fragment.
+	const wrap = `{"type":"user","uuid":"f","message":{"content":""}}` + "\n"
+	size := transcriptTailWindow - (len(fragment) + 1)
+	pad := size - len(wrap)
+	if pad <= 0 {
+		t.Fatalf("test layout: window %d too small", transcriptTailWindow)
+	}
+	body := head + `{"type":"user","uuid":"f","message":{"content":"` + strings.Repeat("x", pad) + `"}}` + "\n"
+	if cut := len(body) - transcriptTailWindow; cut != len(junk) {
+		t.Fatalf("test layout: window starts at %d, want %d (the fragment)", cut, len(junk))
+	}
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if record, found, _, err := scanTranscript(path, testSessionID); err != nil || found {
+		t.Fatalf("partial line parsed: %+v %v %v", record.Message, found, err)
+	}
+}

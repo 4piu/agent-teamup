@@ -1,6 +1,7 @@
 package localroom
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -142,11 +143,11 @@ func TestDeliveryActorSpacingRunsFromTheStartOfTheHandOver(t *testing.T) {
 	f.port.route = "r"
 	var starts []time.Time
 	f.port.onSubmit = func() {
-		starts = append(starts, f.now)
-		f.now = f.now.Add(45 * time.Second)
+		starts = append(starts, f.advance(0))
+		f.advance(45 * time.Second)
 	}
 	f.add("urgent", 40)
-	for end := f.now.Add(40 * time.Minute); f.now.Before(end); f.now = f.now.Add(5 * time.Second) {
+	for end := f.clock().Add(40 * time.Minute); f.clock().Before(end); f.advance(5 * time.Second) {
 		f.pump()
 	}
 	if len(starts) < 4 {
@@ -217,6 +218,37 @@ func TestDeliveryActorNotTakenIsNotUncertain(t *testing.T) {
 	runFor(f, time.Minute, 30*time.Second)
 	if f.actor.record.Batch != nil {
 		t.Fatalf("batch still in flight: %+v", f.actor.record.Batch)
+	}
+}
+
+// A drop's reason reaches the log and Recent problems once per drop (connector.md
+// §5); the "hasn't confirmed" wait text stays withheld.
+func TestDeliveryActorNotTakenReasonIsLoggedOncePerDrop(t *testing.T) {
+	f := newActorFixture(t)
+	setBoundSettings(t, f, 30000, 600000)
+	f.port.outcome = DeliveryNotTaken
+	f.port.err = errors.New("Claude needs you.")
+	f.port.route = "link"
+	f.add("urgent", 40)
+	f.pump()
+	reasons := func() int {
+		n := 0
+		for _, line := range f.logs {
+			if line == "Claude needs you." {
+				n++
+			}
+		}
+		return n
+	}
+	if reasons() != 1 || f.port.submissions != 1 {
+		t.Fatalf("one drop: reason logged %d times in %v, submissions %d", reasons(), f.logs, f.port.submissions)
+	}
+	if !strings.Contains(strings.Join(f.room.DeliveryDiagnostics(), "\n"), "Claude needs you.") {
+		t.Fatalf("diagnostics = %v", f.room.DeliveryDiagnostics())
+	}
+	runFor(f, 3*time.Minute, 30*time.Second)
+	if reasons() != f.port.submissions || diagnosticLogs(f) != 0 || boundLines(f) != 0 {
+		t.Fatalf("reason logged %d times for %d drops; wait text logs %d", reasons(), f.port.submissions, diagnosticLogs(f))
 	}
 }
 
