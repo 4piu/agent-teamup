@@ -1,5 +1,11 @@
 # PAGEPATHS / JUMPTO tester case list
 
+2026-11-04: A-10 follows Alice’s 1cbbd88 first-page merge oracles: new-file
+refresh keeps all 55 loaded rows behind the new row (56); removal keeps the
+other 99 in order; both continue older paging without gaps or duplicates.
+Composer setup settles Seen, the following unread summary and actual message
+reads, preserving all sizing assertions (Alice’s 19:19 ruling).
+
 2026-11-04: A-12 selects Newest first before the burst, establishing that
 the new file belongs to the first page whose refresh the case checks.
 

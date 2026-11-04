@@ -212,25 +212,43 @@ test("non-operators have no attachment management controls", async ({page, reque
   await expect(page.getByRole("button", {name: /^Remove attachment /})).toHaveCount(0);
 });
 
-test("live file refresh keeps the loaded count and uses fresh totals without duplicating entries", async ({page, request}) => {
-  const entries = await seedList(request);
+test("live file refresh merges the new file before all loaded rows without gaps or duplicates", async ({page, request}) => {
+  const entries = await seedList(request, 105);
+  // A short initial page leaves 55 loaded after the next normal page, with older rows still available.
+  let shortFirstPage = true;
+  await page.route(url => url.pathname.endsWith("/api/v1/attachments"), async route => {
+    const url = new URL(route.request().url());
+    if (shortFirstPage && !url.searchParams.has("cursor")) {
+      shortFirstPage = false;
+      url.searchParams.set("limit", "5");
+      await route.continue({url: url.toString()});
+    } else await route.continue();
+  });
   await load(page);
   const panel = await settings(page);
   const list = panel.getByRole("region", {name: "Room attachments"});
-  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
+  // The short page fits, so the existing automatic paging loads the next page.
   await expect(list.locator(".attachment-item")).toHaveCount(55);
+  const earlierIDs = entries.slice(0, 55).map(entry => entry.id);
+  await expect.poll(() => list.locator(".attachment-item").evaluateAll(items => items.map(item => item.getAttribute("data-attachment-id")))).toEqual(earlierIDs);
   const fresh = {...entries[0], id: "att_newest", file_name: "new.log", size_bytes: 9999};
   await request.post(`${mock}/test/attachments`, {data: {entries: [...entries, fresh]}});
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_file_refresh", accepted_sequence: 82, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/plain", text: "New file"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-13T20:00:00Z", read_state: [], attachments: [fresh]}});
   await expect(list.locator(".attachment-item").first()).toContainText("new.log");
-  await expect(list.locator(".attachment-item")).toHaveCount(55);
-  await expect(list).toContainText("56 files");
-  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(list.locator(".attachment-item")).toHaveCount(56);
-  const ids = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
+  await expect(list).toContainText("106 files");
+  const expectedIDs = [fresh.id, ...earlierIDs];
+  await expect.poll(() => list.locator(".attachment-item").evaluateAll(items => items.map(item => item.getAttribute("data-attachment-id")))).toEqual(expectedIDs);
+  const ids = await list.locator(".attachment-item").evaluateAll(items => items.map(item => item.getAttribute("data-attachment-id")));
   expect(new Set(ids).size).toBe(56);
+  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
+  await expect(list.locator(".attachment-item")).toHaveCount(106);
+  const finalIDs = await list.locator(".attachment-item").evaluateAll(items => items.map(item => item.getAttribute("data-attachment-id")));
+  expect(finalIDs).toEqual([fresh.id, ...entries.map(entry => entry.id)]);
+  expect(new Set(finalIDs).size).toBe(106);
+  await expect(list.locator(".scroll-more")).toHaveCount(0);
 });
 
 test("a stale file page cannot replace a different sort", async ({page, request}) => {
@@ -257,8 +275,8 @@ test("a stale file page cannot replace a different sort", async ({page, request}
   } finally { release(); }
 });
 
-test("removing a file refills the already-loaded range from later pages", async ({page, request}) => {
-  await seedList(request, 110);
+test("removing a file keeps the other loaded rows and older paging continues without gaps or duplicates", async ({page, request}) => {
+  const entries = await seedList(request, 110);
   await load(page);
   const panel = await settings(page);
   const list = panel.getByRole("region", {name: "Room attachments"});
@@ -267,9 +285,18 @@ test("removing a file refills the already-loaded range from later pages", async 
   await list.getByRole("button", {name: "Remove attachment log-0.log", exact: true}).click();
   await page.getByRole("dialog", {name: "Remove log-0.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
   await expect(list).toContainText("109 files");
-  await expect(list.locator(".attachment-item")).toHaveCount(100);
+  await expect(list.locator(".attachment-item")).toHaveCount(99);
   await expect(list).not.toContainText("log-0.log");
-  await expect(list).toContainText("log-100.log");
+  const keptIDs = entries.slice(1, 100).map(entry => entry.id);
+  await expect.poll(() => list.locator(".attachment-item").evaluateAll(items => items.map(item => item.getAttribute("data-attachment-id")))).toEqual(keptIDs);
+  const kept = await list.locator(".attachment-item").evaluateAll(items => items.map(item => item.getAttribute("data-attachment-id")));
+  expect(new Set(kept).size).toBe(99);
+  await list.locator(".scroll-more").scrollIntoViewIfNeeded();
+  await expect(list.locator(".attachment-item")).toHaveCount(109);
+  const finalIDs = await list.locator(".attachment-item").evaluateAll(items => items.map(item => item.getAttribute("data-attachment-id")));
+  expect(finalIDs).toEqual(entries.slice(1).map(entry => entry.id));
+  expect(new Set(finalIDs).size).toBe(109);
+  await expect(list.locator(".scroll-more")).toHaveCount(0);
 });
 
 test("byte totals above the JavaScript integer range retain their exact decimal tooltip", async ({page, request}) => {

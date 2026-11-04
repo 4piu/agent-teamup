@@ -68,43 +68,38 @@ test.beforeEach(async ({page, request}, testInfo) => {
   }, isolateConversationResize);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reset`);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/seed-demo`);
-  // 6924946: initial Seen and its message/inbox rereads must settle before scrolling.
+  // PAGEPATHS P-2: settle actual reads after Seen, without requiring the retired inbox read.
   const pending = new Set<import("@playwright/test").Request>();
-  let seenStarted = 0, seenFinished = 0, inboxAfterMessagesFinished = 0;
-  const expectedMessageIDs = new Set<string>();
-  const finishedMessageIDs = new Set<string>();
-  const messageReads = new Map<import("@playwright/test").Request, string>();
-  const inboxAfterMessages = new Set<import("@playwright/test").Request>();
-  const messagesFinished = () => expectedMessageIDs.size > 0 && [...expectedMessageIDs].every(id => finishedMessageIDs.has(id));
+  let seenStarted = 0, seenFinished = 0, summaryFinishedForSeen = 0;
+  const summaryReads = new Map<import("@playwright/test").Request, number>();
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
     if (path.endsWith("/inbox:seen")) {
-      pending.add(request); seenStarted++; inboxAfterMessagesFinished = 0;
-      for (const id of request.postDataJSON().ids as string[]) { expectedMessageIDs.add(id); finishedMessageIDs.delete(id); }
+      pending.add(request); seenStarted++; summaryFinishedForSeen = 0;
     } else if (request.method() === "GET" && /\/api\/v1\/messages\/[^/]+$/.test(path)) {
+      // Some Seen IDs may no longer be read; every single-message read that does start must finish.
       pending.add(request);
-      const id = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1));
-      if (expectedMessageIDs.has(id)) messageReads.set(request, id);
-    } else if (request.method() === "GET" && /\/api\/v1\/members\/[^/]+\/inbox$/.test(path)) {
+    } else if (request.method() === "GET" && /\/api\/v1\/members\/[^/]+\/unread$/.test(path)) {
       pending.add(request);
-      // The direct inbox read after Seen cannot stand in for the delayed message reads.
-      if (seenFinished === seenStarted && messagesFinished()) inboxAfterMessages.add(request);
+      if (seenStarted > 0 && seenFinished === seenStarted) summaryReads.set(request, seenStarted);
     }
   });
   page.on("requestfinished", request => {
     if (pending.delete(request) && new URL(request.url()).pathname.endsWith("/inbox:seen")) seenFinished++;
-    const id = messageReads.get(request);
-    if (id !== undefined) { finishedMessageIDs.add(id); messageReads.delete(request); }
-    if (inboxAfterMessages.delete(request)) inboxAfterMessagesFinished++;
+    const generation = summaryReads.get(request);
+    if (generation !== undefined) {
+      if (generation === seenStarted) summaryFinishedForSeen = generation;
+      summaryReads.delete(request);
+    }
   });
-  page.on("requestfailed", request => { pending.delete(request); messageReads.delete(request); inboxAfterMessages.delete(request); });
+  page.on("requestfailed", request => { pending.delete(request); summaryReads.delete(request); });
   await openPaired(page);
   await expect(input(page)).toBeVisible();
   await settleSeen(page);
   await expect.poll(async () => {
     await paint(page);
-    return seenFinished > 0 && seenFinished === seenStarted && messagesFinished() && inboxAfterMessagesFinished > 0 && pending.size === 0;
-  }, {message: "setup: every Seen message reread and the following inbox read finished"}).toBe(true);
+    return seenStarted > 0 && seenFinished === seenStarted && summaryFinishedForSeen === seenStarted && pending.size === 0;
+  }, {message: "setup: every Seen and actual message read finished, followed by the unread summary"}).toBe(true);
 });
 
 test.afterEach(async ({page}, testInfo) => {
