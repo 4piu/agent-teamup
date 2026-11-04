@@ -79,6 +79,10 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 	}
 	a.joinBound = bound
 	a.launched = true
+	a.launchedBy = ""
+	if a.operation != nil && (a.operation.Kind == "start" || a.operation.Kind == "clear") {
+		a.launchedBy = a.operation.CommandID
+	}
 	a.alarm(&a.joinAlarm, a.options.Now().Add(bound))
 	return nonce, nil
 }

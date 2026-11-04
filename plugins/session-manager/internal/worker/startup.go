@@ -37,11 +37,11 @@ func (a *Actor) startPending(ctx context.Context, start Startup) error {
 		}
 	}
 	if w.RunSwitch == "stopped" {
-		w.State = "stopped"
-		w.SubState = nil
-		w.Reason = nil
-		w.RecoveringSinceUS = nil
-		if err := a.write(ctx, w, op); err != nil {
+		// An app this actor launched for the command is stopped with it.
+		if err := a.stopCoveredLaunch(ctx); err != nil {
+			return err
+		}
+		if err := a.writeStopped(ctx, w, op); err != nil {
 			return err
 		}
 		if a.resumeAfterJoin {

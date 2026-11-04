@@ -65,6 +65,38 @@ func commandCreatedAtUS(createdAt string) int64 {
 }
 
 // admittedSince reports a start or clear created at or after the server start.
+// launchCovered reports that the running launch came from a start or clear the
+// room admitted before this server start.
+func (a *Actor) launchCovered(start Startup) bool {
+	at, ok := a.admittedAtUS[a.launchedBy]
+	return ok && at < start.ServerStartedAtUS
+}
+
+// stopCoveredLaunch stops the app this actor launched for a covered command.
+func (a *Actor) stopCoveredLaunch(ctx context.Context) error {
+	if a.launched {
+		if err := a.app.Stop(ctx, a.subject()); err != nil {
+			return err
+		}
+		a.appEvents = nil
+	}
+	a.joinAlarm.clear()
+	a.launched = false
+	a.launchedBy = ""
+	a.joined = false
+	return nil
+}
+
+func (a *Actor) writeStopped(ctx context.Context, w WorkerRecord, op *operationRecord) error {
+	w.LaunchNonce = nil
+	w.RunSwitch = "stopped"
+	w.State = "stopped"
+	w.SubState = nil
+	w.Reason = nil
+	w.RecoveringSinceUS = nil
+	return a.write(ctx, w, op)
+}
+
 func (a *Actor) admittedSince(serverStartedAtUS int64) bool {
 	for _, at := range a.admittedAtUS {
 		if at >= serverStartedAtUS {
@@ -132,6 +164,8 @@ type Actor struct {
 	// clear this actor was given; launched records that the app was started.
 	admittedAtUS map[string]int64
 	launched     bool
+	// launchedBy is the start or clear command whose operation launched the app.
+	launchedBy string
 }
 
 func NewActor(ctx context.Context, s *HostStore, member string, app adapter.Adapter, room HostRoom, options ActorOptions) (*Actor, error) {
@@ -346,6 +380,14 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 			return errors.New("Managed link refused: stale launch.")
 		}
 		return a.app.Land(ctx, e.Landing.RequestID, e.Landing.Prompt)
+	}
+	if e.Startup != nil && a.operation == nil && a.launched && a.launchCovered(*e.Startup) && e.Startup.Purpose == "server_start" && e.Startup.RestartPolicy == "off" {
+		// A start the room admitted before this server start launched the app
+		// during Connect; policy off covers it, so stop it (host.md §10).
+		if err := a.stopCoveredLaunch(ctx); err != nil {
+			return err
+		}
+		return a.writeStopped(ctx, cloneWorker(a.worker), nil)
 	}
 	if e.Startup != nil && a.operation == nil && !a.launched {
 		w := cloneWorker(a.worker)
