@@ -189,9 +189,9 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
   const pendingFocus = useRef<HTMLElement | null>(null);
   const [foldable, setFoldable] = useState(false);
   const html = useMemo(() => {
-    if (!isMarkdown(message.content.format)) return undefined;
+    if (!isMarkdown(message.content.format) || (message.mentions?.length ?? 0)>0 && mentionContext) return undefined;
     try { return renderMarkdown(message.content.text); } catch { return undefined; }
-  }, [message.content.format, message.content.text]);
+  }, [message.content.format, message.content.text, Boolean(message.mentions?.length && mentionContext)]);
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -229,7 +229,7 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
   };
   return <div className="message-body">
     {(message.mentions?.length??0)>0&&mentionContext
-      ? <div ref={bodyRef} id={id} className={`message-content ${html!==undefined?"markdown":"plain"}`} data-folded={folded} onFocus={revealFocus}>{html!==undefined?<MentionMarkdown message={message} {...mentionContext}/>:<MentionPreview message={message} limit={Number.MAX_SAFE_INTEGER} {...mentionContext}/>}</div>
+      ? <div ref={bodyRef} id={id} className={`message-content ${isMarkdown(message.content.format)?"markdown":"plain"}`} data-folded={folded} onFocus={revealFocus}>{isMarkdown(message.content.format)?<MentionMarkdown message={message} {...mentionContext}/>:<MentionPreview message={message} limit={Number.MAX_SAFE_INTEGER} {...mentionContext}/>}</div>
       : html !== undefined
       ? <div ref={bodyRef} id={id} className="message-content markdown" data-folded={folded} onFocus={revealFocus}><RenderedHTML html={html} /></div>
       : <div ref={bodyRef} id={id} className="message-content plain" data-folded={folded} onFocus={revealFocus}>{message.content.text}</div>}

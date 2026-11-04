@@ -82,7 +82,8 @@ const MarkdownIsland=memo(forwardRef<HTMLDivElement,{html:string;className:strin
 
 /** Full Markdown with opaque annotated spans replaced by live React chips. */
 export function MentionMarkdown({message,className="markdown-body",...context}:{message:Message;className?:string}&MentionContext){
-  const plan=useMemo(()=>mentionMarkdownPlan(message),[message]);const spans=plan.spans;
+  const spanKey=JSON.stringify(message.mentions);
+  const plan=useMemo(()=>mentionMarkdownPlan(message),[message.content.text,spanKey]);const spans=plan.spans;
   const root=useRef<HTMLDivElement>(null);const [slots,setSlots]=useState<Element[]>([]);
   useLayoutEffect(()=>setSlots(root.current?[...root.current.querySelectorAll("[data-mention-slot]")]:[]),[plan.html]);
   const attempts=useRef(new WeakMap<Element,symbol>());

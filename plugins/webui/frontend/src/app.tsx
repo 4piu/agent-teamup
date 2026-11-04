@@ -1,5 +1,5 @@
 import {RecipientPicker} from "./recipient-picker";
-import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {keepRevealed, useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
@@ -9,7 +9,7 @@ import {effectiveOrder} from "./sidebar-order";
 import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, teamupRefusal, type ComposerPriority, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRow} from "./member-row";
 import {WorkerRemovalArea} from "./worker-ui";
-import type {Member, Message, MessageCreateRequest, ReadState, RoomView, UnreadEntry} from "./types";
+import type {Channel, Member, Message, MessageCreateRequest, ReadState, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
 import {HumanProfile} from "./human-status-ui";
 import type {RoomController} from "./state";
@@ -517,6 +517,15 @@ export function App({controller, browserAccess}: AppProps) {
   };
 
   const messageMember = (target: Member) => { markAddressing(); setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
+  const rowActionRef=useRef({prepareReply,showReplyOriginal,openRegarding,openSearchResult,onChannel:(id:string)=>{setView("channel");void openChannel(id);}});
+  rowActionRef.current={prepareReply,showReplyOriginal,openRegarding,openSearchResult,onChannel:(id:string)=>{setView("channel");void openChannel(id);}};
+  const rowActions=useMemo<RowActions>(()=>({reply:(m,all)=>rowActionRef.current.prepareReply(m,all),
+    original:id=>rowActionRef.current.showReplyOriginal(id),regarding:id=>rowActionRef.current.openRegarding(id),
+    open:(id,channel)=>rowActionRef.current.openSearchResult({id,channel_id:channel}),channel:id=>rowActionRef.current.onChannel(id)}),[]);
+  const rowSettings=useMemo<RowSettings>(()=>({members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,
+    owner:snapshot?.caller.role==="operator",showReceipts:receiptDisplay.show,hideOwn:receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked}),
+    [memberByID,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,receiptDisplay.show,receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked]);
+  const newMessageCount=scroll.unseen+(room.newerCount??0);
   return <AvatarContext.Provider value={avatars}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
@@ -647,7 +656,10 @@ export function App({controller, browserAccess}: AppProps) {
           title="Unread at channel entry" text={`${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
           onClick={() => void jumpUnread(room.unreadEntry!.channelID)} />)}
       <section id="message-scroller" aria-label={`Messages in ${selected ? `# ${selected.name}` : "this channel"}`} className="messages-region"
-        ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll(); historyAutoload.onScroll(); checkUnreadBoundary(); }} tabIndex={0}>
+        ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll();
+          const el=scroll.scrollerRef.current;
+          if(el)controller.setFollowingLatest(el.scrollHeight-el.scrollTop-el.clientHeight<=48);
+          historyAutoload.onScroll(); checkUnreadBoundary(); }} tabIndex={0}>
         {room.hasMore && <div className="history-paging"><Button variant="ghost" className="load-older" type="button" disabled={room.loadingOlder} onClick={async event => {
           const button = event.currentTarget;
           const focused = document.activeElement === button;
@@ -667,40 +679,25 @@ export function App({controller, browserAccess}: AppProps) {
           }} /></span>}</div>}
         {room.messages.length === 0 && !room.loadingOlder
           ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
-          : <ol className="message-list">{room.messages.map((message, index) => {
-              const previous = room.messages[index - 1];
-              const day = formatDay(message.created_at);
-              const newDay = !previous || formatDay(previous.created_at) !== day;
-              // A continuation hides the header, so only when it would repeat
-              // it: the same sender and the same recipients (owner, 2026-10-13).
-              const continued = !newDay && previous?.sender_member_id === message.sender_member_id &&
-                sameRecipients(previous, message) && Date.parse(message.created_at) - Date.parse(previous.created_at) < 5 * 60_000;
-              return <li key={message.id} data-message-id={message.id}>
-                {newDay && <h3 className="day-separator">{day}</h3>}
-                {room.unreadEntry?.id === message.id && room.unreadEntry.channelID === selected?.id && <div className="unread-divider">New messages</div>}
-                <MessageRow message={message} senderName={messageSenderName(message, memberByID)}
-                  recipientNames={message.recipient_member_ids.map((id) => memberName(memberByID, id)).join(", ")}
-                  continued={continued} time={formatTime(message.created_at)} fullTime={fullTime(message.created_at)}
-                  reply={message.reply_to_message_id ? replyPreviews.get(message.reply_to_message_id) : undefined}
-                  onShowOriginal={message.reply_to_message_id ? () => void showReplyOriginal(message.reply_to_message_id!) : undefined}
-                  receipts={<ReadReceipts message={message} memberByID={memberByID} showReceipts={receiptDisplay.show} hideMemberID={receiptDisplay.hideOwn ? snapshot?.caller.member_id : undefined}
-                    lookupPending={id => !memberByID.has(id) && !retained.finished(id)} />}
-                  attachments={<AttachmentItems items={message.attachments ?? []} controller={controller} owner={snapshot?.caller.role === "operator"} />}
-                  reactionController={controller}
-                  reactionsArchived={channelArchived(message.channel_id)}
-                  questions={message.question_batch && questionStore && snapshot?.caller.member_id ? <QuestionForm message={controller.currentQuestion(message)} viewerID={snapshot.caller.member_id}
-                    channelArchived={channelArchived(message.channel_id)} names={(id) => memberName(memberByID, id)} controller={controller} store={questionStore} variant="inline"
-                    openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} /> : undefined}
-                  onOpenRegarding={openRegarding}
-                  composeLocked={composeLocked} onReply={prepareReply} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
-              </li>;
+          : <ol className="message-list">{room.messages.map((message,index) => {
+              const previous=room.messages[index-1];
+              return <ConversationItem key={message.id} message={message} previousTime={previous?.created_at}
+                previousSender={previous?.sender_member_id} previousRecipients={previous?.recipient_member_ids.join("\0")}
+                unread={room.unreadEntry?.id===message.id && room.unreadEntry.channelID===selected?.id}
+                reply={message.reply_to_message_id?replyPreviews.get(message.reply_to_message_id):undefined} settings={rowSettings} actions={rowActions} />;
             })}</ol>}
+        {room.hasNewer && <div className="history-paging"><Button variant="ghost" className="load-newer" type="button" disabled={room.loadingNewer} onClick={()=>void controller.loadNewer()}>
+          {room.loadingNewer?"Loading…":controller.newerError&&room.connection==="connected"?"Retry":"Load newer messages"}
+        </Button>{controller.newerError&&room.connection==="connected"&&!controller.newerErrorHidden&&<span className="error" role="alert" title={controller.newerError}>
+          Couldn't load newer messages.<IconButton icon="close" label="Dismiss newer history error" onClick={()=>controller.dismissNewerError()}/>
+        </span>}</div>}
       </section>
       {/* Shown whenever the reader is above the latest message, with the
           count of new ones that arrived meanwhile. */}
-      {!scroll.atBottom && <IconButton className="new-messages" icon="down" onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(); scroll.jumpToLatest(); }}
-        label={scroll.unseen > 0 ? `Jump to latest: ${scroll.unseen} new ${scroll.unseen === 1 ? "message" : "messages"}` : "Jump to latest"}
-        text={scroll.unseen > 0 ? `${scroll.unseen} new` : undefined} />}
+      {(!scroll.atBottom || room.hasNewer) && <IconButton className="new-messages" icon="down" onClick={() => { messageNavigation.current++; controller.clearUnreadEntry();
+          if(room.hasNewer)void controller.jumpToLatest().then(()=>scroll.jumpToLatest());else scroll.jumpToLatest(); }}
+        label={newMessageCount > 0 ? `Jump to latest: ${newMessageCount} new ${newMessageCount === 1 ? "message" : "messages"}` : "Jump to latest"}
+        text={newMessageCount > 0 ? `${newMessageCount} new` : undefined} />}
       </div>
       <p className="visually-hidden" role="status" aria-live="polite">{scroll.announcement}</p>
 
@@ -1008,6 +1005,40 @@ export function backgroundNotices(room: RoomView, controller: Pick<RoomControlle
   return notices;
 }
 
+interface RowActions {
+  reply:(message:Message,all:boolean)=>void;
+  original:(id:string)=>Promise<void>;
+  regarding:(id:string)=>Promise<boolean|undefined>;
+  open:(id:string,channel:string)=>Promise<boolean|undefined>;
+  channel:(id:string)=>void;
+}
+interface RowSettings {
+  members:Map<string,Member>;channels:Channel[];selfID?:string;owner:boolean;
+  showReceipts:boolean;hideOwn:boolean;retained:RetainedMembers;controller:RoomController;
+  questionStore?:QuestionStore;composeLocked:boolean;
+}
+/** Stable data and action dispatch let an unchanged row skip the entire subtree. */
+const ConversationItem=memo(function ConversationItem({message,previousTime,previousSender,previousRecipients,unread,reply,settings:s,actions:a}:{
+  message:Message;previousTime?:string;previousSender?:string;previousRecipients?:string;unread:boolean;reply?:ReplyPreview;settings:RowSettings;actions:RowActions;
+}) {
+  const day=formatDay(message.created_at),newDay=!previousTime||formatDay(previousTime)!==day;
+  const continued=!newDay&&previousSender===message.sender_member_id&&previousRecipients===message.recipient_member_ids.join("\0")&&Date.parse(message.created_at)-Date.parse(previousTime!)<5*60_000;
+  const archived=Boolean(s.channels.find(c=>c.id===message.channel_id)?.status==="archived"||s.channels.find(c=>c.id===message.channel_id)?.archived_at);
+  const context=useMemo(()=>({members:s.members,channels:s.channels,selfID:s.selfID,controller:s.controller,onChannel:a.channel}),[s.members,s.channels,s.selfID,s.controller,a]);
+  return <li data-message-id={message.id}>
+    {newDay&&<h3 className="day-separator">{day}</h3>}{unread&&<div className="unread-divider">New messages</div>}
+    <MessageRow message={message} senderName={messageSenderName(message,s.members)} recipientNames={message.recipient_member_ids.map(id=>memberName(s.members,id)).join(", ")}
+      continued={continued} time={formatTime(message.created_at)} fullTime={fullTime(message.created_at)} reply={reply}
+      onShowOriginal={message.reply_to_message_id?()=>void a.original(message.reply_to_message_id!):undefined}
+      receipts={<ReadReceipts message={message} memberByID={s.members} showReceipts={s.showReceipts} hideMemberID={s.hideOwn?s.selfID:undefined} lookupPending={id=>!s.members.has(id)&&!s.retained.finished(id)}/>}
+      attachments={<AttachmentItems items={message.attachments??[]} controller={s.controller} owner={s.owner}/>}
+      reactionController={s.controller} reactionsArchived={archived}
+      questions={message.question_batch&&s.questionStore&&s.selfID?<QuestionForm message={s.controller.currentQuestion(message)} viewerID={s.selfID} channelArchived={archived}
+        names={id=>memberName(s.members,id)} controller={s.controller} store={s.questionStore} variant="inline" openMessage={(id,channel)=>void a.open(id,channel)}/>:undefined}
+      onOpenRegarding={a.regarding} composeLocked={s.composeLocked} onReply={a.reply} mentionContext={context}/>
+  </li>;
+});
+
 const blockedText = {teamup_updated: "Teamup was updated. Reload this page.", replaced: "This tab was replaced by a newer one.", room_too_old: roomTooOldText} as const;
 
 // The hidden label belongs only to the initial connection attempt.
@@ -1021,25 +1052,36 @@ function connectionLabel(room: RoomView): string {
  * messages when it is there, otherwise read once from the room.
  */
 function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, controller: RoomController, draftReplyTo?: string): Map<string, ReplyPreview> {
-  const [fetched, setFetched] = useState<Map<string, Message | null>>(() => new Map());
-  const requested = useRef(new Set<string>());
-  const loaded = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
-  const wanted = useMemo(() => [...new Set([...messages.flatMap((message) => message.reply_to_message_id ? [message.reply_to_message_id] : []), ...(draftReplyTo ? [draftReplyTo] : [])])], [messages, draftReplyTo]);
-  useEffect(() => {
-    for (const id of wanted) {
-      if (loaded.has(id) || requested.current.has(id)) continue;
+  const [fetched,setFetched]=useState<Map<string,Message|null>>(()=>new Map());
+  const requested=useRef(new Set<string>()),previews=useRef(new Map<string,ReplyPreview>());
+  const loaded=useMemo(()=>new Map(messages.map(m=>[m.id,m])),[messages]);
+  const wanted=useMemo(()=>new Set([...messages.flatMap(m=>m.reply_to_message_id?[m.reply_to_message_id]:[]),...(draftReplyTo?[draftReplyTo]:[])]),[messages,draftReplyTo]);
+  const currentWanted=useRef(wanted);currentWanted.current=wanted;
+  useEffect(()=>{
+    for(const id of requested.current)if(!wanted.has(id))requested.current.delete(id);
+    setFetched(current=>{const kept=new Map([...current].filter(([id])=>wanted.has(id)));return kept.size===current.size?current:kept;});
+    for(const id of wanted){
+      if(loaded.has(id)||requested.current.has(id))continue;
       requested.current.add(id);
-      controller.message(id).then((message) => setFetched((current) => new Map(current).set(id, message ?? null)),
-        // A failed read is tried again with the next change.
-        () => requested.current.delete(id));
+      void controller.message(id).then(message=>{
+        if(currentWanted.current.has(id))setFetched(current=>new Map(current).set(id,message??null));
+      },()=>requested.current.delete(id));
     }
-  }, [wanted, loaded, controller]);
-  return useMemo(() => new Map(wanted.map((id): [string, ReplyPreview] => {
-    const original = loaded.get(id) ?? fetched.get(id);
-    if (original === null) return [id, {state: "missing"}];
-    if (!original) return [id, {state: "loading"}];
-    return [id, {state: "known", senderName: messageSenderName(original, memberByID), snippet: snippetOf(original.content.text), message:original, channelID: original.channel_id, attachmentCount: original.attachments?.length ?? 0}];
-  })), [wanted, loaded, fetched, memberByID]);
+  },[wanted,loaded,controller]);
+  useEffect(()=>()=>{currentWanted.current=new Set();},[]);
+  return useMemo(()=>{
+    const next=new Map<string,ReplyPreview>();
+    for(const id of wanted){
+      const original=loaded.get(id)??fetched.get(id);
+      const sender=original?messageSenderName(original,memberByID):undefined;
+      const state=original===null?"missing":original?"known":"loading";
+      const previous=previews.current.get(id);
+      next.set(id,previous&&previous.message===(original??undefined)&&previous.senderName===sender&&previous.state===state?previous:
+        {state,senderName:sender,snippet:original?snippetOf(original.content.text):undefined,message:original??undefined,
+          channelID:original?.channel_id,attachmentCount:original?.attachments?.length??0});
+    }
+    previews.current=next;return next;
+  },[wanted,loaded,fetched,memberByID]);
 }
 
 function snippetOf(text: string): string {

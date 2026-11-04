@@ -20,6 +20,8 @@ export interface QuestionsController extends QuestionController {
   refreshQuestionCount(): Promise<void>;
   currentQuestion(message: Message): Message;
   questionGone(messageID: string): boolean;
+  retainMessageWindow:RoomController["retainMessageWindow"];
+  releaseMessageWindow:RoomController["releaseMessageWindow"];
 }
 
 /** Keeps the open-question count current: on each room refresh and each batch change. */
@@ -75,6 +77,9 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const viewerID = snapshot.caller.member_id ?? "";
+  const windowOwner=useRef(Symbol("questions"));
+  useEffect(()=>{controller.retainMessageWindow(windowOwner.current,[...(results?.items??[]),...(selected?[selected]:[])]);},[controller,results,selected]);
+  useEffect(()=>()=>controller.releaseMessageWindow(windowOwner.current),[controller]);
 
   const run = async (more: boolean) => {
     const base = current.current;

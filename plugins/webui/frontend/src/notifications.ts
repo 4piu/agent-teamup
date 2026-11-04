@@ -212,7 +212,7 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
   // notifications only while it is not.
   useEffect(() => {
     const fresh = room.messages.filter((message) => !seen.current.has(message.id));
-    for (const message of room.messages) seen.current.add(message.id);
+    seen.current = new Set(room.messages.map(message=>message.id));
     if (room.messageChange?.reason !== "live" || !selfID) return;
     const toMe = fresh.filter((item) => item.sender_member_id !== selfID && item.recipient_member_ids.includes(selfID));
     if (toMe.length > 0) chime();

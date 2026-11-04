@@ -107,7 +107,9 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       setUnseen(0);
       setAnnouncement("");
       scrollToBottom();
-    } else if (change?.reason === "older" && change.serial !== before.serial) {
+    } else if (change?.reason === "latest" && change.serial !== before.serial) {
+      setUnseen(0);scrollToBottom();
+    } else if ((change?.reason === "older" || change?.reason === "newer") && change.serial !== before.serial) {
       // Older messages were prepended: keep the reader on the same message.
       if (!restoreAnchor()) scroller.scrollTop += scroller.scrollHeight - before.scrollHeight;
     } else {
@@ -115,7 +117,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       const own = arrived.some((message) => message.sender_member_id === selfID);
       const others = arrived.filter((message) => message.sender_member_id !== selfID).length;
       if (own || wasAtBottom) scrollToBottom();
-      else if (remounted || change?.reason === "resync") restoreAnchor();
+      else restoreAnchor();
       if (change?.reason === "live" && change.serial !== before.serial && others > 0) {
         announce(`${others} new ${others === 1 ? "message" : "messages"} in # ${channelName}`);
         if (!own && !wasAtBottom) setUnseen((count) => count + others);

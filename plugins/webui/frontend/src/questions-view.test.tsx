@@ -40,7 +40,7 @@ describe("reading a queue from its start", () => {
 
 describe("the Questions view, first paint", () => {
   const controller = {
-    async questionBatches() { return page([], false); }, async refreshQuestionCount() {}, currentQuestion: (message: Message) => message, questionGone: () => false,
+    async questionBatches() { return page([], false); }, async refreshQuestionCount() {}, currentQuestion: (message: Message) => message, questionGone: () => false, retainMessageWindow:()=>undefined, releaseMessageWindow:()=>undefined,
     async submitQuestionBatch() { throw new Error("no"); }, async withdrawQuestionBatch() { throw new Error("no"); }, recordQuestionResult() {}, async refreshQuestionMessage() { return undefined; }
   } as QuestionsController;
   const snapshot = {project: {project_id: "prj_test"}, caller: {role: "operator", member_id: "mem_human"}, channels: [{id: "chn_global", name: "global", status: "active"}], members: []} as unknown as RoomSnapshot;

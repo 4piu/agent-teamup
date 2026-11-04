@@ -402,7 +402,7 @@ export interface UnreadEntry {
  * through the event stream; a reconnect, a mutation's refresh or the first
  * load is "resync", and the reader's own paging is "older".
  */
-export type MessageChangeReason = "live" | "resync" | "older" | "channel" | "read-state";
+export type MessageChangeReason = "live" | "resync" | "older" | "channel" | "read-state" | "newer" | "latest";
 export interface MessageChange { reason: MessageChangeReason; serial: number }
 
 export interface RoomView {
@@ -422,6 +422,9 @@ export interface RoomView {
   olderCursor?: number;
   hasMore: boolean;
   loadingOlder: boolean;
+  hasNewer?: boolean;
+  loadingNewer?: boolean;
+  newerCount?: number;
   submission?: {state: "sending" | "uncertain"; message: string; progress?: {loaded: number; total?: number}};
   messageSubmissions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
   /** Open question batches waiting for the human's answer; undefined until read. */

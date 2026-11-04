@@ -1054,14 +1054,13 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(controller.current().messageFeedRevision).toBe(1);
     });
 
-    it("C-3 the caller as a recipient adds one inbox read, and the channel's unread count rises",async()=>{
+    it("C-3 the caller as a recipient updates the unread set without an inbox read",async()=>{
       const {transport,controller,source}=await started();
       const mine=tracked("msg_m",5,[["mem_human","unseen"]]);
       transport.messageReads.set("msg_m",[mine]);
-      transport.inboxResponses=[inbox({messages:[mine],unseen_total:1})];
       const before=transport.requests.length;
       source.emit("durable.event",accepted(3,"msg_m"));await fire(transport);
-      expect(since(transport,before).map((path)=>path.replace(/\?.*/,""))).toEqual(["/api/v1/messages/msg_m","/api/v1/members/mem_human/inbox"]);
+      expect(since(transport,before).map((path)=>path.replace(/\?.*/,""))).toEqual(["/api/v1/messages/msg_m"]);
       expect(controller.current().inbox?.byChannel).toEqual({chn_global:1});
       expect(controller.current().inbox?.unreadTotal).toBe(1);
     });
@@ -1745,6 +1744,8 @@ describe("RoomController question batches", () => {
     transport.responses = [snapshot(9), page(8), ...extra];
     const controller = new RoomController(transport);
     await controller.start();
+    // Model the personal view retaining its visible question row (PS-8).
+    controller.retainMessageWindow(Symbol("questions"),[question("msg_q",5)]);
     transport.sources[0].emit("live.snapshot", live());
     return {transport, controller};
   }

@@ -44,11 +44,11 @@ it("UIFIX2: restart read error offers Retry",async()=>{
 it("UIFIX2: Mentions rereads every loaded page and supersedes an in-flight read",async()=>{
  let delayed:((p:MessagePage)=>void)|undefined;
  const read=vi.fn(async(_id:string,before:number)=>before===46?page(46,27):before===45?page(45,26):before===25?page(25,6):before===26?page(26,7):before===6?page(6,1):page(5,1));
- const controller={mentionedMessages:read} as unknown as RoomController;
- const view=(feed:number,head=45)=><MentionsView snapshot={snapshot} feed={feed} head={head} controller={controller} memberByID={new Map()} open={async()=>true} onChannel={()=>{}}/>;
+ const controller={mentionedMessages:read,retainMessageWindow:()=>undefined,releaseMessageWindow:()=>undefined} as unknown as RoomController;
+ const view=(feed:number,head=45,currentSnapshot=snapshot)=><MentionsView snapshot={currentSnapshot} feed={feed} head={head} controller={controller} memberByID={new Map()} open={async()=>true} onChannel={()=>{}}/>;
  await mount(view(0));await act(async()=>button("Load older mentions")!.click());await act(async()=>button("Load older mentions")!.click());
  expect(document.querySelectorAll(".search-result")).toHaveLength(45);
- read.mockImplementationOnce(()=>new Promise(resolve=>{delayed=resolve;}));await mount(view(1));await mount(view(2,46));
+ read.mockImplementationOnce(()=>new Promise(resolve=>{delayed=resolve;}));await mount(view(1,45,{...snapshot}));await mount(view(2,46,{...snapshot,through_sequence:46}));
  expect(document.querySelectorAll(".search-result")).toHaveLength(46);
  await act(async()=>delayed?.(page(45,26)));expect(document.querySelectorAll(".search-result")).toHaveLength(46);
 });

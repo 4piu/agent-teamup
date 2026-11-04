@@ -10,7 +10,7 @@ export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, con
   enabled: boolean, channelID: string | undefined): {onScroll: () => void} {
   const current = useRef({enabled, channelID});
   current.current = {enabled, channelID};
-  const intent = useRef(false);
+  const intent = useRef<"older"|"newer"|false>(false);
   const lastTop = useRef(0);
   const binding = useRef<{element: HTMLElement; dispose: () => void}>(undefined);
   const scope = useRef({enabled, channelID});
@@ -28,26 +28,29 @@ export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, con
     intent.current = false;
     if (!element) return;
     lastTop.current = element.scrollTop;
-    const arm = () => { intent.current = true; };
-    const wheel = (event: WheelEvent) => { if (event.deltaY < 0) arm(); else intent.current = false; };
+    const arm = (direction:"older"|"newer"="older") => { intent.current = direction; };
+    const wheel = (event: WheelEvent) => { if(event.deltaY<0)arm("older");else if(event.deltaY>0)arm("newer"); };
     const key = (event: KeyboardEvent) => {
       if (["ArrowUp", "PageUp", "Home"].includes(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey) arm();
+      else if (["ArrowDown","PageDown","End"].includes(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey) arm("newer");
       else intent.current = false;
     };
     let touchY = 0;
     const touchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY ?? 0; };
     const touchMove = (event: TouchEvent) => {
       const next = event.touches[0]?.clientY ?? touchY;
-      if (next > touchY) arm();
+      if(next>touchY)arm("older");else if(next<touchY)arm("newer");
       touchY = next;
     };
     let scrollbar = false;
     const pointerDown = (event: PointerEvent) => {
       intent.current = false;
       const box = element.getBoundingClientRect();
+      pointerY=event.clientY;
       scrollbar = event.button === 0 && event.clientX >= box.left + element.clientWidth;
     };
-    const pointerMove = () => { if (scrollbar) arm(); };
+    let pointerY=0;
+    const pointerMove = (event:PointerEvent) => { if(scrollbar){arm(event.clientY<pointerY?"older":"newer");pointerY=event.clientY;} };
     const pointerUp = () => { if (scrollbar) intent.current = false; scrollbar = false; };
     const reset = () => { intent.current = false; };
     // Native scroll completion retires momentum without a guessed deadline.
@@ -83,13 +86,16 @@ export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, con
     const downward = element.scrollTop > lastTop.current;
     lastTop.current = element.scrollTop;
     const browsing = intent.current;
-    if (downward) intent.current = false;
+    if(downward&&browsing==="older"||upward&&browsing==="newer")intent.current=false;
     const room = controller.current();
-    if (browsing && upward && current.current.enabled && current.current.channelID &&
+    if (browsing === "older" && upward && current.current.enabled && current.current.channelID &&
       current.current.channelID === room.selectedChannelID && !document.hidden &&
       element.scrollHeight > element.clientHeight && element.scrollTop <= 64) {
       intent.current = false;
       void controller.loadOlder(true);
+    } else if(browsing==="newer"&&downward&&current.current.enabled&&current.current.channelID===room.selectedChannelID&&!document.hidden&&
+      element.scrollHeight>element.clientHeight&&element.scrollHeight-element.clientHeight-element.scrollTop<=64) {
+      intent.current=false;void controller.loadNewer(true);
     }
   }};
 }
