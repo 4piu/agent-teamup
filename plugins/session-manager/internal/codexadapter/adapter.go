@@ -40,7 +40,9 @@ type Native interface {
 }
 type Launcher func(context.Context, codex.LaunchOptions) (Native, error)
 type Adapter struct {
-	Executable, Project     string
+	Executable, Project string
+	// MaxCandidates is the current max_candidates setting; 0 means the default.
+	MaxCandidates           int
 	Launch                  Launcher
 	native                  Native
 	subject                 adapter.Subject
@@ -118,13 +120,14 @@ func (a *Adapter) candidates(ctx context.Context, n Native) ([]adapter.Candidate
 	result := []adapter.Candidate{}
 	var cursor *string
 	scanned := 0
-	for scanned < 200 {
+	limit := adapter.CandidateLimit(a.MaxCandidates)
+	for scanned < limit {
 		page, err := n.ListThreads(ctx, a.Project, cursor)
 		if err != nil {
 			return nil, err
 		}
 		for _, t := range page.Threads {
-			if scanned == 200 {
+			if scanned == limit {
 				break
 			}
 			scanned++

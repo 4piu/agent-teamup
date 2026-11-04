@@ -35,7 +35,9 @@ type Native interface {
 type Launcher func(context.Context, claude.LaunchOptions) (Native, error)
 type Adapter struct {
 	Executable, ConfigDir, Project string
-	Launch                         Launcher
+	// MaxCandidates is the current max_candidates setting; 0 means the default.
+	MaxCandidates int
+	Launch        Launcher
 	// CandidateCache is shared by the host factory across short-lived probes
 	// and worker adapters. Native worker state remains per adapter.
 	CandidateCache *CandidateCache
@@ -130,6 +132,9 @@ func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	list := make([]item, 0, len(files))
 	for _, p := range files {
 		info, e := os.Stat(p)
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -143,12 +148,13 @@ func (a *Adapter) candidates(ctx context.Context) ([]adapter.Candidate, error) {
 		}
 		return list[i].modified.After(list[j].modified)
 	})
-	if len(list) > 200 {
-		list = list[:200]
-	}
-	nextCache := make(map[string]candidateSummary, len(list))
+	limit := adapter.CandidateLimit(a.MaxCandidates)
+	nextCache := make(map[string]candidateSummary, limit)
 	result := []adapter.Candidate{}
 	for _, p := range list {
+		if len(result) == limit {
+			break
+		}
 		if err = ctx.Err(); err != nil {
 			return nil, err
 		}

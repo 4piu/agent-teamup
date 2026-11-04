@@ -65,6 +65,19 @@ const (
 	ConversationUnavailable
 )
 
+// MaxCandidatesBound is the most conversations an app lists in a capability
+// report, and the default of the max_candidates setting (SCALEHOST).
+const MaxCandidatesBound = 200
+
+// CandidateLimit is the number of list entries a read scans: the configured
+// max_candidates, or MaxCandidatesBound when none is set.
+func CandidateLimit(configured int) int {
+	if configured < 1 || configured > MaxCandidatesBound {
+		return MaxCandidatesBound
+	}
+	return configured
+}
+
 type Adapter interface {
 	ID() string
 	Capabilities(ctx context.Context) (Capabilities, error)

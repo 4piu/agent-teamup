@@ -252,3 +252,30 @@ func TestCandidateLimitKeepsOnlyNewestTwoHundred(t *testing.T) {
 		}
 	}
 }
+
+func TestMaxCandidatesBoundsTheListAndSkippedFilesDoNotCount(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "projects", "project")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 60; i++ {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		cwd := "/project"
+		if i >= 55 {
+			cwd = "relative" // newest files are skipped: no absolute folder
+		}
+		file := filepath.Join(folder, id+".jsonl")
+		if err := os.WriteFile(file, []byte(`{"type":"user","cwd":"`+cwd+`","message":{"role":"user","content":"Hello"}}`+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Unix(int64(i), 0)
+		if err := os.Chtimes(file, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := (&Adapter{ConfigDir: root, MaxCandidates: 50}).candidates(context.Background())
+	if err != nil || len(got) != 50 || got[0].Conversation != "00000000-0000-4000-8000-000000000054" {
+		t.Fatal(len(got), err)
+	}
+}

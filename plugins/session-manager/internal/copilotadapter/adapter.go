@@ -36,7 +36,9 @@ type Native interface {
 }
 type Launcher func(context.Context, acp.LaunchOptions) (Native, error)
 type Adapter struct {
-	Executable, Project     string
+	Executable, Project string
+	// MaxCandidates is the current max_candidates setting; 0 means the default.
+	MaxCandidates           int
 	Launch                  Launcher
 	mu                      sync.Mutex
 	native                  Native
@@ -100,7 +102,8 @@ func (a *Adapter) candidates(ctx context.Context, n Native) ([]adapter.Candidate
 	previous := ""
 	havePrevious := false
 	scanned := 0
-	for scanned < 200 {
+	limit := adapter.CandidateLimit(a.MaxCandidates)
+	for scanned < limit {
 		page, err := n.ListSessionPage(ctx, a.Project, cursor)
 		if err != nil {
 			return nil, err
@@ -115,7 +118,7 @@ func (a *Adapter) candidates(ctx context.Context, n Native) ([]adapter.Candidate
 		previous = first
 		havePrevious = true
 		for _, s := range page.Sessions {
-			if scanned == 200 {
+			if scanned == limit {
 				break
 			}
 			scanned++
