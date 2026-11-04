@@ -232,17 +232,31 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     } catch (cause) { if (request === latest.current) setError(attachmentFailure(cause)); }
     finally { if (request === latest.current) { reading.current = false; setBusy(false); } }
   };
-  // A background refresh reads the first page and the totals only, and never more often than every five seconds.
-  const refreshed = useRef({at: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined, serial: 0});
+  // A background refresh reads the first page and the totals only. Its request starts at least five seconds after the previous
+  // refresh's response completed; a trigger that arrives during a refresh or inside those five seconds waits for the end of them (P-5).
+  const refreshed = useRef({endedAt: 0, running: false, pending: false, closed: false, timer: undefined as ReturnType<typeof setTimeout> | undefined, serial: 0});
+  const trigger = () => {
+    const state = refreshed.current;
+    if (state.closed) return;
+    if (state.running) { state.pending = true; return; }
+    const wait = state.endedAt + attachmentRefreshMilliseconds - Date.now();
+    if (wait <= 0) void refreshRef.current();
+    else if (state.timer === undefined) state.timer = setTimeout(() => { state.timer = undefined; trigger(); }, wait);
+  };
   const refresh = async () => {
-    refreshed.current.at = Date.now();
-    const serial = ++refreshed.current.serial, request = latest.current;
+    const state = refreshed.current;
+    state.running = true;
+    const serial = ++state.serial, request = latest.current;
     try {
       const result = await controller.listAttachments(order, channelID, undefined, attachmentPageSize);
-      if (serial !== refreshed.current.serial || request !== latest.current || !current.current) return;
+      if (serial !== state.serial || request !== latest.current || !current.current) return;
       const next = mergeFirstAttachmentPage(current.current, result, resume.current, headDropped.current);
       current.current = next; setPage(next);
-    } catch (cause) { if (serial === refreshed.current.serial && request === latest.current) setError(attachmentFailure(cause)); }
+    } catch (cause) { if (serial === state.serial && request === latest.current) setError(attachmentFailure(cause)); }
+    finally {
+      state.running = false; state.endedAt = Date.now();
+      if (state.pending) { state.pending = false; trigger(); }
+    }
   };
   const refreshRef = useRef(refresh); refreshRef.current = refresh;
   useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [page]);
@@ -259,11 +273,9 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   useEffect(() => {
     if (seenRevision.current === room.attachmentRevision) return;
     seenRevision.current = room.attachmentRevision;
-    const state = refreshed.current, wait = state.at + attachmentRefreshMilliseconds - Date.now();
-    if (wait <= 0) void refreshRef.current();
-    else if (state.timer === undefined) state.timer = setTimeout(() => { state.timer = undefined; void refreshRef.current(); }, wait);
+    trigger();
   }, [room.attachmentRevision]);
-  useEffect(() => () => { if (refreshed.current.timer !== undefined) clearTimeout(refreshed.current.timer); refreshed.current.serial++; }, []);
+  useEffect(() => () => { const state = refreshed.current; state.closed = true; if (state.timer !== undefined) clearTimeout(state.timer); state.serial++; }, []);
   useEffect(() => { if (error) requestAnimationFrame(() => region.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block:"nearest"})); }, [error]);
   return <section ref={region} tabIndex={-1} className="attachment-list" aria-label={channelID ? "Channel attachments" : "Room attachments"} aria-busy={busy}>
     <div className="attachment-list-heading"><h3>Attachments</h3>
