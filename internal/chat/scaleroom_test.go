@@ -691,3 +691,63 @@ func TestPruneReachesExpiredEventsBehindAPrefixOfKeptOnes(t *testing.T) {
 	assertCount(t, db, `SELECT count(*) FROM durable_events WHERE event_type='config.changed'`, 1)
 	assertCount(t, db, `SELECT count(*) FROM durable_events WHERE event_type='service.runtime.updated'`, pruneBatchRows)
 }
+
+// Kept events at the edges of a batch: all kept, none kept, and kept events
+// inside and across the 1,000-row boundary. Each pass ends, removes every
+// expired ordinary event, keeps each service's newest runtime event, and leaves
+// the floor where the events it took put it (and never lower).
+func TestPruneKeptEventsAtBatchBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		before, between int // expired ordinary events before the kept ones, and after them
+		kept            int
+	}{
+		{"all kept", 0, 0, 3},
+		{"none kept", 1500, 0, 0},
+		{"kept ends the first batch", 997, 600, 3},
+		{"kept inside the first batch", 400, 1200, 5},
+		{"kept spans the boundary", 999, 1200, 4},
+		{"a thousand kept first", 0, 2100, pruneBatchRows},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			room := longLeaseRoom(t)
+			db := room.store.DB()
+			addEvents(t, room, test.before)
+			err := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error {
+				for i := 0; i < test.kept; i++ {
+					if err := room.repo.appendEvent(room.ctx, tx, Actor{}, "service.runtime.updated", "service", fmt.Sprintf("svc_%026d", i), nil); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := addEvents(t, room, test.between)
+			// A floor in the middle of the old events, as in a room that had one before pruning.
+			floorBefore := last / 2
+			if err := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error { return storage.RaiseProjectSequenceFloor(room.ctx, tx, floorBefore) }); err != nil {
+				t.Fatal(err)
+			}
+			room.clock.Advance(8 * 24 * time.Hour)
+			fresh := addEvents(t, room, 1)
+			if err := room.repo.Prune(room.ctx); err != nil {
+				t.Fatal(err)
+			}
+			assertCountArgs(t, db, `SELECT count(*) FROM durable_events WHERE event_type<>'service.runtime.updated' AND sequence<?`, 0, fresh)
+			assertCount(t, db, `SELECT count(*) FROM durable_events WHERE event_type='service.runtime.updated'`, test.kept)
+			assertCountArgs(t, db, `SELECT count(*) FROM durable_events WHERE sequence=?`, 1, fresh)
+			floor, _, err := room.repo.PublicEventBounds(room.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if floor < floorBefore {
+				t.Fatalf("floor lowered from %d to %d", floorBefore, floor)
+			}
+			if test.before+test.between > 0 && floor >= fresh {
+				t.Fatalf("floor %d reached the fresh event %d", floor, fresh)
+			}
+		})
+	}
+}
