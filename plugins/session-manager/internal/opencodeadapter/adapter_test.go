@@ -227,7 +227,7 @@ func TestStartReadinessAndClassification(t *testing.T) {
 func TestExactLaunchConfigAndTemporaryEnvironment(t *testing.T) {
 	a := fakeAdapter(newFake())
 	got := a.launchConfig(launch())
-	want := `{"mcp":{"teamup":{"type":"local","command":["/project/.teamup/programs/core/teamup-core","connector","opencode","mcp","--managed"],"cwd":"/project","environment":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"opencode:` + sid + `"},"disabled":false}},"permission":{"*":"allow"}}`
+	want := `{"mcp":{"teamup":{"type":"local","command":["/project/.teamup/programs/core/teamup-core","connector","opencode","mcp","--managed","--project","/project"],"cwd":"/project","environment":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"opencode:` + sid + `"},"disabled":false}},"permission":{"*":"allow"}}`
 	if got != want {
 		t.Fatalf("config=%s", got)
 	}
