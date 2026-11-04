@@ -1,8 +1,8 @@
 import {describe, expect, it} from "vitest";
 import {RoomController} from "./state";
 import {mergeFirstAttachmentPage} from "./attachments";
-import type {AttachmentEntry, AttachmentPage} from "./types";
-import {channelA, channelB, me, PathsRoom, range, settle, type UnreadSummary} from "./paths-fixture";
+import type {AttachmentEntry, AttachmentPage, Message} from "./types";
+import {channelA, channelB, me, message, PathsRoom, range, settle, type UnreadSummary} from "./paths-fixture";
 
 // PAGEPATHS P-1 to P-6: every page action and live event costs a bounded handful of requests.
 const reset = (cursor: number) => ({members: [], runtime: {state: "ready"}, cursor_reset: true, cursor});
@@ -154,6 +154,13 @@ describe("P-4 member, channel and question events do not refresh the page", () =
 describe("P-5 the attachment list", () => {
   const entry = (index: number): AttachmentEntry => ({id: `att_${index}`, file_name: `f${index}`, media_type: "text/plain", size_bytes: index, sha256: "x", removed: false, message_id: `msg_${index}`, channel_id: channelA, sender_member_id: "mem_other", created_at: "2026-01-01T00:00:00Z"} as unknown as AttachmentEntry);
   const listing = (from: number, to: number, cursor: string | null): AttachmentPage => ({attachments: Array.from({length: to - from + 1}, (_, index) => entry(from + index)), next_cursor: cursor, total_count: 9000, total_bytes: 9} as unknown as AttachmentPage);
+  it("a list scrolled past its start keeps its rows when the first page shares none", () => {
+    const old = listing(1000, 1299, "deep");
+    const merged = mergeFirstAttachmentPage(old, {...listing(1, 50, "p1"), total_count: 2001}, new Map(), true);
+    expect(merged.attachments).toEqual(old.attachments);
+    expect(merged.next_cursor).toBe("deep");
+    expect(merged.total_count).toBe(2001);
+  });
   it("rows that moved past the page boundary stay, nothing is listed twice, and the loaded tail keeps its cursor", () => {
     const merged = mergeFirstAttachmentPage(listing(1, 100, "deep"), {...listing(1, 49, "49"), attachments: [entry(101), ...listing(1, 49, null).attachments]} as AttachmentPage);
     const idsOf = merged.attachments.map(item => item.id);
@@ -197,6 +204,12 @@ describe("P-6 questions", () => {
     expect(path).toContain(`before_sequence=${Number.MAX_SAFE_INTEGER}`);
     expect(path).not.toContain("after_sequence");
     expect(page.next_before_sequence).toBe(0);
+    controller.stop();
+  });
+  it("an answered page needs no next_after_sequence", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 5)});
+    room.extra.set("/api/v1/members/mem_me/question-batches", () => ({items: [], next_before_sequence: 7, has_more: false, total: null}));
+    expect((await controller.questionBatches({state: "answered", before: 99})).next_before_sequence).toBe(7);
     controller.stop();
   });
   it("an answered page without next_before_sequence is refused", async () => {
@@ -317,17 +330,26 @@ describe("review delta findings", () => {
     expect(ids(controller)).toContain(51);
     controller.stop();
   });
-  it("a refresh that replaces many arrivals moves the attachment and Questions lists once", async () => {
+  const burst = async (arrivals: Message[]) => {
     const {room, controller} = await started({[channelA]: range(1, 100)});
     const files = controller.current().attachmentRevision ?? 0, lists = controller.current().questionListRevision ?? 0;
-    room.channels.set(channelA, range(1, 200));
+    room.channels.set(channelA, [...range(1, 100), ...arrivals]);
     const base = room.through() + 10;
     for (let n = 101; n <= 160; n++) room.durable(base + n, "message.accepted", "message", `msg_chn_a_${n}`);
     room.runTimers();
     await settle(100);
-    expect((controller.current().attachmentRevision ?? 0) - files).toBe(1);
-    expect((controller.current().questionListRevision ?? 0) - lists).toBe(1);
+    const moved = {files: (controller.current().attachmentRevision ?? 0) - files, lists: (controller.current().questionListRevision ?? 0) - lists};
     controller.stop();
+    return moved;
+  };
+  it("a refresh that replaces many arrivals moves the attachment and Questions lists once when they carried files and a question", async () => {
+    const arrivals = range(101, 200);
+    arrivals[90] = message(191, channelA, {attachments: [{id: "att_1", file_name: "f", media_type: "text/plain", size_bytes: 1, sha256: "x", removed: false}] as Message["attachments"]});
+    arrivals[95] = message(196, channelA, {question_batch: {answerer_member_id: me, state: "open", questions: []} as unknown as Message["question_batch"]});
+    expect(await burst(arrivals)).toEqual({files: 1, lists: 1});
+  });
+  it("a refresh that replaces many plain arrivals leaves the attachment and Questions lists alone", async () => {
+    expect(await burst(range(101, 200))).toEqual({files: 0, lists: 0});
   });
   it("a write response older than the member the page already holds does not roll it back", async () => {
     const {room, controller} = await started({[channelA]: range(1, 10)});

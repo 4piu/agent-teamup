@@ -4,12 +4,12 @@
  * the page boundary is not lost. A fresh page that shares no row with the list starts it again. Returns the rows and whether
  * the loaded tail was kept (its continuation cursor is then still the right one).
  */
-export function joinFirstPage<T>(loaded: readonly T[], fresh: readonly T[], id: (row: T) => string): {rows: T[]; keptTail: boolean} {
+export function joinFirstPage<T>(loaded: readonly T[], fresh: readonly T[], id: (row: T) => string): {rows: T[]; keptTail: boolean; overlapped: boolean} {
   const held = new Map(loaded.map((row, index) => [id(row), index]));
   let last = -1;
   for (const row of fresh) last = Math.max(last, held.get(id(row)) ?? -1);
   const tail = last < 0 ? [] : loaded.slice(last + 1);
-  return {rows: [...fresh, ...tail], keptTail: tail.length > 0};
+  return {rows: [...fresh, ...tail], keptTail: tail.length > 0, overlapped: last >= 0};
 }
 
 /**

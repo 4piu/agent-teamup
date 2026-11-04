@@ -786,6 +786,7 @@ export class RoomController {
       this.source = undefined;
     }
     const refresh = ++this.refreshRequest;
+    const priorHead = Math.max(this.state.messageFeedHead ?? 0, this.state.messages.at(-1)?.accepted_sequence ?? 0);
     const stale = () => generation !== this.generation || refresh !== this.refreshRequest || this.stopped;
     const channelRequest = ++this.channelRequest;
     if (connection !== "refresh") this.patch({connection, error: undefined});
@@ -875,8 +876,12 @@ export class RoomController {
         if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
       }
       this.scheduleUnreadRead();
-      // A window read stands in for the arrivals it covers, so the lists that follow them read again once (A-7, A-8).
-      this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1, questionListRevision: (this.state.questionListRevision ?? 0) + 1});
+      // A window read stands in for the arrivals it covers: the lists those arrivals belong to read again once (A-7, A-8).
+      const arrived = this.state.messages.filter(message => message.accepted_sequence > priorHead);
+      const me = snapshot.caller.member_id;
+      const files = arrived.some(message => message.attachments?.length);
+      const questions = arrived.some(message => message.question_batch?.answerer_member_id === me);
+      if (files || questions) this.patch({...(files ? {attachmentRevision: (this.state.attachmentRevision ?? 0) + 1} : {}), ...(questions ? {questionListRevision: (this.state.questionListRevision ?? 0) + 1} : {})});
     } catch (error) {
       if (stale()) return;
       console.warn("Teamup room synchronization failed:", error);
@@ -1442,7 +1447,7 @@ export class RoomController {
     // A `before` page is newest first and continues with next_before_sequence; otherwise the queue is oldest first.
     const query = new URLSearchParams({state: input.state, ...(input.before !== undefined ? {before_sequence: String(input.before)} : {after_sequence: String(input.after ?? 0)}), limit: String(input.limit ?? 50)});
     const page = await this.transport.fetchJSON<QuestionBatchPage>(`/api/v1/members/${encodeURIComponent(memberID)}/question-batches?${query}`);
-    if (typeof page !== "object" || page === null || !Array.isArray(page.items) || !Number.isSafeInteger(page.next_after_sequence) ||
+    if (typeof page !== "object" || page === null || !Array.isArray(page.items) || (input.before === undefined && !Number.isSafeInteger(page.next_after_sequence)) ||
       typeof page.has_more !== "boolean" || !(Number.isSafeInteger(page.total) || (input.state !== "open" && page.total === null)) ||
       (input.before !== undefined && !Number.isSafeInteger(page.next_before_sequence))) throw new Error("The room returned an invalid question list.");
     return {...page, items: this.noteRead(page.items)};

@@ -176,11 +176,13 @@ export const attachmentRefreshMilliseconds = 5000;
  * The first page read again joins the loaded rows without losing any that moved past the page boundary. `resume` holds, for
  * rows that ended a page, the cursor that continues after them; past the limit the list is cut back to such a row.
  */
-export function mergeFirstAttachmentPage(old: AttachmentPage | undefined, fresh: AttachmentPage, resume: Map<string, string> = new Map()): AttachmentPage {
+export function mergeFirstAttachmentPage(old: AttachmentPage | undefined, fresh: AttachmentPage, resume: Map<string, string> = new Map(), headDropped = false): AttachmentPage {
   const lastFresh = fresh.attachments.at(-1);
   if (lastFresh && fresh.next_cursor) resume.set(lastFresh.id, fresh.next_cursor);
   if (!old) return fresh;
-  const {rows, keptTail} = joinFirstPage(old.attachments, fresh.attachments, item => item.id);
+  const {rows, keptTail, overlapped} = joinFirstPage(old.attachments, fresh.attachments, item => item.id);
+  // A list scrolled past its start has none of the first page: the reader keeps their place, with the new total.
+  if (headDropped && !overlapped) return {...old, total_count: fresh.total_count};
   const merged = {...fresh, attachments: rows, next_cursor: keptTail ? old.next_cursor : fresh.next_cursor};
   const cut = trimFarEnd(rows, attachmentRowLimit, row => resume.get(row.id));
   return cut ? {...merged, attachments: cut.rows, next_cursor: cut.cursor ?? null} : merged;
@@ -195,6 +197,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   const current = useRef<AttachmentPage>(undefined);
   const latest = useRef(0);
   const resume = useRef(new Map<string, string>());
+  const headDropped = useRef(false);
   const listRef = useRef<HTMLUListElement>(null);
   const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
   const [busy, setBusy] = useState(false);
@@ -213,6 +216,8 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
       if (lastRead && result.next_cursor) resume.current.set(lastRead.id, result.next_cursor);
       const all = more ? [...base!.attachments, ...result.attachments] : result.attachments;
       // The scroll position follows the rows it was on when the passed ones drop off the start.
+      if (!more) headDropped.current = false;
+      if (all.length > attachmentRowLimit) headDropped.current = true;
       if (all.length > attachmentRowLimit) slid.current = slideShift(listRef.current, all.length - attachmentRowLimit);
       const next = {...result, attachments: all.slice(-attachmentRowLimit)};
       current.current = next; setPage(next);
@@ -227,7 +232,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     try {
       const result = await controller.listAttachments(order, channelID, undefined, attachmentPageSize);
       if (serial !== refreshed.current.serial || request !== latest.current || !current.current) return;
-      const next = mergeFirstAttachmentPage(current.current, result, resume.current);
+      const next = mergeFirstAttachmentPage(current.current, result, resume.current, headDropped.current);
       current.current = next; setPage(next);
     } catch (cause) { if (serial === refreshed.current.serial && request === latest.current) setError(attachmentFailure(cause)); }
   };

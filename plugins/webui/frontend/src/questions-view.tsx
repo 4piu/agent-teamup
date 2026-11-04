@@ -22,9 +22,11 @@ const questionPageSize = 50;
 const newest = Number.MAX_SAFE_INTEGER;
 
 /** The first page read again joins the loaded rows without losing any that moved past the page boundary (P-6). */
-export function mergeFirstQuestionPage(old: Results | undefined, fresh: Results): Results {
+export function mergeFirstQuestionPage(old: Results | undefined, fresh: Results, headDropped = false): Results {
   if (!old) return fresh;
-  const {rows, keptTail} = joinFirstPage(old.items, fresh.items, item => item.id);
+  const {rows, keptTail, overlapped} = joinFirstPage(old.items, fresh.items, item => item.id);
+  // A list scrolled past its start has none of the first page: the reader keeps their place, with the new total.
+  if (headDropped && !overlapped) return {...old, total: fresh.total};
   const merged: Results = keptTail ? {items: rows, next: old.next, hasMore: old.hasMore, total: fresh.total} : {...fresh, items: rows};
   // Past the limit the far end drops; a question list continues after any row by that row's sequence.
   const cut = trimFarEnd(rows, questionRowLimit, row => row.accepted_sequence);
@@ -77,13 +79,14 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
+  const headDropped = useRef(false);
   useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [results]);
   const viewerID = snapshot.caller.member_id ?? "";
   const windowOwner=useRef(Symbol("questions"));
   useEffect(()=>{controller.retainMessageWindow(windowOwner.current,[...(results?.items??[]),...(selected?[selected]:[])]);},[controller,results,selected]);
   useEffect(()=>()=>controller.releaseMessageWindow(windowOwner.current),[controller]);
 
-  const pageOf = (page: QuestionBatchPage): Results => ({items: page.items, next: tab === "answered" ? page.next_before_sequence ?? 0 : page.next_after_sequence, hasMore: page.has_more, total: page.total ?? 0});
+  const pageOf = (page: QuestionBatchPage): Results => ({items: page.items, next: tab === "answered" ? page.next_before_sequence ?? 0 : page.next_after_sequence ?? 0, hasMore: page.has_more, total: page.total ?? 0});
   const readPage = (cursor: number | undefined) => controller.questionBatches(tab === "answered" ? {state: tab, before: cursor ?? newest, limit: questionPageSize} : {state: tab, after: cursor ?? 0, limit: questionPageSize});
   // "first": the first read of a tab; "more": the next page; "refresh": the first page again, merged into what is loaded.
   const run = async (mode: "first" | "more" | "refresh") => {
@@ -97,9 +100,11 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
       const read = pageOf(page);
       // Past the limit the rows already passed drop off the start; refreshing or changing tab reads them again.
       const all = mode === "more" ? [...base!.items, ...read.items] : [];
+      if (mode === "first") headDropped.current = false;
+      if (all.length > questionRowLimit) headDropped.current = true;
       if (all.length > questionRowLimit) slid.current = slideShift(listRef.current, all.length - questionRowLimit);
       const next: Results = mode === "more" ? {...read, items: all.slice(-questionRowLimit)}
-        : mode === "refresh" ? mergeFirstQuestionPage(current.current, read) : read;
+        : mode === "refresh" ? mergeFirstQuestionPage(current.current, read, headDropped.current) : read;
       current.current = next; setResults(next);
     } catch (cause) {
       if (request === latest.current) setError(failureText(cause));
