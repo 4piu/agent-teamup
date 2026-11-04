@@ -841,7 +841,7 @@ func (a *Actor) loseApp(ctx context.Context, err error) error {
 var operationSteps = map[string][]string{
 	"create":       {"reserve", "create_conversation", "rebind", "start_app", "await_join", "report_running"},
 	"add_existing": {"reserve", "adopt", "start_app", "await_join", "report_running"},
-	"clear":        {"stop_old", "create_conversation", "rebind", "start_app", "await_join"},
+	"clear":        {"stop_old", "create_conversation", "rebind", "archive_old", "start_app", "await_join"},
 	"change_model": {"snapshot", "set_model", "read_back"},
 	"start":        {"set_switch", "start_app", "await_join"}, "stop": {"set_switch", "stop_app"},
 	"compact": {"compact"}, "stop_task": {"abort"}, "remove": {"stop_app", "apply_option", "delete_record"},

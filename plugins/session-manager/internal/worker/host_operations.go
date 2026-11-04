@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,6 +114,10 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 				w.Reason = nil
 				w.RecoveringSinceUS = nil
 			}
+		}
+	case "archive_old":
+		if err := a.archiveOld(ctx, op); err != nil {
+			return true, err
 		}
 	case "start_app":
 		nonce, err := a.startApp(ctx, w)
@@ -452,7 +457,7 @@ func (a *Actor) undo(ctx context.Context) error {
 func (a *Actor) undoEffect(ctx context.Context, step string) error {
 	op := a.operation
 	switch step {
-	case "reserve", "rebind", "adopt", "await_join", "report_running", "snapshot", "read_back":
+	case "reserve", "rebind", "adopt", "await_join", "report_running", "snapshot", "read_back", "archive_old":
 		return nil
 	case "create_conversation":
 		if a.app.ID() == "claude-stream-json" {
@@ -505,4 +510,33 @@ func (a *Actor) undoEffect(ctx context.Context, step string) error {
 	default:
 		return fmt.Errorf("step %s has no undo", strings.TrimSpace(step))
 	}
+}
+
+// archiveOld is Clear's step after the rebind (SCALEHOST R-8): where the app
+// archives, it archives the conversation the clear left behind. A failure or
+// timeout is logged and the clear carries on; only the host stopping returns an
+// error, which leaves the step pending to run again.
+func (a *Actor) archiveOld(ctx context.Context, op operationRecord) error {
+	if !slices.Contains(a.app.Static().RemoveOptions, "archive") {
+		return nil
+	}
+	var snapshot struct {
+		Subject teamup.WorkerSubject `json:"subject"`
+	}
+	if err := json.Unmarshal(op.Snapshot, &snapshot); err != nil {
+		return err
+	}
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	err := a.app.ArchiveSession(probe, adapter.Subject{Namespace: snapshot.Subject.Namespace, Value: snapshot.Subject.Value})
+	if err == nil {
+		err = probe.Err()
+	}
+	if parent := ctx.Err(); parent != nil {
+		return parent
+	}
+	if err != nil && a.options.Log != nil {
+		a.options.Log(fmt.Sprintf("Couldn't archive %s's old conversation %s: %v.", a.options.AppName, snapshot.Subject.Value, err))
+	}
+	return nil
 }

@@ -70,7 +70,7 @@ func resolvePendingEffect(ctx context.Context, in pendingEffectInput, app adapte
 		return pendingEffectResolution{}, err
 	}
 	switch in.Step.Step {
-	case "reserve", "set_switch", "snapshot", "delete_record", "adopt", "await_join":
+	case "reserve", "set_switch", "snapshot", "delete_record", "adopt", "await_join", "archive_old":
 		return pendingEffectResolution{Action: pendingNotDone}, nil
 	case "create_conversation":
 		if app != nil && app.ID() == "claude-stream-json" {
