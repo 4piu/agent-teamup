@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
+    "test": "node frontend/tools/run-unit-tests.mjs",
     "test:browser": "playwright test",
     "test:browser:real": "playwright test --config playwright.real.config.ts",
     "test:browser:catalog": "playwright test --config playwright.catalog.config.ts",

@@ -1,7 +1,8 @@
 import {defineConfig} from "vite";
+import {unitTestEnvironment, unitTestExclude, unitTestInclude, unitTestRoot} from "./frontend/tools/unit-suite.mjs";
 
 export default defineConfig({
-  root: "frontend",
+  root: unitTestRoot,
   base: "./",
   build: {
     outDir: "../assets",
@@ -17,7 +18,8 @@ export default defineConfig({
     }
   },
   test: {
-    environment: "node",
-    include: ["**/*.test.ts", "**/*.test.tsx"]
+    environment: unitTestEnvironment,
+    include: unitTestInclude,
+    exclude: unitTestExclude
   }
 });
