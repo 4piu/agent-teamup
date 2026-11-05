@@ -199,3 +199,19 @@ func TestLimitedTurnStartsAtLandingAndNamesRequest(t *testing.T) {
 		t.Fatal("no limited turn")
 	}
 }
+
+// Record timestamps have millisecond precision, so a record written in the
+// same millisecond as a later-resolved turn start belongs to the turn; one
+// from the millisecond before doesn't.
+func TestTranscriptLimitMillisecondBoundary(t *testing.T) {
+	at := func(stamp string) string {
+		return strings.Replace(fiveHourRecord(t), "2026-10-28T11:05:38.680Z", stamp, 1)
+	}
+	since := time.Date(2026, 10, 28, 11, 5, 38, 680_500_000, time.UTC)
+	if found, _ := transcriptLimit(writeTranscript(t, at("2026-10-28T11:05:38.680Z")), since); !found {
+		t.Fatal("a record in the landing's millisecond was excluded")
+	}
+	if found, _ := transcriptLimit(writeTranscript(t, at("2026-10-28T11:05:38.679Z")), since); found {
+		t.Fatal("a record from the previous millisecond was taken for this turn")
+	}
+}
