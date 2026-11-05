@@ -716,7 +716,7 @@ export function App({controller, browserAccess}: AppProps) {
         {/* The draft's reply target as the same quote a posted reply shows:
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
-        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => void showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
+        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
           <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { markDraft(); setReplyTo(undefined); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
@@ -1035,7 +1035,7 @@ const ConversationItem=memo(function ConversationItem({message,previousTime,prev
     {newDay&&<h3 className="day-separator">{day}</h3>}{unread&&<div className="unread-divider">New messages</div>}
     <MessageRow message={message} senderName={messageSenderName(message,s.members)} recipientNames={message.recipient_member_ids.map(id=>memberName(s.members,id)).join(", ")}
       continued={continued} time={formatTime(message.created_at)} fullTime={fullTime(message.created_at)} reply={reply}
-      onShowOriginal={message.reply_to_message_id?()=>void a.original(message.reply_to_message_id!):undefined}
+      onShowOriginal={message.reply_to_message_id?()=>a.original(message.reply_to_message_id!):undefined}
       receipts={<ReadReceipts message={message} memberByID={s.members} showReceipts={s.showReceipts} hideMemberID={s.hideOwn?s.selfID:undefined} lookupPending={id=>!s.members.has(id)&&!s.retained.finished(id)}/>}
       attachments={<AttachmentItems items={message.attachments??[]} controller={s.controller} owner={s.owner}/>}
       reactionController={s.controller} reactionsArchived={archived}

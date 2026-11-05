@@ -10,6 +10,7 @@ import {Badge, Button, OverflowActions, TruncatedText, type MenuItem} from "./ui
 import {isTeamupMail, teamupRefusal} from "./composition";
 import {formatReplyDeadline} from "./reply-deadline";
 import {failureText} from "./failure";
+import {useOpenFailure} from "./open-failure";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
 const foldLines = 12;
@@ -39,7 +40,7 @@ export interface MessageRowProps {
   fullTime: string;
   reply?: ReplyPreview;
   /** Brings the replied-to message into view (loading older history if needed). */
-  onShowOriginal?: () => void;
+  onShowOriginal?: () => unknown;
   receipts: React.ReactNode;
   attachments?: React.ReactNode;
   /** Reaction chips sit after attachments and before the receipt footer. */
@@ -74,7 +75,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
   const bodyID = useId();
   const actionsAnchor = useRef<HTMLDivElement>(null);
   const [regardingGone, setRegardingGone] = useState(false);
-  const [regardingError, setRegardingError] = useState<string>();
+  const regardingOpen = useOpenFailure();
   // On a touch device the actions are one overflow button; its sheet lists them with icons leading (contract UI-2 §1).
   const replyLocked = composeLocked || isTeamupMail(message);
   const refusal = isTeamupMail(message) ? teamupRefusal : undefined;
@@ -141,8 +142,8 @@ export function MessageRow({message, senderName, recipientNames, continued, time
       {expanded ? "Show less" : "Show more"}</Button>}
     {message.regarding_message_id && onOpenRegarding && (regardingGone
       ? <p className="regarding-gone">The original message isn't available.</p>
-      : <><Button variant="ghost" type="button" className="regarding-link" onClick={() => { setRegardingError(undefined); onOpenRegarding(message.regarding_message_id!).then(shown => { if (shown === false) setRegardingGone(true); }, cause => setRegardingError(failureText(cause))); }}>Open the message</Button>
-        {regardingError && <p className="regarding-gone" role="alert">{regardingError}</p>}</>)}
+      : <><Button variant="ghost" type="button" className="regarding-link" onClick={() => regardingOpen.run(async () => { if (await onOpenRegarding(message.regarding_message_id!) === false) setRegardingGone(true); })}>Open the message</Button>
+        {regardingOpen.failed && <p className="regarding-gone">{regardingOpen.retry}</p>}</>)}
     {questions}
     {attachments}
     {/* The end of the message for the Seen tracker; a folded message has none until it is expanded (W5-3). */}
@@ -155,16 +156,18 @@ export function MessageRow({message, senderName, recipientNames, continued, time
 }
 
 /** The quoted start of the message a reply answers, linked to it. */
-export function ReplyQuote({reply, onShowOriginal, label = "Reply to", mentionContext}: {reply: ReplyPreview; onShowOriginal?: () => void; label?: string;mentionContext?:MessageRowProps["mentionContext"]}) {
+export function ReplyQuote({reply, onShowOriginal, label = "Reply to", mentionContext}: {reply: ReplyPreview; onShowOriginal?: () => unknown; label?: string;mentionContext?:MessageRowProps["mentionContext"]}) {
+  const showOriginal = useOpenFailure();
   const text = reply.state === "loading" ? "Loading the original message…"
     : reply.state === "missing" ? "The original message isn't available."
     : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}${reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount === 1 ? "" : "s"}` : ""}`;
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext
-      ? <><Button variant="ghost" type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
+      ? <><Button variant="ghost" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
       : reply.state === "known" && onShowOriginal
-      ? <Button variant="ghost" type="button" className="reply-link" onClick={onShowOriginal}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</Button>
+      ? <Button variant="ghost" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</Button>
       : <p><span className="visually-hidden">{label}: </span><Icon name="reply" />{text}</p>}
+    {showOriginal.failed && <p className="reply-open-failure">{showOriginal.retry}</p>}
   </blockquote>;
 }
 

@@ -1,3 +1,4 @@
+import {useOpenFailure} from "./open-failure";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {Avatar} from "./avatar";
 import {IconButton} from "./icons";
@@ -134,6 +135,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     const channel = snapshot.channels.find((item) => item.id === id);
     return Boolean(channel && (channel.status === "archived" || channel.archived_at));
   };
+  const detailOpen = useOpenFailure();
+  useEffect(() => detailOpen.clear(), [selected?.id]);
   const show = async (message: Message) => {
     setNotice(undefined);
     try { if (await open(message) === false) setNotice("This message isn't available."); }
@@ -155,7 +158,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
         {name(message.sender_member_id)}{asker?.membership === "dismissed" && <span className="question-inactive"> · no longer active</span>}</h3>
       <p className="question-detail-meta"><span># {channelName(message.channel_id) ?? "deleted channel"}</span>
         <Time value={message.created_at} />
-        <Button variant="ghost" type="button" className="question-link" onClick={() => void show(message)}>Open the message</Button></p>
+        <Button variant="ghost" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) setNotice("This message isn't available."); }); }}>Open the message</Button>
+        {detailOpen.failed && <span className="question-open-failure">{detailOpen.retry}</span>}</p>
       {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span><IconButton icon="close" label="Dismiss" onClick={() => setNotice(undefined)} /></p>}
       {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">These questions were deleted with their channel.</p> : <>
         <div className="question-source" tabIndex={0}>{message.mentions?.length?<MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:message.content.text}</div>

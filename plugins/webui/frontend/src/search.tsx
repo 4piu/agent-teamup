@@ -7,8 +7,9 @@ import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
 import {MentionSearchExcerpt} from "./mentions";
 import {unreadFor} from "./composition";
-import {Alert, Badge, Input, ListRow, Time, TruncatedText} from "./ui";
+import {Alert, Badge, Button, Input, ListRow, Time, TruncatedText} from "./ui";
 import {failureText} from "./failure";
+import {openFailureText} from "./open-failure";
 
 /** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
 const typingPause = 250;
@@ -38,6 +39,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [openFailed, setOpenFailed] = useState<Message>();
   // Shown results belong to an earlier query or scope until the new answer
   // arrives: they stay visible (no flashing while typing) but dimmed, and
   // cannot be paged.
@@ -71,7 +73,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     const searchChannel = base ? base.channelID : (scope === "channel" ? channelID : undefined);
     if (!q.trim() || (!base && tooLong)) { latest.current++; setResults(undefined); setStale(false); setError(undefined); setBusy(false); return; }
     const request = ++latest.current;
-    setBusy(true); setError(undefined); setNotice(undefined);
+    setBusy(true); setError(undefined); setNotice(undefined); setOpenFailed(undefined);
     try {
       const page = await controller.searchMessages({q, channelID: searchChannel, before: base?.next});
       if (request !== latest.current) return;
@@ -105,6 +107,12 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
 
   const count = results?.messages.length ?? 0;
   useEffect(() => { if (error) requestAnimationFrame(() => panelRef?.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block:"nearest"})); }, [error, panelRef]);
+  // A result opens in its channel; the dropdown closes only on success, and a failure reads in the status line with Retry (B-3).
+  const openResult = async (message: Message) => {
+    setNotice(undefined); setOpenFailed(undefined);
+    try { if (await open(message) === false) setNotice("This message isn't available."); }
+    catch { setOpenFailed(message); }
+  };
   return <div ref={panelRef as RefObject<HTMLDivElement | null>} className="banner-search" onKeyDown={(event) => {
     if (event.key === "Escape" && expanded) { event.preventDefault(); event.stopPropagation(); close(); inputRef.current?.focus(); }
   }} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
@@ -132,16 +140,12 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
           This channel{channelID ? ` (# ${channelName(channelID)})` : ""}</label>
       </div>
     <p id={statusID} className="field-note" role="status" aria-live="polite">
-      {tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
+      {openFailed ? <>{openFailureText} <Button variant="ghost" type="button" onClick={() => void openResult(openFailed)}>Retry</Button></> : tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
         : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "result" : "results"}`) : ""}
     </p>
     {notice && <p className="notice warning" role="alert">{notice}</p>}
     {results && count > 0 && <ol className="search-results ui-list" data-stale={stale} aria-busy={stale}>
-      {results.messages.map((message) => {const activate=async()=>{
-          setNotice(undefined);
-          try { if (await open(message) === false) setNotice("This message isn't available."); }
-          catch (cause) { setNotice(failureText(cause)); }
-        };const sender=messageSenderName(message, memberByID);
+      {results.messages.map((message) => {const activate=()=>openResult(message);const sender=messageSenderName(message, memberByID);
         const excerpt=message.search_excerpt?.text??message.content.text;
         return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
           meta={<><TruncatedText text={`# ${channelName(message.channel_id)}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
