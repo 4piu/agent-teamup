@@ -89,6 +89,9 @@ func indexOf(lines []string, re *regexp.Regexp, from int) int {
 
 // command is a worker command of the given kind (pause, resume, start, stop, clear).
 func (r *ihRoom) command(member, kind string, args map[string]any) apiResult {
+	if args == nil {
+		args = map[string]any{}
+	}
 	return r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": kind, "args": args, "idempotency_key": "dt-" + kind + "-" + randomHex32()[:12]})
 }
 
