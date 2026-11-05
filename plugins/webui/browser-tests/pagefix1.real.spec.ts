@@ -367,7 +367,7 @@ for (const view of ['For you', 'Mentions', 'Questions', 'Open the reply'])
             await expect.poll(() => faults, 'the requested read actually faulted').toBeGreaterThan(0);
             // BASEFIXPAGE G-4 supersedes F-7's row-local 404: the row leaves
             // the list and the existing list alert carries the same exact text.
-            const notice = view === 'For you' ? (status === 404 ? page.locator('.for-you') : page.locator('.for-you .search-result').filter({ hasText: 'PAGEFIX1 target' })) : view === 'Mentions' ? (status === 404 ? page.locator('.mentions-view') : page.locator('.mentions-view .search-result').filter({ hasText: 'PAGEFIX1 mention' })) : view === 'Open the reply' ? page.locator('.questions-view .question-outcome') : page.locator('.questions-view');
+            const notice = view === 'For you' ? (status === 404 ? page.locator('.for-you').getByRole('alert') : page.locator('.for-you .search-result').filter({ hasText: 'PAGEFIX1 target' })) : view === 'Mentions' ? (status === 404 ? page.locator('.mentions-view').getByRole('alert') : page.locator('.mentions-view .search-result').filter({ hasText: 'PAGEFIX1 mention' })) : view === 'Open the reply' ? page.locator('.questions-view .question-outcome') : page.locator('.questions-view');
             if (status === 500) {
                 await expect(notice.getByText("Couldn't open the message.", { exact: true })).toBeVisible();
                 const readsBeforeRetry = targetReads;
