@@ -3,6 +3,7 @@
 package followup
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"os/exec"
@@ -111,6 +112,24 @@ func TestSCALEHOSTA8ClearKeepsOtherAppsConversations(t *testing.T) {
 		}
 		old := subject(member)
 		owned[old] = true
+		// A Claude worker's Create runs no turn, so no conversation file exists yet:
+		// give the old conversation one real turn, and wait for it to end, so there is
+		// something to open after the clear.
+		msg := r.f.post(r.f.sender(), r.f.channelID(r.f.operator()), member, "Reply with the single word OK.", nil)
+		r.f.waitFor(180*time.Second, func() bool { return landSeen(r.f, msg.ID, member) }, "the worker takes the message into a turn")
+		r.f.waitFor(180*time.Second, func() bool {
+			matches, _ := filepath.Glob(filepath.Join(configDir, "projects", "*", old+".jsonl"))
+			return len(matches) > 0
+		}, "the old conversation's transcript on disk")
+		r.f.waitFor(180*time.Second, func() bool {
+			res := r.f.do(http.MethodGet, "/v1/members/"+member, r.f.operator(), nil)
+			var m struct {
+				Worker struct {
+					Sub *string `json:"sub_state"`
+				} `json:"worker"`
+			}
+			return res.Status == http.StatusOK && json.Unmarshal(res.Body, &m) == nil && m.Worker.Sub != nil && *m.Worker.Sub == "idle"
+		}, "the worker idle after its turn")
 		if c := r.run(member, "clear", nil, 200*time.Second); c.State != "done" {
 			t.Fatal(c)
 		}
