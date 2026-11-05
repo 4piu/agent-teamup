@@ -166,9 +166,15 @@ func (r *bdRoom) deleting() bool { return r.deletions() > 0 }
 func (r *bdRoom) delete(t *testing.T) (apiResult, time.Duration) {
 	t.Helper()
 	var ch struct {
+		Channel struct {
+			Revision int64 `json:"revision"`
+		} `json:"channel"`
 		Revision int64 `json:"revision"`
 	}
 	r.f.do(http.MethodGet, "/v1/channels/"+r.big, r.operator, nil).decode(t, &ch)
+	if ch.Channel.Revision != 0 {
+		ch.Revision = ch.Channel.Revision
+	}
 	start := time.Now()
 	res := r.f.do(http.MethodPost, "/v1/channels/"+r.big+":delete", r.operator, map[string]any{"expected_revision": ch.Revision})
 	return res, time.Since(start)
