@@ -60,7 +60,18 @@ func bdTopUp(t *testing.T, f *fixture, info rsInfo) (bigMsg, mail string, attIDs
 	if _, err := db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
 		t.Fatal(err)
 	}
-	big, other := info.Channels[0], info.Channels[1]
+	// The template's 100 000-message channel is the global one, which can't be
+	// deleted: swap its messages with those of the last channel, so that the
+	// last channel holds the 100 000 and the global one the 10 000.
+	global, big, other := info.Channels[0], info.Channels[9], info.Channels[1]
+	for _, q := range []string{
+		`UPDATE messages SET channel_id=CASE channel_id WHEN ? THEN ? ELSE ? END WHERE channel_id IN (?,?)`,
+		`UPDATE message_receipts SET channel_id=CASE channel_id WHEN ? THEN ? ELSE ? END WHERE channel_id IN (?,?)`,
+	} {
+		if _, err := db.Exec(q, global, big, global, global, big); err != nil {
+			t.Fatalf("fixture precondition: swap the channels' messages: %v", err)
+		}
+	}
 	type row struct {
 		id  string
 		seq int64
@@ -135,7 +146,7 @@ func bdTopUp(t *testing.T, f *fixture, info rsInfo) (bigMsg, mail string, attIDs
 func bdNewRoom(t *testing.T) *bdRoom {
 	t.Helper()
 	f, info := rsRoom(t)
-	r := &bdRoom{f: f, info: info, big: info.Channels[0], other: info.Channels[1]}
+	r := &bdRoom{f: f, info: info, big: info.Channels[9], other: info.Channels[1]}
 	r.bigMsg, r.mail, r.attIDs = bdTopUp(t, f, info)
 	f.up()
 	r.operator = f.operator()
@@ -287,7 +298,7 @@ func TestBDA1BigDeleteDoesNotStopTheRoom(t *testing.T) {
 	t.Logf("A-1: the delete answered %d in %s", res.Status, answered.Round(time.Millisecond))
 	deleteAt := time.Now().Add(-answered)
 	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), `"deleted"`) {
-		t.Errorf("the delete answered %d %s, want 200 {\"deleted\": true}", res.Status, res.Body)
+		t.Fatalf("the delete answered %d %s, want 200 {\"deleted\": true}", res.Status, res.Body)
 	}
 	if answered > time.Second {
 		t.Errorf("the delete took %s to answer, want within 1 s", answered)
