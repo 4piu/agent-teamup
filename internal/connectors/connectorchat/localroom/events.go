@@ -223,8 +223,8 @@ func (room *Room) observeLiveSnapshot(source session, event serverEvent) error {
 	}()
 	var snapshot struct {
 		Members     []connectorchat.Member `json:"members"`
-		CursorReset bool                   `json:"cursor_reset"`
-		Cursor      *int64                 `json:"cursor"`
+		CursorReset *bool                  `json:"cursor_reset"`
+		Cursor      json.RawMessage        `json:"cursor"`
 	}
 	if err := json.Unmarshal([]byte(event.data), &snapshot); err != nil {
 		return fmt.Errorf("decode Teamup live snapshot: %w", err)
@@ -233,10 +233,18 @@ func (room *Room) observeLiveSnapshot(source session, event serverEvent) error {
 	if err != nil || parsed < 0 || strconv.FormatInt(parsed, 10) != event.id {
 		return errors.New("Teamup live snapshot has an invalid cursor")
 	}
-	if snapshot.CursorReset != (snapshot.Cursor != nil) || (snapshot.Cursor != nil && *snapshot.Cursor != parsed) {
+	if snapshot.CursorReset == nil {
+		return errors.New("Teamup live snapshot has no reset flag")
+	}
+	if *snapshot.CursorReset {
+		var cursor int64
+		if err := json.Unmarshal(snapshot.Cursor, &cursor); err != nil || cursor != parsed || string(snapshot.Cursor) == "null" {
+			return errors.New("Teamup live snapshot has an invalid reset cursor")
+		}
+	} else if snapshot.Cursor != nil {
 		return errors.New("Teamup live snapshot has an invalid reset cursor")
 	}
-	reset = snapshot.CursorReset
+	reset = *snapshot.CursorReset
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	if room.session.generation != source.generation {
