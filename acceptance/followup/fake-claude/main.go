@@ -132,6 +132,8 @@ func main() {
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 1<<16), 1<<20)
+	st := &turns{records: records, session: session, wake: make(chan struct{}, 1)}
+	go st.run()
 	for scanner.Scan() {
 		var frame struct {
 			Type      string          `json:"type"`
@@ -152,6 +154,10 @@ func main() {
 				} `json:"settings"`
 			}
 			_ = json.Unmarshal(frame.Request, &req)
+			if req.Subtype == "interrupt" {
+				st.interrupt(frame.RequestID)
+				continue
+			}
 			var resp any
 			switch req.Subtype {
 			case "list_models":
@@ -181,35 +187,177 @@ func main() {
 		case "user":
 			// Each landed user frame, whole, for a case to read byte for byte.
 			_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("user-%d.json", time.Now().UnixNano())), append([]byte(nil), scanner.Bytes()...), 0o600)
-			// LINKLOST A-2: while records/hold exists the app has accepted the frame
-			// but hasn't taken it into a turn (the host's landing stays queued).
-			for {
-				if _, err := os.Stat(filepath.Join(records, "hold")); err != nil {
-					break
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
-			// Claude says it took the prompt into a turn (the host's Seen evidence, SEEN-1).
-			emit(map[string]any{"type": "command_lifecycle", "state": "started", "command_uuid": frame.UUID, "session_id": session})
-			// A frame carrying (BUSY<n>) keeps the turn open for n seconds, then
-			// records that the turn finished (records/turn-done-<n>.json); the model
-			// makes no Teamup call meanwhile (LINKLOST A-3, IDLEHOLD A-3).
-			if m := busyRE.FindStringSubmatch(scanner.Text()); m != nil {
-				seconds, _ := strconv.Atoi(m[1])
-				time.Sleep(time.Duration(seconds) * time.Second)
-				_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("turn-done-%d.json", time.Now().UnixNano())), []byte(`{"turn":"BUSY`+m[1]+`"}`), 0o600)
-			}
-			// IDLEHOLD A-4: a frame carrying (AUTHFAIL) ends the turn with the native
-			// authentication failure the host classifies as needs_you (D-R24).
-			if strings.Contains(scanner.Text(), "(AUTHFAIL)") {
-				emit(map[string]any{"type": "assistant", "session_id": session, "error": "authentication_failed", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "Please run /login"}}}})
-				emit(map[string]any{"type": "result", "subtype": "error", "is_error": true, "result": "Please run /login", "session_id": session, "user_message_uuid": frame.UUID})
-				continue
-			}
-			emit(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
-			emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": session, "user_message_uuid": frame.UUID})
+			st.add(frame.UUID, scanner.Text())
 		}
 	}
+	// End of input: like the app before this fake handled interrupts, finish the
+	// landed frames first (a held frame keeps the process until it is killed).
+	for !st.idle() {
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func (t *turns) idle() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.running == nil && len(t.pending) == 0
+}
+
+// turns runs landed user frames one at a time, and answers an interrupt request
+// while a turn is open, as Claude Code does (CLAUDESTOP F-STOP record: the
+// control answer carries still_queued, the stopped turn ends with a result
+// error_during_execution and a cancelled command_lifecycle, queued frames
+// start next).
+type turns struct {
+	records, session string
+	mu               sync.Mutex
+	pending          []landed      // landed, not yet started
+	running          *landed       // the open turn
+	cancel           chan struct{} // closed by an interrupt that stops the open turn
+	wake             chan struct{}
+	interrupts       int
+}
+
+type landed struct{ uuid, text string }
+
+func (t *turns) add(uuid, text string) {
+	t.mu.Lock()
+	t.pending = append(t.pending, landed{uuid, text})
+	t.mu.Unlock()
+	select {
+	case t.wake <- struct{}{}:
+	default:
+	}
+}
+
+// interrupt answers an interrupt control request by records/interrupt-mode:
+// "success" (default), "error:<message>" or "silent" (no answer, nothing stops).
+func (t *turns) interrupt(requestID string) {
+	mode := "success"
+	if raw, err := os.ReadFile(filepath.Join(t.records, "interrupt-mode")); err == nil {
+		mode = strings.TrimSpace(string(raw))
+	}
+	t.mu.Lock()
+	t.interrupts++
+	n := t.interrupts
+	queued := []string{}
+	for _, p := range t.pending {
+		queued = append(queued, p.uuid)
+	}
+	running := t.running != nil
+	_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("interrupt-%d.json", n)), []byte(fmt.Sprintf(`{"mode":%q,"running":%v,"still_queued":%s}`, mode, running, mustJSON(queued))), 0o600)
+	switch {
+	case mode == "silent":
+	case strings.HasPrefix(mode, "error:"):
+		emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "error", "request_id": requestID, "error": strings.TrimPrefix(mode, "error:")}})
+	default:
+		emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": requestID, "response": map[string]any{"still_queued": queued}}})
+		if running && t.cancel != nil {
+			close(t.cancel)
+			t.cancel = nil
+		}
+	}
+	t.mu.Unlock()
+}
+
+func mustJSON(v any) string {
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+func (t *turns) run() {
+	for {
+		t.mu.Lock()
+		if len(t.pending) == 0 {
+			t.mu.Unlock()
+			<-t.wake
+			continue
+		}
+		next := t.pending[0]
+		t.mu.Unlock()
+		// LINKLOST A-2: while records/hold exists the app has accepted the frame
+		// but hasn't taken it into a turn (the host's landing stays queued).
+		for {
+			if _, err := os.Stat(filepath.Join(t.records, "hold")); err != nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if strings.Contains(next.text, "(QUEUED)") {
+			t.native()
+		}
+		t.mu.Lock()
+		t.pending = t.pending[1:]
+		cancel := make(chan struct{})
+		t.running, t.cancel = &next, cancel
+		t.mu.Unlock()
+		t.turn(next, cancel)
+		t.mu.Lock()
+		t.running, t.cancel = nil, nil
+		t.mu.Unlock()
+	}
+}
+
+// native is a turn the app runs on its own, not for a landed frame (Claude Code
+// does so after a background task ends; F-STOP record): it stays open for ten
+// minutes or until an interrupt, and ends with a result that names no user
+// frame. A frame carrying (QUEUED) waits behind it, so it is still queued when an
+// interrupt arrives (CLAUDESTOP C-4).
+func (t *turns) native() {
+	cancel := make(chan struct{})
+	t.mu.Lock()
+	t.running, t.cancel = &landed{}, cancel
+	t.mu.Unlock()
+	select {
+	case <-time.After(600 * time.Second):
+	case <-cancel:
+		emit(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_streaming", "session_id": t.session})
+	}
+	t.mu.Lock()
+	t.running, t.cancel = nil, nil
+	t.mu.Unlock()
+}
+
+func (t *turns) turn(f landed, cancel chan struct{}) {
+	// Claude says it took the prompt into a turn (the host's Seen evidence, SEEN-1).
+	emit(map[string]any{"type": "command_lifecycle", "state": "started", "command_uuid": f.uuid, "session_id": t.session})
+	// A frame carrying (BUSY<n>) keeps the turn open for n seconds, then
+	// records that the turn finished (records/turn-done-<n>.json); the model
+	// makes no Teamup call meanwhile (LINKLOST A-3, IDLEHOLD A-3). (LONG) is a
+	// turn that stays open for ten minutes, which only an interrupt ends; the
+	// marker (TOOLS) makes a stopped turn end aborted_tools, not aborted_streaming
+	// (CLAUDESTOP).
+	seconds := 0
+	if m := busyRE.FindStringSubmatch(f.text); m != nil {
+		seconds, _ = strconv.Atoi(m[1])
+	}
+	if strings.Contains(f.text, "(LONG)") {
+		seconds = 600
+	}
+	if seconds > 0 {
+		select {
+		case <-time.After(time.Duration(seconds) * time.Second):
+			_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("turn-done-%d.json", time.Now().UnixNano())), []byte(fmt.Sprintf(`{"turn":"BUSY%d"}`, seconds)), 0o600)
+		case <-cancel:
+			reason := "aborted_streaming"
+			if strings.Contains(f.text, "(TOOLS)") {
+				reason = "aborted_tools"
+			}
+			_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("turn-cancelled-%d.json", time.Now().UnixNano())), []byte(fmt.Sprintf(`{"uuid":%q,"terminal_reason":%q}`, f.uuid, reason)), 0o600)
+			emit(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": reason, "session_id": t.session, "user_message_uuid": f.uuid})
+			emit(map[string]any{"type": "command_lifecycle", "state": "cancelled", "command_uuid": f.uuid, "session_id": t.session})
+			return
+		}
+	}
+	// IDLEHOLD A-4: a frame carrying (AUTHFAIL) ends the turn with the native
+	// authentication failure the host classifies as needs_you (D-R24).
+	if strings.Contains(f.text, "(AUTHFAIL)") {
+		emit(map[string]any{"type": "assistant", "session_id": t.session, "error": "authentication_failed", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "Please run /login"}}}})
+		emit(map[string]any{"type": "result", "subtype": "error", "is_error": true, "result": "Please run /login", "session_id": t.session, "user_message_uuid": f.uuid})
+		return
+	}
+	emit(map[string]any{"type": "assistant", "session_id": t.session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
+	emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": t.session, "user_message_uuid": f.uuid})
 }
 
 // serveCalls lets a test call a tool of this app's MCP server the way the model
