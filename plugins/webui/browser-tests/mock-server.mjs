@@ -162,7 +162,7 @@ function publishSnapshot(value, notify = true) {
   for (const response of roomStreams) {
     if (response.destroyed || response.writableEnded) { roomStreams.delete(response); continue; }
     for (const member of changed) response.write(`event: live.member\ndata: ${JSON.stringify(member)}\n\n`);
-    response.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence})}\n\n`);
+    response.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "channel.updated"})}\n\n`);
   }
 }
 
@@ -573,7 +573,10 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if ((pagepaths && path.startsWith("/api/")) || request.method === "GET" && (path === "/api/v1/messages" || path.startsWith("/api/v1/messages/") || path.endsWith("/inbox") || path === "/api/v1/events")) traceRead(request, response, url, path);
   // The new unread route is part of the frozen ROOMSCALE interface. This
   // test-only reply models the frozen interface until the proxy lands it.
-  if(request.method === 'GET' && path==='/api/v1/members/human_self/unread')return json(response,unreadSummary(history,snapshot.through_sequence));
+  if(request.method === 'GET' && path==='/api/v1/members/human_self/unread') {
+    readLog.push({path, query: url.search, at: Date.now()});
+    return json(response,unreadSummary(history,snapshot.through_sequence));
+  }
   // Like the real proxy: a route the browser may not reach is refused before anything answers it.
   if (path.startsWith("/api/") && !browserRouteAllowed(request.method, path.slice("/api".length))) { response.writeHead(404, {...securityHeaders, "content-type": "text/plain; charset=utf-8"}); return response.end("route is not available to the browser\n"); }
   if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");
@@ -769,7 +772,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     const limit = Math.min(Number(url.searchParams.get("limit") ?? 50), 100);
     const all = history.filter((message) => message.question_batch?.answerer_member_id === "human_self" && message.question_batch.state === state)
       .sort((left, right) => left.accepted_sequence - right.accepted_sequence);
-    if(pagepaths && state!=='open' && url.searchParams.has('before_sequence')) {
+    if(state!=='open' && url.searchParams.has('before_sequence')) {
       const before=Number(url.searchParams.get('before_sequence')),items=all.filter(m=>m.accepted_sequence<before).reverse(),page=items.slice(0,limit);
       return json(response,{items:page,next_before_sequence:page.at(-1)?.accepted_sequence??before,has_more:items.length>page.length,total:null});
     }
@@ -1015,12 +1018,12 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (suffix === "/instructions") {
       const instruction = {channel_id: id, text: input.text, revision: input.expected_revision + 1, author_role: "operator", author_member_id: "human_self", updated_at: now};
       publishSnapshot({...snapshot, through_sequence, instructions: [...snapshot.instructions.filter((item) => item.channel_id !== id), instruction]});
-      return json(response, {instruction});
+      return json(response, instruction);
     }
     const changed = suffix === ":archive" ? {...channel, status: "archived", archived_at: now, revision: channel.revision + 1}
       : {...channel, name: input.name, description: input.description, revision: channel.revision + 1};
     publishSnapshot({...snapshot, through_sequence, channels: snapshot.channels.map((item) => item.id === id ? changed : item)});
-    return json(response, {channel: changed});
+    return json(response, changed);
   }
   response.writeHead(404, securityHeaders); response.end();
 }).listen(port, "127.0.0.1");
