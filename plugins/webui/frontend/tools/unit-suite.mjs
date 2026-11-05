@@ -5,7 +5,7 @@
 // two can never drift apart.
 
 import {existsSync, readdirSync, readFileSync} from "node:fs";
-import {join, relative, sep} from "node:path";
+import {extname, join, relative, sep} from "node:path";
 
 // vitest's own default exclude, pinned here so that "every test file found"
 // means exactly the files vitest runs.
@@ -61,9 +61,7 @@ function globToRegExp(pattern) {
 const includePatterns = unitTestInclude.map(globToRegExp);
 const excludePatterns = unitTestExclude.map(globToRegExp);
 
-// Every test file the suite's settings select, as absolute paths, sorted.
-export function findUnitTestFiles(pkgRoot) {
-  const root = join(pkgRoot, unitTestRoot);
+function walkFiles(root, keep) {
   const files = [];
   const walk = (dir) => {
     for (const entry of readdirSync(dir, {withFileTypes: true})) {
@@ -72,9 +70,7 @@ export function findUnitTestFiles(pkgRoot) {
         walk(full);
       } else if (entry.isFile()) {
         const path = relative(root, full).split(sep).join("/");
-        if (includePatterns.some((pattern) => pattern.test(path)) && !excludePatterns.some((pattern) => pattern.test(path))) {
-          files.push(full);
-        }
+        if (!excludePatterns.some((pattern) => pattern.test(path)) && keep(path)) files.push(full);
       }
     }
   };
@@ -82,20 +78,63 @@ export function findUnitTestFiles(pkgRoot) {
   return files.sort();
 }
 
+// Every test file the suite's settings select, as absolute paths, sorted.
+export function findUnitTestFiles(pkgRoot) {
+  return walkFiles(join(pkgRoot, unitTestRoot), (path) => includePatterns.some((pattern) => pattern.test(path)));
+}
+
+// Every code file the suite can load at run time — the test files plus the
+// app and tool code they import — as absolute paths, sorted. Declaration
+// files are left out: nothing imports them at run time.
+const codeExtensions = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
+const declarationPattern = /\.d\.[cm]?ts$/;
+
+function findSuiteCodeFiles(pkgRoot) {
+  return walkFiles(join(pkgRoot, unitTestRoot), (path) => codeExtensions.has(extname(path)) && !declarationPattern.test(path));
+}
+
+// The packages those files import by bare module specifier, sorted: what must
+// be in node_modules for the suite to load at all.
+function importedPackages(files) {
+  const packages = new Set();
+  const imports = [
+    /\bfrom\s*["']([^"']+)["']/g,
+    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+    /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
+    /\bimport\s+["']([^"']+)["']/g,
+  ];
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    for (const pattern of imports) {
+      for (const match of source.matchAll(pattern)) {
+        const specifier = match[1];
+        if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("#") || specifier.startsWith("node:")) continue;
+        const parts = specifier.split("/");
+        packages.add(specifier.startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0]);
+      }
+    }
+  }
+  return [...packages].sort();
+}
+
 // UNITLOUD L-1: the name of the first suite dependency that is not installed,
-// or null when everything is in place. The runner itself first, then every
-// environment some test file asks for (at least jsdom today).
-export function missingUnitTestDependency(pkgRoot, testFiles) {
+// or null when everything is in place: the runner itself, then every
+// environment some test file asks for (at least jsdom today), then every
+// package the suite's code imports (react, react-dom, ...).
+export function missingUnitTestDependency(pkgRoot) {
   const installed = (name) => existsSync(join(pkgRoot, "node_modules", name));
   if (!installed("vitest")) return "vitest";
   const environments = new Set([unitTestEnvironment]);
-  for (const file of testFiles) {
-    const asked = readFileSync(file, "utf8").match(/@vitest-environment\s+([^\s*]+)/);
+  for (const file of findUnitTestFiles(pkgRoot)) {
+    const asked = readFileSync(file, "utf8").match(/@vitest-environment\s+([A-Za-z0-9._-]+)/);
     if (asked) environments.add(asked[1]);
   }
-  for (const environment of environments) {
+  for (const environment of [...environments].sort()) {
     if (environment === "node") continue;
     const name = environmentPackages[environment] ?? `vitest-environment-${environment}`;
+    if (!installed(name)) return name;
+  }
+  for (const name of importedPackages(findSuiteCodeFiles(pkgRoot))) {
     if (!installed(name)) return name;
   }
   return null;
