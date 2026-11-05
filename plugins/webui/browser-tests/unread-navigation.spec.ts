@@ -85,6 +85,9 @@ test("ordinary entry stays at latest; badge reveals an older exact boundary desp
   expect(await page.locator(".composer-reply").textContent()).toBe(reply);
   expect(await page.locator(".recipient-chips").textContent()).toBe(recipients);
   await settleSeen(page);
+  await channels(page);
+  await page.locator(".channel-button").filter({hasText: "# ops"}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("# ops");
   await (await badge(page)).click();
   await expect(article(page, "unread_60")).toBeFocused();
   await expect(article(page, "unread_60")).toBeInViewport();
@@ -229,6 +232,9 @@ test("an arrival during held paging cannot erase the captured boundary even when
     await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
     await exactRows(1, 23, false);
     await settleSeen(page);
+    await channels(page);
+    await page.locator(".channel-button").filter({hasText: "# ops"}).click();
+    await expect(page.locator("#messages-heading")).toHaveText("# ops");
     await (await badge(page)).click();
     await expect(article(page, "unread_60")).toBeFocused();
     await expect(article(page, "unread_60")).toBeInViewport();
@@ -258,6 +264,54 @@ test("an initial channel transport failure retries explicitly without reporting 
   await page.getByRole("button", {name: "Retry unread navigation", exact: true}).click();
   await expect(article(page)).toBeFocused();
   await expect(page.locator("#messages-heading")).toHaveText("# ops");
+});
+
+test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repeats the whole open", async ({page, request}) => {
+  const target = "a4b_ops_140";
+  const history = [
+    ...Array.from({length: 80}, (_, i) => message(i + 1, [3, 60].includes(i + 1))),
+    ...Array.from({length: 80}, (_, i) => ({...message(101 + i, i === 39, "chn_ops"), id: `a4b_ops_${101 + i}`}))
+  ];
+  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: history.filter(m => m.read_state.some(r => r.seen_at === null)),
+    has_more: false, next_after_sequence: 180, unseen_total: 3, unseen_urgent: 0}}});
+  await page.reload();
+  await expect(page.locator("#messages-heading")).toHaveText("# global");
+  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(40);
+  const ids = () => page.locator("#message-scroller li[data-message-id]").evaluateAll(rows => rows.map(row => row.getAttribute("data-message-id")));
+  const original = await ids();
+  let fail = true, targetReads = 0, olderReads = 0, newerReads = 0;
+  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${target}`), route => {
+    targetReads++; return route.continue();
+  });
+  await page.route(messagesURL, route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get("channel_id") !== "chn_ops" || query.get("limit") !== "20") return route.continue();
+    if (query.get("after_sequence") === "140") newerReads++;
+    if (query.get("at_or_before_sequence") === "140") {
+      olderReads++;
+      if (fail) return route.fulfill({status: 500, json: {error: {code: "unavailable"}}});
+    }
+    return route.continue();
+  });
+  await (await badge(page, "ops")).click();
+  const error = page.getByRole("alert").filter({hasText: "Couldn't load unread message."});
+  const retry = page.getByRole("button", {name: "Retry unread navigation", exact: true});
+  await expect(error).toBeVisible(); await expect(error).toHaveCount(1);
+  await expect(retry).toBeVisible();
+  await expect(page.getByRole("button", {name: "Dismiss unread navigation error", exact: true})).toBeVisible();
+  await expect(page.locator("#messages-heading")).toHaveText("# global");
+  expect(await ids()).toEqual(original);
+  await expect(row(page, target)).toHaveCount(0);
+  await expect.poll(() => ({targetReads, olderReads, newerReads})).toEqual({targetReads: 1, olderReads: 1, newerReads: 1});
+  fail = false;
+  await retry.click();
+  await expect(page.locator("#messages-heading")).toHaveText("# ops");
+  await expect(article(page, target)).toBeFocused();
+  await expect(article(page, target)).toBeInViewport();
+  const box = (await article(page, target).boundingBox())!, viewport = (await page.locator("#message-scroller").boundingBox())!;
+  expect(Math.abs(box.y + box.height / 2 - viewport.y - viewport.height / 2)).toBeLessThan(4);
+  expect({targetReads, olderReads, newerReads}).toEqual({targetReads: 2, olderReads: 2, newerReads: 2});
+  await expect(error).toHaveCount(0); await expect(retry).toHaveCount(0);
 });
 
 test("paging failure retains an explicit retry without automatic loops and succeeds at the same target", async ({page}) => {
@@ -398,6 +452,7 @@ for (const theme of ["light", "dark"]) {
     await expect(page.getByRole("alert")).toHaveCount(0);
     const scroller = page.locator("#message-scroller");
     await scroller.evaluate(element => { element.scrollTop = 0; });
+    await page.getByRole("button", {name: "Load older messages", exact: true}).click();
     const historyRetry = page.getByRole("button", {name: "Retry", exact: true});
     await expect(historyRetry).toBeVisible();
     await expect.poll(() => historyAttempts).toBe(1);
@@ -439,6 +494,7 @@ for (const theme of ["light", "dark"]) {
     const unreadRetry = page.getByRole("button", {name: "Retry unread navigation", exact: true});
     await expect(unreadRetry).toBeVisible();
     await page.locator("#message-scroller").evaluate(element => { element.scrollTop = 0; });
+    await page.getByRole("button", {name: "Load older messages", exact: true}).click();
     const historyRetry = page.getByRole("button", {name: "Retry", exact: true});
     await historyRetry.click();
     await request.post(`${mock}/test/core-down`);

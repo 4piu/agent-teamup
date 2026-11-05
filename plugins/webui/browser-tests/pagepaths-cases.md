@@ -1,5 +1,15 @@
 # PAGEPATHS / JUMPTO tester case list
 
+2026-11-05: owner ruling 78ae086 adds JUMPTO A-4b: a cross-channel
+unread badge open fails its older-page read, retains the current channel and
+window with the failure/Retry there, then Retry repeats the whole open and
+centres/focuses the target. A-10 methods start a new channel-entry episode
+before reaching the next unread and explicitly load older before history
+Retry. Existing assertions are retained. Run the 14 prior failures plus A-4b
+once per viewport where selected, using isolated shards with separate ports,
+homes and output; one worker per shard, retries zero. The mutable mock is
+exclusive within each shard. This bounded run has 16 project/file/title keys.
+
 2026-11-05: A-10 uses Alice’s b2cf4e8 ruling: shared mock events and write
 responses match the core; Answered supports before_sequence in every mode.
 Unread fault/delay controls target /unread; counts and first targets derive
@@ -45,6 +55,7 @@ The PAGEPATHS volume fixture has 100000 + 9×10000 messages, 50000 unread,
 | A-2 | From oldest target, three newer pages have ordered contiguous IDs, no duplicates; latest jump and arrival shown. |
 | A-3 | Unread2000back centred/focused≤2s; hold Seen admission at the network seam to observe badge unchanged until Seen. |
 | A-4 | Target404 and older-page500: visible error and unchanged window. |
+| A-4b | unread-navigation.spec `JUMPTO A-4b:` ×desktop/phone: from global, fail ops around older read with 500; global rows unchanged, error/Retry on global; Retry re-reads target and both pages, ops target centred/focused. |
 | A-5 | Already-shown target revealed with no room GET. |
 | A-6 | Reviewed batch: existing attachments/search/for-you/unread-navigation and pagescale A3–5 +shipping asset equality. Existing MB8 wording follows B1. |
 | A-7 | Owner old-attachment Show message, install smoke, not gate. |
