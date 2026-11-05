@@ -21,19 +21,18 @@ function record(info:any,name:string,value:unknown){return info.attach(name,{bod
 test('ONESTREAM A-1 four real desktop tabs receive; fifth waits and takes a released slot',async({context,page,room,agent},info)=>{
  test.skip(info.project.name!=='desktop','desktop journey');test.setTimeout(60000);
  const pages=[page];const logs=[traffic(page)];
+ const session=await context.newCDPSession(page);const protocols:string[]=[];session.on('Network.responseReceived',event=>protocols.push(event.response.protocol));await session.send('Network.enable');
+ const firstSnapshot=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/api/v1/snapshot'));
  try{
   await pairFromTerminal(page,room.launchURL,()=>room.browserOutput,'ONESTREAM primary');await ready(page);
-  const url=page.url();
+  const url=page.url();const response=await firstSnapshot;const snapshot=await response.json();
   for(let index=1;index<4;index++){
    const tab=await context.newPage();pages.push(tab);logs.push(traffic(tab));
    await tab.goto(url,{waitUntil:'domcontentloaded',timeout:10000});await ready(tab);
   }
-  // The native browser connection pool is shared by all tabs of this context.
-  // Record the wire protocol rather than assuming a browser mock has its cap.
-  const session=await context.newCDPSession(page);const protocols:string[]=[];session.on('Network.responseReceived',event=>protocols.push(event.response.protocol));await session.send('Network.enable');
-  const protocol=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/api/v1/snapshot'));
-  await page.reload({waitUntil:'domcontentloaded'});await ready(page);const response=await protocol;
-  expect(protocols).toContain('http/1.1');const snapshot=await response.json();const human=snapshot.members.find((m:any)=>m.kind==='human');const channel=snapshot.channels.find((c:any)=>c.global);
+  // Native protocol is observed from the initial navigation, without an
+  // unrelated reload that would mix old/new document request lifetimes.
+  expect(protocols).toContain('http/1.1');const human=snapshot.members.find((m:any)=>m.kind==='human');const channel=snapshot.channels.find((c:any)=>c.global);
   expect(human).toBeTruthy();expect(channel).toBeTruthy();
   const fifth=await context.newPage();pages.push(fifth);logs.push(traffic(fifth));await fifth.goto(url,{waitUntil:'domcontentloaded',timeout:10000});
   const overlay=fifth.getByRole('status').filter({hasText:waiting});await expect(overlay).toBeVisible();
