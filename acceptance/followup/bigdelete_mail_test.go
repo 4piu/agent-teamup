@@ -76,7 +76,11 @@ func TestBDA6PausedMailReadsNothing(t *testing.T) {
 		t.Errorf("while mail was paused %d landings reached the app, want 0", n)
 	}
 
-	baseSummary = proxy.count(summary)
+	// From here the connector's own periodic fetch is out of the way (the
+	// longest interval), so the reads counted are those the resume causes.
+	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "600000")
+	time.Sleep(3 * time.Second)
+	baseSummary = proxy.finished(summary)
 	command("resume")
 	c.waitLanding(t, 1, 30*time.Second)
 	time.Sleep(5 * time.Second)
