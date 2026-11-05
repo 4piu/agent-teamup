@@ -774,6 +774,9 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	a.prompt = plan.Prompt
 	a.promptUrgent = a.summary.Urgent.Count > 0
 	a.save(ctx, r, "submit")
+	if a.pending != nil {
+		a.holdSaving(now)
+	}
 }
 
 func deliveryDue(s connectorchat.LandingSummary, cfg settings.Settings, now time.Time) (time.Time, error) {
@@ -907,7 +910,9 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 	a.publishDeliveryDiagnostics()
 	if action == "submit" {
 		a.needsSubmission = true
-		a.native(ctx, false, a.prompt)
+		if reason := a.native(ctx, false, a.prompt); reason != "" {
+			a.hold(reason)
+		}
 	}
 	if action == "seen" {
 		a.reportSeen(ctx)

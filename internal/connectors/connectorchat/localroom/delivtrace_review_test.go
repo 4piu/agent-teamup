@@ -98,3 +98,58 @@ func reviewerTraceHasPrefix(lines []string, prefix string) bool {
 	}
 	return false
 }
+
+func TestReviewerDelivtraceFreshSaveFailureNamesHold(t *testing.T) {
+	f := newActorFixture(t)
+	lines := f.traced()
+	f.backend.saveStatus = 500
+	f.add("urgent", 40)
+	f.pump()
+	if f.actor.pending == nil || f.port.submissions != 0 {
+		t.Fatalf("expected a failed save before handover")
+	}
+	if !reviewerTraceHasPrefix(*lines, "held: saving the delivery record, retry at ") {
+		t.Fatalf("first failed-save step ended without a hold: %q", *lines)
+	}
+}
+
+func TestReviewerDelivtraceReadErrorPrivacy(t *testing.T) {
+	f := newActorFixture(t)
+	lines := f.traced()
+	base := f.room.session.client.Transport
+	f.room.session.client.Transport = reviewerTraceTransport(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/messages") {
+			return nil, errors.New("provider /outside/project/private: token=PRIVATE_SENTINEL\nforged trace row")
+		}
+		return base.RoundTrip(r)
+	})
+	f.add("urgent", 40)
+	f.pump()
+	got := strings.Join(*lines, "\n")
+	if strings.Contains(got, "PRIVATE_SENTINEL") || strings.Contains(got, "/outside/project") {
+		t.Fatalf("raw read error entered trace: %s", got)
+	}
+}
+
+func TestReviewerDelivtracePauseDuringSaveNamesHold(t *testing.T) {
+	f := newActorFixture(t)
+	lines := f.traced()
+	base := f.room.session.client.Transport
+	f.room.session.client.Transport = reviewerTraceTransport(func(r *http.Request) (*http.Response, error) {
+		response, err := base.RoundTrip(r)
+		if err == nil && r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/client-record") {
+			f.room.mu.Lock()
+			f.room.contextSnapshot.Members[0].MailPaused = true
+			f.room.mu.Unlock()
+		}
+		return response, err
+	})
+	f.add("urgent", 40)
+	f.pump()
+	if f.actor.record.Batch == nil || f.port.submissions != 0 {
+		t.Fatalf("expected saved batch blocked by pause before handover")
+	}
+	if !reviewerTraceHasPrefix(*lines, "held: mail paused") {
+		t.Fatalf("fresh submission discarded its hold reason: %q", *lines)
+	}
+}
