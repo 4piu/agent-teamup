@@ -536,7 +536,8 @@ export function App({controller, browserAccess}: AppProps) {
       if (controller.current().messageSubmissions?.[request.channel_id]?.state !== "uncertain") submittedDraftVersions.current.delete(request.channel_id);
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
     } finally {
-      if (focusedInComposer) requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement === null) composerRef.current?.focus(); });
+      // CO-25 names its target. While the Send button was busy, focus may have been lent to the form (KEEPPLACE P-10); that is not the person's choice.
+      if (focusedInComposer) requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement === null || document.activeElement === form) composerRef.current?.focus(); });
     }
   };
 
@@ -907,25 +908,12 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			if (container.contains(event.target as Node) || (event.target as Element).closest?.(".ui-popup") || document.querySelector("dialog[open]")) return;
 			(focusable()[0] ?? container).focus();
 		};
-		// A control disabled while focused (a refresh or a busy form) drops
-		// focus to the page without any event. Keep it in the dialog: focus
-		// the dialog itself, then hand it back to that control when it is
-		// enabled again.
+		// The drawer is a focus region (KEEPPLACE): a control in it that is removed or unavailable hands focus on inside it.
 		const addedTabIndex = !container.hasAttribute("tabindex");
 		if (addedTabIndex) container.tabIndex = -1;
-		let lastFocused: HTMLElement | null = null;
-		let displaced: HTMLElement | null = null;
-		const remember = (event: FocusEvent) => { if (container.contains(event.target as Node) && event.target !== container) { lastFocused = event.target as HTMLElement; displaced = null; } };
-		const recover = () => requestAnimationFrame(() => {
-			if (document.querySelector("dialog[open]")) return;
-			const lost = document.activeElement === null || document.activeElement === document.body;
-			if (lost && lastFocused && container.contains(lastFocused)) { displaced = lastFocused; container.focus(); return; }
-			if (document.activeElement === container && displaced && container.contains(displaced) && !displaced.matches(":disabled")) { const control = displaced; displaced = null; control.focus(); }
-		});
-		const observer = new MutationObserver(recover);
-		observer.observe(container, {subtree: true, attributes: true, attributeFilter: ["disabled"]});
+		const addedRegion = !container.hasAttribute("data-focus-region");
+		if (addedRegion) container.setAttribute("data-focus-region", "");
 		document.addEventListener("keydown", trap);
-		document.addEventListener("focusin", remember);
 		document.addEventListener("focusin", contain);
 		// A dialog opened as another closes (New channel from the phone drawer)
 		// had its autofocus pulled back by the closing trap; its first control
@@ -934,8 +922,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 		return () => {
 			document.removeEventListener("keydown", trap);
 			document.removeEventListener("focusin", contain);
-			document.removeEventListener("focusin", remember);
-			observer.disconnect();
+			if (addedRegion) container.removeAttribute("data-focus-region");
 			if (addedTabIndex) container.removeAttribute("tabindex");
 			for (const [index, sibling] of siblings.entries()) sibling.inert = priorInert[index];
 		};

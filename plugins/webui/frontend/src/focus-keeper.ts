@@ -1,0 +1,147 @@
+// KEEPPLACE P-9 to P-11: keyboard focus never falls to the page.
+//
+// One page-wide observer, not code beside each control. It remembers the control that last had focus and its place in the
+// document, as a live Range that the browser keeps true through any later removal (of its neighbours, or of the pane around
+// it). When a DOM change
+// leaves focus on the page itself (the control was removed, P-9, or became unavailable, P-10), it hands focus on in the
+// same frame, after rules that name their own target (P-11) have had their turn. While focus is where it should be, a
+// change costs one comparison: nothing scans the page or a list on a message arrival.
+
+const tabbableSelector = 'a[href],button,input,select,textarea,summary,[tabindex]';
+const dialogSelector = 'dialog[open],[role="dialog"],[aria-modal="true"],[data-focus-region]';
+
+export interface FocusKeeperEnv {
+  /** Runs `run` once, in the current frame after the callbacks already queued for it. */
+  frame(run: () => void): void;
+  /** Whether an element can take focus now: rendered, not hidden. */
+  rendered(element: HTMLElement): boolean;
+}
+
+/** The page's own environment. */
+export function pageEnv(view: Window): FocusKeeperEnv {
+  return {
+    frame: (run) => { view.requestAnimationFrame(() => run()); },
+    rendered: (element) => element.getClientRects().length > 0 && (element.checkVisibility?.() ?? true)
+  };
+}
+
+export class FocusKeeper {
+  private last: HTMLElement | null = null;
+  /** The place just after the last focused control, kept true by the browser through any insertion or removal around it. */
+  private mark: Range | null = null;
+  /** P-10: the control that lent its focus to `region` while it is unavailable. */
+  private lent: {control: HTMLElement; region: HTMLElement} | null = null;
+  private pending = false;
+  private observer: MutationObserver;
+
+  constructor(private readonly doc: Document, private readonly env: FocusKeeperEnv = pageEnv(doc.defaultView!)) {
+    this.observer = new doc.defaultView!.MutationObserver((records) => this.changed(records));
+  }
+
+  start(): void {
+    this.doc.addEventListener("focusin", this.focusin, true);
+    this.observer.observe(this.doc.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "inert"]});
+  }
+
+  stop(): void {
+    this.doc.removeEventListener("focusin", this.focusin, true);
+    this.observer.disconnect();
+    this.last = null; this.mark = null; this.lent = null;
+  }
+
+  private readonly focusin = (event: Event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target || target === this.doc.body) return;
+    this.last = target;
+    this.mark = this.doc.createRange();
+    this.mark.setStartAfter(target);
+    this.mark.collapse(true);
+    // The person (or a rule) moved focus: nothing is given back.
+    if (this.lent && target !== this.lent.region) this.lent = null;
+  };
+
+  /**
+   * Whether focus is on the page itself. A browser applies the fix-up for a control disabled under focus at its next rendering
+   * update, so until then the disabled control still reads as the active element; it has already lost focus.
+   */
+  private onPage(): boolean {
+    const active = this.doc.activeElement;
+    return active === null || active === this.doc.body || (active === this.last && active instanceof HTMLElement && !this.available(active));
+  }
+
+  private changed(records: MutationRecord[]): void {
+    // P-10, giving back: the lending control is available again while its region still has focus.
+    if (this.lent) {
+      const {control, region} = this.lent;
+      if (!control.isConnected) this.lent = null;
+      else if (this.doc.activeElement !== region) this.lent = null;
+      else if (this.available(control)) { this.lent = null; control.focus(); return; }
+    }
+    if (!this.onPage() || !this.last) return;
+    if (this.last.isConnected) {
+      // P-10, lending: still on the page but no longer able to hold focus.
+      if (!this.available(this.last)) this.arm();
+      return;
+    }
+    // P-9: it left the page; the mark still holds where it was.
+    if (this.mark) this.arm();
+  }
+
+  private available(element: HTMLElement): boolean {
+    return !element.matches(":disabled") && !element.closest("[inert]");
+  }
+
+  private arm(): void {
+    if (this.pending) return;
+    this.pending = true;
+    // A rule that names its own target runs first (P-11); this acts only if focus is still on the page.
+    this.env.frame(() => { this.pending = false; this.settle(); });
+  }
+
+  private settle(): void {
+    if (!this.onPage() || !this.last) return;
+    if (this.last.isConnected) {
+      if (this.available(this.last)) return;
+      const region = this.regionOf(this.last);
+      this.lent = {control: this.last, region};
+      this.focusRegion(region);
+      return;
+    }
+    const mark = this.mark;
+    this.mark = null;
+    if (!mark) return;
+    const region = this.regionOf(mark.startContainer);
+    const target = this.neighbour(region, mark);
+    if (target) target.focus(); else this.focusRegion(region);
+  }
+
+  /** The nearest open dialog or drawer (a drawer marks itself `data-focus-region`); otherwise the nearest scrolling pane; otherwise the page's `main`. */
+  private regionOf(node: Node): HTMLElement {
+    const start = node instanceof HTMLElement ? node : node.parentElement;
+    const dialog = start?.closest<HTMLElement>(dialogSelector);
+    if (dialog) return dialog;
+    const view = this.doc.defaultView!;
+    for (let element = start; element && element !== this.doc.body; element = element.parentElement) {
+      const overflow = view.getComputedStyle(element).overflowY;
+      if (overflow === "auto" || overflow === "scroll" || overflow === "overlay") return element;
+    }
+    return this.doc.querySelector<HTMLElement>("main") ?? this.doc.body;
+  }
+
+  /** The first able element after the place within the region, else the last before it. */
+  private neighbour(region: HTMLElement, mark: Range): HTMLElement | null {
+    let before: HTMLElement | null = null;
+    for (const element of region.querySelectorAll<HTMLElement>(tabbableSelector)) {
+      if (element.tabIndex < 0 || !this.available(element) || !this.env.rendered(element)) continue;
+      if (mark.comparePoint(element, 0) > 0) return element;
+      before = element;
+    }
+    return before;
+  }
+
+  /** A region that cannot take focus is made focusable by script only, so it never becomes a Tab stop. */
+  private focusRegion(region: HTMLElement): void {
+    if (region !== this.doc.body && !region.hasAttribute("tabindex")) region.setAttribute("tabindex", "-1");
+    region.focus({preventScroll: true});
+  }
+}

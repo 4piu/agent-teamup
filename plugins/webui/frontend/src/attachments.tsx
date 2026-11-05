@@ -11,6 +11,15 @@ import {Alert, Button, Dialog, FileInput, ListRow, Select, Time} from "./ui";
 import {TruncatedText} from "./ui/truncated-text";
 import {failureText} from "./failure";
 
+// A removable chip keeps its own element: removing one file removes that file's chip, so keyboard focus hands on from the right place.
+const chipKeys = new WeakMap<File, number>();
+let chipKeyCount = 0;
+function chipKey(file: File): number {
+  let key = chipKeys.get(file);
+  if (key === undefined) { key = ++chipKeyCount; chipKeys.set(file, key); }
+  return key;
+}
+
 export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name">): "image" | "text" | "download" {
   const media = item.media_type.split(";")[0].toLowerCase();
   if (["image/png", "image/jpeg", "image/gif", "image/webp"].includes(media)) return "image";
@@ -102,7 +111,7 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
     {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => {
       const kind = attachmentKind({media_type: file.type, file_name: file.name});
       const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span>{file.name}<small>{attachmentBytes(file.size)}</small></span></>;
-      return <li key={index} data-error={limits && file.size > limits.max_attachment_bytes}>
+      return <li key={chipKey(file)} data-error={limits && file.size > limits.max_attachment_bytes}>
       {kind === "image" ? <Button variant="ghost" type="button" className="draft-file" title={file.name} aria-label={`Preview ${file.name}`} disabled={!previews.has(file)} onClick={() => setImage(file)}>{label}</Button>
         : <a className="draft-file" title={file.name} aria-label={`${kind === "text" ? "Preview" : "Download"} ${file.name}`} href={previews.get(file)} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? file.name : undefined}>{label}</a>}
       <IconButton icon="close" label={`Remove draft attachment ${file.name}`} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />

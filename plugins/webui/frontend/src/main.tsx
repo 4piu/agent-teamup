@@ -1,4 +1,5 @@
 import {StrictMode, useEffect, useLayoutEffect, useRef, useState} from "react";
+import {FocusKeeper} from "./focus-keeper";
 import {createRoot, type Root} from "react-dom/client";
 import {App} from "./app";
 import {createBrowserTransport, RoomController} from "./state";
@@ -44,6 +45,8 @@ async function main() {
   const root = document.getElementById("root");
   if (!root) throw new Error("The Teamup page is incomplete.");
   const react = createRoot(root);
+  // KEEPPLACE P-9 to P-11: focus never falls to the page.
+  new FocusKeeper(document).start();
   if (new URLSearchParams(location.search).has("ui-primitives")) {
     react.render(<StrictMode><PrimitiveGallery/></StrictMode>);return;
   }
