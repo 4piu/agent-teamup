@@ -137,6 +137,28 @@ test("a complete Submit answers once, sends one reply and moves the batch to Ans
   await expect(page.getByRole("button", {name: "Submit answers"})).toHaveCount(0);
 });
 
+test("a removed question target reports failure and leaves the list (BASEFIXPAGE G-4)", async ({page, request}) => {
+  // In # webui, which the page has not loaded, so opening the message reads it.
+  // Told apart by sender: the list row names who asked.
+  await seed(request, [asked("msg_gone_q", {channel_id: "chn_webui"}), asked("msg_keep_q", {channel_id: "chn_webui", sender_member_id: "mem_codex"})]);
+  await load(page);
+  await openQuestions(page);
+  const rows = page.locator(".question-row");
+  await expect(rows).toHaveCount(2);
+  await rows.filter({hasText: "Remote Boss"}).locator(".ui-list-primary").click();
+  await expect(page.getByRole("button", {name: "Open the message"})).toBeVisible();
+  await page.route((url) => url.pathname.endsWith("/api/v1/messages/msg_gone_q"), (route) => route.fulfill({status: 404, json: {error: {code: "not_found", message: "no such message"}}}));
+  await page.getByRole("button", {name: "Open the message"}).click();
+  // The list's notice line, no Dismiss, the reader back on the list, and the row gone in the same render.
+  const notice = page.getByRole("alert").filter({hasText: "This message isn't available."});
+  await expect(notice).toBeVisible();
+  await expect(notice.getByRole("button", {name: "Dismiss"})).toHaveCount(0);
+  await expect(page.locator("#messages-heading")).toHaveText("Questions");
+  await expect(page.getByRole("button", {name: "Open the message"})).toHaveCount(0);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.filter({hasText: "Remote Boss"})).toHaveCount(0);
+});
+
 test("a lost response is retried only as itself: one key, one body, one reply", async ({page, request}) => {
   await seed(request, [asked("msg_q1")]);
   await script(request, [{operation: "submit", outcome: "lose"}]);
