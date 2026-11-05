@@ -10,7 +10,7 @@ components:
     AdapterCapabilities:
       changes_from: "p6-2a.yaml AdapterCapabilities"
       values_this_slice:
-        claude-stream-json: {capabilities: {compact: false, stop_task: false, change_model: true}, autocompact: {min: 100000, max: 1000000}, remove_options: [keep]}   # unchanged
+        claude-stream-json: {capabilities: {compact: false, stop_task: true, change_model: true}, autocompact: {min: 100000, max: 1000000}, remove_options: [keep]}
         codex-app-server: {capabilities: {compact: true, stop_task: true, change_model: true}, autocompact: {min: 100000, max: 1000000}, remove_options: [keep, archive, delete]}   # unchanged
         opencode-service: {capabilities: {compact: true, stop_task: true, change_model: true}, autocompact: "omitted", remove_options: [keep, delete], default_model: null, default_effort: null}
   refusals:   # exact text; host results and adapter errors

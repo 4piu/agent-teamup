@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -29,6 +30,7 @@ type Native interface {
 	GetAppliedSettings(context.Context) (claude.AppliedSettings, error)
 	ApplyModelSettings(context.Context, string, *string) (claude.AppliedSettings, error)
 	Land(context.Context, string, string) error
+	AbortTurn(context.Context) error
 	Close(context.Context) error
 	Done() <-chan struct{}
 }
@@ -94,7 +96,7 @@ func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error
 	if err != nil {
 		return adapter.Capabilities{}, err
 	}
-	result := adapter.Capabilities{ChangeModel: true, Autocompact: &adapter.AutocompactRange{Min: 100000, Max: 1000000}, Models: []adapter.ModelChoice{}, DefaultModel: settings.Model, DefaultEffort: settings.Effort, RemoveOptions: []string{"keep"}, Candidates: candidates}
+	result := adapter.Capabilities{ChangeModel: true, AbortTurn: true, Autocompact: &adapter.AutocompactRange{Min: 100000, Max: 1000000}, Models: []adapter.ModelChoice{}, DefaultModel: settings.Model, DefaultEffort: settings.Effort, RemoveOptions: []string{"keep"}, Candidates: candidates}
 	for _, m := range models {
 		efforts := append([]string{}, m.Efforts...)
 		result.Models = append(result.Models, adapter.ModelChoice{Model: m.Value, Efforts: efforts})
@@ -108,7 +110,7 @@ func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error
 	return result, nil
 }
 func (a *Adapter) Static() adapter.Capabilities {
-	return adapter.Capabilities{RemoveOptions: []string{"keep"}, ChangeModel: true, Autocompact: &adapter.AutocompactRange{Min: 100000, Max: 1000000}}
+	return adapter.Capabilities{RemoveOptions: []string{"keep"}, ChangeModel: true, AbortTurn: true, Autocompact: &adapter.AutocompactRange{Min: 100000, Max: 1000000}}
 }
 func (a *Adapter) Candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	return a.candidates(ctx)
@@ -379,8 +381,22 @@ func (a *Adapter) Land(ctx context.Context, id, prompt string) error {
 }
 func (*Adapter) DeleteSession(context.Context, adapter.Subject) error  { return adapter.ErrUnsupported }
 func (*Adapter) ArchiveSession(context.Context, adapter.Subject) error { return adapter.ErrUnsupported }
-func (*Adapter) AbortTurn(context.Context, adapter.Subject) error      { return adapter.ErrUnsupported }
-func (*Adapter) Compact(context.Context, adapter.Subject) error        { return adapter.ErrUnsupported }
+func (a *Adapter) AbortTurn(ctx context.Context, s adapter.Subject) error {
+	if a.native == nil || a.subject != s {
+		return errors.New("Claude process is not running")
+	}
+	err := a.native.AbortTurn(ctx)
+	if err == nil {
+		return nil
+	}
+	var native *claude.ControllerError
+	text := "Claude Code didn't confirm that the task stopped."
+	if errors.As(err, &native) && native.Kind != claude.ErrorTimeout {
+		text = fmt.Sprintf("Claude Code didn't stop the task: %s.", native.Message)
+	}
+	return &adapter.UserActionError{Text: text, Err: err}
+}
+func (*Adapter) Compact(context.Context, adapter.Subject) error { return adapter.ErrUnsupported }
 func (*Adapter) Classify(err error) adapter.Class {
 	if errors.Is(err, ErrConversationUnavailable) {
 		return adapter.ConversationUnavailable

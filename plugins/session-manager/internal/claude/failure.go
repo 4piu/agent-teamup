@@ -40,7 +40,7 @@ func (o *FailureObservation) observe(event streamEnvelope) {
 		}
 	case "result":
 		o.last = nil
-		if event.IsError {
+		if event.IsError && !event.stopped() {
 			var turns int64
 			zero := len(event.NumTurns) > 0 && !bytes.Equal(bytes.TrimSpace(event.NumTurns), []byte("null")) && json.Unmarshal(event.NumTurns, &turns) == nil && turns == 0
 			o.last = &NativeFailure{auth: o.authPending, unavailable: event.Subtype == "error_during_execution" && zero && !o.assistantSeen}

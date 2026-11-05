@@ -779,6 +779,11 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	if a.worker.State == "removed" || a.worker.State == "stopped" || a.worker.State == "needs_you" {
 		return nil
 	}
+	// Claude's stopped result precedes the next queued landing's Taken. Its
+	// Idle ends that turn, not the worker's pending native work (CLAUDESTOP C-4).
+	if e.Kind == adapter.Idle && a.app.ID() == "claude-stream-json" && len(a.queued) > 0 {
+		return nil
+	}
 	if e.Kind == adapter.Idle && a.lostLinkNonce != "" && a.lostLinkNonce == value(a.worker.LaunchNonce) {
 		return a.handleAppEvent(ctx, adapter.Event{Kind: adapter.Exited}, true)
 	}

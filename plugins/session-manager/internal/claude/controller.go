@@ -670,7 +670,7 @@ func (c *Controller) readLoop(reader io.Reader) {
 			return
 		}
 		if c.observe != nil && event.Type == "result" {
-			if event.IsError {
+			if event.IsError && !event.stopped() {
 				c.observe("error", c.NativeFailure())
 			} else {
 				c.observe("idle", nil)

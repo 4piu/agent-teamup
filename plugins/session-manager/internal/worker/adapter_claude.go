@@ -7,13 +7,11 @@ import (
 )
 
 // claudeCapabilityRefusal is applied only after the actor's state decision.
-// R-22/D-R22 deliberately forbid emulating either operation with process Stop.
+// Compact is unavailable; Stop task uses the native interrupt, not process Stop.
 func claudeCapabilityRefusal(kind string) string {
 	switch kind {
 	case "compact":
 		return "Claude Code can't compact a conversation from Teamup."
-	case "stop_task":
-		return "Claude Code can't stop a running task from Teamup."
 	}
 	return ""
 }
