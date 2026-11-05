@@ -112,6 +112,7 @@ type deliveryActor struct {
 	now                         func() time.Time
 	log, trace                  func(string)
 	heldKey                     string
+	pauseNamed                  bool // the current pause has been written to the trace
 	heldAt                      time.Time
 	saveLine, problemLine       string
 	lastInterval                int64
@@ -640,6 +641,8 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	paused := connectorchat.MailPaused(a.room)
 	if paused {
 		a.dirty = true
+	} else {
+		a.pauseNamed = false
 	}
 	if a.dirty && !paused {
 		summary, generation, err := a.room.deliverySummary(ctx, a.record.DeliveredThrough, a.record.InstructionsThrough)
@@ -1213,8 +1216,14 @@ func (a *deliveryActor) hold(key string, detail ...string) {
 // holdNamed writes the hold without asking whether mail is known to wait.
 func (a *deliveryActor) holdNamed(key string, detail ...string) {
 	now := a.now()
-	// A pause is named once, until it clears (T-1); other holds repeat.
-	if key == a.heldKey && (key == "mail paused" || now.Sub(a.heldAt) < holdRepeat) {
+	// A pause is named once until it clears, whatever other holds come between
+	// (T-1); other holds repeat.
+	if key == "mail paused" {
+		if a.pauseNamed {
+			return
+		}
+		a.pauseNamed = true
+	} else if key == a.heldKey && now.Sub(a.heldAt) < holdRepeat {
 		return
 	}
 	a.heldKey, a.heldAt = key, now
