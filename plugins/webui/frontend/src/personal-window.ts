@@ -72,7 +72,7 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
       if(request!==serial.current)return;
       const direction=mode==="older"?"older":delta?.reachedLoaded?"new":"replace";
       const kept=(base?.messages??[]).filter(m=>!gone.current.has(m.id));
-      const next=mergePersonalWindow(kept,page.messages,direction);
+      const next=mergePersonalWindow(kept,page.messages.filter(m=>!gone.current.has(m.id)),direction);
       // An incremental page's cursor belongs to the overlap, not to the retained oldest page.
       const retainedCursor=direction==="new"&&base;
       const result={...next,hasMore:next.hasMore || (retainedCursor?base.hasMore:page.has_more),
