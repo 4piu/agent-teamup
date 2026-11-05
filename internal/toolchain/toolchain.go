@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/4piu/agent-teamup/internal/project"
 )
@@ -301,11 +302,11 @@ func (doc Document) Validate() error {
 func validateSourceRef(source, reference string) error {
 	switch source {
 	case "dir", "file", "local":
-		if reference == "" || !filepath.IsAbs(reference) {
-			return errors.New("source path must be absolute")
+		if reference == "" || !filepath.IsAbs(reference) || filepath.Clean(reference) != reference {
+			return errors.New("source path must be absolute and canonical")
 		}
 	case "release":
-		if reference == "" || len(reference) > 2048 {
+		if !validReleaseSelector(reference) {
 			return errors.New("source_ref must be the release selector")
 		}
 	case "url":
@@ -315,6 +316,21 @@ func validateSourceRef(source, reference string) error {
 		}
 	}
 	return nil
+}
+
+// validReleaseSelector accepts <name>@<version>, each part non-empty with no
+// whitespace, "/" or "@".
+func validReleaseSelector(reference string) bool {
+	name, version, ok := strings.Cut(reference, "@")
+	if !ok || len(reference) > 2048 {
+		return false
+	}
+	for _, part := range []string{name, version} {
+		if part == "" || strings.ContainsAny(part, "/@") || strings.IndexFunc(part, unicode.IsSpace) >= 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // VerifyCore checks the selected executable bytes and embedded build identity.

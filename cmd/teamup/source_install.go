@@ -532,35 +532,8 @@ func stageSource(ctx context.Context, source string) (string, func(), error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", func() {}, err
 	}
-	entries, _ := os.ReadDir(root)
-	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "run-") {
-			continue
-		}
-		old := filepath.Join(root, entry.Name())
-		lock, err := os.OpenFile(filepath.Join(old, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
-		if err != nil {
-			continue
-		}
-		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
-			_ = os.RemoveAll(old)
-		}
-		_ = lock.Close()
-	}
-	dir, err := os.MkdirTemp(root, "run-")
+	dir, lock, err := claimRunFolder(root)
 	if err != nil {
-		return "", func() {}, err
-	}
-	// Hold the run's lock from the first moment so a concurrent run's sweep
-	// never takes this folder for one left by a killed run.
-	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		return "", func() {}, err
-	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = lock.Close()
-		_ = os.RemoveAll(dir)
 		return "", func() {}, err
 	}
 	cleanup := func() {
@@ -733,3 +706,56 @@ func copyTree(source, destination string) error {
 }
 
 var _ = time.Second
+
+// afterRunFolderCreated is a test hook that runs between creating a run folder
+// and locking it.
+var afterRunFolderCreated func()
+
+// claimRunFolder sweeps the run folders left by killed runs and creates this
+// run's own folder with its lock held (install.md §5.3 rule 1). The sweep and
+// the claim happen together under one exclusive lock on the build root, so a
+// sweep never sees a folder whose run has not locked it yet. The kernel
+// releases the root lock if the holder dies.
+func claimRunFolder(root string) (string, *os.File, error) {
+	rootLock, err := os.OpenFile(filepath.Join(root, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rootLock.Close()
+	if err := syscall.Flock(int(rootLock.Fd()), syscall.LOCK_EX); err != nil {
+		return "", nil, err
+	}
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "run-") {
+			continue
+		}
+		old := filepath.Join(root, entry.Name())
+		lock, err := os.OpenFile(filepath.Join(old, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			continue
+		}
+		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			_ = os.RemoveAll(old)
+		}
+		_ = lock.Close()
+	}
+	dir, err := os.MkdirTemp(root, "run-")
+	if err != nil {
+		return "", nil, err
+	}
+	if afterRunFolderCreated != nil {
+		afterRunFolderCreated()
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lock.Close()
+		_ = os.RemoveAll(dir)
+		return "", nil, err
+	}
+	return dir, lock, nil
+}

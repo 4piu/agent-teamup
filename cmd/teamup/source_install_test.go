@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/project"
 )
@@ -273,5 +274,65 @@ func TestLRInstallRollbackRestoresPluginConfig(t *testing.T) {
 				t.Errorf("new defaults file remains after rollback: %q, err %v", got, err)
 			}
 		})
+	}
+}
+
+// A second run's sweep that starts after the first run created its folder but
+// before it locked it must not remove it (install.md §5.3 rule 1).
+func TestClaimRunFolderSweepNeverTakesUnlockedNewFolder(t *testing.T) {
+	root := t.TempDir()
+	second := make(chan string, 1)
+	afterRunFolderCreated = func() {
+		afterRunFolderCreated = nil
+		go func() {
+			dir, lock, err := claimRunFolder(root)
+			if err != nil {
+				t.Errorf("second claim: %v", err)
+				second <- ""
+				return
+			}
+			_ = lock.Close()
+			second <- dir
+		}()
+		time.Sleep(300 * time.Millisecond)
+	}
+	t.Cleanup(func() { afterRunFolderCreated = nil })
+	first, lock, err := claimRunFolder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if dir := <-second; dir == first {
+		t.Fatalf("second run reused the first run's folder")
+	}
+	if _, err := os.Stat(first); err != nil {
+		t.Fatalf("first run's folder was removed: %v", err)
+	}
+}
+
+func TestClaimRunFolderSweepsOnlyUnlockedFolders(t *testing.T) {
+	root := t.TempDir()
+	stale := filepath.Join(root, "run-stale")
+	if err := os.MkdirAll(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	held, heldLock, err := claimRunFolder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer heldLock.Close()
+	dir, lock, err := claimRunFolder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("unlocked leftover kept: %v", err)
+	}
+	if _, err := os.Stat(held); err != nil {
+		t.Fatalf("locked folder removed: %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal(err)
 	}
 }
