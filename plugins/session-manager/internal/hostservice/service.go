@@ -109,6 +109,8 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		return err
 	}
 	defer s.Close()
+	trace := newDeliveryTrace(base.Workspace)
+	defer trace.close()
 	socket := filepath.Join(base.Workspace, ".teamup", "runtime", "host-link.sock")
 	var linkServer atomic.Pointer[managedlink.Server]
 	makeLoadedOrReserved := func(ctx context.Context, w worker.WorkerRecord) (*worker.Actor, error) {
@@ -117,6 +119,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			return nil, fmt.Errorf("Unknown app: %s.", w.Adapter)
 		}
 		app := factory()
+		trace.apps.Store(w.MemberID, appName(w.Adapter))
 		if app.ID() != w.Adapter {
 			return nil, fmt.Errorf("Unknown app: %s.", w.Adapter)
 		}
@@ -142,6 +145,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			return append(os.Environ(), "TEAMUP_MANAGED_LINK="+socket, "TEAMUP_MANAGED_MEMBER="+member, "TEAMUP_MANAGED_NONCE="+nonce)
 		}}
 		opts.Landed = func(requestID string, started bool, reason string) {
+			trace.settled(w.MemberID, requestID, started, reason)
 			if server := linkServer.Load(); server != nil {
 				if started {
 					server.Started(w.MemberID, requestID)
@@ -172,7 +176,9 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		if f.Type == "status" {
 			return managedlink.Frame{}
 		}
+		trace.received(f.MemberID, f.RequestID, f.BatchID)
 		_, e := host.Link(ctx, f.MemberID, worker.ActorEvent{Landing: &worker.Landing{Nonce: f.LaunchNonce, RequestID: f.RequestID, Prompt: f.Prompt}})
+		trace.handedOver(f.MemberID, f.RequestID, e)
 		result := managedlink.Frame{Type: "land_result", RequestID: f.RequestID, ReceiptState: "queued"}
 		if e != nil {
 			result.ReceiptState = "refused"

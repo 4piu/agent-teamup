@@ -91,6 +91,10 @@ type Room struct {
 	diagnosticLog       *logrotate.Writer
 	diagnosticLogPath   string
 	diagnosticClosed    bool
+	traceLog            *logrotate.Writer
+	tracePath           string
+	traceWarnedAt       time.Time
+	traceWarning        string
 	recentProblems      []string
 	deliveryDiagnostics []string
 }

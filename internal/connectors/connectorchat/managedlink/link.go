@@ -87,6 +87,12 @@ type Link struct {
 	closeOnce        sync.Once
 	stopCancellation func() bool
 	routeID          string
+	traceMu          sync.Mutex
+	attempts         struct {
+		batch string
+		n     int
+	}
+	trace func(string)
 }
 
 func Open(ctx context.Context, launch Launch) (*Link, error) {
@@ -99,11 +105,11 @@ func Open(ctx context.Context, launch Launch) (*Link, error) {
 	}
 	conn := connection.(*net.UnixConn)
 	link := &Link{routeID: localroom.NewRouteID("managed-link"), conn: conn, done: make(chan struct{}), readerDone: make(chan struct{})}
-	link.stopCancellation = context.AfterFunc(ctx, link.close)
+	link.stopCancellation = context.AfterFunc(ctx, func() { link.close("stopped") })
 	failed := true
 	defer func() {
 		if failed {
-			link.close()
+			link.close("hello failed")
 			link.stopCancellation()
 		}
 	}()
@@ -158,12 +164,14 @@ func readManagedLinkFrame(reader *bufio.Reader) (managedLinkFrame, error) {
 
 func (link *Link) read(reader *bufio.Reader) {
 	defer close(link.readerDone)
-	defer link.close()
+	reason := "the host closed the link"
+	defer func() { link.close(reason) }()
 	for {
 		frame, err := readManagedLinkFrame(reader)
 		if err != nil {
 			return
 		}
+		reason = "the host sent an invalid frame"
 		switch frame.Type {
 		case "land_result":
 			valid := frame.ReceiptState == "queued" && frame.Reason == "" || frame.ReceiptState == "refused" && frame.Reason != ""
@@ -201,15 +209,30 @@ func (link *Link) read(reader *bufio.Reader) {
 	}
 }
 
-func (link *Link) close() {
-	link.closeOnce.Do(func() { close(link.done); _ = link.conn.Close() })
+func (link *Link) close(reason string) {
+	link.closeOnce.Do(func() {
+		close(link.done)
+		_ = link.conn.Close()
+		link.traceLine("link down " + link.routeID + ": " + reason)
+	})
+}
+
+// traceLine writes one delivery-trace line once the link is bound to a room
+// (connector.md §5); it never blocks or fails delivery.
+func (link *Link) traceLine(text string) {
+	link.traceMu.Lock()
+	trace := link.trace
+	link.traceMu.Unlock()
+	if trace != nil {
+		trace(text)
+	}
 }
 
 // Done closes when the managed host link ends.
 func (link *Link) Done() <-chan struct{} { return link.done }
 
 func (link *Link) Close() error {
-	link.close()
+	link.close("closed by the connector")
 	link.stopCancellation()
 	<-link.readerDone
 	return nil
@@ -256,7 +279,7 @@ func (link *Link) write(ctx context.Context, frame managedLinkFrame) (bool, erro
 			if e == nil {
 				e = io.ErrShortWrite
 			}
-			link.close()
+			link.close("write failed")
 			return written > 0, e
 		}
 	}
@@ -281,6 +304,7 @@ func managedLandFrame(prompt connectorchat.Prompt, urgent bool, request string) 
 }
 
 func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent bool, appName string) localroom.DeliveryResult {
+	attempt := link.nextAttempt(prompt.BatchID)
 	taken := ctx
 	ctx, cancel := context.WithTimeout(ctx, managedLinkTimeout)
 	defer cancel()
@@ -299,20 +323,24 @@ func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent 
 		}
 		link.mu.Unlock()
 	}()
-	written, err := link.write(ctx, managedLandFrame(prompt, urgent, pending.id))
+	frame := managedLandFrame(prompt, urgent, pending.id)
+	link.traceLine(fmt.Sprintf("land %s attempt %d, %d bytes, %s", prompt.BatchID, attempt, frameSize(frame), frame.Priority))
+	written, err := link.write(ctx, frame)
 	if err != nil {
-		outcome := localroom.DeliveryRefused
+		outcome, word := localroom.DeliveryRefused, "refused"
 		if written {
-			outcome = localroom.DeliveryUncertain
+			outcome, word = localroom.DeliveryUncertain, "uncertain"
 		}
+		link.traceLine(fmt.Sprintf("land_result %s %s: the frame could not be written", prompt.BatchID, word))
 		return localroom.DeliveryResult{Outcome: outcome, Err: err}
 	}
 	// `queued` only says the app holds the prompt. The landing is accepted when
 	// the host reports a turn took it (SEENSTART B-1, B-4); until then it is in
 	// flight, with no deadline (B-7).
 	resolve := func(frame managedLinkFrame) localroom.DeliveryResult {
+		link.traceLine(fmt.Sprintf("land_result %s %s%s", prompt.BatchID, frame.ReceiptState, reasonSuffix(frame.Reason)))
 		if frame.ReceiptState == "queued" {
-			return link.awaitTakeIn(taken, pending)
+			return link.awaitTakeIn(taken, pending, prompt.BatchID)
 		}
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: fmt.Errorf("%s didn't accept the mail: %s", appName, frame.Reason)}
 	}
@@ -320,7 +348,7 @@ func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent 
 	case frame := <-pending.result:
 		return resolve(frame)
 	case <-ctx.Done():
-		link.close()
+		link.close("no receipt in time")
 	case <-link.done:
 	}
 	// A complete receipt already read is evidence even when the host closes
@@ -330,23 +358,28 @@ func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent 
 		return resolve(frame)
 	default:
 	}
+	link.traceLine(fmt.Sprintf("land_result %s uncertain: no receipt before the link closed", prompt.BatchID))
+	link.traceLine(fmt.Sprintf("land_dropped %s: the link closed before the landing receipt", prompt.BatchID))
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: errors.New("Managed link closed before the landing receipt.")}
 }
 
 // awaitTakeIn waits for the host's verdict on a queued landing. A drop, a lost
 // link or the caller's cancellation leave the batch unaccepted, to be landed
 // again once the worker is idle (B-5).
-func (link *Link) awaitTakeIn(ctx context.Context, pending *pendingLanding) localroom.DeliveryResult {
+func (link *Link) awaitTakeIn(ctx context.Context, pending *pendingLanding, batch string) localroom.DeliveryResult {
 	settle := func(frame managedLinkFrame) localroom.DeliveryResult {
 		if frame.Type == "land_started" {
+			link.traceLine(fmt.Sprintf("land_started %s", batch))
 			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
 		}
+		link.traceLine(fmt.Sprintf("land_dropped %s: %s", batch, frame.Reason))
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryNotTaken, Err: errors.New(frame.Reason)}
 	}
 	select {
 	case frame := <-pending.settled:
 		return settle(frame)
 	case <-ctx.Done():
+		link.traceLine(fmt.Sprintf("land_dropped %s: the connector stopped waiting", batch))
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: ctx.Err()}
 	case <-link.done:
 	}
@@ -355,6 +388,7 @@ func (link *Link) awaitTakeIn(ctx context.Context, pending *pendingLanding) loca
 		return settle(frame)
 	default:
 	}
+	link.traceLine(fmt.Sprintf("land_dropped %s: the link closed before the message was taken in", batch))
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: errors.New("Managed link closed before the message was taken in.")}
 }
 
@@ -385,5 +419,39 @@ func (*managedDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) 
 }
 
 func (link *Link) Port(room interface{ OwnMember() connectorchat.Member }, name, appName string) localroom.DeliveryPort {
+	if tracer, ok := room.(interface{ Trace(string) }); ok {
+		link.traceMu.Lock()
+		link.trace = tracer.Trace
+		link.traceMu.Unlock()
+		link.traceLine("link up " + link.routeID)
+		select {
+		case <-link.done:
+			link.traceLine("link down " + link.routeID + ": closed before it was bound to the room")
+		default:
+		}
+	}
 	return &managedDeliveryPort{link: link, room: room, name: name, appName: appName}
+}
+
+func frameSize(frame managedLinkFrame) int {
+	encoded, _ := json.Marshal(frame)
+	return len(encoded) + 1
+}
+
+func reasonSuffix(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return ": " + reason
+}
+
+// nextAttempt counts the landings of one batch on this link, for the trace.
+func (link *Link) nextAttempt(batch string) int {
+	link.mu.Lock()
+	defer link.mu.Unlock()
+	if link.attempts.batch != batch {
+		link.attempts.batch, link.attempts.n = batch, 0
+	}
+	link.attempts.n++
+	return link.attempts.n
 }

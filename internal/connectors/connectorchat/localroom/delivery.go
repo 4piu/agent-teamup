@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -108,7 +109,9 @@ type deliveryActor struct {
 	nativeCancel                context.CancelFunc
 	workers                     sync.WaitGroup
 	now                         func() time.Time
-	log                         func(string)
+	log, trace                  func(string)
+	heldKey                     string
+	heldAt                      time.Time
 	saveLine, problemLine       string
 	lastInterval                int64
 	// Hand-over state of the batch in flight, in memory only (connector.md §3.7).
@@ -131,7 +134,7 @@ func (room *Room) ensureDeliveryActor() (*deliveryActor, error) {
 		return a, nil
 	}
 	a := &deliveryActor{room: room, events: make(chan deliveryEvent, 1), record: connectorchat.EmptyDeliveryRecord(), now: time.Now,
-		log: room.logDiagnostic}
+		log: room.logDiagnostic, trace: room.Trace}
 	room.delivery = a
 	room.mu.Unlock()
 	if err := room.StartWorker(a.runDelivery); err != nil {
@@ -589,6 +592,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		return
 	}
 	if a.room.closedErr() != nil {
+		a.hold("room closed")
 		return
 	}
 	if a.loaded && !a.room.IsCurrentSession(a.generation) {
@@ -603,6 +607,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	if !a.loaded {
 		if !a.load(ctx) {
 			a.nextCheck = now.Add(time.Duration(interval) * time.Millisecond)
+			a.hold("room not loaded")
 			return
 		}
 		a.nextCheck = now.Add(time.Duration(interval) * time.Millisecond)
@@ -617,12 +622,14 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			a.flushSave(ctx)
 		}
 		if a.pending != nil {
+			a.hold("room not loaded")
 			return
 		}
 	}
 	if check {
 		a.reportSeen(ctx)
 		if a.pending != nil {
+			a.hold("room not loaded")
 			return
 		}
 	}
@@ -636,9 +643,11 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		summary, generation, err := a.room.deliverySummary(ctx, a.record.DeliveredThrough, a.record.InstructionsThrough)
 		if err != nil {
 			a.fail(err)
+			a.hold("room not loaded")
 			return
 		}
 		if generation != a.generation || !a.room.IsCurrentSession(generation) {
+			a.hold("not the current session")
 			return
 		}
 		a.summary = summary
@@ -654,16 +663,17 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			a.prompt = connectorchat.Prompt{}
 			a.retryAt = time.Time{}
 		}
-		if !a.nativeActive && !a.retryAt.After(now) && a.port != nil {
-			if a.needsSubmission {
-				a.native(ctx, false, a.prompt)
-			} else {
-				a.native(ctx, true, connectorchat.Prompt{})
-			}
-		}
+		a.holdBatch(ctx, now)
 		return
 	}
-	if paused || a.summary.Count == 0 {
+	if paused {
+		// Paused mail reads nothing, so whether mail waits is unknown: the
+		// hold is named without that check (T-1).
+		a.holdNamed("mail paused")
+		return
+	}
+	if a.summary.Count == 0 {
+		a.clearHold()
 		return
 	}
 	cfg := a.settings()
@@ -694,12 +704,14 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			return
 		}
 	}
-	if a.port == nil || !a.room.sessionConnected() || a.room.OwnMember().Membership != "active" {
+	if reason := a.landingBlock(); reason != "" {
+		a.hold(reason)
 		return
 	}
 	state := a.port.State()
 	urgent := a.summary.Urgent.Count > 0
 	if state.Busy && (!urgent || !state.CanSteer) {
+		a.hold("app busy")
 		return
 	}
 	due, err := deliveryDue(a.summary, a.room.deliverySettings(), now)
@@ -723,6 +735,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			return
 		}
 		if generation != a.generation || !a.room.IsCurrentSession(generation) {
+			a.hold("not the current session")
 			return
 		}
 	}
@@ -750,6 +763,8 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	if plan.Batch == nil {
 		return
 	}
+	a.clearHold()
+	a.traceLine(fmt.Sprintf("read %d messages through %d, batch %s", len(plan.Batch.Shown), plan.Batch.Through, plan.Batch.ID))
 	r := a.record.Clone()
 	r.Batch = plan.Batch
 	a.prompt = plan.Prompt
@@ -860,21 +875,24 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 	}
 }
 
-func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connectorchat.Prompt) {
+func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connectorchat.Prompt) (held string) {
 	if a.port == nil || a.record.Batch == nil || a.nativeActive {
-		return
+		return ""
 	}
 	b := *a.record.Batch
 	urgent := a.promptUrgent
 	if !lookup {
-		if a.room.OwnMember().Membership != "active" || connectorchat.MailPaused(a.room) || !a.room.sessionConnected() || !a.room.IsCurrentSession(a.generation) {
-			return
+		if reason := a.landingBlock(); reason != "" {
+			return reason
+		}
+		if !a.room.IsCurrentSession(a.generation) {
+			return "not the current session"
 		}
 		if prompt.Text == "" {
 			messages, err := a.batchMessages(ctx, b)
 			if err != nil {
 				a.fail(err)
-				return
+				return "room not loaded"
 			}
 			urgent = b.V > 0
 			for _, m := range messages {
@@ -890,7 +908,7 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 				} else {
 					a.fail(err)
 				}
-				return
+				return ""
 			}
 		} else {
 			// Fresh plans already fit their stored budget. Only re-rendered names
@@ -898,12 +916,12 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 			budget := a.port.Capacity()
 			if n := a.port.EncodedSize(prompt); n < 0 || int64(n) > budget {
 				a.refuse(ctx, connectorchat.ErrLandingRouteCapacity)
-				return
+				return ""
 			}
 		}
 		state := a.port.State()
 		if state.Busy && (!urgent || !state.CanSteer) {
-			return
+			return "app busy"
 		}
 		a.needsSubmission = false
 	}
@@ -938,6 +956,7 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 		}
 		_ = a.post(ctx, deliveryEvent{kind: kind, id: b.ID, generation: generation, result: result})
 	}()
+	return ""
 }
 func (a *deliveryActor) batchMessages(ctx context.Context, b connectorchat.LandingBatch) ([]connectorchat.Message, error) {
 	messages := make([]connectorchat.Message, 0, len(b.Shown))
@@ -1084,4 +1103,82 @@ func (a *deliveryActor) reportSeen(ctx context.Context) {
 	r.SeenPending = []string{}
 	r.SeenDropped = 0
 	a.save(ctx, r, "")
+}
+
+// landingBlock names the first gate that stops a landing: no link, no session,
+// membership or paused mail. Empty means none.
+func (a *deliveryActor) landingBlock() string {
+	switch {
+	case a.port == nil:
+		return "no link"
+	case !a.room.sessionConnected():
+		return "no session"
+	case a.room.OwnMember().Membership != "active":
+		return "membership not active"
+	case connectorchat.MailPaused(a.room):
+		return "mail paused"
+	}
+	return ""
+}
+
+// holdBatch advances a batch in flight and names why it did not move (T-1).
+func (a *deliveryActor) holdBatch(ctx context.Context, now time.Time) {
+	b := a.record.Batch
+	switch {
+	case a.port == nil:
+		a.hold("no link")
+	case a.nativeActive && a.batchRoute != "" && a.port.RouteID() != a.batchRoute:
+		a.hold("batch for another route " + a.batchRoute)
+	case a.nativeActive:
+		a.hold("batch in flight "+b.ID, " since "+a.submitStartedAt.UTC().Format(traceTime))
+	case a.retryAt.After(now):
+		a.hold("waiting to retry "+b.ID, " at "+a.retryAt.UTC().Format(traceTime))
+	default:
+		var reason string
+		if a.needsSubmission {
+			reason = a.native(ctx, false, a.prompt)
+		} else {
+			reason = a.native(ctx, true, connectorchat.Prompt{})
+		}
+		if reason != "" {
+			a.hold(reason)
+		} else {
+			a.clearHold()
+		}
+	}
+}
+
+const traceTime = "2006-01-02T15:04:05.000Z"
+
+// holdRepeat is how often an unchanged hold is written again, so a reader of
+// the trace sees it is still current (T-1).
+const holdRepeat = 10 * time.Minute
+
+// hold writes `held: <reason>[detail]` once, again when the reason (the key,
+// without its detail) changes, and every holdRepeat while unchanged. Only a
+// member with unseen mail is held.
+func (a *deliveryActor) hold(key string, detail ...string) {
+	if a.record.Batch == nil && a.summary.Count == 0 {
+		a.clearHold()
+		return
+	}
+	a.holdNamed(key, detail...)
+}
+
+// holdNamed writes the hold without asking whether mail is known to wait.
+func (a *deliveryActor) holdNamed(key string, detail ...string) {
+	now := a.now()
+	if key == a.heldKey && now.Sub(a.heldAt) < holdRepeat {
+		return
+	}
+	a.heldKey, a.heldAt = key, now
+	a.traceLine("held: " + key + strings.Join(detail, ""))
+}
+
+func (a *deliveryActor) clearHold() { a.heldKey = "" }
+
+func (a *deliveryActor) traceLine(text string) {
+	if a.trace != nil {
+		a.trace(text)
+	}
 }

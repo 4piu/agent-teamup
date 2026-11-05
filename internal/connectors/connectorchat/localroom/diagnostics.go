@@ -29,27 +29,41 @@ func (room *Room) logDiagnostic(text string) {
 	if room.diagnosticClosed {
 		return
 	}
+	root, member, ok := room.logTarget()
+	if !ok {
+		return
+	}
+	path := filepath.Join(root, ".teamup", "logs", "connectors", member+".log")
+	room.openDiagnosticLog(root, member, path)
+	room.diagnosticLog.Write([]byte(line + "\n"))
+}
+
+// logTarget is the project root and member ID the connector's log files are
+// named for; ok is false when no project can be found.
+func (room *Room) logTarget() (root, member string, ok bool) {
 	room.mu.RLock()
-	root, member := room.options.ProjectRoot, room.attachment.MemberID
+	root, member = room.options.ProjectRoot, room.attachment.MemberID
 	room.mu.RUnlock()
 	if root == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
-			return
+			return "", "", false
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		selected, err := project.Discover(ctx, cwd)
 		cancel()
 		if err != nil {
-			return
+			return "", "", false
 		}
 		root = selected.Root
 	}
-
 	if member == "" {
 		member = "unattached"
 	}
-	path := filepath.Join(root, ".teamup", "logs", "connectors", member+".log")
+	return root, member, true
+}
+
+func (room *Room) openDiagnosticLog(root, member, path string) {
 	if room.diagnosticLog == nil || room.diagnosticLogPath != path {
 		if room.diagnosticLog != nil {
 			room.diagnosticLog.Close()
@@ -68,7 +82,6 @@ func (room *Room) logDiagnostic(text string) {
 			})
 		}
 	}
-	room.diagnosticLog.Write([]byte(line + "\n"))
 }
 
 // RecentProblems presents persistent warnings before the bounded history.
@@ -89,5 +102,9 @@ func (room *Room) closeDiagnosticLog() {
 	if room.diagnosticLog != nil {
 		room.diagnosticLog.Close()
 		room.diagnosticLog = nil
+	}
+	if room.traceLog != nil {
+		room.traceLog.Close()
+		room.traceLog = nil
 	}
 }
