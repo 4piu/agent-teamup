@@ -30,6 +30,8 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Skip("skipping Web UI process conformance in short mode")
 	}
 	harness := newConformanceHarness(t)
+	// Longer than the 10s/3 activity interval: a live lease keeps this private room awake.
+	harness.env = replaceEnvironment(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s")
 	userPrefix := filepath.Join(environmentValue(harness.env, "HOME"), ".local")
 	binDirectory := filepath.Join(userPrefix, "bin")
 	pluginDirectory := filepath.Join(userPrefix, "lib", "teamup", "plugins", "webui")
@@ -219,8 +221,29 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("Web UI did not attach one online human: body=%s err=%v", snapshotBody, err)
 	}
 
-	firstStream := openWebUIPresence(t, client, baseURL, origin, "0123456789abcdef0123456789abcdef")
-	secondStream := openWebUIPresence(t, client, baseURL, origin, "fedcba9876543210fedcba9876543210")
+	// The removed auxiliary stream stays visibly unavailable.
+	removedPresence := webUIRequest(t, client, http.MethodGet, baseURL+"/browser-presence"+webUIBrowserQuery, "", nil, map[string]string{"Origin": origin})
+	if body := readWebUIBody(t, removedPresence); removedPresence.StatusCode != http.StatusNotFound {
+		t.Fatalf("removed presence route status=%d body=%q", removedPresence.StatusCode, body)
+	}
+	firstStream := openWebUIEvents(t, client, baseURL, origin, "0123456789abcdef0123456789abcdef")
+	secondStream := openWebUIEvents(t, client, baseURL, origin, "fedcba9876543210fedcba9876543210")
+	assertWebUIHumanOnline := func(want bool) {
+		t.Helper()
+		members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
+		values, _ := members["members"].([]any)
+		for _, value := range values {
+			member, _ := value.(map[string]any)
+			if member["id"] == snapshot.Caller.MemberID {
+				if (member["presence"] == "online") != want {
+					t.Fatalf("Web UI human online=%v, want %v: %#v", member["presence"], want, member)
+				}
+				return
+			}
+		}
+		t.Fatalf("Web UI human missing: %#v", members)
+	}
+	assertWebUIHumanOnline(true)
 	if err := firstStream.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +251,14 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	if err := syscall.Kill(command.Process.Pid, 0); err != nil {
 		t.Fatalf("closing one of two tabs stopped Web UI: %v", err)
 	}
+	assertWebUIHumanOnline(true)
+	// Renew the surviving tab using its actual identity. This establishes the
+	// last lease deadline; passive status/member reads below never renew it.
+	renewal := webUIRequest(t, client, http.MethodPost, baseURL+"/browser-session:alive", "", []byte(`{"tab":"fedcba9876543210fedcba9876543210","load":"11111111111111111111111111111111"}`), map[string]string{"Content-Type": "application/json", "Origin": origin, "X-Teamup-CSRF": csrfToken})
+	if body := readWebUIBody(t, renewal); renewal.StatusCode != http.StatusOK {
+		t.Fatalf("renew surviving tab status=%d body=%q", renewal.StatusCode, body)
+	}
+	lastRenewal := time.Now()
 	if err := secondStream.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +271,34 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		waited = true
 		t.Fatalf("Web UI stopped on its own after the last tab closed: %v\n%s", err, commandOutput.String())
 	case <-time.After(12 * time.Second):
+	}
+	// O-1: closing streams does not cancel their leases. The periodic use
+	// still advances after both closes; once the final 180s lease expires,
+	// the human is offline and use stops, while the launcher remains running.
+	assertWebUIHumanOnline(true)
+	status := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	firstUse, ok := status["last_use_at"].(string)
+	if !ok || firstUse == "" {
+		t.Fatalf("live lease has no activity: %#v", status)
+	}
+	time.Sleep(4 * time.Second)
+	status = decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	if status["last_use_at"] == firstUse {
+		t.Fatalf("activity stopped before leases expired: %#v", status)
+	}
+	if remaining := time.Until(lastRenewal.Add(185 * time.Second)); remaining > 0 {
+		time.Sleep(remaining)
+	}
+	assertWebUIHumanOnline(false)
+	status = decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	lastUse := status["last_use_at"]
+	time.Sleep(4 * time.Second)
+	status = decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	if status["last_use_at"] != lastUse {
+		t.Fatalf("activity continued after the final lease: before=%v after=%#v", lastUse, status)
+	}
+	if err := syscall.Kill(command.Process.Pid, 0); err != nil {
+		t.Fatalf("lease expiry stopped the launcher: %v", err)
 	}
 	if err := command.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
@@ -307,7 +366,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	if err := json.Unmarshal(secondSnapshotBody, &secondSnapshot); err != nil || secondSnapshot.Caller.MemberID == "" {
 		t.Fatalf("decode second snapshot: %v body=%s", err, secondSnapshotBody)
 	}
-	presence := openWebUIPresence(t, secondClient, secondBase, secondOrigin, "0123456789abcdef0123456789abcdef")
+	presence := openWebUIEvents(t, secondClient, secondBase, secondOrigin, "0123456789abcdef0123456789abcdef")
 
 	// S1 D2: the room stops while this tab is open (here by an explicit down;
 	// an unused room idles out the same way). Browser reads then fail through
@@ -569,9 +628,9 @@ func snapshotMemberOnline(members []struct {
 	return false
 }
 
-func openWebUIPresence(t *testing.T, client *http.Client, baseURL, origin, tab string) io.ReadCloser {
+func openWebUIEvents(t *testing.T, client *http.Client, baseURL, origin, tab string) io.ReadCloser {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodGet, baseURL+"/browser-presence?tab="+tab+"&load=11111111111111111111111111111111", nil)
+	request, err := http.NewRequest(http.MethodGet, baseURL+"/api/v1/events?after_sequence=0&tab="+tab+"&load=11111111111111111111111111111111", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,9 +657,9 @@ func openWebUIPresence(t *testing.T, client *http.Client, baseURL, origin, tab s
 			break
 		}
 	}
-	if !strings.Contains(event.String(), "event: browser.presence") {
+	if !strings.Contains(event.String(), "event: live.snapshot") {
 		_ = response.Body.Close()
-		t.Fatalf("first Web UI event was not browser.presence: %q", event.String())
+		t.Fatalf("first Web UI event was not live.snapshot: %q", event.String())
 	}
 	return response.Body
 }
