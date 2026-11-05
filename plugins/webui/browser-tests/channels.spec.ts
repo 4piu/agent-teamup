@@ -110,11 +110,10 @@ test("New channel opens from the channel list and the channel appears there", as
   await expect(dialog.getByRole("button").nth(2)).toHaveText("Create");
   await dialog.getByRole("textbox", {name: "Name"}).fill("design");
   await dialog.getByRole("button", {name: "Create"}).click();
-  // A created channel closes the panel and returns focus to the control that opened it.
+  // PAGEFIX1 F-1 / KA-3: creating opens the channel and focuses its heading.
   await expect(dialog).toHaveCount(0);
-  // On a phone the list sat in the closed drawer, so focus returns to its button.
-  const opener = page.viewportSize()!.width < 600 ? page.getByRole("button", {name: "Channels", exact: true}) : page.getByRole("button", {name: "New channel"});
-  await expect(opener).toBeFocused();
+  await expect(page.locator("#messages-heading")).toHaveText("# design");
+  await expect(page.locator("#messages-heading")).toBeFocused();
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await expect(page.locator(".channel-button").filter({hasText: "# design"})).toBeVisible();
 });
