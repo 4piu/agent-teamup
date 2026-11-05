@@ -242,6 +242,7 @@ test("an arrival during held paging cannot erase the captured boundary even when
     await settleSeen(page);
     await channels(page);
     await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
+    if (test.info().project.name === "phone") await page.getByRole("button", {name: "Close side panel", exact: true}).click();
     await page.getByRole("button", {name: /^Jump to latest/}).click();
     await expect(row(page, "refresh_during_page")).toHaveCount(1);
     expect(pages).toBe(1); expect(cursors).toEqual([3]); expect(arrivalReads).toBe(1);

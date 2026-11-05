@@ -1,5 +1,15 @@
 # PAGEPATHS / JUMPTO tester case list
 
+2026-11-05: B-3 sweep 0f50de9 adds A-4c for Search, attachments, Teamup
+mail and reply quotes (each desktop/phone), failed cross-channel open then
+Retry, source failure visible and current window unchanged. Search/Settings
+close only after success. A-4c uses the existing JUMPTO A-3 centre tolerance.
+A-4b's 4px centre assertion is unchanged pending Alice's ruling. The phone
+held-paging method closes Channels before Jump to latest. The expanded
+exact selection is 14 prior failed keys + A-4b (2) + A-4c (8) = 24; parallel
+shards have separate ports/homes/output and retry zero, shared mutable mock
+exclusive within each shard. Earlier 16-key failures remain preserved.
+
 2026-11-05: owner ruling 78ae086 adds JUMPTO A-4b: a cross-channel
 unread badge open fails its older-page read, retains the current channel and
 window with the failure/Retry there, then Retry repeats the whole open and
@@ -56,6 +66,7 @@ The PAGEPATHS volume fixture has 100000 + 9×10000 messages, 50000 unread,
 | A-3 | Unread2000back centred/focused≤2s; hold Seen admission at the network seam to observe badge unchanged until Seen. |
 | A-4 | Target404 and older-page500: visible error and unchanged window. |
 | A-4b | unread-navigation.spec `JUMPTO A-4b:` ×desktop/phone: from global, fail ops around older read with 500; global rows unchanged, error/Retry on global; Retry re-reads target and both pages, ops target centred/focused. |
+| A-4c | jumpto-cross-channel.spec ×four origins×desktop/phone: fault older-page read, failure and Retry at source, unchanged current rows/channel and retained Search/Settings; Retry opens destination, focused/centred, overlays close. |
 | A-5 | Already-shown target revealed with no room GET. |
 | A-6 | Reviewed batch: existing attachments/search/for-you/unread-navigation and pagescale A3–5 +shipping asset equality. Existing MB8 wording follows B1. |
 | A-7 | Owner old-attachment Show message, install smoke, not gate. |
