@@ -476,6 +476,8 @@ type TabLeaseAfterFunc func(time.Duration, func()) TabLeaseTimer
 type tabLease struct {
 	clientID   string
 	identity   tabLoadKey
+	ctx        context.Context
+	cancel     context.CancelFunc
 	room       map[*tabStream]bool
 	timer      TabLeaseTimer
 	generation uint64
@@ -508,7 +510,8 @@ func (launcher *launcher) leaseLocked(clientID, tab, load string) *tabLease {
 	key := tabLeaseKey(clientID, tab, load)
 	lease := launcher.tabLeases[key]
 	if lease == nil {
-		lease = &tabLease{clientID: clientID, identity: tabLoadKey{tab, load}, room: map[*tabStream]bool{}}
+		ctx, cancel := context.WithCancel(context.Background())
+		lease = &tabLease{clientID: clientID, identity: tabLoadKey{tab, load}, ctx: ctx, cancel: cancel, room: map[*tabStream]bool{}}
 		if launcher.tabLeases == nil {
 			launcher.tabLeases = map[string]*tabLease{}
 		}
@@ -586,6 +589,7 @@ func (launcher *launcher) expireTab(key string, expected *tabLease, generation u
 		return
 	}
 	delete(launcher.tabLeases, key)
+	lease.cancel()
 	if launcher.liveTabs > 0 {
 		launcher.liveTabs--
 	}
@@ -609,6 +613,7 @@ func (launcher *launcher) cancelTabLeases(clientID string) {
 		if lease.timer != nil {
 			lease.timer.Stop()
 		}
+		lease.cancel()
 		for stream := range lease.room {
 			streams = append(streams, stream)
 		}
@@ -876,12 +881,28 @@ func (launcher *launcher) activityLoop(ctx context.Context) {
 		case <-ticker.C:
 		case <-launcher.tabConnected:
 		}
-		if !launcher.tabLive() {
-			continue
+		launcher.mu.Lock()
+		var leases []*tabLease
+		if !launcher.stopping {
+			for _, lease := range launcher.tabLeases {
+				leases = append(leases, lease)
+			}
 		}
-		pulseContext, cancel := context.WithTimeout(ctx, launcher.options.ActivityInterval+minimumIdleTimeout)
-		_ = launcher.core.activity(pulseContext)
-		cancel()
+		launcher.mu.Unlock()
+		for _, lease := range leases {
+			identity := withBrowserConnection(lease.ctx, lease.clientID, lease.identity.Tab, lease.identity.Load)
+			pulseContext, cancel := context.WithTimeout(identity, launcher.options.ActivityInterval+minimumIdleTimeout)
+			stop := context.AfterFunc(ctx, cancel)
+			if ctx.Err() != nil {
+				cancel()
+			}
+			err := launcher.core.activity(pulseContext)
+			stop()
+			cancel()
+			if err == nil {
+				break
+			}
+		}
 	}
 }
 

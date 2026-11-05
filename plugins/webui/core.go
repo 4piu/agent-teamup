@@ -120,25 +120,25 @@ func (client *coreClient) wakeOnce(ctx context.Context) error {
 	return client.wake(ctx)
 }
 
-// activity records one use for a connected tab: POST /v1/activity is always
-// a use and needs no session. It wakes a server that has idled out.
+// activity records a use through the live tab's room connection. An unsigned
+// /v1/activity is passive. A lost session is repaired once, as for the proxy;
+// replacement never admits an old load again.
 func (client *coreClient) activity(ctx context.Context) error {
-	ctx = withWake(ctx)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://teamup/v1/activity", nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set(intentHeader, intentUse)
-	response, err := client.httpClient.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumCoreResponseBytes))
-	if response.StatusCode != http.StatusNoContent {
+	for attempt := 0; ; attempt++ {
+		response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/activity", nil, nil, intentUse)
+		if err != nil {
+			return err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, maximumCoreResponseBytes))
+		_ = response.Body.Close()
+		if response.StatusCode == http.StatusNoContent {
+			return readErr
+		}
+		if response.StatusCode == http.StatusUnauthorized && attempt == 0 && (readErr != nil || coreErrorCode(data) != "replaced") {
+			continue
+		}
 		return fmt.Errorf("Teamup activity returned %s", response.Status)
 	}
-	return nil
 }
 
 // roomHandle never leaves this file. The room, not the launcher, decides

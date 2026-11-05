@@ -121,6 +121,10 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(writer, `{"session":{"expires_at":"2030-01-01T00:00:00Z"}}`)
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/activity":
+		if !fixture.authorized(request) {
+			http.Error(writer, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		if request.Header.Get(intentHeader) != intentUse || request.ContentLength > 0 {
 			http.Error(writer, "bad activity", http.StatusBadRequest)
 			return
