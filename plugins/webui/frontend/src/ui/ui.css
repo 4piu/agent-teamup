@@ -105,3 +105,7 @@
 /* Hover: a quiet fill on the variants that have no fill of their own. */
 :where(.ui-button[data-variant=ghost]:hover:not(:disabled),.ui-button[data-variant=outline]:hover:not(:disabled)){background:var(--accent)}
 :where(.ui-button[data-variant=ghost]){border-color:transparent;font-weight:inherit}
+
+/* Theme palette changes commit before control-state transitions resume. */
+:root[data-theme-repainting],:root[data-theme-repainting] * { transition-property: none !important; }
+:root[data-theme-repainting]::before,:root[data-theme-repainting]::after,:root[data-theme-repainting] *::before,:root[data-theme-repainting] *::after { transition-property: none !important; }
