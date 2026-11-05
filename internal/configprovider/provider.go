@@ -586,9 +586,27 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 		candidate[name] = data
 	}
 	next, problems := stateFromFiles(candidate, p.opts)
-	if len(problems) > 0 {
-		return Change{}, problems, errors.New("Nothing written.")
+	// Only a problem the write adds refuses it; those already in the folder
+	// stay listed and logged (room.md §13.3).
+	_, present := stateFromFiles(p.state.files, p.opts)
+	known := map[Problem]bool{}
+	for _, pr := range present {
+		known[pr] = true
 	}
+	var added []Problem
+	for _, pr := range problems {
+		if !known[pr] {
+			added = append(added, pr)
+		}
+	}
+	if len(added) > 0 {
+		lines := make([]string, len(added))
+		for i, pr := range added {
+			lines[i] = pr.String()
+		}
+		return Change{}, added, errors.New("Nothing written: " + strings.Join(lines, "; "))
+	}
+	next.Problems = append(next.Problems, problems...)
 	if err := p.writeFileLocked(name, data); err != nil {
 		return Change{}, nil, err
 	}
