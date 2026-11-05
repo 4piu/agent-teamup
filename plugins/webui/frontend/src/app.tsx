@@ -263,7 +263,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (unreadJump.current?.id === entry.id && unreadJump.current.channelID === channelID && unreadJump.current.request === messageNavigation.current) return unreadJump.current.promise;
     const request = ++messageNavigation.current;
     setUnreadError(undefined);
-    setView("channel"); setChannelsOpen(false);
+    setChannelsOpen(false);
     const current = () => request === messageNavigation.current && controller.current().unreadEntry?.id === entry.id;
     const run = async () => {
       try {
@@ -275,6 +275,8 @@ export function App({controller, browserAccess}: AppProps) {
         if (!current()) return;
         const loaded = await controller.openAround(entry.id, {channelID, stillCurrent: current});
         if (!current()) return;
+        // B-3: the page leaves the view the person is on only once the open has succeeded.
+        if (loaded) setView("channel");
         if (!loaded) {
           const remains = await controller.message(entry.id);
           if (!current()) return;
@@ -309,6 +311,25 @@ export function App({controller, browserAccess}: AppProps) {
     unreadJump.current = {id: entry.id, channelID, request, promise};
     return promise;
   };
+  // The failure of an unread jump shows where the person is (B-3): in the unread bar of the open channel, or above a personal view's list.
+  const unreadFailure = unreadError && room.unreadEntry?.id === unreadError.entry.id ? unreadError : undefined;
+  const failureAway = Boolean(unreadFailure) && (view !== "channel" || unreadFailure!.entry.channelID !== selected?.id);
+  const unreadErrorBar = unreadFailure && !(failureAway && unreadFailure.hidden) ? <div className="unread-bar unread-navigation-error">
+    {!unreadFailure.hidden && <span role="alert">{unreadFailure.message}</span>}
+    {unreadFailure.retry && <Button variant="ghost" type="button" aria-label="Retry unread navigation" onClick={() => void jumpUnread(unreadFailure.entry.channelID)}>Retry</Button>}
+    {!unreadFailure.hidden && <IconButton icon="close" label="Dismiss unread navigation error" onClick={event => {
+      const focused = document.activeElement === event.currentTarget;
+      if (failureAway) setUnreadError(undefined);
+      else if (unreadFailure.retry) {
+        // Dismiss this failed attempt in both presentations. A fresh
+        // history Retry failure resets the controller's dismissal.
+        controller.dismissOlderError();
+        setUnreadError({...unreadFailure, hidden: true});
+      }
+      else { setUnreadError(undefined); controller.clearUnreadEntry(); }
+      requestAnimationFrame(() => { if (focused && document.activeElement === document.body) scroll.scrollerRef.current?.focus(); });
+    }} />}
+  </div> : null;
   const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
@@ -632,31 +653,16 @@ export function App({controller, browserAccess}: AppProps) {
       </div>
 
       <NoticeStack notices={notices} />
+      {view !== "channel" && unreadErrorBar}
       {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "mentions" && snapshot ? <MentionsView snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={room.questionListRevision} controller={controller} store={questionStore} memberByID={memberByID}
           open={openSearchResult} openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} /> : <>
       <div className="message-pane">
-      {room.unreadEntry && room.unreadEntry.channelID === selected?.id && (unreadError && unreadError.entry.id === room.unreadEntry.id && unreadError.entry.channelID === selected.id
-        ? <div className="unread-bar unread-navigation-error">
-          {!unreadError.hidden && <span role="alert">{unreadError.message}</span>}
-          {unreadError.retry && <Button variant="ghost" type="button" aria-label="Retry unread navigation" onClick={() => void jumpUnread(unreadError.entry.channelID)}>Retry</Button>}
-          {!unreadError.hidden && <IconButton icon="close" label="Dismiss unread navigation error" onClick={event => {
-            const focused = document.activeElement === event.currentTarget;
-            if (unreadError.retry) {
-              // Dismiss this failed attempt in both presentations. A fresh
-              // history Retry failure resets the controller's dismissal.
-              controller.dismissOlderError();
-              setUnreadError({...unreadError, hidden: true});
-            }
-            else { setUnreadError(undefined); controller.clearUnreadEntry(); }
-            requestAnimationFrame(() => { if (focused && document.activeElement === document.body) scroll.scrollerRef.current?.focus(); });
-          }} />}
-        </div>
-        : !room.unreadEntry.reached && <IconButton className="unread-bar unread-navigation-banner" icon="down"
+      {room.unreadEntry && (unreadErrorBar ?? (room.unreadEntry.channelID === selected?.id && !room.unreadEntry.reached && <IconButton className="unread-bar unread-navigation-banner" icon="down"
           label={`Jump to first unread: ${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
           title="Unread at channel entry" text={`${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
-          onClick={() => void jumpUnread(room.unreadEntry!.channelID)} />)}
+          onClick={() => void jumpUnread(room.unreadEntry!.channelID)} />))}
       <section id="message-scroller" aria-label={`Messages in ${selected ? `# ${selected.name}` : "this channel"}`} className="messages-region"
         ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll();
           const el=scroll.scrollerRef.current;
