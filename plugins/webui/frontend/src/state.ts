@@ -613,7 +613,8 @@ export class RoomController {
         try {
           const member = await this.transport.fetchJSON<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`);
           if (this.stopped || generation !== this.generation) return;
-          if (reading.retired) continue;
+          // A live update newer than this read replaces it, but only for a member the roster already lists: a new member joins it here.
+          if (reading.retired && this.state.snapshot?.members.some(item => item.id === memberID)) continue;
           if (!validLiveMember(member) || member.id !== memberID) throw new Error("The room sent an invalid member update.");
           this.applyMember(member);
           this.readSucceeded(`member:${memberID}`);
