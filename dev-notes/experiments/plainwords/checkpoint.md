@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-11-05: fixed the self-revoke receipt/denial race from Rex P2-1, adopting the ordering regression and failed/lost receipt controls.
+
 - 2026-11-05: recorded gate results, corrected exact ONESTREAM overlap, and prevented transport-level replay after a lost write response.
 - 2026-11-05: resumed after install drain, rebased to cbcc40f2, implemented P-1 through P-7 and developer unit cases.
 - 2026-11-05: recorded assignment and install drain before implementation.
@@ -11,7 +13,8 @@ msg_mtmbe19sr5h2tx9pwqna4nphpw, then msg_4ab7hfzh4q6m9pba2qzpffr6bg.
 Branch/worktree: plainwords under teamup-work/worktrees/plainwords.
 Assigned base: 0060e796699f66e68a0aba6f68e58085dc8b0534.
 Reconciled base: cbcc40f27ecb1ec1c54060f85c7b61c3c5d99eee.
-Completion packet deadline: 2026-11-05T21:30:00Z.
+Fix head deadline: 2026-11-05T22:30:00Z; Rex delta review 23:30Z; Tess affected acceptance 2026-11-06T00:30Z.
+Current base is main f06a9c03a76f1472b2e22f5aa8f5c77da051a109 (three tester-only corrections after cbcc40f2).
 
 ## Implementation
 
@@ -28,7 +31,20 @@ automatically retry a POST with an Idempotency-Key after response loss; only
 the explicit 401 path replays.
 
 P-2: denied overlay text comes from the contract's code table; raw refusal
-goes to the console. Revocation retains its separate sentence.
+goes to the console. Alice's bc8bcbd correction specifies external revocation
+as unauthenticated; the separate no-body sentence is only self-revocation.
+Rex's P2-1 found that the successful self-revoke receipt can arrive after the
+stream failure/activation has denied access as unauthenticated. The stopped
+guard now permits a no-body denial to update text only in the denied state.
+It does not reopen the gate, rerun shutdown or revive disposed ready pages.
+TrustedClientsStore still invokes it only after a confirmed successful receipt;
+refused and lost receipts keep the authentication-denial sentence.
+
+The adopted browser-self-revoke-order.test.ts uses the real BrowserAccess,
+TrustedClientsStore and createBrowserTransport. Rex's original regression is
+retained with two added failed/lost receipt controls. Fail-before: one failed,
+two passed; after fix: the five order/outcome cases and two affected existing
+unit files pass (60 cases). Evidence: logs/plainwords/self-revoke-fix/.
 P-3: worker actions/Create/Add existing show raw room wording only for the
 contract's reviewed code list. Everything else uses failureText.
 P-4: card and History keep host result_text and omit generated undo-code lines.
@@ -43,7 +59,10 @@ The contract is shared under the repository's dev-notes/implementation:
 It explicitly defines launcher-local interfaces without a separate interface
 file. The host command-result half is a different card and is not changed.
 Tess owns A-1 through A-8 and acceptance; Rex owns independent review.
-No acceptance or native runs have been performed by this developer.
+Developer scratch proof of the affected self-revoke path is required before
+returning the fix; it uses Tess's existing real-room harness and committed
+case unchanged. It is not independent tester acceptance. Current proof and
+head state are recorded in logs/plainwords/self-revoke-fix/packet.md.
 
 ## Evidence
 

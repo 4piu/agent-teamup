@@ -10,6 +10,7 @@ export const activationTimeoutMs = 10_000;
 /** After one failed attempt a single silent retry follows this long later; only a second failure shows the overlay. */
 export const activationRetryDelayMs = 1_000;
 export const unreachableMessage = "Can't reach the room.";
+const selfRevokedMessage = "This browser is no longer trusted. Pair it again.";
 const invalidActivation = "The browser activation response was invalid.";
 // Decision: a gate outside React owns activation, not component effects, and it is never left "activating" for ever.
 // Serves: visible-return activation finishes before Seen writes/uploads, and a trusted browser goes straight to the app.
@@ -143,11 +144,19 @@ export class BrowserAccess implements BrowserSession {
     for (const stream of this.streams) stream.close();this.streams.clear();
   }
   deny(error?: unknown): void {
-    if (this.stopped) return;
+    if (this.stopped) {
+      // A confirmed self-revoke receipt can arrive after its cancelled stream
+      // has already denied access. Keep that receipt's wording without reopening
+      // the gate or running shutdown again. Failed/uncertain writes never call it.
+      if (this.state === "denied" && error === undefined && this.error !== selfRevokedMessage) {
+        this.error = selfRevokedMessage; this.publish();
+      }
+      return;
+    }
     this.stopped = true; this.generation++; this.state = "denied"; this.cancelAttempt(); this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);if (typeof window !== "undefined") window.removeEventListener("pageshow", this.pageShow);
     if (error !== undefined) console.warn("Teamup browser access denied", error);
     const code = error instanceof HTTPError ? (error.document as {error?: {code?: string}})?.error?.code : undefined;
-    this.error = error === undefined ? "This browser is no longer trusted. Pair it again."
+    this.error = error === undefined ? selfRevokedMessage
       : code === "unauthenticated" ? "This browser is not trusted for this project. Pair it again from the project address."
       : code === "expired" ? "This browser was unused too long and must be paired again."
       : code === "activation_required" ? "This browser couldn't connect to the project. Open the project address to try again."
