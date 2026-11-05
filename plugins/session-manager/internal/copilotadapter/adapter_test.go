@@ -151,7 +151,11 @@ func TestACPHelper(t *testing.T) {
 			if os.Getenv("P62B_HOLD") == "1" {
 				pending = r.ID
 			} else {
-				reply(r.ID, map[string]string{"stopReason": "end_turn"})
+				stop := os.Getenv("P62B_STOP")
+				if stop == "" {
+					stop = "end_turn"
+				}
+				reply(r.ID, map[string]string{"stopReason": stop})
 			}
 		case "session/cancel":
 			if pending != nil {
@@ -238,6 +242,8 @@ func TestPromptLifecycle(t *testing.T) {
 	if err = a.AbortTurn(ctx, subject); err != nil {
 		t.Fatal(err)
 	}
+	// The cancelled result answers the turn, so it is taken (COPILOTTAKE B-1).
+	takeEvent(t, events, adapter.Taken)
 	takeEvent(t, events, adapter.Idle)
 	if err = a.Land(ctx, "r3", "third"); err != nil {
 		t.Fatal(err)

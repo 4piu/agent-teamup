@@ -37,7 +37,7 @@ cli:
     stdout_first_line: '{"url":"http://127.0.0.1:<port>/mcp"}'   # one JSON line, written after listening and before opening the managed link
     auth: "Host 127.0.0.1:<port>, RemoteAddr 127.0.0.1, Authorization: Bearer <token> (constant-time); anything else 404"
 copilot_native:   # Copilot CLI 1.0.105, exact calls used
-  launch: "copilot --acp --allow-all --disable-builtin-mcps --no-custom-instructions --no-auto-update --no-color (cwd = the conversation folder); JSON-RPC 2.0 over stdio; initialize first (item 1)"
+  launch: "copilot --acp --allow-all --no-custom-instructions --no-auto-update --no-color (cwd = the conversation folder); JSON-RPC 2.0 over stdio; initialize first (item 1)"
   mcp_entry: '{"type":"http","name":"teamup","url":"<child url>","headers":[{"name":"Authorization","value":"Bearer <token>"}]}'   # passed on every session/new and session/load (item 2)
   create: "session/new {cwd, mcpServers: []} then one session/prompt with the fixed setup text; a session without a turn is not durable (item 4)"
   load: "session/load {cwd, sessionId, mcpServers: [entry]} (item 2)"

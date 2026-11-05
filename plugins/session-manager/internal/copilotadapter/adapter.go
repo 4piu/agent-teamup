@@ -290,9 +290,9 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 			}
 		}()
 		result, err := task.Wait(context.Background())
-		if err == nil && result.StopReason == "end_turn" {
-			// A turn that ended normally was taken in even if no update
-			// preceded its end; the actor ignores a repeat.
+		if err == nil && result.StopReason != "" {
+			// A turn Copilot answered, with any stop reason, was taken in
+			// even if no update preceded its end; the actor ignores a repeat.
 			publish(adapter.Event{Kind: adapter.Taken, RequestID: requestID})
 		}
 		// Idle means the next Land is admitted: wait until the controller retires the task (an outgoing cancel may still be

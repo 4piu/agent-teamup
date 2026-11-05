@@ -68,6 +68,7 @@ func TestIdleMeansNextLandIsAdmitted(t *testing.T) {
 			}
 			runtime.Gosched()
 		}
+		takeEvent(t, events, adapter.Taken)
 		takeEvent(t, events, adapter.Idle)
 		takeEvent(t, events, adapter.Busy)
 	}
