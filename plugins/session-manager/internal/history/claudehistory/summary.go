@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// Summary reads at most 256 KiB from the start, stopping when the first
+// Summary reads at most 1 MiB from the start, stopping when the first
 // recorded cwd and user text have been found.
 func Summary(ctx context.Context, path string) (title, folder string, err error) {
 	f, err := os.Open(path)
@@ -20,7 +20,7 @@ func Summary(ctx context.Context, path string) (title, folder string, err error)
 	return summaryReader(ctx, f)
 }
 
-const summaryBytes = 256 << 10
+const summaryBytes = 1 << 20
 
 func summaryReader(ctx context.Context, source io.Reader) (title, folder string, err error) {
 	scan := bufio.NewReader(io.LimitReader(source, summaryBytes))
