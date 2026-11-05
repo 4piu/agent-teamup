@@ -2,7 +2,8 @@
 // terminal UI libraries load. bubbletea's own init asks lipgloss for the background, and
 // termenv then waits up to 5 s for an answer. Go initialises packages in import-path order
 // once their imports are ready, so this package, which sorts before github.com/charmbracelet,
-// runs first and fixes the answer, bounded to 250 ms, for a bare `teamup` on a terminal.
+// runs first and fixes the answer: bounded to 250 ms for a bare `teamup` on a terminal, dark
+// without asking for every other command.
 package tuibackground
 
 import (
@@ -21,7 +22,10 @@ const backgroundWait = 250 * time.Millisecond
 func init() {
 	if len(os.Args) == 1 && isTerminal(os.Stdin) && isTerminal(os.Stdout) {
 		lipgloss.SetHasDarkBackground(Dark(os.Getenv, os.Stdin, os.Stdout, backgroundWait))
+		return
 	}
+	// Every other command never draws the UI; settle dark so the library never asks (U-3).
+	lipgloss.SetHasDarkBackground(true)
 }
 
 func isTerminal(f *os.File) bool { return f != nil && isatty.IsTerminal(f.Fd()) }
