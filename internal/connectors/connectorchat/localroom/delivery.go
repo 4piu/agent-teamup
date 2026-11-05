@@ -626,7 +626,13 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			return
 		}
 	}
-	if a.dirty {
+	// Paused mail reads nothing (connector.md §3.3): the actor only keeps the
+	// "waiting to be checked" mark, and the one read happens on resume.
+	paused := connectorchat.MailPaused(a.room)
+	if paused {
+		a.dirty = true
+	}
+	if a.dirty && !paused {
 		summary, generation, err := a.room.deliverySummary(ctx, a.record.DeliveredThrough, a.record.InstructionsThrough)
 		if err != nil {
 			a.fail(err)
@@ -657,7 +663,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		}
 		return
 	}
-	if a.summary.Count == 0 {
+	if paused || a.summary.Count == 0 {
 		return
 	}
 	cfg := a.settings()
@@ -688,7 +694,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			return
 		}
 	}
-	if a.port == nil || !a.room.sessionConnected() || a.room.OwnMember().Membership != "active" || connectorchat.MailPaused(a.room) {
+	if a.port == nil || !a.room.sessionConnected() || a.room.OwnMember().Membership != "active" {
 		return
 	}
 	state := a.port.State()

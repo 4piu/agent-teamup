@@ -25,17 +25,18 @@ import (
 // the existing wire operations and validates effects against an independent
 // addressed-message/Seen reference ledger.
 type actorBackend struct {
-	schema                 *jsonschema.Schema
-	saves                  int
-	mu                     sync.Mutex
-	body                   []byte
-	revision               int64
-	messages               []connectorchat.Message
-	covered                map[string]int
-	allowedSeen            map[string]bool
-	seenSent               []string
-	bad                    string
-	seenStatus, saveStatus int
+	schema                     *jsonschema.Schema
+	saves                      int
+	mu                         sync.Mutex
+	body                       []byte
+	revision                   int64
+	messages                   []connectorchat.Message
+	covered                    map[string]int
+	allowedSeen                map[string]bool
+	seenSent                   []string
+	bad                        string
+	seenStatus, saveStatus     int
+	summaryReads, messageReads int
 }
 
 func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +100,7 @@ func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Teamup-Revision", strconv.FormatInt(b.revision, 10))
 		w.WriteHeader(204)
 	case strings.HasSuffix(r.URL.Path, "/messages:summary"):
+		b.summaryReads++
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after_sequence"), 10, 64)
 		s := connectorchat.LandingSummary{ThroughSequence: after}
 		for _, m := range b.messages {
@@ -122,6 +124,7 @@ func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(s)
 	case strings.HasSuffix(r.URL.Path, "/messages"):
+		b.messageReads++
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after_sequence"), 10, 64)
 		before, _ := strconv.ParseInt(r.URL.Query().Get("before_sequence"), 10, 64)
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -154,6 +157,7 @@ func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = fmt.Fprint(w, `{}`)
 	case strings.HasPrefix(r.URL.Path, "/v1/messages/"):
+		b.messageReads++
 		id := strings.TrimPrefix(r.URL.Path, "/v1/messages/")
 		for _, m := range b.messages {
 			if m.ID == id {
@@ -374,6 +378,42 @@ func TestDeliveryActorRefusalWaitsForAnotherEvaluation(t *testing.T) {
 		t.Fatal(f.actor.record)
 	}
 }
+
+// M-1, M-2: paused mail reads nothing, however many messages arrive, and
+// resuming makes exactly one summary read before the landing proceeds.
+func TestDeliveryActorPausedMailReadsNothingAndResumeReadsOnce(t *testing.T) {
+	f := newActorFixture(t)
+	f.add("normal", 40)
+	f.pump()
+	f.pause(true)
+	f.backend.mu.Lock()
+	summaries, messages := f.backend.summaryReads, f.backend.messageReads
+	f.backend.mu.Unlock()
+	for i := 0; i < 100; i++ {
+		f.add("normal", 40)
+		f.advance(time.Second)
+		f.pump()
+	}
+	f.backend.mu.Lock()
+	gotSummaries, gotMessages := f.backend.summaryReads, f.backend.messageReads
+	f.backend.mu.Unlock()
+	if gotSummaries != summaries || gotMessages != messages {
+		t.Fatalf("paused reads: summary %d->%d, message %d->%d", summaries, gotSummaries, messages, gotMessages)
+	}
+	f.pause(false)
+	f.actor.step(f.room.ctx, f.clock())
+	f.backend.mu.Lock()
+	resumed := f.backend.summaryReads - gotSummaries
+	f.backend.mu.Unlock()
+	if resumed != 1 {
+		t.Fatalf("summary reads on resume = %d, want 1", resumed)
+	}
+	f.pump()
+	if f.actor.record.DeliveredThrough != 101 {
+		t.Fatalf("after resume everything due lands once: %+v", f.actor.record)
+	}
+}
+
 func TestDeliveryActorRestartReplayHonorsPause(t *testing.T) {
 	f := newActorFixture(t)
 	f.port.outcome = DeliveryUncertain
@@ -538,6 +578,8 @@ func TestDeliveryActorFailedWholeReadSaveSurvivesSessionChange(t *testing.T) {
 	f.backend.mu.Lock()
 	f.backend.saveStatus = 0
 	f.backend.mu.Unlock()
+	// Paused mail reads nothing (M-1); the all-read advance runs on resume.
+	f.pause(false)
 	f.pump()
 	if len(f.actor.record.SeenPending) != 0 || f.actor.record.DeliveredThrough != 1 {
 		t.Fatalf("read lost across session adoption: %+v", f.actor.record)
