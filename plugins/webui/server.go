@@ -1003,7 +1003,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			return len(segments) == 1, len(segments) == 1
 		case "members":
 			return false, len(segments) == 1 || len(segments) == 2 ||
-				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "dismissal" || segments[2] == "question-batches"))
+				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "unread" || segments[2] == "dismissal" || segments[2] == "question-batches"))
 		case "hosts":
 			return false, len(segments) == 1
 		case "workers":

@@ -15,6 +15,7 @@
     ["GET", "/v1/members/{}"],
     ["PATCH", "/v1/members/{}"],
     ["GET", "/v1/members/{}/inbox"],
+    ["GET", "/v1/members/{}/unread"],
     ["POST", "/v1/members/{}/inbox:seen"],
     ["GET", "/v1/members/{}/dismissal"],
     ["GET", "/v1/members/{}/question-batches"],
