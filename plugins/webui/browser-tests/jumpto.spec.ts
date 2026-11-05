@@ -56,7 +56,7 @@ test('JUMPTO A-4 target 404 and page 500 leave the original window intact with v
  await attachmentAction(page,1).click();await expect(page.getByRole('alert').filter({hasText:"This message isn't available."})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
  await page.unroute('**/api/v1/messages/msg_path_0_1?**');
  await page.route('**/api/v1/messages?**',r=>new URL(r.request().url()).searchParams.has('at_or_before_sequence')?r.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:{code:'internal',message:'Injected history failure.'}})}):r.continue());
- await attachmentAction(page,1).click();await expect(page.getByRole('alert').filter({hasText:"The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
+ await attachmentAction(page,1).click();const failedRow=page.locator('[data-attachment-id="att_path_1"]');await expect(failedRow.getByRole('alert')).toHaveText("Couldn't open the message.");await expect(failedRow.getByRole('button',{name:'Retry',exact:true})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
 });
 test('JUMPTO A-5 a target already shown reveals with zero room reads',async({page,request})=>{
  await seed(request,true);await start(page);await attachments(page);const mark=await marker(request);await revealWithin(page,attachmentAction(page,6500),'msg_path_0_6500');await paint(page);
