@@ -244,7 +244,7 @@ func TestStaticControlsDoNotReadFailingModelCatalog(t *testing.T) {
 			defer room.mu.Unlock()
 			result := room.results[c.ID]
 			if kind == "change_model" {
-				if result.Outcome != "refused" || result.Text != "Couldn't read OpenCode's models right now. Try again." || app.reads != 1 || len(app.effects) != 0 || len(app.settings) != 0 {
+				if result.Outcome != "refused" || result.Text != "OpenCode isn't available because its models couldn't be read." || app.reads != 1 || len(app.effects) != 0 || len(app.settings) != 0 {
 					t.Fatal(result, app.reads, app.effects, app.settings)
 				}
 			} else if result.Outcome != "done" || app.reads != 0 || len(app.effects) != 1 || app.effects[0] != kind {
@@ -277,7 +277,7 @@ func TestModelCatalogFailureHasExactRefusalAndNoEffect(t *testing.T) {
 	v := mustEvent(t, a, ActorEvent{Command: &c})
 	room.mu.Lock()
 	defer room.mu.Unlock()
-	if r := room.results[c.ID]; r.Outcome != "refused" || r.Text != "Couldn't read Claude Code's models right now. Try again." {
+	if r := room.results[c.ID]; r.Outcome != "refused" || r.Text != "Claude Code isn't available because its models couldn't be read." {
 		t.Fatal(r)
 	}
 	if app.reads != 1 || len(app.settings) != 0 || v.OperationID != "" || value(v.Worker.Model) != "old" {

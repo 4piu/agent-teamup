@@ -1014,7 +1014,7 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 			}
 			caps, err := a.capabilities(ctx)
 			if err != nil {
-				return a.recordRefusal(ctx, c, fmt.Sprintf("Couldn't read %s's models right now. Try again.", a.options.AppName))
+				return a.recordRefusal(ctx, c, fmt.Sprintf("%s isn't available because its models couldn't be read.", a.options.AppName))
 			}
 			if err = ValidateModel(caps, a.options.AppName, args.Model, args.Effort); err != nil {
 				return a.recordRefusal(ctx, c, err.Error())
