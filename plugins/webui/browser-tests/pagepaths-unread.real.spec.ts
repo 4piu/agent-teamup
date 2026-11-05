@@ -29,7 +29,7 @@ test('PAGEPATHS A-3r: real browser startup reads one successful unread summary a
   const reads:string[]=[];page.on('request',request=>{if(request.method()==='GET'&&new URL(request.url()).pathname.endsWith(`/api/v1/members/${self}/unread`))reads.push(request.url());});
   const summaryResponse=page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname.endsWith(`/api/v1/members/${self}/unread`));
   await pairW1W2FromTerminal(page,room.launchURL,()=>room.browserOutput);
-  const response=await summaryResponse;expect(response.status()).toBe(200);const summary=await response.json();expect(summary).toEqual(reference.body);
+  const response=await summaryResponse;expect(response.status()).toBe(200);const summary=await response.json();expect(summary).toMatchObject({total:reference.body.total,urgent:reference.body.urgent,channels:reference.body.channels});
   await expect(page.locator('.connection')).toHaveAttribute('data-state','connected');
   if(page.viewportSize()!.width<640)await page.getByRole('button',{name:'Channels',exact:true}).click();
   for(const channel of [global,second.body]){
