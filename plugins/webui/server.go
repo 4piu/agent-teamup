@@ -775,7 +775,8 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	if body != nil && !streamedUpload {
 		var readErr error
 		replay, readErr = io.ReadAll(body)
-		body = bytes.NewReader(replay)
+		// Hide GetBody inference: only our explicit 401 path may resend a write.
+		body = struct{ io.Reader }{bytes.NewReader(replay)}
 		replayable = readErr == nil
 		if readErr != nil {
 			body = io.MultiReader(body, proxyBodyError{readErr})
@@ -803,7 +804,8 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 			return
 		}
 		if replay != nil {
-			body = bytes.NewReader(replay)
+			// Hide GetBody inference: only our explicit 401 path may resend a write.
+			body = struct{ io.Reader }{bytes.NewReader(replay)}
 		}
 	}
 	if err != nil {

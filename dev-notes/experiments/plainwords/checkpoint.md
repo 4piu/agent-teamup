@@ -2,6 +2,7 @@
 
 ## Changelog
 
+- 2026-11-05: recorded gate results, corrected exact ONESTREAM overlap, and prevented transport-level replay after a lost write response.
 - 2026-11-05: resumed after install drain, rebased to cbcc40f2, implemented P-1 through P-7 and developer unit cases.
 - 2026-11-05: recorded assignment and install drain before implementation.
 
@@ -21,7 +22,10 @@ consumption. Multipart remains streamed. A non-replayable body or second
 401 receives the contract's 503 room_reconnecting. Core owns handle retirement
 and synchronized reconnect already; no change to that lock path was needed.
 An error while reading the bounded body stays an upstream read error on the
-first attempt, preserving the existing JSON-cap behaviour.
+first attempt, preserving the existing JSON-cap behaviour. Buffered bodies
+are wrapped as an ordinary reader so net/http cannot infer GetBody and
+automatically retry a POST with an Idempotency-Key after response loss; only
+the explicit 401 path replays.
 
 P-2: denied overlay text comes from the contract's code table; raw refusal
 goes to the console. Revocation retains its separate sentence.
@@ -55,7 +59,17 @@ go-early-refusal-first.log preserves the additional case that caught failure
 to replay a JSON body when an upstream refuses before reading it.
 The first delta frontend run kept two obsolete text expectations; both were
 updated to the contract's exact sentences, without loosening their assertions.
-Final full-suite and build proof is in the handoff manifest in that log folder.
+Final proof is in the handoff manifest in that log folder. npm test passed
+127/127 files, 1279/1279 cases. Build/type check and fresh asset rebuild passed
+with no asset diff. Go build/vet/gofmt passed. The first full Go race attempt
+failed during fixture setup because the chosen TMPDIR exceeded Unix socket
+path limits; go-race.log retains it. A second run with /var/tmp/pw-145 found
+one product regression: TestProxyMarksPostCommitResponseLossAndDefinitePreSendFailure
+observed an automatically retried response (201 instead of 502), caused by
+http.NewRequest inferring GetBody from bytes.Reader. The wrapper above fixes
+that cause; the targeted regression passes in go-no-transport-replay-delta.log.
+Final Go delta gates cover the affected proxy/body paths; unchanged passing
+Go tests and frontend/asset results carry forward unchanged.
 
 ## ONESTREAM overlap and order
 
@@ -63,15 +77,19 @@ Dave directs PLAINWORDS to land first. ONESTREAM remains separate and clean
 at efde4f55397d601bb4bc46a9f765aea171f9f4eb, resuming from its branch/spec
 when Tess's cases and Rex's findings arrive.
 
-PLAINWORDS changes browser-session.ts constructor line 51 and deny lines 145ff;
-ONESTREAM's changed stream lifecycle lines intersect deny's shutdown line and
-constructor's surrounding listener setup. In server.go, ONESTREAM changes
-claimTabStream's signature/call immediately beside PLAINWORDS proxy setup;
-PLAINWORDS changes proxy body/send handling plus host/asset refusal sentences.
-The server asset refusal is next to ONESTREAM's removed browserPresence method.
-Both touch main.tsx (PLAINWORDS entry failure text, ONESTREAM stream setup).
-These are separate branches. ONESTREAM must rebase after PLAINWORDS lands and
-regenerate shipping assets rather than hand-merging generated output.
+At the frozen ONESTREAM tip, browser-session.ts is identical to its merge
+base: the anticipated overlap named in dispatch has no shared changed line
+there. PLAINWORDS changes its constructor and deny text independently.
+In server.go ONESTREAM changes the claimTabStream call near line 727;
+PLAINWORDS changes the neighboring proxy body/send logic near lines 739-816.
+PLAINWORDS changes the asset-error line near 445, next to ONESTREAM's removed
+browserPresence method. main.tsx has a direct same-line overlap: ONESTREAM
+moves the fatal handler to showFatal while PLAINWORDS changes its fallback
+sentence on that line. PLAINWORDS also adds a console warning in the entry
+catch; ONESTREAM adds tab-slot admission before that entry path.
+These are separate branches. ONESTREAM must rebase after PLAINWORDS lands,
+keep the new fatal fallback sentence and regenerate shipping assets rather
+than hand-merging generated output.
 
 Cleanup: no native sessions, room servers, containers, credentials, or live
 state created/changed. Keep the assigned worktree, branch and node_modules
