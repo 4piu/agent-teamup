@@ -333,3 +333,21 @@ func TestDeliveryTraceNamesSessionGates(t *testing.T) {
 		t.Fatalf("native = %q", got)
 	}
 }
+
+// T-1 with BIGDELETE M-1: paused mail reads nothing, yet its hold is named
+// even though no summary has been read.
+func TestDeliveryTraceNamesPausedHoldWithoutReadingMail(t *testing.T) {
+	f := newActorFixture(t)
+	lines := f.traced()
+	f.pause(true)
+	f.add("urgent", 40)
+	f.pump()
+	f.now = f.now.Add(time.Second)
+	f.pump()
+	if got := *lines; len(got) != 1 || got[0] != "held: mail paused" {
+		t.Fatalf("held: %q", got)
+	}
+	if f.actor.summary.Count != 0 {
+		t.Fatalf("paused mail was read: %+v", f.actor.summary)
+	}
+}

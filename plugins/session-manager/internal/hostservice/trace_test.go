@@ -40,7 +40,7 @@ func TestDeliveryTraceRecordsEachHostHop(t *testing.T) {
 	}
 	want := []string{
 		"mem_a land bat_1 received", "mem_a prompt bat_1 sent to Codex", "mem_a turn started for bat_1",
-		"mem_a land bat_2 received", "mem_a prompt bat_2 refused by Codex: Codex is busy",
+		"mem_a land bat_2 received", "mem_a prompt bat_2 refused by Codex: reason not recorded",
 		"mem_a land bat_3 received", "mem_a prompt bat_3 sent to Codex", "mem_a land_dropped bat_3: Codex needs you.",
 	}
 	if strings.Join(texts, "|") != strings.Join(want, "|") {

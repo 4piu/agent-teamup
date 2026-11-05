@@ -1,35 +1,32 @@
 package logrotate
 
-import "strings"
+// TraceUnrecorded stands for a reason a trace may not carry.
+const TraceUnrecorded = "reason not recorded"
 
-// traceTextMax bounds one reason in a delivery trace line.
-const traceTextMax = 160
+// traceApps and traceSentences are the fixed reasons Teamup's own code gives
+// when a landing ends, each as "<App><sentence>". Anything else came from an
+// app or a peer and may hold message or prompt text, names, tokens or paths.
+var (
+	traceApps      = []string{"Claude Code", "Codex", "Copilot", "OpenCode"}
+	traceSentences = []string{
+		" stopped before taking the message.",
+		" restarted before taking the message.",
+		" needs you.",
+	}
+)
 
-// TraceText makes a reason from outside the trace's own code safe to write on
-// one trace line (connector.md §5, host.md §8, T-3): it keeps plain words only,
-// so no path, token, identifier or message text survives, replaces everything
-// else with "…", and never spans lines.
+// TraceText returns a reason for a delivery trace line (connector.md §5,
+// host.md §8, T-3). Only Teamup's own fixed reasons are written; any other
+// reason, whatever its words, is replaced by TraceUnrecorded, so no content
+// from outside can reach a trace. The reason itself reaches the problems log
+// and Diagnostics where the code already reports it.
 func TraceText(reason string) string {
-	var words []string
-	for _, word := range strings.Fields(reason) {
-		if plainWord(word) {
-			words = append(words, word)
-		} else if len(words) == 0 || words[len(words)-1] != "…" {
-			words = append(words, "…")
+	for _, app := range traceApps {
+		for _, sentence := range traceSentences {
+			if reason == app+sentence {
+				return reason
+			}
 		}
 	}
-	text := strings.Join(words, " ")
-	if runes := []rune(text); len(runes) > traceTextMax {
-		text = string(runes[:traceTextMax]) + "…"
-	}
-	return text
-}
-
-func plainWord(word string) bool {
-	for _, r := range word {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || strings.ContainsRune(".,'’()-", r)) {
-			return false
-		}
-	}
-	return true
+	return TraceUnrecorded
 }
