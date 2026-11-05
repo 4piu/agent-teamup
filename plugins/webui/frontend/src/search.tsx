@@ -96,6 +96,8 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   // so an older answer or a stale continuation can never land.
   useEffect(() => {
     latest.current++;
+    // A change of query, scope or visibility ends the previous result's open: its failure and Retry go with it (B-3).
+    openAttempt.current++; setOpenFailed(undefined);
     if (!expanded) return;
     setStale(true);
     setBusy(false);
