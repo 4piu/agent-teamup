@@ -40,7 +40,7 @@ func landTraced(t *testing.T, after func(c *net.UnixConn, enc *json.Encoder, d *
 }
 
 // T-2 (connector half): a normal landing leaves link, land, receipt and start
-// rows, with one batch ID, in order.
+// rows, with one batch ID, in order (the acceptance row is the actor's).
 func TestManagedLinkTracesALandingFromLinkUpToStart(t *testing.T) {
 	room, result := landTraced(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
 		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": id})
@@ -50,7 +50,7 @@ func TestManagedLinkTracesALandingFromLinkUpToStart(t *testing.T) {
 		t.Fatal(result)
 	}
 	got := room.got()
-	checks := []string{"link up managed-link-", "land bat_one attempt 1, ", " bytes, urgent", "land_result bat_one queued", "land_started bat_one", "link down managed-link-"}
+	checks := []string{"link up managed-link-", "land bat_one attempt 1, ", " bytes, urgent", "land_result bat_one queued", "link down managed-link-"}
 	joined := strings.Join(got, "\n")
 	last := -1
 	for _, c := range checks {

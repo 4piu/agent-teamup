@@ -13,6 +13,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
@@ -834,7 +835,7 @@ func (a *deliveryActor) holdSaving(now time.Time) {
 // failHold records a failed read as a problem and names it as the hold (T-1).
 func (a *deliveryActor) failHold(err error) {
 	a.fail(err)
-	a.hold("couldn't read waiting mail", ": "+err.Error())
+	a.hold("couldn't read waiting mail", ": "+logrotate.TraceText(err.Error()))
 }
 
 func (a *deliveryActor) save(ctx context.Context, r connectorchat.DeliveryRecord, after string) {
@@ -1061,6 +1062,7 @@ func (a *deliveryActor) accept(ctx context.Context) {
 	if b == nil {
 		return
 	}
+	a.traceLine(fmt.Sprintf("land_started %s, delivered through %d", b.ID, b.Through))
 	r.DeliveredThrough = b.Through
 	r.InstructionsThrough = b.InstructionsThrough
 	r.Batch = nil

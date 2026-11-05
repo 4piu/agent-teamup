@@ -60,8 +60,8 @@ func TestDeliveryTraceNamesEachApp(t *testing.T) {
 		tr.apps.Store(member, appName(id))
 		tr.received(member, "r", "bat_x")
 		tr.handedOver(member, "r", nil)
-		if v, _ := tr.landings.Load(member + "/r"); v.(landing).app != name {
-			t.Errorf("%s: app %q, want %q", id, v.(landing).app, name)
+		if l := tr.landings[member+"/r"]; l == nil || l.app != name {
+			t.Errorf("%s: landing %+v, want app %q", id, l, name)
 		}
 	}
 	tr.close()

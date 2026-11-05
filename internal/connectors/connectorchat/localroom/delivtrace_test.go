@@ -310,3 +310,26 @@ func TestDeliveryTraceNamesSaveReadAndSkipHolds(t *testing.T) {
 		t.Fatalf("read: %q", got)
 	}
 }
+
+// T-1: the session gates of a landing name "no session" (a room that is not
+// connected) and "not the current session" (an actor on an older generation).
+func TestDeliveryTraceNamesSessionGates(t *testing.T) {
+	f := newActorFixture(t)
+	f.add("normal", 40)
+	f.pump()
+	f.room.mu.Lock()
+	f.room.connected = false
+	f.room.mu.Unlock()
+	if got := f.actor.landingBlock(); got != "no session" {
+		t.Fatalf("landingBlock = %q", got)
+	}
+
+	g := newActorFixture(t)
+	g.add("normal", 40)
+	g.pump()
+	g.actor.record.Batch = &connectorchat.LandingBatch{ID: "bat_one"}
+	g.actor.generation = 99
+	if got := g.actor.native(g.room.ctx, false, connectorchat.Prompt{Text: "x"}); got != "not the current session" {
+		t.Fatalf("native = %q", got)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/google/uuid"
 )
 
@@ -144,20 +145,30 @@ func Open(ctx context.Context, launch Launch) (*Link, error) {
 	return link, nil
 }
 
+// errFrameNotRead is a link that ended before a whole frame arrived; the same
+// words as errInvalidFrame, which a frame that arrived but is wrong gets.
+var (
+	errFrameNotRead = errors.New("Invalid managed link frame.")
+	errInvalidFrame = errors.New("Invalid managed link frame.")
+)
+
 func readManagedLinkFrame(reader *bufio.Reader) (managedLinkFrame, error) {
 	line, err := reader.ReadSlice('\n')
-	if err != nil || len(line)-1 > managedLinkMaximumFrame || !utf8.Valid(line) {
-		return managedLinkFrame{}, errors.New("Invalid managed link frame.")
+	if err != nil {
+		return managedLinkFrame{}, errFrameNotRead
+	}
+	if len(line)-1 > managedLinkMaximumFrame || !utf8.Valid(line) {
+		return managedLinkFrame{}, errInvalidFrame
 	}
 	decoder := json.NewDecoder(bytes.NewReader(line))
 	decoder.DisallowUnknownFields()
 	var frame managedLinkFrame
 	if err = decoder.Decode(&frame); err != nil {
-		return frame, errors.New("Invalid managed link frame.")
+		return frame, errInvalidFrame
 	}
 	var extra any
 	if decoder.Decode(&extra) != io.EOF {
-		return frame, errors.New("Invalid managed link frame.")
+		return frame, errInvalidFrame
 	}
 	return frame, nil
 }
@@ -169,6 +180,9 @@ func (link *Link) read(reader *bufio.Reader) {
 	for {
 		frame, err := readManagedLinkFrame(reader)
 		if err != nil {
+			if err == errInvalidFrame {
+				reason = "the host sent an invalid frame"
+			}
 			return
 		}
 		reason = "the host sent an invalid frame"
@@ -206,6 +220,7 @@ func (link *Link) read(reader *bufio.Reader) {
 		default:
 			return
 		}
+		reason = "the host closed the link"
 	}
 }
 
@@ -369,10 +384,10 @@ func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent 
 func (link *Link) awaitTakeIn(ctx context.Context, pending *pendingLanding, batch string) localroom.DeliveryResult {
 	settle := func(frame managedLinkFrame) localroom.DeliveryResult {
 		if frame.Type == "land_started" {
-			link.traceLine(fmt.Sprintf("land_started %s", batch))
+			// The delivery actor writes the acceptance row, with the watermark.
 			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
 		}
-		link.traceLine(fmt.Sprintf("land_dropped %s: %s", batch, frame.Reason))
+		link.traceLine(fmt.Sprintf("land_dropped %s: %s", batch, logrotate.TraceText(frame.Reason)))
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryNotTaken, Err: errors.New(frame.Reason)}
 	}
 	select {
@@ -442,7 +457,7 @@ func reasonSuffix(reason string) string {
 	if reason == "" {
 		return ""
 	}
-	return ": " + reason
+	return ": " + logrotate.TraceText(reason)
 }
 
 // nextAttempt counts the landings of one batch on this link, for the trace.

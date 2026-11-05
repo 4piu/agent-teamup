@@ -27,14 +27,27 @@ type deliveryTrace struct {
 	mu     sync.Mutex
 	warned time.Time
 	// landings maps a land frame's request to its batch while it is in flight.
-	landings sync.Map // member + "/" + request id -> landing
-	apps     sync.Map // member id -> app name
+	landMu   sync.Mutex
+	landings map[string]*landing // member + "/" + request id
+	apps     sync.Map            // member id -> app name
 }
 
-type landing struct{ batch, app string }
+// landing is one frame's rows so far. A native settlement can arrive before
+// the managed-link handler records the hand-over; it waits, so the rows stay
+// in causal order (T-2).
+type landing struct {
+	batch, app string
+	sent       bool
+	settle     *settlement
+}
+
+type settlement struct {
+	started bool
+	reason  string
+}
 
 func newDeliveryTrace(workspace string) *deliveryTrace {
-	t := &deliveryTrace{log: log.Printf}
+	t := &deliveryTrace{log: log.Printf, landings: map[string]*landing{}}
 	path := filepath.Join(workspace, ".teamup", "logs", "plugins", "teamup.session-manager.trace")
 	t.writer = logrotate.New(path, func() logrotate.Policy { return logrotate.Policy{MaxBytes: traceMaxBytes, Keep: 1} }, traceWarnings{t, path})
 	return t
@@ -72,35 +85,54 @@ func (w traceWarnings) Write(data []byte) (int, error) {
 func (t *deliveryTrace) received(member, request, batch string) {
 	app, _ := t.apps.Load(member)
 	name, _ := app.(string)
-	t.landings.Store(member+"/"+request, landing{batch, name})
+	t.landMu.Lock()
+	defer t.landMu.Unlock()
+	t.landings[member+"/"+request] = &landing{batch: batch, app: name}
 	t.line(member, "land %s received", batch)
 }
 
 // handedOver records the adapter's answer to the landing (sent or refused).
 func (t *deliveryTrace) handedOver(member, request string, err error) {
-	v, ok := t.landings.Load(member + "/" + request)
-	if !ok {
+	t.landMu.Lock()
+	defer t.landMu.Unlock()
+	key := member + "/" + request
+	l := t.landings[key]
+	if l == nil {
 		return
 	}
-	l := v.(landing)
 	if err != nil {
-		t.landings.Delete(member + "/" + request)
-		t.line(member, "prompt %s refused by %s: %s", l.batch, l.app, err.Error())
+		delete(t.landings, key)
+		t.line(member, "prompt %s refused by %s: %s", l.batch, l.app, logrotate.TraceText(err.Error()))
 		return
 	}
+	l.sent = true
 	t.line(member, "prompt %s sent to %s", l.batch, l.app)
+	if l.settle != nil {
+		t.settleLocked(member, key, l, *l.settle)
+	}
 }
 
 // settled records the native signal that ends a queued landing.
 func (t *deliveryTrace) settled(member, request string, started bool, reason string) {
-	v, ok := t.landings.LoadAndDelete(member + "/" + request)
-	if !ok {
+	t.landMu.Lock()
+	defer t.landMu.Unlock()
+	key := member + "/" + request
+	l := t.landings[key]
+	if l == nil {
 		return
 	}
-	l := v.(landing)
-	if started {
+	if !l.sent {
+		l.settle = &settlement{started, reason}
+		return
+	}
+	t.settleLocked(member, key, l, settlement{started, reason})
+}
+
+func (t *deliveryTrace) settleLocked(member, key string, l *landing, s settlement) {
+	delete(t.landings, key)
+	if s.started {
 		t.line(member, "turn started for %s", l.batch)
 		return
 	}
-	t.line(member, "land_dropped %s: %s", l.batch, reason)
+	t.line(member, "land_dropped %s: %s", l.batch, logrotate.TraceText(s.reason))
 }
