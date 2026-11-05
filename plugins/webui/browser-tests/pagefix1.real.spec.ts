@@ -189,6 +189,27 @@ for (const mode of ['cursor_reset', 'full_resync'])
         const h = await operator(room);
         await peer(room, 0);
         await page.addInitScript(() => {
+            // Read-only React DevTools observer: count commits that replace
+            // RoomView.messages, rather than unrelated badge/focus commits.
+            // No controller method is called and shipping assets are unchanged.
+            let previousMessages:unknown;
+            (window as any).__messageCommits=[];
+            (window as any).__REACT_DEVTOOLS_GLOBAL_HOOK__={
+              supportsFiber:true,inject:()=>1,onCommitFiberUnmount:()=>{},
+              onCommitFiberRoot:(_id:unknown,root:any)=>{
+                const visit=(fiber:any):any=>{
+                  if(!fiber)return undefined;
+                  for(let hook=fiber.memoizedState;hook&&typeof hook==='object';hook=hook.next){
+                    const value=hook.memoizedState;
+                    if(value&&Array.isArray(value.messages)&&typeof value.connection==='string'&&value.snapshot){
+                      if(value.messages!==previousMessages){previousMessages=value.messages;(window as any).__messageCommits.push({at:performance.now(),ids:value.messages.map((m:any)=>m.id),sequence:value.snapshot.through_sequence});}
+                      return value;
+                    }
+                  }
+                  return visit(fiber.child)||visit(fiber.sibling);
+                };visit(root.current);
+              }
+            };
             const Native = window.EventSource;
             (window as any).__sources = [];
             (window as any).__hold = false;
@@ -252,6 +273,7 @@ for (const mode of ['cursor_reset', 'full_resync'])
         const message = (await (await admitted).json()).message;
         expect(message.accepted_sequence).toBeGreaterThan(before.through_sequence);
         await expect(row(page, message.id)).toBeVisible();
+        const commitMark=await page.evaluate(()=>(window as any).__messageCommits.length);
         if (mode === 'cursor_reset')
             await page.evaluate(before => (window as any).__sources.at(-1).dispatchEvent(new MessageEvent('live.snapshot', { data: JSON.stringify({ ...before.live, cursor_reset: true, cursor: before.through_sequence }) })), before);
         else {
@@ -279,6 +301,10 @@ for (const mode of ['cursor_reset', 'full_resync'])
             return (window as any).__samples;
         });
         await info.attach('painted-frames', { body: Buffer.from(JSON.stringify({ snapshotReads, historyReads, bound: before.through_sequence, sequence: message.accepted_sequence, samples })), contentType: 'application/json' });
+        const commits=await page.evaluate(mark=>(window as any).__messageCommits.slice(mark),commitMark);
+        await info.attach('replacement-commits',{body:Buffer.from(JSON.stringify(commits)),contentType:'application/json'});
+        expect(commitMark,'observer saw the initial history and send commits').toBeGreaterThan(0);
+        expect(commits,'one render commits the replacement message list').toHaveLength(1);
         expect(samples.length).toBeGreaterThan(0);
         expect(samples.every((s: any) => s.present), 'no painted frame drops known send').toBe(true);
     });
