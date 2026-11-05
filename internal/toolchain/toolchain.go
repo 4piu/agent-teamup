@@ -26,6 +26,12 @@ const Platform = "linux_amd64"
 const maxDocumentBytes = 1 << 20
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// manifestIDPattern is the plugin manifest ID grammar of plugins.ValidatePluginID
+// (lowercase ASCII, digits, and single '.', '-', '_' between them); the plugins
+// package imports this one, so the grammar is restated here.
+var manifestIDPattern = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*$`)
+
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 // Document is the complete project-local selection. An empty Plugins map is valid.
@@ -318,19 +324,17 @@ func validateSourceRef(source, reference string) error {
 	return nil
 }
 
-// validReleaseSelector accepts <name>@<version>, each part non-empty with no
-// whitespace, "/" or "@".
+// validReleaseSelector accepts <name>@<version>: <name> is core or a plugin
+// manifest ID, <version> is non-empty with no whitespace, "/" or "@".
 func validReleaseSelector(reference string) bool {
 	name, version, ok := strings.Cut(reference, "@")
 	if !ok || len(reference) > 2048 {
 		return false
 	}
-	for _, part := range []string{name, version} {
-		if part == "" || strings.ContainsAny(part, "/@") || strings.IndexFunc(part, unicode.IsSpace) >= 0 {
-			return false
-		}
+	if !manifestIDPattern.MatchString(name) || len(name) > 128 {
+		return false
 	}
-	return true
+	return version != "" && !strings.ContainsAny(version, "/@") && strings.IndexFunc(version, unicode.IsSpace) < 0
 }
 
 // VerifyCore checks the selected executable bytes and embedded build identity.
