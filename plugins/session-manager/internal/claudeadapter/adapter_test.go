@@ -41,6 +41,10 @@ func (n *fakeNative) Land(context.Context, string, string) error {
 	n.calls = append(n.calls, "land")
 	return nil
 }
+func (n *fakeNative) AbortTurn(context.Context) error {
+	n.calls = append(n.calls, "interrupt")
+	return nil
+}
 func (n *fakeNative) Close(context.Context) error {
 	select {
 	case <-n.done:
@@ -126,7 +130,7 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 	if last[len(last)-2] != "--resume" {
 		t.Fatal(last)
 	}
-	for _, call := range []func(context.Context, adapter.Subject) error{a.DeleteSession, a.ArchiveSession, a.Compact, a.AbortTurn} {
+	for _, call := range []func(context.Context, adapter.Subject) error{a.DeleteSession, a.ArchiveSession, a.Compact} {
 		if !errors.Is(call(context.Background(), s), adapter.ErrUnsupported) {
 			t.Fatal("unsupported operation had an effect")
 		}
@@ -207,7 +211,7 @@ func TestCapabilityProbeAndCandidateEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(n.calls, []string{"list_models", "get_settings", "close"}) || !reflect.DeepEqual(caps.RemoveOptions, []string{"keep"}) || caps.Compact || caps.AbortTurn || len(caps.Candidates) != 1 || len(caps.Candidates[0].Title) != 256 || caps.Candidates[0].Folder != "/project" {
+	if !reflect.DeepEqual(n.calls, []string{"list_models", "get_settings", "close"}) || !reflect.DeepEqual(caps.RemoveOptions, []string{"keep"}) || caps.Compact || !caps.AbortTurn || len(caps.Candidates) != 1 || len(caps.Candidates[0].Title) != 256 || caps.Candidates[0].Folder != "/project" {
 		t.Fatal(n.calls, caps)
 	}
 	s, got, err := a.Adopt(context.Background(), id)

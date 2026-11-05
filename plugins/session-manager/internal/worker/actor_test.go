@@ -64,7 +64,7 @@ func TestClaudeCapabilityRefusalsAfterStateAdmission(t *testing.T) {
 		{"running", "busy", "compact", "The worker is busy. Compact when it's idle."},
 		{"running", "idle", "compact", "Claude Code can't compact a conversation from Teamup."},
 		{"running", "idle", "stop_task", "The worker has no task running."},
-		{"running", "busy", "stop_task", "Claude Code can't stop a running task from Teamup."},
+		{"running", "busy", "stop_task", ""},
 	} {
 		got, err := admitCommand(row.state, row.subState, "", row.kind, claudeCapabilityRefusal)
 		if err != nil {
