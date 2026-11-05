@@ -489,7 +489,11 @@ func TestP63O1CreateOpenCodeWorker(t *testing.T) {
 			if data, _ := jsonGet(body, "data").([]any); len(data) != 0 {
 				t.Errorf("the session has no message after create: %s", body)
 			}
-			r.ocTurn(m, ses, r.ownerSendPrompt("O1-REPLY"), "O1-REPLY", true, 240*time.Second)
+			// The first mail lands in the native session, the turn ends, and the room shows
+			// it Seen by the worker. Whether the model then calls a tool is its choice and
+			// is not read here (O-2 is the case for Teamup's tools).
+			sent := r.ocTurnMessage(m, ses, "(O1-REPLY) Do nothing and end your turn.", "O1-REPLY", false, 240*time.Second)
+			r.waitSeenBy(sent, m, 60*time.Second)
 		})
 	}
 }
@@ -689,6 +693,13 @@ func nativeMessages(t *testing.T, s *ocServer, ses string) []map[string]any {
 // the model's words.
 func (r *p63Room) ocTurn(m, ses, text, marker string, needSend bool, within time.Duration) {
 	r.f.t.Helper()
+	r.ocTurnMessage(m, ses, text, marker, needSend, within)
+}
+
+// ocTurnMessage is ocTurn that also returns the ID of the message it sent, for a
+// case that checks the worker's read state.
+func (r *p63Room) ocTurnMessage(m, ses, text, marker string, needSend bool, within time.Duration) string {
+	r.f.t.Helper()
 	s := r.mustWorkerServer(ses)
 	get, stop := s.events()
 	defer stop()
@@ -705,7 +716,7 @@ func (r *p63Room) ocTurn(m, ses, text, marker string, needSend bool, within time
 		_ = os.WriteFile(filepath.Join(r.f.root, "octurn-"+marker+"-session.txt"), []byte(fmt.Sprintf("%s message-http=%d\n", ses, code)), 0o600)
 	})
 	before := strings.Count(get(), "session.execution.succeeded")
-	r.say(m, text)
+	sent := r.f.post(r.person, r.channel, m, text, nil)
 	r.waitTurnEnd(get, before, within, marker)
 	var landed bool
 	msgs := nativeMessages(r.f.t, s, ses)
@@ -721,6 +732,40 @@ func (r *p63Room) ocTurn(m, ses, text, marker string, needSend bool, within time
 	if needSend && !ocSendCompleted(ocTurnAssistant(msgs, marker)) {
 		r.f.t.Fatalf("%s: the turn holds no completed call of Teamup's send tool (native record)", marker)
 	}
+	return sent.ID
+}
+
+// waitSeenBy waits until the room records the message as Seen by member.
+func (r *p63Room) waitSeenBy(messageID, member string, within time.Duration) {
+	r.f.t.Helper()
+	r.f.waitFor(within, func() bool {
+		res := r.f.do(http.MethodGet, "/v1/messages/"+messageID, r.owner, nil)
+		var doc struct {
+			ReadState []struct {
+				MemberID string  `json:"member_id"`
+				SeenAt   *string `json:"seen_at"`
+			} `json:"read_state"`
+			Message struct {
+				ReadState []struct {
+					MemberID string  `json:"member_id"`
+					SeenAt   *string `json:"seen_at"`
+				} `json:"read_state"`
+			} `json:"message"`
+		}
+		if res.Status != http.StatusOK || json.Unmarshal(res.Body, &doc) != nil {
+			return false
+		}
+		states := doc.ReadState
+		if len(states) == 0 {
+			states = doc.Message.ReadState
+		}
+		for _, s := range states {
+			if s.MemberID == member && s.SeenAt != nil {
+				return true
+			}
+		}
+		return false
+	}, "the worker's read state for message "+messageID+" becomes Seen")
 }
 
 // ocTurnAssistant returns the assistant messages of the turn that answers the
