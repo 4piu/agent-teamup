@@ -187,6 +187,8 @@ test("Mentions handles empty, error Retry, paging, live refresh, and opening", a
   if (info.project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name: "# global", exact: true}).click();
   for (let index = 0; index < 21; index++) await append(request, mentioned(`msg_page_${index}`, 201 + index, `Mention ${index} @Owner`, [{start: 9 + String(index).length, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}]));
+  // The page has the last arrival (and so the new head) before the view reads its first page.
+  await expect(page.locator('[data-message-id="msg_page_20"]')).toBeVisible();
   await openPersonal(page, info.project.name, "Mentions");
   await expect(page.getByText("Mention 20")).toBeVisible();
   await expect(page.locator(".mentions-view li")).toHaveCount(20);
@@ -197,7 +199,8 @@ test("Mentions handles empty, error Retry, paging, live refresh, and opening", a
 });
 
 test("a removed mention target reports failure and leaves the list (BASEFIXPAGE G-4)", async ({page, request}, info) => {
-  const mention = (id: string, sequence: number) => mentioned(id, sequence, `Gone test ${id} @Owner`, [{start: 15 + id.length, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}]);
+  // In # webui, which the page has not loaded, so opening a row reads the message itself.
+  const mention = (id: string, sequence: number) => mentioned(id, sequence, `Gone test ${id} @Owner`, [{start: 15 + id.length, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}], {channel_id: "chn_webui"});
   await append(request, mention("msg_gone_a", 201));
   await append(request, mention("msg_gone_b", 202));
   await ready(page); await openPersonal(page, info.project.name, "Mentions");

@@ -1,6 +1,7 @@
 import {expect, test} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 import {clearDefaultRecipients} from "./composer-helpers";
+import {settleSeen} from "./seen-helpers";
 
 // The recipient picker keeps no nodes or listeners after 50 open and close cycles (the Web UI's retention oracle, as for
 // the menus and the emoji picker). repro/base-ui-combobox/DECISION.md is why this picker stays custom: Base UI's Combobox does not pass it.
@@ -12,6 +13,9 @@ test("50 opens and closes of the recipient picker retain no DOM nodes or listene
   await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  // The page renders its messages' read receipts (4 receipt lists, 8 elements) after the first reads settle;
+  // taking the baseline before them counts live page content as growth.
+  await settleSeen(page);
   await clearDefaultRecipients(page);
   const cdp = await page.context().newCDPSession(page);
   const text = page.getByRole("textbox", {name: "Message", exact: true});
