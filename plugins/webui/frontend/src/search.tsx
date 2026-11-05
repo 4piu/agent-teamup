@@ -72,7 +72,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     const q = base?.query ?? query;
     const searchScope = base?.scope ?? scope;
     const searchChannel = base ? base.channelID : (scope === "channel" ? channelID : undefined);
-    if (!q.trim() || (!base && tooLong)) { latest.current++; setResults(undefined); setStale(false); setError(undefined); setBusy(false); return; }
+    if (!q.trim() || (!base && tooLong)) { latest.current++; openAttempt.current++; setResults(undefined); setStale(false); setError(undefined); setNotice(undefined); setOpenFailed(undefined); setBusy(false); return; }
     const request = ++latest.current;
     setBusy(true); setError(undefined); setNotice(undefined); setOpenFailed(undefined); openAttempt.current++;
     try {
