@@ -230,6 +230,9 @@ func decodeOneCallInput(raw []byte, target any) error {
 	if err := checkToolObject(raw); err != nil {
 		return err
 	}
+	if err := checkCanonicalFields(raw, target); err != nil {
+		return err
+	}
 	switch target.(type) {
 	case *HistoryRequest, *MailboxRequest, *QuestionBatchesRequest, *WorkerHistoryInput:
 		if err := checkExplicitLimit(raw); err != nil {

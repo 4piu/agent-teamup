@@ -237,6 +237,9 @@ func decodeRoomAdmin(raw []byte, target any) error {
 	if err := checkToolObject(raw); err != nil {
 		return err
 	}
+	if err := checkCanonicalFields(raw, target); err != nil {
+		return err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
