@@ -1145,6 +1145,8 @@ export class RoomController {
         const member = parseEvent<LiveMember>(event);
         if (!validLiveMember(member)) throw new Error();
         const pending = this.workerMemberReads.get(member.id); if (pending) pending.retired = true;
+        // A cursor_reset waiting for its snapshot read carries the live view it will install; what the stream delivers meanwhile goes into it too.
+        if (this.pendingReset) this.pendingReset = {...this.pendingReset, live: replaceLiveMember(this.pendingReset.live, member)};
         this.patch({live: replaceLiveMember(this.state.live, member)});
       }
       catch { this.recoverStream(generation, "The room sent an invalid member update."); }
