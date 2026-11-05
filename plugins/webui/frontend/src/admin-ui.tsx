@@ -36,18 +36,18 @@ export function channelSaveFailure(cause: unknown): string {
   return failureText(cause);
 }
 
-function ChannelCreation({room, controller, busy, perform, fail, onCreated, onCancel}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform; fail: (message: string) => void; onCreated: () => void; onCancel: () => void}) {
+function ChannelCreation({room, controller, busy, perform, fail, onCreated, onOpened, onCancel}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform; fail: (message: string) => void; onCreated: () => void; onOpened?: (channelID: string) => void; onCancel: () => void}) {
   return <>
     {room.channelCreation && <div className="notice warning" role="status">
       <p>{room.channelCreation.message} Original channel: {room.channelCreation.name}.</p>
       {room.channelCreation.description && <p>Original description: {room.channelCreation.description}</p>}
-      {room.channelCreation.state === "uncertain" && <Button variant="outline" disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation())}>Retry exact channel creation</Button>}
+      {room.channelCreation.state === "uncertain" && <Button variant="outline" disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation(onOpened))}>Retry exact channel creation</Button>}
     </div>}
     <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} onCancel={onCancel}
       submit={async (name, description, instruction) => {
         const problem = channelNameProblem(name);
         if (problem) { fail(problem); return false; }
-        const created = await perform(() => controller.createChannel(adminBodies.createChannel(name, description), instruction), channelSaveFailure);
+        const created = await perform(() => controller.createChannel(adminBodies.createChannel(name, description), instruction, onOpened), channelSaveFailure);
         if (created) onCreated();
         return created;
       }} />
@@ -55,11 +55,11 @@ function ChannelCreation({room, controller, busy, perform, fail, onCreated, onCa
 }
 
 /** "New channel" from the channel list: the room-administration create form in its own dialog. */
-export function NewChannelPanel({room, controller, close, panelRef}: {room: RoomView; controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
+export function NewChannelPanel({room, controller, close, opened, panelRef}: {room: RoomView; controller: RoomController; close: () => void; opened?: (channelID: string) => void; panelRef?: RefObject<HTMLElement | null>}) {
   const {busy, error, perform, fail, clearError} = useAdministration();
   return <Dialog open dialogRef={panelRef} className="details-panel" title="New channel" onClose={close}>
     {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}
-    <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} fail={fail} onCreated={close} onCancel={close} />
+    <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} fail={fail} onCreated={close} onOpened={opened} onCancel={close} />
   </Dialog>;
 }
 

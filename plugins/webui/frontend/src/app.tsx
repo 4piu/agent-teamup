@@ -103,6 +103,8 @@ export function App({controller, browserAccess}: AppProps) {
   // Navigation can leave that exact request pending while the person edits.
   const submittedDraftVersions = useRef(new Map<string, number>());
   const [replyTo, setReplyTo] = useState<string>();
+  // The addressing a reply replaced, put back by Cancel reply (F-4).
+  const replyRestore = useRef<{recipients: string[]; aggregate: boolean}>(undefined);
   const [draftChannelID, setDraftChannelID] = useState<string>();
   const [composeError, setComposeError] = useState<string>();
   // Counts send attempts without a recipient; each restarts the shake.
@@ -405,6 +407,17 @@ export function App({controller, browserAccess}: AppProps) {
   };
   // Focus returns to the control that opened the dialog, or, when that sat in
   // the now-closed phone drawer, to the drawer's own button.
+  const channelCreatedRef = useRef(false);
+  const [focusCreated, setFocusCreated] = useState(false);
+  const channelCreated = (channelID: string) => {
+    channelCreatedRef.current = true; draftVersion.current++; messageNavigation.current++; setView("channel"); void openChannel(channelID);
+    setFocusCreated(true);
+  };
+  // The heading takes focus once the dialog has closed: while it is open the page behind it is inert and cannot take focus.
+  useEffect(() => {
+    if (!focusCreated || channelDialog) return;
+    setFocusCreated(false); messagesHeadingRef.current?.focus();
+  }, [focusCreated, channelDialog]);
   const closeChannelDialog = () => {
     // A channel-list pencil returns focus to itself when it is still shown.
     // On a phone the row sits in the channel drawer, which closed when the
@@ -414,11 +427,12 @@ export function App({controller, browserAccess}: AppProps) {
     const own = channelDialog?.kind === "details" && !drawerLayout && channelDialog.opener?.isConnected && channelDialog.opener.checkVisibility() ? channelDialog.opener : undefined;
     // A hidden row pencil (the phone's closed drawer) hands focus to the
     // Channels button that showed it, not to another channel's header pencil.
+    const created = channelCreatedRef.current; channelCreatedRef.current = false;
     const opener = channelDialog?.kind === "details" ? (channelDialog.opener && drawerLayout ? channelsButtonRef : channelDetailsButtonRef)
       : channelDialog?.fromDrawer ? channelsButtonRef : newChannelButtonRef;
     setChannelDialog(null);
     if (own) requestAnimationFrame(() => own.focus());
-    else restoreFocus(opener);
+    else if (!created) restoreFocus(opener);
   };
   const activeRecipientMembers = rosterMembers;
   const mentionCandidates = mentionToken?.kind === "member"
@@ -480,7 +494,8 @@ export function App({controller, browserAccess}: AppProps) {
     if (!snapshot || composeLocked) return;
     if (isTeamupMail(message)) { setComposeError(teamupRefusal); return; }
     markDraft();
-    const reply = replyRecipients(message, snapshot, all);
+    const reply = replyRecipients(message, snapshot, all, channelAudience, activeRecipientIDs);
+    replyRestore.current = {recipients, aggregate: recipientsAggregate};
     // "*" is Everyone in the channel: its audience, shown as the one aggregate pill.
     const everyone = reply.length === 1 && reply[0] === "*";
     setRecipients(everyone ? channelAudience : reply);
@@ -717,7 +732,7 @@ export function App({controller, browserAccess}: AppProps) {
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
         {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
-          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { markDraft(); setReplyTo(undefined); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
+          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { markDraft(); setReplyTo(undefined); const restore = replyRestore.current; replyRestore.current = undefined; if (restore) { setRecipients(restore.recipients); setRecipientsAggregate(restore.aggregate); } composerRef.current?.focus(); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
           aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend className="visually-hidden">To</legend>
@@ -817,7 +832,7 @@ export function App({controller, browserAccess}: AppProps) {
       if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     }} />}
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} order={channelOrder.menuOrder(channelDialog.channelID)} showAttachmentMessage={openAttachmentMessage} />}
-	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} />}
+	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} opened={channelCreated} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} mode={addAgentOpen} onClose={() => { setAddAgentOpen(undefined); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}
           headerActions={<ConfigReload store={controller.configSettings} />}

@@ -50,6 +50,9 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   const statusID = useId();
   const channelID = room.selectedChannelID;
   const channelName = (id: string) => room.snapshot?.channels.find((channel) => channel.id === id)?.name ?? "deleted channel";
+  // The shown results already answer this text and scope: nothing is read again (F-5).
+  const answered = (shown: Results | undefined) => Boolean(shown && shown.query === query && shown.scope === scope && shown.channelID === (scope === "channel" ? channelID : undefined));
+  const shownRef = useRef(results); shownRef.current = results;
   const tooLong = new TextEncoder().encode(query).length > maxQueryBytes;
 
   // Decision: one non-modal, anchored global search, not a channel drawer.
@@ -99,8 +102,9 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     // A change of query, scope or visibility ends the previous result's open: its failure and Retry go with it (B-3).
     openAttempt.current++; setOpenFailed(undefined); setNotice(undefined);
     if (!expanded) return;
-    setStale(true);
     setBusy(false);
+    if (answered(shownRef.current)) { setStale(false); return; }
+    setStale(true);
     pending.current = window.setTimeout(() => { pending.current = undefined; void run(false); }, typingPause);
     return () => window.clearTimeout(pending.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -126,6 +130,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       // and drop pages loaded meanwhile.
       window.clearTimeout(pending.current);
       pending.current = undefined;
+      if (!stale && answered(results)) return;
       void run(false);
     }}>
       <Input ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search all messages"

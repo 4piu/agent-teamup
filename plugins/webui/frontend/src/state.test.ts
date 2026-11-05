@@ -2111,6 +2111,20 @@ describe("W-6 connection behavior", () => {
     expect(seen.filter((view) => view.messages > 0 && view.live === "fresh" && view.messages === controller.current().messages.length).length).toBeGreaterThan(0);
   });
 
+  it("a cursor_reset keeps a message the tab holds above the snapshot's bound, in order, in one render (F-6)", async () => {
+    const {transport, controller} = await started([snapshot(4), page(20), snapshot(12), page(11)]);
+    const source = transport.sources[0];
+    source.onopen?.();
+    source.emit("live.snapshot", live("old"));
+    expect(controller.current().messages.map(m => m.id)).toEqual(["msg_20"]);
+    const seen: string[][] = [];
+    controller.subscribe((view) => seen.push(view.messages.map(m => m.id)));
+    source.emit("live.snapshot", {...live("fresh"), cursor_reset: true, cursor: 12});
+    await settle();
+    expect(controller.current().messages.map(m => m.id)).toEqual(["msg_11", "msg_20"]);
+    for (const frame of seen) expect(frame).toContain("msg_20");
+  });
+
   it("a live.snapshot without cursor_reset does not replace the messages", async () => {
     const {transport, controller} = await started([snapshot(4), page(3)]);
     const source = transport.sources[0];

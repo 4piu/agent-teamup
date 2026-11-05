@@ -8,7 +8,7 @@ import {BrowserAccess} from "./browser-session";
 import {PairingView} from "./pairing-view";
 import {BrowserResources} from "./browser-resources";
 import {PrimitiveGallery} from "./ui/gallery";
-import {BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider} from "./browser-storage";
+import {BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider, readLastChannel, writeLastChannel} from "./browser-storage";
 import {Button} from "./ui";
 
 function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: string}) {
@@ -92,6 +92,12 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
   };
   document.addEventListener("keydown", repairKeys, true);
   const controller = new RoomController(createBrowserTransport(access, access.path));
+  controller.startChannel = memberID => readLastChannel(access.entry, memberID);
+  let remembered: string | undefined;
+  controller.subscribe(view => {
+    const channelID = view.selectedChannelID, memberID = view.snapshot?.caller.member_id;
+    if (channelID && memberID && channelID !== remembered) {remembered = channelID;writeLastChannel(access.entry, memberID, channelID);}
+  });
   let started = false;
   let presence: ReturnType<typeof sessionEvents> | undefined;
   const changed = () => {

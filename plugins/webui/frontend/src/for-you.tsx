@@ -1,12 +1,12 @@
 import {messageSenderName} from "./composition";
-import {useState} from "react";
+import {useRef, useState} from "react";
 import {Avatar} from "./avatar";
 import {type RoomController} from "./state";
 import type {Member, Message, RoomSnapshot} from "./types";
 import {MentionPreview} from "./mentions";
 import {unreadFor} from "./composition";
 import {Alert, Badge, Button, ListRow, Time, TruncatedText} from "./ui";
-import {failureText} from "./failure";
+import {openFailureText} from "./open-failure";
 
 import {usePersonalWindow} from "./personal-window";
 
@@ -22,29 +22,40 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
   onChannel:(id:string)=>void;
 }) {
   const {results,busy,error,run} = usePersonalWindow(snapshot,feed,head,controller,"involving",refresh);
-  const [notice,setNotice] = useState<string>();
+  // The outcome of the last open sits in its own row: gone (404), or failed with Retry (F-7).
+  const [rowNote,setRowNote] = useState<{id: string; gone: boolean}>();
+  // Only the latest open reports: an older one that finishes later never replaces its notice.
+  const attempt = useRef(0);
+  const activate = async (message: Message) => {
+    const mine = ++attempt.current;
+    setRowNote(undefined);
+    try { if (await open(message) === false && mine === attempt.current) setRowNote({id: message.id, gone: true}); }
+    catch { if (mine === attempt.current) setRowNote({id: message.id, gone: false}); }
+  };
   const memberID = snapshot.caller.member_id;
 
   return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
     <header className="list-page-header"><div><h2>For you</h2><p>Messages you sent, received, or that directly reply to yours, across all channels.</p></div></header>
     <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : "Newest first"}</p>
     {error && <Alert tone="error" title="Couldn’t load messages for you" detail={error} action={{label:"Retry",onClick:()=>void run(false)}} />}
-    {notice && <p className="notice warning" role="alert">{notice}</p>}
     <ol className="search-results ui-list">
-      {results?.messages.map((message) => {const activate=async()=>{
-          setNotice(undefined);
-          try { if (await open(message) === false) setNotice("This message isn't available."); }
-          catch (cause) { setNotice(failureText(cause)); }
-        };const sender=messageSenderName(message, memberByID);
+      {results?.messages.map((message) => {const sender=messageSenderName(message, memberByID);
         const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? "deleted channel";
         return <ListRow key={message.id} className="search-result" dataAttributes={{"data-for-you-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
           meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
-          time={<Time value={message.created_at}/>} unread={unreadFor(message,memberID)} summary={message.content.text} onActivate={()=>void activate()}
+          time={<Time value={message.created_at}/>} unread={unreadFor(message,memberID)} summary={message.content.text} onActivate={()=>void activate(message)}
           body={message.mentions?.length?<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={memberID} controller={controller} onChannel={onChannel}/>:preview(message.content.text)}
-          footer={[message.reply_to_message_id?"Reply to a message":"",(message.attachments?.length??0)>0?`${message.attachments!.length} attachments`:""].filter(Boolean).join(" · ")||undefined}/>;})}
+          footer={rowFooter(message,rowNote,activate)}/>;})}
     </ol>
     {results?.hasMore && <Button variant="ghost" type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>Load older messages for you</Button>}
   </section>;
+}
+
+function rowFooter(message: Message, note: {id: string; gone: boolean} | undefined, retry: (message: Message) => unknown): React.ReactNode {
+  const text = [message.reply_to_message_id?"Reply to a message":"",(message.attachments?.length??0)>0?`${message.attachments!.length} attachments`:""].filter(Boolean).join(" · ");
+  if (note?.id !== message.id) return text || undefined;
+  return <>{text && <span>{text} · </span>}{note.gone ? <span role="alert">This message isn't available.</span>
+    : <><span role="alert">{openFailureText}</span> <Button variant="ghost" type="button" className="open-failure-retry" onClick={() => void retry(message)}>Retry</Button></>}</>;
 }
 
 // Display summary only (not truncating a full read): 200 code points keeps

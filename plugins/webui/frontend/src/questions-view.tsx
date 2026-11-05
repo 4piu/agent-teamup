@@ -136,11 +136,6 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     return Boolean(channel && (channel.status === "archived" || channel.archived_at));
   };
   const detailOpen = useOpenFailure(selected?.id ?? "");
-  const show = async (message: Message) => {
-    setNotice(undefined);
-    try { if (await open(message) === false) setNotice("This message isn't available."); }
-    catch (cause) { setNotice(failureText(cause)); }
-  };
   const switchTab = (next: Tab) => {
     if (next === tab) return;
     current.current = undefined; setResults(undefined); setSelected(undefined); setTab(next);

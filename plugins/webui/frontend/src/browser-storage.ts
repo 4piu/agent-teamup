@@ -18,6 +18,7 @@ export interface PreferenceValues {
   "notification-sound": boolean;
   "auto-away-minutes": number;
   "last-human-activity": number;
+  "last-channel": string;
 }
 type Problem = {id: string; name?: PreferenceName; kind: "invalid" | "unsaved"};
 const labels: Record<PreferenceName, string> = {
@@ -25,12 +26,12 @@ const labels: Record<PreferenceName, string> = {
   "recipient-default": "Default recipients", "last-recipients": "Recent recipients",
   "show-read-receipts": "Read receipts", "hide-own-receipts": "Own read receipts", "send-key": "Send shortcut",
   "history-on-scroll": "Scroll history", notifications: "Notifications", "notification-sound": "Notification sound",
-  "auto-away-minutes": "Automatic away", "last-human-activity": "Recent activity",
+  "auto-away-minutes": "Automatic away", "last-human-activity": "Recent activity", "last-channel": "Last channel",
 };
 const defaults: PreferenceValues = {
   theme: "system", accent: defaultAccent, "width.channels": 256, "width.roster": 380, "recipient-default": "everyone", "last-recipients": {},
   "show-read-receipts": true, "hide-own-receipts": false, "send-key": "modifier-enter", "history-on-scroll": true,
-  notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0,
+  notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0, "last-channel": "",
 };
 function valid<K extends PreferenceName>(name: K, value: unknown): value is PreferenceValues[K] {
   if (name === "theme") return value === "system" || value === "light" || value === "dark";
@@ -41,6 +42,7 @@ function valid<K extends PreferenceName>(name: K, value: unknown): value is Pref
   if (name === "send-key") return value === "modifier-enter" || value === "enter";
   if (name === "auto-away-minutes") return typeof value === "number" && [0,5,10,15,30,60].includes(value);
   if (name === "last-human-activity") return typeof value === "number" && Number.isFinite(value) && value >= 0;
+  if (name === "last-channel") return typeof value === "string";
   if (name === "last-recipients") return !!value && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(v => Array.isArray(v) && v.every(x => typeof x === "string"));
   return typeof value === "boolean";
 }
@@ -49,6 +51,17 @@ export function preferenceKey(entry: ProjectEntry, name: PreferenceName, memberI
   if (name === "auto-away-minutes") return "teamup.autoAwayMinutes";
   if (name === "last-human-activity") return "teamup.lastActivityAt";
   return `teamup.webui.v1:${JSON.stringify(memberID ? [entry.projectID, entry.publicPrefix, name, memberID] : [entry.projectID, entry.publicPrefix, name])}`;
+}
+/**
+ * The channel last open, per project and member (F-2): a convenience, so a storage that fails or holds something else is ignored
+ * without a notice, unlike the settings above.
+ */
+export function readLastChannel(entry: ProjectEntry, memberID: string, storage: () => Storage = () => window.localStorage): string | undefined {
+  try { const value: unknown = JSON.parse(storage().getItem(preferenceKey(entry, "last-channel", memberID)) ?? "null"); return typeof value === "string" && value ? value : undefined; }
+  catch { return undefined; }
+}
+export function writeLastChannel(entry: ProjectEntry, memberID: string, channelID: string, storage: () => Storage = () => window.localStorage): void {
+  try { storage().setItem(preferenceKey(entry, "last-channel", memberID), JSON.stringify(channelID)); } catch { /* a convenience */ }
 }
 /** Strict authority-boundary key. Locator values never enter the preference fallback. */
 export function locatorStorageKey(entry: ProjectEntry): string {

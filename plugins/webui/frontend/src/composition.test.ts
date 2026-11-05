@@ -70,6 +70,24 @@ describe("message priority and canonical recipients",()=>{
     expect(replyRecipients(theirs,room,false)).toEqual(["agent_a"]);
     expect(replyRecipients(theirs,room,true)).toEqual(["agent_a","agent_b"]);
   });
+  it("replying to your own message to the whole channel audience addresses Everyone (F-3)",()=>{
+    const room = snapshot([member("human_self","human","Self"),member("agent_a","agent","A"),member("agent_b","agent","B"),member("agent_gone","agent","Gone","dismissed")]);
+    const mine:Message={id:"msg_own",accepted_sequence:2,sender_member_id:"human_self",channel_id:"chn_global",recipient_member_ids:["agent_a","agent_gone","agent_b"],
+      content:{format:"text/plain",text:"mine"},priority:"normal",created_at:now};
+    const audience=["agent_b","agent_a"];
+    expect(replyRecipients(mine,room,false,audience)).toEqual(["*"]);
+    expect(replyRecipients(mine,room,true,audience)).toEqual(["*"]);
+    // The audience has someone the message did not reach, or the message reached fewer: member by member.
+    expect(replyRecipients(mine,room,true,["agent_a","agent_b","agent_c"])).toEqual(["agent_a","agent_b"]);
+    expect(replyRecipients({...mine,recipient_member_ids:["agent_a"]},room,true,audience)).toEqual(["agent_a"]);
+    // The live roster already lost a member the snapshot still lists as active: Everyone still holds (F-3, A-3 step ii).
+    const live=new Set(["agent_a","agent_b"]);
+    const stale=snapshot([member("human_self","human","Self"),member("agent_a","agent","A"),member("agent_b","agent","B"),member("agent_c","agent","C")]);
+    expect(replyRecipients({...mine,recipient_member_ids:["agent_a","agent_b","agent_c"]},stale,true,audience,live)).toEqual(["*"]);
+    expect(replyRecipients({...mine,recipient_member_ids:["agent_a","agent_b","agent_c"]},stale,true,audience)).toEqual(["agent_a","agent_b","agent_c"]);
+    // Another member's message is never Everyone by this rule.
+    expect(replyRecipients({...mine,sender_member_id:"agent_a",recipient_member_ids:["human_self","agent_b"]},room,true,["agent_a","agent_b"])).toEqual(["agent_a","agent_b"]);
+  });
   it("projects Seen from receipts, with no stored delivery or acknowledgment state",()=>{
     const message:Message={id:"msg_s",accepted_sequence:1,sender_member_id:"human_self",channel_id:"chn_global",recipient_member_ids:["a","b"],
       content:{format:"text/plain",text:"hi"},priority:"normal",created_at:now,read_state:[

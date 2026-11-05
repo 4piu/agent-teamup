@@ -94,15 +94,22 @@ function assertLocalDraft2020Schema(schema: unknown): void {
 
 /**
  * Who a reply addresses. Another member's message: its sender (and, for Reply all, its other recipients). Your own message: the
- * people you sent it to, for Reply and Reply all alike. You and inactive members are never included. If nobody is left, the
+ * people you sent it to, for Reply and Reply all alike; when they are exactly the channel's `audience`, Everyone. You and inactive members are never included. If nobody is left, the
  * result is the aggregate `["*"]`, "Everyone in the channel", never an empty or member-by-member list.
  */
-export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyAll: boolean): string[] {
-  const active = new Set(snapshot.members.filter((member) => member.membership === "active").map((member) => member.id));
+export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyAll: boolean, audience?: string[], activeIDs?: Set<string>): string[] {
+  // The page's live roster, when given, is newer than the snapshot's member list (a dismissal arrives on the stream first).
+  const active = activeIDs ?? new Set(snapshot.members.filter((member) => member.membership === "active").map((member) => member.id));
   const own = message.sender_member_id === snapshot.caller.member_id;
   const candidates = own ? message.recipient_member_ids : replyAll ? [message.sender_member_id, ...message.recipient_member_ids] : [message.sender_member_id];
   const kept = [...new Set(candidates)].filter((id) => id !== snapshot.caller.member_id && active.has(id));
-  return own && kept.length === 0 ? ["*"] : kept;
+  if (own && kept.length === 0) return ["*"];
+  // Your own message to the whole channel audience is addressed to Everyone, not member by member (F-3).
+  if (own && audience) {
+    const others = new Set(audience.filter((id) => id !== snapshot.caller.member_id));
+    if (others.size > 0 && others.size === kept.length && kept.every((id) => others.has(id))) return ["*"];
+  }
+  return kept;
 }
 // An unknown activity with no observation time means nothing was reported yet.
 export function activityLabel(activity: MemberActivity): string {

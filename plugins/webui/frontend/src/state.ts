@@ -172,7 +172,7 @@ export class RoomController {
     this.patch({});
   }
   private readonly pendingMessages = new Map<string, {request: MessageCreateRequest; files: File[]; idempotencyKey: string; state: "sending" | "uncertain"; progress?: {loaded: number; total?: number}}>();
-  private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}; instruction: string};
+  private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}; instruction: string; opened?: (channelID: string) => void};
   // The current copy of each question batch seen from any source (history,
   // explicit reads, the queue, mutation results); see newerBatch.
   private readonly questionBatchCopies = new Map<string, QuestionBatch>();
@@ -238,6 +238,9 @@ export class RoomController {
   }
 
   async refreshAfterActivation(): Promise<void> {if (!this.stopped) await this.resynchronize("refresh");}
+
+  /** The channel to open first, when the person left one open before (F-2); read once the member is known. */
+  startChannel?: (memberID: string) => string | undefined;
 
   async start(): Promise<void> {
     await this.resynchronize("connecting");
@@ -641,18 +644,20 @@ export class RoomController {
    * channels without instructions, so this is two requests; a failed second
    * one leaves the channel without an instruction and says so.
    */
-  async createChannel(body: {name: string; description?: string}, instruction = ""): Promise<void> {
+  async createChannel(body: {name: string; description?: string}, instruction = "", opened?: (channelID: string) => void): Promise<void> {
     if (this.pendingChannelCreation) throw new OwnWording("Resolve the previous exact channel creation before creating another channel.");
-    const pending = {body: JSON.stringify(body), key: crypto.randomUUID(), request: structuredClone(body), instruction};
+    const pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string; opened?: (channelID: string) => void} = {body: JSON.stringify(body), key: crypto.randomUUID(), request: structuredClone(body), instruction};
     this.pendingChannelCreation = pending;
+    pending.opened = opened;
     await this.performChannelCreation(pending);
   }
-  async retryChannelCreation(): Promise<void> {
+  async retryChannelCreation(opened?: (channelID: string) => void): Promise<void> {
     const pending = this.pendingChannelCreation;
     if (!pending || this.state.channelCreation?.state !== "uncertain") throw new OwnWording("There is no uncertain channel creation to retry.");
+    pending.opened = opened ?? pending.opened;
     await this.performChannelCreation(pending);
   }
-  private async performChannelCreation(pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string}): Promise<void> {
+  private async performChannelCreation(pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string; opened?: (channelID: string) => void}): Promise<void> {
     this.patch({channelCreation: {...pending.request, state: "sending", message: "Creating the original channel…"}});
     let channel: Channel;
     try {
@@ -671,6 +676,8 @@ export class RoomController {
     this.pendingChannelCreation = undefined;
     this.patch({channelCreation: undefined});
     this.applyChannel(channel);
+    // The new channel opens as if chosen in the sidebar, before its instruction is saved (F-1).
+    pending.opened?.(channel.id);
     if (pending.instruction.trim()) {
       try { await this.updateInstruction(channel.id, {expected_revision: 0, text: pending.instruction}); }
       catch (error) {
@@ -814,7 +821,9 @@ export class RoomController {
       if (stale()) return;
       this.roomInstructions.accept(snapshot.room_instructions);
       snapshot.room_instructions = this.roomInstructions.current().value!;
-      const selectedChannelID = initialChannel(snapshot, this.state.selectedChannelID);
+      // The first open starts where the person left off when that channel is still active (F-2).
+      const remembered = this.state.selectedChannelID === undefined && snapshot.caller.member_id ? this.startChannel?.(snapshot.caller.member_id) : undefined;
+      const selectedChannelID = initialChannel(snapshot, this.state.selectedChannelID ?? (remembered !== undefined && activeChannels(snapshot).some(channel => channel.id === remembered) ? remembered : undefined));
       // A refresh keeps the reader's window, not the history (P-1): the latest page when the window reaches the latest message,
       // else the messages around the one at the top of the viewport.
       const windowed = selectedChannelID === this.state.selectedChannelID && this.state.messages.length > 0;
@@ -859,6 +868,12 @@ export class RoomController {
       if (this.unreadChannelActive) this.enterUnreadChannel(selectedChannelID ?? "");
       if (selectedChannelID !== this.state.selectedChannelID) { this.pagingError = undefined; this.pagingErrorDismissed = false; }
       const reset = keepStream ? this.pendingReset : undefined;
+      // A replace never drops a message this tab holds for the open channel above the read's bound, the person's own sends included (F-6).
+      const keepNewer = <T extends {messages: Message[]}>(history: T): T => {
+        if (selectedChannelID !== this.state.selectedChannelID) return history;
+        const newer = this.state.messages.filter(message => message.channel_id === selectedChannelID && message.accepted_sequence > snapshot.through_sequence);
+        return newer.length > 0 ? {...history, messages: mergeMessages(newer, history.messages)} : history;
+      };
       // A snapshot read beside the open stream may be older than a member that joined while it was in flight; one this read lacks is kept.
       // A member the roster already listed when the read began and the snapshot omits has left the active roster, and stays gone.
       if (keepStream && this.state.snapshot) {
@@ -869,7 +884,7 @@ export class RoomController {
         // cursor_reset (A9): the whole view is replaced in one patch, so nothing is blanked on the way.
         this.pendingReset = undefined;
         this.durableCursor = Math.max(this.durableCursor, reset.cursor);
-        this.patch({snapshot, live: reset.live, personalRefreshRevision:(this.state.personalRefreshRevision??0)+1, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
+        this.patch({snapshot, live: reset.live, personalRefreshRevision:(this.state.personalRefreshRevision??0)+1, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...keepNewer(historyState(page)), messageChange: this.messageChange(reason)});
       } else if (keepStream) {
         // The open stream owns the durable cursor and the live member state;
         // a snapshot read beside it may be older than what it delivered.
@@ -892,7 +907,7 @@ export class RoomController {
           ...(this.listsStale ? {personalRefreshRevision: (this.state.personalRefreshRevision ?? 0) + 1} : {})});
       } else {
         this.durableCursor = snapshot.through_sequence;
-        this.patch({snapshot, live: snapshot.live, personalRefreshRevision:(this.state.personalRefreshRevision??0)+1, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
+        this.patch({snapshot, live: snapshot.live, personalRefreshRevision:(this.state.personalRefreshRevision??0)+1, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...keepNewer(historyState(page)), messageChange: this.messageChange(reason)});
         this.openEvents(generation, snapshot.through_sequence);
       }
       // The history just read carries the current ticks, reactions and question card of every message it holds.

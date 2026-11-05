@@ -44,6 +44,7 @@ const stateLabel = (batch: QuestionBatch) => batch.state === "open" ? "waiting" 
  * itself.
  */
 export function QuestionForm({message, viewerID, channelArchived, names, controller, store, variant, openMessage}: QuestionFormProps) {
+  const [replyGone, setReplyGone] = useState(false);
   const replyOpen = useOpenFailure(`${message.id}:${message.question_batch?.reply_message_id ?? ""}`);
   useStore(store);
   const formID = useId();
@@ -112,7 +113,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
       {batch.reply_status === "asker_unavailable" ? "Answers saved; asker is no longer active."
         : `Answered by ${batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? batch.answerer_member_id)}.`}
       {batch.reply_status === "sent" && batch.reply_message_id &&
-        <Button variant="ghost" type="button" className="question-link" onClick={() => replyOpen.run(() => openMessage(batch.reply_message_id!, message.channel_id))}>Open the reply</Button>}
+        (replyGone ? <span className="question-open-failure" role="alert">This message isn't available.</span>
+          : <Button variant="ghost" type="button" className="question-link" onClick={() => replyOpen.run(async () => { if (await openMessage(batch.reply_message_id!, message.channel_id) === false) setReplyGone(true); })}>Open the reply</Button>)}
       {replyOpen.failed && <span className="question-open-failure">{replyOpen.retry}</span>}</p>
     : batch.state === "withdrawn" ? <p className="question-outcome">Withdrawn by {batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? message.sender_member_id)}.</p>
     : !answerer ? <p className="question-outcome">Waiting for {names(batch.answerer_member_id)}.</p> : undefined;
