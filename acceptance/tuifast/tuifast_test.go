@@ -82,7 +82,7 @@ func scratchProject(t *testing.T, bin string) (project, home string) {
 // start runs the entry on a PTY. answer, when non-empty, is the terminal's
 // reply to the background query (OSC 11); the cursor-position query always
 // gets a reply with it. A terminal with no answer sends nothing back.
-func start(t *testing.T, bin, project, home, term, colorfgbg, answer string) *session {
+func start(t *testing.T, bin, project, home, term, colorfgbg, answer string, args ...string) *session {
 	t.Helper()
 	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -102,7 +102,7 @@ func start(t *testing.T, bin, project, home, term, colorfgbg, answer string) *se
 		t.Fatal(err)
 	}
 	_ = unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 40, Col: 120})
-	cmd := exec.Command(bin)
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = project
 	cmd.Env = []string{"HOME=" + home, "TERM=" + term, "PATH=" + os.Getenv("PATH")}
 	if colorfgbg != "" {
@@ -238,5 +238,32 @@ func TestTUIFASTA2LightBackgroundAnswered(t *testing.T) {
 	}
 	if darkColors["133"] == 0 || darkColors["232"] != 0 {
 		t.Errorf("silent terminal: want the dark variant (133 present, 232 absent), got %v", darkColors)
+	}
+}
+
+// A-5 (U-3): a command other than the bare terminal UI settles the background
+// as dark without asking. `teamup help` on a terminal that never answers ends
+// within 1 s, and nothing it writes holds a background or cursor-position query.
+func TestTUIFASTA5HelpAsksNothing(t *testing.T) {
+	bin := binary(t)
+	project, home := scratchProject(t, bin)
+	s := start(t, bin, project, home, "xterm-256color", "", "", "help")
+	took, exited := s.waitExit(15 * time.Second)
+	if !exited {
+		t.Fatalf("teamup help did not end within 15 s\n%q", s.snapshot())
+	}
+	t.Logf("teamup help ended after %v", took)
+	time.Sleep(100 * time.Millisecond)
+	out := s.snapshot()
+	if took > time.Second {
+		t.Errorf("U-3: teamup help ended after %v, want within 1 s with a terminal that never answers", took)
+	}
+	for _, query := range []string{"\x1b]11;?", "\x1b[6n"} {
+		if strings.Contains(out, query) {
+			t.Errorf("U-3: teamup help wrote the terminal query %q\n%q", query, out)
+		}
+	}
+	if !strings.Contains(plain(out), "teamup") {
+		t.Errorf("fixture precondition: teamup help printed no help text\n%q", out)
 	}
 }
