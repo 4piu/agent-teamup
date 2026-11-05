@@ -646,8 +646,12 @@ func TestP63O6HostRestartRecovers(t *testing.T) {
 			if got := r.session(m); got != ses {
 				t.Errorf("recovered on the same session: %s then %s", ses, got)
 			}
+			// The row asks that the worker is running on the same session without action; a
+			// mail after the restart lands and is Seen. Whether the model then calls a tool
+			// is its choice and is not read here.
 			marker := "O6-REPLY-" + kind
-			r.ocTurn(m, ses, r.ownerSendPrompt(marker), marker, true, 240*time.Second)
+			sent := r.ocTurnMessage(m, ses, "("+marker+") Do nothing and end your turn.", marker, false, 240*time.Second)
+			r.waitSeenBy(sent, m, 60*time.Second)
 		})
 	}
 }
@@ -1334,16 +1338,17 @@ func TestP63O16NoSignIn(t *testing.T) {
 
 // O-17: Teamup's tools are ready for the first message (dev-notes a55883f,
 // replacing the tools-not-ready arm). A message sent as soon as create is done
-// lands, and the worker replies through Teamup's send on its first attempt:
-// no `Unknown tool` result in the session, and no `delivering anyway` line in
-// the worker's connector log.
+// lands and is Seen, with no `Unknown tool` result in the session and no
+// `delivering anyway` line in the worker's connector log (the connector delivered
+// before the tools were ready). Read from Teamup's side, not from the model's
+// choice to call a tool (Alice, 2026-11-05 19:07).
 func TestP63O17ToolsReadyOnTheFirstMessage(t *testing.T) {
 	r := newP63Room(t)
 	began := time.Now()
 	m, ses := r.createOC("o17-worker")
-	// The first message lands and its turn holds a completed call of Teamup's
-	// send tool (a harness record, not the model's words).
-	r.ocTurn(m, ses, r.ownerSendPrompt("O17-FIRST"), "O17-FIRST", true, 240*time.Second)
+	// The first message lands, its turn ends, and the room shows it Seen.
+	sent := r.ocTurnMessage(m, ses, "(O17-FIRST) Do nothing and end your turn.", "O17-FIRST", false, 240*time.Second)
+	r.waitSeenBy(sent, m, 60*time.Second)
 	s := r.mustWorkerServer(ses)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
 	if code != http.StatusOK || strings.Contains(string(body), "Unknown tool") {
