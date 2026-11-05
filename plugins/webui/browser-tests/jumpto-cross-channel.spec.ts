@@ -2,7 +2,7 @@ import {expect, test, type Page, type Locator} from "@playwright/test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 
-// JUMPTO B-3 / A-4c, dev-notes 0f50de9. One shared mock per isolated shard.
+// JUMPTO B-3 / A-4c, dev-notes 110f386. One shared mock per isolated shard.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const targetID = "a4c_ops_140", needle = "a4cneedle";
 const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
@@ -18,7 +18,7 @@ async function openChannels(page: Page) {
   if (test.info().project.name === "phone") await expect(button).toBeVisible();
   if (await button.isVisible() && await button.getAttribute("aria-expanded") !== "true") await button.click();
 }
-for (const origin of ["Search", "attachments", "Teamup mail", "reply quote"] as const) {
+for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Open the reply"] as const) {
   test(`JUMPTO A-4c ${origin}: cross-channel failure stays at its control and Retry opens the target`, async ({page, request}) => {
     await request.post(`${mock}/test/reset`);
     await request.post(`${mock}/test/seed-demo`);
@@ -27,6 +27,16 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote"] as 
       ...Array.from({length: 80}, (_, i) => message(101 + i, "chn_ops", `a4c_ops_${101 + i}`))
     ];
     history[79].reply_to_message_id = targetID;
+    if (origin === "Open the reply") {
+      const question = {...message(120, "chn_ops", "a4c_question"), question_batch: {
+        answerer_member_id: "human_self", state: "answered", sequence: 190,
+        questions: [{id: "q_a4c", prompt: "Which reply?", multi_select: false, choices: []}],
+        answers: [{question_id: "q_a4c", choice_ids: [], text: "The operations target"}],
+        closed_by_member_id: "human_self", closed_at: "2026-11-05T04:01:00Z",
+        reply_status: "sent", reply_message_id: targetID
+      }};
+      history.splice(history.findIndex(m => m.id === "a4c_ops_120"), 1, question);
+    }
     const file = {id: "att_a4c", file_name: "a4c.log", media_type: "text/plain", size_bytes: 3, sha256: "a".repeat(64),
       removed: false, message_id: targetID, channel_id: "chn_ops", sender_member_id: "mem_codex",
       created_at: "2026-11-05T04:00:00Z", accepted_sequence: 140};
@@ -62,6 +72,15 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote"] as 
       await expect(row(page, "a4c_mail")).toBeVisible();
       notice = row(page, "a4c_mail");
       control = notice.getByRole("button", {name: "Open the message", exact: true});
+    } else if (origin === "Open the reply") {
+      await openChannels(page);
+      await page.getByRole("button", {name: /^Questions/}).click();
+      await expect(page.locator("#messages-heading")).toHaveText("Questions");
+      await page.getByRole("button", {name: "Answered", exact: true}).click();
+      await page.locator(".question-row .ui-list-primary").click();
+      notice = page.locator(".questions-view .question-outcome");
+      control = notice.getByRole("button", {name: "Open the reply", exact: true});
+      await expect(control).toBeVisible();
     } else {
       notice = row(page, "a4c_global_80").locator(".reply-quote");
       control = notice.getByRole("button");
@@ -98,6 +117,10 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote"] as 
     await expect(page.locator("#messages-heading")).toHaveText(heading!);
     expect(await ids(page)).toEqual(original);
     await expect(row(page, targetID)).toHaveCount(0);
+    if (origin === "Open the reply") {
+      await expect(control).toBeVisible();
+      await expect(page.locator(".question-source")).toHaveText("Origin history a4c_question");
+    }
     await expect.poll(() => ({olderReads, newerReads})).toEqual({olderReads: 1, newerReads: 1});
     expect(targetReads).toBeGreaterThan(0);
     const firstTargetReads = targetReads;

@@ -1,5 +1,14 @@
 # PAGEPATHS / JUMPTO tester case list
 
+2026-11-05: ruling 110f386 adds answered question detail Open the reply to
+A-4c, desktop/phone. Seed an answered operations question with its stored
+reply ID, open its detail from Answered while global is the selected channel,
+fault the reply older-page read, retain Questions detail and its control with
+failure/Retry, then Retry to operations with focus/centring and all3 reads.
+Dave msg_93362bcp7vhwm5rxsc0r16pm7c: final-head run selects4 previous
+Search/attachments keys +2 Open the reply +14 original navigation keys,
+once each; two isolated shards, zero retries. Other passing evidence carried.
+
 2026-11-05: Alice approves the Search method correction: assert the dropdown
 status line text and Retry separately, retaining exact failure text and all
 Retry assertions. At 720874e9 rerun the four failed A-4c keys plus Teamup mail
