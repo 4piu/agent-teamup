@@ -21,7 +21,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -186,9 +188,26 @@ func (r *bdRoom) delete(t *testing.T) (apiResult, time.Duration) {
 	if ch.Channel.Revision != 0 {
 		ch.Revision = ch.Channel.Revision
 	}
+	// The harness's own client gives up after 10 s; a delete that is slow must
+	// be measured, not cut off, so this call waits up to 5 minutes.
+	data, _ := json.Marshal(map[string]any{"expected_revision": ch.Revision})
+	req, err := http.NewRequest(http.MethodPost, "http://teamup.local/v1/channels/"+r.big+":delete", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "TeamupSession "+r.operator)
+	req.Header.Set("Idempotency-Key", fmt.Sprintf("bd-delete-%d", time.Now().UnixNano()))
+	transport := r.f.transport(r.f.socket())
+	defer transport.CloseIdleConnections()
 	start := time.Now()
-	res := r.f.do(http.MethodPost, "/v1/channels/"+r.big+":delete", r.operator, map[string]any{"expected_revision": ch.Revision})
-	return res, time.Since(start)
+	response, err := (&http.Client{Transport: transport, Timeout: 5 * time.Minute}).Do(req)
+	if err != nil {
+		t.Fatalf("the delete did not answer within 5 minutes: %v", err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	return apiResult{Status: response.StatusCode, Body: body}, time.Since(start)
 }
 
 // waitPurged waits until nothing of the channel is left (no channels row, no
@@ -295,7 +314,7 @@ func TestBDA1BigDeleteDoesNotStopTheRoom(t *testing.T) {
 	}()
 	var once sync.Once
 	stopClient := func() { once.Do(func() { close(stop); wg.Wait() }) }
-	defer stopClient() // also when the test ends early: the client must not outlive it
+	defer stopClient()          // also when the test ends early: the client must not outlive it
 	time.Sleep(3 * time.Second) // a baseline before the delete
 	res, answered := r.delete(t)
 	t.Logf("A-1: the delete answered %d in %s", res.Status, answered.Round(time.Millisecond))
