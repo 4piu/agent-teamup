@@ -1,0 +1,2 @@
+import {defineConfig} from '@playwright/test';
+export default defineConfig({testDir:'.',testMatch:'pagefix1.real.spec.ts',timeout:90000,expect:{timeout:7000},fullyParallel:true,workers:2,retries:0,outputDir:process.env.TEAMUP_W6_OUTPUT_DIR,use:{browserName:'chromium',trace:'retain-on-failure'},projects:[{name:'desktop',use:{viewport:{width:1280,height:900}}},{name:'phone',use:{viewport:{width:390,height:844},isMobile:true,hasTouch:true}}]});
