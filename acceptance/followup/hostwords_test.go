@@ -11,31 +11,12 @@ import (
 
 // HOSTWORDS (AT-284/AT-255) A-6, H-4 arm: the real host with the fake app, in a
 // scratch room. A Create into a missing folder ends with the folder sentence,
-// the host named as GET /v1/hosts names it, once.
+// once (H-4: the machine that runs the agent, not the plugin's name).
 
 func hwHistory(t *testing.T, h *p6RealHost, member string) string {
 	t.Helper()
 	out, _, _ := h.f.run("worker", "history", member)
 	return out
-}
-
-// hwHostName is the host's name as GET /v1/hosts gives it.
-func hwHostName(t *testing.T, h *p6RealHost) string {
-	t.Helper()
-	var doc struct {
-		Hosts []struct {
-			HostID string `json:"host_id"`
-			Name   string `json:"display_name"`
-		} `json:"hosts"`
-	}
-	h.f.do("GET", "/v1/hosts", h.owner, nil).decode(t, &doc)
-	for _, host := range doc.Hosts {
-		if host.HostID == h.hostID {
-			return host.Name
-		}
-	}
-	t.Fatalf("host %s not listed: %+v", h.hostID, doc)
-	return ""
 }
 
 func TestHostwordsA6CreateIntoMissingFolder(t *testing.T) {
@@ -55,7 +36,7 @@ func TestHostwordsA6CreateIntoMissingFolder(t *testing.T) {
 	if member == "" {
 		t.Fatal("fixture precondition: the admitted create made no member named hw-missing")
 	}
-	want := "The folder " + missing + " doesn't exist on " + hwHostName(t, h) + "."
+	want := "The folder " + missing + " doesn't exist on the machine that runs this agent."
 	var history string
 	h.f.waitFor(30*time.Second, func() bool {
 		history = hwHistory(t, h, member)
