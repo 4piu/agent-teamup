@@ -1,5 +1,5 @@
 // Package activity decides when a project server is unused. It admits uses
-// and creator reservations, and commits idle drain only after a fixture hold
+// and creator reservations, and commits idle drain only after a hold-count
 // check taken while admission is closed.
 package activity
 
@@ -35,17 +35,18 @@ const (
 	modeDraining
 )
 
-// HoldCounts is the fixture hold at an idle decision.
+// HoldCounts contains the holds read at an idle decision.
 type HoldCounts struct {
 	Fixture int64 `json:"-"`
+	Workers int64 `json:"-"`
 }
 
 // Total reports the number of holds of every kind.
 func (counts HoldCounts) Total() int64 {
-	return counts.Fixture
+	return counts.Fixture + counts.Workers
 }
 
-// Observation is the last completed fixture-hold check.
+// Observation is the last completed hold-count check.
 type Observation struct {
 	ObservedAt time.Time
 	Counts     HoldCounts

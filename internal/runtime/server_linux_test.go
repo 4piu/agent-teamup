@@ -236,7 +236,7 @@ func TestUnsettledUseAndManualHoldBlockIdle(t *testing.T) {
 	}
 }
 
-func TestFixtureHoldAndNoDatabaseRead(t *testing.T) {
+func TestFixtureHoldAndUnreadableWorkerCount(t *testing.T) {
 	server, store, _, _ := newDrainTestServer(t)
 	hold := httptest.NewRecorder()
 	server.testHold(hold, httptest.NewRequest(http.MethodPost, "/_test/hold?active=true", nil))
@@ -249,8 +249,8 @@ func TestFixtureHoldAndNoDatabaseRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdleDeadline()
-	if !server.checkIdle() || !server.gate.Draining() {
-		t.Fatal("idle shutdown still depends on the removed durable-hold read")
+	if server.checkIdle() || server.gate.Draining() {
+		t.Fatal("an unreadable worker count allowed idle shutdown")
 	}
 }
 

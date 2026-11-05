@@ -677,7 +677,9 @@ func (server *childServer) checkIdle() bool {
 	if server.fixtureHold.Load() {
 		counts.Fixture = 1
 	}
-	if !closing.Decide(counts, nil) {
+	workers, readErr := server.repository.WorkerHoldCount(context.Background())
+	counts.Workers = workers
+	if !closing.Decide(counts, readErr) {
 		return false
 	}
 	server.beginDrain()
