@@ -83,8 +83,15 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote"] as 
       return route.continue();
     });
     await control.click();
-    await expect(notice.getByText("Couldn't open the message.", {exact: true})).toBeVisible();
-    await expect(notice.getByText("Couldn't open the message.", {exact: true})).toHaveCount(1);
+    if (origin === "Search") {
+      const status = notice.getByRole("status");
+      await expect(status).toBeVisible();
+      await expect(status).toHaveCount(1);
+      await expect(status).toHaveText(/^Couldn't open the message\.\s*Retry$/);
+    } else {
+      await expect(notice.getByText("Couldn't open the message.", {exact: true})).toBeVisible();
+      await expect(notice.getByText("Couldn't open the message.", {exact: true})).toHaveCount(1);
+    }
     const retry = notice.getByRole("button", {name: "Retry", exact: true});
     await expect(retry).toBeVisible();
     if (overlay) await expect(overlay).toBeVisible();

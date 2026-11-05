@@ -1,5 +1,12 @@
 # PAGEPATHS / JUMPTO tester case list
 
+2026-11-05: Alice approves the Search method correction: assert the dropdown
+status line text and Retry separately, retaining exact failure text and all
+Retry assertions. At 720874e9 rerun the four failed A-4c keys plus Teamup mail
+and reply quote (four keys), whose shared open-failure helper changed. Carry
+the other 16 passes: their product paths are unchanged by this delta. Two
+isolated shards, zero retries; previous first failures retained.
+
 2026-11-05: B-3 sweep 0f50de9 adds A-4c for Search, attachments, Teamup
 mail and reply quotes (each desktop/phone), failed cross-channel open then
 Retry, source failure visible and current window unchanged. Search/Settings
