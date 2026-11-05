@@ -138,7 +138,8 @@ func transcriptLimit(path string, since time.Time) (found bool, reset time.Time)
 		if json.Unmarshal(lines[i], &record) != nil {
 			continue
 		}
-		if !record.Timestamp.IsZero() && record.Timestamp.Before(since) {
+		// Record timestamps have millisecond precision.
+		if !record.Timestamp.IsZero() && record.Timestamp.Before(since.Truncate(time.Millisecond)) {
 			return false, time.Time{}
 		}
 		if record.Type != "assistant" || record.Error != "rate_limit" {
