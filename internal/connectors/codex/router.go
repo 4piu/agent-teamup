@@ -753,14 +753,14 @@ func (router *byocRouter) NewServer() *mcp.Server {
 	server := mcp.NewServer(&implementation, &mcp.ServerOptions{
 		Instructions: "Teamup is a local chatroom. Explicitly join this conversation once with join; room tools never enroll or restore it. Identity comes from Codex-owned thread metadata, not arguments. Push follows the latest verified enrolled room call or start/resume/clear SessionStart hook, ordered by arrival. A wake-up is only a hint: read inbox for new messages. Send returns at durable admission. Channel instruction changes arrive with successful ordinary results where they fit."})
 	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: "SessionStart hook entry: explains join, and on start, resume or clear makes a best-effort passive reattach of an enrolled thread. It never enrolls, and compaction never reattaches."}, router.attach)
-	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, func(ctx context.Context, req *mcp.CallToolRequest, in connectorchat.JoinRequest) (*mcp.CallToolResult, any, error) {
+	connectorchat.AddCheckedTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, func(ctx context.Context, req *mcp.CallToolRequest, in connectorchat.JoinRequest) (*mcp.CallToolResult, any, error) {
 		result, value, err := router.join(ctx, req, in)
 		if result != nil || err != nil {
 			return result, nil, err
 		}
 		return nil, value, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
+	connectorchat.AddCheckedTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{RoomSnapshot: router.roomSnapshot, ReadInstructions: router.readInstructions,
 		History: router.history, Inbox: router.inbox, Message: router.message, Send: router.send, Leave: router.leave,
 		ReactAdd: router.reactAdd, ReactRemove: router.reactRemove, Reactions: router.reactions,
@@ -983,9 +983,10 @@ func (router *byocRouter) readInstructions(ctx context.Context, request *mcp.Cal
 }
 
 func (router *byocRouter) send(ctx context.Context, request *mcp.CallToolRequest, input sendRequest) (*mcp.CallToolResult, any, error) {
-	if _, _, err := connectorchat.EncodeSend(input); err != nil {
+	if err := connectorchat.ValidateSend(input); err != nil {
 		return nil, nil, err
 	}
+
 	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) { return room.send(ctx, input) })
 }
 

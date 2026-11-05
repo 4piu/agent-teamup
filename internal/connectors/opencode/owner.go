@@ -388,6 +388,9 @@ func (o *byocOwner) nativeReadyLocked() bool {
 }
 
 func (o *byocOwner) join(ctx context.Context, payload json.RawMessage) (map[string]any, error) {
+	if err := connectorchat.ValidateToolInput("join", payload); err != nil {
+		return nil, err
+	}
 	var input connectorchat.JoinRequest
 	if err := decodePayload(payload, &input); err != nil {
 		return nil, err

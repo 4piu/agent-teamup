@@ -226,7 +226,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 		})
 	}
 	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: attachDescription}, connector.attach)
-	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: statusDescription}, connector.status)
+	connectorchat.AddCheckedTool(server, &mcp.Tool{Name: "status", Description: statusDescription}, connector.status)
 	if connector.byoc {
 		mcp.AddTool(server, &mcp.Tool{Name: "session_check", Description: "Verify a Claude SessionStart transition against this MCP process identity. A mismatch detaches and fails closed; it never rebinds automatically."}, connector.sessionCheck)
 		mcp.AddTool(server, &mcp.Tool{Name: "session_event", Description: "Record one Claude root-session lifecycle event for Teamup availability. Calls for subagents are ignored."}, connector.sessionEvent)
@@ -665,6 +665,10 @@ func (connector *Connector) message(ctx context.Context, request *mcp.CallToolRe
 }
 
 func (connector *Connector) send(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.SendRequest) (*mcp.CallToolResult, any, error) {
+	if err := connectorchat.ValidateSend(input); err != nil {
+		return nil, nil, err
+	}
+
 	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err

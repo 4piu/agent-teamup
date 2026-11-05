@@ -88,7 +88,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 		}
 		return nil, value, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{
+	connectorchat.AddCheckedTool(server, &mcp.Tool{
 		Name:        "status",
 		Description: "Attach on first use if necessary, then report the Teamup identity bound to this exact Codex root thread.",
 	}, connector.status)
@@ -259,9 +259,10 @@ func (connector *Connector) readInstructions(ctx context.Context, request *mcp.C
 }
 
 func (connector *Connector) send(ctx context.Context, request *mcp.CallToolRequest, input sendRequest) (*mcp.CallToolResult, any, error) {
-	if _, _, err := connectorchat.EncodeSend(input); err != nil {
+	if err := connectorchat.ValidateSend(input); err != nil {
 		return nil, nil, err
 	}
+
 	room, err := connector.boundChatRoom(request, false)
 	if err != nil {
 		return nil, nil, err

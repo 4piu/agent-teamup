@@ -158,6 +158,9 @@ func encodeWorker(tool string, raw []byte) (RoomAdminCall, error) {
 		if err := decodeRoomAdmin(raw, &input); err != nil {
 			return call, err
 		}
+		if err := checkExplicitLimit(raw); err != nil {
+			return call, err
+		}
 		if !safeWorkerMember(input.MemberID) {
 			return call, errors.New("member_id is required")
 		}

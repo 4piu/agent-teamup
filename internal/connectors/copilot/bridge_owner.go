@@ -272,6 +272,9 @@ func (o *bridgeOwner) finishRetirement(a *bridgeAttachment) {
 }
 
 func (o *bridgeOwner) join(ctx context.Context, payload json.RawMessage) (any, error) {
+	if err := connectorchat.ValidateToolInput("join", payload); err != nil {
+		return nil, err
+	}
 	var input connectorchat.JoinRequest
 	if err := DecodePayload(payload, &input); err != nil {
 		return nil, err

@@ -65,6 +65,16 @@ func HistoryQuery(input HistoryRequest, watermark *int64) (string, error) {
 	return query.Encode(), nil
 }
 
+// ValidateSend checks the complete local send input before taking a room.
+// Sending rechecks attachments so a later filesystem change is still refused.
+func ValidateSend(input SendRequest) error {
+	if _, _, err := EncodeSend(input); err != nil {
+		return err
+	}
+	_, err := AttachmentFiles(input.AttachmentPaths)
+	return err
+}
+
 func EncodeSend(input SendRequest) ([]byte, string, error) {
 	if input.IdempotencyKey == "" || input.ChannelID == "" || len(input.RecipientMemberIDs) == 0 || input.Text == "" && len(input.AttachmentPaths) == 0 {
 		return nil, "", errors.New("idempotency_key, channel_id, recipient_member_ids, and text (or attachment_paths) are required")

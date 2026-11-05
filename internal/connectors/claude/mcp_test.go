@@ -240,7 +240,7 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 
 	// There is no read-before-mutate gate: a first send attaches and succeeds.
 	connector.earlyWG.Wait()
-	if mutation := callTool(t, client, "send", sendArguments("before any read")); mutation.IsError || factoryCalls != 1 {
+	if mutation := callTool(t, client, "send", sendArguments("before-any-read")); mutation.IsError || factoryCalls != 1 {
 		t.Fatalf("first send without a prior read = %+v, factory calls = %d", mutation, factoryCalls)
 	}
 	status := callTool(t, client, "status", map[string]any{})
@@ -248,7 +248,7 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 	if body["attached"] != true || body["native_subject"] != testSessionID || body["delivery_method"] != nil || factoryCalls != 1 {
 		t.Fatalf("status = %+v body = %#v factory calls = %d", status, body, factoryCalls)
 	}
-	if sent := callTool(t, client, "send", sendArguments("after status")); sent.IsError {
+	if sent := callTool(t, client, "send", sendArguments("after-status")); sent.IsError {
 		t.Fatalf("send after status = %+v", sent)
 	}
 	if attached := callTool(t, client, "attach", map[string]any{}); attached.IsError || factoryCalls != 1 {

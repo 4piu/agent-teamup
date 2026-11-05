@@ -237,7 +237,7 @@ func TestSendReceiptUsesServedNotLatestSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connector.Close(context.Background()) })
-	result, _, err := connector.send(context.Background(), &mcp.CallToolRequest{}, connectorchat.SendRequest{IdempotencyKey: "probe", Text: "test"})
+	result, _, err := connector.send(context.Background(), &mcp.CallToolRequest{}, connectorchat.SendRequest{IdempotencyKey: "probe", ChannelID: "chn_test", RecipientMemberIDs: []string{"mem_test"}, Text: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

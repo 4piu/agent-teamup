@@ -37,7 +37,7 @@ func managedServerWithRoom(getRoom func(context.Context) (*copilotRoom, error)) 
 		return connectorchat.MailboxMCPText(text)
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-copilot", Version: AdapterVersion}, &mcp.ServerOptions{Instructions: "Teamup is a project chatroom. Send returns at durable admission. Whole-message presentation marks Seen. Call status or a read-only Teamup tool before mutating chat state. Channel instruction changes arrive with successful room-tool results where they fit.", Capabilities: &mcp.ServerCapabilities{}})
-	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Report this managed worker's Teamup identity and presence."}, func(ctx context.Context, _ *mcp.CallToolRequest, in connectorchat.EmptyInput) (*mcp.CallToolResult, any, error) {
+	connectorchat.AddCheckedTool(server, &mcp.Tool{Name: "status", Description: "Report this managed worker's Teamup identity and presence."}, func(ctx context.Context, _ *mcp.CallToolRequest, in connectorchat.EmptyInput) (*mcp.CallToolResult, any, error) {
 		return call(ctx, "status", json.RawMessage(`{}`))
 	})
 	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{

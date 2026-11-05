@@ -462,7 +462,7 @@ func addSessionRoomAdminTool[Input any](server *mcp.Server, router *Router, name
 		schema["required"] = append(schema["required"].([]any), "session_id")
 		tool.InputSchema = schema
 	}
-	mcp.AddTool(server, tool,
+	connectorchat.AddSessionTool(server, tool,
 		func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
 			sessionID, inner := session(input)
 			connector, err := router.resolve(sessionID)
@@ -501,7 +501,10 @@ type sessionQuestionBatchesInput struct {
 // addSessionMailboxTool routes one rendered tool to the conversation named by
 // session_id, without passing session_id on.
 func addSessionMailboxTool[Input any](server *mcp.Server, router *Router, name, description string, session func(Input) (string, any)) {
-	mcp.AddTool(server, &mcp.Tool{Name: name, Description: description},
+	schema := connectorchat.QuestionBatchToolSchema(name)
+	schema["properties"].(map[string]any)["session_id"] = map[string]any{"type": "string"}
+	schema["required"] = append(schema["required"].([]string), "session_id")
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: name, Description: description, InputSchema: schema},
 		func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
 			sessionID, inner := session(input)
 			connector, err := router.resolve(sessionID)
@@ -539,8 +542,8 @@ type joinOutput struct {
 func (router *Router) NewServer() *mcp.Server {
 	instructions := "Teamup is a local chatroom. Pass session_id on every Teamup tool call: use the value from the latest 'Teamup session_id' line in your context, or run `echo $CLAUDE_CODE_SESSION_ID`. A conversation must join once (join tool, or /teamup-join) before using the room. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have urgent, normal or low intent."
 	server := mcp.NewServer(&claudeImplementation, &mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{}})
-	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Join this Claude conversation to the Teamup room once. session_id is your Claude session ID; idempotency_key is a new key for this join (reuse it only to retry the same join)."}, router.joinResult)
-	mcp.AddTool(server, &mcp.Tool{Name: "leave", Description: connectorchat.LeaveDescription},
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: "join", Description: "Join this Claude conversation to the Teamup room once. session_id is your Claude session ID; idempotency_key is a new key for this join (reuse it only to retry the same join)."}, router.joinResult)
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: "leave", Description: connectorchat.LeaveDescription},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionLeaveInput) (*mcp.CallToolResult, any, error) {
 			if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
 				return nil, nil, err
@@ -551,7 +554,7 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.leave(ctx, request, input.LeaveInput)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Report this Claude conversation's Teamup membership and connectivity."},
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: "status", Description: "Report this Claude conversation's Teamup membership and connectivity."},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
@@ -561,7 +564,7 @@ func (router *Router) NewServer() *mcp.Server {
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "session_check", Description: "Claude SessionStart hook entry: records the conversation Claude now shows in this process. Not for model use."}, router.sessionCheck)
 	mcp.AddTool(server, &mcp.Tool{Name: "session_event", Description: "Claude lifecycle hook entry for Teamup availability. Not for model use."}, router.sessionEvent)
-	mcp.AddTool(server, &mcp.Tool{Name: "room_snapshot", Description: connectorchat.MailboxToolDescription("room_snapshot")},
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: "room_snapshot", Description: connectorchat.MailboxToolDescription("room_snapshot")},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionSnapshotInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
@@ -569,7 +572,7 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.roomSnapshot(ctx, request, input.SnapshotRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "read_instructions", Description: connectorchat.MailboxToolDescription("read_instructions"), InputSchema: claudeRoomInstructionsSchema()},
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: "read_instructions", Description: connectorchat.MailboxToolDescription("read_instructions"), InputSchema: claudeRoomInstructionsSchema()},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInstructionsInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
@@ -577,7 +580,7 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.readInstructions(ctx, request, input.ReadInstructionsRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "history", Description: connectorchat.MailboxToolDescription("history")},
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: "history", Description: connectorchat.MailboxToolDescription("history")},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionHistoryInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
@@ -585,7 +588,7 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.history(ctx, request, input.HistoryRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: connectorchat.MailboxToolDescription("inbox")},
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: "inbox", Description: connectorchat.MailboxToolDescription("inbox")},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInboxInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
@@ -593,7 +596,7 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.inbox(ctx, request, input.MailboxRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "message", Description: connectorchat.MailboxToolDescription("message")},
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: "message", Description: connectorchat.MailboxToolDescription("message")},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionMessageInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
@@ -601,7 +604,7 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.message(ctx, request, input.MessageRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: connectorchat.MailboxToolDescription("send"), InputSchema: connectorchat.SendToolSchema[sessionSendInput]()},
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: "send", Description: connectorchat.MailboxToolDescription("send"), InputSchema: connectorchat.SendToolSchema[sessionSendInput]()},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionSendInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
@@ -611,7 +614,7 @@ func (router *Router) NewServer() *mcp.Server {
 		})
 
 	for _, name := range []string{connectorchat.ToolReactAdd, connectorchat.ToolReactRemove} {
-		mcp.AddTool(server, &mcp.Tool{Name: name, Description: connectorchat.ReactionToolDescription(name)},
+		connectorchat.AddSessionTool(server, &mcp.Tool{Name: name, Description: connectorchat.ReactionToolDescription(name)},
 			func(ctx context.Context, request *mcp.CallToolRequest, input sessionReactInput) (*mcp.CallToolResult, any, error) {
 				connector, err := router.resolve(input.SessionID)
 				if err != nil {
@@ -620,7 +623,7 @@ func (router *Router) NewServer() *mcp.Server {
 				return connector.mailboxEntry(ctx, request, name, input.ReactInput)
 			})
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: connectorchat.ToolReactions, Description: connectorchat.ReactionToolDescription(connectorchat.ToolReactions)},
+	connectorchat.AddSessionTool(server, &mcp.Tool{Name: connectorchat.ToolReactions, Description: connectorchat.ReactionToolDescription(connectorchat.ToolReactions)},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionReactionsInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {

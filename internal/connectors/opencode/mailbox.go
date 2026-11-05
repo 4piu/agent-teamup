@@ -36,22 +36,7 @@ func frameTextSize(text string) (int, error) { return bridgeResultSize(text) }
 // validateModelTool checks a model-facing tool's input before any room is
 // attached, so invalid input never attaches or starts a server.
 func validateModelTool(tool string, payload json.RawMessage) error {
-	switch {
-	case connectorchat.RoomAdminTool(tool):
-		_, err := connectorchat.EncodeRoomAdmin(tool, payload)
-		return err
-	case connectorchat.RenderedToolMethod(tool):
-		return connectorchat.ValidateRenderedTool(tool, payload)
-	case tool == "status":
-		return requireEmptyPayload(payload)
-	case tool == "send":
-		var input connectorchat.SendRequest
-		return decodePayload(payload, &input)
-	case tool == "leave":
-		return connectorchat.ValidateLeavePayload(payload)
-	default:
-		return connectorchat.ErrUnsupportedToolMethod
-	}
+	return connectorchat.ValidateToolInput(tool, payload)
 }
 
 // executeModelTool runs one validated model-facing tool and returns its

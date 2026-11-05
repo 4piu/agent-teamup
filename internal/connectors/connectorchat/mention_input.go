@@ -143,10 +143,7 @@ func MentionSendSchema() map[string]any {
 // with the minimum of 1 for a mention's occurrence that a struct tag cannot
 // express. Decoding refuses an occurrence below 1 either way.
 func SendToolSchema[T any]() *jsonschema.Schema {
-	schema, err := jsonschema.For[T](nil)
-	if err != nil {
-		panic(fmt.Sprintf("infer the send input schema: %v", err)) // fixed Go types
-	}
+	schema := CheckedToolSchema[T]()
 	if mentions := schema.Properties["mentions"]; mentions != nil && mentions.Items != nil {
 		if occurrence := mentions.Items.Properties["occurrence"]; occurrence != nil {
 			one := 1.0

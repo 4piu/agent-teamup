@@ -67,7 +67,7 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 	if len(bytes.TrimSpace(raw)) == 0 {
 		raw = []byte("{}")
 	}
-	if err := validateOneCallInput(method, raw); err != nil {
+	if err := ValidateToolInput(method, raw); err != nil {
 		return err
 	}
 	callRoom, err := factory(ctx)
@@ -162,7 +162,7 @@ func ExecuteTool(ctx context.Context, room ToolRoom, method string, raw []byte) 
 	if room == nil {
 		return nil, errors.New("valid Teamup room is required")
 	}
-	if err := validateOneCallInput(method, raw); err != nil {
+	if err := ValidateToolInput(method, raw); err != nil {
 		return nil, err
 	}
 	switch method {
@@ -189,6 +189,11 @@ func ExecuteTool(ctx context.Context, room ToolRoom, method string, raw []byte) 
 	return nil, ErrUnsupportedToolMethod
 }
 
+// ValidateToolInput checks a tool call before any room acquisition.
+func ValidateToolInput(method string, raw []byte) error {
+	return validateOneCallInput(method, raw)
+}
+
 func validateOneCallInput(method string, raw []byte) error {
 	if len(raw) == 0 || len(raw) > MaximumToolInputBytes {
 		return errors.New("Teamup tool input must be bounded JSON")
@@ -197,6 +202,12 @@ func validateOneCallInput(method string, raw []byte) error {
 		return ValidateRenderedTool(method, raw)
 	}
 	switch method {
+	case "join":
+		var request JoinRequest
+		if err := decodeOneCallInput(raw, &request); err != nil {
+			return err
+		}
+		return ValidateJoinKey(request.IdempotencyKey)
 	case "status":
 		return decodeOneCallInput(raw, &EmptyInput{})
 	case "send":
@@ -204,8 +215,7 @@ func validateOneCallInput(method string, raw []byte) error {
 		if err := decodeOneCallInput(raw, &request); err != nil {
 			return err
 		}
-		_, _, err := EncodeSend(request)
-		return err
+		return ValidateSend(request)
 	case "leave":
 		return ValidateLeavePayload(raw)
 	}
@@ -217,6 +227,15 @@ func validateOneCallInput(method string, raw []byte) error {
 }
 
 func decodeOneCallInput(raw []byte, target any) error {
+	if err := checkToolObject(raw); err != nil {
+		return err
+	}
+	switch target.(type) {
+	case *HistoryRequest, *MailboxRequest, *QuestionBatchesRequest, *WorkerHistoryInput:
+		if err := checkExplicitLimit(raw); err != nil {
+			return err
+		}
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
@@ -231,4 +250,29 @@ func decodeOneCallInput(raw []byte, target any) error {
 
 func ValidOneCallMethod(value string) bool {
 	return RenderedToolMethod(value) || value == "status" || value == "send" || value == "leave" || RoomAdminTool(value)
+}
+
+// checkToolObject also rejects null, which encoding/json accepts into structs.
+func checkToolObject(raw []byte) error {
+	if len(raw) == 0 || len(raw) > MaximumToolInputBytes {
+		return errors.New("Teamup tool input must be bounded JSON")
+	}
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("Teamup tool input must be a JSON object")
+	}
+	return nil
+}
+
+func checkExplicitLimit(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if value, set := fields["limit"]; set {
+		var limit int
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) || json.Unmarshal(value, &limit) != nil || limit < 1 || limit > 100 {
+			return errors.New("limit must be between 1 and 100 when set")
+		}
+	}
+	return nil
 }

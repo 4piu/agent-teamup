@@ -68,21 +68,21 @@ var mailboxToolDescriptions = map[string]string{
 }
 
 func AddMailboxTools(server *mcp.Server, handlers MailboxToolHandlers) {
-	mcp.AddTool(server, &mcp.Tool{Name: "room_snapshot", Description: mailboxToolDescriptions["room_snapshot"]}, handlers.RoomSnapshot)
-	mcp.AddTool(server, &mcp.Tool{Name: "read_instructions", Description: mailboxToolDescriptions["read_instructions"], InputSchema: ReadInstructionsToolSchema()}, handlers.ReadInstructions)
-	mcp.AddTool(server, &mcp.Tool{Name: "history", Description: mailboxToolDescriptions["history"]}, handlers.History)
-	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: mailboxToolDescriptions["inbox"]}, handlers.Inbox)
-	mcp.AddTool(server, &mcp.Tool{Name: "message", Description: mailboxToolDescriptions["message"]}, handlers.Message)
-	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: mailboxToolDescriptions["send"], InputSchema: SendToolSchema[SendRequest]()}, handlers.Send)
+	AddCheckedTool(server, &mcp.Tool{Name: "room_snapshot", Description: mailboxToolDescriptions["room_snapshot"]}, handlers.RoomSnapshot)
+	AddCheckedTool(server, &mcp.Tool{Name: "read_instructions", Description: mailboxToolDescriptions["read_instructions"], InputSchema: ReadInstructionsToolSchema()}, handlers.ReadInstructions)
+	AddCheckedTool(server, &mcp.Tool{Name: "history", Description: mailboxToolDescriptions["history"]}, handlers.History)
+	AddCheckedTool(server, &mcp.Tool{Name: "inbox", Description: mailboxToolDescriptions["inbox"]}, handlers.Inbox)
+	AddCheckedTool(server, &mcp.Tool{Name: "message", Description: mailboxToolDescriptions["message"]}, handlers.Message)
+	AddCheckedTool(server, &mcp.Tool{Name: "send", Description: mailboxToolDescriptions["send"], InputSchema: SendToolSchema[SendRequest]()}, handlers.Send)
 	if handlers.Leave != nil {
-		mcp.AddTool(server, &mcp.Tool{Name: "leave", Description: mailboxToolDescriptions["leave"]}, handlers.Leave)
+		AddCheckedTool(server, &mcp.Tool{Name: "leave", Description: mailboxToolDescriptions["leave"]}, handlers.Leave)
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: ToolReactAdd, Description: reactionDescriptions[ToolReactAdd]}, handlers.ReactAdd)
-	mcp.AddTool(server, &mcp.Tool{Name: ToolReactRemove, Description: reactionDescriptions[ToolReactRemove]}, handlers.ReactRemove)
-	mcp.AddTool(server, &mcp.Tool{Name: ToolReactions, Description: reactionDescriptions[ToolReactions]}, handlers.Reactions)
-	mcp.AddTool(server, &mcp.Tool{Name: ToolQuestionBatchSubmit, Description: questionBatchDescriptions[ToolQuestionBatchSubmit]}, handlers.QuestionSubmit)
-	mcp.AddTool(server, &mcp.Tool{Name: ToolQuestionBatchWithdraw, Description: questionBatchDescriptions[ToolQuestionBatchWithdraw]}, handlers.QuestionWithdraw)
-	mcp.AddTool(server, &mcp.Tool{Name: ToolQuestionBatches, Description: questionBatchDescriptions[ToolQuestionBatches]}, handlers.QuestionBatches)
+	AddCheckedTool(server, &mcp.Tool{Name: ToolReactAdd, Description: reactionDescriptions[ToolReactAdd]}, handlers.ReactAdd)
+	AddCheckedTool(server, &mcp.Tool{Name: ToolReactRemove, Description: reactionDescriptions[ToolReactRemove]}, handlers.ReactRemove)
+	AddCheckedTool(server, &mcp.Tool{Name: ToolReactions, Description: reactionDescriptions[ToolReactions]}, handlers.Reactions)
+	AddCheckedTool(server, &mcp.Tool{Name: ToolQuestionBatchSubmit, InputSchema: QuestionBatchToolSchema(ToolQuestionBatchSubmit), Description: questionBatchDescriptions[ToolQuestionBatchSubmit]}, handlers.QuestionSubmit)
+	AddCheckedTool(server, &mcp.Tool{Name: ToolQuestionBatchWithdraw, InputSchema: QuestionBatchToolSchema(ToolQuestionBatchWithdraw), Description: questionBatchDescriptions[ToolQuestionBatchWithdraw]}, handlers.QuestionWithdraw)
+	AddCheckedTool(server, &mcp.Tool{Name: ToolQuestionBatches, InputSchema: QuestionBatchToolSchema(ToolQuestionBatches), Description: questionBatchDescriptions[ToolQuestionBatches]}, handlers.QuestionBatches)
 }
 
 // MailboxMCPText returns a single explicit text block. The typed MCP helper

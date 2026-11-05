@@ -442,6 +442,9 @@ func (o *holdOwner) observeStatus(ctx context.Context, frame managedFrame) error
 }
 
 func (o *holdOwner) join(ctx context.Context, raw json.RawMessage) (map[string]any, error) {
+	if err := connectorchat.ValidateToolInput("join", raw); err != nil {
+		return nil, err
+	}
 	var input connectorchat.JoinRequest
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.DisallowUnknownFields()
@@ -572,15 +575,8 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 	if !connectorchat.ValidOneCallMethod(method) && !admin {
 		return nil, connectorchat.ErrUnsupportedToolMethod
 	}
-	if admin {
-		if _, err := connectorchat.EncodeRoomAdmin(method, raw); err != nil {
-			return nil, err
-		}
-	}
-	if method == "leave" {
-		if err := connectorchat.ValidateLeavePayload(raw); err != nil {
-			return nil, err
-		}
+	if err := connectorchat.ValidateToolInput(method, raw); err != nil {
+		return nil, err
 	}
 	a, err := o.borrow(ctx)
 	if err != nil {

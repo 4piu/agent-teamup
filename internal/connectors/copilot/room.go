@@ -191,29 +191,15 @@ func (room *copilotRoom) refreshAndAttachment(ctx context.Context) (attachment, 
 
 type sendInput = connectorchat.SendRequest
 
-// Chat: Copilot keeps its own input validation and messages, then uses the
-// shared room for the request.
+// Chat methods use the shared input checks and room requests.
 
 func (room *copilotRoom) snapshot(ctx context.Context) (map[string]any, error) {
 	return room.Snapshot(ctx)
 }
 
 func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]any, error) {
-	if input.IdempotencyKey == "" || input.ChannelID == "" || len(input.RecipientMemberIDs) == 0 || input.Text == "" && len(input.AttachmentPaths) == 0 {
-		return nil, errors.New("idempotency_key, channel_id, recipient_member_ids, and text (or attachment_paths) are required")
-	}
-	if !validIdempotencyKey(input.IdempotencyKey) {
-		return nil, errors.New("invalid idempotency_key")
-	}
-	// Markdown by default, as for the other connectors (owner, 2026-10-13).
-	if input.Format == "" {
-		input.Format = "text/markdown"
-	}
-	if input.Format != "text/plain" && input.Format != "text/markdown" {
-		return nil, errors.New("format must be text/plain or text/markdown")
-	}
-	if input.Priority == "" {
-		input.Priority = "normal"
+	if err := connectorchat.ValidateSend(input); err != nil {
+		return nil, err
 	}
 	response, err := room.Send(ctx, input)
 	if err != nil {
@@ -297,19 +283,6 @@ func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload
 	}
 	ctx, presentation.ResolveSettings = connectorchat.BindOperationSettings(ctx, room)
 	return connectorchat.ExecuteRenderedTool(ctx, room, method, payload, presentation)
-}
-
-func validIdempotencyKey(value string) bool {
-	if len(value) == 0 || len(value) > 128 {
-		return false
-	}
-	for _, char := range value {
-		if char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || strings.ContainsRune("._~-", char) {
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 func interfaceInt64(value any) (int64, bool) {

@@ -20,57 +20,20 @@ type toolPresentation struct {
 }
 
 func validatePresentedTool(method string, payload json.RawMessage) error {
-	switch method {
-	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.message", "chat.send", "chat.leave",
-		"chat.react_add", "chat.react_remove", "chat.reactions",
-		"chat." + connectorchat.ToolQuestionBatchSubmit, "chat." + connectorchat.ToolQuestionBatchWithdraw, "chat." + connectorchat.ToolQuestionBatches:
-	default:
-		if !connectorchat.RoomAdminTool(strings.TrimPrefix(method, "chat.")) || !strings.HasPrefix(method, "chat.") {
-			return connectorchat.ErrUnsupportedToolMethod
-		}
-		if _, err := connectorchat.EncodeRoomAdmin(strings.TrimPrefix(method, "chat."), payload); err != nil {
-			return err
-		}
+	if !strings.HasPrefix(method, "chat.") {
+		return connectorchat.ErrUnsupportedToolMethod
 	}
-	rendered, mailbox := renderedBridgeMethods[method]
-	if mailbox {
-		// Invalid rendered-tool input never attaches.
-		if err := connectorchat.ValidateRenderedTool(rendered, payload); err != nil {
-			return err
-		}
+	tool := strings.TrimPrefix(method, "chat.")
+	if rendered, ok := renderedBridgeMethods[method]; ok {
+		tool = rendered
 	}
-	if method == "chat.leave" {
-		if err := connectorchat.ValidateLeavePayload(payload); err != nil {
-			return err
-		}
-	}
-	return nil
+	return connectorchat.ValidateToolInput(tool, payload)
 }
 func runPresentedTool(ctx context.Context, room *copilotRoom, state *toolPresentation, method string, payload json.RawMessage) (string, error) {
-	switch method {
-	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.message", "chat.send", "chat.leave",
-		"chat.react_add", "chat.react_remove", "chat.reactions",
-		"chat." + connectorchat.ToolQuestionBatchSubmit, "chat." + connectorchat.ToolQuestionBatchWithdraw, "chat." + connectorchat.ToolQuestionBatches:
-	default:
-		if !connectorchat.RoomAdminTool(strings.TrimPrefix(method, "chat.")) || !strings.HasPrefix(method, "chat.") {
-			return "", connectorchat.ErrUnsupportedToolMethod
-		}
-		if _, err := connectorchat.EncodeRoomAdmin(strings.TrimPrefix(method, "chat."), payload); err != nil {
-			return "", err
-		}
+	if err := validatePresentedTool(method, payload); err != nil {
+		return "", err
 	}
 	rendered, mailbox := renderedBridgeMethods[method]
-	if mailbox {
-		// Invalid rendered-tool input never attaches.
-		if err := connectorchat.ValidateRenderedTool(rendered, payload); err != nil {
-			return "", err
-		}
-	}
-	if method == "chat.leave" {
-		if err := connectorchat.ValidateLeavePayload(payload); err != nil {
-			return "", err
-		}
-	}
 	admin := connectorchat.RoomAdminTool(strings.TrimPrefix(method, "chat."))
 	var presentation connectorchat.MailboxPresentation
 	var err error

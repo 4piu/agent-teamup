@@ -234,6 +234,9 @@ func EncodeRoomAdmin(tool string, raw []byte) (RoomAdminCall, error) {
 }
 
 func decodeRoomAdmin(raw []byte, target any) error {
+	if err := checkToolObject(raw); err != nil {
+		return err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
@@ -433,7 +436,7 @@ func addRoomAdminTool[Input any](server *mcp.Server, name string, handler RoomAd
 	if WorkerTool(name) {
 		tool.InputSchema = WorkerToolSchema(name)
 	}
-	mcp.AddTool(server, tool,
+	AddCheckedTool(server, tool,
 		func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
 			raw, err := json.Marshal(input)
 			if err != nil {
