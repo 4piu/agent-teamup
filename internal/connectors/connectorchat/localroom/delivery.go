@@ -1213,7 +1213,8 @@ func (a *deliveryActor) hold(key string, detail ...string) {
 // holdNamed writes the hold without asking whether mail is known to wait.
 func (a *deliveryActor) holdNamed(key string, detail ...string) {
 	now := a.now()
-	if key == a.heldKey && now.Sub(a.heldAt) < holdRepeat {
+	// A pause is named once, until it clears (T-1); other holds repeat.
+	if key == a.heldKey && (key == "mail paused" || now.Sub(a.heldAt) < holdRepeat) {
 		return
 	}
 	a.heldKey, a.heldAt = key, now

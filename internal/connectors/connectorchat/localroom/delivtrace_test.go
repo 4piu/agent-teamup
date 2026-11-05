@@ -85,17 +85,48 @@ func TestDeliveryTraceRepeatsAnUnchangedHoldEveryTenMinutes(t *testing.T) {
 	f := newActorFixture(t)
 	lines := f.traced()
 	f.add("urgent", 40)
-	f.pause(true)
+	f.port.state.Busy = true
 	f.pump()
 	f.now = f.now.Add(9 * time.Minute)
 	f.pump()
-	if n := countPrefix(*lines, "held: mail paused"); n != 1 {
+	if n := countPrefix(*lines, "held: app busy"); n != 1 {
 		t.Fatalf("written %d times before ten minutes: %q", n, *lines)
 	}
 	f.now = f.now.Add(2 * time.Minute)
 	f.pump()
-	if n := countPrefix(*lines, "held: mail paused"); n != 2 {
+	if n := countPrefix(*lines, "held: app busy"); n != 2 {
 		t.Fatalf("written %d times after ten minutes: %q", n, *lines)
+	}
+}
+
+// T-1: a pause is named once, with or without waiting mail, and again only
+// after it clears and returns.
+func TestDeliveryTraceNamesAPauseOnce(t *testing.T) {
+	for name, withMail := range map[string]bool{"empty": false, "with mail": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newActorFixture(t)
+			lines := f.traced()
+			if withMail {
+				f.add("urgent", 40)
+			}
+			f.pause(true)
+			f.pump()
+			f.now = f.now.Add(25 * time.Minute)
+			f.pump()
+			f.now = f.now.Add(25 * time.Minute)
+			f.pump()
+			if got := *lines; len(got) != 1 || got[0] != "held: mail paused" {
+				t.Fatalf("one pause: %q", got)
+			}
+			f.pause(false)
+			f.now = f.now.Add(time.Second)
+			f.pump()
+			f.pause(true)
+			f.pump()
+			if n := countPrefix(*lines, "held: mail paused"); n != 2 {
+				t.Fatalf("after clearing and pausing again: %q", *lines)
+			}
+		})
 	}
 }
 
