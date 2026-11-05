@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -47,30 +46,28 @@ func TestAutoresumeA8PageAndCLILimits(t *testing.T) {
 		table := f.must("chat", "members")
 		t.Log(table)
 		lines := strings.Split(strings.TrimSpace(table), "\n")
-		split := regexp.MustCompile(`\s{2,}`)
-		header := split.Split(strings.TrimSpace(lines[0]), -1)
-		index := -1
-		for i, c := range header {
-			if c == "LIMITS" {
-				index = i
-			}
-		}
-		if index < 0 {
-			t.Fatal("CLI has no LIMITS column")
+		// Preserve an actually empty middle cell; splitting whitespace would
+		// incorrectly shift BRANCH into LIMITS.
+		start, end := strings.Index(lines[0], "LIMITS"), strings.Index(lines[0], "BRANCH")
+		if start < 0 || end <= start {
+			t.Fatal("CLI has no bounded LIMITS column")
 		}
 		for _, name := range []string{"A8Frames", "A8Unreported"} {
 			found := false
 			for _, line := range lines[1:] {
-				cells := split.Split(strings.TrimSpace(line), -1)
-				if len(cells) > index && cells[0] == name {
+				fields := strings.Fields(line)
+				if len(fields) > 0 && fields[0] == name {
+					if len(line) < end {
+						t.Fatalf("truncated member row: %q", line)
+					}
 					found = true
-					cell := cells[index]
+					cell := strings.TrimSpace(line[start:end])
 					if name == "A8Frames" {
 						if !strings.Contains(cell, "5h 6% resets in ") || !strings.Contains(cell, "17% resets in ") {
 							t.Errorf("A8 CLI limits missing reported windows: %q", cell)
 						}
-					} else if cell != "-" && cell != "" {
-						t.Errorf("unreported CLI limits must be empty (table placeholder -), got %q", cell)
+					} else if cell != "" {
+						t.Errorf("unreported CLI limits must be empty, got %q", cell)
 					}
 				}
 			}
