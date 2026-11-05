@@ -3,6 +3,7 @@ package localroom
 import (
 	"errors"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -243,5 +244,69 @@ func TestDeliveryTraceNamesBatchInFlightAndOtherRoute(t *testing.T) {
 	f.actor.holdBatch(f.room.ctx, f.now)
 	if got := *lines; got[len(got)-1] != "held: batch for another route route_old" {
 		t.Fatalf("other route: %q", got)
+	}
+}
+
+// T-1: the policy gates are named: a priority switched off, and a delay that
+// has not yet elapsed.
+func TestDeliveryTraceNamesPolicyHolds(t *testing.T) {
+	f := newActorFixture(t)
+	lines := f.traced()
+	f.add("normal", 40)
+	f.pump()
+	if got := *lines; len(got) != 1 || got[0] != "held: waiting for the normal delay until 2026-10-29T00:00:01.000Z" {
+		t.Fatalf("delay: %q", got)
+	}
+
+	g := newActorFixture(t)
+	lines = g.traced()
+	cfg := settings.Defaults()
+	cfg.LowDelayMS = -1
+	snapshot, err := settings.NewSnapshot(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.room.mu.Lock()
+	g.room.session.settings = snapshot
+	g.room.mu.Unlock()
+	g.add("low", 40)
+	g.pump()
+	if got := *lines; len(got) != 1 || got[0] != "held: nothing due: low mail off" {
+		t.Fatalf("off: %q", got)
+	}
+}
+
+// T-1: a record save waiting to retry, a failed read and the one-step skip are
+// named.
+func TestDeliveryTraceNamesSaveReadAndSkipHolds(t *testing.T) {
+	f := newActorFixture(t)
+	lines := f.traced()
+	f.add("normal", 40)
+	f.pump()
+	*lines = nil
+	f.actor.heldKey = ""
+	f.actor.skipPlan = true
+	f.actor.step(f.room.ctx, f.now)
+	if got := *lines; got[len(got)-1] != "held: not the current session" {
+		t.Fatalf("skip: %q", got)
+	}
+
+	pending := f.actor.record.Clone()
+	f.actor.pending = &pending
+	f.actor.retryAt = f.now.Add(5 * time.Second)
+	f.actor.nextCheck = f.now.Add(time.Hour)
+	f.actor.step(f.room.ctx, f.now)
+	if got := *lines; got[len(got)-1] != "held: saving the delivery record, retry at 2026-10-29T00:00:05.000Z" {
+		t.Fatalf("saving: %q", got)
+	}
+
+	f.actor.pending = nil
+	f.actor.dirty = true
+	f.room.mu.Lock()
+	f.room.session.client = &http.Client{Transport: failingTransport{}}
+	f.room.mu.Unlock()
+	f.actor.step(f.room.ctx, f.now)
+	if got := *lines; !strings.HasPrefix(got[len(got)-1], "held: couldn't read waiting mail: ") {
+		t.Fatalf("read: %q", got)
 	}
 }

@@ -589,6 +589,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	}
 	if a.skipPlan {
 		a.skipPlan = false
+		a.hold("not the current session")
 		return
 	}
 	if a.room.closedErr() != nil {
@@ -622,14 +623,14 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			a.flushSave(ctx)
 		}
 		if a.pending != nil {
-			a.hold("room not loaded")
+			a.holdSaving(now)
 			return
 		}
 	}
 	if check {
 		a.reportSeen(ctx)
 		if a.pending != nil {
-			a.hold("room not loaded")
+			a.holdSaving(now)
 			return
 		}
 	}
@@ -642,8 +643,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	if a.dirty && !paused {
 		summary, generation, err := a.room.deliverySummary(ctx, a.record.DeliveredThrough, a.record.InstructionsThrough)
 		if err != nil {
-			a.fail(err)
-			a.hold("room not loaded")
+			a.failHold(err)
 			return
 		}
 		if generation != a.generation || !a.room.IsCurrentSession(generation) {
@@ -684,7 +684,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		var err error
 		newest, _, err = a.room.newestDeliveryMessages(ctx, a.record.DeliveredThrough, a.summary.ThroughSequence, cfg.MessageCount)
 		if err != nil {
-			a.fail(err)
+			a.failHold(err)
 			return
 		}
 		read := map[string]bool{}
@@ -714,16 +714,19 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		a.hold("app busy")
 		return
 	}
-	due, err := deliveryDue(a.summary, a.room.deliverySettings(), now)
+	dueSettings := a.room.deliverySettings()
+	due, dueKind, err := deliveryDueKind(a.summary, dueSettings, now)
 	if err != nil {
-		a.fail(err)
+		a.failHold(err)
 		return
 	}
 	if due.IsZero() {
+		a.hold("nothing due: " + mailOff(a.summary, dueSettings))
 		return
 	}
 	if now.Before(due) {
 		a.nextDue = due
+		a.hold("waiting for the "+dueKind+" delay until", " "+due.UTC().Format(traceTime))
 		return
 	}
 	if cfg.MessageCount > 0 && newest == nil {
@@ -731,7 +734,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		var generation uint64
 		newest, generation, err = a.room.newestDeliveryMessages(ctx, a.record.DeliveredThrough, a.summary.ThroughSequence, cfg.MessageCount)
 		if err != nil {
-			a.fail(err)
+			a.failHold(err)
 			return
 		}
 		if generation != a.generation || !a.room.IsCurrentSession(generation) {
@@ -741,7 +744,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	}
 	id, err := identity.Generate("bat")
 	if err != nil {
-		a.fail(err)
+		a.failHold(err)
 		return
 	}
 	cfg.BatchID = id
@@ -749,7 +752,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	plan := connectorchat.PlanLanding(a.summary, newest, a.record, cfg, a.port.EncodedSize)
 	a.publishDeliveryDiagnostics()
 	if plan.Err != nil {
-		a.fail(plan.Err)
+		a.failHold(plan.Err)
 		return
 	}
 	if plan.AdvanceOnly {
@@ -773,30 +776,65 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 }
 
 func deliveryDue(s connectorchat.LandingSummary, cfg settings.Settings, now time.Time) (time.Time, error) {
+	due, _, err := deliveryDueKind(s, cfg, now)
+	return due, err
+}
+
+// deliveryDueKind is deliveryDue and the priority whose delay sets the time.
+func deliveryDueKind(s connectorchat.LandingSummary, cfg settings.Settings, now time.Time) (time.Time, string, error) {
 	if s.Urgent.Count > 0 {
-		return now, nil
+		return now, "urgent", nil
 	}
 	var due time.Time
+	kind := ""
 	for _, v := range []struct {
+		name  string
 		p     connectorchat.PrioritySummary
 		delay int64
-	}{{s.Normal, cfg.NormalDelayMS}, {s.Low, cfg.LowDelayMS}} {
+	}{{"normal", s.Normal, cfg.NormalDelayMS}, {"low", s.Low, cfg.LowDelayMS}} {
 		if v.p.Count == 0 || v.delay < 0 {
 			continue
 		}
 		if v.p.OldestSentAt == nil {
-			return due, errors.New("delivery summary omitted oldest_sent_at")
+			return due, kind, errors.New("delivery summary omitted oldest_sent_at")
 		}
 		at, err := time.Parse(time.RFC3339Nano, *v.p.OldestSentAt)
 		if err != nil {
-			return due, err
+			return due, kind, err
 		}
 		at = at.Add(time.Duration(v.delay) * time.Millisecond)
 		if due.IsZero() || at.Before(due) {
-			due = at
+			due, kind = at, v.name
 		}
 	}
-	return due, nil
+	return due, kind, nil
+}
+
+// mailOff names the waiting mail whose priority is switched off (T-1).
+func mailOff(s connectorchat.LandingSummary, cfg settings.Settings) string {
+	var off []string
+	if s.Normal.Count > 0 && cfg.NormalDelayMS < 0 {
+		off = append(off, "normal mail off")
+	}
+	if s.Low.Count > 0 && cfg.LowDelayMS < 0 {
+		off = append(off, "low mail off")
+	}
+	return strings.Join(off, ", ")
+}
+
+// holdSaving names a record save that is waiting to retry (T-1).
+func (a *deliveryActor) holdSaving(now time.Time) {
+	at := a.retryAt
+	if at.IsZero() {
+		at = now
+	}
+	a.hold("saving the delivery record, retry at", " "+at.UTC().Format(traceTime))
+}
+
+// failHold records a failed read as a problem and names it as the hold (T-1).
+func (a *deliveryActor) failHold(err error) {
+	a.fail(err)
+	a.hold("couldn't read waiting mail", ": "+err.Error())
 }
 
 func (a *deliveryActor) save(ctx context.Context, r connectorchat.DeliveryRecord, after string) {
