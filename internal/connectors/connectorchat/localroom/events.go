@@ -119,7 +119,7 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 		return nil
 	}
 	if event.kind == "live.snapshot" {
-		return room.observeResetSnapshot(source, event)
+		return room.observeLiveSnapshot(source, event)
 	}
 	if event.kind == "live.member" {
 		var member connectorchat.Member
@@ -209,33 +209,44 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 	return nil
 }
 
-func (room *Room) observeResetSnapshot(source session, event serverEvent) error {
+func (room *Room) observeLiveSnapshot(source session, event serverEvent) error {
 	changed := false
+	reset := false
 	defer func() {
 		if changed {
-			room.notifyDelivery("reset")
+			if reset {
+				room.notifyDelivery("reset")
+			} else {
+				room.notifyDelivery("state")
+			}
 		}
 	}()
 	var snapshot struct {
 		Members     []connectorchat.Member `json:"members"`
 		CursorReset bool                   `json:"cursor_reset"`
-		Cursor      int64                  `json:"cursor"`
+		Cursor      *int64                 `json:"cursor"`
 	}
 	if err := json.Unmarshal([]byte(event.data), &snapshot); err != nil {
 		return fmt.Errorf("decode Teamup live snapshot: %w", err)
 	}
 	parsed, err := strconv.ParseInt(event.id, 10, 64)
-	if err != nil || parsed < 0 || strconv.FormatInt(parsed, 10) != event.id || !snapshot.CursorReset || snapshot.Cursor != parsed {
+	if err != nil || parsed < 0 || strconv.FormatInt(parsed, 10) != event.id {
+		return errors.New("Teamup live snapshot has an invalid cursor")
+	}
+	if snapshot.CursorReset != (snapshot.Cursor != nil) || (snapshot.Cursor != nil && *snapshot.Cursor != parsed) {
 		return errors.New("Teamup live snapshot has an invalid reset cursor")
 	}
+	reset = snapshot.CursorReset
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	if room.session.generation != source.generation {
 		return nil
 	}
 	room.contextSnapshot.Members = append([]connectorchat.Member(nil), snapshot.Members...)
-	room.eventCursor = snapshot.Cursor
-	room.cursorSet = true
+	if reset {
+		room.eventCursor = parsed
+		room.cursorSet = true
+	}
 	changed = true
 	return nil
 }

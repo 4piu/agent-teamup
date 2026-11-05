@@ -233,18 +233,20 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		return
 	}
 	defer server.endStream()
-	var initialLive []byte
+	value := struct {
+		chat.LiveSnapshot
+		CursorReset bool   `json:"cursor_reset"`
+		Cursor      *int64 `json:"cursor,omitempty"`
+	}{LiveSnapshot: live, CursorReset: reset}
+	eventID := after
 	if reset {
-		value := struct {
-			chat.LiveSnapshot
-			CursorReset bool  `json:"cursor_reset"`
-			Cursor      int64 `json:"cursor"`
-		}{LiveSnapshot: live, CursorReset: true, Cursor: watermark}
-		initialLive, err = encodeSSE(strconv.FormatInt(watermark, 10), "live.snapshot", value)
-		if err != nil || len(initialLive) > server.maxSnapshotBytes {
-			writeError(writer, apiError{Status: http.StatusRequestEntityTooLarge, Code: "content_too_large", Message: "initial live snapshot exceeds the encoded size limit"})
-			return
-		}
+		value.Cursor = &watermark
+		eventID = watermark
+	}
+	initialLive, err := encodeSSE(strconv.FormatInt(eventID, 10), "live.snapshot", value)
+	if err != nil || len(initialLive) > server.maxSnapshotBytes {
+		writeError(writer, apiError{Status: http.StatusRequestEntityTooLarge, Code: "content_too_large", Message: "initial live snapshot exceeds the encoded size limit"})
+		return
 	}
 	buffered, err := server.repository.DrainLive(registration)
 	if err != nil {

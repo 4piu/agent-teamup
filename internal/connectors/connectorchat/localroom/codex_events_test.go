@@ -63,6 +63,42 @@ func TestLiveSnapshotResetReplacesMembersAndSetsExactCursor(t *testing.T) {
 	}
 }
 
+func TestLiveSnapshotWithoutResetReplacesMembersKeepsCursorAndWakesDelivery(t *testing.T) {
+	room := &Room{ctx: context.Background(), fenced: make(chan struct{}), session: session{generation: 3}, eventCursor: 4, cursorSet: true}
+	actor := &deliveryActor{room: room, events: make(chan deliveryEvent, 1)}
+	room.delivery = actor
+	room.contextSnapshot.Members = []connectorchat.Member{{ID: "mem_old"}}
+	event := serverEvent{id: "4", kind: "live.snapshot", data: `{"members":[{"id":"mem_new"}],"runtime":{"state":"ready"},"cursor_reset":false}`}
+	if err := room.observeEvent(context.Background(), session{generation: 3}, event); err != nil {
+		t.Fatal(err)
+	}
+	if room.eventCursor != 4 || len(room.contextSnapshot.Members) != 1 || room.contextSnapshot.Members[0].ID != "mem_new" {
+		t.Fatalf("cursor=%d members=%+v", room.eventCursor, room.contextSnapshot.Members)
+	}
+	if e := <-actor.events; e.kind != "state" {
+		t.Fatalf("woke delivery with %q", e.kind)
+	}
+}
+
+func TestLiveSnapshotRefusesBadShapes(t *testing.T) {
+	for _, data := range []struct{ id, body string }{
+		{"4", `{"members":[],"cursor_reset":false,"cursor":4}`},
+		{"4", `{"members":[],"cursor_reset":true}`},
+		{"4", `{"members":[],"cursor_reset":true,"cursor":5}`},
+		{"x", `{"members":[],"cursor_reset":false}`},
+		{"4", `{`},
+	} {
+		room := &Room{session: session{generation: 3}, eventCursor: 4, cursorSet: true}
+		room.contextSnapshot.Members = []connectorchat.Member{{ID: "mem_old"}}
+		if err := room.observeEvent(context.Background(), session{generation: 3}, serverEvent{id: data.id, kind: "live.snapshot", data: data.body}); err == nil {
+			t.Errorf("accepted %q", data.body)
+		}
+		if room.eventCursor != 4 || room.contextSnapshot.Members[0].ID != "mem_old" {
+			t.Errorf("bad shape %q changed state", data.body)
+		}
+	}
+}
+
 func TestConnectionClosedReplacementFencesWithoutReconnect(t *testing.T) {
 	room := &Room{session: session{generation: 3}, fenced: make(chan struct{}), connectionState: connectionConnected, connected: true, eventsConnected: true, eventsGeneration: 3}
 	err := room.observeEvent(context.Background(), session{generation: 3}, serverEvent{

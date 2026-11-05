@@ -62,7 +62,7 @@ func TestEventStreamReplayIsBoundedByMaxReplayEvents(t *testing.T) {
 			return ""
 		}
 	}
-	if frame := first(watermark - 100); !strings.Contains(frame, "event: durable.") || strings.Contains(frame, "live.snapshot") {
+	if frame := first(watermark - 100); !strings.Contains(frame, "event: live.snapshot") || !strings.Contains(frame, `"cursor_reset":false`) || strings.Contains(frame, `"cursor":`) || !strings.Contains(frame, fmt.Sprintf("id: %d", watermark-100)) {
 		t.Fatalf("inside the bound: %q", frame)
 	}
 	if frame := first(watermark - 101); !strings.Contains(frame, "event: live.snapshot") || !strings.Contains(frame, `"cursor_reset":true`) || !strings.Contains(frame, fmt.Sprintf(`"cursor":%d`, watermark)) {

@@ -120,6 +120,9 @@ func TestDurableWakesAreMicroBatched(t *testing.T) {
 	}
 	defer response.Body.Close()
 	reader := bufio.NewReader(response.Body)
+	if first := readSSEEvent(t, reader); !strings.Contains(first, "event: live.snapshot") || !strings.Contains(first, `"cursor_reset":false`) {
+		t.Fatalf("first frame=%q", first)
+	}
 	channels := fixture.request(http.MethodGet, "/v1/channels", "", handle, nil)
 	var list struct {
 		Channels []channelDocument `json:"channels"`
@@ -455,6 +458,9 @@ SET next = (SELECT max(sequence) + 1 FROM durable_events) WHERE singleton = 1`);
 	}
 	defer response.Body.Close()
 	reader := bufio.NewReader(response.Body)
+	if first := readSSEEvent(t, reader); !strings.Contains(first, "event: live.snapshot") {
+		t.Fatalf("first frame=%q", first)
+	}
 	cursor := readSSEEvent(t, reader)
 	wantID := fmt.Sprintf("id: %d", through)
 	wantData := fmt.Sprintf(`"through_sequence":%d`, through)

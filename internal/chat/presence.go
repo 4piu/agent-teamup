@@ -229,8 +229,9 @@ func (r *Repository) RegisterLive(ctx context.Context, credential session.Creden
 }
 
 // RegisterLiveCursor atomically records the durable bounds, registers the
-// subscriber, and captures the reset snapshot when the supplied cursor cannot
-// be resumed. A missing cursor always resets.
+// subscriber, and captures the stream's first live snapshot in the same step, so
+// no live change falls between the snapshot and the buffer. A missing or
+// unresumable cursor also resets the durable position.
 func (r *Repository) RegisterLiveCursor(ctx context.Context, credential session.Credential, after int64, present bool) (LiveRegistration, session.Session, LiveSnapshot, int64, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -266,17 +267,14 @@ func (r *Repository) RegisterLiveCursor(ctx context.Context, credential session.
 	if snapshot.Role == session.RoleAgent && snapshot.ActingMemberID != "" {
 
 	}
-	var live LiveSnapshot
-	if reset {
-		if err := r.syncAllLiveMembersLocked(ctx); err != nil {
-			r.live.unregister(registration)
-			return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
-		}
-		live, err = r.live.capture(registration)
-		if err != nil {
-			r.live.unregister(registration)
-			return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
-		}
+	if err := r.syncAllLiveMembersLocked(ctx); err != nil {
+		r.live.unregister(registration)
+		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
+	}
+	live, err := r.live.capture(registration)
+	if err != nil {
+		r.live.unregister(registration)
+		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
 	}
 	if err := tx.Commit(); err != nil {
 		r.live.unregister(registration)
