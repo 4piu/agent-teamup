@@ -341,6 +341,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		close(lines)
 	}()
 	lastSequence := watermark.Through
+	snapshots, streams, sawDurable := 0, 1, false
 	expectDurables := func(want ...cliSendResult) {
 		t.Helper()
 		for _, expected := range want {
@@ -366,11 +367,25 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 						t.Fatal(err)
 					}
 					if frame.Event == "live.snapshot" {
-						t.Fatalf("valid cursor unexpectedly reset: %s", line)
+						// LIVEFIRST L-2: a stream starts with one live.snapshot; for a valid
+						// cursor it is not a reset and carries no cursor.
+						var snapshot struct {
+							Data map[string]json.RawMessage `json:"data"`
+						}
+						if err := json.Unmarshal([]byte(line), &snapshot); err != nil {
+							t.Fatal(err)
+						}
+						_, hasCursor := snapshot.Data["cursor"]
+						snapshots++
+						if snapshots != streams || sawDurable || string(snapshot.Data["cursor_reset"]) != "false" || hasCursor {
+							t.Fatalf("valid cursor unexpectedly reset (want exactly one non-reset live.snapshot before the replay): %s", line)
+						}
+						continue
 					}
 					if frame.Event != "durable.event" {
 						continue
 					}
+					sawDurable = true
 					if frame.Data.Sequence <= lastSequence || frame.Data.Sequence != expected.Message.AcceptedSequence || frame.ID != fmt.Sprint(frame.Data.Sequence) || frame.Data.Type != "message.accepted" || frame.Data.Resource != expected.Message.ID {
 						t.Fatalf("replay gap, duplicate or order violation: previous=%d want=%+v frame=%s", lastSequence, expected.Message, line)
 					}
@@ -383,6 +398,9 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		}
 	}
 	expectDurables(replayFirst, replayLast)
+	if snapshots != 1 {
+		t.Fatalf("a valid-cursor stream must start with exactly one live.snapshot (LIVEFIRST L-2), got %d", snapshots)
+	}
 	live := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel, "--to", human, "--text", "cursor live boundary", "--json"))
 	expectDurables(live)
 
@@ -399,7 +417,12 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		"--to", human, "--text", "after restart last", "--json"))
 	// The send started the server; the watch resumes after its last published
 	// sequence, with no reset or duplicate. A further send checks live again.
+	// The resumed stream starts with its own non-reset live.snapshot (L-2).
+	streams, sawDurable = 2, false
 	expectDurables(afterRestart, lastRestart)
+	if snapshots != 2 {
+		t.Fatalf("the resumed stream must start with exactly one live.snapshot (LIVEFIRST L-2), %d in all", snapshots)
+	}
 	resumedLive := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel,
 		"--to", human, "--text", "live after reconnect", "--json"))
 	expectDurables(resumedLive)
