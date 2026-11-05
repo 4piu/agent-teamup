@@ -1,0 +1,57 @@
+//go:build linux
+
+package main
+
+import (
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// A-1: a terminal that never answers colour queries shows the first screen and takes keys at once.
+func TestNoArgumentPTYSilentTerminalIsFast(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "teamup")
+	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	master, slave, err := openLinuxPTY()
+	if err != nil {
+		t.Skipf("open PTY: %v", err)
+	}
+	defer master.Close()
+	dir := t.TempDir()
+	command := exec.Command(binary)
+	command.Dir = dir
+	command.Env = []string{"TERM=xterm-256color", "PATH=" + os.Getenv("PATH"), "HOME=" + dir}
+	command.Stdin, command.Stdout, command.Stderr = slave, slave, slave
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	start := time.Now()
+	if err := command.Start(); err != nil {
+		_ = slave.Close()
+		t.Fatalf("launch: %v", err)
+	}
+	_ = slave.Close()
+	var output synchronizedOutput
+	go func() { _, _ = io.Copy(&output, master) }()
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- command.Wait() }()
+	for !output.contains("Setup guide") {
+		if time.Since(start) > time.Second {
+			_ = command.Process.Kill()
+			t.Fatalf("no first frame within 1s\n%s", output.string())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	keyed := time.Now()
+	_, _ = master.Write([]byte("q"))
+	select {
+	case <-waitDone:
+	case <-time.After(time.Second):
+		_ = command.Process.Kill()
+		t.Fatalf("key had no effect within 1s of the first frame (%v)", time.Since(keyed))
+	}
+}
