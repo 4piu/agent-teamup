@@ -34,6 +34,7 @@ export async function launcherJSON<T>(fetcher: Fetcher, path: string, init?: Req
 }
 /** Auth surfaces show the launcher's safe reason, not internal HTTP suffixes. */
 export function authMessage(error: unknown, fallback: string): string {
+  console.warn("Teamup entry failed", error);
   if (error instanceof HTTPError) {
     const message = (error.document as {error?: {message?: unknown}})?.error?.message;
     return typeof message === "string" && message.trim() ? message.trim() : fallback;
@@ -41,26 +42,31 @@ export function authMessage(error: unknown, fallback: string): string {
   if (error instanceof TransportResponseLostError) return fallback;
   return error instanceof Error ? error.message : fallback;
 }
+function entryFailure(reason: unknown, message: string): Error {
+  console.warn("Teamup entry check failed", reason);
+  return new Error(message);
+}
+const notProjectAddress = "This isn't a Teamup project address. Open the address Teamup printed when it started.";
 async function metadata(fetcher: Fetcher, prefix: string): Promise<ProjectEntry> {
   const data = await launcherJSON<{project_id?: unknown; public_prefix?: unknown}>(fetcher, `${prefix}entry`);
-  if (!data || typeof data.project_id !== "string" || !data.project_id || !validPrefix(data.public_prefix) || data.public_prefix !== prefix) throw new Error("The project entry response is invalid.");
+  if (!data || typeof data.project_id !== "string" || !data.project_id || !validPrefix(data.public_prefix) || data.public_prefix !== prefix) throw entryFailure({reason: "The project entry response is invalid.", data}, "Could not connect. Try the project address again.");
   return {projectID: data.project_id, publicPrefix: data.public_prefix};
 }
 // Decision: metadata before pathname syntax; serves legal public prefixes that
 // themselves end in c/<namespace>/. Evidence: P/entry exists, A/entry is 404.
 // Alternative: suffix-only classification mistakes P for A. Cost: one 404 at A.
 export async function resolveEntry(path: string, fetcher: Fetcher): Promise<EntryRoute> {
-  if (!validPrefix(path)) throw new Error("Open the project's ordinary address.");
+  if (!validPrefix(path)) throw entryFailure({reason: "Not a project address", path}, notProjectAddress);
   try {return {entry: await metadata(fetcher, path)};}
   catch (error) {if (!(error instanceof HTTPError && error.status === 404)) throw error;}
   const match = /^(.*\/)c\/[A-Za-z0-9_-]{43}\/$/.exec(path);
-  if (!match) throw new Error("Open the project's ordinary address.");
+  if (!match) throw entryFailure({reason: "Not a project address", path}, notProjectAddress);
   return {entry: await metadata(fetcher, match[1]), authenticatedPath: path};
 }
 export async function proveLocator(path: string, entry: ProjectEntry, fetcher: Fetcher): Promise<void> {
   if (!validLocator(path, entry)) throw new Error("The remembered project address is invalid. Enter the current code again.");
   const proof = await launcherJSON<{project_id?: unknown; client_id?: unknown; activation_required?: unknown}>(fetcher, `${path}browser-session`);
-  if (!proof || proof.project_id !== entry.projectID || typeof proof.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(proof.client_id) || proof.activation_required !== true) throw new Error("The remembered address does not match this project.");
+  if (!proof || proof.project_id !== entry.projectID || typeof proof.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(proof.client_id) || proof.activation_required !== true) throw entryFailure({reason: "The remembered address does not match this project.", proof}, "Pair this browser again with the current code.");
 }
 export function browserStorage(): Storage {
   try {return window.localStorage;} catch {throw new BrowserStorageUnavailableError();}

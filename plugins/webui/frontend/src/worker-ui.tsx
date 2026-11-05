@@ -25,13 +25,11 @@ export function AutocompactFields({app, range, value, onChange, placeholder}: {a
     <p className="agent-choice-status" role="alert">{problem}</p></>;
 }
 export const adapterName = (adapter: string) => ({ "claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode" }[adapter] ?? adapter);
+const workerRefusalCodes = new Set(["forbidden", "no_host", "host_not_connected", "host_offline", "name_taken", "unknown_value", "input_invalid", "adapter_unavailable", "conversation_in_room", "byoc_worker", "not_found", "member_removed"]);
 export function workerFailure(error: unknown): string {
-    const message = error instanceof HTTPError ? (error.document as {
-        error?: {
-            message?: unknown;
-        };
-    })?.error?.message : undefined;
-    return typeof message === "string" ? message : failureText(error);
+    const refusal = error instanceof HTTPError ? (error.document as {error?: {code?: string; message?: unknown}})?.error : undefined;
+    if (refusal?.code && workerRefusalCodes.has(refusal.code) && typeof refusal.message === "string") return refusal.message;
+    return failureText(error);
 }
 export const useWorkers = (controller: RoomController) => useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
 /** Hold an exact command while a dialog is open, independently of a newer command for the same member. */

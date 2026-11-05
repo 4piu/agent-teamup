@@ -27,7 +27,7 @@ describe("metadata-first entry", () => {
   });
   it("passively proves project identity even though activation_required is always true", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response({project_id: "wrong", client_id: id, activation_required: true})).mockResolvedValueOnce(response({project_id: entry.projectID, client_id: id, activation_required: true}));
-    await expect(proveLocator(`${prefix}c/${namespace}/`,entry,fetcher)).rejects.toThrow("does not match");
+    await expect(proveLocator(`${prefix}c/${namespace}/`,entry,fetcher)).rejects.toThrow("Pair this browser again with the current code.");
     await expect(proveLocator(`${prefix}c/${namespace}/`,entry,fetcher)).resolves.toBeUndefined();
     expect(fetcher.mock.calls.every(call => String(call[0]).endsWith("browser-session"))).toBe(true);
   });
@@ -49,4 +49,10 @@ it("a definitive pre-commit pairing failure is not mislabeled as an uncertain su
 
 it("malformed pairing success has the frozen uncertainty repair, never a property exception",async()=>{
  for(const body of [null,{},[]]){const fetcher=vi.fn<typeof fetch>().mockResolvedValue(response(body));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",fetcher)).rejects.toThrow(uncertainPairing);expect(fetcher).toHaveBeenCalledTimes(1);}
+});
+
+it("PLAINWORDS P-7 entry failures carry safe repair sentences",async()=>{
+ await expect(resolveEntry("/not-a-project/",vi.fn<typeof fetch>().mockResolvedValue(response({},404)))).rejects.toThrow("This isn't a Teamup project address. Open the address Teamup printed when it started.");
+ await expect(resolveEntry(prefix,vi.fn<typeof fetch>().mockResolvedValue(response({})))).rejects.toThrow("Could not connect. Try the project address again.");
+ await expect(proveLocator(`${prefix}c/${namespace}/`,entry,vi.fn<typeof fetch>().mockResolvedValue(response({project_id:"other",client_id:id,activation_required:true})))).rejects.toThrow("Pair this browser again with the current code.");
 });

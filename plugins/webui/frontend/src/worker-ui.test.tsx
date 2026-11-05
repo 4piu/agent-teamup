@@ -115,7 +115,7 @@ it("W3 card expires a hinted result after ten seconds and clears its timer on un
     expect(vi.getTimerCount()).toBe(0);
 });
 
-it("W3 history pages twenty at a time, retains older commands on hints and renders undo lines", async () => {
+it("W3 history pages twenty at a time, retains older commands on hints and shows only host undo wording", async () => {
     const items: WorkerCommand[] = Array.from({length: 25}, (_, index) => ({...command, command_id: `wcmd_${25 - index}`, kind: "clear", result_text: `Result ${25 - index}`}));
     items[0] = {...items[0], result: {type: "undo", undone: [], not_undone: [{step: "retire old conversation", reason: "app refused", detail: "diagnostics only"}]}};
     let newest: WorkerCommand | undefined;
@@ -135,7 +135,8 @@ it("W3 history pages twenty at a time, retains older commands on hints and rende
     expect(element.querySelectorAll("li")).toHaveLength(20);
     expect(element.textContent).toContain("Clear conversation · Failed");
     expect(element.textContent).toContain("by the command line");
-    expect(element.textContent).toContain("Couldn't undo: retire old conversation (app refused).");
+    expect(element.textContent).not.toContain("Couldn't undo:");
+    expect(element.textContent).toContain("Result 25");
     expect(element.textContent).not.toContain("diagnostics only");
     await act(async () => [...element.querySelectorAll("button")].find(button => button.textContent === "Show more")!.click());
     expect(element.querySelectorAll("li")).toHaveLength(25);
@@ -177,4 +178,11 @@ it("W3 History omits null, empty and whitespace result lines and preserves nonem
     const rows = [...element.querySelectorAll("li")];
     expect(rows.map(row => row.querySelectorAll(":scope > p").length)).toEqual([2, 2, 2, 3]);
     expect(rows[3].querySelector("p:last-child")!.textContent).toBe(values[3]);
+});
+
+it.each(["forbidden", "no_host", "host_not_connected", "host_offline", "name_taken", "unknown_value", "input_invalid", "adapter_unavailable", "conversation_in_room", "byoc_worker", "not_found", "member_removed"])("PLAINWORDS P-3 shows the room's reviewed %s sentence",code=>{
+ expect(workerFailure(new HTTPError(400,{error:{code,message:"Written for a person."}}))).toBe("Written for a person.");
+});
+it.each(["invalid_request", "internal_error", "future_code"])("PLAINWORDS P-3 maps unreviewed %s",code=>{
+ expect(workerFailure(new HTTPError(400,{error:{code,message:"internal value is invalid"}}))).toBe("The room didn't accept this. Check what you entered and try again.");
 });

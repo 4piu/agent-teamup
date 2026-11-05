@@ -56,6 +56,7 @@ async function main() {
       path = readLocator(browserStorage(), route.entry);
       if (path) {await proveLocator(path, route.entry, fetch);boot(new BrowserAccess(route.entry, path, fetch, document.visibilityState === "visible"));return;}
     } catch (reason) {
+      console.warn("Teamup remembered address failed", reason);
       if (reason instanceof BrowserStorageUnavailableError) notice = storageNotice;
       else error = reason instanceof HTTPError && [401,404].includes(reason.status) ? "Pair this browser again with the current code." : authMessage(reason, "Could not return to the project. Try again.");
       if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></StrictMode>);return;}
@@ -121,5 +122,5 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
 }
 void main().catch((error: unknown) => {
   const root = document.getElementById("root");
-  if (root) {const main = document.createElement("main");main.className = "fatal";const heading = document.createElement("h1");heading.textContent = "Teamup could not connect";const detail = document.createElement("p");detail.textContent = authMessage(error, "The project could not start. Try again.");main.append(heading, detail);root.replaceChildren(main);}
+  if (root) {const main = document.createElement("main");main.className = "fatal";const heading = document.createElement("h1");heading.textContent = "Teamup could not connect";const detail = document.createElement("p");detail.textContent = authMessage(error, "Could not connect. Try the project address again.");main.append(heading, detail);root.replaceChildren(main);}
 });

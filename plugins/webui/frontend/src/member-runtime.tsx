@@ -37,7 +37,6 @@ export function BoundMemberCard({member, controller, titleID, onClose, part = "a
 
 const commandKinds: Record<string, string> = {create: "Create", add_existing: "Add existing conversation", pause: "Pause room delivery", resume: "Resume room delivery", start: "Start", stop: "Stop", clear: "Clear conversation", compact: "Compact", change_model: "Change model", change_autocompact: "Change auto-compact limit", stop_task: "Stop current task", remove: "Remove from room"};
 const commandStates = {pending: "Waiting for the host", done: "Done", refused: "Refused", failed: "Failed", unknown: "Result unknown"};
-const undoLines = (command: WorkerCommand) => command.result?.type === "undo" ? command.result.not_undone.map(item => `Couldn't undo: ${item.step} (${item.reason}).`) : [];
 
 /** The result lifetime starts at its hint's read, even if the card opens later. */
 export function WorkerCardCommands({member, controller}: {member: Member; controller: RoomController}) {
@@ -93,7 +92,7 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
   const shown = result && result.expiresAt > controller.workers.now() ? result.command : undefined;
   const sender = (command: WorkerCommand) => command.sender.kind === "operator" ? "by the command line" : room.snapshot?.members.find(item => item.id === command.sender.member_id && item.membership !== "dismissed" && !item.dismissed_at)?.display_name;
   return <>
-    {shown && <Alert tone={shown.state === "unknown" ? "warning" : "error"} title={`${commandKinds[shown.kind]} · ${commandStates[shown.state]}: ${shown.result_text ?? ""}`} detail={undoLines(shown).length ? undoLines(shown).map((line, index) => <span className="worker-undo-line" key={index}>{line}</span>) : undefined}/>}
+    {shown && <Alert tone={shown.state === "unknown" ? "warning" : "error"} title={`${commandKinds[shown.kind]} · ${commandStates[shown.state]}: ${shown.result_text ?? ""}`}/>}
     <section className="worker-history">
       <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => {setExpanded(value => !value); if (expanded) {++firstRead.current; setHistory({items: [], hasMore: false, older: false}); setError(undefined);}}}>History</Button>
       {expanded && <>
@@ -103,7 +102,6 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
           <p>{commandKinds[command.kind]} · {commandStates[command.state]}</p>
           <p><Time value={command.created_at}/> · {command.sender.kind === "operator" ? sender(command) : sender(command) ? `by ${sender(command)}` : "by a removed member"}</p>
           {command.result_text?.trim() && <p>{command.result_text}</p>}
-          {undoLines(command).map((line, index) => <p key={index}>{line}</p>)}
         </li>)}</ol>
         {history.hasMore && <Button variant="outline" size="sm" disabled={loading} onClick={() => void more()}>Show more</Button>}
       </>}

@@ -227,7 +227,7 @@ describe("a gate that never strands a trusted browser (AT-122)",()=>{
  it("C-14: an activation POST refused with a 401 auth code denies at once, with no retry",()=>withClock(async()=>{
   const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({error:{code:"unauthenticated",message:"Pair again."}}),{status:401}));
   const access=createAccess(entry,path,fetcher,true);await expect(access.start()).rejects.toThrow();await vi.advanceTimersByTimeAsync(30_000);
-  expect(access.state).toBe("denied");expect(access.error).toBe("Pair again.");expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(access.state).toBe("denied");expect(access.error).toBe("This browser is not trusted for this project. Pair it again from the project address.");expect(fetcher).toHaveBeenCalledTimes(1);
  }));
  it("dispose cancels a pending retry and an attempt in flight, so nothing is sent or published later",()=>withClock(async()=>{
   const {fetcher,calls}=scripted("offline","hang");const access=createAccess(entry,path,fetcher,true);const changed=vi.fn();access.subscribe(changed);void access.start().catch(()=>{});await flush();
@@ -278,7 +278,20 @@ it.each(["getter", "getItem", "setItem"])("IBF M-015/M-022 activates in memory w
  expect(()=>access.forgetTabID()).not.toThrow();
 });
 
-it("IBF memory-only storage does not hide a malformed persisted tab ID",()=>{
+it("PLAINWORDS P-6 replaces a malformed tab ID even when storage cannot save it",()=>{
  vi.stubGlobal("sessionStorage",{getItem:()=>"invalid",setItem:()=>{throw new Error("denied");}});
- expect(()=>createAccess(entry,path,vi.fn<typeof fetch>())).toThrow("The stored browser tab ID is invalid");
+ const access=createAccess(entry,path,vi.fn<typeof fetch>());expect(access.tabID).toMatch(/^[0-9a-f]{32}$/);expect(access.storageUnavailable).toBe(true);
+});
+
+it.each([
+ ["unauthenticated", "This browser is not trusted for this project. Pair it again from the project address."],
+ ["expired", "This browser was unused too long and must be paired again."],
+ ["activation_required", "This browser couldn't connect to the project. Open the project address to try again."],
+ ["other", "Pair this browser again from the project address."],
+])("PLAINWORDS P-2 maps %s without exposing the raw message", (code,text)=>{
+ const access=createAccess(entry,path,vi.fn<typeof fetch>());
+ access.deny(new HTTPError(401,{error:{code,message:"internal auth reason"}}));expect(access.error).toBe(text);
+});
+it("PLAINWORDS P-2 revocation has its own sentence",()=>{
+ const access=createAccess(entry,path,vi.fn<typeof fetch>());access.deny();expect(access.error).toBe("This browser is no longer trusted. Pair it again.");
 });

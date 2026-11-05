@@ -20,9 +20,9 @@ it("every API resource has one tab/load, retaining ordinary query values",()=>{
  expect(new URL("https://example.test"+browserURL("/api/v1/messages?q=why?now","/c/n/",tab,load)).searchParams.get("q")).toBe("why?now");
 });
 
-it("rejects malformed saved tab storage and uses memory when storage is unavailable",()=>{
+it("replaces malformed saved tab storage and uses memory when storage is unavailable",()=>{
  const setItem=vi.fn();vi.stubGlobal("sessionStorage",{getItem:()=>"invalid",setItem,removeItem:vi.fn()});
- expect(()=>new BrowserAccess({projectID:"p",publicPrefix:"/"},"/c/n/",fetch)).toThrow("stored browser tab ID is invalid");expect(setItem).not.toHaveBeenCalled();
+ const repaired=new BrowserAccess({projectID:"p",publicPrefix:"/"},"/c/n/",fetch);expect(repaired.tabID).toMatch(/^[0-9a-f]{32}$/);expect(setItem).toHaveBeenCalledWith("teamup:browser-tab:p",repaired.tabID);repaired.dispose();setItem.mockClear();
  vi.stubGlobal("sessionStorage",{getItem:()=>{throw new Error("storage unavailable");},setItem,removeItem:vi.fn()});
  const memory=new BrowserAccess({projectID:"p",publicPrefix:"/"},"/c/n/",fetch);
  expect(memory.tabID).toMatch(/^[0-9a-f]{32}$/);expect(memory.storageUnavailable).toBe(true);expect(setItem).not.toHaveBeenCalled();memory.dispose();vi.unstubAllGlobals();

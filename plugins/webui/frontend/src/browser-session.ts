@@ -48,7 +48,7 @@ export class BrowserAccess implements BrowserSession {
     const key=tabStorageKey(entry.projectID);
     let stored: string | null = null;
     try {stored = sessionStorage.getItem(key);} catch {this.storageUnavailable = true;}
-    if (stored!==null && !/^[0-9a-f]{32}$/.test(stored)) throw new Error("The stored browser tab ID is invalid. Clear this project's tab storage to continue.");
+    if (stored!==null && !/^[0-9a-f]{32}$/.test(stored)) stored=null;
     this.tabID=stored??randomBrowserID();
     if(stored===null && !this.storageUnavailable) {try {sessionStorage.setItem(key,this.tabID);} catch {this.storageUnavailable = true;}}
     this.visible = visible;if (typeof window !== "undefined") window.addEventListener("pageshow", this.pageShow);}
@@ -145,7 +145,13 @@ export class BrowserAccess implements BrowserSession {
   deny(error?: unknown): void {
     if (this.stopped) return;
     this.stopped = true; this.generation++; this.state = "denied"; this.cancelAttempt(); this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);if (typeof window !== "undefined") window.removeEventListener("pageshow", this.pageShow);
-    this.error = error instanceof HTTPError ? (error.document as {error?: {message?: string}})?.error?.message ?? "Pair this browser again from the project address." : "This browser is no longer trusted. Pair it again.";
+    if (error !== undefined) console.warn("Teamup browser access denied", error);
+    const code = error instanceof HTTPError ? (error.document as {error?: {code?: string}})?.error?.code : undefined;
+    this.error = error === undefined ? "This browser is no longer trusted. Pair it again."
+      : code === "unauthenticated" ? "This browser is not trusted for this project. Pair it again from the project address."
+      : code === "expired" ? "This browser was unused too long and must be paired again."
+      : code === "activation_required" ? "This browser couldn't connect to the project. Open the project address to try again."
+      : "Pair this browser again from the project address.";
     for (const stream of this.streams) stream.close(); this.streams.clear(); this.publish();
   }
   track(stream: EventSourceLike): () => void {if (this.stopped) {stream.close();return () => {};}this.streams.add(stream);return () => {this.streams.delete(stream);};}

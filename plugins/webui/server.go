@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -366,7 +367,7 @@ func (launcher *launcher) sameOrigin(request *http.Request, allowAbsent bool) bo
 func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	setBrowserSecurityHeaders(writer.Header())
 	if !launcher.acceptsHost(request.Host) {
-		http.Error(writer, "invalid request host", http.StatusMisdirectedRequest)
+		http.Error(writer, "This address isn't the one this Teamup Web UI serves. Open the address it printed when it started.", http.StatusMisdirectedRequest)
 		return
 	}
 	requestPath := request.URL.Path
@@ -441,7 +442,7 @@ func setBrowserSecurityHeaders(header http.Header) {
 func (launcher *launcher) serveAsset(writer http.ResponseWriter, name, contentType string) {
 	data, err := assets.ReadFile(name)
 	if err != nil {
-		http.Error(writer, "asset unavailable", http.StatusInternalServerError)
+		http.Error(writer, "This Teamup Web UI is missing part of its page. Reinstall Teamup, then open the project address again.", http.StatusInternalServerError)
 		return
 	}
 	writer.Header().Set("Content-Type", contentType)
@@ -735,7 +736,8 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	// Multipart messages stream to core, which owns configured file/count
 	// limits. Applying the JSON cap here would silently lower those limits.
 	mediaType, _, _ := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if request.Method != http.MethodPost || corePath != "/v1/messages" || mediaType != "multipart/form-data" {
+	streamedUpload := request.Method == http.MethodPost && corePath == "/v1/messages" && mediaType == "multipart/form-data"
+	if !streamedUpload {
 		request.Body = http.MaxBytesReader(writer, request.Body, maximumBrowserBodyBytes)
 	}
 	headers := make(http.Header)
@@ -764,11 +766,46 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	if request.ContentLength == 0 {
 		body = nil
 	}
+	// Buffer bounded ordinary bodies before sending: the room may refuse at
+	// its auth check without reading them. Multipart uploads stay streamed.
+	// Preserve a first-send read failure instead of turning a partial body into
+	// a successful request; such a body cannot be replayed.
+	var replay []byte
+	replayable := body == nil
+	if body != nil && !streamedUpload {
+		var readErr error
+		replay, readErr = io.ReadAll(body)
+		body = bytes.NewReader(replay)
+		replayable = readErr == nil
+		if readErr != nil {
+			body = io.MultiReader(body, proxyBodyError{readErr})
+		}
+	}
 	// The grant's context ends with the request, the launcher and this
 	// client's revocation, so a revoked client's streams close at once.
 	upstreamContext, cancelUpstream := context.WithCancel(grant.ctx)
 	defer cancelUpstream()
-	response, err := launcher.core.authorizedRequest(upstreamContext, request.Method, upstreamPath, body, headers, intent)
+	var response *http.Response
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		response, err = launcher.core.authorizedRequest(upstreamContext, request.Method, upstreamPath, body, headers, intent)
+		if err != nil || response.StatusCode != http.StatusUnauthorized {
+			break
+		}
+		data, readErr := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if readErr == nil && coreErrorCode(data) == "replaced" {
+			response.Body = io.NopCloser(bytes.NewReader(data))
+			break
+		}
+		if attempt == 1 || !replayable {
+			writeConfigError(writer, http.StatusServiceUnavailable, "room_reconnecting", "The project room isn't answering this browser right now. Try again.", nil)
+			return
+		}
+		if replay != nil {
+			body = bytes.NewReader(replay)
+		}
+	}
 	if err != nil {
 		var tooOld *errRoomTooOld
 		if errors.As(err, &tooOld) {
@@ -818,6 +855,10 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	}
 	_, _ = io.Copy(writer, response.Body)
 }
+
+type proxyBodyError struct{ err error }
+
+func (body proxyBodyError) Read([]byte) (int, error) { return 0, body.err }
 
 func copySafeResponseHeaders(destination, source http.Header) {
 	for _, name := range []string{"Content-Type", "Content-Length", "Content-Disposition", "ETag", "Last-Modified", "Retry-After", "Cache-Control", "X-Content-Type-Options"} {
