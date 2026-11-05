@@ -2,8 +2,12 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -193,7 +197,6 @@ func TestHostWordsRoomRefusalIsShownByItsMessage(t *testing.T) {
 	}{
 		{"conflict", &teamup.ResponseError{Status: 409, Code: "subject_conflict", Message: "Another agent is already on this conversation."}, "Another agent is already on this conversation.", "Room refused rebind: HTTP 409 subject_conflict: Another agent is already on this conversation."},
 		{"no message", &teamup.ResponseError{Status: 404, Code: "gone"}, "The room couldn't apply this change.", "Room refused rebind: HTTP 404 gone: "},
-		{"server error", &teamup.ResponseError{Status: 500, Code: "internal", Message: "database is locked"}, "The room couldn't apply this change.", "Room refused rebind: HTTP 500 internal: database is locked"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			text, ok := roomRefusalText(nil, "rebind", row.err)
@@ -207,8 +210,10 @@ func TestHostWordsRoomRefusalIsShownByItsMessage(t *testing.T) {
 			}
 		})
 	}
-	if _, ok := roomRefusalText(nil, "rebind", errors.New("boom")); ok {
-		t.Fatal("a non-room error was taken for a refusal")
+	for _, err := range []error{errors.New("boom"), &teamup.ResponseError{Status: 500, Code: "internal", Message: "database is locked"}} {
+		if _, ok := roomRefusalText(nil, "rebind", err); ok {
+			t.Fatalf("%v was taken for a refusal", err)
+		}
 	}
 }
 
@@ -223,5 +228,81 @@ func TestHostWordsRebindRefusalFailsCommandWithRoomMessage(t *testing.T) {
 	}
 	if !strings.Contains(log.all(), "Room refused rebind: HTTP 409 subject_conflict: Another agent is already on this conversation.") {
 		t.Fatal(log.all())
+	}
+}
+
+// roomOverHTTP is the host's real room client talking to a test server; the
+// command results still go to the recording room.
+type roomOverHTTP struct {
+	*actorRoom
+	client *teamup.Client
+}
+
+func (r roomOverHTTP) PutWorkerReport(ctx context.Context, member string, body json.RawMessage) error {
+	return r.client.PutWorkerReport(ctx, member, body)
+}
+
+// A-8 (H-7, host half): the room's exact answers to a rebind, through the real
+// client, become the command's failure text; a 500 stays pending (R-26).
+func TestHostWordsRoomAnswersThroughTheRealClient(t *testing.T) {
+	const movedBody = `{"error":{"code":"subject_conflict","message":"This agent moved to another conversation while the command ran.","details":{}}}`
+	const occupiedBody = `{"error":{"code":"subject_conflict","message":"Another agent is already on this conversation.","details":{}}}`
+	for _, row := range []struct {
+		name    string
+		status  int
+		body    string
+		text    string
+		line    string
+		pending bool
+	}{
+		{"moved", 409, movedBody, "This agent moved to another conversation while the command ran.", "Room refused rebind: HTTP 409 subject_conflict: This agent moved to another conversation while the command ran.", false},
+		{"occupied", 409, occupiedBody, "Another agent is already on this conversation.", "Room refused rebind: HTTP 409 subject_conflict: Another agent is already on this conversation.", false},
+		{"no message", 404, `{}`, "The room couldn't apply this change.", "Room refused rebind: HTTP 404 : ", false},
+		{"server error", 500, `{"error":{"code":"internal","message":"database is locked","details":{}}}`, "", "", true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(row.status)
+				_, _ = w.Write([]byte(row.body))
+			}))
+			defer server.Close()
+			address := server.Listener.Addr().String()
+			httpClient := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, address)
+			}}}
+			s, _ := openActorStore(t)
+			w := sampleWorker()
+			if err := s.save(context.Background(), &w, nil); err != nil {
+				t.Fatal(err)
+			}
+			recording, log := &actorRoom{}, &wordsLog{}
+			room := roomOverHTTP{recording, teamup.NewClientWithHTTP(teamup.Bootstrap{SessionHandle: "handle"}, httpClient)}
+			a, err := NewActor(context.Background(), s, w.MemberID, &actorApp{}, room, ActorOptions{Now: func() time.Time { return time.Unix(10, 0) }, Wait: func(context.Context, time.Duration) error { return nil }, AppName: "Claude Code", Log: log.add, StartApp: func(context.Context, WorkerRecord) (string, error) { return "nonce", nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			c := cmd("cr", "create")
+			if row.pending {
+				_, _ = a.Handle(context.Background(), ActorEvent{Command: &c}) // the 500 is returned to the caller to retry
+			} else {
+				mustEvent(t, a, ActorEvent{Command: &c})
+			}
+			r := resultOf(recording, "cr")
+			if row.pending {
+				op, err := s.loadOperation(context.Background(), w.MemberID)
+				if err != nil || r.Outcome != "" || op.Phase != "forward" || len(op.Steps) == 0 {
+					t.Fatalf("a 500 must stay pending: result=%+v op=%+v %v", r, op, err)
+				}
+				if last := op.Steps[len(op.Steps)-1]; last.Step != "rebind" || last.Status != "pending" || last.Request == nil {
+					t.Fatalf("rebind step = %+v", last)
+				}
+				return
+			}
+			if r.Outcome != "failed" || r.Text != row.text || !strings.Contains(log.all(), row.line) {
+				t.Fatalf("result = %+v\nlog = %s", r, log.all())
+			}
+		})
 	}
 }

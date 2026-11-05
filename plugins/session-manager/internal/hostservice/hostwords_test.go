@@ -3,7 +3,6 @@ package hostservice
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
@@ -20,7 +19,7 @@ func TestHostWordsRefusals(t *testing.T) {
 		name, kind, args, want string
 	}{
 		{"unknown app", "create", `{"host":"host","template":"other"}`, "This host can't run that app."},
-		{"missing folder", "create", `{"host":"host","template":"template","folder":"/no/such/folder","model":"requested","effort":null,"autocompact":"auto"}`, "The folder /no/such/folder doesn't exist on Teamup Session Manager."},
+		{"missing folder", "create", `{"host":"host","template":"template","folder":"/no/such/folder","model":"requested","effort":null,"autocompact":"auto"}`, "The folder /no/such/folder doesn't exist on the machine that runs this agent."},
 		{"bad auto-compact", "create", `{"host":"host","template":"template","autocompact":"soon"}`, "The auto-compact limit must be the app's default or a whole number of tokens."},
 		{"bad auto-compact fraction", "create", `{"host":"host","template":"template","autocompact":1.5}`, "The auto-compact limit must be the app's default or a whole number of tokens."},
 	} {
@@ -30,19 +29,5 @@ func TestHostWordsRefusals(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 		})
-	}
-}
-
-// The host's name in a refusal is the one GET /v1/hosts shows: the manifest's.
-func TestHostWordsDisplayNameMatchesManifest(t *testing.T) {
-	data, err := os.ReadFile("../../manifest.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document struct {
-		DisplayName string `json:"display_name"`
-	}
-	if err = json.Unmarshal(data, &document); err != nil || document.DisplayName != hostDisplayName {
-		t.Fatalf("manifest display name %q, host %q, %v", document.DisplayName, hostDisplayName, err)
 	}
 }

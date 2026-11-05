@@ -64,16 +64,20 @@ func peopleText(log func(string), commandID, kind, member string, err error) str
 	return unexpectedText(kind)
 }
 
-// roomRefusalText is H-7: a room refusal is shown by its message alone.
+// roomRefusalText is H-7: a room refusal (a 4xx) is shown by its message alone.
 func roomRefusalText(log func(string), step string, err error) (string, bool) {
 	var refusal *teamup.ResponseError
 	if !errors.As(err, &refusal) {
 		return "", false
 	}
+	if refusal.Status < 400 || refusal.Status >= 500 {
+		// A 5xx is no refusal: the step stays pending and is retried (R-26).
+		return "", false
+	}
 	if log != nil {
 		log(fmt.Sprintf("Room refused %s: HTTP %d %s: %s", step, refusal.Status, refusal.Code, refusal.Message))
 	}
-	if refusal.Status >= 400 && refusal.Status < 500 && strings.TrimSpace(refusal.Message) != "" {
+	if strings.TrimSpace(refusal.Message) != "" {
 		return refusal.Message, true
 	}
 	return roomCouldntApply, true

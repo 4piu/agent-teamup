@@ -75,6 +75,10 @@ func NewClient(b Bootstrap) (*Client, error) {
 	}
 	return &Client{document: b, http: localapi.NewHTTPClient(b.SocketPath)}, nil
 }
+
+// NewClientWithHTTP is NewClient over the given HTTP client, for tests that
+// serve the room's routes themselves. It does not validate the bootstrap.
+func NewClientWithHTTP(b Bootstrap, h *http.Client) *Client { return &Client{document: b, http: h} }
 func (c *Client) Close() {
 	if c != nil && c.http != nil {
 		c.http.CloseIdleConnections()

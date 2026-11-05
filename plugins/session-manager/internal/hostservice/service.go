@@ -50,10 +50,6 @@ func newClaudeFactory(current *atomic.Pointer[config.Document]) Factory {
 }
 
 // clock is the time the refresh intervals count against; tests replace it.
-// hostDisplayName is the name GET /v1/hosts gives this host: the display name
-// in manifest.json (a test keeps them equal).
-const hostDisplayName = "Teamup Session Manager"
-
 var clock = time.Now
 
 func Run(ctx context.Context, b teamup.Bootstrap, room Client) error { return run(ctx, b, room, nil) }
@@ -616,7 +612,7 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 			f.Close()
 		}
 		if err != nil {
-			return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("The folder %s doesn't exist on %s.", args.Folder, hostDisplayName))
+			return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("The folder %s doesn't exist on the machine that runs this agent.", args.Folder))
 		}
 
 	} else {
