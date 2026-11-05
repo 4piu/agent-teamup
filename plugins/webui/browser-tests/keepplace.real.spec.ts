@@ -39,7 +39,7 @@ test('KEEPPLACE A-2 draft attachment removal hands focus to the remaining chip',
 
 test('KEEPPLACE A-3a refused channel save notice Dismiss preserves keyboard place',async({page,room,agent})=>{
  void agent;await openRoom(page,room);
- await page.route(url=>/\/api\/v1\/channels\/[^/]+$/.test(url.pathname),route=>route.request().method()==='PUT'?route.fulfill({status:403,json:{error:{code:'forbidden',message:'KEEPPLACE controlled refusal'}}}):route.continue());
+ await page.route(url=>/\/api\/v1\/channels\/[^/]+$/.test(url.pathname),route=>route.request().method()==='PATCH'?route.fulfill({status:403,json:{error:{code:'forbidden',message:'KEEPPLACE controlled refusal'}}}):route.continue());
  await page.getByRole('button',{name:'Edit channel',exact:true}).click();const form=page.locator('.channel-settings');await form.getByRole('textbox',{name:'Description',exact:true}).fill('KEEPPLACE channel draft');await form.getByRole('button',{name:'Save',exact:true}).click();
  const dismiss=page.getByRole('button',{name:'Dismiss error',exact:true});await expect(dismiss).toBeVisible();await sameFrameRemoval(page,dismiss,()=>dismiss.press('Enter'));
 });
@@ -54,7 +54,7 @@ test('KEEPPLACE A-4 newer paging lends focus to pane and keeps it when final but
  test.setTimeout(90000);const session=await room.coreCall<any>('POST','/v1/sessions/operator',{connector_protocol:1,attach_human:true});expect(session.status).toBe(201);const handle=session.body.session_handle;const snapshot=await room.coreCall<any>('GET','/v1/snapshot',undefined,handle);const channel=snapshot.body.channels.find((v:any)=>v.global);let first='';
  for(let i=0;i<85;i++){const r=await room.coreCall<any>('POST','/v1/messages',{channel_id:channel.id,recipient_member_ids:[agent.id],priority:'normal',content:{format:'text/plain',text:`KEEPPLACE history ${i}`}},handle,{'Idempotency-Key':`keepplace-${i}`});expect(r.status).toBe(201);if(!i)first=r.body.message.id;}
  await openRoom(page,room);const search=page.getByRole('combobox',{name:'Search messages',exact:true});await search.fill('KEEPPLACE history 0');await search.press('Enter');const result=page.locator('.search-result').filter({hasText:'KEEPPLACE history 0'}).first();await result.locator('.ui-list-primary').click();
- const pane=page.locator('#message-scroller');let reads=0;
+ await expect(page.getByRole('button',{name:'Load newer messages',exact:true})).toBeVisible();const pane=page.locator('#message-scroller');let reads=0;
  for(let i=0;i<5&&await page.getByRole('button',{name:'Load newer messages',exact:true}).count();i++){
   let release!:()=>void;const held=new Promise<void>(done=>{release=done;});let entered=false;
   await page.route(url=>url.pathname.endsWith('/api/v1/messages')&&url.searchParams.has('after_sequence'),async route=>{entered=true;await held;await route.continue();});
