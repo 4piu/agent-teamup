@@ -1,9 +1,14 @@
 package connectortest
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // INPUTCHECK (AT-189, implementation/2026-11-05-inputcheck-tool-inputs-checked-first-
@@ -103,4 +108,43 @@ func RunMatrix(t *testing.T, call Call) {
 			})
 		}
 	})
+}
+
+// CallMCP connects an in-memory client to server, calls one tool with the raw
+// JSON arguments (with meta on the call, when not nil) and returns the refusal
+// text: the call's error, or the text of an error result; "" for any other
+// outcome.
+func CallMCP(t *testing.T, server *mcp.Server, meta mcp.Meta, tool, args string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	a, b := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "inputcheck", Version: "1"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	params := &mcp.CallToolParams{Name: tool, Arguments: json.RawMessage(args)}
+	if meta != nil {
+		params.Meta = meta
+	}
+	result, err := cs.CallTool(ctx, params)
+	if err != nil {
+		return err.Error()
+	}
+	if result.IsError {
+		var text []string
+		for _, content := range result.Content {
+			if c, ok := content.(*mcp.TextContent); ok {
+				text = append(text, c.Text)
+			}
+		}
+		return strings.Join(text, "\n")
+	}
+	return ""
 }
