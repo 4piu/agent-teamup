@@ -58,7 +58,7 @@ func TestUnknownCreateEffectIsReportedWithoutRepeatingCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Action != pendingNotUndone || got.FailureText != "Couldn't undo: create_conversation (unknown_effect)." {
+	if got.Action != pendingNotUndone || got.FailureText != "The host restarted during this command." {
 		t.Fatalf("resolution=%+v", got)
 	}
 	if got.NotUndone == nil || got.NotUndone.Step != "create_conversation" || got.NotUndone.Reason != "unknown_effect" || got.NotUndone.Detail != "The host restarted while creating a conversation in /project; one may have been left in Claude Code." {

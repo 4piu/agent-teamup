@@ -73,7 +73,7 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 		if errors.Is(err, context.DeadlineExceeded) {
 			stopErr := a.app.Stop(ctx, a.subject())
 			a.appEvents = nil
-			return "", errors.Join(errors.New(joinFailureText(bound)), stopErr)
+			return "", errors.Join(plainError(joinFailureText(bound)), stopErr)
 		}
 		return "", err
 	}

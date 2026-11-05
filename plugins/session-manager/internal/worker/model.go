@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var errModelConfirmation = errors.New("The app didn't confirm the change.")
+var errModelConfirmation error = plainError("The app didn't confirm the change.")
 
 // ValidateModel is also used at Create admission. No native settings write is
 // allowed until the fresh capability list has validated the complete pair.

@@ -838,15 +838,10 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		if a.operation.Kind == "create" || a.operation.Kind == "add_existing" || a.operation.Kind == "clear" || a.operation.Kind == "start" {
 			err := e.Err
 			if err == nil {
-				err = errors.New("The host restarted during this command.")
+				err = errHostRestarted
 			}
 			if a.operation.Commit.State != "committed" {
-				text := err.Error()
-				var userActionErr *adapter.UserActionError
-				if errors.As(err, &userActionErr) {
-					text = userActionErr.Text
-				}
-				return a.beginUndo(ctx, text)
+				return a.beginUndo(ctx, a.failureText(err))
 			}
 			if err := a.app.Stop(ctx, a.subject()); err != nil {
 				return err
@@ -864,6 +859,18 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		a.appEvents = nil
 	}
 	return a.loseApp(ctx, e.Err)
+}
+
+// logUnexpected writes the raw error of a replaced setup reason (H-2).
+func (a *Actor) logUnexpected(err error) {
+	if a.options.Log == nil {
+		return
+	}
+	if a.operation != nil {
+		a.options.Log(fmt.Sprintf("command %s %s for %s: %v", a.operation.CommandID, a.operation.Kind, a.worker.MemberID, err))
+		return
+	}
+	a.options.Log(fmt.Sprintf("worker %s: %v", a.worker.MemberID, err))
 }
 func (a *Actor) loseApp(ctx context.Context, err error) error {
 	if a.worker.RunSwitch != "run" || a.worker.State == "removed" || a.worker.State == "needs_you" {
@@ -893,8 +900,11 @@ func (a *Actor) loseApp(ctx context.Context, err error) error {
 			return errors.New("invalid adapter failure classification")
 		}
 		detail := ""
-		if err != nil {
-			detail = err.Error()
+		var userAction *adapter.UserActionError
+		if errors.As(err, &userAction) {
+			detail = userAction.Text
+		} else if err != nil {
+			a.logUnexpected(err)
 		}
 		text, e := needsYouText(c, a.options.AppName, detail)
 		if e != nil {
@@ -1136,7 +1146,10 @@ func (a *Actor) finishUndo(ctx context.Context) error {
 		}
 		if s.Status == "not_undone" {
 			notUndone = append(notUndone, notUndoneStep{Step: s.Step, Reason: s.Reason, Detail: value(s.Detail)})
-			text = strings.TrimSpace(text + " " + undoSentence(op.Kind, a.options.AppName, s))
+			// H-5: a sentence already in the text is not said again.
+			if sentence := undoSentence(op.Kind, a.options.AppName, s); !strings.Contains(text, sentence) {
+				text = strings.TrimSpace(text + " " + sentence)
+			}
 		}
 	}
 	var result json.RawMessage

@@ -156,6 +156,9 @@ func TestWorkerReportRebindDecisionAndAtomicity(t *testing.T) {
 				if !errors.As(err, &workerErr) || workerErr.Code != scenario.code {
 					t.Fatalf("rebind error = %v, want %s", err, scenario.code)
 				}
+				if scenario.name == "moved" && (workerErr.Status != 409 || workerErr.Message != "This agent moved to another conversation while the command ran.") {
+					t.Fatalf("moved refusal = %d %q", workerErr.Status, workerErr.Message)
+				}
 			} else if err != nil {
 				t.Fatal(err)
 			}
@@ -242,4 +245,29 @@ func admitTestManaged(t *testing.T, room *roomFixture, subject AgentSubject, nam
 }
 func attachManagedForDismissal(t *testing.T, room *roomFixture, value string) (AgentAttachment, Actor) {
 	return admitTestManaged(t, room, AgentSubject{Namespace: "codex", Value: value}, "Worker")
+}
+
+func TestWorkerReportRebindToOccupiedSubjectNamesTheOtherAgent(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "mover")
+	other := mustAttachAgent(t, room, "occupant")
+	host, actor := installWorkerHost(t, room)
+	if _, err := room.store.DB().Exec(`UPDATE agent_members SET connector_namespace='test-subject',connector_subject_value='old' WHERE member_id=?`, agent.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.store.DB().Exec(`UPDATE agent_members SET connector_namespace='test-subject',connector_subject_value='new' WHERE member_id=?`, other.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	command := mustGenerateID(t, "cmd")
+	now := room.clock.Now().UnixMicro()
+	if _, err := room.store.DB().Exec(`INSERT INTO worker_commands(command_id,member_id,kind,args_json,rebind_from_namespace,rebind_from_value,sender_kind,idempotency_key,state,created_at_us,updated_at_us) VALUES(?,?,'clear','{}','test-subject','old','operator','occupied','pending',?,?)`, command, agent.Member.ID, now, now); err != nil {
+		t.Fatal(err)
+	}
+	report := validWorkerReport()
+	report.Rebind = &WorkerRebind{CommandID: command, Subject: WorkerSubject{Namespace: "test-subject", Value: "new"}}
+	err := room.repo.PutWorkerReport(room.ctx, actor, host, agent.Member.ID, report)
+	var workerErr *WorkerError
+	if !errors.As(err, &workerErr) || workerErr.Status != 409 || workerErr.Code != "subject_conflict" || workerErr.Message != "Another agent is already on this conversation." {
+		t.Fatalf("occupied refusal = %v", err)
+	}
 }

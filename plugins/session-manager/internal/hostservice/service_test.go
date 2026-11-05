@@ -653,7 +653,7 @@ func TestUnopenableAdoptFailsWithConversationText(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
 	result := receive(t, room.results)
-	if result.Outcome != "refused" || result.Text != "The conversation unopenable can't be opened." {
+	if result.Outcome != "refused" || result.Text != "That conversation can't be opened in Claude Code." {
 		t.Errorf("result=%+v", result)
 	}
 	select {

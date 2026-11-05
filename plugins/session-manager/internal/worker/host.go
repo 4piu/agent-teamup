@@ -109,7 +109,7 @@ func (h *Host) Dispatch(ctx context.Context, c teamup.HostCommand) error {
 		}
 		w, err := h.reserve(ctx, c)
 		if err != nil {
-			o := outcomeRecord{CommandID: c.ID, MemberID: c.MemberID, Outcome: "refused", Text: err.Error(), RecordedAtUS: h.now().UTC().UnixMicro()}
+			o := outcomeRecord{CommandID: c.ID, MemberID: c.MemberID, Outcome: "refused", Text: peopleText(func(line string) { log.Print(line) }, c.ID, c.Kind, c.MemberID, err), RecordedAtUS: h.now().UTC().UnixMicro()}
 			if e := h.store.saveOutcome(ctx, o); e != nil {
 				return e
 			}

@@ -50,6 +50,10 @@ func newClaudeFactory(current *atomic.Pointer[config.Document]) Factory {
 }
 
 // clock is the time the refresh intervals count against; tests replace it.
+// hostDisplayName is the name GET /v1/hosts gives this host: the display name
+// in manifest.json (a test keeps them equal).
+const hostDisplayName = "Teamup Session Manager"
+
 var clock = time.Now
 
 func Run(ctx context.Context, b teamup.Bootstrap, room Client) error { return run(ctx, b, room, nil) }
@@ -570,11 +574,11 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 	}
 	factory, ok := factories[p.Adapter]
 	if !ok {
-		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("Unknown app: %s.", p.Adapter))
+		return worker.WorkerRecord{}, worker.Refuse("This host can't run that app.")
 	}
 	app := factory()
 	if app.ID() != p.Adapter || args.Adapter != "" && args.Adapter != p.Adapter {
-		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("Unknown app: %s.", p.Adapter))
+		return worker.WorkerRecord{}, worker.Refuse("This host can't run that app.")
 	}
 	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
 	caps, err := app.Capabilities(probe)
@@ -584,7 +588,7 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 	cancel()
 	if err != nil {
 		log.Printf("Couldn't read %s's models: %v", appName(p.Adapter), err)
-		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("%s isn't available: Couldn't read %s's models.", appName(p.Adapter), appName(p.Adapter)))
+		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("%s isn't available because its models couldn't be read.", appName(p.Adapter)))
 	}
 	limit, err := worker.ValidateAutocompact(caps, appName(p.Adapter), args.Autocompact)
 	if err != nil {
@@ -612,14 +616,14 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 			f.Close()
 		}
 		if err != nil {
-			return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("The folder %s doesn't exist on %s.", args.Folder, host))
+			return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("The folder %s doesn't exist on %s.", args.Folder, hostDisplayName))
 		}
 
 	} else {
 		subject, folder, err := app.Adopt(ctx, args.Conversation)
 		_ = subject
 		if err != nil {
-			return worker.WorkerRecord{}, worker.Fail(fmt.Sprintf("The conversation %s can't be opened.", args.Conversation))
+			return worker.WorkerRecord{}, worker.Fail(fmt.Sprintf("That conversation can't be opened in %s.", appName(p.Adapter)))
 		}
 		args.Folder = folder
 		args.Model = ""

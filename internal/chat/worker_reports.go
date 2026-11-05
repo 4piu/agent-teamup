@@ -384,14 +384,14 @@ func rebindWorkerSubjectTx(ctx context.Context, tx *sql.Tx, memberID string, reb
 		return nil
 	}
 	if !fromNamespace.Valid || !fromValue.Valid || member.ConnectorNamespace != fromNamespace.String || member.ConnectorSubjectValue != fromValue.String {
-		return workerError(409, "subject_conflict", "This worker is already on another conversation.")
+		return workerError(409, "subject_conflict", "This agent moved to another conversation while the command ran.")
 	}
 	var occupied bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_members WHERE connector_namespace=? AND connector_subject_value=? AND retired_at_us IS NULL AND member_id<>?)`, rebind.Subject.Namespace, rebind.Subject.Value, memberID).Scan(&occupied); err != nil {
 		return err
 	}
 	if occupied {
-		return workerError(409, "subject_conflict", "This worker is already on another conversation.")
+		return workerError(409, "subject_conflict", "Another agent is already on this conversation.")
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET connector_namespace=?,connector_subject_value=? WHERE member_id=?`, rebind.Subject.Namespace, rebind.Subject.Value, memberID); err != nil {
 		return fmt.Errorf("rebind worker subject: %w", err)

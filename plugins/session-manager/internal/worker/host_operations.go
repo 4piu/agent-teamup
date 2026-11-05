@@ -235,12 +235,11 @@ func (a *Actor) remoteStep(ctx context.Context, index int) (bool, error) {
 		return true, err
 	case roomCommitUndo:
 		if err == nil {
-			err = errors.New("The host restarted during this command.")
+			err = errHostRestarted
 		}
-		text := err.Error()
-		var userActionErr *adapter.UserActionError
-		if errors.As(err, &userActionErr) {
-			text = userActionErr.Text
+		text, refused := roomRefusalText(a.options.Log, step.Step, err)
+		if !refused {
+			text = a.failureText(err)
 		}
 		return false, a.beginUndo(ctx, text)
 	case roomCommitFinish:
@@ -252,12 +251,13 @@ func (a *Actor) remoteStep(ctx context.Context, index int) (bool, error) {
 func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 	op := a.operation
 	if op.Kind == "remove" {
+		text := a.failureText(err)
 		raw, _ := json.Marshal(struct {
 			Type         string `json:"type"`
 			Conversation string `json:"conversation"`
 			Reason       string `json:"reason"`
-		}{"remove", "unchanged", err.Error()})
-		o := outcomeRecord{CommandID: op.CommandID, MemberID: op.MemberID, Outcome: "failed", Text: err.Error(), Result: raw, RecordedAtUS: a.options.Now().UTC().UnixMicro()}
+		}{"remove", "unchanged", text})
+		o := outcomeRecord{CommandID: op.CommandID, MemberID: op.MemberID, Outcome: "failed", Text: text, Result: raw, RecordedAtUS: a.options.Now().UTC().UnixMicro()}
 		if previous, e := a.store.loadOutcome(ctx, o.CommandID); e == nil {
 			o = previous
 		} else if !errors.Is(e, sql.ErrNoRows) {
@@ -285,15 +285,19 @@ func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 		a.waitingConnect = true
 		return true, err
 	}
-	text := err.Error()
+	return false, a.beginUndo(ctx, a.failureText(err))
+}
+
+// failureText is the text an error gives a result (H-1); a replaced error
+// is logged once per call.
+func (a *Actor) failureText(err error) string {
 	if errors.Is(err, adapter.ErrUnsupported) {
-		text = a.capabilityText(op.Kind)
+		var userActionErr *adapter.UserActionError
+		if !errors.As(err, &userActionErr) {
+			return a.capabilityText(a.operation.Kind)
+		}
 	}
-	var userActionErr *adapter.UserActionError
-	if errors.As(err, &userActionErr) {
-		text = userActionErr.Text
-	}
-	return false, a.beginUndo(ctx, text)
+	return peopleText(a.options.Log, a.operation.CommandID, a.operation.Kind, a.operation.MemberID, err)
 }
 func (a *Actor) capabilityText(kind string) string {
 	if a.options.CapabilityRefusal != nil {
@@ -366,10 +370,7 @@ func (a *Actor) resume(ctx context.Context) error {
 			w.Effort = args.Effort
 		}
 		if r.FailureText != "" && op.Commit.State != "committed" {
-			text := r.FailureText
-			if r.NotUndone != nil {
-				text = "The host restarted during this command."
-			} // §5 adds the screen sentence.
+			text := r.FailureText // finishUndo adds the not-undone sentence.
 			op.Phase = "undo"
 			op.FailureText = &text
 		}
@@ -378,7 +379,7 @@ func (a *Actor) resume(ctx context.Context) error {
 		}
 	}
 	if a.operation.Commit.State != "committed" && a.operation.Phase == "forward" {
-		return a.beginUndo(ctx, "The host restarted during this command.")
+		return a.beginUndo(ctx, errHostRestarted.Error())
 	}
 	return nil
 }

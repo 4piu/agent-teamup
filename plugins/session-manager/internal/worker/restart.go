@@ -79,13 +79,13 @@ func resolvePendingEffect(ctx context.Context, in pendingEffectInput, app adapte
 		detail := fmt.Sprintf("The host restarted while creating a conversation in %s; one may have been left in %s.", in.Folder, in.AppName)
 		return pendingEffectResolution{
 			Action:      pendingNotUndone,
-			FailureText: "Couldn't undo: create_conversation (unknown_effect).",
+			FailureText: errHostRestarted.Error(),
 			NotUndone:   &notUndoneStep{Step: "create_conversation", Reason: "unknown_effect", Detail: detail},
 		}, nil
 	case "rebind", "report_running":
 		return pendingEffectResolution{Action: pendingReplayReport}, nil
 	case "compact", "abort":
-		return pendingEffectResolution{Action: pendingNotDone, FailureText: "The host restarted during this command."}, nil
+		return pendingEffectResolution{Action: pendingNotDone, FailureText: errHostRestarted.Error()}, nil
 	case "start_app", "stop_old", "stop_app":
 		if app == nil {
 			return pendingEffectResolution{}, fmt.Errorf("pending %s has no adapter", in.Step.Step)

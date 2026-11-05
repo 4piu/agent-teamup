@@ -129,7 +129,7 @@ func (a *Actor) readJoinedModel(ctx context.Context) error {
 		if op.Phase == "undo" {
 			return nil
 		}
-		return a.beginUndo(ctx, "The host restarted during this command.")
+		return a.beginUndo(ctx, errHostRestarted.Error())
 	}
 	w.Model = &model
 	w.Effort = effort
@@ -156,5 +156,5 @@ func (a *Actor) failLostModelChange(ctx context.Context) error {
 	}
 	a.resumeAfterJoin = false
 	a.resuming = false
-	return a.beginUndo(ctx, "The host restarted during this command.")
+	return a.beginUndo(ctx, errHostRestarted.Error())
 }

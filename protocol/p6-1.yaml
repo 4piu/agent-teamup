@@ -351,7 +351,7 @@ components:
                 conversation_in_room `This conversation is already in the room as <name>.` · adapter_unavailable
                 `The host <name> can't run <App> workers.` · input_invalid for a template/adapter mismatch `The
                 template <template> is for <App>, not <App2>.` ·
-                subject_conflict `This worker is already on another conversation.` · rebind_invalid `That
+                subject_conflict `Another agent is already on this conversation.` or `This agent moved to another conversation while the command ran.` · rebind_invalid `That
                 command can't change this worker's conversation.` · result_conflict `This command already
                 has a different result.` · not_this_host `This command was sent to another host.`
 

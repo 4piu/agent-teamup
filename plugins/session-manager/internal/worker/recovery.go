@@ -41,6 +41,9 @@ func needsYouText(class failureClass, app, detail string) (string, error) {
 	case quotaExhausted:
 		return fmt.Sprintf("%s quota is used up. Start again after it resets.", app), nil
 	case setupRequired:
+		if detail == "" {
+			return fmt.Sprintf("%s needs setup on this machine. The details are in the host's log. Then press Start.", app), nil
+		}
 		return fmt.Sprintf("%s needs setup on this machine: %s. Then press Start.", app, detail), nil
 	default:
 		return "", fmt.Errorf("unclassified needs_you reason %q", class)

@@ -28,7 +28,7 @@ func ValidateAutocompact(c adapter.Capabilities, app string, raw json.RawMessage
 	}
 	integer, ok := new(big.Rat).SetString(number.String())
 	if !json.Valid(raw) || !ok || integer.Sign() <= 0 || !integer.IsInt() {
-		return nil, errors.New("autocompact must be auto or a positive integer")
+		return nil, errors.New("The auto-compact limit must be the app's default or a whole number of tokens.")
 	}
 	if c.Autocompact == nil {
 		return nil, fmt.Errorf("%s doesn't let Teamup set when it compacts.", app)

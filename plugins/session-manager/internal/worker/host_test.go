@@ -389,7 +389,7 @@ func TestHostBadCommandNeverStopsPendingList(t *testing.T) {
 					t.Fatal(o, err)
 				}
 			case "create":
-				if err != nil || o.Outcome != "refused" || o.Text != "probe unavailable" || o.AckedAtUS == nil {
+				if err != nil || o.Outcome != "refused" || o.Text != "Couldn't create the agent because of an unexpected error. The details are in the host's log." || o.AckedAtUS == nil {
 					t.Fatal("reservation error was not durably refused", o, err)
 				}
 			}
@@ -414,7 +414,11 @@ func TestReservationErrorsAreDurableRefusals(t *testing.T) {
 				t.Fatal(e)
 			}
 			o, e := s.loadOutcome(ctx, c.ID)
-			if e != nil || o.Outcome != "refused" || o.Text != err.Error() {
+			want := err.Error()
+			if err.Error() == "native read broke" {
+				want = "Couldn't create the agent because of an unexpected error. The details are in the host's log."
+			}
+			if e != nil || o.Outcome != "refused" || o.Text != want {
 				t.Fatal(o, e)
 			}
 			if e = h.Dispatch(ctx, c); e != nil || calls != 1 {
