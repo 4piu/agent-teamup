@@ -92,6 +92,7 @@ func (r *ihRoom) command(member, kind string, args map[string]any) apiResult {
 	if args == nil {
 		args = map[string]any{}
 	}
+	r.owner = r.f.operator() // the case idles for minutes; its session may have expired
 	return r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": kind, "args": args, "idempotency_key": "dt-" + kind + "-" + randomHex32()[:12]})
 }
 
@@ -199,8 +200,9 @@ func TestDelivtraceA2HoldsAndDrops(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(records, "hold"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	landsBefore := len(traceLines(conn, " land bat_"))
 	third := r.sendTo(c.MemberID, "dt-a2 third")
-	r.waitTrace(conn, regexp.MustCompile(` land bat_[0-9a-z]+ attempt \d+, `), 30*time.Second, "the in-flight landing")
+	r.f.waitFor(30*time.Second, func() bool { return len(traceLines(conn, " land bat_")) > landsBefore }, "the in-flight landing")
 	before := len(traceLines(conn, " land_started "))
 	lands := traceLines(conn, " land bat_")
 	batch := batchRE.FindString(lands[len(lands)-1])
@@ -212,10 +214,10 @@ func TestDelivtraceA2HoldsAndDrops(t *testing.T) {
 	if res := r.command(c.MemberID, "stop", nil); res.Status != http.StatusCreated {
 		t.Fatalf("fixture precondition: stop refused: %d %s", res.Status, res.Body)
 	}
-	_ = os.Remove(filepath.Join(records, "hold"))
 	r.waitTrace(conn, regexp.MustCompile(` land_dropped `+batch+`: \S`), 40*time.Second, "the connector logs the dropped batch")
 	r.waitTrace(conn, regexp.MustCompile(` link down \S+: \S`), 40*time.Second, "the connector logs the closed link")
 	r.waitTrace(host, regexp.MustCompile(` `+c.MemberID+` land_dropped `+batch+`: \S`), 40*time.Second, "the host logs the dropped batch")
+	_ = os.Remove(filepath.Join(records, "hold")) // after the drop: a released hold would start the turn
 	// Start again: the unseen message re-lands with a new batch and its rows.
 	if res := r.command(c.MemberID, "start", nil); res.Status != http.StatusCreated {
 		t.Fatalf("fixture precondition: start refused: %d %s", res.Status, res.Body)
