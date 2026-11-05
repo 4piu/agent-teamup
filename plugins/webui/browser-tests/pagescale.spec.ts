@@ -142,11 +142,21 @@ test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere 
   const names = new Map<string, string>(snap.channels.map((c: {id: string; name: string}) => [c.id, c.name]));
   for (const [i, channel] of room.channels.entries()) await bulk(request, room, 500, {unseen_for_human: true, recipients: ["human_self"], clear: i === 0}, 1, channel, `c${i}`);
   await request.post(`${mock}/test/derived-inbox`, {data: {on: true}});
-  await openPaired(page);
-  await expectConnected(page);
+  // Measure startup before presentation Seen can legitimately refresh the summary.
+  let releaseSeen!: () => void;
+  const startup = new Promise<void>(done => { releaseSeen = done; });
+  await page.route(url => url.pathname.endsWith("/inbox:seen"), async route => {
+    await startup; await route.continue();
+  });
   const toggle = page.getByRole("button", {name: "Channels", exact: true});
-  if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
-  await expect.poll(async () => Object.keys(await channelBadges(page)).length, {timeout: 30_000}).toBeGreaterThanOrEqual(3);
+  try {
+    await openPaired(page);
+    await expectConnected(page);
+    if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    await expect.poll(async () => Object.keys(await channelBadges(page)).length, {timeout: 30_000}).toBeGreaterThanOrEqual(3);
+    const summaries = (await readLog(request)).filter(r => r.path.endsWith("/unread"));
+    expect.soft(summaries.length, "the unread summary is read once at start (PS-6)").toBe(1);
+  } finally { releaseSeen(); }
   await page.waitForTimeout(3000);
   // 50 arrivals for the person, 30 of them in channels other than the open one
   let n = 0;
@@ -160,7 +170,6 @@ test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere 
   await request.post(`${mock}/test/delete-message`, {data: {id: "msg_c2_7"}});
   await page.waitForTimeout(4000);
   const reads = (await readLog(request)).filter(r => r.path.endsWith("/inbox"));
-  const summaries = (await readLog(request)).filter(r => r.path.endsWith("/unread"));
   const expected = await freshInbox(request);
   const shown = await channelBadges(page);
   for (const channel of room.channels) {
@@ -168,7 +177,6 @@ test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere 
     expect.soft(shown[name] ?? 0, `badge of # ${name} equals a fresh full inbox read (PS-6)`).toBe(expected.perChannel[channel] ?? 0);
   }
   expect.soft(reads.length, "no retired inbox read (PS-6)").toBe(0);
-  expect.soft(summaries.length, "the unread summary is read once at start (PS-6)").toBe(1);
   // each first-unread target equals the fresh read's: the entry of each channel lands on that message, focused
   for (const channel of room.channels) {
     const name = names.get(channel)!, id = expected.firstUnread[channel];

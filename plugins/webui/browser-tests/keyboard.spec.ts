@@ -192,7 +192,7 @@ test("landscape focus keeps the captured unread action in place even after the l
   await expect(target.locator("article")).toBeFocused(); await expect(target.locator("article")).toBeInViewport();
   await expect(target.getByText("New messages", {exact: true})).toHaveCount(1);
   await expect(draft).toHaveValue("Landscape draft stays intact");
-  expect(exactReads).toBe(1); expect(olderReads).toBe(0);
+  expect(exactReads).toBe(0); expect(olderReads).toBe(0);
 });
 
 test("reading focus does not survive For you remount or channel navigation", async ({page, request}) => {
