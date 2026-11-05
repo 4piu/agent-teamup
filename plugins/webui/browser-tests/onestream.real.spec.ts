@@ -1,5 +1,6 @@
 import {test,expect} from './s1s2-fixture';
 import {pairFromTerminal} from './auth-helpers';
+import {chooseRecipient,clearDefaultRecipients} from './composer-helpers';
 import type {Page} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -80,11 +81,13 @@ test('ONESTREAM A-3 real external revoke denies the open tab within one second',
  }finally{await adminContext.close();}
 });
 
-test('ONESTREAM A-4 two real phone tabs send and receive without overlays',async({page,context,room},info)=>{
+test('ONESTREAM A-4 two real phone tabs send and receive without overlays',async({page,context,room,agent},info)=>{
  test.skip(info.project.name!=='phone','phone journey');await pairFromTerminal(page,room.launchURL,()=>room.browserOutput,'ONESTREAM phone');await ready(page);const second=await context.newPage();
  try{await second.goto(page.url(),{waitUntil:'domcontentloaded'});await ready(second);
+  void agent;await clearDefaultRecipients(page);await chooseRecipient(page,{label:'S1S2 Peer'});
+  const sent=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/api/v1/messages'));
   const text='ONESTREAM phone send '+info.testId;await page.getByRole('textbox',{name:'Message',exact:true}).fill(text);await page.getByRole('button',{name:'Send message',exact:true}).click();
-  await expect(second.getByText(text,{exact:true})).toBeVisible({timeout:1000});
+  expect((await sent).status(),'real composer admission').toBe(201);await expect(second.getByText(text,{exact:true})).toBeVisible({timeout:1000});
   for(const tab of [page,second]){await expect(tab.getByRole('dialog',{name:'Browser connection',exact:true})).toHaveCount(0);await ready(tab);}
   await record(info,'phone-send-receive',{text,viewport:page.viewportSize()});
  }finally{await second.close();}
