@@ -63,6 +63,7 @@ func TestP5DeletedOriginalRedactsRetainedMailAndSearch(t *testing.T) {
 	if err != nil || after.ContentText != prefix+"(deleted)" || after.RegardingMessageID != sent.Message.ID {
 		t.Fatalf("mail=%+v %v", after, err)
 	}
+	waitChannelPurge(t, room)
 	var matches int
 	if err := room.store.DB().QueryRow(`SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'uniquesecretexcerpt'`).Scan(&matches); err != nil || matches != 0 {
 		t.Fatalf("old excerpt matches=%d %v", matches, err)

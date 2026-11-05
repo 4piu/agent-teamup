@@ -99,6 +99,7 @@ func newRoomFixtureWithSessions(t *testing.T, config Config, sessionConfig sessi
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { repo.BeginDrain() })
 	boot, err := repo.BootstrapProject(ctx, "Owner", "human boss")
 	if err != nil {
 		t.Fatal(err)

@@ -57,7 +57,7 @@ VALUES(?, 'service', ?, 1, '/fixture/discord-bridge.json', 1, 1, ?, ?)`,
 	process := &ownedProcess{pluginID: discordBridgePluginID, serviceID: testServiceID,
 		state: RuntimeRunning, controlSocketPath: path}
 	host.processes[discordBridgePluginID] = process
-	guard, err := host.PrepareChannelDelete(context.Background(), "chn_00000000000000000000000000", 7, nil)
+	guard, err := host.PrepareChannelDelete(context.Background(), "chn_00000000000000000000000000", 7)
 	if err != nil || guard == nil {
 		t.Fatalf("prepare = %T, %v", guard, err)
 	}

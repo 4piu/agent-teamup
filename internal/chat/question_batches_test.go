@@ -540,6 +540,7 @@ func TestQuestionBatchChannelDeletePurges(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, archived.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room.roomFixture)
 	for _, table := range []string{"question_batches", "question_batch_requests"} {
 		assertCount(t, room.store.DB(), "SELECT count(*) FROM "+table, 0)
 	}

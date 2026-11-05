@@ -470,6 +470,9 @@ func TestClosingDeadlineRefreshesTimer(t *testing.T) {
 				}
 				if operation == "delete" {
 					err = room.repo.DeleteChannel(room.ctx, room.actor, deletedChannel.ID, deletedChannel.Revision, nil)
+					if err == nil {
+						waitChannelPurge(t, room)
+					}
 				} else if operation == "withdraw" {
 					_, err = room.repo.WithdrawQuestionBatch(room.ctx, room.actor, sent.Message.ID, "withdraw-timer")
 				} else {

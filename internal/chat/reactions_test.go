@@ -226,6 +226,7 @@ func TestReactionArchivedAndDeletedChannels(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, archived.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room)
 	for _, table := range []string{"message_reactions", "message_reaction_state", "reaction_requests"} {
 		assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM "+table+" WHERE message_id = ?", 0, id)
 	}

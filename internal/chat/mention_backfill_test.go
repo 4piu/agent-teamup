@@ -162,6 +162,7 @@ func TestMentionBackfillPreviewChangesBetweenPages(t *testing.T) {
 				if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, archived.Revision, nil); err != nil {
 					t.Fatal(err)
 				}
+				waitChannelPurge(t, room.roomFixture)
 			default:
 				through := first.ThroughSequence
 				if _, err := room.repo.ApplyMentionBackfill(room.ctx, room.actor, BackfillRequest{Mode: "apply", Mapping: currentNames(),
@@ -312,6 +313,7 @@ func TestMentionBackfillRowsArePurgedWithTheirChannel(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, archived.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room.roomFixture)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_mentions", 0)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM mention_backfill_requests", 1)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)

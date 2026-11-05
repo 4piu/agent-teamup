@@ -33,6 +33,8 @@ func TestDeleteFloorSurvivesRepositoryRestartAndExpiresCursor(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.Channel.ID, channel.Channel.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room)
+	room.repo.BeginDrain()
 	manager, err := session.NewManager("restart-instance", session.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +43,7 @@ func TestDeleteFloorSurvivesRepositoryRestartAndExpiresCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { restarted.BeginDrain() })
 	if _, err := restarted.ListPublicEvents(context.Background(), EventViewer{}, before-1, 100); !errors.Is(err, ErrCursorExpired) {
 		t.Fatalf("cursor after restart error = %v", err)
 	}
@@ -67,6 +70,7 @@ func TestDeleteChannelWipesLocalHistoryAndConsumesCreateKey(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room)
 	if _, err := room.repo.GetChannel(room.ctx, EventViewer{}, channel.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted channel lookup: %v", err)
 	}
@@ -125,6 +129,7 @@ func TestDeleteChannelRequiresOwnerCurrentRevisionAndNonGlobal(t *testing.T) {
 	if err := room.repo.DeleteChannel(context.Background(), room.actor, channel.ID, channel.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room)
 }
 
 func TestDeleteChannelFencesAdmissionsAndInvokesBridgeGuard(t *testing.T) {
@@ -137,9 +142,9 @@ func TestDeleteChannelFencesAdmissionsAndInvokesBridgeGuard(t *testing.T) {
 	request.ChannelID = channel.ID
 	accepted := mustSend(t, room, request)
 	guard := &fixtureDeleteGuard{}
-	barrier := func(_ context.Context, gotChannelID string, lastSeq int64, ids []string) (ChannelDeleteGuard, error) {
-		if gotChannelID != channel.ID || lastSeq != accepted.Message.AcceptedSequence || len(ids) != 1 || ids[0] != accepted.Message.ID {
-			t.Fatalf("bridge barrier target = %q, %d, %v", gotChannelID, lastSeq, ids)
+	barrier := func(_ context.Context, gotChannelID string, lastSeq int64) (ChannelDeleteGuard, error) {
+		if gotChannelID != channel.ID || lastSeq != accepted.Message.AcceptedSequence {
+			t.Fatalf("bridge barrier target = %q, %d", gotChannelID, lastSeq)
 		}
 		newRequest := request
 		newRequest.IdempotencyKey = "guard-blocked"
@@ -151,6 +156,7 @@ func TestDeleteChannelFencesAdmissionsAndInvokesBridgeGuard(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, barrier); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room)
 	if !guard.validated || !guard.committed || !guard.released {
 		t.Fatalf("bridge guard validate/commit/release = %v/%v/%v", guard.validated, guard.committed, guard.released)
 	}
@@ -164,7 +170,7 @@ func TestDeleteChannelBridgeBusyAndPostCommitFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision,
-		func(context.Context, string, int64, []string) (ChannelDeleteGuard, error) {
+		func(context.Context, string, int64) (ChannelDeleteGuard, error) {
 			return nil, ErrChannelBusy
 		}); !errors.Is(err, ErrChannelBusy) {
 		t.Fatalf("bridge busy: %v", err)
@@ -174,7 +180,7 @@ func TestDeleteChannelBridgeBusyAndPostCommitFailure(t *testing.T) {
 	}
 	guard := &fixtureDeleteGuard{err: errors.New("fixture purge failure")}
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision,
-		func(context.Context, string, int64, []string) (ChannelDeleteGuard, error) {
+		func(context.Context, string, int64) (ChannelDeleteGuard, error) {
 			return guard, nil
 		}); !errors.Is(err, ErrChannelCleanupPending) {
 		t.Fatalf("post-commit cleanup failure: %v", err)
@@ -204,6 +210,7 @@ func TestDeleteChannelWipesBridgeAttribution(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_bridge_sources WHERE message_id = ?", 0, accepted.Message.ID)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM bridge_message_idempotency WHERE result_message_id = ?", 0, accepted.Message.ID)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM bridge_event_attribution WHERE event_sequence = ?", 0, accepted.Message.AcceptedSequence)
@@ -231,6 +238,7 @@ func TestDeleteChannelPurgesBothUnseenAndSeenReceipts(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_receipts WHERE message_id IN (?, ?)", 0, unread.Message.ID, handled.Message.ID)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 
@@ -277,6 +285,7 @@ BEGIN SELECT RAISE(ABORT, 'fixture delete fault'); END`); err != nil {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err != nil {
 		t.Fatalf("retry after rollback: %v", err)
 	}
+	waitChannelPurge(t, room)
 	// The retry closes, notifies once and purges.
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_receipts WHERE message_id = ?", 0, message.Message.ID)

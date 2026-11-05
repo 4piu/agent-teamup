@@ -151,6 +151,7 @@ func TestChannelDeleteRemovesAttachments(t *testing.T) {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.Channel.ID, current.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitChannelPurge(t, room)
 	if files := attachmentFiles(t, room); strings.Join(files, ",") != kept.Message.Attachments[0].ID {
 		t.Fatalf("after channel delete: %v", files)
 	}
