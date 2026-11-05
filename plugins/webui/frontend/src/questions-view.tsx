@@ -65,7 +65,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   snapshot: RoomSnapshot; revision: number | undefined; controller: QuestionsController; store: QuestionStore; memberByID: Map<string, Member>;
   /** Opens a source message in its channel; false when it is gone. */
   open: (message: Message) => Promise<boolean | undefined>;
-  openMessage: (messageID: string, channelID: string) => void;
+  openMessage: (messageID: string, channelID: string) => unknown;
   onChannel?:(id:string)=>void;
 }) {
   const [tab, setTab] = useState<Tab>("open");

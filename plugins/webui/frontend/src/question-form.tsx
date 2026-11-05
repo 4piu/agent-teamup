@@ -1,3 +1,4 @@
+import {useOpenFailure} from "./open-failure";
 import {useEffect, useId, useReducer, useRef, useState} from "react";
 import {IconButton} from "./icons";
 import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed, clearSelection, firstMissing, isBlank, questionCount, retryPending,
@@ -22,7 +23,7 @@ export interface QuestionFormProps {
   store: QuestionStore;
   /** Inline on the message, or the Questions detail. */
   variant: "inline" | "detail";
-  openMessage: (messageID: string, channelID: string) => void;
+  openMessage: (messageID: string, channelID: string) => unknown;
 }
 
 type Notice = {tone: "error" | "warning"; text: string};
@@ -43,6 +44,7 @@ const stateLabel = (batch: QuestionBatch) => batch.state === "open" ? "waiting" 
  * itself.
  */
 export function QuestionForm({message, viewerID, channelArchived, names, controller, store, variant, openMessage}: QuestionFormProps) {
+  const replyOpen = useOpenFailure();
   useStore(store);
   const formID = useId();
   const [expanded, setExpanded] = useState(false);
@@ -110,7 +112,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
       {batch.reply_status === "asker_unavailable" ? "Answers saved; asker is no longer active."
         : `Answered by ${batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? batch.answerer_member_id)}.`}
       {batch.reply_status === "sent" && batch.reply_message_id &&
-        <Button variant="ghost" type="button" className="question-link" onClick={() => openMessage(batch.reply_message_id!, message.channel_id)}>Open the reply</Button>}</p>
+        <Button variant="ghost" type="button" className="question-link" onClick={() => replyOpen.run(() => openMessage(batch.reply_message_id!, message.channel_id))}>Open the reply</Button>}
+      {replyOpen.failed && <span className="question-open-failure">{replyOpen.retry}</span>}</p>
     : batch.state === "withdrawn" ? <p className="question-outcome">Withdrawn by {batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? message.sender_member_id)}.</p>
     : !answerer ? <p className="question-outcome">Waiting for {names(batch.answerer_member_id)}.</p> : undefined;
   const noticeLine = notice && <p className={`question-notice ${notice.tone === "error" ? "result-failure" : "result-unknown"}`} role="alert">

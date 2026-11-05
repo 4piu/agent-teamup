@@ -8,6 +8,9 @@ import {AttachmentList} from "./attachments";
 import {BrowserResources} from "./browser-resources";
 import {MessageRow, ReplyQuote} from "./message-row";
 import {SearchPanel} from "./search";
+import {QuestionForm} from "./question-form";
+import {QuestionStore} from "./question-batch";
+import {batch, MemoryStorage} from "./question-fixtures";
 import {message, settle} from "./paths-fixture";
 
 let root: Root, host: HTMLDivElement;
@@ -74,4 +77,18 @@ it("a Search result that fails to open reads in the status line with Retry, and 
   fail = false; await click(button("Retry"));
   expect(open).toHaveBeenCalledTimes(2);
   expect(host.querySelector("[role=status]")!.textContent).not.toContain(text);
+});
+
+it("an answered question's Open the reply shows the failure and Retry beneath it, and Retry repeats the open", async () => {
+  let fail = true; const openMessage = vi.fn(async () => { if (fail) throw new Error("refused"); });
+  const item = {id: "msg_q", accepted_sequence: 5, sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["mem_human"], content: {format: "text/plain", text: "Please decide"},
+    priority: "normal", created_at: "2026-01-01T00:00:00Z", question_batch: batch({state: "answered", sequence: 30, closed_by_member_id: "mem_human", closed_at: "2026-01-01T00:01:00Z", reply_status: "sent", reply_message_id: "msg_reply", answers: []})} as any;
+  const controller = {async submitQuestionBatch() { throw new Error("no"); }, recordQuestionResult() {}, async refreshQuestionMessage() { return undefined; }, async withdrawQuestionBatch() { throw new Error("no"); }};
+  await show(<QuestionForm message={item} viewerID="mem_human" channelArchived={false} names={id => id} controller={controller} store={new QuestionStore(() => new MemoryStorage(), "prj_test", "mem_human")} variant="detail" openMessage={openMessage} />);
+  await click(button("Open the reply"));
+  expect(host.textContent).toContain(text);
+  expect(button("Open the reply")).toBeTruthy();
+  fail = false; await click(button("Retry"));
+  expect(openMessage).toHaveBeenCalledTimes(2);
+  expect(host.textContent).not.toContain(text);
 });

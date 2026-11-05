@@ -657,7 +657,7 @@ export function App({controller, browserAccess}: AppProps) {
       {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "mentions" && snapshot ? <MentionsView snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={room.questionListRevision} controller={controller} store={questionStore} memberByID={memberByID}
-          open={openSearchResult} openMessage={(messageID, channelID) => void openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} /> : <>
+          open={openSearchResult} openMessage={(messageID, channelID) => openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} /> : <>
       <div className="message-pane">
       {room.unreadEntry && (unreadErrorBar ?? (room.unreadEntry.channelID === selected?.id && !room.unreadEntry.reached && <IconButton className="unread-bar unread-navigation-banner" icon="down"
           label={`Jump to first unread: ${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
@@ -1040,7 +1040,7 @@ const ConversationItem=memo(function ConversationItem({message,previousTime,prev
       attachments={<AttachmentItems items={message.attachments??[]} controller={s.controller} owner={s.owner}/>}
       reactionController={s.controller} reactionsArchived={archived}
       questions={message.question_batch&&s.questionStore&&s.selfID?<QuestionForm message={s.controller.currentQuestion(message)} viewerID={s.selfID} channelArchived={archived}
-        names={id=>memberName(s.members,id)} controller={s.controller} store={s.questionStore} variant="inline" openMessage={(id,channel)=>void a.open(id,channel)}/>:undefined}
+        names={id=>memberName(s.members,id)} controller={s.controller} store={s.questionStore} variant="inline" openMessage={(id,channel)=>a.open(id,channel)}/>:undefined}
       onOpenRegarding={a.regarding} composeLocked={s.composeLocked} onReply={a.reply} mentionContext={context}/>
   </li>;
 });
