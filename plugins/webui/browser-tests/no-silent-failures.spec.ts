@@ -1,6 +1,6 @@
 import {readMessageEnd} from "./seen-helpers";
 const sidebarOrderURL = (url: URL) => url.pathname.endsWith("/sidebar-order");
-const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
+const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
@@ -80,7 +80,7 @@ test("T-2 an inbox-count failure shows one stale warning and Retry clears it", a
   let reads = 0, failing = true;
   let release!: () => void;
   const successfulRead = new Promise<void>(resolve => { release = resolve; });
-  await page.route(inboxURL, async route => {
+  await page.route(unreadURL, async route => {
     reads++;
     if (failing) return route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw inbox cause"}}});
     // A background reread must not clear the notice before the user clicks Retry.
@@ -268,7 +268,7 @@ test("T-7 an invalid stream document shows only the reconnecting sentence", asyn
 
 test("T-8 Disconnected hides an unresolved stale notice, and reconnect without a successful read reveals it again", async ({page, request}) => {
   let failInbox = true;
-  await page.route(inboxURL, route => failInbox
+  await page.route(unreadURL, route => failInbox
     ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw inbox cause"}}}) : route.continue());
   await connected(page);
   await expect(staleNotice(page)).toBeVisible();

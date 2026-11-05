@@ -1,5 +1,5 @@
 import {readMessageEnd, settleSeen} from "./seen-helpers";
-const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
+const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {openPaired} from "./auth-helpers";
@@ -290,7 +290,7 @@ test("a purged target has a compact dismissible error without history crawling",
 test("initial delayed inbox still captures the older target before any presentation acknowledgment", async ({page}) => {
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   let acknowledgments = 0, scans = 0;
-  await page.route(inboxURL, async route => { scans++; if (scans === 1) await held; await route.continue(); });
+  await page.route(unreadURL, async route => { scans++; if (scans === 1) await held; await route.continue(); });
   await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), route => { acknowledgments++; return route.continue(); });
   await page.reload();
   await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(40);
@@ -463,15 +463,10 @@ for (const theme of ["light", "dark"]) {
     await setTheme(); await expect(banner(page)).toHaveCount(0);
 
     const many = Array.from({length: 1201}, (_, index) => message(index + 3, true));
-    await page.route(inboxURL, route => {
-      const after = Number(new URL(route.request().url()).searchParams.get("after_sequence"));
-      const available = many.filter(item => item.accepted_sequence > after), messages = available.slice(0, 100);
-      return route.fulfill({json: {messages, has_more: available.length > 100,
-        next_after_sequence: messages.at(-1)?.accepted_sequence ?? after, unseen_total: many.length, unseen_urgent: 0}});
-    });
+    await request.post(`${mock}/test/mailbox`, {data: {history: many, inbox: {messages: [], has_more: false,
+      next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}});
     await page.reload(); await expect(banner(page)).toContainText("1201 unread messages");
     await setTheme();
-    await page.unroute(inboxURL);
     const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
     const name = "A channel with a very long name that must remain usable";
     snapshot.channels.find((item: {id: string}) => item.id === "chn_ops").name = name;

@@ -318,7 +318,7 @@ for (const leave of [false, true]) test(`W5-T10 W5-10: late inbox ${leave ? "can
     accepted_sequence: 161 + i, read_state: [receipt("human_self", at)],
   }))]);
   let first = true, answered = false;
-  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox"), async route => {
+  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/unread"), async route => {
     if (!first) return route.continue();
     first = false;
     const response = await route.fetch();

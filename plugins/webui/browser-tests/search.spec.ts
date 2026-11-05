@@ -144,10 +144,9 @@ test("a removed cross-channel result reports its absence and keeps the panel ope
   await open(page);
   await search(page);
   let intercepted = 0;
-  await page.route(messagesURL, async route => {
-    if (new URL(route.request().url()).searchParams.has("q")) return route.continue();
+  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_search_24"), async route => {
     intercepted++;
-    await route.fulfill({json: {messages: [], has_more: false, next_at_or_before_sequence: null}});
+    await route.fulfill({status: 404, json: {error: {code: "not_found"}}});
   });
   await results(page).filter({hasText: "confirmed 24 "}).click();
   await expect.poll(() => intercepted).toBeGreaterThan(0);

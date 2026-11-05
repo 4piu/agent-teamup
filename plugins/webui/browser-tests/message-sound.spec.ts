@@ -1,6 +1,6 @@
 import {settleSeen} from "./seen-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
-const inboxURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/inbox");
+const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page, type APIRequestContext} from "@playwright/test";
 import {togglePreference} from "./preference-controls";
@@ -109,14 +109,14 @@ test("the initial unread inbox is quiet; later growth in another channel chimes 
     channel_id: "chn_webui", recipient_member_ids: ["human_self"], priority: "normal", reply_to_message_id: null,
     content: {format: "text/plain", text: id}, attachments: [], question_batch: null, reactions: {sequence: 1, items: [], more_emoji: 0, next_cursor: null},
     created_at: "2026-10-13T16:00:00Z", read_state: [p5Receipt("human_self")]});
-  const mail = (messages: unknown[]) => ({history: [], inbox: {messages, has_more: false, next_after_sequence: 300,
+  const mail = (messages: unknown[]) => ({history: messages, inbox: {messages, has_more: false, next_after_sequence: 300,
     unseen_total: messages.length, unseen_urgent: 0}});
   await request.post(`${mock}/test/mailbox`, {data: mail([message("msg_initial_unread", 299)])});
   await recordAudio(page);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let inboxReads = 0;
-  await page.route(inboxURL, async (route) => {
+  await page.route(unreadURL, async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     inboxReads++;
     await gate;
@@ -127,7 +127,7 @@ test("the initial unread inbox is quiet; later growth in another channel chimes 
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     await page.getByRole("textbox", {name: "Message", exact: true}).click();
     await expect.poll(() => inboxReads).toBe(1);
-    const initial = page.waitForResponse((response) => response.url().includes("/members/human_self/inbox") && response.request().method() === "GET");
+    const initial = page.waitForResponse((response) => response.url().includes("/members/human_self/unread") && response.request().method() === "GET");
     release(); await initial;
     await settleSeen(page);
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -138,7 +138,7 @@ test("the initial unread inbox is quiet; later growth in another channel chimes 
     await expect.poll(() => inboxReads).toBeGreaterThanOrEqual(2);
     await expect.poll(() => starts(page)).toBe(2);
     const beforeReread = inboxReads;
-    const reread = page.waitForResponse((response) => response.url().includes("/members/human_self/inbox") && response.request().method() === "GET");
+    const reread = page.waitForResponse((response) => response.url().includes("/members/human_self/unread") && response.request().method() === "GET");
     await request.post(`${mock}/test/snapshot`, {data: {...room, through_sequence: room.through_sequence + 2}});
     await reread;
     await expect.poll(() => inboxReads).toBeGreaterThan(beforeReread);

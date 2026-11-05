@@ -160,14 +160,15 @@ test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere 
   await request.post(`${mock}/test/delete-message`, {data: {id: "msg_c2_7"}});
   await page.waitForTimeout(4000);
   const reads = (await readLog(request)).filter(r => r.path.endsWith("/inbox"));
-  const fullReads = reads.filter(r => (new URLSearchParams(r.query).get("after_sequence") ?? "0") === "0");
+  const summaries = (await readLog(request)).filter(r => r.path.endsWith("/unread"));
   const expected = await freshInbox(request);
   const shown = await channelBadges(page);
   for (const channel of room.channels) {
     const name = names.get(channel)!;
     expect.soft(shown[name] ?? 0, `badge of # ${name} equals a fresh full inbox read (PS-6)`).toBe(expected.perChannel[channel] ?? 0);
   }
-  expect.soft(fullReads.length, `the inbox is read in full exactly once, at start (PS-6); the page made ${reads.length} inbox requests`).toBe(1);
+  expect.soft(reads.length, "no retired inbox read (PS-6)").toBe(0);
+  expect.soft(summaries.length, "the unread summary is read once at start (PS-6)").toBe(1);
   // each first-unread target equals the fresh read's: the entry of each channel lands on that message, focused
   for (const channel of room.channels) {
     const name = names.get(channel)!, id = expected.firstUnread[channel];

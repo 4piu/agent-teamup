@@ -1,5 +1,13 @@
 # PAGEPATHS / JUMPTO tester case list
 
+2026-11-05: A-10 uses Alice’s b2cf4e8 ruling: shared mock events and write
+responses match the core; Answered supports before_sequence in every mode.
+Unread fault/delay controls target /unread; counts and first targets derive
+from history read_state. Removed search targets answer 404 on their ID read.
+PS-6 requires no inbox read and one unread summary at startup; all badge,
+target, sizing and user-visible failure assertions are preserved. Composer
+setup and the two attachment oracles remain as committed at a6aa9b0d.
+
 2026-11-04: A-10 follows Alice’s 1cbbd88 first-page merge oracles: new-file
 refresh keeps all 55 loaded rows behind the new row (56); removal keeps the
 other 99 in order; both continue older paging without gaps or duplicates.

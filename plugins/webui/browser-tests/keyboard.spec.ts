@@ -234,7 +234,11 @@ test("remote removal of focused channel content restores the captured unread act
   // P5 R-33/R-34: the unread entry and loaded history share a null Seen fact.
   const unread = {...history[0], read_state: [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]};
   const inbox = {messages: [unread], has_more: false, next_after_sequence: 1, unseen_total: 1, unseen_urgent: 0};
-  await request.post(`${mock}/test/mailbox`, {data: {history: [...history.map((item: {id: string}) => item.id === unread.id ? unread : item), original, reply], inbox}});
+  // The single unread entry is a history receipt, the source of /unread.
+  for (const item of history) item.read_state = item.id === unread.id ? unread.read_state
+    : item.read_state.map((receipt: {member_id: string; seen_at: string | null}) => receipt.member_id === "human_self"
+      ? {...receipt, seen_at: receipt.seen_at ?? "2026-10-22T12:00:00Z"} : receipt);
+  await request.post(`${mock}/test/mailbox`, {data: {history: [...history, original, reply], inbox}});
   await loadDemo(page);
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   await expect(banner).toContainText("1 unread message");
