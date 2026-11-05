@@ -4,7 +4,7 @@ import {memberFacts} from "./member-runtime";
 import type {Member, Worker, MemberRuntime} from "./types";
 const at="2026-10-30T00:24:00Z";
 const runtime={context:{used_tokens:20000,window_tokens:200000,historical:true,observed_at:at,source:"connector"},limits:[]} as unknown as MemberRuntime;
-const worker={adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,host_id:"svc_h",model:"m",effort:null,autocompact:null,context:{used_tokens:80000,window_tokens:200000},quota:[],reported_at:at} as Worker;
+const worker={adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,host_id:"svc_h",model:"m",effort:null,autocompact:null,context:{used_tokens:80000,window_tokens:200000},resumes_at:null,limits:[],reported_at:at} as Worker;
 const member={kind:"agent",control_mode:"managed",presence:"online",runtime,activity:null,mail_paused:false,worker} as Member;
 const context=(value:Member)=>memberFacts(value,String).find(fact=>fact.label==="Context");
 const markup=(value:Member)=>renderToStaticMarkup(<>{context(value)?.value}</>);

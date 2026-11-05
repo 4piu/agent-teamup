@@ -4,7 +4,7 @@ import {channelA,PathsRoom,range,settle,at} from "./paths-fixture";
 for(const held of [false,true])for(const order of ["live-first","read-first"])it(`${held?"existing":"new"} member preserves newer live worker: ${order}`,async()=>{
  const room=new PathsRoom({[channelA]:range(1,5)});
  const stale={...room.members[0],id:"mem_new",kind:"agent",control_mode:"managed",mail_paused:false,display_name:"New worker",revision:1,presence:"offline",worker:null};
- const worker={state:"running",sub_state:"busy",reason:null,model:"claude",effort:null,context:null,host_id:"svc_host",adapter:"claude-stream-json",reported_at:at,quota:[]};
+ const worker={state:"running",sub_state:"busy",reason:null,model:"claude",effort:null,context:null,host_id:"svc_host",adapter:"claude-stream-json",reported_at:at,resumes_at:null,limits:[]};
  const fresh={...stale,revision:2,presence:"online",worker};
  if(held)room.members.push(stale as any);
  const controller=new RoomController(room);await controller.start();room.emit("live.snapshot",{members:held?[stale]:[],runtime:{state:"ready"}});await settle();

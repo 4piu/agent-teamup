@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {formatTime, fullTime} from "./time-format";
+import {formatResumeTime, formatTime, fullTime} from "./time-format";
 
 const utc = {timeZone: "UTC", locale: "en-GB"};
 const now = Date.parse("2026-10-20T14:30:00Z"); // a Tuesday
@@ -73,4 +73,15 @@ describe("fullTime", () => {
     expect(fullTime("2026-10-20T14:02:00Z", {timeZone: "UTC", locale: "en-US"})).toBe("Tuesday, October 20, 2026 at 2:02 PM");
   });
   it("returns an unparseable value as given", () => expect(fullTime("nope")).toBe("nope"));
+});
+
+describe("formatResumeTime (AUTORESUME L-15)", () => {
+  it("is the clock time on the same local day, and weekday plus clock time on another", () => {
+    expect(formatResumeTime("2026-10-20T16:00:00Z", {...utc, now})).toBe("16:00");
+    expect(formatResumeTime("2026-10-21T08:05:00Z", {...utc, now})).toBe("Wed 08:05");
+    expect(formatResumeTime("2026-10-26T08:05:00Z", {...utc, now})).toBe("Mon 08:05");
+  });
+  it("is given a time within the next minute as that time, never as now", () => {
+    expect(formatResumeTime("2026-10-20T14:30:20Z", {...utc, now})).toBe("14:30");
+  });
 });

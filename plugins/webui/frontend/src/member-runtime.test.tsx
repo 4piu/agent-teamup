@@ -97,24 +97,38 @@ describe("the profile card keeps every detail that left the row", () => {
 });
 
 
-it("P6 managed facts show only the confirmed model and one quota line per account",()=>{
- const now="2026-10-29T14:00:00Z",worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:"confirmed",effort:"high",autocompact:null,context:null,quota:[{account:"Work",figure:"72% used",as_of:now}],reported_at:now};
+it("P6 managed facts show only the confirmed model and the worker's own limit windows",()=>{
+ const now="2026-10-29T14:00:00Z",window={bucket_id:"claude",bucket_label:null,slot:"five_hour",kind:"five_hour" as const,window_minutes:300,used_percent:72,resets_at:"2026-10-29T16:00:00Z",observed_at:now,source:"claude.stream",historical:false};
+ const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:"confirmed",effort:"high",autocompact:null,context:null,resumes_at:null,limits:[window],reported_at:now};
  const member=agent(runtime("old-runtime"),{control_mode:"managed",worker});
- const facts=label(member);expect(text(facts.Model.value)).toBe("confirmed · high");expect(text(facts.Quota.value)).toBe(`Work · 72% used · as of ${now}`);
- expect(text(label({...member,worker:{...worker,quota:[]}}).Quota.value)).toBe("not reported by Claude Code");
+ const facts=label(member);expect(text(facts.Model.value)).toBe("confirmed · high");expect(facts["5-hour limit"]).toBeDefined();expect(facts.Limits).toBeUndefined();
+ expect(text(label({...member,worker:{...worker,limits:[]}}).Limits.value)).toBe("not reported by Claude Code");
 });
 
-it("quota greys only the account older than fifteen minutes, including the exact boundary",()=>{
- const now=Date.parse("2026-10-29T14:00:00Z");vi.spyOn(Date,"now").mockReturnValue(now);
- try {
-  const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,quota:[{account:"Current",figure:"50%",as_of:new Date(now-900000).toISOString()},{account:"Old",figure:"80%",as_of:new Date(now-900001).toISOString()}],reported_at:new Date(now).toISOString()};
-  const facts=label(agent(null,{control_mode:"managed",worker}));expect(facts.Quota.historical).toBe(false);expect(facts["Quota 2"].historical).toBe(true);
- } finally {vi.restoreAllMocks();}
+it("a managed worker's limit window is greyed when its observation is historical",()=>{
+ const now="2026-10-29T14:00:00Z",window={bucket_id:"claude",bucket_label:null,slot:"weekly",kind:"weekly" as const,window_minutes:10080,used_percent:17,resets_at:null,observed_at:now,source:"claude.stream",historical:true};
+ const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,resumes_at:null,limits:[window],reported_at:now};
+ expect(label(agent(null,{control_mode:"managed",worker}))["Weekly limit"].historical).toBe(true);
+});
+
+it("L-15 a limited worker's card says when it resumes, without repeating the reason",async()=>{
+ const {MemberCardHeader} = await import("./member-runtime");
+ const resumes=new Date(Date.now()+90*60_000).toISOString();
+ const worker={adapter:"claude-stream-json" as const,state:"limited" as const,sub_state:null,reason:"Claude Code reached its usage limit.",host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,resumes_at:resumes,limits:[],reported_at:at};
+ const markup=renderToStaticMarkup(<MemberCardHeader member={agent(null,{control_mode:"managed",worker})}/>);
+ expect(markup).toMatch(/Limit reached · resumes [^<]+/);
+ expect(markup).not.toContain("reached its usage limit");
+});
+
+it("L-15 an unknown worker state shows its own word and keeps the member",async()=>{
+ const {MemberCardHeader} = await import("./member-runtime");
+ const worker={adapter:"claude-stream-json" as const,state:"hibernating",sub_state:null,reason:null,host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:at};
+ expect(renderToStaticMarkup(<MemberCardHeader member={agent(null,{control_mode:"managed",worker})}/>)).toContain("hibernating");
 });
 
 it("W3 appends the host reason in the card badge and replaces the Reason fact", async () => {
   const {MemberCardHeader} = await import("./member-runtime");
-  const worker = {adapter:"claude-stream-json" as const,state:"recovering" as const,sub_state:null,reason:"Can't reach Claude Code. Still trying.",host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,quota:[],reported_at:at};
+  const worker = {adapter:"claude-stream-json" as const,state:"recovering" as const,sub_state:null,reason:"Can't reach Claude Code. Still trying.",host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:at};
   const member = agent(null, {control_mode:"managed",worker});
   const markup = renderToStaticMarkup(<MemberCardHeader member={member} hosts={[]}/>);
   expect(markup).toContain("Recovering · Can&#x27;t reach Claude Code. Still trying.");

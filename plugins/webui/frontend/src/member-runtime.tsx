@@ -8,7 +8,7 @@ import {connectorBuildDiffers, connectorBuildNote} from "./composition";
 import {limitHue} from "./member-card-state";
 import {cardChipText, hostOffline, isManaged, memberBadge} from "./member-row-state";
 import type {RoomController} from "./state";
-import {fullTime, formatTime} from "./time-format";
+import {fullTime, formatResumeTime, formatTime} from "./time-format";
 import type {Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
 import {Alert, Badge, Button, IconButton, Time, TruncatedText} from "./ui";
 
@@ -113,6 +113,8 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
 export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {member: Member; pending?: Pick<WorkerCommand, "kind" | "state">; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
   const badge = memberBadge(member, pending);
   const presenceOnly = badge.label === "Online" || badge.label === "Offline";
+  // A limited worker says when it resumes (AUTORESUME L-15); its reason repeats the badge, so it is not added.
+  const resumes = isManaged(member) && member.worker?.state === "limited" && member.worker.resumes_at ? member.worker.resumes_at : undefined;
   const app = appName(member);
   const chipText = cardChipText(member, app);
   return <div className="member-card-head">
@@ -121,7 +123,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
       <strong id={titleID} className="member-card-name" data-detect-ignore>{member.display_name}</strong>
       {member.description && <p className="member-card-description">{member.description}</p>}
       <div className="member-card-chips">
-        {member.kind !== "human" && <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Working")} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <>{badge.label}{isManaged(member) && member.worker?.reason !== null && member.worker?.reason !== undefined ? ` · ${member.worker.reason}` : ""}</>}</Badge>}
+        {member.kind !== "human" && <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Working")} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <>{badge.label}{resumes ? ` · resumes ${formatResumeTime(resumes)}` : isManaged(member) && member.worker?.reason !== null && member.worker?.reason !== undefined ? ` · ${member.worker.reason}` : ""}</>}</Badge>}
         {hosts && hostOffline(member, hosts) && <Badge tone="outline">Host offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
         <MemberPresence member={member}/>
         {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}
@@ -162,9 +164,8 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
   if (isManaged(member) && member.worker) {
     const compact = autocompactFact(member.worker.autocompact);
     if (compact) facts.push({label: "Auto-compact", value: compact});
-    const quota = member.worker.quota;
-    if (quota.length) quota.forEach((entry,index) => facts.push({label:index ? `Quota ${index+1}` : "Quota",historical:Date.now()-Date.parse(entry.as_of)>15*60_000,value:<>{entry.account} · {entry.figure} · as of {time(entry.as_of)}</>}));
-    else facts.push({label:"Quota",value:`not reported by ${adapterName(member.worker.adapter)}`});
+    // A managed worker's usage windows come in its own report, shown like an owner-run agent's limits.
+    if (member.worker.limits.length === 0) facts.push({label: "Limits", value: `not reported by ${adapterName(member.worker.adapter)}`});
   }
   const context = memberContext(member);
   if (context) {
@@ -173,8 +174,9 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
       ? <Bar label="Context used" percent={used_tokens / window_tokens * 100} text={`${tokens(used_tokens)} of ${tokens(window_tokens)} tokens (${Math.round(used_tokens / window_tokens * 100)}%)`} />
       : `${tokens(used_tokens)} tokens`});
   }
-  for (const window of runtime?.limits ?? []) {
-    const label = limitLabel(window, runtime!.limits);
+  const windows = isManaged(member) ? member.worker?.limits ?? [] : runtime?.limits ?? [];
+  for (const window of windows) {
+    const label = limitLabel(window, windows);
     facts.push({label, historical: window.historical, value: <LimitBar label={label} used={window.used_percent} resetsAt={window.resets_at} />});
   }
   if (runtime?.plan) facts.push({label: "Plan", value: runtime.plan.name, historical: runtime.plan.historical});

@@ -47,7 +47,7 @@ export const profileChangeExplanation = (currentlyCoordinator: boolean) => curre
 /** Offer precisely the W3 D-R21 lifecycle cells, in the existing menu order. */
 export function managedActions(member: Member, hosts: WorkerHost[], choose: (operation: WorkerKind, label: string) => void): MenuAction[] {
     const allowed = workerActions(member, workerHostOffline(member, hosts), adapterOffer(member, hosts));
-    return ([["play", "Start", "start"], ["stop", "Stop", "stop"], ["stop", "Stop current task", "stop_task"], ["conversation", "Clear conversation", "clear"], ["conversation", "Compact", "compact"], ["model", "Change model", "change_model"], ["model", "Change auto-compact limit", "change_autocompact"]] as const).filter(([, , operation]) => allowed.includes(operation)).map(([icon, label, operation]) => ({ icon, label, run: () => choose(operation, label) }));
+    return ([["play", "Start", "start"], ["stop", "Stop", "stop"], ["stop", "Stop current task", "stop_task"], ["conversation", "Clear conversation", "clear"], ["conversation", "Compact", "compact"], ["model", "Change model", "change_model"], ["model", "Change auto-compact limit", "change_autocompact"]] as const).filter(([, , operation]) => allowed.includes(operation)).map(([icon, label, operation]) => { const shown = operation === "start" && member.worker?.state === "limited" ? "Try now" : label; return { icon, label: shown, run: () => choose(operation, shown) }; });
 }
 export function MemberMenu({ member, room, controller, onMessage, onRemove, channelName, order }: {
     member: Member;

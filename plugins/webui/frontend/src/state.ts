@@ -54,11 +54,13 @@ function validLiveMember(value: LiveMember): boolean {
 
 function validWorker(value:LiveMember["worker"]):boolean {
   const nullable=(field:unknown)=>field===null||typeof field==="string";
-  return value===null || typeof value==="object" && value!==null && ["starting","running","recovering","stopped","needs_you"].includes(value.state) &&
+  const date=(field:unknown)=>typeof field==="string"&&Number.isFinite(Date.parse(field));
+  return value===null || typeof value==="object" && value!==null && typeof value.state==="string" && value.state.length>0 &&
     ["idle","busy",null].includes(value.sub_state) && nullable(value.reason) && nullable(value.model) && nullable(value.effort) &&
     (value.context === null || typeof value.context === "object" && value.context !== null && Number.isInteger(value.context.used_tokens) && value.context.used_tokens >= 0 && (value.context.window_tokens === null || Number.isInteger(value.context.window_tokens) && value.context.window_tokens >= 1)) &&
     typeof value.host_id==="string" && value.host_id.startsWith("svc_") && ["claude-stream-json","codex-app-server","copilot-acp","opencode-service"].includes(value.adapter) &&
-    typeof value.reported_at==="string" && Number.isFinite(Date.parse(value.reported_at)) && Array.isArray(value.quota) && value.quota.every(entry=>typeof entry==="object"&&entry!==null&&typeof entry.account==="string"&&typeof entry.figure==="string"&&typeof entry.as_of==="string"&&Number.isFinite(Date.parse(entry.as_of)));
+    (value.state==="limited" ? date(value.resumes_at) : value.resumes_at===null) &&
+    date(value.reported_at) && Array.isArray(value.limits) && value.limits.every(entry=>typeof entry==="object"&&entry!==null&&typeof entry.slot==="string"&&["five_hour","weekly","other"].includes(entry.kind)&&typeof entry.used_percent==="number"&&(entry.resets_at===null||date(entry.resets_at))&&date(entry.observed_at));
 }
 
 function validRuntime(value: LiveMember["runtime"]): boolean {

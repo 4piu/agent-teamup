@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { adapterOffer, cardChipText, hostOffline, isManaged, memberBadge, rowStatus, workerActions } from "./member-row-state";
 import type { Member, Worker, WorkerHost } from "./types";
-const worker: Worker = { adapter: "claude-stream-json", state: "running", sub_state: "busy", reason: null, host_id: "svc_host", model: "m", effort: "high", autocompact: null, context: null, quota: [], reported_at: "2026-10-29T14:00:00Z" };
+const worker: Worker = { adapter: "claude-stream-json", state: "running", sub_state: "busy", reason: null, host_id: "svc_host", model: "m", effort: "high", autocompact: null, context: null, resumes_at: null, limits: [], reported_at: "2026-10-29T14:00:00Z" };
 const agent = { id: "mem_a", kind: "agent", control_mode: "managed", presence: "offline", mail_paused: false, worker, runtime: null } as Member;
 const allOffer = {compact: true, stop_task: true, change_model: true, autocompact: true};
 const noOffer = {compact: false, stop_task: false, change_model: false, autocompact: false};
@@ -56,4 +56,18 @@ it("seam null report needs an actual pending admission for Creating", () => {
 it.each(["online","offline"] as const)("seam BYOC %s badge retains mail pause",presence=>{
  const member={...agent,control_mode:"byoc" as const,presence,activity:{status:"idle" as const,historical:false,observed_at:null,reason:null},mail_paused:true};
  expect(memberBadge(member).label).toBe(presence==="online"?"Idle · mail paused":"Mail paused");
+});
+
+describe("AUTORESUME L-15 limited workers", () => {
+    const limited = {...agent, worker: {...worker, state: "limited", sub_state: null, reason: "Claude Code reached its usage limit.", resumes_at: "2026-10-29T16:00:00Z"} as Worker} as Member;
+    it("shows the Limit reached badge in a warning tone", () => expect(memberBadge(limited)).toEqual({label: "Limit reached", tone: "warning"}));
+    it("offers Start (shown as Try now) and Stop, then the actions offered in every state", () => {
+        expect(workerActions(limited, false, allOffer)).toEqual(["start", "stop", "change_autocompact"]);
+        expect(workerActions(limited, false, noOffer)).toEqual(["start", "stop"]);
+    });
+    it("shows an unknown state's own word, keeps the member and offers no lifecycle cells", () => {
+        const odd = {...agent, worker: {...worker, state: "hibernating", sub_state: null}} as Member;
+        expect(memberBadge(odd)).toEqual({label: "hibernating", tone: "outline"});
+        expect(workerActions(odd, false, noOffer)).toEqual([]);
+    });
 });

@@ -180,10 +180,12 @@ export interface WorkerCommand {
 }
 export interface OpenCommand {command: WorkerCommand; member_name: string}
 export interface Worker {
-  state: "starting" | "running" | "recovering" | "stopped" | "needs_you";
+  /** A state this page does not know is shown as its own word and never hides the member (AUTORESUME L-15). */
+  state: "starting" | "running" | "recovering" | "limited" | "stopped" | "needs_you" | (string & {});
   sub_state: "idle" | "busy" | null; context: {used_tokens: number; window_tokens: number | null} | null; reason: string | null; host_id: string; adapter: HostAdapter["adapter"];
   model: string | null; effort: string | null; autocompact: "auto" | number | null;
-  quota: Array<{account: string; figure: string; as_of: string}>; reported_at: string;
+  /** Non-null exactly when `state` is `limited`. */
+  resumes_at: string | null; limits: RuntimeLimitWindow[]; reported_at: string;
 }
 export interface HostAdapter {
   available: boolean; unavailable_reason?: string;

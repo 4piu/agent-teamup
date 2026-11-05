@@ -24,8 +24,10 @@ export function workerActions(member: Member, hostOffline: boolean, offer: Adapt
     switch (member.worker.state) {
         case "starting": case "recovering": actions = ["stop"]; break;
         case "running": actions = member.worker.sub_state === "busy" ? ["stop", ...(offer.stop_task ? ["stop_task" as const] : [])] : ["stop", "clear", ...(offer.compact ? ["compact" as const] : []), ...(offer.change_model ? ["change_model" as const] : [])]; break;
+        case "limited": actions = ["start", "stop"]; break;
         case "stopped": actions = ["start"]; break;
         case "needs_you": actions = ["start", "stop", "clear"]; break;
+        default: actions = []; break;
     }
     if (offer.autocompact) actions.push("change_autocompact");
     return actions;
@@ -36,7 +38,7 @@ export function memberBadge(member: Member, pending?: Pick<WorkerCommand, "kind"
         return member.presence !== "online" ? { label: "Offline", tone: "outline" } : humanBadges[member.human_status?.state as keyof typeof humanBadges] ?? { label: "Online", tone: "success" };
     if (isManaged(member)) {
         const worker = member.worker;
-        const badge: RowBadge = !worker ? (pending?.state === "pending" && (pending.kind === "create" || pending.kind === "add_existing") ? { label: "Creating…", tone: "neutral", busy: true } : { label: "Not reported yet", tone: "outline" }) : worker.state === "starting" ? { label: "Starting", tone: "neutral", busy: true } : worker.state === "recovering" ? { label: "Recovering", tone: "warning", busy: true } : worker.state === "stopped" ? { label: "Stopped", tone: "outline" } : worker.state === "needs_you" ? { label: "Needs you", tone: "warning" } : worker.sub_state === "busy" ? { label: "Working", tone: "accent" } : { label: "Idle", tone: "neutral" };
+        const badge: RowBadge = !worker ? (pending?.state === "pending" && (pending.kind === "create" || pending.kind === "add_existing") ? { label: "Creating…", tone: "neutral", busy: true } : { label: "Not reported yet", tone: "outline" }) : worker.state === "starting" ? { label: "Starting", tone: "neutral", busy: true } : worker.state === "recovering" ? { label: "Recovering", tone: "warning", busy: true } : worker.state === "limited" ? { label: "Limit reached", tone: "warning" } : worker.state === "stopped" ? { label: "Stopped", tone: "outline" } : worker.state === "needs_you" ? { label: "Needs you", tone: "warning" } : worker.state !== "running" ? { label: worker.state, tone: "outline" } : worker.sub_state === "busy" ? { label: "Working", tone: "accent" } : { label: "Idle", tone: "neutral" };
         return { ...badge, label: badge.label + (member.mail_paused ? " · mail paused" : "") };
     }
     if (member.presence !== "online")

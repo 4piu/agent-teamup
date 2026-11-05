@@ -35,3 +35,12 @@ it("seam menu waits for the first host read before applying offline restrictions
  await act(async()=>resolve({hosts:[]}));
  await vi.waitFor(()=>expect([...document.querySelectorAll('[role="menuitem"]')].map(item=>item.textContent)).toEqual(["Pause room delivery","Remove from room"]));
 });
+
+it("AUTORESUME L-15 a limited worker's Start is shown as Try now and still sends start", () => {
+  const choose = vi.fn(), hosts = [{ host_id: "svc_a" } as WorkerHost];
+  const limited = {...member, worker: {...member.worker!, state: "limited", sub_state: null, resumes_at: "2026-10-29T16:00:00Z"}} as typeof member;
+  const actions = managedActions(limited, hosts, choose);
+  expect(actions.map(action => action.label)).toEqual(["Try now", "Stop"]);
+  actions[0].run();
+  expect(choose).toHaveBeenCalledWith("start", "Try now");
+});
