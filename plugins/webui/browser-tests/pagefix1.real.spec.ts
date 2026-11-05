@@ -144,12 +144,14 @@ test('PAGEFIX1 A-4 F-4 Cancel restores explicit and Everyone addressing', async 
     await chooseRecipient(page, b.id);
     await messageAction(page, row(page, m.id), 'Reply');
     await page.getByRole('button', { name: 'Cancel reply', exact: true }).click();
+    await expect.soft(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
     await expect.soft(pills(page)).toHaveText(['Peer 0', 'Peer 1']);
     await expect(page.locator('.composer-reply')).toHaveCount(0);
     await clearDefaultRecipients(page);
     await chooseRecipient(page, '*');
     await messageAction(page, row(page, m.id), 'Reply all');
     await page.getByRole('button', { name: 'Cancel reply', exact: true }).click();
+    await expect.soft(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
     await expect(pills(page)).toHaveText(['Everyone in # global']);
     await expect(page.locator('.composer-reply')).toHaveCount(0);
 });
