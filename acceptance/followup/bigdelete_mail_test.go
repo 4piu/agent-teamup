@@ -80,12 +80,26 @@ func TestBDA6PausedMailReadsNothing(t *testing.T) {
 	// longest interval), so the reads counted are those the resume causes.
 	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "600000")
 	time.Sleep(3 * time.Second)
-	baseSummary = proxy.finished(summary)
+	baseSummary = proxy.count(summary)
 	command("resume")
-	c.waitLanding(t, 1, 30*time.Second)
+	// The summary reads the resume causes, counted up to the moment the
+	// landing reaches the app; the read that confirms the landing afterwards
+	// is today's landing, not the resume's.
+	var atLanding int
+	deadline := time.Now().Add(30 * time.Second)
+	for c.app.count() < 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("no landing within 30 s of the resume")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	atLanding = proxy.count(summary) - baseSummary
 	time.Sleep(5 * time.Second)
-	if d := proxy.finished(summary) - baseSummary; d != 1 {
-		t.Errorf("after resume the connector made %d summary reads, want exactly 1", d)
+	if atLanding != 1 {
+		t.Errorf("between the resume and the landing the connector made %d summary reads, want exactly 1", atLanding)
+	}
+	if total := proxy.count(summary) - baseSummary; total > 2 {
+		t.Errorf("after resume the connector made %d summary reads in all, want the one and at most the landing's own confirmation", total)
 	}
 	if n := c.app.count(); n != 1 {
 		t.Errorf("after resume %d landings, want exactly 1", n)
