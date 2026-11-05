@@ -5,7 +5,7 @@
 // two can never drift apart.
 
 import {existsSync, readdirSync, readFileSync} from "node:fs";
-import {createRequire} from "node:module";
+import {createRequire, isBuiltin} from "node:module";
 import {extname, join, relative, sep} from "node:path";
 
 // vitest's own default exclude, pinned here so that "every test file found"
@@ -131,18 +131,31 @@ function importedPackages(files) {
   if (!ts) return null;
   const packages = new Set();
   const add = (specifier) => {
-    if (!specifier || specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("#") || specifier.startsWith("node:")) return;
+    if (!specifier || specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("#") || specifier.startsWith("node:") || isBuiltin(specifier)) return;
     const parts = specifier.split("/");
     packages.add(specifier.startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0]);
   };
   // import "x" with no clause is a side-effect import and runs at load;
-  // `import type` and named imports whose every binding is `type`-only are
-  // erased, and so is `export type ... from`.
+  // `import type` is erased. Otherwise a default or namespace binding is a
+  // runtime binding, and a named list is erased only when every binding in
+  // it is `type`-only. The classifier is declaration-level: an import with a
+  // runtime shape counts even if the binding goes unused, which is the safe
+  // side — a package a file imports is either a declared dependency or a
+  // build error anyway.
   const isTypeOnlyImport = (clause) => {
     if (!clause) return false;
     if (clause.isTypeOnly) return true;
+    if (clause.name) return false;
+    if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) return false;
     const elements = clause.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : [];
     return elements.length > 0 && elements.every((element) => element.isTypeOnly);
+  };
+  // `export * from "x"` re-exports values at runtime; `export {type T} from
+  // "x"` is erased along with its binding.
+  const hasRuntimeExport = (clause) => {
+    if (!clause || !ts.isNamedExports(clause)) return true;
+    const elements = clause.elements;
+    return elements.length > 0 && elements.some((element) => !element.isTypeOnly);
   };
   for (const file of files) {
     const sourceFile = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ESNext);
@@ -150,7 +163,7 @@ function importedPackages(files) {
       if (ts.isImportDeclaration(node)) {
         if (!isTypeOnlyImport(node.importClause)) add(node.moduleSpecifier.text);
       } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
-        if (!node.isTypeOnly) add(node.moduleSpecifier.text);
+        if (!node.isTypeOnly && hasRuntimeExport(node.exportClause)) add(node.moduleSpecifier.text);
       } else if (ts.isCallExpression(node)) {
         // dynamic import(...) has an ImportKeyword callee, not an Identifier
         const callee = node.expression;

@@ -55,15 +55,26 @@ test("a config import at the package root is a suite dependency (UNITLOUD L-1, r
   ], ["vitest"])).toBe("vite");
 });
 
-test("comments, strings, templates and type-only imports are not dependencies (UNITLOUD L-1, review P2-2)", () => {
+test("comments, strings, templates, erased re-exports and builtins are not dependencies (UNITLOUD L-1, review P2-2)", () => {
   for (const source of [
     "// import 'missing-comment-package';\nexport {};\n",
     "const source = \"import 'missing-example-package';\";\nexport {source};\n",
     "const source = `import 'missing-template-package';`;\nexport {source};\n",
     "import type {Example} from 'missing-types-package';\nexport {};\n",
+    "export {type Example} from 'missing-types-export-package';\n",
+    "import {readFileSync} from 'fs';\nconsole.log(readFileSync);\n",
   ]) {
     expect(preflightOf([["frontend/src/example.test.ts", source]], ["vitest"])).toBe(null);
   }
+});
+
+test("a default or namespace binding keeps an import runtime (UNITLOUD L-1, review round 3)", () => {
+  expect(preflightOf([
+    ["frontend/src/example.test.ts", "import Runtime, {type T} from 'missing-runtime-package';\nconsole.log(Runtime);\n"],
+  ], ["vitest"])).toBe("missing-runtime-package");
+  expect(preflightOf([
+    ["frontend/src/example.test.ts", "import {Runtime, type T} from 'missing-mixed-package';\nconsole.log(Runtime);\n"],
+  ], ["vitest"])).toBe("missing-mixed-package");
 });
 
 test("dynamic imports and require calls are dependencies (UNITLOUD L-1)", () => {
