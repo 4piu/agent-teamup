@@ -14,6 +14,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -63,6 +64,19 @@ func main() {
 	}
 	rec, _ := json.Marshal(map[string]any{"args": args, "env": env, "cwd": cwd, "pid": os.Getpid(), "at": time.Now().UTC().Format(time.RFC3339Nano)})
 	_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("launch-%d-%d.json", time.Now().UnixNano(), os.Getpid())), rec, 0o600)
+
+	// AUTORESUME A-6b: records/startfail-<member>.json holds a count; while it is above
+	// zero a start exits at once, before it joins, and the count goes down by one.
+	if member := env["TEAMUP_MANAGED_MEMBER"]; member != "" {
+		file := filepath.Join(records, "startfail-"+member+".json")
+		if raw, err := os.ReadFile(file); err == nil {
+			if n, _ := strconv.Atoi(strings.TrimSpace(string(raw))); n > 0 {
+				_ = os.WriteFile(file, []byte(strconv.Itoa(n-1)), 0o600)
+				fmt.Fprintln(os.Stderr, "fake-claude: scripted start failure")
+				os.Exit(1)
+			}
+		}
+	}
 
 	model, effort := "sonnet", "medium"
 	if m, ok := flag(args, "--model"); ok {
@@ -132,7 +146,7 @@ func main() {
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 1<<16), 1<<20)
-	st := &turns{records: records, session: session, wake: make(chan struct{}, 1)}
+	st := &turns{records: records, session: session, member: env["TEAMUP_MANAGED_MEMBER"], cwd: cwd, wake: make(chan struct{}, 1)}
 	go st.run()
 	for scanner.Scan() {
 		var frame struct {
@@ -187,6 +201,12 @@ func main() {
 		case "user":
 			// Each landed user frame, whole, for a case to read byte for byte.
 			_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("user-%d.json", time.Now().UnixNano())), append([]byte(nil), scanner.Bytes()...), 0o600)
+			// The same frame under the member that took it (AUTORESUME cases with two workers).
+			if env["TEAMUP_MANAGED_MEMBER"] != "" {
+				dir := filepath.Join(records, "by-member", env["TEAMUP_MANAGED_MEMBER"])
+				_ = os.MkdirAll(dir, 0o700)
+				_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("user-%d.json", time.Now().UnixNano())), append([]byte(nil), scanner.Bytes()...), 0o600)
+			}
 			st.add(frame.UUID, scanner.Text())
 		}
 	}
@@ -210,6 +230,7 @@ func (t *turns) idle() bool {
 // start next).
 type turns struct {
 	records, session string
+	member, cwd      string
 	mu               sync.Mutex
 	pending          []landed      // landed, not yet started
 	running          *landed       // the open turn
@@ -349,6 +370,16 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 			return
 		}
 	}
+	// AUTORESUME: while the account is at its limit (records/limit-<member>.json, or
+	// records/limit.json) the turn is refused as Claude Code 2.1.302 recorded it
+	// (F-LIMIT section 1): the conversation's transcript gets the synthetic assistant
+	// record with error rate_limit and the reset time, and the turn ends with a
+	// normal result. The file holds {"resets_at": epoch seconds or 0, "until_ms":
+	// refuse while the clock is before this epoch millisecond, "refuse_count": refuse
+	// this many more turns}. records/limited-<member>-<n>.json notes each refusal.
+	if t.refuse(f) {
+		return
+	}
 	// IDLEHOLD A-4: a frame carrying (AUTHFAIL) ends the turn with the native
 	// authentication failure the host classifies as needs_you (D-R24).
 	if strings.Contains(f.text, "(AUTHFAIL)") {
@@ -357,7 +388,104 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 		return
 	}
 	emit(map[string]any{"type": "assistant", "session_id": t.session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
+	t.rateLimitEvent()
+	_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("result-%s-%d.json", t.member, time.Now().UnixNano())), []byte(fmt.Sprintf(`{"at_ms":%d,"uuid":%q}`, time.Now().UnixMilli(), f.uuid)), 0o600)
 	emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": t.session, "user_message_uuid": f.uuid})
+}
+
+type limitControl struct {
+	ResetsAt    int64 `json:"resets_at"`
+	UntilMs     int64 `json:"until_ms"`
+	RefuseCount int   `json:"refuse_count"`
+}
+
+// refuse ends the turn as a usage-limit refusal when the control file says so.
+func (t *turns) refuse(f landed) bool {
+	path := filepath.Join(t.records, "limit-"+t.member+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		path = filepath.Join(t.records, "limit.json")
+		if raw, err = os.ReadFile(path); err != nil {
+			return false
+		}
+	}
+	var c limitControl
+	if json.Unmarshal(raw, &c) != nil {
+		return false
+	}
+	now := time.Now()
+	switch {
+	case c.UntilMs > now.UnixMilli():
+	case c.RefuseCount > 0:
+		c.RefuseCount--
+		next, _ := json.Marshal(c)
+		_ = os.WriteFile(path, next, 0o600)
+	default:
+		return false
+	}
+	record := map[string]any{
+		"parentUuid": f.uuid, "isSidechain": false, "type": "assistant", "uuid": newUUID(), "timestamp": now.UTC().Format("2006-01-02T15:04:05.000Z"),
+		"message": map[string]any{"diagnostics": nil, "id": newUUID(), "container": nil, "model": "<synthetic>", "role": "assistant", "stop_details": nil, "stop_reason": "stop_sequence", "stop_sequence": "", "type": "message",
+			"usage":   map[string]any{"output_tokens_details": nil, "input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+			"content": []map[string]any{{"type": "text", "text": "You've hit your session limit · resets 8am (America/New_York)"}}, "context_management": nil},
+		"requestId": "req_fake", "apiError": "usage_limit_reached",
+		"error": "rate_limit", "isApiErrorMessage": true, "apiErrorStatus": 429, "perTurnEffort": "medium", "userType": "external", "entrypoint": "sdk-cli",
+		"cwd": t.cwd, "sessionId": t.session, "version": "2.1.302",
+	}
+	info := map[string]any{"status": "rejected", "rateLimitType": "five_hour", "overageStatus": "rejected", "overageDisabledReason": "out_of_credits", "isUsingOverage": false}
+	quota := map[string]any{"status": "rejected", "unifiedRateLimitFallbackAvailable": false, "rateLimitType": "five_hour", "overageStatus": "rejected", "overageDisabledReason": "out_of_credits", "upgradePaths": []string{"upgrade_plan", "overage"}, "isUsingOverage": false}
+	if c.ResetsAt > 0 {
+		info["resetsAt"], quota["resetsAt"] = c.ResetsAt, c.ResetsAt
+	}
+	record["apiErrorParams"] = map[string]any{"rate_limit_info": info}
+	record["quotaLimits"] = quota
+	if line, err := json.Marshal(record); err == nil {
+		home := os.Getenv("CLAUDE_CONFIG_DIR")
+		if home == "" {
+			h, _ := os.UserHomeDir()
+			home = filepath.Join(h, ".claude")
+		}
+		slug := regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(t.cwd, "-")
+		if file, err := os.OpenFile(filepath.Join(home, "projects", slug, t.session+".jsonl"), os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600); err == nil {
+			_, _ = file.Write(append(line, '\n'))
+			_ = file.Close()
+		}
+	}
+	_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("limited-%s-%d.json", t.member, now.UnixNano())), []byte(fmt.Sprintf(`{"at_ms":%d,"uuid":%q}`, now.UnixMilli(), f.uuid)), 0o600)
+	emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": t.session, "user_message_uuid": f.uuid})
+	return true
+}
+
+// rateLimitEvent emits the usage windows a free turn reports (F-STOP record) when
+// records/ratelimit-events.json exists: {"five_hour": 0.06, "seven_day": 0.17,
+// "resets_5h": epoch seconds, "resets_7d": epoch seconds}.
+func (t *turns) rateLimitEvent() {
+	raw, err := os.ReadFile(filepath.Join(t.records, "ratelimit-events.json"))
+	if err != nil {
+		return
+	}
+	var in map[string]any
+	if json.Unmarshal(raw, &in) != nil {
+		return
+	}
+	five, _ := in["five_hour"].(float64)
+	seven, _ := in["seven_day"].(float64)
+	r5, _ := in["resets_5h"].(float64)
+	r7, _ := in["resets_7d"].(float64)
+	emit(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{
+		"status": "allowed", "resetsAt": int64(r5), "rateLimitType": "five_hour",
+		"unifiedWindows": map[string]any{
+			"five_hour": map[string]any{"utilization": five, "resetsAt": int64(r5)},
+			"seven_day": map[string]any{"utilization": seven, "resetsAt": int64(r7)},
+		},
+	}, "uuid": newUUID(), "session_id": t.session})
+}
+
+func newUUID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // serveCalls lets a test call a tool of this app's MCP server the way the model
