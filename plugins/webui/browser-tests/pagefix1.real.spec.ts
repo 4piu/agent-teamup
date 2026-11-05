@@ -365,7 +365,9 @@ for (const view of ['For you', 'Mentions', 'Questions', 'Open the reply'])
                 });
             await click!();
             await expect.poll(() => faults, 'the requested read actually faulted').toBeGreaterThan(0);
-            const notice = view === 'For you' ? page.locator('.for-you .search-result').filter({ hasText: 'PAGEFIX1 target' }) : view === 'Mentions' ? page.locator('.mentions-view .search-result').filter({ hasText: 'PAGEFIX1 mention' }) : view === 'Open the reply' ? page.locator('.questions-view .question-outcome') : page.locator('.questions-view');
+            // BASEFIXPAGE G-4 supersedes F-7's row-local 404: the row leaves
+            // the list and the existing list alert carries the same exact text.
+            const notice = view === 'For you' ? (status === 404 ? page.locator('.for-you') : page.locator('.for-you .search-result').filter({ hasText: 'PAGEFIX1 target' })) : view === 'Mentions' ? (status === 404 ? page.locator('.mentions-view') : page.locator('.mentions-view .search-result').filter({ hasText: 'PAGEFIX1 mention' })) : view === 'Open the reply' ? page.locator('.questions-view .question-outcome') : page.locator('.questions-view');
             if (status === 500) {
                 await expect(notice.getByText("Couldn't open the message.", { exact: true })).toBeVisible();
                 const readsBeforeRetry = targetReads;
@@ -378,6 +380,11 @@ for (const view of ['For you', 'Mentions', 'Questions', 'Open the reply'])
             else {
                 await expect(notice.getByText("This message isn't available.", { exact: true })).toBeVisible();
                 await expect(notice.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
+                if (view === 'For you' || view === 'Mentions') {
+                    const selector = view === 'For you' ? '.for-you .search-result' : '.mentions-view .search-result';
+                    await expect(page.locator(selector).filter({ hasText: view === 'For you' ? 'PAGEFIX1 target' : 'PAGEFIX1 mention' })).toHaveCount(0);
+                    await expect(notice.getByRole('button', { name: 'Dismiss', exact: true })).toHaveCount(0);
+                }
                 if (view === 'Open the reply')
                     await expect(page.getByRole('button', { name: 'Open the reply', exact: true })).toHaveCount(0);
             }
