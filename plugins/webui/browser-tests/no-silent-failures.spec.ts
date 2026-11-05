@@ -1,7 +1,6 @@
 import {readMessageEnd} from "./seen-helpers";
 const sidebarOrderURL = (url: URL) => url.pathname.endsWith("/sidebar-order");
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
-const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {p5Receipt} from "./p5-receipt-fixture";
@@ -131,27 +130,18 @@ test("T-2 a question re-read after an already-answered result shows one warning 
   await connected(page);
   const form = page.getByRole("region", {name: "Questions for you"});
   await expect(form).toBeVisible();
-  let reads = 0, historyReads = 0, failing = true;
-  let releaseHistory!: () => void;
-  const heldHistory = new Promise<void>((resolve) => { releaseHistory = resolve; });
+  let reads = 0, failing = true;
   await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_stale_question"), route => {
     reads++;
     return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw question cause"}}}) : route.continue();
   });
-  await page.route(messagesURL, async route => {
-    historyReads++;
-    if (failing) await heldHistory;
-    return route.continue();
-  });
   await form.getByRole("radio", {name: /^A/}).check();
   await form.getByRole("button", {name: "Submit answers", exact: true}).click();
   await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
-  await expect.poll(() => historyReads).toBeGreaterThanOrEqual(1);
   const notice = staleNotice(page);
   await expect(notice).toBeVisible();
   failing = false;
   await notice.getByRole("button", {name: "Retry", exact: true}).click();
-  releaseHistory();
   await expect(notice).toHaveCount(0);
 });
 

@@ -14,14 +14,16 @@ const privateID = "chn_p5_private";
 const mailID = "msg_p5_teamup_mail";
 const refusal = "Messages from Teamup can't be answered.";
 type ReplyState = null | "reminded" | "notified" | "replied";
-const receipt = (memberID: string, state: ReplyState = null, seenAt: string | null = now) => ({
-  member_id: memberID, seen_at: seenAt, reply_state: state, replied_at: state === "replied" ? now : null,
+// W5-1: Overdue shows only on a row whose owes_reply is true: an agent recipient
+// of a message that carries a deadline. Every other row says false.
+const receipt = (memberID: string, state: ReplyState = null, seenAt: string | null = now, owes = false) => ({
+  member_id: memberID, owes_reply: owes, seen_at: seenAt, reply_state: state, replied_at: state === "replied" ? now : null,
 });
 const message = (id: string, replyBy: string | null, state: ReplyState = null) => ({
   id, accepted_sequence: 199, sender_member_id: "human_self", channel_id: "chn_global",
   recipient_member_ids: ["mem_codex"], content: {format: "text/plain", text: `P5 request ${id}`},
   priority: "normal", reply_to_message_id: null, regarding_message_id: null,
-  created_at: now, reply_by: replyBy, read_state: [receipt("mem_codex", state)], attachments: [],
+  created_at: now, reply_by: replyBy, read_state: [receipt("mem_codex", state, now, replyBy !== null)], attachments: [],
 });
 const mail = () => ({
   ...message(mailID, null), accepted_sequence: 200, sender_member_id: "mem_p5_teamup",
@@ -229,7 +231,7 @@ test("P5 C-3 R-40: read-state events drive Overdue and a late reply clears it", 
   });
   for (const state of ["reminded", "notified", "replied"] as const) {
     const before = refreshed.length;
-    expect((await request.post(`${mock}/test/update-read-state`, {data: {id: item.id, read_state: [receipt("mem_codex", state)]}})).ok()).toBe(true);
+    expect((await request.post(`${mock}/test/update-read-state`, {data: {id: item.id, read_state: [receipt("mem_codex", state, now, true)]}})).ok()).toBe(true);
     // The page clock stays paused elsewhere (including the clock-crossing case).
     // Drive the existing 50 ms coalescer while allowing the SSE hint to arrive.
     await expect.poll(async () => { await page.clock.runFor(50); return refreshed.length; }).toBe(before + 1);

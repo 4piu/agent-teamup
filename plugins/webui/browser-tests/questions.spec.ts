@@ -141,10 +141,10 @@ test("a lost response is retried only as itself: one key, one body, one reply", 
   await seed(request, [asked("msg_q1")]);
   await script(request, [{operation: "submit", outcome: "lose"}]);
   await load(page);
-  // b3758db: hold terminal-state/live-reply reads until the exact retry is clicked.
+  // b3758db: hold terminal-state, live-reply and the asked message's own re-read (R-36c) until the exact retry is clicked.
   const held: Route[] = [];
   let releasing = false;
-  const heldReads = (url: URL) => url.pathname.endsWith("/api/v1/messages") || /\/api\/v1\/messages\/msg_qa_reply_[^/]+$/.test(url.pathname) || url.pathname.endsWith("/api/v1/members/human_self/question-batches");
+  const heldReads = (url: URL) => url.pathname.endsWith("/api/v1/messages") || /\/api\/v1\/messages\/msg_(qa_reply_[^/]+|q1)$/.test(url.pathname) || url.pathname.endsWith("/api/v1/members/human_self/question-batches");
   const holdRead = async (route: Route) => { if (route.request().method() === "GET" && !releasing) held.push(route); else await route.continue(); };
   await page.route(heldReads, holdRead);
   const form = inline(page);

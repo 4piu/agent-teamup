@@ -120,7 +120,7 @@ test("a stale older page cannot replace a fresh live result", async ({page, requ
   } finally { release(); }
 });
 
-test("a removed target reports failure, and a later refresh removes it from the list", async ({page, request}) => {
+test("a removed target reports failure and leaves the list (BASEFIXPAGE G-4)", async ({page, request}) => {
   await load(page);
   await forYou(page);
   const target = page.locator('[data-for-you-id="msg_for_59"] button');
@@ -128,11 +128,8 @@ test("a removed target reports failure, and a later refresh removes it from the 
     inbox: {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0}}});
   await target.click();
   await expect(page.getByRole("alert").filter({hasText: "This message isn't available."})).toBeVisible();
-  await expect(page.locator("#messages-heading")).toHaveText("For you");
-  const room = await (await request.get(`${mock}/test/snapshot`)).json();
-  room.through_sequence++;
-  await request.post(`${mock}/test/snapshot`, {data: room});
   await expect(page.locator('[data-for-you-id="msg_for_59"]')).toHaveCount(0);
+  await expect(page.locator("#messages-heading")).toHaveText("For you");
 });
 
 test("a delayed open cannot undo a newer For-you navigation", async ({page}) => {

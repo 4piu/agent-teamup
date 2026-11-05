@@ -53,12 +53,12 @@ test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); 
 
 test("A3 reply deadline state applies only to agent recipients on desktop and phone in light and dark", async ({page, request}, testInfo) => {
   const due = message("msg_deadline_due", 199, "Return the review result", sameDayReplyBy, [
-    {member_id: "human_peer", seen_at: "2026-10-24T08:39:00Z", reply_state: null, replied_at: null},
-    {member_id: "mem_codex", seen_at: "2026-10-24T08:40:00Z", reply_state: "notified", replied_at: null},
-    {member_id: "mem_claude", seen_at: "2026-10-24T08:41:00Z", reply_state: "replied", replied_at: "2026-10-24T08:50:00Z"},
+    {member_id: "human_peer", owes_reply: false, seen_at: "2026-10-24T08:39:00Z", reply_state: null, replied_at: null},
+    {member_id: "mem_codex", owes_reply: true, seen_at: "2026-10-24T08:40:00Z", reply_state: "notified", replied_at: null},
+    {member_id: "mem_claude", owes_reply: true, seen_at: "2026-10-24T08:41:00Z", reply_state: "replied", replied_at: "2026-10-24T08:50:00Z"},
   ]);
   const later = message("msg_deadline_later", 200, "Return tomorrow's plan", laterReplyBy, [
-    {member_id: "mem_codex", seen_at: null, reply_state: null, replied_at: null},
+    {member_id: "mem_codex", owes_reply: true, seen_at: null, reply_state: null, replied_at: null},
   ]);
   await seed(request, [due, later]);
   await load(page, [due.id, later.id]);

@@ -177,18 +177,37 @@ test("Mentions handles empty, error Retry, paging, live refresh, and opening", a
   await ready(page); await openPersonal(page, info.project.name, "Mentions");
   await expect(page.getByText("No one has mentioned you yet.")).toBeVisible();
   await request.post(`${mock}/test/mention-pages`, {data: {fail_reads: 1}});
-  const snap = await (await request.get(`${mock}/test/snapshot`)).json(); snap.through_sequence++;
-  await request.post(`${mock}/test/snapshot`, {data: snap});
+  // R-36a: only a refresh re-reads an open personal view; a cursor_reset is one.
+  await request.post(`${mock}/test/pagepaths/action`, {data: {cursor_reset: true}});
   await expect(page.getByRole("alert")).toContainText("The room had a problem with this. Try again; if it keeps happening, restart the room.");
   await page.locator(".mentions-view").getByRole("alert").filter({hasText: "Couldn’t load mentions"}).getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByText("No one has mentioned you yet.")).toBeVisible();
 
+  // MB-2 merges arrivals into an open view, so the 21 mentions are in the room before the view opens.
+  if (info.project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.getByRole("button", {name: "# global", exact: true}).click();
   for (let index = 0; index < 21; index++) await append(request, mentioned(`msg_page_${index}`, 201 + index, `Mention ${index} @Owner`, [{start: 9 + String(index).length, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}]));
+  await openPersonal(page, info.project.name, "Mentions");
   await expect(page.getByText("Mention 20")).toBeVisible();
+  await expect(page.locator(".mentions-view li")).toHaveCount(20);
   await page.getByRole("button", {name: "Load older mentions"}).click();
   await expect(page.locator(".mentions-view li")).toHaveCount(21);
   await page.locator(".mentions-view li").filter({hasText: "Mention 0"}).locator(".ui-list-primary").click();
   await expect(page.getByRole("heading", {name: "# global", exact: true})).toBeVisible();
+});
+
+test("a removed mention target reports failure and leaves the list (BASEFIXPAGE G-4)", async ({page, request}, info) => {
+  const mention = (id: string, sequence: number) => mentioned(id, sequence, `Gone test ${id} @Owner`, [{start: 15 + id.length, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}]);
+  await append(request, mention("msg_gone_a", 201));
+  await append(request, mention("msg_gone_b", 202));
+  await ready(page); await openPersonal(page, info.project.name, "Mentions");
+  const rows = page.locator(".mentions-view li");
+  await expect(rows).toHaveCount(2);
+  await page.route((url) => url.pathname.endsWith("/api/v1/messages/msg_gone_a"), (route) => route.fulfill({status: 404, json: {error: {code: "not_found", message: "no such message"}}}));
+  await rows.filter({hasText: "msg_gone_a"}).locator(".ui-list-primary").click();
+  await expect(page.getByRole("alert").filter({hasText: "This message isn't available."})).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.filter({hasText: "msg_gone_a"})).toHaveCount(0);
 });
 
 test("uncertain retry reuses exact mention spans and draft retarget keeps them", async ({page, request}, info) => {
