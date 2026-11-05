@@ -551,6 +551,24 @@ func (launcher *launcher) renewTab(clientID, tab, load string) {
 	launcher.mu.Unlock()
 }
 
+// Serialize admission with denyLocked (authMu, then mu). Authorization may
+// precede reading a slow request body; a revoked grant must not recreate a
+// lease or register a stream after revocation has removed its leases.
+func (launcher *launcher) admitBrowserTab(grant *browserGrant, tab, load string, stream bool) (func(), bool) {
+	launcher.authMu.Lock()
+	defer launcher.authMu.Unlock()
+	if _, active := launcher.activated[grant.clientID]; !active || grant.ctx.Err() != nil {
+		return func() {}, false
+	}
+	if stream {
+		var release func()
+		grant.ctx, release = launcher.claimTabStream(grant.ctx, grant.clientID, tab, load)
+		return release, true
+	}
+	launcher.renewTab(grant.clientID, tab, load)
+	return func() {}, true
+}
+
 func (launcher *launcher) resetTabDeadlineLocked(key string, lease *tabLease) {
 	lease.generation++
 	generation := lease.generation
@@ -633,7 +651,10 @@ func (launcher *launcher) browserSessionAlive(writer http.ResponseWriter, reques
 		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "The browser tab renewal is invalid.", nil)
 		return
 	}
-	launcher.renewTab(grant.clientID, document.Tab, document.Load)
+	if _, admitted := launcher.admitBrowserTab(grant, document.Tab, document.Load, false); !admitted {
+		writeConfigError(writer, http.StatusUnauthorized, "unauthenticated", "This browser is not trusted for this project. Pair it again from the project address.", nil)
+		return
+	}
 	writeBrowserJSON(writer, map[string]int64{"renew_after_ms": (launcher.options.TabLease / 6).Milliseconds()})
 }
 
@@ -669,12 +690,12 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	}
 	request.URL.RawQuery = withoutTabQuery(request.URL.Query()).Encode()
 	grant.ctx = withBrowserConnection(grant.ctx, grant.clientID, tab, load)
-	launcher.renewTab(grant.clientID, tab, load)
-	if isSSE {
-		var releaseTab func()
-		grant.ctx, releaseTab = launcher.claimTabStream(grant.ctx, grant.clientID, tab, load)
-		defer releaseTab()
+	releaseTab, admitted := launcher.admitBrowserTab(grant, tab, load, isSSE)
+	if !admitted {
+		writeConfigError(writer, http.StatusUnauthorized, "unauthenticated", "This browser is not trusted for this project. Pair it again from the project address.", nil)
+		return
 	}
+	defer releaseTab()
 	// Multipart messages stream to core, which owns configured file/count
 	// limits. Applying the JSON cap here would silently lower those limits.
 	mediaType, _, _ := mime.ParseMediaType(request.Header.Get("Content-Type"))
