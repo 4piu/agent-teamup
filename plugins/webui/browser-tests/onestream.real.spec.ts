@@ -54,17 +54,29 @@ test('ONESTREAM A-1 four real desktop tabs receive; fifth waits and takes a rele
 
 test('ONESTREAM A-2 real activity pulses stop after the final 180 s lease',async({page,room},info)=>{
  test.skip(info.project.name!=='desktop','one real lease timing proof');test.setTimeout(270000);
- const pulses:number[]=[];const proxy=await room.protocolMismatchLauncher(false,async(request)=>{if(request.method==='POST'&&request.url==='/v1/activity')pulses.push(Date.now());return false;});
+ const pulses:number[]=[];const admissions:{at:number,before:string|null,after?:string|null,status?:number,error?:string}[]=[];
+ const lastUse=()=>JSON.parse(room.teamup('server','status','--json')).last_use_at as string|null;
+ const proxy=await room.protocolMismatchLauncher(false,async(request,response)=>{
+  if(request.method==='POST'&&request.url==='/v1/activity'){
+   const at=Date.now();pulses.push(at);const sample:{at:number,before:string|null,after?:string|null,status?:number,error?:string}={at,before:lastUse()};admissions.push(sample);
+   // Observe after the real upstream response, without consuming a use intent.
+   response.once('finish',()=>{try{sample.status=response.statusCode;sample.after=lastUse();}catch(error){sample.error=String(error);}});
+  }
+  return false;
+ });
  try{
   const start=Date.now();await pairFromTerminal(page,proxy.launchURL,proxy.output,'ONESTREAM activity');await ready(page);const opened=Date.now();
   await delay(60000);const closed=Date.now();await page.close();
   const live=pulses.filter(t=>t>=opened&&t<=closed);expect(live.length,'activity at once and every ~3.3 s for a real minute').toBeGreaterThanOrEqual(17);
   expect(pulses[0]-start,'initial use begins during activation').toBeLessThan(10000);
   const gaps=live.slice(1).map((t,i)=>t-live[i]);for(const gap of gaps){expect(gap).toBeGreaterThan(2500);expect(gap).toBeLessThan(4500);}
+  const liveAdmissions=admissions.filter(sample=>sample.at>=opened&&sample.at<=closed);
+  expect(liveAdmissions.length).toBe(live.length);
+  for(const sample of liveAdmissions){expect(sample.error).toBeUndefined();expect(sample.status).toBe(204);expect(sample.after,'each real pulse advances the room last use').toBeTruthy();expect(sample.after! > (sample.before??''),'successful use-and-wake admission: '+JSON.stringify(sample)).toBe(true);}
   // Observe beyond one complete pulse interval after the maximum lease bound.
   await delay(185000);const late=pulses.filter(t=>t>=closed+180000);expect(late,'no use/wake after the last lease can remain live').toEqual([]);
-  await record(info,'real-lease-pulses',{start,opened,closed,pulses,gaps,observedUntil:Date.now()});
- }finally{writeFileSync(join(room.evidence,'activity.json'),JSON.stringify({pulses,observedUntil:Date.now()}));await proxy.close();}
+  await record(info,'real-lease-pulses',{start,opened,closed,pulses,gaps,admissions,observedUntil:Date.now()});
+ }finally{writeFileSync(join(room.evidence,'activity.json'),JSON.stringify({pulses,admissions,observedUntil:Date.now()}));await proxy.close();}
 });
 
 test('ONESTREAM A-3 real external revoke denies the open tab within one second',async({page,browser,room},info)=>{
