@@ -293,6 +293,9 @@ func TestBDA1BigDeleteDoesNotStopTheRoom(t *testing.T) {
 			mu.Unlock()
 		}
 	}()
+	var once sync.Once
+	stopClient := func() { once.Do(func() { close(stop); wg.Wait() }) }
+	defer stopClient() // also when the test ends early: the client must not outlive it
 	time.Sleep(3 * time.Second) // a baseline before the delete
 	res, answered := r.delete(t)
 	t.Logf("A-1: the delete answered %d in %s", res.Status, answered.Round(time.Millisecond))
@@ -306,8 +309,7 @@ func TestBDA1BigDeleteDoesNotStopTheRoom(t *testing.T) {
 	purged := r.waitPurged(t, deleteAt, 10*time.Minute)
 	endAt := time.Now()
 	time.Sleep(2 * time.Second)
-	close(stop)
-	wg.Wait()
+	stopClient()
 	t.Logf("A-1: the purge finished %s after the delete", purged.Round(time.Millisecond))
 
 	mu.Lock()
