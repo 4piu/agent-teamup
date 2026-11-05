@@ -4,7 +4,8 @@
 mail and reply quotes (each desktop/phone), failed cross-channel open then
 Retry, source failure visible and current window unchanged. Search/Settings
 close only after success. A-4c uses the existing JUMPTO A-3 centre tolerance.
-A-4b's 4px centre assertion is unchanged pending Alice's ruling. The phone
+Alice's b554491 ruling defines centring in A-4b/A-4c as wholly inside
+#message-scroller, with centre delta at most 25% of its height. The phone
 held-paging method closes Channels before Jump to latest. The expanded
 exact selection is 14 prior failed keys + A-4b (2) + A-4c (8) = 24; parallel
 shards have separate ports/homes/output and retry zero, shared mutable mock

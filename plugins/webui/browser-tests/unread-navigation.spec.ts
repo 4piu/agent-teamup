@@ -310,7 +310,11 @@ test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repea
   await expect(article(page, target)).toBeFocused();
   await expect(article(page, target)).toBeInViewport();
   const box = (await article(page, target).boundingBox())!, viewport = (await page.locator("#message-scroller").boundingBox())!;
-  expect(Math.abs(box.y + box.height / 2 - viewport.y - viewport.height / 2)).toBeLessThan(4);
+  expect(box.x).toBeGreaterThanOrEqual(viewport.x);
+  expect(box.y).toBeGreaterThanOrEqual(viewport.y);
+  expect(box.x + box.width).toBeLessThanOrEqual(viewport.x + viewport.width);
+  expect(box.y + box.height).toBeLessThanOrEqual(viewport.y + viewport.height);
+  expect(Math.abs(box.y + box.height / 2 - viewport.y - viewport.height / 2)).toBeLessThanOrEqual(viewport.height * .25);
   expect({targetReads, olderReads, newerReads}).toEqual({targetReads: 2, olderReads: 2, newerReads: 2});
   await expect(error).toHaveCount(0); await expect(retry).toHaveCount(0);
 });

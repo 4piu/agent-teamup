@@ -100,13 +100,14 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote"] as 
     if (overlay) await expect(overlay).toHaveCount(0);
     await expect(row(page, targetID).locator("article")).toBeFocused();
     await expect(row(page, targetID).locator("article")).toBeInViewport();
-    // Existing JUMPTO A-3 centre method; padding keeps the row clear of controls.
+    // JUMPTO acceptance definition, dev-notes b554491.
     const geometry = await page.evaluate(id => {
       const target = document.querySelector(`[data-message-id="${id}"]`)!.getBoundingClientRect();
       const view = document.querySelector("#message-scroller")!.getBoundingClientRect();
-      return {delta: Math.abs(target.top + target.height / 2 - view.top - view.height / 2), height: view.height};
+      return {inside: target.left >= view.left && target.top >= view.top && target.right <= view.right && target.bottom <= view.bottom, delta: Math.abs(target.top + target.height / 2 - view.top - view.height / 2), height: view.height};
     }, targetID);
-    expect(geometry.delta).toBeLessThan(geometry.height * .25);
+    expect(geometry.inside).toBe(true);
+    expect(geometry.delta).toBeLessThanOrEqual(geometry.height * .25);
     expect({olderReads, newerReads}).toEqual({olderReads: 2, newerReads: 2});
     expect(targetReads).toBeGreaterThan(firstTargetReads);
   });
