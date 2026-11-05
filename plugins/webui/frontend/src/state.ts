@@ -872,7 +872,9 @@ export class RoomController {
             read_state: mergeReadState(current.read_state, message.read_state), reactions: newerReactions(current.reactions, message.reactions)} : message;
         });
         const messages = newer.length > 0 ? mergeMessages(newer, fromHistory) : fromHistory;
-        this.patch({snapshot, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...history, messages, messageChange: this.messageChange(reason)});
+        this.patch({snapshot, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...history, messages, messageChange: this.messageChange(reason),
+          // A reconnect's For you / Mentions read follows the window: it must see the sequence this snapshot reached.
+          ...(this.listsStale ? {personalRefreshRevision: (this.state.personalRefreshRevision ?? 0) + 1} : {})});
       } else {
         this.durableCursor = snapshot.through_sequence;
         this.patch({snapshot, live: snapshot.live, personalRefreshRevision:(this.state.personalRefreshRevision??0)+1, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), messageChange: this.messageChange(reason)});
@@ -1086,7 +1088,7 @@ export class RoomController {
       }
       opened = true;
       this.retry = 0;
-      this.patch({connection: "connected", error: undefined,...(refreshPersonal?{personalRefreshRevision:(this.state.personalRefreshRevision??0)+1}:{})});
+      this.patch({connection: "connected", error: undefined,...(refreshPersonal&&!reconnected?{personalRefreshRevision:(this.state.personalRefreshRevision??0)+1}:{})});
       void this.resendReadMarks();
       // Every reconnect is one window refresh, whatever the replay holds; what the stream replays meanwhile is absorbed by it (P-1).
       if (reconnected) this.startRecoveryRefresh(generation, true);

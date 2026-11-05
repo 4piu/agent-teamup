@@ -2320,8 +2320,7 @@ it("PS-7 distinguishes ordinary snapshots from stream reconnect and room resync"
   expect(revision()).toBe(1);
   const old=t.sources[0];old.onerror?.();
   const retry=t.timers.findIndex(timer=>!timer.cancelled&&timer.delay===250);expect(retry).toBeGreaterThanOrEqual(0);
-  t.runTimer(retry);const resumed=t.sources.at(-1)!;resumed.onopen?.();
-  expect(revision()).toBe(2);resumed.onopen?.();expect(revision()).toBe(2);
+  t.runTimer(retry);const resumed=t.sources.at(-1)!;t.responses=[snapshot(2),page(1)];resumed.onopen?.();await settle();expect(revision()).toBe(2);resumed.onopen?.();expect(revision()).toBe(2);
   t.responses=[snapshot(3),page(3)];resumed.emit("live.snapshot",{...live(),cursor_reset:true,cursor:3});await settle();
   expect(revision()).toBe(3);c.stop();
 });

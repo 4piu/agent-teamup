@@ -397,3 +397,24 @@ describe("review delta findings", () => {
     controller.stop();
   });
 });
+
+describe("For you after a reconnect", () => {
+  it("re-queries personal lists only once the recovery window has reached the new sequence", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 200)});
+    const revisions: Array<[number | undefined, number]> = [];
+    controller.subscribe(state => revisions.push([state.personalRefreshRevision, state.snapshot?.through_sequence ?? 0]));
+    room.sources.at(-1)!.onerror?.();
+    room.channels.set(channelA, range(1, 201));
+    room.runTimers();
+    await settle();
+    room.sources.at(-1)!.onopen?.();
+    room.emit("live.snapshot", {members: [], runtime: {state: "ready"}});
+    room.runTimers();
+    await settle(100);
+    const before = revisions[0]?.[0] ?? 0;
+    const bumps = revisions.filter(([revision]) => (revision ?? 0) > before);
+    expect(bumps.length).toBeGreaterThan(0);
+    expect(bumps[0][1]).toBe(201);
+    controller.stop();
+  });
+});
