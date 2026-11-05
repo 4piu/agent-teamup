@@ -264,3 +264,12 @@ export function keepRevealed(article: HTMLElement, scroller: HTMLElement, curren
   });
   step();
 }
+
+/**
+ * KEEPFOCUS K-1: whether the Jump to latest button is drawn. It follows the
+ * show condition (MB-10), except that it never leaves while it has keyboard
+ * focus; it leaves once focus moves off it.
+ */
+export function jumpToLatestShown(conditionHolds: boolean, focused: boolean): boolean {
+  return conditionHolds || focused;
+}

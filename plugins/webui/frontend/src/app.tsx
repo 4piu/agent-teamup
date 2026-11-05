@@ -1,6 +1,6 @@
 import {RecipientPicker} from "./recipient-picker";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {keepRevealed, useConversationScroll} from "./conversation-scroll";
+import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField, usePriorityDelays} from "./priority-field";
@@ -564,6 +564,9 @@ export function App({controller, browserAccess}: AppProps) {
     owner:snapshot?.caller.role==="operator",showReceipts:receiptDisplay.show,hideOwn:receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked}),
     [memberByID,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,receiptDisplay.show,receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked]);
   const newMessageCount=room.hasNewer?(room.newerCount??0):scroll.unseen;
+  // KEEPFOCUS K-1: Jump to latest stays while it has keyboard focus, so reaching the bottom never drops focus to the page.
+  const [latestFocused,setLatestFocused]=useState(false);
+  const latestWanted=!scroll.atBottom||Boolean(room.hasNewer);
   return <AvatarContext.Provider value={avatars}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
@@ -715,10 +718,10 @@ export function App({controller, browserAccess}: AppProps) {
       </section>
       {/* Shown whenever the reader is above the latest message, with the
           count of new ones that arrived meanwhile. */}
-      {(!scroll.atBottom || room.hasNewer) && <IconButton className="new-messages" icon="down" onClick={() => { messageNavigation.current++; controller.clearUnreadEntry();
+      {jumpToLatestShown(latestWanted, latestFocused) && <IconButton className="new-messages" icon="down" onFocus={() => setLatestFocused(true)} onBlur={() => setLatestFocused(false)} onClick={() => { messageNavigation.current++; controller.clearUnreadEntry();
           if(room.hasNewer)void controller.jumpToLatest().then(()=>scroll.jumpToLatest());else scroll.jumpToLatest(); }}
-        label={newMessageCount > 0 ? `Jump to latest: ${newMessageCount} new ${newMessageCount === 1 ? "message" : "messages"}` : "Jump to latest"}
-        text={newMessageCount > 0 ? `${newMessageCount} new` : undefined} />}
+        label={latestWanted && newMessageCount > 0 ? `Jump to latest: ${newMessageCount} new ${newMessageCount === 1 ? "message" : "messages"}` : "Jump to latest"}
+        text={latestWanted && newMessageCount > 0 ? `${newMessageCount} new` : undefined} />}
       </div>
       <p className="visually-hidden" role="status" aria-live="polite">{scroll.announcement}</p>
 
