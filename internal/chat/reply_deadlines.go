@@ -96,6 +96,11 @@ func deadlineReason(recipient Member) string {
 				reason = *recipient.Worker.Reason
 			}
 			return "needs attention: " + reason
+		case "limited":
+			if recipient.Worker.ResumesAt != nil {
+				return "limit reached, resumes " + recipient.Worker.ResumesAt.UTC().Format(time.RFC3339)
+			}
+			return "limit reached"
 		case "stopped":
 			return "stopped"
 		}

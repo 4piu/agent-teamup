@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // HostCommand is the normative P6-1 host command, not a service operation.
@@ -32,26 +33,34 @@ type WorkerContext struct {
 	WindowTokens *int64 `json:"window_tokens"`
 }
 
-type WorkerQuota struct {
-	Account string `json:"account"`
-	Figure  string `json:"figure"`
-	AsOf    string `json:"as_of"`
+type RuntimeLimitWindow struct {
+	BucketID      string     `json:"bucket_id"`
+	BucketLabel   *string    `json:"bucket_label"`
+	Slot          string     `json:"slot"`
+	Kind          string     `json:"kind"`
+	WindowMinutes int        `json:"window_minutes"`
+	UsedPercent   float64    `json:"used_percent"`
+	ResetsAt      *time.Time `json:"resets_at"`
+	ObservedAt    time.Time  `json:"observed_at"`
+	Source        string     `json:"source"`
+	Historical    bool       `json:"historical"`
 }
 
 // Nullable fields are required on the wire; only rebind may be omitted. Reason
 // is the R-23/R-25 display text, rather than an adapter classification code.
 type WorkerReport struct {
-	Autocompact     any            `json:"autocompact"`
-	Adapter         string         `json:"adapter"`
-	State           string         `json:"state"`
-	SubState        *string        `json:"sub_state"`
-	Reason          *string        `json:"reason"`
-	Model           *string        `json:"model"`
-	Effort          *string        `json:"effort"`
-	Context         *WorkerContext `json:"context"`
-	Quota           []WorkerQuota  `json:"quota"`
-	RecoveringSince *string        `json:"recovering_since"`
-	Rebind          *WorkerRebind  `json:"rebind,omitempty"`
+	Autocompact     any                  `json:"autocompact"`
+	Adapter         string               `json:"adapter"`
+	State           string               `json:"state"`
+	SubState        *string              `json:"sub_state"`
+	Reason          *string              `json:"reason"`
+	Model           *string              `json:"model"`
+	Effort          *string              `json:"effort"`
+	Context         *WorkerContext       `json:"context"`
+	Limits          []RuntimeLimitWindow `json:"limits"`
+	ResumesAt       *string              `json:"resumes_at"`
+	RecoveringSince *string              `json:"recovering_since"`
+	Rebind          *WorkerRebind        `json:"rebind,omitempty"`
 }
 
 type WorkerModelChoice struct {

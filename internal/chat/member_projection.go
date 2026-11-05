@@ -61,6 +61,6 @@ func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, 
 	if err := database.QueryRowContext(ctx, `SELECT mail_paused, control_mode FROM agent_members WHERE member_id=?`, member.ID).Scan(&member.MailPaused, &member.ControlMode); err != nil {
 		return fmt.Errorf("project member delivery state: %w", err)
 	}
-	member.Worker, err = projectWorker(ctx, database, member.ID)
+	member.Worker, err = projectWorker(ctx, database, member.ID, r.now())
 	return err
 }

@@ -24,7 +24,7 @@ func sampleWorker() WorkerRecord {
 	return WorkerRecord{MemberID: "member", Adapter: "claude-stream-json", Folder: "/project", TemplateID: "template", TemplateJSON: []byte(`{}`), RunSwitch: "stopped", State: "stopped", CreatedAtUS: 1, UpdatedAtUS: 1}
 }
 func TestHostStoreRejectsUnsupportedShapeWithoutMutation(t *testing.T) {
-	for _, setup := range []string{`CREATE TABLE old_bindings(id TEXT)`, `CREATE TABLE meta(id INTEGER)`, hostDDL + `; INSERT INTO meta VALUES(1,2,'another-room','host',1)`} {
+	for _, setup := range []string{`CREATE TABLE old_bindings(id TEXT)`, `CREATE TABLE meta(id INTEGER)`, hostDDL + `; INSERT INTO meta VALUES(1,3,'another-room','host',1)`} {
 		path := filepath.Join(t.TempDir(), "host.sqlite3")
 		db, err := sql.Open("sqlite", path)
 		if err != nil {

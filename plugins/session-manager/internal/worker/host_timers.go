@@ -33,7 +33,12 @@ func (a *Actor) alarm(t *actorAlarm, at time.Time) {
 	t.fire, t.stop = a.options.Timer(at.Sub(a.options.Now()))
 	t.at = at
 }
-func (a *Actor) cancelTimers() { a.joinAlarm.clear(); a.recoveryAlarm.clear(); a.warningAlarm.clear() }
+func (a *Actor) cancelTimers() {
+	a.joinAlarm.clear()
+	a.recoveryAlarm.clear()
+	a.warningAlarm.clear()
+	a.limitAlarm.clear()
+}
 
 // The native dependency must honor this context. Native Launch does not use
 // CommandContext: expiry of the start bound must not kill a successful launch.
@@ -90,6 +95,9 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 func (a *Actor) joinFailed(ctx context.Context) error {
 	if a.worker.LaunchNonce == nil || a.joined || a.worker.RunSwitch != "run" {
 		return nil
+	}
+	if a.worker.State == "limited" && a.limitJoining {
+		return a.failLimitResume(ctx, plainError(joinFailureText(a.joinBound)))
 	}
 	if err := a.app.Stop(ctx, a.subject()); err != nil {
 		return err
@@ -164,6 +172,34 @@ func (a *Actor) refreshTimers(ctx context.Context) error {
 		return err
 	}
 	w := a.worker
+	if w.State == "limited" {
+		a.recoveryAlarm.clear()
+		a.warningAlarm.clear()
+		if !a.limitFailureSince.IsZero() {
+			threshold := a.options.RecoveryWarning()
+			warning := recoveryWarning("recovering", a.options.AppName, a.limitFailureSince, a.options.Now(), threshold)
+			if warning != "" && value(w.Reason) != warning {
+				next := cloneWorker(w)
+				next.Reason = &warning
+				if err := a.write(ctx, next, a.operation); err != nil {
+					return err
+				}
+			} else if warning == "" {
+				a.alarm(&a.warningAlarm, a.limitFailureSince.Add(threshold).Add(time.Nanosecond))
+			}
+		}
+		a.cycleSinceUS = nil
+		if w.ResumesAtUS == nil {
+			return errors.New("limited worker has no resume time")
+		}
+		if !a.limitJoining && (a.operation == nil || a.operation.Kind == "start" && a.limitRetryWaiting) {
+			a.alarm(&a.limitAlarm, time.UnixMicro(*w.ResumesAtUS))
+		} else {
+			a.limitAlarm.clear()
+		}
+		return nil
+	}
+	a.limitAlarm.clear()
 	if w.RunSwitch != "run" || w.State == "stopped" || w.State == "needs_you" || w.State == "removed" {
 		a.cancelTimers()
 		a.cycleSinceUS = nil

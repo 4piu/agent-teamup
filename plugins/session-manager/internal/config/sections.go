@@ -22,6 +22,7 @@ func (d Document) RestartDefault() string {
 }
 
 type pluginSection struct {
+	LimitRetryIntervalMs *int           `json:"limit_retry_interval_ms"`
 	RecoveryWarningMs    *int           `json:"recovery_warning_ms"`
 	WorkerStartTimeoutMs *int           `json:"worker_start_timeout_ms"`
 	CandidateRefreshMs   *int           `json:"candidate_refresh_ms"`
@@ -68,6 +69,7 @@ func (document Document) WithSections(templates, plugin json.RawMessage) (Docume
 	}
 	result := document
 	result.RecoveryWarningMs = section.RecoveryWarningMs
+	result.LimitRetryIntervalMs = section.LimitRetryIntervalMs
 	result.WorkerStartTimeoutMs = section.WorkerStartTimeoutMs
 	result.CandidateRefreshMs = section.CandidateRefreshMs
 	result.MaxCandidatesSetting = section.MaxCandidates

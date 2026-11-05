@@ -86,6 +86,7 @@ func NewHost(ctx context.Context, s *HostStore, room HostConnection, makeActor f
 		}
 		h.registryMu.Lock()
 		h.actors[w.MemberID] = a
+		h.registerAccountResume(ctx, a, w.MemberID, w.Adapter)
 		h.registryMu.Unlock()
 	}
 	return h, nil
@@ -124,6 +125,7 @@ func (h *Host) Dispatch(ctx context.Context, c teamup.HostCommand) error {
 		}
 		h.registryMu.Lock()
 		h.actors[w.MemberID] = a
+		h.registerAccountResume(ctx, a, w.MemberID, w.Adapter)
 		h.registryMu.Unlock()
 		if report, ok := h.capabilities[w.Adapter]; ok {
 			receipt, err := a.post(ctx, ActorEvent{CapabilityReport: &report})
@@ -375,4 +377,18 @@ func (a *Actor) post(ctx context.Context, event ActorEvent) (<-chan actorReply, 
 	a.inboxMu.Unlock()
 	a.signalInput()
 	return receipt, nil
+}
+
+// Successful turns notify peers through their mailboxes, without waiting on
+// another actor from inside the source actor's serialized event handler.
+func (h *Host) registerAccountResume(ctx context.Context, a *Actor, member, app string) {
+	_, _ = a.post(ctx, ActorEvent{accountFree: func() {
+		h.registryMu.RLock()
+		defer h.registryMu.RUnlock()
+		for id, peer := range h.actors {
+			if id != member && peer.app.ID() == app {
+				_, _ = peer.post(context.Background(), ActorEvent{LimitResume: true})
+			}
+		}
+	}})
 }

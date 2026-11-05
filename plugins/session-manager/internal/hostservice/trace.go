@@ -1,6 +1,7 @@
 package hostservice
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -135,4 +136,18 @@ func (t *deliveryTrace) settleLocked(member, key string, l *landing, s settlemen
 		return
 	}
 	t.line(member, "land_dropped %s: %s", l.batch, logrotate.TraceText(s.reason))
+}
+
+func (t *deliveryTrace) limited(member, request string, frames []json.RawMessage) {
+	// JSON encoding keeps frame bytes recoverable and each trace record on one
+	// line, including a native frame containing escaped control characters.
+	for _, frame := range frames {
+		raw, err := json.Marshal(struct {
+			Request string `json:"request_id"`
+			Frame   string `json:"frame"`
+		}{request, string(frame)})
+		if err == nil {
+			t.line(member, "limited_turn %s", raw)
+		}
+	}
 }

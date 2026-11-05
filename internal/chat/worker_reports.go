@@ -47,48 +47,58 @@ type WorkerContext struct {
 	WindowTokens *int64 `json:"window_tokens"`
 }
 
-type WorkerQuota struct {
-	Account string    `json:"account"`
-	Figure  string    `json:"figure"`
-	AsOf    time.Time `json:"as_of"`
+type RuntimeLimitWindow struct {
+	BucketID      string     `json:"bucket_id"`
+	BucketLabel   *string    `json:"bucket_label"`
+	Slot          string     `json:"slot"`
+	Kind          string     `json:"kind"`
+	WindowMinutes int        `json:"window_minutes"`
+	UsedPercent   float64    `json:"used_percent"`
+	ResetsAt      *time.Time `json:"resets_at"`
+	ObservedAt    time.Time  `json:"observed_at"`
+	Source        string     `json:"source"`
+	Historical    bool       `json:"historical"`
 }
 
 type WorkerReport struct {
-	Autocompact     any            `json:"autocompact"`
-	Adapter         string         `json:"adapter"`
-	State           string         `json:"state"`
-	SubState        *string        `json:"sub_state"`
-	Reason          *string        `json:"reason"`
-	Model           *string        `json:"model"`
-	Effort          *string        `json:"effort"`
-	Context         *WorkerContext `json:"context"`
-	Quota           []WorkerQuota  `json:"quota"`
-	RecoveringSince *time.Time     `json:"recovering_since"`
-	Rebind          *WorkerRebind  `json:"rebind,omitempty"`
+	Autocompact     any                  `json:"autocompact"`
+	Adapter         string               `json:"adapter"`
+	State           string               `json:"state"`
+	SubState        *string              `json:"sub_state"`
+	Reason          *string              `json:"reason"`
+	Model           *string              `json:"model"`
+	Effort          *string              `json:"effort"`
+	Context         *WorkerContext       `json:"context"`
+	Limits          []RuntimeLimitWindow `json:"limits"`
+	ResumesAt       *time.Time           `json:"resumes_at"`
+	RecoveringSince *time.Time           `json:"recovering_since"`
+	Rebind          *WorkerRebind        `json:"rebind,omitempty"`
 }
 
 // Worker is the display-only projection of the latest accepted report.
 type Worker struct {
-	Autocompact any            `json:"autocompact"`
-	Adapter     string         `json:"adapter"`
-	State       string         `json:"state"`
-	SubState    *string        `json:"sub_state"`
-	Reason      *string        `json:"reason"`
-	HostID      string         `json:"host_id"`
-	Model       *string        `json:"model"`
-	Effort      *string        `json:"effort"`
-	Context     *WorkerContext `json:"context"`
-	Quota       []WorkerQuota  `json:"quota"`
-	ReportedAt  time.Time      `json:"reported_at"`
+	Autocompact any                  `json:"autocompact"`
+	Adapter     string               `json:"adapter"`
+	State       string               `json:"state"`
+	SubState    *string              `json:"sub_state"`
+	Reason      *string              `json:"reason"`
+	HostID      string               `json:"host_id"`
+	Model       *string              `json:"model"`
+	Effort      *string              `json:"effort"`
+	Context     *WorkerContext       `json:"context"`
+	Limits      []RuntimeLimitWindow `json:"limits"`
+	ResumesAt   *time.Time           `json:"resumes_at"`
+	ReportedAt  time.Time            `json:"reported_at"`
 }
 
 type workerReportDetail struct {
-	Autocompact     any            `json:"autocompact"`
-	Model           *string        `json:"model"`
-	Effort          *string        `json:"effort"`
-	Context         *WorkerContext `json:"context"`
-	Quota           []WorkerQuota  `json:"quota"`
-	RecoveringSince *time.Time     `json:"recovering_since"`
+	Autocompact     any                  `json:"autocompact"`
+	Model           *string              `json:"model"`
+	Effort          *string              `json:"effort"`
+	Context         *WorkerContext       `json:"context"`
+	Limits          []RuntimeLimitWindow `json:"limits"`
+	ResumesAt       *time.Time           `json:"resumes_at"`
+	RecoveringSince *time.Time           `json:"recovering_since"`
 }
 
 type WorkerModelChoice struct {
@@ -217,24 +227,25 @@ func canonicalHostReport(report CapabilityReport) string {
 }
 
 // workerReportKey is the part of a report that makes a new worker.state hint
-// (room.md R-1): state, sub-state, reason, model, effort and the set of quota
-// (account, figure) pairs. A new as_of, context or adapter alone is not in it.
+// (room.md R-1): state, sub-state, reason, model, effort and the set of
+// usage windows and resume time. Observation time, context and adapter alone do not change it.
 // Reports are compared by this opaque key, so the diff never reads a worker's
 // state as a decision of its own.
-func workerReportKey(state string, subState, reason, model, effort *string, quota []WorkerQuota) string {
+func workerReportKey(state string, subState, reason, model, effort *string, limits []RuntimeLimitWindow, resumesAt *time.Time) string {
 	optional := func(value *string) string {
 		if value == nil {
 			return "-"
 		}
 		return "+" + *value
 	}
-	pairs := make([]string, 0, len(quota))
-	for _, q := range quota {
-		pairs = append(pairs, q.Account+"\x00"+q.Figure)
+	pairs := make([]string, 0, len(limits))
+	for _, q := range limits {
+		raw, _ := json.Marshal([]any{q.BucketID, q.Slot, q.Kind, q.WindowMinutes, q.UsedPercent, q.ResetsAt})
+		pairs = append(pairs, string(raw))
 	}
 	sort.Strings(pairs)
 	pairs = slices.Compact(pairs)
-	key, err := json.Marshal([]any{state, optional(subState), optional(reason), optional(model), optional(effort), pairs})
+	key, err := json.Marshal([]any{state, optional(subState), optional(reason), optional(model), optional(effort), resumesAt, pairs})
 	if err != nil {
 		return ""
 	}
@@ -250,11 +261,11 @@ func workerReportIsNew(stored *Worker, report WorkerReport) bool {
 }
 
 func storedWorkerKey(w *Worker) string {
-	return workerReportKey(w.State, w.SubState, w.Reason, w.Model, w.Effort, w.Quota)
+	return workerReportKey(w.State, w.SubState, w.Reason, w.Model, w.Effort, w.Limits, w.ResumesAt)
 }
 
 func incomingWorkerKey(r WorkerReport) string {
-	return workerReportKey(r.State, r.SubState, r.Reason, r.Model, r.Effort, r.Quota)
+	return workerReportKey(r.State, r.SubState, r.Reason, r.Model, r.Effort, r.Limits, r.ResumesAt)
 }
 
 // HostReports reads reports only for the host directory snapshot supplied by
@@ -325,11 +336,11 @@ func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host Host
 				return err
 			}
 		}
-		stored, err := projectWorker(ctx, tx, memberID)
+		stored, err := projectWorker(ctx, tx, memberID, r.now())
 		if err != nil {
 			return err
 		}
-		detail, err := json.Marshal(workerReportDetail{report.Autocompact, report.Model, report.Effort, report.Context, report.Quota, report.RecoveringSince})
+		detail, err := json.Marshal(workerReportDetail{report.Autocompact, report.Model, report.Effort, report.Context, report.Limits, report.ResumesAt, report.RecoveringSince})
 		if err != nil {
 			return err
 		}
@@ -399,7 +410,7 @@ func rebindWorkerSubjectTx(ctx context.Context, tx *sql.Tx, memberID string, reb
 	return nil
 }
 
-func projectWorker(ctx context.Context, database queryer, memberID string) (*Worker, error) {
+func projectWorker(ctx context.Context, database queryer, memberID string, now time.Time) (*Worker, error) {
 	var worker Worker
 	var data []byte
 	var reported int64
@@ -415,7 +426,13 @@ func projectWorker(ctx context.Context, database queryer, memberID string) (*Wor
 	if err := json.Unmarshal(data, &detail); err != nil {
 		return nil, fmt.Errorf("decode worker report: %w", err)
 	}
-	worker.Model, worker.Effort, worker.Quota = detail.Model, detail.Effort, detail.Quota
+	worker.Model, worker.Effort, worker.Limits, worker.ResumesAt = detail.Model, detail.Effort, detail.Limits, detail.ResumesAt
+	if worker.Limits == nil {
+		worker.Limits = []RuntimeLimitWindow{}
+	}
+	for i := range worker.Limits {
+		worker.Limits[i].Historical = now.Sub(worker.Limits[i].ObservedAt) > 15*time.Minute
+	}
 	worker.Context = detail.Context
 	worker.Autocompact = detail.Autocompact
 	worker.ReportedAt = time.UnixMicro(reported).UTC()

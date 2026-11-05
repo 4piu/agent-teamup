@@ -19,15 +19,19 @@ type HostRoom interface {
 
 func (a *Actor) workerReport() teamup.WorkerReport {
 	w := a.worker
-	r := teamup.WorkerReport{Adapter: w.Adapter, State: w.State, SubState: w.SubState, Reason: w.Reason, Model: w.Model, Effort: w.Effort, Context: a.observedContext, Quota: a.quota}
+	r := teamup.WorkerReport{Adapter: w.Adapter, State: w.State, SubState: w.SubState, Reason: w.Reason, Model: w.Model, Effort: w.Effort, Context: a.observedContext, Limits: append([]teamup.RuntimeLimitWindow{}, a.limits...)}
 	if w.LaunchNonce != nil {
 		r.Autocompact = "auto"
 		if w.LaunchAutocompact != nil {
 			r.Autocompact = *w.LaunchAutocompact
 		}
 	}
-	if r.Quota == nil {
-		r.Quota = []teamup.WorkerQuota{}
+	for i := range r.Limits {
+		r.Limits[i].Historical = a.options.Now().Sub(r.Limits[i].ObservedAt) > 15*time.Minute
+	}
+	if w.ResumesAtUS != nil {
+		t := time.UnixMicro(*w.ResumesAtUS).UTC().Format(time.RFC3339Nano)
+		r.ResumesAt = &t
 	}
 	if w.RecoveringSinceUS != nil {
 		s := time.UnixMicro(*w.RecoveringSinceUS).UTC().Format(time.RFC3339Nano)

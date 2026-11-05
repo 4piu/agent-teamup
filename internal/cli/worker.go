@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -174,6 +175,7 @@ type workerMember struct {
 		Status string `json:"status"`
 	} `json:"activity"`
 	Worker *struct {
+		Limits   []any   `json:"limits"`
 		State    string  `json:"state"`
 		SubState *string `json:"sub_state"`
 		HostID   string  `json:"host_id"`
@@ -290,9 +292,13 @@ func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle stri
 				continue
 			}
 			host, model := "—", "—"
+			limits := ""
 			badge := ""
 			if m.Worker != nil {
-				badge = map[string]string{"starting": "Starting", "running": "Idle", "recovering": "Recovering", "stopped": "Stopped", "needs_you": "Needs you"}[m.Worker.State]
+				if len(m.Worker.Limits) > 0 {
+					limits = RuntimeLimitsCell(m.Worker.Limits, time.Now())
+				}
+				badge = map[string]string{"starting": "Starting", "running": "Idle", "recovering": "Recovering", "limited": "limited", "stopped": "Stopped", "needs_you": "Needs you"}[m.Worker.State]
 				if m.Worker.State == "running" && m.Worker.SubState != nil && *m.Worker.SubState == "busy" {
 					badge = "Working"
 				}
@@ -338,7 +344,11 @@ func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle stri
 			if m.MailPaused {
 				badge += " · mail paused"
 			}
-			if _, err = fmt.Fprintf(out, "%s  %s  %s  %s\n", m.DisplayName, badge, host, model); err != nil {
+			line := fmt.Sprintf("%s  %s  %s  %s", m.DisplayName, badge, host, model)
+			if limits != "" {
+				line += "  " + limits
+			}
+			if _, err = fmt.Fprintln(out, line); err != nil {
 				return ExitFailure, err
 			}
 		}

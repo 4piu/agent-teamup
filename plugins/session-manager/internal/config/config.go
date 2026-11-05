@@ -36,6 +36,7 @@ type Document struct {
 	CopilotBinary        string
 	ClaudeBinary         string
 	RecoveryWarningMs    *int
+	LimitRetryIntervalMs *int
 	WorkerStartTimeoutMs *int
 	CandidateRefreshMs   *int
 	MaxCandidatesSetting *int
@@ -49,6 +50,9 @@ type Profile struct {
 }
 
 func (d Document) Validate() error {
+	if _, err := d.LimitRetryInterval(); err != nil {
+		return err
+	}
 	if _, err := d.WorkerStartTimeout(); err != nil {
 		return err
 	}

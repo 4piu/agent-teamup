@@ -1,4 +1,4 @@
--- Teamup host store, schema version 2. Normative (system/host.md). Edited in place.
+-- Teamup host store, schema version 3. Normative (system/host.md). Edited in place.
 -- File: <project>/.teamup/data/host/<host_id>.sqlite3, mode 0600, one per host service.
 -- At open: if the meta row is absent and no other table exists, create this schema in one transaction.
 -- Any other shape (old tables, another schema_version, another room_id or host_id) is refused and the host
@@ -10,7 +10,7 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE meta (
   id              INTEGER PRIMARY KEY CHECK (id = 1),
-  schema_version  INTEGER NOT NULL CHECK (schema_version = 2),
+  schema_version  INTEGER NOT NULL CHECK (schema_version = 3),
   room_id         TEXT    NOT NULL,            -- prj_… of the room this store belongs to
   host_id         TEXT    NOT NULL,            -- svc_… of this host service
   created_at_us   INTEGER NOT NULL
@@ -30,16 +30,18 @@ CREATE TABLE workers (
   autocompact         INTEGER CHECK (autocompact IS NULL OR autocompact > 0),
   launch_autocompact  INTEGER CHECK (launch_autocompact IS NULL OR launch_autocompact > 0),
   run_switch          TEXT    NOT NULL CHECK (run_switch IN ('run','stopped')),
-  state               TEXT    NOT NULL CHECK (state IN ('starting','running','recovering','stopped','needs_you','removed')),
+  state               TEXT    NOT NULL CHECK (state IN ('starting','running','recovering','limited','stopped','needs_you','removed')),
   sub_state           TEXT    CHECK (sub_state IN ('idle','busy')),
   reason              TEXT,
   recovering_since_us INTEGER,
+  resumes_at_us       INTEGER,
   launch_nonce        TEXT,                                     -- 64 hex chars; NULL when no app is running (R-38)
   created_at_us       INTEGER NOT NULL,
   updated_at_us       INTEGER NOT NULL,
   CHECK ((subject_namespace IS NULL) = (subject_value IS NULL)),
   CHECK ((state = 'running') = (sub_state IS NOT NULL)),
-  CHECK ((state = 'recovering') = (recovering_since_us IS NOT NULL))
+  CHECK ((state = 'recovering') = (recovering_since_us IS NOT NULL)),
+  CHECK ((state = 'limited') = (resumes_at_us IS NOT NULL))
 );
 CREATE UNIQUE INDEX workers_subject ON workers (subject_namespace, subject_value) WHERE subject_value IS NOT NULL;
 

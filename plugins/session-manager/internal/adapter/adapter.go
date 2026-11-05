@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 type Subject struct{ Namespace, Value string }
@@ -47,12 +48,25 @@ const (
 	// Taken reports that the app took the prompt landed with RequestID into a
 	// turn (host.md §8). It never repeats for a request.
 	Taken
+	Limited
+	Limits
 )
 
 type Event struct {
 	Kind      EventKind
 	Err       error
 	RequestID string
+	ResetAt   time.Time
+	Windows   []LimitWindow
+	RawFrames []json.RawMessage
+}
+
+type LimitWindow struct {
+	BucketID, BucketLabel, Slot, Kind string
+	WindowMinutes                     int
+	UsedPercent                       float64
+	ResetsAt, ObservedAt              time.Time
+	Source                            string
 }
 
 type Class int

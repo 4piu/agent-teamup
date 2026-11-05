@@ -19,17 +19,19 @@ import (
 // ModelStep hooks support model-free tests; the actor owns every mutation
 // they return. They must not write the host store.
 type ActorOptions struct {
-	Now               func() time.Time
-	Wait              func(context.Context, time.Duration) error
-	Timer             func(time.Duration) (<-chan time.Time, func())
-	JoinTimeout       func() time.Duration
-	RecoveryWarning   func() time.Duration
-	AppName           string
-	CapabilityRefusal func(string) string
-	StartApp          func(context.Context, WorkerRecord) (string, error)
-	ModelStep         func(context.Context, string, WorkerRecord, json.RawMessage) (string, *string, error)
-	Environment       func(member, nonce string) []string
-	Log               func(string)
+	Now                func() time.Time
+	Wait               func(context.Context, time.Duration) error
+	Timer              func(time.Duration) (<-chan time.Time, func())
+	JoinTimeout        func() time.Duration
+	RecoveryWarning    func() time.Duration
+	LimitRetryInterval func() time.Duration
+	TraceLimited       func(string, []json.RawMessage)
+	AppName            string
+	CapabilityRefusal  func(string) string
+	StartApp           func(context.Context, WorkerRecord) (string, error)
+	ModelStep          func(context.Context, string, WorkerRecord, json.RawMessage) (string, *string, error)
+	Environment        func(member, nonce string) []string
+	Log                func(string)
 	// Landed reports the end of a queued landing (host.md §8): started when
 	// the app took the prompt into a turn, else dropped with the reason.
 	Landed func(requestID string, started bool, reason string)
@@ -40,13 +42,14 @@ type ActorOptions struct {
 // pending-list fetch/dispatch is serialized before another list is fetched.
 type ActorEvent struct {
 	Command                            *teamup.HostCommand
+	LimitResume                        bool
+	accountFree                        func()
 	App                                *adapter.Event
 	Connected, Heartbeat, RecoveryTick bool
 	LinkLost                           *LinkLost
 	Connector                          *ConnectorState
 	PendingList                        *PendingList
 	Context                            *teamup.WorkerContext
-	Quota                              []teamup.WorkerQuota
 	Landing                            *Landing
 	Startup                            *Startup
 	CapabilityReport                   *teamup.AdapterCapabilities
@@ -137,25 +140,30 @@ type actorInput struct {
 }
 
 type Actor struct {
-	input           chan struct{}
-	inboxMu         sync.Mutex
-	inbox           []actorInput
-	done            chan struct{}
-	cancel          context.CancelFunc
-	store           *HostStore
-	app             adapter.Adapter
-	room            HostRoom
-	options         ActorOptions
-	worker          WorkerRecord
-	operation       *operationRecord
-	queue           []teamup.HostCommand
-	joined          bool
-	joinedAt        time.Time
-	cycleSinceUS    *int64
-	lostLinkNonce   string
-	reportPending   bool
-	observedContext *teamup.WorkerContext
-	quota           []teamup.WorkerQuota
+	input             chan struct{}
+	inboxMu           sync.Mutex
+	inbox             []actorInput
+	done              chan struct{}
+	cancel            context.CancelFunc
+	store             *HostStore
+	app               adapter.Adapter
+	room              HostRoom
+	options           ActorOptions
+	worker            WorkerRecord
+	operation         *operationRecord
+	queue             []teamup.HostCommand
+	joined            bool
+	joinedAt          time.Time
+	cycleSinceUS      *int64
+	lostLinkNonce     string
+	reportPending     bool
+	observedContext   *teamup.WorkerContext
+	limits            []teamup.RuntimeLimitWindow
+	accountFree       func()
+	limitJoining      bool
+	limitRetryWaiting bool
+	limitFailureSince time.Time
+	limitAlarm        actorAlarm
 	// resuming is consumed before any new command at load; an I/O failure
 	// leaves it set so reconnect can finish resolution without a second writer.
 	resuming        bool
@@ -228,6 +236,9 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 	if options.JoinTimeout == nil {
 		options.JoinTimeout = func() time.Duration { return 120 * time.Second }
 	}
+	if options.LimitRetryInterval == nil {
+		options.LimitRetryInterval = func() time.Duration { return 30 * time.Minute }
+	}
 	if options.RecoveryWarning == nil {
 		options.RecoveryWarning = func() time.Duration { return time.Minute }
 	}
@@ -251,7 +262,7 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 		return nil, err
 	}
 	actorCtx, cancel := context.WithCancel(ctx)
-	a := &Actor{input: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel, store: s, app: app, room: room, options: options, worker: cloneWorker(w), quota: []teamup.WorkerQuota{}}
+	a := &Actor{input: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel, store: s, app: app, room: room, options: options, worker: cloneWorker(w), limits: []teamup.RuntimeLimitWindow{}}
 	if err == nil {
 		a.operation = &op
 		a.resuming = true
@@ -291,6 +302,11 @@ func cloneActorEvent(event ActorEvent) ActorEvent {
 	}
 	if event.App != nil {
 		e := *event.App
+		e.Windows = append([]adapter.LimitWindow(nil), e.Windows...)
+		e.RawFrames = make([]json.RawMessage, len(event.App.RawFrames))
+		for i, f := range event.App.RawFrames {
+			e.RawFrames[i] = append(json.RawMessage(nil), f...)
+		}
 		event.App = &e
 	}
 	if event.Context != nil {
@@ -301,7 +317,7 @@ func cloneActorEvent(event ActorEvent) ActorEvent {
 		}
 		event.Context = &c
 	}
-	event.Quota = append([]teamup.WorkerQuota(nil), event.Quota...)
+
 	return event
 }
 func (a *Actor) Handle(ctx context.Context, event ActorEvent) (ActorView, error) {
@@ -322,6 +338,25 @@ func (a *Actor) Close() { a.cancel(); <-a.done }
 func (a *Actor) run(ctx context.Context) {
 	defer close(a.done)
 	defer a.cancelTimers()
+	// A limited worker's old process died with the previous host. Clear its
+	// nonce before any reconnect or overdue alarm can try to use that process.
+	if a.worker.State == "limited" {
+		w := cloneWorker(a.worker)
+		w.LaunchNonce = nil
+		if a.operation != nil && a.operation.Kind == "start" {
+			a.limitRetryWaiting = true
+			if a.operation.Commit.State == "committed" {
+				op := cloneOperation(*a.operation)
+				op.Steps = []journalStep{{Step: "set_switch", Status: "done"}, {Step: "start_app", Status: "pending"}}
+				a.operation = &op
+			}
+		}
+		err := a.write(ctx, w, a.operation)
+		if err == nil {
+			err = a.refreshTimers(ctx)
+		}
+		a.backgroundError = errors.Join(a.backgroundError, err)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -335,6 +370,13 @@ func (a *Actor) run(ctx context.Context) {
 				continue
 			}
 			err := a.handle(ctx, ActorEvent{App: &e})
+			if err == nil {
+				err = a.refreshTimers(ctx)
+			}
+			a.backgroundError = errors.Join(a.backgroundError, err)
+		case <-a.limitAlarm.fire:
+			a.limitAlarm.clear()
+			err := a.handle(ctx, ActorEvent{LimitResume: true})
 			if err == nil {
 				err = a.refreshTimers(ctx)
 			}
@@ -391,6 +433,9 @@ func (a *Actor) run(ctx context.Context) {
 	}
 }
 func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
+	if e.accountFree != nil {
+		a.accountFree = e.accountFree
+	}
 	if err := a.finishStableRecovery(ctx); err != nil {
 		return err
 	}
@@ -415,6 +460,9 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		if e.Landing.Nonce == "" || e.Landing.Nonce != value(a.worker.LaunchNonce) {
 			return errors.New("Managed link refused: stale launch.")
 		}
+		if a.worker.State == "limited" {
+			return errors.New("The worker is not ready for mail.")
+		}
 		if err := a.app.Land(ctx, e.Landing.RequestID, e.Landing.Prompt); err != nil {
 			return err
 		}
@@ -435,6 +483,10 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 	if e.Startup != nil && a.operation == nil && !a.launched {
 		w := cloneWorker(a.worker)
 		w.LaunchNonce = nil
+		if w.State == "limited" {
+			a.joined = false
+			return a.write(ctx, w, nil)
+		}
 		if e.Startup.Purpose == "server_start" && !a.admittedSince(e.Startup.ServerStartedAtUS) {
 			switch e.Startup.RestartPolicy {
 			case "on":
@@ -479,14 +531,23 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 			}
 		}
 	}
-	if e.Context != nil || e.Quota != nil {
+	if e.Context != nil {
 		a.observedContext = e.Context
-		a.quota = e.Quota
-		if a.quota == nil {
-			a.quota = []teamup.WorkerQuota{}
-		}
 		a.report(ctx)
 	}
+	if e.LimitResume && a.worker.State == "limited" {
+		if a.operation == nil {
+			if err := a.resumeLimited(ctx); err != nil {
+				if errors.Is(err, errLimitRetry) {
+					return nil
+				}
+				return err
+			}
+		} else if a.operation.Kind == "start" {
+			a.limitRetryWaiting = false
+		}
+	}
+
 	if e.App != nil {
 		if err := a.appEvent(ctx, *e.App); err != nil {
 			return err
@@ -514,6 +575,14 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 				a.cycleSinceUS = &since
 			}
 			a.joinAlarm.clear()
+			if a.operation == nil && a.limitJoining && a.worker.State == "limited" {
+				if err := a.landLimitNote(ctx); err != nil {
+					if errors.Is(err, errLimitRetry) {
+						return nil
+					}
+					return err
+				}
+			}
 			if a.operation == nil && a.worker.RunSwitch == "run" && (a.worker.State == "starting" || a.worker.State == "recovering") {
 				w := cloneWorker(a.worker)
 				w.State = "running"
@@ -597,6 +666,9 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 	if e.Connected {
 		a.waitingConnect = false
 	}
+	if a.limitRetryWaiting && a.worker.State == "limited" {
+		return nil
+	}
 	for {
 		if a.operation == nil {
 			if len(a.queue) == 0 {
@@ -629,6 +701,10 @@ func (a *Actor) signalInput() {
 }
 func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) error {
 	w.UpdatedAtUS = a.options.Now().UTC().UnixMicro()
+	if w.State != "limited" {
+		a.limitJoining = false
+		w.ResumesAtUS = nil
+	}
 	if w.LaunchNonce == nil {
 		w.LaunchAutocompact = nil
 	} else if !reflect.DeepEqual(w.LaunchNonce, a.worker.LaunchNonce) {
@@ -674,6 +750,9 @@ func (a *Actor) leftRunningReason(state string) string {
 	return a.options.AppName + " restarted before taking the message."
 }
 func reportStateChanged(old, next WorkerRecord) bool {
+	if !reflect.DeepEqual(old.ResumesAtUS, next.ResumesAtUS) {
+		return true
+	}
 	return !reflect.DeepEqual(old.LaunchNonce, next.LaunchNonce) || !reflect.DeepEqual(old.LaunchAutocompact, next.LaunchAutocompact) || old.State != next.State || !reflect.DeepEqual(old.SubState, next.SubState) || !reflect.DeepEqual(old.Reason, next.Reason) || !reflect.DeepEqual(old.Model, next.Model) || !reflect.DeepEqual(old.Effort, next.Effort) || !reflect.DeepEqual(old.RecoveringSinceUS, next.RecoveringSinceUS)
 }
 func cloneWorker(w WorkerRecord) WorkerRecord {
@@ -695,6 +774,7 @@ func cloneWorker(w WorkerRecord) WorkerRecord {
 		x := *w.RecoveringSinceUS
 		w.RecoveringSinceUS = &x
 	}
+	w.ResumesAtUS = cloneInt64(w.ResumesAtUS)
 	w.Autocompact = cloneInt64(w.Autocompact)
 	w.LaunchAutocompact = cloneInt64(w.LaunchAutocompact)
 	w.TemplateJSON = append(json.RawMessage(nil), w.TemplateJSON...)
@@ -738,6 +818,9 @@ func (a *Actor) linkLost(ctx context.Context, nonce string) error {
 	if nonce == "" || nonce != value(a.worker.LaunchNonce) || a.lostLinkNonce == nonce {
 		return nil
 	}
+	if a.worker.State == "limited" {
+		return a.limitedProcessGone(ctx, true)
+	}
 	switch a.worker.State {
 	case "starting", "running", "recovering":
 	default:
@@ -761,6 +844,35 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 // stopLiveProcess distinguishes connector loss from a process that already
 // exited, while preserving the existing pre-join/operation/recovery rows.
 func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLiveProcess bool) error {
+	if e.Kind == adapter.Limits {
+		a.limits = limitWindows(e.Windows)
+		a.report(ctx)
+		return nil
+	}
+	if e.Kind == adapter.Limited {
+		if a.worker.State == "running" {
+			if a.options.TraceLimited != nil {
+				a.options.TraceLimited(e.RequestID, e.RawFrames)
+			}
+			return a.enterLimited(ctx, e.ResetAt)
+		}
+		return nil
+	}
+	if a.worker.State == "limited" {
+		if e.Kind == adapter.Error && a.app.Classify(e.Err) != adapter.Recoverable {
+			if err := a.app.Stop(ctx, a.subject()); err != nil {
+				return err
+			}
+			a.appEvents = nil
+			return a.loseApp(ctx, e.Err)
+		}
+		if e.Kind == adapter.Exited || e.Kind == adapter.Error {
+			return a.limitedProcessGone(ctx, e.Kind == adapter.Error || stopLiveProcess)
+		}
+		if e.Kind != adapter.Taken {
+			return nil
+		}
+	}
 	if e.Kind == adapter.Taken {
 		if a.queued[e.RequestID] {
 			delete(a.queued, e.RequestID)
@@ -788,6 +900,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		return nil
 	}
 	if e.Kind == adapter.Idle || e.Kind == adapter.Busy {
+		endedTurn := a.worker.State == "running" && value(a.worker.SubState) == "busy"
 		if a.worker.State != "running" && e.Kind != adapter.Busy {
 			return nil
 		}
@@ -800,7 +913,13 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		w.SubState = &sub
 		w.Reason = nil
 		w.RecoveringSinceUS = nil
-		return a.write(ctx, w, a.operation)
+		if err := a.write(ctx, w, a.operation); err != nil {
+			return err
+		}
+		if e.Kind == adapter.Idle && endedTurn && a.accountFree != nil {
+			a.accountFree()
+		}
+		return nil
 	}
 	if e.Kind != adapter.Exited && e.Kind != adapter.Error {
 		return errors.New("unknown app event")
@@ -1036,6 +1155,11 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 		op.Snapshot = raw
 	}
 	w := cloneWorker(a.worker)
+	if c.Kind == "start" && w.State == "limited" {
+		now := a.options.Now().UTC().UnixMicro()
+		w.ResumesAtUS = &now
+		a.limitRetryWaiting = false
+	}
 	if c.Kind == "remove" {
 		op.Snapshot = append(json.RawMessage(nil), c.Args...)
 		op.Commit.State = "committed"

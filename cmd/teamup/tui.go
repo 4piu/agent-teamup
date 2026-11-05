@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -349,6 +350,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 				Status string `json:"status"`
 			} `json:"activity"`
 			Worker *struct {
+				Limits   []any   `json:"limits"`
 				State    string  `json:"state"`
 				SubState *string `json:"sub_state"`
 				HostID   string  `json:"host_id"`
@@ -397,7 +399,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 		offline := false
 		options := []string{"keep"}
 		if w := member.Worker; w != nil {
-			badge = map[string]string{"starting": "Starting", "running": "Idle", "recovering": "Recovering", "stopped": "Stopped", "needs_you": "Needs you"}[w.State]
+			badge = map[string]string{"starting": "Starting", "running": "Idle", "recovering": "Recovering", "limited": "limited", "stopped": "Stopped", "needs_you": "Needs you"}[w.State]
 			if w.State == "running" && w.SubState != nil && *w.SubState == "busy" {
 				badge = "Working"
 			}
@@ -435,6 +437,11 @@ func (m *tuiModel) workerActions() []tuiAction {
 			}
 			if len(history.Items) > 0 && history.Items[0].State == "pending" && (history.Items[0].Kind == "create" || history.Items[0].Kind == "add_existing") {
 				badge = "Creating…"
+			}
+		}
+		if member.Worker != nil {
+			if cell := cli.RuntimeLimitsCell(member.Worker.Limits, time.Now()); cell != "" {
+				badge += " · " + cell
 			}
 		}
 		if member.MailPaused {

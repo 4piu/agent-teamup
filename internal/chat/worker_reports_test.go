@@ -68,7 +68,7 @@ func TestHostReportReplacementEmitsOneHintForIdenticalReports(t *testing.T) {
 func validWorkerReport() WorkerReport {
 	model, effort, idle := "model-a", "high", "idle"
 	return WorkerReport{Adapter: "claude-stream-json", State: "running", SubState: &idle, Model: &model, Effort: &effort,
-		Quota: []WorkerQuota{{Account: "account", Figure: "50%", AsOf: testEpoch}}, Context: &WorkerContext{UsedTokens: 12}}
+		Limits: []RuntimeLimitWindow{{BucketID: "account", Slot: "five_hour", Kind: "five_hour", WindowMinutes: 300, UsedPercent: 50, Source: "claude.stream", ObservedAt: testEpoch}}, Context: &WorkerContext{UsedTokens: 12}}
 }
 
 func TestWorkerReportLatestHostAndCanonicalLiveProjection(t *testing.T) {
@@ -101,12 +101,12 @@ func TestWorkerReportLatestHostAndCanonicalLiveProjection(t *testing.T) {
 	}
 	second, secondActor := installWorkerHost(t, room)
 	report.State, report.SubState = "stopped", nil
-	report.Quota = []WorkerQuota{}
+	report.Limits = []RuntimeLimitWindow{}
 	if err := room.repo.PutWorkerReport(room.ctx, secondActor, second, agent.Member.ID, report); err != nil {
 		t.Fatal(err)
 	}
 	member, err = room.repo.GetMember(room.ctx, agent.Member.ID)
-	if err != nil || member.Worker == nil || member.Worker.State != "stopped" || member.Worker.HostID != second.HostID || len(member.Worker.Quota) != 0 {
+	if err != nil || member.Worker == nil || member.Worker.State != "stopped" || member.Worker.HostID != second.HostID || len(member.Worker.Limits) != 0 {
 		t.Fatalf("latest-host projection = %#v, %v", member.Worker, err)
 	}
 	raw, err := json.Marshal(member)
@@ -117,7 +117,7 @@ func TestWorkerReportLatestHostAndCanonicalLiveProjection(t *testing.T) {
 	_ = json.Unmarshal(raw, &wire)
 	var worker map[string]json.RawMessage
 	_ = json.Unmarshal(wire["worker"], &worker)
-	if len(worker) != 11 || string(worker["autocompact"]) != "null" || string(worker["quota"]) != "[]" || string(worker["context"]) != `{"used_tokens":12,"window_tokens":null}` {
+	if len(worker) != 12 || string(worker["autocompact"]) != "null" || string(worker["limits"]) != "[]" || string(worker["context"]) != `{"used_tokens":12,"window_tokens":null}` {
 		t.Fatalf("worker wire = %s", wire["worker"])
 	}
 }

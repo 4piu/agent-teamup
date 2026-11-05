@@ -17,7 +17,7 @@ JOIN plugin_service_current_sessions c ON c.service_id = w.host_id
 JOIN plugin_service_sessions s ON s.session_id = c.session_id AND s.service_id = c.service_id
 JOIN plugin_enablements e ON e.service_id = s.service_id
 WHERE a.control_mode = 'managed' AND a.retired_at_us IS NULL AND m.status = 'active'
- AND w.state IN ('starting','running','recovering')
+ AND w.state IN ('starting','running','recovering','limited')
  AND s.server_instance_id = ? AND s.status = 'active' AND s.expires_at_us > ?
  AND e.enabled = 1 AND e.revision = s.enablement_revision`,
 		r.sessions.ServerInstanceID(), r.now().UTC().UnixMicro()).Scan(&count)

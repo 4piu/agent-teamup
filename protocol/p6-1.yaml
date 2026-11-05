@@ -543,14 +543,15 @@ components:
     WorkerReport:
       type: object
       additionalProperties: false
-      required: [adapter, state, sub_state, reason, model, effort, context, quota, recovering_since]
+      required: [adapter, state, sub_state, reason, model, effort, context, limits, resumes_at, recovering_since]
       allOf:   # the sub_state rule (R-14): running carries idle or busy; every other state carries null
         - if: {properties: {state: {const: running}}}
           then: {properties: {sub_state: {enum: [idle, busy]}}}
           else: {properties: {sub_state: {type: "null"}}}
+      allOf: [{"if":{"properties":{"state":{"const":"running"}}},"then":{"properties":{"sub_state":{"enum":["idle","busy"]}}},"else":{"properties":{"sub_state":{"type":"null"}}}},{"if":{"properties":{"state":{"const":"limited"}},"required":["state"]},"then":{"properties":{"resumes_at":{"type":"string","format":"date-time"},"sub_state":{"type":"null"}}},"else":{"properties":{"resumes_at":{"type":"null"}}}}]
       properties:
         adapter: {$ref: '#/components/schemas/AdapterID'}
-        state: {type: string, enum: [starting, running, recovering, stopped, needs_you]}
+        state: {type: string, enum: [starting, running, recovering, limited, stopped, needs_you]}
         sub_state: {type: [string, "null"], enum: [idle, busy, null], description: Only with running}
         reason:
           type: [string, "null"]
@@ -567,17 +568,11 @@ components:
                 used_tokens: {type: integer, minimum: 0}
                 window_tokens: {type: [integer, "null"], minimum: 1}
             - {type: "null"}
-        quota:
+        limits:
           type: array
           maxItems: 8
-          items:
-            type: object
-            additionalProperties: false
-            required: [account, figure, as_of]
-            properties:
-              account: {type: string, maxLength: 256}
-              figure: {type: string, maxLength: 256}
-              as_of: {$ref: '#/components/schemas/Time'}
+          items: {$ref: '#/components/schemas/RuntimeLimitWindow'}
+        resumes_at: {type: [string, "null"], format: date-time}
         recovering_since: {oneOf: [{$ref: '#/components/schemas/Time'}, {type: "null"}]}
         rebind:
           description: Present only to move the member to a new subject (D-R17).
@@ -592,10 +587,11 @@ components:
       description: The member document's and live.member's `worker` field (R-36); null until the first report.
       type: [object, "null"]
       additionalProperties: false
-      required: [adapter, state, sub_state, reason, host_id, model, effort, context, quota, reported_at]
+      required: [adapter, state, sub_state, reason, host_id, model, effort, context, limits, resumes_at, reported_at]
+      allOf: [{"if":{"properties":{"state":{"const":"limited"}},"required":["state"]},"then":{"properties":{"resumes_at":{"type":"string","format":"date-time"},"sub_state":{"type":"null"}}},"else":{"properties":{"resumes_at":{"type":"null"}}}}]
       properties:
         adapter: {$ref: '#/components/schemas/AdapterID', description: the worker's manifest adapter, as its host reports it}
-        state: {type: string, enum: [starting, running, recovering, stopped, needs_you]}
+        state: {type: string, enum: [starting, running, recovering, limited, stopped, needs_you]}
         sub_state: {type: [string, "null"], enum: [idle, busy, null]}
         reason: {type: [string, "null"]}
         host_id: {$ref: '#/components/schemas/HostID'}
@@ -611,17 +607,11 @@ components:
                 used_tokens: {type: integer, minimum: 0}
                 window_tokens: {type: [integer, "null"], minimum: 1}
             - {type: "null"}
-        quota:
+        limits:
           type: array
           maxItems: 8
-          items:
-            type: object
-            additionalProperties: false
-            required: [account, figure, as_of]
-            properties:
-              account: {type: string, maxLength: 256}
-              figure: {type: string, maxLength: 256}
-              as_of: {$ref: '#/components/schemas/Time'}
+          items: {$ref: '#/components/schemas/RuntimeLimitWindow'}
+        resumes_at: {type: [string, "null"], format: date-time}
         reported_at: {$ref: '#/components/schemas/Time'}
 
     CapabilityReport:
@@ -680,3 +670,5 @@ components:
         <member_id>}; worker.command {resource_type member, resource_id <member_id>, correlation_id
         <command_id>}; host.updated {resource_type host, resource_id <host_id>}.
       type: object
+
+    RuntimeLimitWindow: {"type":"object","additionalProperties":false,"required":["bucket_id","bucket_label","slot","kind","window_minutes","used_percent","resets_at","observed_at","source","historical"],"properties":{"bucket_id":{"type":"string","minLength":1,"maxLength":128},"bucket_label":{"anyOf":[{"type":"string","minLength":1,"maxLength":256},{"type":"null"}]},"slot":{"type":"string","minLength":1,"maxLength":64},"kind":{"enum":["five_hour","weekly","other"]},"window_minutes":{"type":"integer","minimum":1},"used_percent":{"type":"number","minimum":0,"maximum":100},"resets_at":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"observed_at":{"type":"string","format":"date-time","description":"Time of the native observation of this item; not how long it has held."},"source":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[a-z0-9._-]+$","description":"Connector-defined identifier of the evidence this item came from."},"historical":{"type":"boolean","description":"True when the member is offline or this item came from an earlier session of the member."}},"description":"One window of an account or workspace limit bucket; (bucket_id, slot) is unique within limits. kind derives from window_minutes. Buckets are shared headroom, never a per-member allotment."}

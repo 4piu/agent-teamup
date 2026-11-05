@@ -70,7 +70,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		w.RunSwitch = "run"
 		if op.Kind == "stop" {
 			w.RunSwitch = "stopped"
-		} else {
+		} else if w.State != "limited" {
 			w.State = "starting"
 			w.SubState = nil
 			w.Reason = nil
@@ -120,6 +120,14 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 			return true, err
 		}
 	case "start_app":
+		if w.State == "limited" && w.LaunchNonce != nil {
+			break
+		}
+		if w.State == "limited" {
+			effectErr = a.resumeLimited(ctx)
+			w = cloneWorker(a.worker)
+			break
+		}
 		nonce, err := a.startApp(ctx, w)
 		effectErr = err
 		if err == nil {
@@ -131,6 +139,11 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 			a.joined = false
 		}
 	case "await_join":
+		if w.State == "limited" {
+			effectErr = a.landLimitNote(ctx)
+			w = cloneWorker(a.worker)
+			break
+		}
 		w.State = "running"
 		// Joining authenticates the connector; it does not replace a native
 		// observation received while the launch was waiting for that join.
@@ -165,6 +178,9 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		// no crash can erase the journal without leaving a durable result.
 	default:
 		return true, fmt.Errorf("unknown operation step %q", step)
+	}
+	if errors.Is(effectErr, errLimitRetry) {
+		return true, nil
 	}
 	if effectErr != nil {
 		if step == "set_model" && a.options.ModelStep == nil {

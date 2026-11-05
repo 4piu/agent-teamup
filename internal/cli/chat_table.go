@@ -141,6 +141,12 @@ func writeHumanMembersAt(writer io.Writer, value any, now time.Time) error {
 				}
 			}
 		}
+		if worker, ok := member["worker"].(map[string]any); ok {
+			if worker["state"] == "limited" {
+				activityText = "limited"
+			}
+			_, _, limits, _ = runtimeCells(map[string]any{"limits": worker["limits"]}, now)
+		}
 		lastOnline := "-"
 		if at, ok := tableTime(member["last_online_at"]); ok {
 			lastOnline = at.UTC().Format("2006-01-02 15:04Z")
@@ -277,4 +283,13 @@ func runtimeValue(v any) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+// RuntimeLimitsCell formats usage windows consistently in terminal views.
+func RuntimeLimitsCell(windows []any, now time.Time) string {
+	if len(windows) == 0 {
+		return ""
+	}
+	_, _, cell, _ := runtimeCells(map[string]any{"limits": windows}, now)
+	return cell
 }

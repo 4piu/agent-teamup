@@ -7,6 +7,9 @@ import (
 )
 
 func (a *Actor) startPending(ctx context.Context, start Startup) error {
+	if a.worker.State == "limited" {
+		return nil
+	}
 	op := a.operation
 	// An operation the room admitted after this server start is live, not
 	// interrupted. One loaded at open, or admitted before it, is covered.

@@ -67,6 +67,13 @@
       "required": [
         "default"
       ]
+    },
+    "limit_retry_interval_ms": {
+      "type": "integer",
+      "minimum": 60000,
+      "maximum": 86400000,
+      "default": 1800000,
+      "title": "Limit retry interval (ms)"
     }
   }
 }

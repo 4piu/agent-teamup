@@ -723,9 +723,10 @@
         "model",
         "effort",
         "context",
-        "quota",
+        "limits",
         "recovering_since",
-        "autocompact"
+        "autocompact",
+        "resumes_at"
       ],
       "allOf": [
         {
@@ -753,6 +754,36 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "limited"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "resumes_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "sub_state": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "resumes_at": {
+                "type": "null"
+              }
+            }
+          }
         }
       ],
       "properties": {
@@ -766,7 +797,8 @@
             "running",
             "recovering",
             "stopped",
-            "needs_you"
+            "needs_you",
+            "limited"
           ]
         },
         "sub_state": {
@@ -831,32 +863,6 @@
             }
           ]
         },
-        "quota": {
-          "type": "array",
-          "maxItems": 8,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "account",
-              "figure",
-              "as_of"
-            ],
-            "properties": {
-              "account": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "figure": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "as_of": {
-                "$ref": "#/$defs/Time"
-              }
-            }
-          }
-        },
         "recovering_since": {
           "oneOf": [
             {
@@ -893,6 +899,20 @@
               "type": "null"
             }
           ]
+        },
+        "limits": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/RuntimeLimitWindow"
+          }
+        },
+        "resumes_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
         }
       }
     },
@@ -912,9 +932,10 @@
         "model",
         "effort",
         "context",
-        "quota",
+        "limits",
         "reported_at",
-        "autocompact"
+        "autocompact",
+        "resumes_at"
       ],
       "properties": {
         "adapter": {
@@ -929,7 +950,8 @@
             "running",
             "recovering",
             "stopped",
-            "needs_you"
+            "needs_you",
+            "limited"
           ]
         },
         "sub_state": {
@@ -993,32 +1015,6 @@
             }
           ]
         },
-        "quota": {
-          "type": "array",
-          "maxItems": 8,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "account",
-              "figure",
-              "as_of"
-            ],
-            "properties": {
-              "account": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "figure": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "as_of": {
-                "$ref": "#/$defs/Time"
-              }
-            }
-          }
-        },
         "reported_at": {
           "$ref": "#/$defs/Time"
         },
@@ -1031,8 +1027,54 @@
               "type": "null"
             }
           ]
+        },
+        "limits": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/RuntimeLimitWindow"
+          }
+        },
+        "resumes_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "limited"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "resumes_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "sub_state": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "resumes_at": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
     },
     "CapabilityReport": {
       "type": "object",
@@ -1272,6 +1314,90 @@
           "minimum": 1
         }
       }
+    },
+    "RuntimeLimitWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bucket_id",
+        "bucket_label",
+        "slot",
+        "kind",
+        "window_minutes",
+        "used_percent",
+        "resets_at",
+        "observed_at",
+        "source",
+        "historical"
+      ],
+      "properties": {
+        "bucket_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "bucket_label": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "enum": [
+            "five_hour",
+            "weekly",
+            "other"
+          ]
+        },
+        "window_minutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "used_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "resets_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Time of the native observation of this item; not how long it has held."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Connector-defined identifier of the evidence this item came from."
+        },
+        "historical": {
+          "type": "boolean",
+          "description": "True when the member is offline or this item came from an earlier session of the member."
+        }
+      },
+      "description": "One window of an account or workspace limit bucket; (bucket_id, slot) is unique within limits. kind derives from window_minutes. Buckets are shared headroom, never a per-member allotment."
     }
   }
 }

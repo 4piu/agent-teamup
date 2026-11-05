@@ -25,7 +25,7 @@ func commandRefusal(state, subState, reason, kind string) (string, error) {
 		return "", fmt.Errorf("command %q has no worker state decision", kind)
 	}
 	switch state {
-	case "starting", "recovering", "stopped", "removed":
+	case "starting", "recovering", "limited", "stopped", "removed":
 		if subState != "" {
 			return "", fmt.Errorf("sub-state on %s worker", state)
 		}
@@ -81,6 +81,8 @@ func commandRefusal(state, subState, reason, kind string) (string, error) {
 		return "The worker is starting. Try again when it's running.", nil
 	case "recovering":
 		return "The worker is reconnecting. Try again when it's running.", nil
+	case "limited":
+		return "The worker is waiting for its usage limit to reset. Press Try now, or stop it first.", nil
 	case "stopped", "needs_you":
 		return "The worker isn't running. Start it first.", nil
 	}

@@ -63,7 +63,7 @@ func TestWorkerReportAppendsStateEventOnlyOnChange(t *testing.T) {
 		{"same report", func(*WorkerReport) {}, 1},
 		{"new context and quota as_of only", func(r *WorkerReport) {
 			r.Context = &WorkerContext{UsedTokens: 9999}
-			r.Quota = []WorkerQuota{{Account: "account", Figure: "50%", AsOf: testEpoch.Add(time.Hour)}}
+			r.Limits = []RuntimeLimitWindow{{BucketID: "account", Slot: "five_hour", Kind: "five_hour", WindowMinutes: 300, UsedPercent: 50, Source: "claude.stream", ObservedAt: testEpoch.Add(time.Hour)}}
 		}, 1},
 		{"sub-state", func(r *WorkerReport) { s := "busy"; r.SubState = &s }, 2},
 		{"state", func(r *WorkerReport) { r.SubState, r.State = nil, "stopped" }, 3},
@@ -74,7 +74,7 @@ func TestWorkerReportAppendsStateEventOnlyOnChange(t *testing.T) {
 		{"quota figure", func(r *WorkerReport) {
 			m := "model-b"
 			r.SubState, r.State, r.Model = nil, "stopped", &m
-			r.Quota = []WorkerQuota{{Account: "account", Figure: "60%", AsOf: testEpoch}}
+			r.Limits = []RuntimeLimitWindow{{BucketID: "account", Slot: "five_hour", Kind: "five_hour", WindowMinutes: 300, UsedPercent: 60, Source: "claude.stream", ObservedAt: testEpoch}}
 		}, 5},
 	}
 	for _, step := range steps {
