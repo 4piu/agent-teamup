@@ -21,15 +21,17 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
   open: (message: Message) => Promise<boolean | undefined>;
   onChannel:(id:string)=>void;
 }) {
-  const {results,busy,error,run} = usePersonalWindow(snapshot,feed,head,controller,"involving",refresh);
+  const {results,busy,error,run,remove} = usePersonalWindow(snapshot,feed,head,controller,"involving",refresh);
   // The outcome of the last open sits in its own row: gone (404), or failed with Retry (F-7).
   const [rowNote,setRowNote] = useState<{id: string; gone: boolean}>();
+  // A message that is gone leaves the list in the render that shows this notice.
+  const [goneNotice,setGoneNotice] = useState(false);
   // Only the latest open reports: an older one that finishes later never replaces its notice.
   const attempt = useRef(0);
   const activate = async (message: Message) => {
     const mine = ++attempt.current;
-    setRowNote(undefined);
-    try { if (await open(message) === false && mine === attempt.current) setRowNote({id: message.id, gone: true}); }
+    setRowNote(undefined);setGoneNotice(false);
+    try { if (await open(message) === false && mine === attempt.current) { remove(message.id); setGoneNotice(true); } }
     catch { if (mine === attempt.current) setRowNote({id: message.id, gone: false}); }
   };
   const memberID = snapshot.caller.member_id;
@@ -37,6 +39,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
   return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
     <header className="list-page-header"><div><h2>For you</h2><p>Messages you sent, received, or that directly reply to yours, across all channels.</p></div></header>
     <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : "Newest first"}</p>
+    {goneNotice && <p role="alert" className="field-note">This message isn't available.</p>}
     {error && <Alert tone="error" title="Couldn’t load messages for you" detail={error} action={{label:"Retry",onClick:()=>void run(false)}} />}
     <ol className="search-results ui-list">
       {results?.messages.map((message) => {const sender=messageSenderName(message, memberByID);
@@ -54,8 +57,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
 function rowFooter(message: Message, note: {id: string; gone: boolean} | undefined, retry: (message: Message) => unknown): React.ReactNode {
   const text = [message.reply_to_message_id?"Reply to a message":"",(message.attachments?.length??0)>0?`${message.attachments!.length} attachments`:""].filter(Boolean).join(" · ");
   if (note?.id !== message.id) return text || undefined;
-  return <>{text && <span>{text} · </span>}{note.gone ? <span role="alert">This message isn't available.</span>
-    : <><span role="alert">{openFailureText}</span> <Button variant="ghost" type="button" className="open-failure-retry" onClick={() => void retry(message)}>Retry</Button></>}</>;
+  return <>{text && <span>{text} · </span>}<span role="alert">{openFailureText}</span> <Button variant="ghost" type="button" className="open-failure-retry" onClick={() => void retry(message)}>Retry</Button></>;
 }
 
 // Display summary only (not truncating a full read): 200 code points keeps

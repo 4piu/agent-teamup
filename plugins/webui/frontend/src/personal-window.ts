@@ -32,19 +32,33 @@ export function mergePersonalWindow(base:Message[], found:Message[], direction:"
   return {messages,hasMore:all.length>messages.length && direction!=="older",next:messages.at(-1) ? messages.at(-1)!.accepted_sequence-1 : undefined};
 }
 
+export type PersonalRead="new"|"older"|"refresh";
+
+/** A read that starts while another is in flight: a refresh and a new read supersede an older-page read; a new read otherwise waits. */
+export function readWhileReading(inFlight:PersonalRead|undefined,mode:PersonalRead):"start"|"defer"|"skip" {
+  if(!inFlight||mode==="refresh"||(mode==="new"&&inFlight==="older"))return "start";
+  return mode==="new"?"defer":"skip";
+}
+
+/** A message the room reports gone leaves the window; the cursor to older pages is unchanged. */
+export function removeFromWindow(window:PersonalWindow,id:string):PersonalWindow {
+  return {...window,messages:window.messages.filter(m=>m.id!==id)};
+}
+
 /** Ordinary snapshots update metadata only; stream recovery explicitly invalidates the list. */
 export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,head:number|undefined,controller:RoomController,kind:"involving"|"mentions",refresh?:number) {
   const [results,setResults]=useState<PersonalWindow>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
-  const current=useRef<PersonalWindow>(undefined),serial=useRef(0),reading=useRef(false),dirty=useRef(false);
+  const current=useRef<PersonalWindow>(undefined),serial=useRef(0),reading=useRef<PersonalRead|undefined>(undefined),dirty=useRef(false);
   const latest=useRef({snapshot,head});latest.current={snapshot,head};
   const scope=useRef(Symbol(kind));
   const runRef=useRef<(mode:"new"|"older"|"refresh")=>Promise<void>>(undefined);
   const run=async(mode:"new"|"older"|"refresh")=>{
     const member=latest.current.snapshot.caller.member_id;if(!member)return;
-    if(reading.current && mode!=="refresh"){if(mode==="new")dirty.current=true;return;}
+    const decision=readWhileReading(reading.current,mode);
+    if(decision!=="start"){if(decision==="defer")dirty.current=true;return;}
     const base=current.current;
     if(mode==="older"&&(!base?.hasMore||base.next===undefined))return;
-    const request=++serial.current;reading.current=true;setBusy(true);setError(undefined);
+    const request=++serial.current;reading.current=mode;setBusy(true);setError(undefined);
     try {
       const read=(before:number)=>{
         if(request!==serial.current)throw new Error("Message refresh was superseded.");
@@ -63,7 +77,7 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
       current.current=result;setResults(result);
       controller.retainMessageWindow(scope.current,result.messages);
     } catch(cause){if(request===serial.current)setError(failureText(cause));}
-    finally {if(request===serial.current){reading.current=false;setBusy(false);if(dirty.current){dirty.current=false;void runRef.current?.("new");}}}
+    finally {if(request===serial.current){reading.current=undefined;setBusy(false);if(dirty.current){dirty.current=false;void runRef.current?.("new");}}}
   };
   runRef.current=run;
   const previousFeed=useRef(feed),timer=useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -73,7 +87,7 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
     if(timer.current!==undefined){clearTimeout(timer.current);timer.current=undefined;}
     current.current=undefined;setResults(undefined);
     void runRef.current?.("refresh");
-    return()=>{serial.current++;reading.current=false;};
+    return()=>{serial.current++;reading.current=undefined;};
   },[controller,kind,snapshot.caller.member_id]);
   useEffect(()=>{
     if(previousRefresh.current===refresh)return;
@@ -87,5 +101,10 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
     if(timer.current===undefined)timer.current=setTimeout(()=>{timer.current=undefined;void runRef.current?.("new");},1000);
   },[feed]);
   useEffect(()=>()=>{if(timer.current!==undefined)clearTimeout(timer.current);serial.current++;controller.releaseMessageWindow(scope.current);},[controller]);
-  return {results,busy,error,run:(older:boolean)=>run(older?"older":"refresh")};
+  const remove=(id:string)=>{
+    if(!current.current)return;
+    current.current=removeFromWindow(current.current,id);setResults(current.current);
+    controller.retainMessageWindow(scope.current,current.current.messages);
+  };
+  return {results,busy,error,run:(older:boolean)=>run(older?"older":"refresh"),remove};
 }

@@ -3,6 +3,8 @@ import type {Message, MessageChange} from "./types";
 
 /** Distance from the bottom, in CSS pixels, that still counts as "at the latest message". */
 const bottomSlack = 48;
+/** Raised by a row that reveals a focused control, so the scroller stops following the latest. */
+export const revealEvent = "teamup-focus-reveal";
 
 export interface ConversationScroll {
   scrollerRef: React.RefObject<HTMLElement | null>;
@@ -59,6 +61,9 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const pointer = (event: PointerEvent) => {
       if (event.button === 0 && event.clientX >= element.getBoundingClientRect().left + element.clientWidth) arm();
     };
+    // A focus reveal (MD-4) moves the reader off the latest: stop following until they return to the bottom (G-1).
+    const reveal = () => { atBottom.current = false; setAtBottomView(false); arm(); };
+    element.addEventListener(revealEvent, reveal);
     element.addEventListener("wheel", arm, {passive: true});
     element.addEventListener("touchmove", arm, {passive: true});
     element.addEventListener("keydown", key);
@@ -68,7 +73,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     window.addEventListener("keyup", reset);
     window.addEventListener("blur", reset);
     intentBinding.current = {element, dispose: () => {
-      element.removeEventListener("wheel", arm);element.removeEventListener("touchmove", arm);
+      element.removeEventListener(revealEvent, reveal);element.removeEventListener("wheel", arm);element.removeEventListener("touchmove", arm);
       element.removeEventListener("keydown", key);element.removeEventListener("pointerdown", pointer);
       element.removeEventListener("scrollend", reset);window.removeEventListener("pointerup", reset);
       window.removeEventListener("keyup", reset);window.removeEventListener("blur", reset);

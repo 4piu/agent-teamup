@@ -10,6 +10,7 @@ import {Badge, Button, OverflowActions, TruncatedText, type MenuItem} from "./ui
 import {isTeamupMail, teamupRefusal} from "./composition";
 import {formatReplyDeadline} from "./reply-deadline";
 import {failureText} from "./failure";
+import {revealEvent} from "./conversation-scroll";
 import {useOpenFailure} from "./open-failure";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
@@ -223,6 +224,7 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
     const body = bodyRef.current;
     if (folded || !target?.isConnected || !body?.contains(target) || document.activeElement !== target) return;
     body.scrollTop = 0;
+    target.dispatchEvent(new CustomEvent(revealEvent, {bubbles: true}));
     target.scrollIntoView({block: "nearest"});
   }, [expanded, folded]);
   const revealFocus = (event: React.FocusEvent<HTMLDivElement>) => {

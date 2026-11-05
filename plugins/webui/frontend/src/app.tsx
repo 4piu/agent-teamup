@@ -703,7 +703,7 @@ export function App({controller, browserAccess}: AppProps) {
           : <ol className="message-list">{room.messages.map((message,index) => {
               const previous=room.messages[index-1];
               return <ConversationItem key={message.id} message={message} previousTime={previous?.created_at}
-                previousSender={previous?.sender_member_id} previousRecipients={previous?.recipient_member_ids.join("\0")}
+                previousSender={previous?.sender_member_id} previousRecipients={previous?.recipient_member_ids}
                 unread={room.unreadEntry?.id===message.id && room.unreadEntry.channelID===selected?.id}
                 reply={message.reply_to_message_id?replyPreviews.get(message.reply_to_message_id):undefined} settings={rowSettings} actions={rowActions} />;
             })}</ol>}
@@ -1040,10 +1040,10 @@ interface RowSettings {
 }
 /** Stable data and action dispatch let an unchanged row skip the entire subtree. */
 const ConversationItem=memo(function ConversationItem({message,previousTime,previousSender,previousRecipients,unread,reply,settings:s,actions:a}:{
-  message:Message;previousTime?:string;previousSender?:string;previousRecipients?:string;unread:boolean;reply?:ReplyPreview;settings:RowSettings;actions:RowActions;
+  message:Message;previousTime?:string;previousSender?:string;previousRecipients?:string[];unread:boolean;reply?:ReplyPreview;settings:RowSettings;actions:RowActions;
 }) {
   const day=formatDay(message.created_at),newDay=!previousTime||formatDay(previousTime)!==day;
-  const continued=!newDay&&previousSender===message.sender_member_id&&previousRecipients===message.recipient_member_ids.join("\0")&&Date.parse(message.created_at)-Date.parse(previousTime!)<5*60_000;
+  const continued=!newDay&&previousSender===message.sender_member_id&&previousRecipients!==undefined&&sameRecipients({recipient_member_ids:previousRecipients},message)&&Date.parse(message.created_at)-Date.parse(previousTime!)<5*60_000;
   const archived=Boolean(s.channels.find(c=>c.id===message.channel_id)?.status==="archived"||s.channels.find(c=>c.id===message.channel_id)?.archived_at);
   const context=useMemo(()=>({members:s.members,channels:s.channels,selfID:s.selfID,controller:s.controller,onChannel:a.channel}),[s.members,s.channels,s.selfID,s.controller,a]);
   return <li data-message-id={message.id}>
