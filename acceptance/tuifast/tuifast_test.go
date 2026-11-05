@@ -19,7 +19,16 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/4piu/agent-teamup/testenv"
 )
+
+// TestMain keeps the host's harness endpoints (a coding harness's session
+// identity and input socket, tmux) out of every subprocess the cases start.
+func TestMain(m *testing.M) {
+	testenv.ScrubHostHarness()
+	os.Exit(m.Run())
+}
 
 type session struct {
 	t      *testing.T
