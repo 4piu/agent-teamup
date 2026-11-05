@@ -28,13 +28,9 @@ type conformanceHarness struct {
 
 func newConformanceHarness(t *testing.T) *conformanceHarness {
 	t.Helper()
-	// A host binds a Unix socket below its project. Go's test-name-prefixed
-	// TempDir can exceed sockaddr_un even with a short external TMPDIR.
-	root, err := os.MkdirTemp("", "tcf-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	// A host binds a Unix socket below its project; shortTempDir keeps that path
+	// inside sockaddr_un whatever TMPDIR is.
+	root := shortTempDir(t, "tcf-")
 	teamup := filepath.Join(root, "teamup")
 	manager := filepath.Join(root, "teamup-manager")
 	fixture := filepath.Join(root, "fixture-connector")
@@ -42,11 +38,7 @@ func newConformanceHarness(t *testing.T) *conformanceHarness {
 	buildBinary(t, "..", manager, "./cmd/teamup")
 	buildBinary(t, filepath.Join("fixture-connector"), fixture, ".")
 	home := filepath.Join(root, "home")
-	runtimeDir, err := os.MkdirTemp("", "teamup-r4-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
+	runtimeDir := shortTempDir(t, "teamup-r4-")
 	if err := os.Mkdir(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -58,11 +50,7 @@ func newConformanceHarness(t *testing.T) *conformanceHarness {
 	// remove its own, so each test gets a short TMPDIR of its own, removed
 	// after every process the test started has been stopped. Short, because
 	// Unix socket paths under it are bounded.
-	tmpDir, err := os.MkdirTemp("", "tu-t")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+	tmpDir := shortTempDir(t, "tu-t")
 	env := append(os.Environ(),
 		"HOME="+home,
 		"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
