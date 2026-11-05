@@ -213,7 +213,7 @@ func TestA16MigrationRehearsal(t *testing.T) {
 	if strings.Contains(recent.text(), `"cursor_reset":true`) {
 		t.Errorf("a cursor 100 events behind was reset")
 	}
-	if !strings.Contains(old.text(), "cursor_reset") {
+	if !strings.Contains(old.text(), `"cursor_reset":true`) {
 		t.Errorf("a cursor 14k events behind was not reset (bound 5,000)")
 	}
 	recent.stop()
