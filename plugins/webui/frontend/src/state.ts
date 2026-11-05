@@ -613,9 +613,16 @@ export class RoomController {
         try {
           const member = await this.transport.fetchJSON<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`);
           if (this.stopped || generation !== this.generation) return;
-          // A live update newer than this read replaces it, but only for a member the roster already lists: a new member joins it here.
-          if (reading.retired && this.state.snapshot?.members.some(item => item.id === memberID)) continue;
+          // A live update newer than this read has the member's state, so a member the roster lists needs nothing more; a new one
+          // joins the roster below, with the live state it already has left as it is.
+          const listed = this.state.snapshot?.members.some(item => item.id === memberID) ?? false;
+          if (reading.retired && listed) continue;
           if (!validLiveMember(member) || member.id !== memberID) throw new Error("The room sent an invalid member update.");
+          if (reading.retired) {
+            const snapshot = this.state.snapshot;
+            if (snapshot) this.patch({snapshot: {...snapshot, members: [...snapshot.members, member]}});
+            continue;
+          }
           this.applyMember(member);
           this.readSucceeded(`member:${memberID}`);
         } catch (error) {
@@ -851,6 +858,12 @@ export class RoomController {
       if (this.unreadChannelActive) this.enterUnreadChannel(selectedChannelID ?? "");
       if (selectedChannelID !== this.state.selectedChannelID) { this.pagingError = undefined; this.pagingErrorDismissed = false; }
       const reset = keepStream ? this.pendingReset : undefined;
+      // A snapshot read beside the open stream may be older than a member the stream has since delivered; members are never removed
+      // from the room, so one this read lacks is kept.
+      if (keepStream && this.state.snapshot) {
+        const missing = this.state.snapshot.members.filter(member => !snapshot.members.some(item => item.id === member.id));
+        if (missing.length > 0) snapshot.members = [...snapshot.members, ...missing];
+      }
       if (reset) {
         // cursor_reset (A9): the whole view is replaced in one patch, so nothing is blanked on the way.
         this.pendingReset = undefined;
