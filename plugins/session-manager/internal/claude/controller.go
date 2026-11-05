@@ -42,9 +42,14 @@ type delivery struct {
 
 type Controller struct {
 	cmd *exec.Cmd
-	// turnSince is when the turn in progress began; only readLoop uses it.
-	turnSince time.Time
-	stdin     io.WriteCloser
+	// The turn in progress, guarded by mu: its raw frames from the landing
+	// (or, for a turn Claude started itself, from the previous result), the
+	// landed request, when it began, and whether the stream showed the limit.
+	trace         turnTrace
+	turnRequest   string
+	turnSince     time.Time
+	streamLimited bool
+	stdin         io.WriteCloser
 	// writeSlot admits one writer at a time to stdin. It is a one-slot
 	// semaphore rather than a mutex so a control request can stop waiting
 	// for it when its context ends (writeControl in configuration.go).
@@ -655,8 +660,6 @@ func (c *Controller) writeBounded(ctx context.Context, operation string, value a
 }
 
 func (c *Controller) readLoop(reader io.Reader) {
-	var trace turnTrace
-	streamLimited := false
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 4096), maximumLine)
 	for scanner.Scan() {
@@ -665,17 +668,9 @@ func (c *Controller) readLoop(reader io.Reader) {
 			c.violate(&ControllerError{Kind: ErrorProtocol, Operation: "read", Message: "malformed stream event", Cause: err})
 			return
 		}
-		trace.add(scanner.Bytes())
-		switch event.Type {
-		case "assistant":
-			var code string
-			if json.Unmarshal(event.Error, &code) == nil && code == "rate_limit" {
-				streamLimited = true
-			}
-		case "rate_limit_event":
-			if windows := usageWindows(event.RateLimitInfo); len(windows) > 0 && c.usage != nil {
-				c.usage(windows)
-			}
+		c.traceFrame(event, scanner.Bytes())
+		if event.Type == "rate_limit_event" && c.usage != nil {
+			c.usage(usageWindows(event.RateLimitInfo))
 		}
 		if c.managed && event.Type == "result" {
 			c.mu.Lock()
@@ -690,15 +685,12 @@ func (c *Controller) readLoop(reader io.Reader) {
 			return
 		}
 		if event.Type == "result" {
-			frames, since := trace.take(), c.turnSince
-			c.turnSince = time.Now()
-			found, reset := c.turnLimit(since)
-			if (streamLimited || found) && c.limited != nil {
-				streamLimited = false
-				c.limited(LimitedTurn{ResetAt: reset, Frames: frames})
+			turn := c.endTurn()
+			found, reset := c.turnLimit(turn.since)
+			if (turn.streamLimited || found) && c.limited != nil {
+				c.limited(LimitedTurn{RequestID: turn.request, ResetAt: reset, Frames: turn.frames})
 				continue
 			}
-			streamLimited = false
 		}
 		if c.observe != nil && event.Type == "result" {
 			if event.IsError && !event.stopped() {
@@ -719,6 +711,35 @@ func (c *Controller) readLoop(reader io.Reader) {
 		err = io.EOF
 	}
 	c.fail(err)
+}
+
+// traceFrame adds a frame to the turn in progress.
+func (c *Controller) traceFrame(event streamEnvelope, frame []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.trace.add(frame)
+	if event.Type == "assistant" {
+		var code string
+		if json.Unmarshal(event.Error, &code) == nil && code == "rate_limit" {
+			c.streamLimited = true
+		}
+	}
+}
+
+type endedTurn struct {
+	frames        []json.RawMessage
+	request       string
+	since         time.Time
+	streamLimited bool
+}
+
+// endTurn takes the finished turn's record and starts the next one.
+func (c *Controller) endTurn() endedTurn {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	turn := endedTurn{frames: c.trace.take(), request: c.turnRequest, since: c.turnSince, streamLimited: c.streamLimited}
+	c.turnRequest, c.turnSince, c.streamLimited = "", time.Now(), false
+	return turn
 }
 
 // turnLimit reads the transcript for this turn's usage-limit record.

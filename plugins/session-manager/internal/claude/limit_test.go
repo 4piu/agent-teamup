@@ -1,7 +1,9 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,12 +74,12 @@ func TestUsageWindowsFromRecordedEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := usageWindows(event.RateLimitInfo)
-	if len(got) != 2 || got[0].Slot != "five_hour" || got[0].WindowMinutes != 300 || got[0].UsedPercent != 6 || !got[0].ResetsAt.Equal(time.Unix(1793922000, 0)) ||
-		got[1].Slot != "seven_day" || got[1].WindowMinutes != 10080 || got[1].UsedPercent != 17 || !got[1].ResetsAt.Equal(time.Unix(1794398400, 0)) {
+	if len(got) != 2 || got[0].Slot != "five_hour" || got[0].WindowMinutes != 300 || math.Abs(got[0].UsedPercent-6) > 1e-9 || !got[0].ResetsAt.Equal(time.Unix(1793922000, 0)) ||
+		got[1].Slot != "seven_day" || got[1].WindowMinutes != 10080 || math.Abs(got[1].UsedPercent-17) > 1e-9 || !got[1].ResetsAt.Equal(time.Unix(1794398400, 0)) {
 		t.Fatalf("windows = %+v", got)
 	}
-	if usageWindows([]byte(`{"status":"allowed"}`)) != nil {
-		t.Fatal("a frame without windows produced windows")
+	if empty := usageWindows([]byte(`{"status":"allowed"}`)); empty == nil || len(empty) != 0 {
+		t.Fatalf("a frame without windows = %#v, want an empty set", empty)
 	}
 }
 
@@ -148,5 +150,52 @@ func TestStreamRateLimitFrameIsLimitedWithoutTranscript(t *testing.T) {
 		`{"type":"result","subtype":"success","is_error":true,"terminal_reason":"completed","session_id":"` + id + `"}`, ""}, "\n")))
 	if len(limited) != 1 || !limited[0].ResetAt.IsZero() {
 		t.Fatalf("limited = %+v", limited)
+	}
+}
+
+// The 2026-11-02 seven-day shape (F-LIMIT section 5: rateLimitType seven_day,
+// resetsAt 1793793600), in the full record shape of the five-hour record.
+func TestTranscriptLimitSevenDayShape(t *testing.T) {
+	record := strings.NewReplacer("1793188800", "1793793600", `"five_hour"`, `"seven_day"`, "2026-10-28T11:05:38.680Z", "2026-11-02T14:33:01.324Z").Replace(fiveHourRecord(t))
+	found, reset := transcriptLimit(writeTranscript(t, record), time.Date(2026, 11, 2, 14, 30, 0, 0, time.UTC))
+	if !found || !reset.Equal(time.Unix(1793793600, 0)) {
+		t.Fatalf("found=%v reset=%v", found, reset)
+	}
+}
+
+// The turn's record starts at the landing and carries the landed request.
+func TestLimitedTurnStartsAtLandingAndNamesRequest(t *testing.T) {
+	const request = "11111111-1111-4111-8111-111111111111"
+	got := make(chan LimitedTurn, 1)
+	// Written after the landing, as the app would.
+	transcript := writeTranscript(t, strings.Replace(fiveHourRecord(t), "2026-10-28T11:05:38.680Z", time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano), 1))
+	p := newPipedClaude(t, func(c *Controller) {
+		c.managed = true
+		c.turnSince = time.Date(2026, 10, 28, 11, 0, 0, 0, time.UTC)
+		c.transcript = func(string) string { return transcript }
+		c.limited = func(l LimitedTurn) { got <- l }
+	})
+	before := `{"type":"rate_limit_event","rate_limit_info":{},"session_id":"` + scriptedSession + `"}`
+	if _, err := p.answers.Write([]byte(before + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.trace.frames) >= 2 })
+	landed := make(chan error, 1)
+	go func() { landed <- p.Land(context.Background(), request, "mail") }()
+	waitFor(t, func() bool { return len(p.drain(t)) > 0 })
+	result := `{"type":"result","session_id":"` + scriptedSession + `","is_error":false}`
+	if _, err := p.answers.Write([]byte(result + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-landed; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case turn := <-got:
+		if turn.RequestID != request || len(turn.Frames) != 1 || string(turn.Frames[0]) != result {
+			t.Fatalf("turn = request %q, %d frames", turn.RequestID, len(turn.Frames))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no limited turn")
 	}
 }

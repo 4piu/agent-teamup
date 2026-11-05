@@ -22,8 +22,11 @@ const (
 // limit. ResetAt is zero when the app did not say. Frames are the turn's raw
 // stream frames in order.
 type LimitedTurn struct {
-	ResetAt time.Time
-	Frames  []json.RawMessage
+	// RequestID is the landed prompt that opened the turn; empty for a turn
+	// Claude started itself.
+	RequestID string
+	ResetAt   time.Time
+	Frames    []json.RawMessage
 }
 
 // UsageWindow is one window of a rate_limit_event frame.
@@ -67,9 +70,9 @@ func usageWindows(raw json.RawMessage) []UsageWindow {
 		} `json:"unifiedWindows"`
 	}
 	if json.Unmarshal(raw, &info) != nil {
-		return nil
+		return []UsageWindow{}
 	}
-	var out []UsageWindow
+	out := []UsageWindow{}
 	for _, slot := range []struct {
 		name    string
 		minutes int
@@ -78,7 +81,7 @@ func usageWindows(raw json.RawMessage) []UsageWindow {
 		if !ok || window.Utilization == nil || *window.Utilization < 0 || math.IsNaN(*window.Utilization) {
 			continue
 		}
-		w := UsageWindow{Slot: slot.name, WindowMinutes: slot.minutes, UsedPercent: math.Min(100, math.Round(*window.Utilization*10000)/100)}
+		w := UsageWindow{Slot: slot.name, WindowMinutes: slot.minutes, UsedPercent: *window.Utilization * 100}
 		if window.ResetsAt != nil && *window.ResetsAt > 0 {
 			w.ResetsAt = time.Unix(*window.ResetsAt, 0).UTC()
 		}

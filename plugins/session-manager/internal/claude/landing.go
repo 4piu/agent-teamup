@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // Land acknowledges only a complete write. The connector owns delivery and
@@ -18,6 +19,12 @@ func (c *Controller) Land(ctx context.Context, id, text string) error {
 	}
 	wasBusy := c.nativeTurn
 	c.nativeTurn = true
+	if !wasBusy {
+		// The turn this prompt opens begins here: what came before it is not
+		// part of the turn's record.
+		c.trace.take()
+		c.turnRequest, c.turnSince, c.streamLimited = id, time.Now(), false
+	}
 	written := make(chan struct{})
 	c.landing = written
 	c.mu.Unlock()
