@@ -49,7 +49,7 @@ for (const trigger of ['Enter', 'wheel'] as const) {
     else await page.mouse.wheel(0, 100000);
     await expect.poll(() => scroller.evaluate(element => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop))).toBeLessThanOrEqual(2);
     await expect(latest).toBeFocused();
-    await expect(latest).toHaveText('Jump to latest');
+    await expect(latest).toHaveAccessibleName('Jump to latest');
     expect(await focused!.evaluate(element => element.isConnected && element === document.activeElement)).toBe(true);
     expect(await page.evaluate(() => (window as any).__keepfocusEvents)).toEqual([]);
     await page.keyboard.press('Tab');

@@ -1,6 +1,6 @@
 # KEEPFOCUS tester cases
 
-Changelog: 2026-11-05 — real-server desktop/320×568 Enter/wheel cases and frozen-base fail-first.
+Changelog: 2026-11-05 — check the contract label as the accessible name (the existing button is icon-only); real-server desktop/320×568 Enter/wheel cases and frozen-base fail-first.
 
 A-1 seeds 35 messages through the real API using model-free human/peer sessions; pairs the browser to the maintained launcher; scrolls up with the wheel; uses native Tab into Jump to latest; presses Enter or wheels to bottom. The same button must keep focus and label, then disappear only after Tab moves focus to its following visible control. Existing keyboard and regression files are unchanged.
 
@@ -12,6 +12,6 @@ Run from tester checkout; build teamup, teamup-core and teamup-webui from the ex
 python3 plugins/webui/browser-tests/run-keepfocus.py --head <full-sha> --binaries <three-binary-directory> --scratch <fresh-short-private-directory> --evidence <private-evidence-directory> --node-modules /home/foo/Documents/Project/agent-teamup/plugins/webui/node_modules
 ```
 
-Pinned Playwright 1.63.0 image; one worker; no retries; private homes/rooms/output; watched resource floors. --grep and --project permit bounded deltas. A-1 independent acceptance and unchanged A-2 serial/sharded proof await the final reviewed head. The afterEach event attachment was added after the first three fail-first arms; it changes diagnostics only.
+Pinned Playwright 1.63.0 image; one worker; no retries; private homes/rooms/output; watched resource floors. --grep and --project permit bounded deltas. A-1 independent acceptance and unchanged A-2 serial/sharded proof await the final reviewed head. The afterEach event attachment was added after the first three fail-first arms; it changes diagnostics only. The label assertion uses the exact accessible name, since IconButton has no visible text when the count is zero. This changes only the label-check method after the original failing-focus assertion; all four base failures carry.
 
 Cleanup: owned base rooms, launchers and containers stopped; private scratch and binary inputs removed; tester branch and evidence retained for candidate acceptance. No product or live changes.
