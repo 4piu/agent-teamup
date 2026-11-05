@@ -97,8 +97,9 @@ func TestD1DropAndReplay(t *testing.T) {
 	if strings.Join(order, ",") != strings.Join(want, ",") {
 		t.Fatalf("replay order %v, want %v", order, want)
 	}
-	if stream.count("live.snapshot") != 0 {
-		t.Fatalf("a valid cursor must get no snapshot frame:\n%s", stream.text())
+	// LIVEFIRST L-2: every stream starts with one live.snapshot; a resumed one is not a reset.
+	if stream.count("live.snapshot") != 1 || strings.Contains(stream.text(), `"cursor_reset":true`) {
+		t.Fatalf("a valid cursor must get exactly one non-reset snapshot frame:\n%s", stream.text())
 	}
 	live := f.post(op, channel, memberID, "d1-live-after", nil).ID
 	f.waitFor(10*time.Second, func() bool { return sawAll(stream, []string{live}) == 1 }, "the live event after replay")
@@ -155,8 +156,9 @@ func TestD2RoomRestart(t *testing.T) {
 		want := []string{before, after}
 		f.waitFor(20*time.Second, func() bool { return sawAll(ledgers[i], want) == 2 }, c.name+" receiving the pre-restart and post-restart events")
 		noRepeat(t, ledgers[i], want, c.name)
-		if ledgers[i].count("live.snapshot") != 0 {
-			t.Fatalf("%s resumed from its cursor but was sent a snapshot:\n%s", c.name, ledgers[i].text())
+		// LIVEFIRST L-2: a resumed stream starts with one non-reset live.snapshot.
+		if ledgers[i].count("live.snapshot") != 1 || strings.Contains(ledgers[i].text(), `"cursor_reset":true`) {
+			t.Fatalf("%s resumed from its cursor but did not get exactly one non-reset snapshot:\n%s", c.name, ledgers[i].text())
 		}
 		if got := f.member(op, c.member).Presence; got != "online" {
 			t.Fatalf("%s presence %q after reconnect", c.name, got)

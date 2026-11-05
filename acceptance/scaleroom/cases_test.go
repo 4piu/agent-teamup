@@ -351,8 +351,8 @@ func TestA7ReplayBound(t *testing.T) {
 			switch {
 			case tc.reset && (snap != 1 || !resetFrame):
 				t.Errorf("%d changes passed: want one live.snapshot with cursor_reset true, got %d snapshot frames (reset %v)", tc.extra, snap, resetFrame)
-			case !tc.reset && (snap != 0 || resetFrame):
-				t.Errorf("%d changes passed: want a replay without a snapshot, got %d snapshot frames (reset %v)", tc.extra, snap, resetFrame)
+			case !tc.reset && (snap != 1 || resetFrame):
+				t.Errorf("%d changes passed: want a replay after one non-reset snapshot (LIVEFIRST L-2), got %d snapshot frames (reset %v)", tc.extra, snap, resetFrame)
 			}
 			if !tc.reset {
 				if got := stream.count("durable.event"); got < tc.extra {

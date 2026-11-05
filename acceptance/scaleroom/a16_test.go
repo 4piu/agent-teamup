@@ -210,7 +210,7 @@ func TestA16MigrationRehearsal(t *testing.T) {
 	recent := f.openLedger(op, w-100)
 	old := f.openLedger(op, 1)
 	f.waitFor(30*time.Second, func() bool { return recent.count("durable.event") >= 50 && old.count("live.snapshot") >= 1 }, "the recent stream replays and the old one resets")
-	if strings.Contains(recent.text(), "cursor_reset") {
+	if strings.Contains(recent.text(), `"cursor_reset":true`) {
 		t.Errorf("a cursor 100 events behind was reset")
 	}
 	if !strings.Contains(old.text(), "cursor_reset") {
