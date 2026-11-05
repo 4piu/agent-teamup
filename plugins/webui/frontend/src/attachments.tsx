@@ -152,7 +152,7 @@ export function AttachmentItems({items, controller, owner}: {items: Attachment[]
 }
 
 function AttachmentListRow({item,room,controller,showMessage,removed}:{item:AttachmentEntry;room:RoomView;controller:RoomController;showMessage:(item:AttachmentEntry)=>Promise<boolean|undefined>;removed:()=>void}) {
-  const [image,setImage]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>(),showOpen=useOpenFailure();
+  const [image,setImage]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>(),showOpen=useOpenFailure(item.id);
   const kind=attachmentKind(item),url=useBrowserResource(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
   const sender=room.snapshot?.members.find((member)=>member.id===item.sender_member_id)?.display_name??item.sender_member_id;
   const channel=room.snapshot?.channels.find((entry)=>entry.id===item.channel_id)?.name??"deleted channel";

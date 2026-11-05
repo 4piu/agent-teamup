@@ -75,7 +75,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
   const bodyID = useId();
   const actionsAnchor = useRef<HTMLDivElement>(null);
   const [regardingGone, setRegardingGone] = useState(false);
-  const regardingOpen = useOpenFailure();
+  const regardingOpen = useOpenFailure(message.regarding_message_id ?? "");
   // On a touch device the actions are one overflow button; its sheet lists them with icons leading (contract UI-2 §1).
   const replyLocked = composeLocked || isTeamupMail(message);
   const refusal = isTeamupMail(message) ? teamupRefusal : undefined;
@@ -157,7 +157,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
 
 /** The quoted start of the message a reply answers, linked to it. */
 export function ReplyQuote({reply, onShowOriginal, label = "Reply to", mentionContext}: {reply: ReplyPreview; onShowOriginal?: () => unknown; label?: string;mentionContext?:MessageRowProps["mentionContext"]}) {
-  const showOriginal = useOpenFailure();
+  const showOriginal = useOpenFailure(reply.message?.id ?? "");
   const text = reply.state === "loading" ? "Loading the original message…"
     : reply.state === "missing" ? "The original message isn't available."
     : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}${reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount === 1 ? "" : "s"}` : ""}`;

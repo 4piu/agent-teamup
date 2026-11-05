@@ -44,7 +44,7 @@ const stateLabel = (batch: QuestionBatch) => batch.state === "open" ? "waiting" 
  * itself.
  */
 export function QuestionForm({message, viewerID, channelArchived, names, controller, store, variant, openMessage}: QuestionFormProps) {
-  const replyOpen = useOpenFailure();
+  const replyOpen = useOpenFailure(`${message.id}:${message.question_batch?.reply_message_id ?? ""}`);
   useStore(store);
   const formID = useId();
   const [expanded, setExpanded] = useState(false);

@@ -40,6 +40,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [openFailed, setOpenFailed] = useState<Message>();
+  const openAttempt = useRef(0);
   // Shown results belong to an earlier query or scope until the new answer
   // arrives: they stay visible (no flashing while typing) but dimmed, and
   // cannot be paged.
@@ -73,7 +74,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     const searchChannel = base ? base.channelID : (scope === "channel" ? channelID : undefined);
     if (!q.trim() || (!base && tooLong)) { latest.current++; setResults(undefined); setStale(false); setError(undefined); setBusy(false); return; }
     const request = ++latest.current;
-    setBusy(true); setError(undefined); setNotice(undefined); setOpenFailed(undefined);
+    setBusy(true); setError(undefined); setNotice(undefined); setOpenFailed(undefined); openAttempt.current++;
     try {
       const page = await controller.searchMessages({q, channelID: searchChannel, before: base?.next});
       if (request !== latest.current) return;
@@ -109,9 +110,10 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   useEffect(() => { if (error) requestAnimationFrame(() => panelRef?.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block:"nearest"})); }, [error, panelRef]);
   // A result opens in its channel; the dropdown closes only on success, and a failure reads in the status line with Retry (B-3).
   const openResult = async (message: Message) => {
+    const mine = ++openAttempt.current;
     setNotice(undefined); setOpenFailed(undefined);
-    try { if (await open(message) === false) setNotice("This message isn't available."); }
-    catch { setOpenFailed(message); }
+    try { if (await open(message) === false && mine === openAttempt.current) setNotice("This message isn't available."); }
+    catch { if (mine === openAttempt.current) setOpenFailed(message); }
   };
   return <div ref={panelRef as RefObject<HTMLDivElement | null>} className="banner-search" onKeyDown={(event) => {
     if (event.key === "Escape" && expanded) { event.preventDefault(); event.stopPropagation(); close(); inputRef.current?.focus(); }

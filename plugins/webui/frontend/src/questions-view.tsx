@@ -135,8 +135,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     const channel = snapshot.channels.find((item) => item.id === id);
     return Boolean(channel && (channel.status === "archived" || channel.archived_at));
   };
-  const detailOpen = useOpenFailure();
-  useEffect(() => detailOpen.clear(), [selected?.id]);
+  const detailOpen = useOpenFailure(selected?.id ?? "");
   const show = async (message: Message) => {
     setNotice(undefined);
     try { if (await open(message) === false) setNotice("This message isn't available."); }
