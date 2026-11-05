@@ -36,6 +36,8 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   const scrollerRef = useRef<HTMLElement | null>(null);
   const mounted = useRef<HTMLElement | null>(null);
   const atBottom = useRef(true);
+  // A focus reveal puts the reader in browsing at once, before its scroll event; any return to the bottom ends it.
+  const revealed = useRef(false);
   // The first message at least partly visible, and its offset from the
   // scroller's top, so a resize can keep it in place.
   const anchor = useRef<{id: string; offset: number} | undefined>(undefined);
@@ -62,7 +64,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       if (event.button === 0 && event.clientX >= element.getBoundingClientRect().left + element.clientWidth) arm();
     };
     // A focus reveal (MD-4) moves the reader off the latest: stop following until they return to the bottom (G-1).
-    const reveal = () => { atBottom.current = false; setAtBottomView(false); arm(); };
+    const reveal = () => { revealed.current = true; atBottom.current = false; setAtBottomView(false); arm(); };
     element.addEventListener(revealEvent, reveal);
     element.addEventListener("wheel", arm, {passive: true});
     element.addEventListener("touchmove", arm, {passive: true});
@@ -83,6 +85,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
 
   const scrollToBottom = useCallback(() => {
     const scroller = scrollerRef.current;
+    revealed.current = false;
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, []);
 
@@ -142,7 +145,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     };
     // Judged from the layout before this update, not only from scroll events,
     // which may not have run yet after a programmatic or very recent scroll.
-    const wasAtBottom = before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack;
+    const wasAtBottom = !revealed.current && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack;
     if (before.channelID !== channelID) {
       // A new channel opens at its latest message.
       setUnseen(0);
@@ -208,10 +211,11 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     if (!scrollIntent.current && resized && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack) scrollToBottom();
     recordPosition(Math.abs(scroller.scrollTop - previous.current.scrollTop) > 1);
     previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
-    if (atBottom.current) setUnseen(0);
+    if (atBottom.current) { revealed.current = false; setUnseen(0); }
   }, [recordPosition, scrollToBottom]);
 
   const jumpToLatest = useCallback(() => {
+    revealed.current = false;
     atBottom.current = true;
     setAtBottomView(atBottom.current);
     setUnseen(0);

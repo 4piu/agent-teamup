@@ -1,7 +1,6 @@
 import {useOpenFailure} from "./open-failure";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {Avatar} from "./avatar";
-import {IconButton} from "./icons";
 import {questionCount, type QuestionStore} from "./question-batch";
 import {QuestionForm, type QuestionController} from "./question-form";
 import {PagingError, ScrollMore} from "./scroll-more";
@@ -81,6 +80,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const listRef = useRef<HTMLOListElement>(null);
   const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
   const headDropped = useRef(false);
+  // Messages the room reported gone: they stay out of the list across later reads (G-4).
+  const goneIDs = useRef(new Set<string>());
   useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [results]);
   const viewerID = snapshot.caller.member_id ?? "";
   const windowOwner=useRef(Symbol("questions"));
@@ -106,7 +107,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
       if (all.length > questionRowLimit) slid.current = slideShift(listRef.current, all.length - questionRowLimit);
       const next: Results = mode === "more" ? {...read, items: all.slice(-questionRowLimit)}
         : mode === "refresh" ? mergeFirstQuestionPage(current.current, read, headDropped.current) : read;
-      current.current = next; setResults(next);
+      const kept: Results = goneIDs.current.size ? {...next, items: next.items.filter(item => !goneIDs.current.has(item.id))} : next;
+      current.current = kept; setResults(kept);
     } catch (cause) {
       if (request === latest.current) setError(failureText(cause));
     } finally { if (request === latest.current) setBusy(false); }
@@ -136,8 +138,15 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     return Boolean(channel && (channel.status === "archived" || channel.archived_at));
   };
   const detailOpen = useOpenFailure(selected?.id ?? "");
+  // A message that is gone leaves the list; the reader returns to it with a notice.
+  const gone = (message: Message) => {
+    goneIDs.current.add(message.id);
+    if (current.current) { current.current = {...current.current, items: current.current.items.filter(item => item.id !== message.id)}; setResults(current.current); }
+    setSelected(undefined); setNotice("This message isn't available.");
+  };
   const switchTab = (next: Tab) => {
     if (next === tab) return;
+    setNotice(undefined);
     current.current = undefined; setResults(undefined); setSelected(undefined); setTab(next);
   };
 
@@ -152,9 +161,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
         {name(message.sender_member_id)}{asker?.membership === "dismissed" && <span className="question-inactive"> · no longer active</span>}</h3>
       <p className="question-detail-meta"><span># {channelName(message.channel_id) ?? "deleted channel"}</span>
         <Time value={message.created_at} />
-        <Button variant="ghost" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) setNotice("This message isn't available."); }); }}>Open the message</Button>
+        <Button variant="ghost" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) gone(message); }); }}>Open the message</Button>
         {detailOpen.failed && <span className="question-open-failure">{detailOpen.retry}</span>}</p>
-      {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span><IconButton icon="close" label="Dismiss" onClick={() => setNotice(undefined)} /></p>}
       {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">These questions were deleted with their channel.</p> : <>
         <div className="question-source" tabIndex={0}>{message.mentions?.length?<MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:message.content.text}</div>
         <QuestionForm message={message} viewerID={viewerID} channelArchived={archived(message.channel_id)} names={name} controller={controller}
@@ -172,7 +180,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
         {tab === "open" && (results?.total ?? 0) > 0 && <span className="question-count-badge" aria-label={`, ${results!.total} waiting`}>{results!.total}</span>}</Button>
       <Button variant="ghost" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
     </div></header>
-    {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span><IconButton icon="close" label="Dismiss" onClick={() => setNotice(undefined)} /></p>}
+    {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span></p>}
     {items?.length === 0 && !error && <p className="empty" role="status">{tab === "open" ? "No questions waiting for you." : "No answered questions yet."}</p>}
     {items && items.length > 0 && <ol className="question-rows ui-list" ref={listRef}>
       {items.map((message) => {

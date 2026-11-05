@@ -51,6 +51,8 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
   const current=useRef<PersonalWindow>(undefined),serial=useRef(0),reading=useRef<PersonalRead|undefined>(undefined),dirty=useRef(false);
   const latest=useRef({snapshot,head});latest.current={snapshot,head};
   const scope=useRef(Symbol(kind));
+  // Messages the room reported gone stay out of the window across reads that started before (G-4).
+  const gone=useRef(new Set<string>());
   const runRef=useRef<(mode:"new"|"older"|"refresh")=>Promise<void>>(undefined);
   const run=async(mode:"new"|"older"|"refresh")=>{
     const member=latest.current.snapshot.caller.member_id;if(!member)return;
@@ -69,7 +71,8 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
       const page=delta??await read(mode==="older"?base!.next!:bound);
       if(request!==serial.current)return;
       const direction=mode==="older"?"older":delta?.reachedLoaded?"new":"replace";
-      const next=mergePersonalWindow(base?.messages??[],page.messages,direction);
+      const kept=(base?.messages??[]).filter(m=>!gone.current.has(m.id));
+      const next=mergePersonalWindow(kept,page.messages,direction);
       // An incremental page's cursor belongs to the overlap, not to the retained oldest page.
       const retainedCursor=direction==="new"&&base;
       const result={...next,hasMore:next.hasMore || (retainedCursor?base.hasMore:page.has_more),
@@ -85,7 +88,7 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
   useEffect(()=>{
     previousFeed.current=feed;previousRefresh.current=refresh;dirty.current=false;
     if(timer.current!==undefined){clearTimeout(timer.current);timer.current=undefined;}
-    current.current=undefined;setResults(undefined);
+    current.current=undefined;gone.current.clear();setResults(undefined);
     void runRef.current?.("refresh");
     return()=>{serial.current++;reading.current=undefined;};
   },[controller,kind,snapshot.caller.member_id]);
@@ -102,6 +105,7 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
   },[feed]);
   useEffect(()=>()=>{if(timer.current!==undefined)clearTimeout(timer.current);serial.current++;controller.releaseMessageWindow(scope.current);},[controller]);
   const remove=(id:string)=>{
+    gone.current.add(id);
     if(!current.current)return;
     current.current=removeFromWindow(current.current,id);setResults(current.current);
     controller.retainMessageWindow(scope.current,current.current.messages);
