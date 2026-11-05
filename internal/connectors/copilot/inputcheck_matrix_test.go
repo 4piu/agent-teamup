@@ -47,3 +47,9 @@ func TestInputCheckCopilotManagedRoute(t *testing.T) {
 func containsRoomTaken(text string) bool {
 	return strings.Contains(text, connectortest.ErrRoomTaken.Error())
 }
+
+// INPUTCHECK A-4, route: the Copilot managed MCP server's published schemas.
+func TestInputCheckCopilotSchemas(t *testing.T) {
+	server := managedServerWithRoom(func(context.Context) (*copilotRoom, error) { return nil, connectortest.ErrRoomTaken })
+	connectortest.AssertInputSchemas(t, connectortest.ListTools(t, server, nil))
+}

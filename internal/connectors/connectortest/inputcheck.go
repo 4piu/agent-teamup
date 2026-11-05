@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -147,4 +148,102 @@ func CallMCP(t *testing.T, server *mcp.Server, meta mcp.Meta, tool, args string)
 		return strings.Join(text, "\n")
 	}
 	return ""
+}
+
+// ListTools returns the tools an in-memory client lists from server.
+func ListTools(t *testing.T, server *mcp.Server, meta mcp.Meta) []*mcp.Tool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	a, b := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "inputcheck", Version: "1"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	listed, err := cs.ListTools(ctx, &mcp.ListToolsParams{Meta: meta})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return listed.Tools
+}
+
+// AssertInputSchemas is INPUTCHECK A-4: a route's published input schemas state
+// the local bounds of the Interfaces table: `limit` 1 to 100 on history, inbox,
+// question_batches and worker_history; the `format` enum of send; `answers` with
+// at least one item on question_batch_submit; and an idempotency_key pattern that
+// accepts a valid key and refuses a bad one on send and question_batch_submit.
+func AssertInputSchemas(t *testing.T, tools []*mcp.Tool) {
+	t.Helper()
+	schemas := map[string]map[string]any{}
+	for _, tool := range tools {
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema map[string]any
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("%s: input schema is not an object: %v", tool.Name, err)
+		}
+		schemas[tool.Name] = schema
+	}
+	property := func(tool, name string) map[string]any {
+		t.Helper()
+		schema, ok := schemas[tool]
+		if !ok {
+			t.Errorf("%s: the route publishes no such tool", tool)
+			return nil
+		}
+		props, _ := schema["properties"].(map[string]any)
+		p, _ := props[name].(map[string]any)
+		if p == nil {
+			t.Errorf("%s: the input schema has no %q property", tool, name)
+		}
+		return p
+	}
+	for _, tool := range []string{"history", "inbox", "question_batches", "worker_history"} {
+		if p := property(tool, "limit"); p != nil {
+			if min, _ := p["minimum"].(float64); min != 1 {
+				t.Errorf("%s: limit minimum = %v, want 1", tool, p["minimum"])
+			}
+			if max, _ := p["maximum"].(float64); max != 100 {
+				t.Errorf("%s: limit maximum = %v, want 100", tool, p["maximum"])
+			}
+		}
+	}
+	if p := property("send", "format"); p != nil {
+		enum, _ := p["enum"].([]any)
+		if len(enum) != 2 || !((enum[0] == "text/plain" && enum[1] == "text/markdown") || (enum[0] == "text/markdown" && enum[1] == "text/plain")) {
+			t.Errorf("send: format enum = %v, want text/plain and text/markdown", p["enum"])
+		}
+	}
+	if p := property("question_batch_submit", "answers"); p != nil {
+		if min, _ := p["minItems"].(float64); min < 1 {
+			t.Errorf("question_batch_submit: answers minItems = %v, want at least 1", p["minItems"])
+		}
+	}
+	for _, tool := range []string{"send", "question_batch_submit"} {
+		p := property(tool, "idempotency_key")
+		if p == nil {
+			continue
+		}
+		pattern, _ := p["pattern"].(string)
+		if pattern == "" {
+			t.Errorf("%s: idempotency_key has no pattern", tool)
+			continue
+		}
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			t.Errorf("%s: idempotency_key pattern %q: %v", tool, pattern, err)
+			continue
+		}
+		if !re.MatchString("Valid.key_1~x-") || re.MatchString("bad key!") || re.MatchString("") {
+			t.Errorf("%s: idempotency_key pattern %q does not accept a valid key and refuse a bad one", tool, pattern)
+		}
+	}
 }
