@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 // The Web UI unit suite entry point (UNITLOUD, AT-283).
 //
-// L-1  Before any test file runs, every dependency the suite needs must be
-//      installed: the runner, every environment a test file asks for, and
-//      every package the suite's code imports. A missing one stops the run
-//      with exit code 2 and one line naming it and the command that installs
-//      it.
+// L-1  Before any test file runs, every package declared in package.json —
+//      dependencies and devDependencies — must be installed. A missing one
+//      stops the run with exit code 2 and one line naming it and the command
+//      that installs it.
 // L-2  A run reports how many test files ran. If that is not every test file
 //      found, the run fails with exit code 1 and names the files that did
 //      not run, so a partial run never looks like ordinary test failures.
