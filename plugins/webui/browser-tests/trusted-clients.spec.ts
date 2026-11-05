@@ -82,7 +82,7 @@ test("stale remembered path and wrong-project proof stay manual without activati
  const state=await fixture(page);const key=`teamup:browser-locator:${JSON.stringify([state.project_id,prefix])}`,stale=`${prefix}c/${"x".repeat(43)}/`;
  await page.addInitScript(({key,stale})=>localStorage.setItem(key,stale),{key,stale});await page.goto(`${mock}${prefix}`);await expect(page.getByRole("alert")).toHaveText("Pair this browser again with the current code.");
  expect((await fixture(page)).calls.some((call:{path:string})=>call.path.includes("/api/")||call.path.endsWith(":activate"))).toBe(false);
- await page.route("**/browser-session",route=>route.fulfill({json:{project_id:"wrong-project",client_id:`wcl_${"a".repeat(32)}`,activation_required:true}}));await page.reload();await expect(page.getByRole("alert")).toContainText("does not match this project");expect((await fixture(page)).calls.some((call:{path:string})=>call.path.endsWith(":activate"))).toBe(false);
+ await page.route("**/browser-session",route=>route.fulfill({json:{project_id:"wrong-project",client_id:`wcl_${"a".repeat(32)}`,activation_required:true}}));await page.reload();await expect(page.getByRole("alert")).toHaveText("Pair this browser again with the current code.");expect((await fixture(page)).calls.some((call:{path:string})=>call.path.endsWith(":activate"))).toBe(false);
 });
 test("unavailable storage gives honest manual pairing and in-memory continuation",async({page})=>{
  await page.addInitScript(()=>Object.defineProperty(window,"localStorage",{configurable:true,get(){throw new DOMException("blocked","SecurityError");}}));

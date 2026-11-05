@@ -157,11 +157,15 @@ test("W3-16 R-22: partial undo appears in alert and History, internal detail sta
  const name="W3 Rollback",created=await reported(page,name);const card=await room.card(page,name);
  const read=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`)&&new URL(r.url()).searchParams.get("limit")==="1");
  const command=await room.command(created.member_id,"clear");expect((await(await read).json()).items[0].state).toBe("pending");
- await room.finish(command.command_id,"failed","The clear failed.",{type:"undo",undone:["diagnostic undone step"],not_undone:[{step:"retire old conversation",reason:"app refused",detail:"diagnostic detail secret"}]});
- const line="Couldn't undo: retire old conversation (app refused).";
- const alert=card.getByRole("alert").filter({hasText:"Clear conversation · Failed: The clear failed."});await expect(alert).toContainText(line);
- await expect(alert).not.toContainText("diagnostic");await card.getByRole("button",{name:"History",exact:true}).click();
- const item=card.getByText("Clear conversation · Failed",{exact:true}).locator("..");await expect(item).toContainText(line);await expect(item).not.toContainText("diagnostic");
+ const text="The clear failed. Couldn't undo: restarting the previous conversation (Claude Code returned an error).";
+ await room.finish(command.command_id,"failed",text,{type:"undo",undone:["diagnostic undone step"],not_undone:[{step:"stop_old",reason:"app_error",detail:"diagnostic detail secret"}]});
+ const alert=card.getByRole("alert").filter({hasText:`Clear conversation · Failed: ${text}`});await expect(alert).toContainText(text);
+ expect((await alert.innerText()).split("Couldn't undo:")).toHaveLength(2);
+ await expect(alert).not.toContainText("diagnostic");await expect(alert).not.toContainText("stop_old");await expect(alert).not.toContainText("app_error");
+ await card.getByRole("button",{name:"History",exact:true}).click();
+ const item=card.getByText("Clear conversation · Failed",{exact:true}).locator("..");await expect(item.getByText(text,{exact:true})).toHaveCount(1);
+ expect((await item.innerText()).split("Couldn't undo:")).toHaveLength(2);
+ await expect(item).not.toContainText("diagnostic");await expect(item).not.toContainText("stop_old");await expect(item).not.toContainText("app_error");
 });
 test("W3-17 R-24: clear confirmation exact text, Cancel sends nothing, Clear sends clear",async({page})=>{
  const name="W3 Clear",created=await reported(page,name);const commands:string[]=[];

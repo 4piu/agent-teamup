@@ -136,7 +136,7 @@ export class W6RealRoom {
   startRoom(): void { this.teamup("server", "up", "-d"); }
   status(): Status { return JSON.parse(this.teamup("server", "status", "--json")) as Status; }
 
-  async protocolMismatchLauncher(mutateProtocol = true): Promise<ProtocolMismatchLaunch> {
+  async protocolMismatchLauncher(mutateProtocol = true, fault?: (request: import("node:http").IncomingMessage, response: ServerResponse, body: string) => Promise<boolean>): Promise<ProtocolMismatchLaunch> {
     // Preserve the real ID's validated terminal base32 character while using
     // a distinct namespace for this test-owned proxy endpoint.
     const fakeID = `prj_${this.roomID[4] === "0" ? "1" : "0"}${this.roomID.slice(5)}`;
@@ -154,8 +154,9 @@ export class W6RealRoom {
     const proxy = createServer((incoming, outgoing) => {
       const chunks: Buffer[] = [];
       incoming.on("data", chunk => chunks.push(chunk));
-      incoming.on("end", () => {
+      incoming.on("end", async () => {
         const body = Buffer.concat(chunks).toString();
+        if (fault && await fault(incoming, outgoing, body)) return;
         const bootstrapRequest = incoming.method === "POST" && incoming.url === "/v1/sessions/operator";
         const changed = mutateProtocol && bootstrapRequest ? body.replace('"connector_protocol":1', '"connector_protocol":0') : body;
         if (mutateProtocol && bootstrapRequest && changed === body) {

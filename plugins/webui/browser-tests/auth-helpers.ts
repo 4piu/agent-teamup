@@ -14,7 +14,7 @@ export async function openPaired(page: Page): Promise<void> {
   const result = await paired.json();
   await page.goto(`${mock}${result.authenticated_path}`);
 }
-export async function pairFromTerminal(page: Page, entryURL: string, terminalOutput: () => string): Promise<void> {
+export async function pairFromTerminal(page: Page, entryURL: string, terminalOutput: () => string, browserName = "Disposable browser"): Promise<void> {
   await page.goto(entryURL);
   if (await page.getByRole("textbox", {name: "Enter code", exact: true}).isVisible()) {
     const codes = [...terminalOutput().matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)];
@@ -22,7 +22,7 @@ export async function pairFromTerminal(page: Page, entryURL: string, terminalOut
     await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(codes.at(-1)![1]);
     // P7 R-17: landed pairing action; Alice standing migration, Dave msg_5vfm89yn1gbydpvrzmvezh8cq4.
     await page.getByRole("button",{name:"Pair browser",exact:true}).click();
-    await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Disposable browser");
+    await page.getByRole("textbox",{name:"Browser name",exact:true}).fill(browserName);
     await page.getByRole("button",{name:"Save and continue",exact:true}).click();
   }
 }
