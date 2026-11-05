@@ -56,6 +56,14 @@ type LaunchOptions struct {
 	Observe           func(kind string, err error)
 	// Taken receives the command UUID of a managed prompt Claude started.
 	Taken func(commandUUID string)
+	// Limited receives a turn that ended at the account's usage limit, in
+	// place of the idle or error Observe would get for it (AUTORESUME L-10).
+	Limited func(LimitedTurn)
+	// Usage receives the windows of each rate_limit_event frame (L-12).
+	Usage func([]UsageWindow)
+	// Transcript returns the path of the conversation's transcript file for
+	// a session ID, or "" when it is not known.
+	Transcript func(sessionID string) string
 }
 
 type Receipt struct {

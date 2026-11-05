@@ -209,6 +209,22 @@ func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string
 	}
 	return adapter.Subject{}, "", ErrConversationUnavailable
 }
+
+// transcriptPath is the transcript file of a conversation, as transcript
+// checks it.
+func (a *Adapter) transcriptPath(id, folder string) string {
+	return filepath.Join(a.ConfigDir, "projects", folderSlug(folder), id+".jsonl")
+}
+
+func folderSlug(folder string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, folder)
+}
+
 func (a *Adapter) transcript(s adapter.Subject, folder string) (bool, error) {
 	id, e := uuid.Parse(s.Value)
 	if e != nil || id.String() != s.Value || s.Namespace != Namespace {
@@ -301,7 +317,23 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		}
 		publish(adapter.Event{Kind: k, Err: err})
 	}
-	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Taken: func(id string) { publish(adapter.Event{Kind: adapter.Taken, RequestID: id}) }})
+	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Limited: func(t claude.LimitedTurn) {
+		publish(adapter.Event{Kind: adapter.Limited, ResetAt: t.ResetAt, RawFrames: t.Frames})
+	}, Usage: func(ws []claude.UsageWindow) {
+		now := time.Now().UTC()
+		out := make([]adapter.LimitWindow, len(ws))
+		for i, w := range ws {
+			kind := "other"
+			switch w.WindowMinutes {
+			case 300:
+				kind = "five_hour"
+			case 10080:
+				kind = "weekly"
+			}
+			out[i] = adapter.LimitWindow{BucketID: "claude", Slot: w.Slot, Kind: kind, WindowMinutes: w.WindowMinutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, ObservedAt: now, Source: "claude.stream"}
+		}
+		publish(adapter.Event{Kind: adapter.Limits, Windows: out})
+	}, Transcript: func(id string) string { return a.transcriptPath(id, l.Folder) }, Taken: func(id string) { publish(adapter.Event{Kind: adapter.Taken, RequestID: id}) }})
 	if err != nil {
 		cancel()
 		<-eventsDone

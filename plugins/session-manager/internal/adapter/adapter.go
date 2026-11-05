@@ -48,7 +48,10 @@ const (
 	// Taken reports that the app took the prompt landed with RequestID into a
 	// turn (host.md §8). It never repeats for a request.
 	Taken
+	// Limited reports that the turn just ended because the account is at its
+	// usage limit; it replaces the Idle or Error that would end the turn.
 	Limited
+	// Limits reports the app's usage windows.
 	Limits
 )
 
@@ -56,17 +59,28 @@ type Event struct {
 	Kind      EventKind
 	Err       error
 	RequestID string
-	ResetAt   time.Time
-	Windows   []LimitWindow
+	// ResetAt is the end of the window that refused a Limited turn; zero when
+	// not given.
+	ResetAt time.Time
+	// Windows is the full current set for Limits, replacing the last one.
+	Windows []LimitWindow
+	// RawFrames are a Limited turn's stream frames as the app wrote them, from
+	// the landing to the turn's end, in order: at most 256 KiB in all, the
+	// oldest dropped first beyond that.
 	RawFrames []json.RawMessage
 }
 
+// LimitWindow is one usage window an app reports.
 type LimitWindow struct {
-	BucketID, BucketLabel, Slot, Kind string
-	WindowMinutes                     int
-	UsedPercent                       float64
-	ResetsAt, ObservedAt              time.Time
-	Source                            string
+	BucketID      string
+	BucketLabel   string
+	Slot          string
+	Kind          string // "five_hour" | "weekly" | "other"
+	WindowMinutes int
+	UsedPercent   float64
+	ResetsAt      time.Time
+	ObservedAt    time.Time
+	Source        string
 }
 
 type Class int

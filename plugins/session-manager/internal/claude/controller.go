@@ -41,8 +41,10 @@ type delivery struct {
 }
 
 type Controller struct {
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
+	cmd *exec.Cmd
+	// turnSince is when the turn in progress began; only readLoop uses it.
+	turnSince time.Time
+	stdin     io.WriteCloser
 	// writeSlot admits one writer at a time to stdin. It is a one-slot
 	// semaphore rather than a mutex so a control request can stop waiting
 	// for it when its context ends (writeControl in configuration.go).
@@ -82,6 +84,9 @@ type Controller struct {
 	closeErr           error
 	managed            bool
 	observe            func(string, error)
+	limited            func(LimitedTurn)
+	usage              func([]UsageWindow)
+	transcript         func(string) string
 	taken              func(string)
 }
 
@@ -117,6 +122,7 @@ type streamEnvelope struct {
 	ClaudeCodeVersion json.RawMessage    `json:"claude_code_version"`
 	TotalCostUSD      json.RawMessage    `json:"total_cost_usd"`
 	ModelUsage        json.RawMessage    `json:"modelUsage"`
+	RateLimitInfo     json.RawMessage    `json:"rate_limit_info"`
 }
 
 // messageIDField records whether user_message_uuid was present at all, so an
@@ -190,7 +196,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
 		stderr:  &boundedBuffer{limit: maximumStderr},
-		managed: options.Managed, observe: options.Observe, taken: options.Taken,
+		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, transcript: options.Transcript, turnSince: time.Now(),
 	}
 	if err = cmd.Start(); err != nil {
 		return nil, err
@@ -649,6 +655,8 @@ func (c *Controller) writeBounded(ctx context.Context, operation string, value a
 }
 
 func (c *Controller) readLoop(reader io.Reader) {
+	var trace turnTrace
+	streamLimited := false
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 4096), maximumLine)
 	for scanner.Scan() {
@@ -656,6 +664,18 @@ func (c *Controller) readLoop(reader io.Reader) {
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil || event.Type == "" {
 			c.violate(&ControllerError{Kind: ErrorProtocol, Operation: "read", Message: "malformed stream event", Cause: err})
 			return
+		}
+		trace.add(scanner.Bytes())
+		switch event.Type {
+		case "assistant":
+			var code string
+			if json.Unmarshal(event.Error, &code) == nil && code == "rate_limit" {
+				streamLimited = true
+			}
+		case "rate_limit_event":
+			if windows := usageWindows(event.RateLimitInfo); len(windows) > 0 && c.usage != nil {
+				c.usage(windows)
+			}
 		}
 		if c.managed && event.Type == "result" {
 			c.mu.Lock()
@@ -668,6 +688,17 @@ func (c *Controller) readLoop(reader io.Reader) {
 		if err := c.accept(event); err != nil {
 			c.violate(err)
 			return
+		}
+		if event.Type == "result" {
+			frames, since := trace.take(), c.turnSince
+			c.turnSince = time.Now()
+			found, reset := c.turnLimit(since)
+			if (streamLimited || found) && c.limited != nil {
+				streamLimited = false
+				c.limited(LimitedTurn{ResetAt: reset, Frames: frames})
+				continue
+			}
+			streamLimited = false
 		}
 		if c.observe != nil && event.Type == "result" {
 			if event.IsError && !event.stopped() {
@@ -688,6 +719,17 @@ func (c *Controller) readLoop(reader io.Reader) {
 		err = io.EOF
 	}
 	c.fail(err)
+}
+
+// turnLimit reads the transcript for this turn's usage-limit record.
+func (c *Controller) turnLimit(since time.Time) (bool, time.Time) {
+	if c.transcript == nil {
+		return false, time.Time{}
+	}
+	c.mu.Lock()
+	id := c.sessionID
+	c.mu.Unlock()
+	return transcriptLimit(c.transcript(id), since)
 }
 
 // violate fails the stream for something Claude sent, and ends the process
