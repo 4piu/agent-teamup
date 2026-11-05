@@ -803,6 +803,7 @@ export class RoomController {
       this.source = undefined;
     }
     const refresh = ++this.refreshRequest;
+    const rosterBefore = new Set(this.state.snapshot?.members.map(member => member.id));
     const priorHead = Math.max(this.state.messageFeedHead ?? 0, this.state.messages.at(-1)?.accepted_sequence ?? 0);
     const stale = () => generation !== this.generation || refresh !== this.refreshRequest || this.stopped;
     const channelRequest = ++this.channelRequest;
@@ -858,10 +859,10 @@ export class RoomController {
       if (this.unreadChannelActive) this.enterUnreadChannel(selectedChannelID ?? "");
       if (selectedChannelID !== this.state.selectedChannelID) { this.pagingError = undefined; this.pagingErrorDismissed = false; }
       const reset = keepStream ? this.pendingReset : undefined;
-      // A snapshot read beside the open stream may be older than a member the stream has since delivered; members are never removed
-      // from the room, so one this read lacks is kept.
+      // A snapshot read beside the open stream may be older than a member that joined while it was in flight; one this read lacks is kept.
+      // A member the roster already listed when the read began and the snapshot omits has left the active roster, and stays gone.
       if (keepStream && this.state.snapshot) {
-        const missing = this.state.snapshot.members.filter(member => !snapshot.members.some(item => item.id === member.id));
+        const missing = this.state.snapshot.members.filter(member => !rosterBefore.has(member.id) && !snapshot.members.some(item => item.id === member.id));
         if (missing.length > 0) snapshot.members = [...snapshot.members, ...missing];
       }
       if (reset) {
