@@ -67,7 +67,7 @@ func (r *Repository) recordCitedRepliesTx(ctx context.Context, tx *sql.Tx, autho
 		}
 		seen[id] = true
 		var sender string
-		err := tx.QueryRowContext(ctx, `SELECT m.sender_member_id FROM messages m JOIN message_receipts e ON e.message_id=m.message_id WHERE m.message_id=? AND e.member_id=? AND e.owes_reply=1 AND e.reply_state IS NOT 'replied'`, id, authorID).Scan(&sender)
+		err := tx.QueryRowContext(ctx, `SELECT m.sender_member_id FROM messages m JOIN message_receipts e ON e.message_id=m.message_id WHERE m.message_id=? AND e.member_id=? AND e.owes_reply=1 AND e.reply_state IS NOT 'replied' AND NOT EXISTS(SELECT 1 FROM channel_deletions cd WHERE cd.channel_id=m.channel_id)`, id, authorID).Scan(&sender)
 		if err == sql.ErrNoRows {
 			continue
 		}

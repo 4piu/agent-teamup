@@ -241,7 +241,7 @@ WHERE mm.kind = 'member' AND mm.target_id = ? AND mm.message_id = m.message_id)`
 func historyInvolvingPredicate(member string) (string, []any) {
 	return ` AND (m.sender_member_id = ? OR EXISTS (
 SELECT 1 FROM message_recipients mr WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?
-) OR m.reply_to_sender_member_id = ?)`, []any{member, member, member}
+) OR (m.reply_to_sender_member_id = ? AND NOT EXISTS(SELECT 1 FROM messages original JOIN channel_deletions cd ON cd.channel_id=original.channel_id WHERE original.message_id=m.reply_to_message_id)))`, []any{member, member, member}
 }
 
 // historyMessagePredicates are the filters that read only the message row
@@ -268,12 +268,15 @@ func historyMessagePredicates(filter MessageFilter, expression string, inlineSea
 		args = append(args, filter.SenderMemberID)
 	}
 	if filter.ReplyToMessageID != "" {
-		query += " AND m.reply_to_message_id = ?"
+		query += " AND m.reply_to_message_id = ? AND NOT EXISTS(SELECT 1 FROM messages original JOIN channel_deletions cd ON cd.channel_id=original.channel_id WHERE original.message_id=m.reply_to_message_id)"
 		args = append(args, filter.ReplyToMessageID)
 	}
 	if filter.Priority != "" {
 		query += " AND m.priority = ?"
 		args = append(args, filter.Priority)
+	}
+	if expression != "" {
+		query += " AND NOT EXISTS(SELECT 1 FROM messages original JOIN channel_deletions cd ON cd.channel_id=original.channel_id WHERE original.message_id=m.regarding_message_id)"
 	}
 	if inlineSearch && expression != "" {
 		// In one channel the channel's order drives and the match set is only
@@ -367,7 +370,7 @@ func historyDriver(filter MessageFilter, expression string) historyQuery {
 			with: "WITH involving(sequence) AS (\n" +
 				branch("m.accepted_sequence", "FROM messages m INDEXED BY messages_by_sender_sequence", "m.sender_member_id = ? AND m.accepted_sequence") +
 				"\nUNION " + branch("mr.accepted_sequence", "FROM message_recipients mr INDEXED BY message_recipients_member_sequence JOIN messages m ON m.message_id = mr.message_id", "mr.recipient_member_id = ? AND mr.accepted_sequence") +
-				"\nUNION " + branch("m.accepted_sequence", "FROM messages m INDEXED BY messages_by_reply_sender", "m.reply_to_sender_member_id = ? AND m.accepted_sequence") + ")\n",
+				"\nUNION " + branch("m.accepted_sequence", "FROM messages m INDEXED BY messages_by_reply_sender", "m.reply_to_sender_member_id = ? AND NOT EXISTS(SELECT 1 FROM messages original JOIN channel_deletions cd ON cd.channel_id=original.channel_id WHERE original.message_id=m.reply_to_message_id) AND m.accepted_sequence") + ")\n",
 			withArgs: withArgs,
 			from:     "\nFROM involving CROSS JOIN messages m ON m.accepted_sequence = involving.sequence",
 			sequence: "involving.sequence",
@@ -389,7 +392,8 @@ func historyDriver(filter MessageFilter, expression string) historyQuery {
 
 const messageSelect = `SELECT
 m.message_id, m.accepted_sequence, m.sender_member_id, m.channel_id,
-m.content_format, m.content_text, m.priority, m.reply_to_message_id,
+m.content_format, CASE WHEN EXISTS(SELECT 1 FROM messages original JOIN channel_deletions cd ON cd.channel_id=original.channel_id WHERE original.message_id=m.regarding_message_id) THEN CAST(substr(CAST(m.content_text AS BLOB),1,m.regarding_excerpt_at)||'(deleted)' AS TEXT) ELSE m.content_text END, m.priority,
+CASE WHEN EXISTS(SELECT 1 FROM messages original JOIN channel_deletions cd ON cd.channel_id=original.channel_id WHERE original.message_id=m.reply_to_message_id) THEN NULL ELSE m.reply_to_message_id END,
 m.selector_provenance_json, m.correlation_id, m.created_at_us, m.reply_by_us,m.regarding_message_id,
 s.service_id, s.plugin_id, s.external_system, s.external_actor_ref,
 (SELECT CASE WHEN kind='system' THEN display_name ELSE '' END FROM members WHERE member_id=m.sender_member_id)

@@ -86,7 +86,10 @@ WHEN e.event_type='channel.instructions.updated' THEN EXISTS(
  SELECT 1 FROM channels vc WHERE vc.channel_id=e.affected_entity_id AND vc.status='active'
  AND (viewer.kind='human' OR vc.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=vc.channel_id AND cm.member_id=?)))
 ELSE 1 END,
-EXISTS(SELECT 1 FROM message_recipients ar WHERE ar.message_id=e.affected_entity_id AND ar.recipient_member_id=?)
+EXISTS(SELECT 1 FROM message_recipients ar WHERE ar.message_id=e.affected_entity_id AND ar.recipient_member_id=?),
+(e.event_type<>'channel.deleted' AND EXISTS(SELECT 1 FROM channel_deletions cd WHERE
+(e.affected_entity_type='channel' AND e.affected_entity_id=cd.channel_id) OR
+(e.affected_entity_type='message' AND EXISTS(SELECT 1 FROM messages dm WHERE dm.message_id=e.affected_entity_id AND dm.channel_id=cd.channel_id))))
 FROM (
  SELECT 'event' source,sequence,event_type,schema_version,committed_at_us,actor_role,actor_member_id,actor_service_id,affected_entity_type,affected_entity_id,affected_revision,correlation_id,target_service_id,target_member_id,lifecycle_state,NULL resource_type,NULL resource_id,NULL resource_revision,NULL tombstone FROM (SELECT * FROM durable_events WHERE sequence>? AND sequence<=? ORDER BY sequence LIMIT ?)
  UNION ALL
@@ -103,16 +106,17 @@ ORDER BY sequence LIMIT ?`, viewer.MemberID, viewer.MemberID, viewer.MemberID, v
 		var raw storedPublicEvent
 		var memberVisible bool
 		var addressed bool
+		var deleted bool
 		if err := rows.Scan(&raw.source, &raw.sequence, &raw.eventType, &raw.schemaVersion,
 			&raw.committedAtUS, &raw.actorRole, &raw.actorMemberID, &raw.directServiceID, &raw.entityType,
 			&raw.entityID, &raw.revision, &raw.correlationID,
 			&raw.serviceID, &raw.representedMemberID, &raw.targetServiceID, &raw.targetMemberID, &raw.lifecycleState,
-			&raw.resourceType, &raw.resourceID, &raw.resourceRevision, &raw.tombstone, &memberVisible, &addressed); err != nil {
+			&raw.resourceType, &raw.resourceID, &raw.resourceRevision, &raw.tombstone, &memberVisible, &addressed, &deleted); err != nil {
 			rows.Close()
 			return PublicEventPage{}, fmt.Errorf("scan durable event: %w", err)
 		}
 		page.ThroughSequence = raw.sequence
-		if event, ok := projectPublicEvent(raw); ok {
+		if event, ok := projectPublicEvent(raw); ok && !deleted {
 			event.memberVisible = memberVisible
 			if viewer.MemberID != "" && viewer.Kind != ViewerService && event.ResourceType == "message" {
 				v := addressed

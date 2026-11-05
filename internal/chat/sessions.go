@@ -329,7 +329,7 @@ i.author_role, i.author_member_id, i.updated_at_us
 FROM channel_cohort_members cm
 JOIN channels c ON c.channel_id = cm.channel_id
 LEFT JOIN channel_instructions i ON i.channel_id = c.channel_id
-WHERE cm.member_id = ? AND c.status = 'active'
+WHERE cm.member_id = ? AND c.status = 'active' AND NOT EXISTS(SELECT 1 FROM channel_deletions cd WHERE cd.channel_id=c.channel_id)
 ORDER BY c.name`, memberID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load onboarding state: %w", err)

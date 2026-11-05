@@ -161,7 +161,7 @@ func loadMessageMentions(ctx context.Context, database queryer, messageID string
 m.display_name, m.status, c.name, c.status
 FROM message_mentions mm
 LEFT JOIN members m ON mm.kind = 'member' AND m.member_id = mm.target_id
-LEFT JOIN channels c ON mm.kind = 'channel' AND c.channel_id = mm.target_id
+LEFT JOIN channels c ON mm.kind = 'channel' AND c.channel_id = mm.target_id AND NOT EXISTS(SELECT 1 FROM channel_deletions cd WHERE cd.channel_id=c.channel_id)
 WHERE mm.message_id = ? ORDER BY mm.position`, messageID)
 	if err != nil {
 		return nil, fmt.Errorf("load message mentions: %w", err)

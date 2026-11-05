@@ -38,7 +38,7 @@ func (noBridgeDeleteGuard) Release()                       {}
 // PrepareChannelDelete is the only first-party bridge deletion barrier. A
 // registered plugin with no project enablement cannot have a project journal;
 // a previously enabled but disabled/unready bridge is conservatively busy.
-func (host *Host) PrepareChannelDelete(ctx context.Context, channelID string, lastSequence int64, _ []string) (chat.ChannelDeleteGuard, error) {
+func (host *Host) PrepareChannelDelete(ctx context.Context, channelID string, lastSequence int64) (chat.ChannelDeleteGuard, error) {
 	status, err := host.repository.Status(ctx, discordBridgePluginID)
 	if errors.Is(err, ErrEnablementNotFound) || (err == nil && status.ServiceID == "") {
 		return noBridgeDeleteGuard{}, nil

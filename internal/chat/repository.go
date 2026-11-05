@@ -44,7 +44,11 @@ type Repository struct {
 	allowDismissedRejoin       atomic.Bool
 	draining                   bool
 	deletingChannels           map[string]struct{}
-	messageReadAfterEnvelope   func()
+	channelPurgeDone           chan struct{}
+	channelPurgeCancel         context.CancelFunc
+	// channelDeleteAfterBatch observes committed batches with no room lock held (tests).
+	channelDeleteAfterBatch  func(table string, rows int64)
+	messageReadAfterEnvelope func()
 	// cutoffFault fails the dismissal cutoff after a named step; tests only.
 	cutoffFault              func(step string) error
 	settings                 *settings.Holder
@@ -135,6 +139,9 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	}
 	if err := repository.ReconcileReplyDeadlines(ctx); err != nil {
 		repository.reportReplyDeadlineError(err)
+	}
+	if err := repository.resumeChannelDeletions(ctx); err != nil {
+		return nil, err
 	}
 	return repository, nil
 }
@@ -243,12 +250,23 @@ func (r *Repository) BeginBackup() (func(), error) {
 func (r *Repository) BeginDrain() bool {
 	first := r.drainRequested.CompareAndSwap(false, true)
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if !r.draining {
 		r.draining = true
 	}
 	if r.pruneTimer != nil {
 		r.pruneTimer.Stop()
+	}
+	if r.replyDeadlineTimer != nil {
+		r.replyDeadlineTimer.Stop()
+		r.replyDeadlineTimer = nil
+	}
+	done := r.channelPurgeDone
+	if r.channelPurgeCancel != nil {
+		r.channelPurgeCancel()
+	}
+	r.mu.Unlock()
+	if done != nil {
+		<-done
 	}
 	return first
 }

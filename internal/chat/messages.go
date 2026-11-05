@@ -111,6 +111,11 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 
 	var result SendMessageResult
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
+		if deleting, err := channelDeleting(ctx, tx, request.ChannelID); err != nil {
+			return err
+		} else if deleting {
+			return ErrChannelBusy
+		}
 		if _, err := readableChannel(ctx, tx, viewerFromActor(actor), prepared.request.ChannelID); err != nil {
 			return err
 		}
@@ -165,6 +170,11 @@ func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessage
 	}
 	var result SendMessageResult
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
+		if deleting, err := channelDeleting(ctx, tx, request.ChannelID); err != nil {
+			return err
+		} else if deleting {
+			return ErrChannelBusy
+		}
 		if err := r.authorizeBridgeMessage(ctx, tx, bridge); err != nil {
 			return err
 		}
@@ -202,6 +212,13 @@ func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessage
 
 func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared preparedMessageRequest, admission messageAdmission) (SendMessageResult, error) {
 	request := prepared.request
+	deleting, err := channelDeleting(ctx, tx, request.ChannelID)
+	if err != nil {
+		return SendMessageResult{}, err
+	}
+	if deleting {
+		return SendMessageResult{}, ErrChannelBusy
+	}
 	if err := r.checkMessageSize(prepared.contentBytes()); err != nil {
 		return SendMessageResult{}, err
 	}
@@ -698,6 +715,9 @@ func (r *Repository) findMessageReplay(
 	senderID, key string,
 	digest [sha256.Size]byte,
 ) (SendMessageResult, bool, error) {
+	if err := discardDeletingMessageRequest(ctx, tx, "idempotency_records", "result_message_id", "project_id=? AND actor_scope=? AND operation='message.create' AND idempotency_key=?", r.store.ProjectID(), "member:"+senderID, key); err != nil {
+		return SendMessageResult{}, false, err
+	}
 	var storedDigest []byte
 	var messageID string
 	err := tx.QueryRowContext(ctx, `SELECT request_digest_sha256, result_message_id
@@ -764,6 +784,9 @@ WHERE s.session_id = ? AND s.service_id = ? AND s.server_instance_id = ?
 }
 
 func (r *Repository) findBridgeMessageReplay(ctx context.Context, tx *sql.Tx, serviceID, key string, digest [sha256.Size]byte) (SendMessageResult, bool, error) {
+	if err := discardDeletingMessageRequest(ctx, tx, "bridge_message_idempotency", "result_message_id", "project_id=? AND service_id=? AND idempotency_key=?", r.store.ProjectID(), serviceID, key); err != nil {
+		return SendMessageResult{}, false, err
+	}
 	var storedDigest []byte
 	var messageID string
 	err := tx.QueryRowContext(ctx, `SELECT request_digest_sha256, result_message_id

@@ -200,6 +200,9 @@ message_id, emoji, changed, reactions_sequence, created_at_us
 }
 
 func (r *Repository) findReactionReplayTx(ctx context.Context, tx *sql.Tx, scope, operation, key string, digest [sha256.Size]byte) (ReactionReceipt, bool, error) {
+	if err := discardDeletingMessageRequest(ctx, tx, "reaction_requests", "message_id", "project_id=? AND actor_scope=? AND operation=? AND idempotency_key=?", r.store.ProjectID(), scope, operation, key); err != nil {
+		return ReactionReceipt{}, false, err
+	}
 	var stored []byte
 	receipt := ReactionReceipt{Replayed: true}
 	err := tx.QueryRowContext(ctx, `SELECT request_digest_sha256, message_id, emoji, changed, reactions_sequence

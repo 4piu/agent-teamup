@@ -114,7 +114,7 @@ author_role = 'operator', author_member_id = NULL, updated_at_us = max(updated_a
 			}
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT c.channel_id, i.instruction_digest, i.revision
-FROM channels c LEFT JOIN channel_instructions i ON i.channel_id = c.channel_id ORDER BY c.channel_id`)
+FROM channels c LEFT JOIN channel_instructions i ON i.channel_id = c.channel_id WHERE NOT EXISTS(SELECT 1 FROM channel_deletions cd WHERE cd.channel_id=c.channel_id) ORDER BY c.channel_id`)
 		if err != nil {
 			return fmt.Errorf("read channel instruction digests: %w", err)
 		}

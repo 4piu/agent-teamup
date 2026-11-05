@@ -88,6 +88,11 @@ AND operation = 'channel.create' AND idempotency_key = ?`,
 			if !bytes.Equal(storedDigest, digest[:]) {
 				return ErrIdempotencyConflict
 			}
+			if deleting, err := channelDeleting(ctx, tx, existingID); err != nil {
+				return err
+			} else if deleting {
+				return ErrChannelDeleted
+			}
 			result.Channel, err = getChannelTx(ctx, tx, existingID)
 			result.Replayed = true
 			return err

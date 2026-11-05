@@ -539,6 +539,9 @@ func (r *Repository) admitQuestionBatchReplyTx(ctx context.Context, tx *sql.Tx, 
 }
 
 func (r *Repository) findQuestionBatchReplayTx(ctx context.Context, tx *sql.Tx, scope, operation, key string, digest [sha256.Size]byte) (QuestionBatchResult, bool, error) {
+	if err := discardDeletingMessageRequest(ctx, tx, "question_batch_requests", "message_id", "project_id=? AND actor_scope=? AND operation=? AND idempotency_key=?", r.store.ProjectID(), scope, operation, key); err != nil {
+		return QuestionBatchResult{}, false, err
+	}
 	var stored []byte
 	var recorded string
 	err := tx.QueryRowContext(ctx, `SELECT request_digest_sha256, result_json FROM question_batch_requests

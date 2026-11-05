@@ -410,7 +410,7 @@ func loadMemberQuestionBatches(ctx context.Context, db queryer, in string, args 
 func loadMemberMentions(ctx context.Context, db queryer, in string, args []any, byID map[string]*Message) error {
 	rows, err := db.QueryContext(ctx, `SELECT mm.message_id,mm.start,mm.length,mm.kind,mm.target_id,mm.source,m.display_name,m.status,c.name,c.status
 FROM message_mentions mm LEFT JOIN members m ON mm.kind='member' AND m.member_id=mm.target_id
-LEFT JOIN channels c ON mm.kind='channel' AND c.channel_id=mm.target_id WHERE mm.message_id IN (`+in+`) ORDER BY mm.message_id,mm.position`, args...)
+LEFT JOIN channels c ON mm.kind='channel' AND c.channel_id=mm.target_id AND NOT EXISTS(SELECT 1 FROM channel_deletions cd WHERE cd.channel_id=c.channel_id) WHERE mm.message_id IN (`+in+`) ORDER BY mm.message_id,mm.position`, args...)
 	if err != nil {
 		return err
 	}
