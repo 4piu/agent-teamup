@@ -246,9 +246,9 @@ func TestSamePairStreamAdmissionDoesNotCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, one := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID, true)
+	first, one := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID)
 	defer one()
-	second, two := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID, true)
+	second, two := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID)
 	defer two()
 	select {
 	case <-first.Done():
@@ -317,7 +317,7 @@ func TestExpiredLeaseCallbackCannotEndNewLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, release := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID, true)
+	_, release := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID)
 	l.renewTab(testClientID, testTabID, testLoadID)
 	scheduler.mu.Lock()
 	old := scheduler.timers[0]
@@ -325,7 +325,7 @@ func TestExpiredLeaseCallbackCannotEndNewLease(t *testing.T) {
 	scheduler.mu.Unlock()
 	latest.callback()
 	release()
-	fresh, finish := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID, true)
+	fresh, finish := l.claimTabStream(context.Background(), testClientID, testTabID, testLoadID)
 	defer finish()
 	old.callback()
 	select {

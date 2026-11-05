@@ -155,9 +155,7 @@ export function sessionEvents(path: string, session: BrowserSession, reconnect =
   const open = async () => {
     try {
       await session.wait(); if (closed) return;
-      const localPresence=path.split("?")[0].endsWith("/browser-presence");
-      const tabPath = localPresence ? `${path}${path.includes("?") ? "&" : "?"}tab=${encodeURIComponent(session.tabID)}&load=${encodeURIComponent(session.loadID)}` : path;
-      native = new EventSource(tabPath);
+      native = new EventSource(path);
       for (const [type, listener] of listeners) native.addEventListener(type, listener as EventListener);
       native.onopen = () => {retry = 0;stream.onopen?.();};
       native.onmessage = () => stream.onmessage?.();

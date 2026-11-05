@@ -711,21 +711,6 @@ func TestTabLeaseNeverReplacesStreamsAndExpiresAllCalls(t *testing.T) {
 		}
 		return response
 	}
-	openPresence := func(tab string) (*http.Response, context.CancelFunc) {
-		ctx, cancel := context.WithCancel(testBrowserContext())
-		request := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab="+tab, cookie, nil).WithContext(ctx)
-		request.Header.Set("Origin", running.origin)
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			cancel()
-			t.Fatal(err)
-		}
-		if line, err := bufio.NewReader(response.Body).ReadString('\n'); err != nil || line != "event: browser.presence\n" {
-			cancel()
-			t.Fatalf("presence = %q, %v", line, err)
-		}
-		return response, cancel
-	}
 	const firstTab = "0123456789abcdef0123456789abcdef"
 	const secondTab = "fedcba9876543210fedcba9876543210"
 	liveTabCount := func() int {
@@ -736,15 +721,11 @@ func TestTabLeaseNeverReplacesStreamsAndExpiresAllCalls(t *testing.T) {
 	var responses []*http.Response
 	firstEvents := openEvents(firstTab)
 	responses = append(responses, firstEvents)
-	firstPresence, cancelFirstPresence := openPresence(firstTab)
-	defer cancelFirstPresence()
 	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 1 && liveTabCount() == 1 })
 
 	replacementEvents := openEvents(firstTab)
 	responses = append(responses, replacementEvents)
 	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 2 })
-	replacementPresence, cancelReplacement := openPresence(firstTab)
-	defer cancelReplacement()
 	tabs := liveTabCount()
 	if tabs != 1 {
 		t.Fatalf("replacement liveTabs = %d", tabs)
@@ -752,8 +733,6 @@ func TestTabLeaseNeverReplacesStreamsAndExpiresAllCalls(t *testing.T) {
 
 	secondEvents := openEvents(secondTab)
 	responses = append(responses, secondEvents)
-	secondPresence, cancelSecondPresence := openPresence(secondTab)
-	defer cancelSecondPresence()
 	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 3 && liveTabCount() == 2 })
 
 	scheduler.fireCurrent()
@@ -761,9 +740,6 @@ func TestTabLeaseNeverReplacesStreamsAndExpiresAllCalls(t *testing.T) {
 	for _, response := range responses {
 		_ = response.Body.Close()
 	}
-	_ = firstPresence.Body.Close()
-	_ = replacementPresence.Body.Close()
-	_ = secondPresence.Body.Close()
 }
 
 type tabTestTimer struct {
@@ -796,11 +772,11 @@ func (scheduler *tabTestScheduler) fireCurrent() {
 	}
 }
 
-func TestEventAndPresenceStreamsRequireValidTab(t *testing.T) {
+func TestEventStreamsRequireValidTab(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
 	cookie, csrf := signInBrowser(t, running)
-	for _, route := range []string{"/browser-presence", "/browser-presence?tab=BAD", "/browser-presence?tab=0123456789abcdef0123456789abcdef&tab=0123456789abcdef0123456789abcdef", "/api/v1/events?after_sequence=0", "/api/v1/events?tab=BAD"} {
+	for _, route := range []string{"/api/v1/events?after_sequence=0", "/api/v1/events?tab=BAD"} {
 		request := browserRequest(t, http.MethodGet, running.baseURL+route, cookie, nil)
 		request.URL.RawQuery = strings.SplitN(route, "?", 2)[len(strings.SplitN(route, "?", 2))-1]
 		if !strings.Contains(route, "?") {
@@ -862,9 +838,9 @@ func TestTabLeaseStaleTimerAndSlotOnlyCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	roomParent, cancelRoom := context.WithCancel(testBrowserContext())
-	presenceParent, cancelPresence := context.WithCancel(testBrowserContext())
-	room, releaseRoom := launcher.claimTabStream(roomParent, testClientID, "0123456789abcdef0123456789abcdef", testLoadID, true)
-	presence, releasePresence := launcher.claimTabStream(presenceParent, testClientID, "0123456789abcdef0123456789abcdef", testLoadID, false)
+	siblingParent, cancelSibling := context.WithCancel(testBrowserContext())
+	room, releaseRoom := launcher.claimTabStream(roomParent, testClientID, "0123456789abcdef0123456789abcdef", testLoadID)
+	sibling, releaseSibling := launcher.claimTabStream(siblingParent, testClientID, "0123456789abcdef0123456789abcdef", testLoadID)
 	launcher.renewTab(testClientID, "0123456789abcdef0123456789abcdef", testLoadID)
 	scheduler.mu.Lock()
 	stale := scheduler.timers[0]
@@ -874,15 +850,15 @@ func TestTabLeaseStaleTimerAndSlotOnlyCleanup(t *testing.T) {
 	select {
 	case <-room.Done():
 		t.Fatal("stale timer ended room")
-	case <-presence.Done():
-		t.Fatal("stale timer ended presence")
+	case <-sibling.Done():
+		t.Fatal("stale timer ended sibling")
 	default:
 	}
 	cancelRoom()
 	releaseRoom()
 	select {
-	case <-presence.Done():
-		t.Fatal("room end cancelled presence sibling")
+	case <-sibling.Done():
+		t.Fatal("room end cancelled room sibling")
 	default:
 	}
 	launcher.mu.Lock()
@@ -893,64 +869,33 @@ func TestTabLeaseStaleTimerAndSlotOnlyCleanup(t *testing.T) {
 	}
 	current.callback()
 	select {
-	case <-presence.Done():
+	case <-sibling.Done():
 	case <-time.After(time.Second):
-		t.Fatal("current timer did not expire presence")
+		t.Fatal("current timer did not expire room sibling")
 	}
-	cancelPresence()
-	releasePresence()
+	cancelSibling()
+	releaseSibling()
 }
 
-func TestBrowserPresenceSurvivesCoreOutage(t *testing.T) {
+func TestTabLeaseSurvivesCoreOutage(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	cookie, _ := signInBrowser(t, running)
-
-	wrongOrigin := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef&load="+testLoadID, cookie, nil)
-	wrongOrigin.Header.Set("Origin", "http://127.0.0.1:1")
-	response, err := http.DefaultClient.Do(wrongOrigin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.StatusCode != http.StatusForbidden {
-		t.Fatalf("wrong-origin presence status = %s", response.Status)
-	}
-	_ = response.Body.Close()
-
-	ctx, cancel := context.WithCancel(testBrowserContext())
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef&load="+testLoadID, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.AddCookie(cookie)
-	request.Header.Set("Origin", running.origin)
-	response, err = http.DefaultClient.Do(request)
-	if err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-	line, err := bufio.NewReader(response.Body).ReadString('\n')
-	if err != nil || line != "event: browser.presence\n" {
-		cancel()
-		_ = response.Body.Close()
-		t.Fatalf("first presence line = %q, %v", line, err)
-	}
+	running.instance.renewTab(testClientID, testTabID, testLoadID)
 	if err := fixture.server.Close(); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(120 * time.Millisecond)
+	if !running.instance.tabLive() {
+		t.Fatal("core outage ended live lease")
+	}
 	select {
 	case <-running.instance.stop:
-		t.Fatal("launcher stopped while a browser-presence stream remained open")
+		t.Fatal("launcher stopped during core outage")
 	default:
 	}
-
-	cancel()
-	_ = response.Body.Close()
-	time.Sleep(120 * time.Millisecond)
+	running.instance.cancelTabLeases(testClientID)
 	select {
 	case <-running.instance.stop:
-		t.Fatal("launcher stopped on its own after its last tab closed")
+		t.Fatal("launcher stopped after last lease ended")
 	default:
 	}
 }
@@ -1494,37 +1439,27 @@ func TestUseWakesStoppedCoreButPassiveDoesNot(t *testing.T) {
 	}
 }
 
-// A connected tab is a use: it pulses activity at once and then on every
-// interval; the session heartbeat stays passive; after the tab closes no
-// further use is sent.
+// A live lease pulses activity, and renewal extends that liveness. Stream
+// disconnection does not end it; only expiry/revocation stops future pulses.
 func TestLiveTabPulsesActivity(t *testing.T) {
 	fixture := newCoreFixture(t)
-	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 10 * time.Millisecond, ActivityInterval: 20 * time.Millisecond})
-	cookie, _ := signInBrowser(t, running)
+	scheduler := &tabTestScheduler{}
+	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 10 * time.Millisecond, ActivityInterval: 20 * time.Millisecond, AfterFunc: scheduler.afterFunc})
 	time.Sleep(60 * time.Millisecond)
 	if fixture.activities.Load() != 0 {
-		t.Fatalf("activity sent with no tab connected: %d", fixture.activities.Load())
+		t.Fatalf("activity without a lease: %d", fixture.activities.Load())
 	}
-	ctx, cancel := context.WithCancel(testBrowserContext())
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef&load="+testLoadID, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.AddCookie(cookie)
-	request.Header.Set("Origin", running.origin)
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		cancel()
-		t.Fatal(err)
-	}
+	running.instance.renewTab(testClientID, testTabID, testLoadID)
 	waitFor(t, time.Second, func() bool { return fixture.activities.Load() >= 3 })
-	cancel()
-	_ = response.Body.Close()
-	waitFor(t, time.Second, func() bool { return !running.instance.tabLive() })
+	running.instance.renewTab(testClientID, testTabID, testLoadID)
+	scheduler.fireCurrent()
+	if running.instance.tabLive() {
+		t.Fatal("expired tab stayed live")
+	}
 	settled := fixture.activities.Load()
 	time.Sleep(80 * time.Millisecond)
 	if fixture.activities.Load() > settled+1 {
-		t.Fatalf("activity continued after the tab closed: %d -> %d", settled, fixture.activities.Load())
+		t.Fatalf("activity after expiry: %d -> %d", settled, fixture.activities.Load())
 	}
 	fixture.intentMu.Lock()
 	defer fixture.intentMu.Unlock()

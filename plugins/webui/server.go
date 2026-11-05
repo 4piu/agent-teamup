@@ -410,8 +410,6 @@ func (launcher *launcher) serveAuthenticated(writer http.ResponseWriter, request
 		launcher.browserSession(writer, request)
 	case request.Method == http.MethodPost && localPath == "/browser-session:activate" && query:
 		launcher.activateBrowser(writer, request)
-	case request.Method == http.MethodGet && localPath == "/browser-presence":
-		launcher.browserPresence(writer, request)
 	case request.Method == http.MethodPost && localPath == "/browser-session:alive" && query:
 		launcher.browserSessionAlive(writer, request)
 	case request.Method == http.MethodGet && localPath == "/trusted-clients" && query:
@@ -450,43 +448,6 @@ func (launcher *launcher) serveAsset(writer http.ResponseWriter, name, contentTy
 	_, _ = writer.Write(data)
 }
 
-// browserPresence is a launcher-local stream that tells an open tab the
-// client is still running. It deliberately does not depend on the core Unix
-// server, so a tab can tell "client gone" from "room temporarily unavailable".
-// It ends at revocation of its client.
-func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *http.Request) {
-	if !launcher.sameOrigin(request, true) {
-		http.Error(writer, "invalid browser presence origin", http.StatusForbidden)
-		return
-	}
-	grant, ok := launcher.authorizeBrowser(writer, request, false, true)
-	if !ok {
-		return
-	}
-	defer grant.done()
-	tab, load, ok := browserPair(request)
-	if !ok {
-		http.Error(writer, "invalid browser tab", http.StatusBadRequest)
-		return
-	}
-	streamContext, release := launcher.claimTabStream(grant.ctx, grant.clientID, tab, load, false)
-	defer release()
-	flusher, ok := writer.(http.Flusher)
-	if !ok {
-		http.Error(writer, "browser presence streaming is unavailable", http.StatusInternalServerError)
-		return
-	}
-	writer.Header().Set("Content-Type", "text/event-stream")
-	writer.Header().Set("X-Accel-Buffering", "no")
-	writer.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(writer, "event: browser.presence\ndata: {}\n\n")
-	flusher.Flush()
-	select {
-	case <-streamContext.Done():
-	case <-launcher.stop:
-	}
-}
-
 func writeBrowserJSON(writer http.ResponseWriter, value any) {
 	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 	writer.WriteHeader(http.StatusOK)
@@ -513,11 +474,11 @@ type TabLeaseTimer interface{ Stop() bool }
 type TabLeaseAfterFunc func(time.Duration, func()) TabLeaseTimer
 
 type tabLease struct {
-	clientID       string
-	identity       tabLoadKey
-	room, presence map[*tabStream]bool
-	timer          TabLeaseTimer
-	generation     uint64
+	clientID   string
+	identity   tabLoadKey
+	room       map[*tabStream]bool
+	timer      TabLeaseTimer
+	generation uint64
 }
 
 func browserTab(request *http.Request) (string, bool) { return browserID(request, "tab") }
@@ -547,11 +508,16 @@ func (launcher *launcher) leaseLocked(clientID, tab, load string) *tabLease {
 	key := tabLeaseKey(clientID, tab, load)
 	lease := launcher.tabLeases[key]
 	if lease == nil {
-		lease = &tabLease{clientID: clientID, identity: tabLoadKey{tab, load}, room: map[*tabStream]bool{}, presence: map[*tabStream]bool{}}
+		lease = &tabLease{clientID: clientID, identity: tabLoadKey{tab, load}, room: map[*tabStream]bool{}}
 		if launcher.tabLeases == nil {
 			launcher.tabLeases = map[string]*tabLease{}
 		}
 		launcher.tabLeases[key] = lease
+		launcher.liveTabs++
+		select {
+		case launcher.tabConnected <- struct{}{}:
+		default:
+		}
 	}
 	launcher.resetTabDeadlineLocked(key, lease)
 	return lease
@@ -559,38 +525,20 @@ func (launcher *launcher) leaseLocked(clientID, tab, load string) *tabLease {
 
 // Multiple calls may share a connection. Admission never cancels another call:
 // only the room determines replacement. Each call releases just its own entry.
-func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, load string, room bool) (context.Context, func()) {
+func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, load string) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(parent)
 	stream := &tabStream{cancel: cancel}
 	key := tabLeaseKey(clientID, tab, load)
 	launcher.mu.Lock()
 	lease := launcher.leaseLocked(clientID, tab, load)
-	if room {
-		lease.room[stream] = true
-	} else {
-		if len(lease.presence) == 0 {
-			launcher.liveTabs++
-			select {
-			case launcher.tabConnected <- struct{}{}:
-			default:
-			}
-		}
-		lease.presence[stream] = true
-	}
+	lease.room[stream] = true
 	launcher.mu.Unlock()
 	return ctx, func() {
 		cancel()
 		launcher.mu.Lock()
 		current := launcher.tabLeases[key]
 		if current == lease {
-			if room {
-				delete(current.room, stream)
-			} else if current.presence[stream] {
-				delete(current.presence, stream)
-				if len(current.presence) == 0 && launcher.liveTabs > 0 {
-					launcher.liveTabs--
-				}
-			}
+			delete(current.room, stream)
 			// Keep the lease until its existing deadline. A reconnect of this same
 			// pair reuses its room connection rather than admitting a new session.
 		}
@@ -620,14 +568,11 @@ func (launcher *launcher) expireTab(key string, expected *tabLease, generation u
 		return
 	}
 	delete(launcher.tabLeases, key)
-	if len(lease.presence) > 0 && launcher.liveTabs > 0 {
+	if launcher.liveTabs > 0 {
 		launcher.liveTabs--
 	}
 	launcher.mu.Unlock()
 	for stream := range lease.room {
-		stream.cancel()
-	}
-	for stream := range lease.presence {
 		stream.cancel()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), launcher.options.ShutdownTimeout)
@@ -649,10 +594,7 @@ func (launcher *launcher) cancelTabLeases(clientID string) {
 		for stream := range lease.room {
 			streams = append(streams, stream)
 		}
-		for stream := range lease.presence {
-			streams = append(streams, stream)
-		}
-		if len(lease.presence) > 0 && launcher.liveTabs > 0 {
+		if launcher.liveTabs > 0 {
 			launcher.liveTabs--
 		}
 		delete(launcher.tabLeases, key)
@@ -730,7 +672,7 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	launcher.renewTab(grant.clientID, tab, load)
 	if isSSE {
 		var releaseTab func()
-		grant.ctx, releaseTab = launcher.claimTabStream(grant.ctx, grant.clientID, tab, load, true)
+		grant.ctx, releaseTab = launcher.claimTabStream(grant.ctx, grant.clientID, tab, load)
 		defer releaseTab()
 	}
 	// Multipart messages stream to core, which owns configured file/count
@@ -899,8 +841,8 @@ func (launcher *launcher) tabLive() bool {
 	return launcher.liveTabs > 0 && !launcher.stopping
 }
 
-// activityLoop posts a use while any tab is connected, at once when a tab
-// connects and then every ActivityInterval, so the on-demand room stays awake
+// activityLoop posts a use while any tab lease is live, at once when a lease
+// is taken and then every ActivityInterval, so the on-demand room stays awake
 // (and wakes if it stopped). Without a live tab it sends nothing. It ends with
 // ctx, which shutdown cancels.
 func (launcher *launcher) activityLoop(ctx context.Context) {

@@ -2,7 +2,7 @@ import {StrictMode, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {App} from "./app";
 import {createBrowserTransport, RoomController} from "./state";
-import {HTTPError, sessionEvents, TransportResponseLostError} from "./transport";
+import {HTTPError, TransportResponseLostError} from "./transport";
 import {authMessage, BrowserStorageUnavailableError, browserStorage, locatorKey, proveLocator, readLocator, resolveEntry, storageNotice} from "./browser-entry";
 import {BrowserAccess} from "./browser-session";
 import {installThemeRepaint} from "./theme-repaint";
@@ -11,6 +11,7 @@ import {BrowserResources} from "./browser-resources";
 import {PrimitiveGallery} from "./ui/gallery";
 import {BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider, readLastChannel, writeLastChannel} from "./browser-storage";
 import {Button} from "./ui";
+import {acquireBrowserTabSlot, tabLimitHeading, tabLimitMessage} from "./browser-tab-slot";
 
 function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: string}) {
   const [, update] = useState(0);
@@ -49,6 +50,16 @@ async function main() {
   // Old fragments are neither read as proof nor sent to the launcher.
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
   const route = await resolveEntry(new URL("./", document.baseURI).pathname, fetch);
+  // Admit the tab before either the returning-browser or pairing path can activate.
+  const lifetime = new AbortController();
+  let releaseSlot = () => {};
+  window.addEventListener("pagehide", event => {if (!event.persisted) {lifetime.abort();releaseSlot();}});
+  try {
+    releaseSlot = await acquireBrowserTabSlot(route.entry, () => {
+      react.render(<div className="authenticated-frame"><div className="auth-overlay" role="status" aria-live="polite"><div><h1>{tabLimitHeading}</h1><p>{tabLimitMessage}</p></div></div></div>);
+    }, lifetime.signal);
+  } catch (error) {if (lifetime.signal.aborted) return;throw error;}
+  if (lifetime.signal.aborted) {releaseSlot();return;}
   const boot = (access: BrowserAccess, notice = "") => {window.history.replaceState(null, "", access.entry.publicPrefix);bootAuthenticated(react, access, notice || (access.storageUnavailable ? storageNotice : ""));};
   if (!route.authenticatedPath) {
     let error = "";
@@ -102,24 +113,23 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
     if (channelID && memberID && channelID !== remembered) {remembered = channelID;writeLastChannel(access.entry, memberID, channelID);}
   });
   let started = false;
-  let presence: ReturnType<typeof sessionEvents> | undefined;
   const changed = () => {
-    if (access.state === "denied") {controller.stop();presence?.close();}
+    if (access.state === "denied") {controller.stop();}
     if (access.state === "ready") {
       if (started) void controller.refreshAfterActivation();
-      else {started = true;presence = sessionEvents(`${access.path}browser-presence`, access, true);void controller.start();}
+      else {started = true;void controller.start();}
     }
   };
   access.subscribe(changed);
   // A terminal refusal (W-6) leaves the page making no further request until it is reloaded.
-  controller.subscribe(view => {if (view.blocked) {access.dispose();presence?.close();}});
+  controller.subscribe(view => {if (view.blocked) {access.dispose();}});
   react.render(<StrictMode><BrowserStorageProvider store={preferences}><BrowserResources base={access.path} tabID={access.tabID} loadID={access.loadID}><AuthenticatedApp access={access} controller={controller} notice={notice} /></BrowserResources></BrowserStorageProvider></StrictMode>);
   if (access.state === "ready") changed();
   else void access.start().catch(() => {});
   window.addEventListener("pageshow", event => {if (event.persisted) visibility();});
   window.addEventListener("pagehide", event => {
     if (event.persisted) {access.visibility(false);return;}
-    access.dispose();document.removeEventListener("visibilitychange", visibility, true);document.removeEventListener("keydown", repairKeys, true);window.removeEventListener("storage", storage);presence?.close();controller.stop();
+    access.dispose();document.removeEventListener("visibilitychange", visibility, true);document.removeEventListener("keydown", repairKeys, true);window.removeEventListener("storage", storage);controller.stop();
   });
 }
 void main().catch((error: unknown) => {

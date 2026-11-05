@@ -183,19 +183,9 @@ func TestRenameRevokeAndSelfRevoke(t *testing.T) {
 		t.Fatalf("rename = %d %v", status, document)
 	}
 
-	// The phone's open presence stream ends at revocation; the laptop stays usable.
+	// Revocation ends the phone's room stream; the laptop stays usable.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	presence := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence?tab=0123456789abcdef0123456789abcdef", phone, nil).WithContext(ctx)
-	presenceResponse, err := http.DefaultClient.Do(presence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer presenceResponse.Body.Close()
-	presenceReader := bufio.NewReader(presenceResponse.Body)
-	if line, err := presenceReader.ReadString('\n'); err != nil || line != "event: browser.presence\n" {
-		t.Fatalf("presence = %q %v", line, err)
-	}
 	events := browserRequest(t, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0&tab=0123456789abcdef0123456789abcdef", phone, nil).WithContext(ctx)
 	eventsResponse, err := http.DefaultClient.Do(events)
 	if err != nil {
@@ -213,7 +203,6 @@ func TestRenameRevokeAndSelfRevoke(t *testing.T) {
 	}
 	drained := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(io.Discard, presenceReader)
 		_, _ = io.Copy(io.Discard, eventsReader)
 		close(drained)
 	}()
