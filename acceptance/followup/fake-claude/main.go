@@ -28,6 +28,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+var busyRE = regexp.MustCompile(`\(BUSY(\d+)\)`)
+
 var out = json.NewEncoder(os.Stdout)
 var outMu sync.Mutex
 
@@ -189,11 +191,20 @@ func main() {
 			}
 			// Claude says it took the prompt into a turn (the host's Seen evidence, SEEN-1).
 			emit(map[string]any{"type": "command_lifecycle", "state": "started", "command_uuid": frame.UUID, "session_id": session})
-			// LINKLOST A-3: a frame carrying (BUSY5) keeps the turn open for 5 s, then
-			// records that the turn finished (records/turn-done-<n>.json).
-			if strings.Contains(scanner.Text(), "(BUSY5)") {
-				time.Sleep(5 * time.Second)
-				_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("turn-done-%d.json", time.Now().UnixNano())), []byte(`{"turn":"BUSY5"}`), 0o600)
+			// A frame carrying (BUSY<n>) keeps the turn open for n seconds, then
+			// records that the turn finished (records/turn-done-<n>.json); the model
+			// makes no Teamup call meanwhile (LINKLOST A-3, IDLEHOLD A-3).
+			if m := busyRE.FindStringSubmatch(scanner.Text()); m != nil {
+				seconds, _ := strconv.Atoi(m[1])
+				time.Sleep(time.Duration(seconds) * time.Second)
+				_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("turn-done-%d.json", time.Now().UnixNano())), []byte(`{"turn":"BUSY`+m[1]+`"}`), 0o600)
+			}
+			// IDLEHOLD A-4: a frame carrying (AUTHFAIL) ends the turn with the native
+			// authentication failure the host classifies as needs_you (D-R24).
+			if strings.Contains(scanner.Text(), "(AUTHFAIL)") {
+				emit(map[string]any{"type": "assistant", "session_id": session, "error": "authentication_failed", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "Please run /login"}}}})
+				emit(map[string]any{"type": "result", "subtype": "error", "is_error": true, "result": "Please run /login", "session_id": session, "user_message_uuid": frame.UUID})
+				continue
 			}
 			emit(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
 			emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": session, "user_message_uuid": frame.UUID})
