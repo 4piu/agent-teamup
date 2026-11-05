@@ -258,8 +258,20 @@ func (r *p62bRoom) conversation(member string) string {
 func (r *p62bRoom) createCP(name string) (member, id string) {
 	r.f.t.Helper()
 	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "P62B_PRODUCT_FAILURE: the Copilot adapter in the report")
+	// The model is "auto" when the signed-in account lists it; an account that
+	// offers other models only (2026-11-05: Fusion) gets the first one it lists.
+	model := "auto"
+	if app := r.adapters()["copilot-acp"]; len(app.Models) > 0 {
+		model = app.Models[0].Model
+		for _, offered := range app.Models {
+			if offered.Model == "auto" {
+				model = "auto"
+			}
+		}
+	}
+	r.f.t.Logf("fixture chooses the listed Copilot model %q", model)
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p62b-c-" + name, "args": map[string]any{
-		"host": r.hostID, "template": "copilot-worker", "folder": r.work, "model": "auto", "effort": nil,
+		"host": r.hostID, "template": "copilot-worker", "folder": r.work, "model": model, "effort": nil,
 		"display_name": name, "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		r.f.t.Fatalf("create %s = %d %s, want 201", name, res.Status, res.Body)
