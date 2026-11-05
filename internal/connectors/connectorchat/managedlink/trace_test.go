@@ -68,10 +68,10 @@ func TestManagedLinkTracesALandingFromLinkUpToStart(t *testing.T) {
 // T-2: a drop and a lost link each leave a land_dropped row for the batch.
 func TestManagedLinkTracesADropAndALostLink(t *testing.T) {
 	room, _ := landTraced(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
-		_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": id, "reason": "Codex needs you."})
+		_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": id, "reason": "The app gave a reason."})
 		time.Sleep(100 * time.Millisecond)
 	})
-	if !contains(room.got(), "land_dropped bat_one: Codex needs you.") {
+	if !contains(room.got(), "land_dropped bat_one: reason not recorded") {
 		t.Fatalf("drop: %q", room.got())
 	}
 	room, _ = landTraced(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) { c.Close() })
