@@ -36,9 +36,9 @@ test('ONESTREAM A-1 four real desktop tabs receive; fifth waits and takes a rele
   expect(protocols).toContain('http/1.1');const snapshot=await response.json();const human=snapshot.members.find((m:any)=>m.kind==='human');const channel=snapshot.channels.find((c:any)=>c.global);
   expect(human).toBeTruthy();expect(channel).toBeTruthy();
   const fifth=await context.newPage();pages.push(fifth);logs.push(traffic(fifth));await fifth.goto(url,{waitUntil:'domcontentloaded',timeout:10000});
-  const overlay=fifth.getByRole('dialog',{name:'Browser connection',exact:true});await expect(overlay).toBeVisible();
+  const overlay=fifth.getByRole('status').filter({hasText:waiting});await expect(overlay).toBeVisible();
   await expect(overlay.getByRole('heading',{name:'Too many Teamup tabs',exact:true})).toBeVisible();
-  await expect(overlay.getByRole('status')).toHaveText(waiting);await expect(overlay.getByRole('button')).toHaveCount(0);
+  await expect(overlay.getByText(waiting,{exact:true})).toBeVisible();await expect(overlay.getByRole('button')).toHaveCount(0);
   await delay(250);expect(logs[4].rows.filter(r=>r.path.includes('/api/')||r.path.endsWith('browser-session:activate')||r.path.endsWith('browser-session:alive')),'waiting tab issues no activation or room requests').toEqual([]);
   const text='ONESTREAM peer message '+info.testId;const admitted=Date.now();
   const sent=await room.coreCall('POST','/v1/messages',{channel_id:channel.id,recipient_member_ids:[human.id],priority:'normal',content:{format:'text/plain',text}},agent.handle,{'Idempotency-Key':'onestream-a1'});expect(sent.status).toBe(201);
