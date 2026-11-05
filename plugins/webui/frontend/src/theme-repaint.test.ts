@@ -14,7 +14,7 @@ function fixture() {
   Object.assign(media, {matches:false, media:"(prefers-color-scheme: dark)"});
   Object.defineProperty(dom.window, "matchMedia", {value:vi.fn(() => media)});
   const style = injectedDocument.createElement("style");
-  const css = readFileSync(new URL("./ui/ui.css", import.meta.url), "utf8");
+  const css = readFileSync("frontend/src/ui/ui.css", "utf8");
   // Use the production repaint rule, with a control whose state transition
   // and colour change are independent of the selected theme.
   const repaintRule = css.match(/:root\[data-theme-repainting\][^{]*\{[^}]*\}/)?.[0] ?? "";
