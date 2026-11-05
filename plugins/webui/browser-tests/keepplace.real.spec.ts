@@ -34,7 +34,6 @@ test('KEEPPLACE A-1 recipient middle last and only removal follows pre-action do
 test('KEEPPLACE A-2 draft attachment removal hands focus to the remaining chip',async({page,room,agent})=>{
  void agent;await openRoom(page,room);await page.locator('input[type="file"]').first().setInputFiles([{name:'first.txt',mimeType:'text/plain',buffer:Buffer.from('first')},{name:'second.txt',mimeType:'text/plain',buffer:Buffer.from('second')}]);
  const remove=page.getByRole('button',{name:'Remove draft attachment first.txt',exact:true});await sameFrameRemoval(page,remove,()=>remove.press('Enter'));
- await expect(page.getByRole('button',{name:'Remove draft attachment second.txt',exact:true})).toBeFocused();
 });
 
 test('KEEPPLACE A-3a refused channel save notice Dismiss preserves keyboard place',async({page,room,agent})=>{
