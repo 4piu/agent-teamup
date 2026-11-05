@@ -192,6 +192,14 @@ func AssertInputSchemas(t *testing.T, tools []*mcp.Tool) {
 		}
 		schemas[tool.Name] = schema
 	}
+	AssertSchemaMap(t, schemas)
+}
+
+// AssertSchemaMap is AssertInputSchemas for schemas already read as JSON
+// objects, keyed by the tool's bare name (history, send, ...); the bridges'
+// generated JavaScript publishes its schemas this way.
+func AssertSchemaMap(t *testing.T, schemas map[string]map[string]any) {
+	t.Helper()
 	property := func(tool, name string) map[string]any {
 		t.Helper()
 		schema, ok := schemas[tool]
