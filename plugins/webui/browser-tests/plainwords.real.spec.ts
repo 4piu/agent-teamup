@@ -20,7 +20,7 @@ test.beforeEach(async({page},info)=>{started=Date.now();records.length=0;closeFa
   const original=process.env.TEAMUP_W6_WEBUI_BIN;
   if(info.title.includes("clock expiry"))process.env.TEAMUP_W6_WEBUI_BIN=process.env.PLAINWORDS_CLOCK_BIN;
   if(info.title.includes("missing assets"))process.env.TEAMUP_W6_WEBUI_BIN=process.env.PLAINWORDS_MISSING_BIN;
-  try {room=info.title.match(/A-[12345]/)?new W3Room(`${info.project.name}-${info.testId}`,plugin):new W6RealRoom(`${info.project.name}-${info.testId}`,plugin);}
+  try {room=!info.title.includes("self-revoke")&&info.title.match(/A-[12345]/)?new W3Room(`${info.project.name}-${info.testId}`,plugin):new W6RealRoom(`${info.project.name}-${info.testId}`,plugin);}
   finally {process.env.TEAMUP_W6_WEBUI_BIN=original;}
   if(info.title.includes("clock expiry")){process.env.PLAINWORDS_CLOCK_FILE=join(room.root,"clock");writeFileSync(process.env.PLAINWORDS_CLOCK_FILE,"0");}
   if(room instanceof W3Room){await room.setup(plugin);if(info.title.match(/A-[23]/)){const recipient=await room.create("PLAINWORDS recipient");await room.report(recipient.member_id);}}else await room.start(plugin);
@@ -98,8 +98,30 @@ test("A-3 another browser revokes trust and overlay is plain",async({page,browse
   try{const admin=await context.newPage();await paired(admin,room.launchURL,()=>room.browserOutput,"PLAINWORDS administrator");const panel=await access(admin);
     await expect(panel.getByRole("button",{name:"Revoke Disposable browser",exact:true})).toHaveCount(1);await panel.getByRole("button",{name:"Revoke Disposable browser",exact:true}).click();
     await admin.getByRole("dialog",{name:"Revoke Disposable browser?",exact:true}).getByRole("button",{name:"Revoke",exact:true}).click();
-    await denied(page,"This browser is no longer trusted. Pair it again.");
+    await denied(page,"This browser is not trusted for this project. Pair it again from the project address.");
   }finally{await context.close();}
+});
+
+
+test("A-3 self-revoke successful receipt overrides an earlier stream denial",async({page})=>{
+  await paired(page);const panel=await access(page);
+  let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});let receiptHeld=false;
+  await page.route(url=>/\/trusted-clients\/[^/]+:revoke$/.test(url.pathname),async route=>{
+    const response=await route.fetch();expect(response.status(),"real launcher confirmed self-revoke").toBe(200);
+    records.push({self_revoke_receipt:{status:response.status(),body:await response.json()},held:true});receiptHeld=true;
+    await held;await route.fulfill({response});
+  });
+  try{
+    await expect(panel.getByText("This browser",{exact:true})).toHaveCount(1);
+    await panel.getByRole("button",{name:"Revoke Disposable browser",exact:true}).click();
+    await page.getByRole("dialog",{name:"Revoke Disposable browser?",exact:true}).getByRole("button",{name:"Revoke",exact:true}).click();
+    await expect.poll(()=>receiptHeld,"successful upstream receipt is held from page").toBe(true);
+    await denied(page,"This browser is not trusted for this project. Pair it again from the project address.");
+    records.push({order:"stream denial visible before successful receipt is released"});
+    const delivered=page.waitForResponse(response=>/\/trusted-clients\/[^/]+:revoke$/.test(new URL(response.url()).pathname));
+    release();expect((await delivered).status()).toBe(200);
+    await denied(page,"This browser is no longer trusted. Pair it again.");
+  }finally{release();await page.unrouteAll({behavior:"wait"});}
 });
 
 test("A-4 host offline real refusal and invalid_request fault are worded safely",async({page})=>{
