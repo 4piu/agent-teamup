@@ -20,8 +20,8 @@ const traceMaxBytes = 1 << 20
 const traceWarningEvery = time.Hour
 
 // deliveryTrace is the host's record of each hand-over to an app, in
-// `<project>/.teamup/logs/plugins/teamup.session-manager.trace`. It carries no
-// message or prompt text, and a failed write is dropped (T-5).
+// `<project>/.teamup/logs/plugins/teamup.session-manager.trace`. Limited turns additionally record bounded native stream frames (L-11);
+// a failed write is dropped (T-5).
 type deliveryTrace struct {
 	writer *logrotate.Writer
 	log    func(string, ...any)

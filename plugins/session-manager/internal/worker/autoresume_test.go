@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
 func TestLimitedCommandTable(t *testing.T) {
@@ -305,6 +306,9 @@ func TestLimitResumeFailuresBackoffThenLandOneNote(t *testing.T) {
 				event = ActorEvent{Command: ptrCommand(cmd("try-retry", "start"))}
 			}
 			v := mustEvent(t, a, event)
+			if manual {
+				v = mustEvent(t, a, ActorEvent{})
+			}
 			for i, delay := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
 				if attempts != i+1 || v.Worker.State != "limited" || v.Worker.LaunchNonce != nil || v.Worker.ResumesAtUS == nil || *v.Worker.ResumesAtUS != clock.Now().Add(delay).UnixMicro() {
 					t.Fatalf("attempt %d: count=%d view=%+v", i, attempts, v.Worker)
@@ -378,5 +382,103 @@ func TestLimitResumeJoinFailuresRemainLimited(t *testing.T) {
 				t.Fatal(v.Worker)
 			}
 		})
+	}
+}
+
+func TestLimitedRestoreDerivesAlarmDespiteRestartPolicy(t *testing.T) {
+	for _, overdue := range []bool{false, true} {
+		t.Run(fmt.Sprint(overdue), func(t *testing.T) {
+			w := runningLimitWorker()
+			w.State, w.SubState = "limited", nil
+			at := time.Unix(40, 0).UnixMicro()
+			if overdue {
+				at = time.Unix(5, 0).UnixMicro()
+			}
+			w.ResumesAtUS = &at
+			a, _, app, _, clock := autoresumeActor(t, w)
+			v := mustEvent(t, a, ActorEvent{Startup: &Startup{Purpose: "server_start", RestartPolicy: "off"}})
+			if v.Worker.State != "limited" || v.Worker.LaunchNonce != nil || *v.Worker.ResumesAtUS != at {
+				t.Fatal(v.Worker)
+			}
+			if overdue {
+				clock.advance(0)
+			} else {
+				clock.advance(30 * time.Second)
+			}
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				v = mustEvent(t, a, ActorEvent{})
+				if v.Worker.LaunchNonce != nil {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if value(v.Worker.LaunchNonce) != "new-nonce" {
+				t.Fatal(v.Worker)
+			}
+			// Startup may arrive after an overdue alarm, too. It must not stop that resume.
+			v = mustEvent(t, a, ActorEvent{Startup: &Startup{Purpose: "server_start", RestartPolicy: "off"}})
+			if v.Worker.State != "limited" || value(v.Worker.LaunchNonce) != "new-nonce" {
+				t.Fatal(v.Worker)
+			}
+			v = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "new-nonce", RoomJoined: true, Reachable: true}})
+			if v.Worker.State != "running" || v.Worker.ResumesAtUS != nil {
+				t.Fatal(v.Worker)
+			}
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			if len(app.notes) != 1 {
+				t.Fatal(app.notes)
+			}
+		})
+	}
+}
+
+func TestLimitedTryNowNeedsYouSettlesWithoutRestarting(t *testing.T) {
+	a, s, app, _, _ := autoresumeActor(t, runningLimitWorker())
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Limited}})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Exited}})
+	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("try-auth", "start"))})
+	mustEvent(t, a, ActorEvent{})
+	app.class = adapter.AuthRequired
+	v := mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Error, Err: errors.New("sign in")}})
+	if v.Worker.State != "needs_you" || v.Worker.ResumesAtUS != nil || v.OperationID != "" {
+		t.Fatal(v)
+	}
+	o, err := s.loadOutcome(context.Background(), "try-auth")
+	if err != nil || o.Outcome != "done" {
+		t.Fatal(o, err)
+	}
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.starts != 1 || len(app.notes) != 0 {
+		t.Fatal(app.starts, app.notes)
+	}
+}
+
+func TestLimitedTryNowFinishesBeforeRetryAndStop(t *testing.T) {
+	a, s, app, _, clock := autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
+		o.StartApp = func(context.Context, WorkerRecord) (string, error) { return "", errors.New("offline") }
+	})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Limited}})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Exited}})
+	v := mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("try-stop", "start"))})
+	if v.OperationID != "" {
+		t.Fatal("Try now retained operation", v)
+	}
+	outcome, err := s.loadOutcome(context.Background(), "try-stop")
+	if err != nil || outcome.Outcome != "done" {
+		t.Fatal(outcome, err)
+	}
+	v = mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("stop-retry", "stop"))})
+	if v.Worker.State != "stopped" || v.Worker.ResumesAtUS != nil || v.OperationID != "" {
+		t.Fatal(v)
+	}
+	clock.advance(time.Hour)
+	mustEvent(t, a, ActorEvent{})
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if len(app.notes) != 0 {
+		t.Fatal(app.notes)
 	}
 }

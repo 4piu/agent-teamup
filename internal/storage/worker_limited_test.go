@@ -15,7 +15,7 @@ func TestWorkerLimitedMigrationPreservesReports(t *testing.T) {
 	_, err = db.Exec(`CREATE TABLE members(member_id TEXT PRIMARY KEY);
  CREATE TABLE worker_reports(member_id TEXT PRIMARY KEY REFERENCES members(member_id),adapter TEXT NOT NULL,host_id TEXT NOT NULL,state TEXT NOT NULL,sub_state TEXT,reason TEXT,detail_json TEXT NOT NULL,reported_at_us INTEGER NOT NULL);
  INSERT INTO members VALUES('member');
- INSERT INTO worker_reports VALUES('member','claude-stream-json','svc_0123456789abcdefghjkmnpqrst','running','idle',NULL,'{"context":{"used_tokens":12},"limits":[],"resumes_at":null}',10);`)
+ INSERT INTO worker_reports VALUES('member','claude-stream-json','svc_0123456789abcdefghjkmnpqrs','running','idle',NULL,'{"context":{"used_tokens":12},"limits":[],"resumes_at":null}',10);`)
 	if err != nil {
 		t.Fatal(err)
 	}

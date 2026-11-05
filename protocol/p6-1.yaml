@@ -544,10 +544,6 @@ components:
       type: object
       additionalProperties: false
       required: [adapter, state, sub_state, reason, model, effort, context, limits, resumes_at, recovering_since]
-      allOf:   # the sub_state rule (R-14): running carries idle or busy; every other state carries null
-        - if: {properties: {state: {const: running}}}
-          then: {properties: {sub_state: {enum: [idle, busy]}}}
-          else: {properties: {sub_state: {type: "null"}}}
       allOf: [{"if":{"properties":{"state":{"const":"running"}}},"then":{"properties":{"sub_state":{"enum":["idle","busy"]}}},"else":{"properties":{"sub_state":{"type":"null"}}}},{"if":{"properties":{"state":{"const":"limited"}},"required":["state"]},"then":{"properties":{"resumes_at":{"type":"string","format":"date-time"},"sub_state":{"type":"null"}}},"else":{"properties":{"resumes_at":{"type":"null"}}}}]
       properties:
         adapter: {$ref: '#/components/schemas/AdapterID'}

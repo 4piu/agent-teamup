@@ -161,7 +161,6 @@ type Actor struct {
 	limits            []teamup.RuntimeLimitWindow
 	accountFree       func()
 	limitJoining      bool
-	limitRetryWaiting bool
 	limitFailureSince time.Time
 	limitAlarm        actorAlarm
 	// resuming is consumed before any new command at load; an I/O failure
@@ -343,14 +342,6 @@ func (a *Actor) run(ctx context.Context) {
 	if a.worker.State == "limited" {
 		w := cloneWorker(a.worker)
 		w.LaunchNonce = nil
-		if a.operation != nil && a.operation.Kind == "start" {
-			a.limitRetryWaiting = true
-			if a.operation.Commit.State == "committed" {
-				op := cloneOperation(*a.operation)
-				op.Steps = []journalStep{{Step: "set_switch", Status: "done"}, {Step: "start_app", Status: "pending"}}
-				a.operation = &op
-			}
-		}
 		err := a.write(ctx, w, a.operation)
 		if err == nil {
 			err = a.refreshTimers(ctx)
@@ -472,7 +463,7 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		a.queued[e.Landing.RequestID] = true
 		return nil
 	}
-	if e.Startup != nil && a.operation == nil && a.launched && a.launchCovered(*e.Startup) && e.Startup.Purpose == "server_start" && e.Startup.RestartPolicy == "off" {
+	if e.Startup != nil && a.worker.State != "limited" && a.operation == nil && a.launched && a.launchCovered(*e.Startup) && e.Startup.Purpose == "server_start" && e.Startup.RestartPolicy == "off" {
 		// A start the room admitted before this server start launched the app
 		// during Connect; policy off covers it, so stop it (host.md §10).
 		if err := a.stopCoveredLaunch(ctx); err != nil {
@@ -543,8 +534,6 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 				}
 				return err
 			}
-		} else if a.operation.Kind == "start" {
-			a.limitRetryWaiting = false
 		}
 	}
 
@@ -665,9 +654,6 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 	}
 	if e.Connected {
 		a.waitingConnect = false
-	}
-	if a.limitRetryWaiting && a.worker.State == "limited" {
-		return nil
 	}
 	for {
 		if a.operation == nil {
@@ -860,11 +846,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	}
 	if a.worker.State == "limited" {
 		if e.Kind == adapter.Error && a.app.Classify(e.Err) != adapter.Recoverable {
-			if err := a.app.Stop(ctx, a.subject()); err != nil {
-				return err
-			}
-			a.appEvents = nil
-			return a.loseApp(ctx, e.Err)
+			return a.failLimitResume(ctx, e.Err)
 		}
 		if e.Kind == adapter.Exited || e.Kind == adapter.Error {
 			return a.limitedProcessGone(ctx, e.Kind == adapter.Error || stopLiveProcess)
@@ -1158,7 +1140,6 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 	if c.Kind == "start" && w.State == "limited" {
 		now := a.options.Now().UTC().UnixMicro()
 		w.ResumesAtUS = &now
-		a.limitRetryWaiting = false
 	}
 	if c.Kind == "remove" {
 		op.Snapshot = append(json.RawMessage(nil), c.Args...)

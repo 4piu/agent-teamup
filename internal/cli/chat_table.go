@@ -145,7 +145,8 @@ func writeHumanMembersAt(writer io.Writer, value any, now time.Time) error {
 			if worker["state"] == "limited" {
 				activityText = "limited"
 			}
-			_, _, limits, _ = runtimeCells(map[string]any{"limits": worker["limits"]}, now)
+			windows, _ := worker["limits"].([]any)
+			limits = RuntimeLimitsCell(windows, now)
 		}
 		lastOnline := "-"
 		if at, ok := tableTime(member["last_online_at"]); ok {

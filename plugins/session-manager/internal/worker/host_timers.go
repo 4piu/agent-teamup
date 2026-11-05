@@ -6,8 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
 // Timers are inputs to the owning actor, never another state writer. Clearing
@@ -192,7 +193,7 @@ func (a *Actor) refreshTimers(ctx context.Context) error {
 		if w.ResumesAtUS == nil {
 			return errors.New("limited worker has no resume time")
 		}
-		if !a.limitJoining && (a.operation == nil || a.operation.Kind == "start" && a.limitRetryWaiting) {
+		if !a.limitJoining && a.operation == nil {
 			a.alarm(&a.limitAlarm, time.UnixMicro(*w.ResumesAtUS))
 		} else {
 			a.limitAlarm.clear()

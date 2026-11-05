@@ -34,7 +34,6 @@ func (a *Actor) enterLimited(ctx context.Context, reset time.Time) error {
 	a.limitJoining = false
 	a.limitFailureSince = time.Time{}
 	a.recoveryDelay = 0
-	a.limitRetryWaiting = false
 	return a.write(ctx, w, a.operation)
 }
 func (a *Actor) limitedProcessGone(ctx context.Context, stop bool) error {
@@ -87,7 +86,6 @@ func (a *Actor) landLimitNote(ctx context.Context) error {
 	w := cloneWorker(a.worker)
 	w.State, w.SubState, w.Reason, w.RecoveringSinceUS = "running", stringPtr("busy"), nil, nil
 	a.limitJoining = false
-	a.limitRetryWaiting = false
 	a.limitFailureSince = time.Time{}
 	a.recoveryDelay = 0
 	return a.write(ctx, w, a.operation)
@@ -124,9 +122,6 @@ func (a *Actor) failLimitResume(ctx context.Context, cause error) error {
 		if err := a.loseApp(ctx, cause); err != nil {
 			return err
 		}
-		if a.operation != nil && a.operation.Kind == "start" {
-			return a.complete(ctx, "failed", value(a.worker.Reason), nil, false)
-		}
 		return nil
 	}
 	now := a.options.Now()
@@ -141,12 +136,5 @@ func (a *Actor) failLimitResume(ctx context.Context, cause error) error {
 	if text := recoveryWarning("recovering", a.options.AppName, a.limitFailureSince, now, a.options.RecoveryWarning()); text != "" {
 		w.Reason = &text
 	}
-	op := a.operation
-	if op != nil && op.Kind == "start" {
-		next := cloneOperation(*op)
-		next.Steps = []journalStep{{Step: "set_switch", Status: "done"}, {Step: "start_app", Status: "pending"}}
-		op = &next
-		a.limitRetryWaiting = true
-	}
-	return a.write(ctx, w, op)
+	return a.write(ctx, w, a.operation)
 }

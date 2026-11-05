@@ -195,11 +195,19 @@ func TestActorStateReferenceModel(t *testing.T) {
 			rng := rand.New(rand.NewSource(seed))
 			state, sub := "running", "idle"
 			for i := 0; i < 100; i++ {
-				kind := adapter.EventKind(rng.Intn(4))
+				kind := []adapter.EventKind{adapter.Idle, adapter.Busy, adapter.Error, adapter.Exited, adapter.Limited}[rng.Intn(5)]
 				class := adapter.Class(rng.Intn(5))
 				app.class = class
 				wantChange := false
-				if kind == adapter.Idle || kind == adapter.Busy {
+				if kind == adapter.Limited {
+					if state == "running" {
+						state, sub, wantChange = "limited", "", true
+					}
+				} else if state == "limited" {
+					if kind == adapter.Error && class != adapter.Recoverable {
+						state, sub, wantChange = "needs_you", "", true
+					}
+				} else if kind == adapter.Idle || kind == adapter.Busy {
 					if state == "running" || (state == "recovering" && kind == adapter.Busy) {
 						next := map[adapter.EventKind]string{adapter.Idle: "idle", adapter.Busy: "busy"}[kind]
 						wantChange = state != "running" || next != sub
@@ -522,7 +530,7 @@ func TestActorCommandReferenceModel(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			ctx := context.Background()
 			s, _ := openActorStore(t)
-			app := &actorApp{}
+			app := &resumeTestApp{actorApp: &actorApp{}}
 			room := &actorRoom{}
 			tick := int64(100)
 			options := ActorOptions{Now: func() time.Time { return time.Unix(tick, 0) }, Wait: func(context.Context, time.Duration) error { return nil }, AppName: "Claude Code", CapabilityRefusal: func(string) string { return "" }, StartApp: func(context.Context, WorkerRecord) (string, error) { return "nonce", nil }, ModelStep: func(_ context.Context, _ string, _ WorkerRecord, args json.RawMessage) (string, *string, error) {
@@ -553,11 +561,19 @@ func TestActorCommandReferenceModel(t *testing.T) {
 			for i := 0; i < 150; i++ {
 				tick++
 				if rng.Intn(4) == 0 {
-					kind := adapter.EventKind(rng.Intn(4))
+					kind := []adapter.EventKind{adapter.Idle, adapter.Busy, adapter.Error, adapter.Exited, adapter.Limited}[rng.Intn(5)]
 					app.class = adapter.Class(rng.Intn(5))
 					event := adapter.Event{Kind: kind, Err: errors.New("native")}
 					if state != "stopped" && state != "needs_you" {
-						if kind == adapter.Busy && (state == "running" || state == "recovering") {
+						if kind == adapter.Limited {
+							if state == "running" {
+								state, sub = "limited", ""
+							}
+						} else if state == "limited" {
+							if kind == adapter.Error && app.class != adapter.Recoverable {
+								state, sub, reason = "needs_you", "", app.class
+							}
+						} else if kind == adapter.Busy && (state == "running" || state == "recovering") {
 							state, sub = "running", "busy"
 						} else if kind == adapter.Idle && state == "running" {
 							sub = "idle"
@@ -578,7 +594,7 @@ func TestActorCommandReferenceModel(t *testing.T) {
 				allowed := false
 				switch kind {
 				case "start":
-					allowed = state == "stopped" || state == "needs_you"
+					allowed = state == "stopped" || state == "needs_you" || state == "limited"
 				case "stop":
 					allowed = state != "stopped"
 				case "clear":
@@ -596,7 +612,11 @@ func TestActorCommandReferenceModel(t *testing.T) {
 				if allowed {
 					switch kind {
 					case "start", "clear":
+						limited := state == "limited"
 						state, sub = "running", "idle"
+						if limited {
+							sub = "busy"
+						}
 						mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
 					case "stop":
 						state, sub = "stopped", ""

@@ -23,6 +23,10 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 	}
 	op := cloneOperation(*a.operation)
 	steps := operationSteps[op.Kind]
+	limitedStart := op.Kind == "start" && a.worker.State == "limited"
+	if limitedStart {
+		steps = []string{"set_switch"}
+	}
 	index := -1
 	for i, s := range op.Steps {
 		if s.Status == "pending" {
@@ -40,7 +44,14 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 					Conversation string `json:"conversation"`
 				}{"remove", conversation})
 			}
-			return false, a.complete(ctx, "done", "", result, op.Kind == "remove")
+			if err := a.complete(ctx, "done", "", result, op.Kind == "remove"); err != nil {
+				return false, err
+			}
+			if limitedStart {
+				_, err := a.post(ctx, ActorEvent{LimitResume: true})
+				return false, err
+			}
+			return false, nil
 		}
 		index = len(op.Steps)
 		op.Steps = append(op.Steps, journalStep{Step: steps[index], Status: "pending"})
@@ -120,14 +131,6 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 			return true, err
 		}
 	case "start_app":
-		if w.State == "limited" && w.LaunchNonce != nil {
-			break
-		}
-		if w.State == "limited" {
-			effectErr = a.resumeLimited(ctx)
-			w = cloneWorker(a.worker)
-			break
-		}
 		nonce, err := a.startApp(ctx, w)
 		effectErr = err
 		if err == nil {
@@ -139,11 +142,6 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 			a.joined = false
 		}
 	case "await_join":
-		if w.State == "limited" {
-			effectErr = a.landLimitNote(ctx)
-			w = cloneWorker(a.worker)
-			break
-		}
 		w.State = "running"
 		// Joining authenticates the connector; it does not replace a native
 		// observation received while the launch was waiting for that join.
@@ -178,9 +176,6 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		// no crash can erase the journal without leaving a durable result.
 	default:
 		return true, fmt.Errorf("unknown operation step %q", step)
-	}
-	if errors.Is(effectErr, errLimitRetry) {
-		return true, nil
 	}
 	if effectErr != nil {
 		if step == "set_model" && a.options.ModelStep == nil {

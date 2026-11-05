@@ -41,7 +41,7 @@ func TestR46HostFolderAndWorkerAdapterRoundTrip(t *testing.T) {
 		t.Fatalf("stored adapter = %q, %v", stored, err)
 	}
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(detail), &keys); err != nil || len(keys) != 6 || string(keys["autocompact"]) != "null" || keys["adapter"] != nil {
+	if err := json.Unmarshal([]byte(detail), &keys); err != nil || len(keys) != 7 || string(keys["autocompact"]) != "null" || keys["adapter"] != nil {
 		t.Fatalf("report detail keys = %s, %v", detail, err)
 	}
 }
