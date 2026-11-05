@@ -230,35 +230,49 @@ func TestLimitWindowsReplaceAndAgeAtReport(t *testing.T) {
 }
 
 func TestAccountFreeResumesOnlySameAdapterOnHost(t *testing.T) {
-	a, _, appA, _, _ := autoresumeActor(t, runningLimitWorker())
-	wb := runningLimitWorker()
-	wb.MemberID = "member-b"
-	b, _, _, _, _ := autoresumeActor(t, wb)
-	wc := runningLimitWorker()
-	wc.MemberID = "member-c"
-	wc.Adapter = "codex-app-server"
-	c, _, appC, _, _ := autoresumeActor(t, wc)
-	h := &Host{actors: map[string]*Actor{"member": a, "member-b": b, "member-c": c}}
-	h.registerAccountResume(context.Background(), b, "member-b", wb.Adapter)
-	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Limited}})
-	mustEvent(t, c, ActorEvent{App: &adapter.Event{Kind: adapter.Limited}})
-	mustEvent(t, b, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
-	v := mustEvent(t, a, ActorEvent{})
-	if v.Worker.State != "running" || value(v.Worker.SubState) != "busy" {
-		t.Fatal(v)
-	}
-	v = mustEvent(t, c, ActorEvent{})
-	if v.Worker.State != "limited" {
-		t.Fatal(v)
-	}
-	appA.mu.Lock()
-	n := len(appA.notes)
-	appA.mu.Unlock()
-	appC.mu.Lock()
-	nc := len(appC.notes)
-	appC.mu.Unlock()
-	if n != 1 || nc != 0 {
-		t.Fatalf("notes same=%d other=%d", n, nc)
+	for _, queued := range []bool{false, true} {
+		t.Run(fmt.Sprint(queued), func(t *testing.T) {
+			a, _, appA, _, _ := autoresumeActor(t, runningLimitWorker())
+			wb := runningLimitWorker()
+			wb.MemberID = "member-b"
+			b, _, _, _, _ := autoresumeActor(t, wb)
+			wc := runningLimitWorker()
+			wc.MemberID = "member-c"
+			wc.Adapter = "codex-app-server"
+			c, _, appC, _, _ := autoresumeActor(t, wc)
+			h := &Host{actors: map[string]*Actor{"member": a, "member-b": b, "member-c": c}}
+			h.registerAccountResume(context.Background(), b, "member-b", wb.Adapter)
+			mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Limited}})
+			mustEvent(t, c, ActorEvent{App: &adapter.Event{Kind: adapter.Limited}})
+			if queued {
+				mustEvent(t, b, ActorEvent{Landing: &Landing{Nonce: "nonce", RequestID: "queued", Prompt: "queued mail"}})
+			}
+			mustEvent(t, b, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
+			if queued {
+				v := mustEvent(t, b, ActorEvent{})
+				if v.Worker.State != "running" || value(v.Worker.SubState) != "busy" {
+					t.Fatal("queued source must stay busy", v)
+				}
+			}
+			v := mustEvent(t, a, ActorEvent{})
+			if v.Worker.State != "running" || value(v.Worker.SubState) != "busy" {
+				t.Fatal(v)
+			}
+			v = mustEvent(t, c, ActorEvent{})
+			if v.Worker.State != "limited" {
+				t.Fatal(v)
+			}
+			appA.mu.Lock()
+			n := len(appA.notes)
+			appA.mu.Unlock()
+			appC.mu.Lock()
+			nc := len(appC.notes)
+			appC.mu.Unlock()
+			if n != 1 || nc != 0 {
+				t.Fatalf("notes same=%d other=%d", n, nc)
+			}
+
+		})
 	}
 }
 

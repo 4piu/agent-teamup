@@ -879,6 +879,11 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	// Claude's stopped result precedes the next queued landing's Taken. Its
 	// Idle ends that turn, not the worker's pending native work (CLAUDESTOP C-4).
 	if e.Kind == adapter.Idle && a.app.ID() == "claude-stream-json" && len(a.queued) > 0 {
+		// The result still ends a turn for same-account peers (AUTORESUME L-7).
+		// Its queued landing keeps only this worker busy.
+		if a.worker.State == "running" && value(a.worker.SubState) == "busy" && a.accountFree != nil {
+			a.accountFree()
+		}
 		return nil
 	}
 	if e.Kind == adapter.Idle || e.Kind == adapter.Busy {
