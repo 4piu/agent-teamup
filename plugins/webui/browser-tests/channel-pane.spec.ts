@@ -71,6 +71,26 @@ test("channel rows are compact with description tooltips and smaller reachable e
   expect(pane.right).toBeLessThanOrEqual(8);
   expect((await channel.boundingBox())!.height).toBeLessThanOrEqual(36);
   await page.screenshot({path: testInfo.outputPath("compact-channels.png")});
+  if (await page.evaluate(() => matchMedia("(hover: none)").matches)) {
+    // CH-2: the unread current row keeps its pencil and adds Actions beside it.
+    const actions = row.getByRole("button", {name: "Actions for # global", exact: true});
+    await expect(actions).toBeVisible();
+    const actionsSize = (await actions.boundingBox())!;
+    expect(actionsSize.x).toBeGreaterThanOrEqual(size.x + size.width);
+    expect(actionsSize.width).toBeGreaterThanOrEqual(24);
+    expect(actionsSize.height).toBeGreaterThanOrEqual(24);
+    await page.keyboard.press("Tab");
+    await expect(actions).toBeFocused();
+    await actions.press("Enter");
+    const menu = page.getByRole("dialog", {name: "Actions for # global", exact: true});
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("button", {name: "Edit channel", exact: true})).toBeVisible();
+    await expect(menu.getByRole("button", {name: "Mark all as read", exact: true})).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).not.toBeVisible();
+    await edit.focus();
+    await expect(edit).toBeFocused();
+  }
   await edit.press("Enter");
   await expect(page.getByRole("dialog", {name: "# global", exact: true})).toBeVisible();
 });
