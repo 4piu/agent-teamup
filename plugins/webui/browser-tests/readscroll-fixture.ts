@@ -76,7 +76,9 @@ export async function menu(page: Page, name: string) {
   const row = page.locator('.channel-row').filter({has: page.locator('.channel-button').filter({hasText: `# ${name}`})});
   if (!test.info().project.use.isMobile) await row.hover();
   await row.getByRole('button', {name: `Actions for # ${name}`, exact: true}).click();
-  return page.getByRole('menuitem', {name: 'Mark all as read', exact: true});
+  return test.info().project.use.isMobile
+    ? page.getByRole('dialog', {name: `Actions for # ${name}`, exact: true}).getByRole('button', {name: 'Mark all as read', exact: true})
+    : page.getByRole('menuitem', {name: 'Mark all as read', exact: true});
 }
 export async function personal(page: Page) {await navigation(page); await page.getByRole('button', {name: 'For you', exact: true}).click(); await expect(page.locator('#messages-heading')).toHaveText('For you');}
 export async function automatic(page: Page, on: boolean) {

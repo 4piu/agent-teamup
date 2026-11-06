@@ -1,5 +1,7 @@
 import {chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
+import {pairW1W2FromTerminal} from './w1w2-helpers';
+import {browserRouteAllowed as fileAllows} from './mock-allowlist.mjs';
 import {test, expect, channel, menu, personal, automatic, rows, pane, paint, topAligned, navigation} from './readscroll-fixture';
 
 test.setTimeout(240000);
@@ -10,31 +12,49 @@ const messages = (url: URL) => url.pathname.endsWith('/api/v1/messages');
 
 // Unit A-1 and A-2 belong to the page and room developers. These cases exercise
 // the real room, real launcher proxy and committed shipping page assets.
-test('READSCROLL A-3: real route and browser allowlist preserve cutoff and idempotent count', async ({page, readscroll: f}) => {
+test('READSCROLL A-3: real route and browser allowlist preserve cutoff and idempotent count', async ({page, readscroll: f}, info) => {
   const c = await f.seed('route', 14, 12);
-  const activation = page.waitForResponse(response => response.url().endsWith('/browser-session:activate') && response.status() === 200);
-  const snapshotRequest = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/api/v1/snapshot'));
-  await f.open(page); await personal(page);
-  const csrf = (await (await activation).json()).csrf_token;
-  const routeURL = new URL((await snapshotRequest).url()); routeURL.pathname = routeURL.pathname.replace(/snapshot$/, `members/${f.self}/inbox:seen-through`);
-  const summary = await f.summary(); const later = await f.send(c.id, 'After captured cutoff');
-  const call = (body: unknown) => page.evaluate(async ({path, body, csrf}) => {
-    const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Teamup-CSRF': csrf}, body: JSON.stringify(body)});
-    const raw = await response.text(); let document: unknown;
-    try {document = JSON.parse(raw);} catch {document = raw;}
-    return {status: response.status, body: document};
-  }, {path: routeURL.toString(), body, csrf});
-  const first = await call({through_sequence: summary.through_sequence, channel_id: c.id});
-  expect(first.status, JSON.stringify(first.body)).toBe(200);
-  expect(first.body).toEqual({seen: 12});
-  expect(await call({through_sequence: summary.through_sequence, channel_id: c.id})).toEqual({status: 200, body: {seen: 0}});
-  expect(await f.count(c.id)).toBe(1);
-  const remaining = await f.summary(); expect(remaining.channels[0].first_unread_message_id).toBe(later.id);
-  expect((await call({through_sequence: -1})).status).toBe(400);
-  expect((await call({})).status).toBe(400);
-  expect((await call({through_sequence: summary.through_sequence, extra: true})).status).toBe(400);
-  expect((await call({through_sequence: summary.through_sequence, channel_id: 'chn_00000000000000000000000000'})).status).toBe(404);
-  expect(await call({through_sequence: remaining.through_sequence})).toEqual({status: 200, body: {seen: 1}});
+  const traffic: Array<{method: string; path: string; intent: string | string[] | undefined; signed: boolean; body: unknown}> = [];
+  const proxy = await f.room.protocolMismatchLauncher(false, async (request, _response, body) => {
+    const path = request.url?.split('?')[0] ?? '';
+    if (path === '/v1/activity' || path.endsWith('/inbox:seen-through')) {
+      let document: unknown = body; try {document = body ? JSON.parse(body) : null;} catch {/* Capture an invalid request without changing it. */}
+      traffic.push({method: request.method ?? '', path, intent: request.headers['teamup-intent'], signed: String(request.headers.authorization ?? '').startsWith('TeamupSession '), body: document});
+    }
+    return false; // Observe only: unchanged forwarding to the actual room.
+  });
+  try {
+    const activation = page.waitForResponse(response => response.url().endsWith('/browser-session:activate') && response.status() === 200);
+    const snapshotRequest = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/api/v1/snapshot'));
+    await pairW1W2FromTerminal(page, proxy.launchURL, proxy.output);
+    await expect(page.locator('.connection')).toHaveAttribute('data-state', 'connected'); await personal(page);
+    const csrf = (await (await activation).json()).csrf_token;
+    const routeURL = new URL((await snapshotRequest).url()); routeURL.pathname = routeURL.pathname.replace(/snapshot$/, `members/${f.self}/inbox:seen-through`);
+    const summary = await f.summary(); const later = await f.send(c.id, 'After captured cutoff');
+    const call = (body: unknown) => page.evaluate(async ({path, body, csrf}) => {
+      const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Teamup-CSRF': csrf}, body: JSON.stringify(body)});
+      const raw = await response.text(); let document: unknown;
+      try {document = JSON.parse(raw);} catch {document = raw;}
+      return {status: response.status, body: document};
+    }, {path: routeURL.toString(), body, csrf});
+    const first = await call({through_sequence: summary.through_sequence, channel_id: c.id});
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toEqual({seen: 12});
+    const corePath = `/v1/members/${f.self}/inbox:seen-through`;
+    expect(fileAllows('POST', corePath), 'published allowlist admits the same successful real proxy route').toBe(true);
+    expect(traffic.find(entry => entry.path === corePath), 'seen-through arrives at the room as an authenticated use').toEqual({method: 'POST', path: corePath, intent: 'use', signed: true, body: {through_sequence: summary.through_sequence, channel_id: c.id}});
+    expect(await call({through_sequence: summary.through_sequence, channel_id: c.id})).toEqual({status: 200, body: {seen: 0}});
+    expect(await f.count(c.id)).toBe(1);
+    const remaining = await f.summary(); expect(remaining.channels[0].first_unread_message_id).toBe(later.id);
+    expect((await call({through_sequence: -1})).status).toBe(400);
+    expect((await call({})).status).toBe(400);
+    expect((await call({through_sequence: summary.through_sequence, extra: true})).status).toBe(400);
+    expect((await call({through_sequence: summary.through_sequence, channel_id: 'chn_00000000000000000000000000'})).status).toBe(404);
+    expect(await call({through_sequence: remaining.through_sequence})).toEqual({status: 200, body: {seen: 1}});
+  } finally {
+    await info.attach('upstream-use-observation', {body: JSON.stringify(traffic), contentType: 'application/json'});
+    await page.close(); await proxy.close();
+  }
 });
 
 test('READSCROLL A-4: 46 unread in 166 messages, nine folded, read by ordinary wheel without dwell', async ({page, readscroll: f}, info) => {
@@ -228,8 +248,10 @@ test('READSCROLL A-10 delta: every channel has a row menu; mouse hover and keybo
       await page.locator('#messages-heading').hover(); await row.locator('.channel-button').focus(); await expect(trigger).toBeVisible();
     }
     await trigger.click();
-    await expect(page.getByRole('menuitem', {name: 'Edit channel', exact: true})).toBeVisible();
-    await expect(page.getByRole('menuitem', {name: 'Mark all as read', exact: true})).toHaveCount(c.id === unread.id ? 1 : 0);
+    const actions = info.project.use.isMobile ? page.getByRole('dialog', {name: `Actions for # ${c.name}`, exact: true}) : page;
+    const actionRole = info.project.use.isMobile ? 'button' : 'menuitem';
+    await expect(actions.getByRole(actionRole, {name: 'Edit channel', exact: true})).toBeVisible();
+    await expect(actions.getByRole(actionRole, {name: 'Mark all as read', exact: true})).toHaveCount(c.id === unread.id ? 1 : 0);
     await page.keyboard.press('Escape');
   }
 });
