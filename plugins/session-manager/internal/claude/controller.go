@@ -45,8 +45,12 @@ type Controller struct {
 	// The turn in progress, guarded by mu: its raw frames from the landing
 	// (or, for a turn Claude started itself, from the previous result), the
 	// landed request, when it began, and whether the stream showed the limit.
-	trace         turnTrace
-	turnRequest   string
+	trace       turnTrace
+	turnRequest string
+	// landed holds the prompts landed and not yet taken into a turn, so a
+	// prompt queued behind a running turn names its own turn when Claude
+	// takes it.
+	landed        map[string]bool
 	turnSince     time.Time
 	streamLimited bool
 	stdin         io.WriteCloser
@@ -803,6 +807,10 @@ func (c *Controller) accept(event streamEnvelope) error {
 			// Claude took a queued prompt into a turn (SEEN-1).
 			if event.State == "started" && canonicalID.MatchString(event.CommandUUID) {
 				taken = event.CommandUUID
+				if c.landed[taken] {
+					delete(c.landed, taken)
+					c.turnRequest = taken
+				}
 			}
 			break
 		}

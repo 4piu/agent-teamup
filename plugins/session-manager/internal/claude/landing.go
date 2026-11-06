@@ -19,6 +19,10 @@ func (c *Controller) Land(ctx context.Context, id, text string) error {
 	}
 	wasBusy := c.nativeTurn
 	c.nativeTurn = true
+	if c.landed == nil {
+		c.landed = map[string]bool{}
+	}
+	c.landed[id] = true
 	if !wasBusy {
 		// The turn this prompt opens begins here: what came before it is not
 		// part of the turn's record.
@@ -35,9 +39,12 @@ func (c *Controller) Land(ctx context.Context, id, text string) error {
 		c.mu.Unlock()
 	}()
 	err := c.writeBounded(ctx, "land", map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}, "parent_tool_use_id": nil, "session_id": c.currentSessionID(), "uuid": id})
-	if err != nil && !wasBusy {
+	if err != nil {
 		c.mu.Lock()
-		c.nativeTurn = false
+		delete(c.landed, id)
+		if !wasBusy {
+			c.nativeTurn = false
+		}
 		c.mu.Unlock()
 	}
 	if err == nil && c.observe != nil {
