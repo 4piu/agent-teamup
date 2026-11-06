@@ -25,3 +25,22 @@ func TestManagedLimitsCellAndBadge(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestManagedUnreportedLimitsStayBlankInRenderedTable(t *testing.T) {
+	var out bytes.Buffer
+	now := time.Unix(1000, 0)
+	if err := writeHumanMembersAt(&out, []any{map[string]any{"kind": "agent", "membership": "active", "display_name": "Claude", "control_mode": "managed", "worker": map[string]any{"state": "running", "limits": []any{}}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	start, end := strings.Index(lines[0], "LIMITS"), strings.Index(lines[0], "BRANCH")
+	if start < 0 || end <= start || len(lines) != 2 {
+		t.Fatal(out.String())
+	}
+	if got := strings.TrimSpace(lines[1][start:end]); got != "" {
+		t.Fatalf("unreported limits = %q; want literal blank", got)
+	}
+	if got := strings.TrimSpace(lines[1][end:strings.Index(lines[0], "SUBAGENTS")]); got != "-" {
+		t.Fatalf("branch placeholder = %q", got)
+	}
+}

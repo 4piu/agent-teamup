@@ -18,11 +18,17 @@ import (
 // Alternatives: terminal-only tables or a legacy flag duplicate presentation.
 // Cost: full values can make wide tables; detailed evidence stays in --json.
 func writeHumanTable(writer io.Writer, headers []string, rows [][]string) error {
+	return writeHumanTableWithBlankColumn(writer, headers, rows, -1)
+}
+
+func writeHumanTableWithBlankColumn(writer io.Writer, headers []string, rows [][]string, blankColumn int) error {
 	all := append([][]string{headers}, rows...)
 	widths := make([]int, len(headers))
 	for _, row := range all {
 		for i := range row {
-			row[i] = tableCell(row[i])
+			if row[i] != "" || i != blankColumn {
+				row[i] = tableCell(row[i])
+			}
 			if n := tableWidth(row[i]); n > widths[i] {
 				widths[i] = n
 			}
@@ -155,7 +161,7 @@ func writeHumanMembersAt(writer io.Writer, value any, now time.Time) error {
 		rows = append(rows, []string{tableCell(member["display_name"]), kind, state,
 			tableCell(member["presence"]), activityText, model, context, limits, branch, subagents, lastOnline})
 	}
-	return writeHumanTable(writer, []string{"NAME", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "SUBAGENTS", "LAST ONLINE"}, rows)
+	return writeHumanTableWithBlankColumn(writer, []string{"NAME", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "SUBAGENTS", "LAST ONLINE"}, rows, 7)
 }
 
 func runtimeCells(runtime map[string]any, now time.Time) (model, context, limits, branch string) {
