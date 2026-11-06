@@ -37,6 +37,8 @@ type nmRequest struct {
 	AtMs  int64
 	Path  string
 	Model string
+	Held  bool   // the request was held at the provider until the release
+	Body  string // the request body, to tell a title request from a turn's own
 }
 
 type nmProvider struct {
@@ -91,6 +93,19 @@ func (p *nmProvider) requests() []nmRequest {
 	return append([]nmRequest(nil), p.reqs...)
 }
 
+// startedAfter are the requests that began after t. An app may send several requests
+// for one held turn (OpenCode adds a title request), all before the release; a turn
+// the change started would send one after it.
+func (p *nmProvider) startedAfter(t time.Time) []nmRequest {
+	var out []nmRequest
+	for _, q := range p.requests() {
+		if time.UnixMilli(q.AtMs).After(t) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
 func (p *nmProvider) serve(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(io.LimitReader(r.Body, 16<<20))
 	if strings.HasSuffix(r.URL.Path, "/count_tokens") {
@@ -108,8 +123,8 @@ func (p *nmProvider) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.Unmarshal(raw, &req)
 	p.mu.Lock()
-	p.reqs = append(p.reqs, nmRequest{AtMs: time.Now().UnixMilli(), Path: r.URL.Path, Model: req.Model})
 	hold := p.armed > 0 && strings.Contains(string(raw), p.marker)
+	p.reqs = append(p.reqs, nmRequest{AtMs: time.Now().UnixMilli(), Path: r.URL.Path, Model: req.Model, Held: hold, Body: string(raw)})
 	release := p.release
 	p.mu.Unlock()
 	if hold {
