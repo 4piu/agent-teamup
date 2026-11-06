@@ -18,9 +18,9 @@ test('READSCROLL A-3: real route and browser allowlist preserve cutoff and idemp
   const summary = await f.summary(); const later = await f.send(c.id, 'After captured cutoff');
   const call = (body: unknown) => page.evaluate(async ({path, body, csrf}) => {
     const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Teamup-CSRF': csrf}, body: JSON.stringify(body)});
-    const raw = await response.text(); let body: unknown;
-    try {body = JSON.parse(raw);} catch {body = raw;}
-    return {status: response.status, body};
+    const raw = await response.text(); let document: unknown;
+    try {document = JSON.parse(raw);} catch {document = raw;}
+    return {status: response.status, body: document};
   }, {path: routeURL.toString(), body, csrf});
   const first = await call({through_sequence: summary.through_sequence, channel_id: c.id});
   expect(first.status, JSON.stringify(first.body)).toBe(200);
@@ -96,7 +96,7 @@ test('READSCROLL A-6: all-read cancel, exact dialog counts, confirm, second-tab 
     await page.getByRole('button', {name: 'Mark all as read', exact: true}).click(); await dialog.getByRole('button', {name: 'Mark all as read', exact: true}).click();
     await expect(dialog).toHaveCount(0); expect(bodies).toHaveLength(1); expect(bodies[0]).not.toHaveProperty('channel_id');
     await expect.poll(() => f.count(short.id)).toBe(0);
-    await Promise.all([page, second].map(tab => expect(tab.locator('.channel-unread-action')).toHaveCount(0, {timeout: 2000}))); 
+    await Promise.all([page, second].map(tab => expect(tab.locator('.channel-unread-action')).toHaveCount(0, {timeout: 2000})));
   } finally {await second.close();}
 });
 
