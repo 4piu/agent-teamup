@@ -1,0 +1,86 @@
+import {test as base, expect, type Page} from '@playwright/test';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {W6RealRoom} from './w6-real-fixture';
+import {openRoom, navigation} from './s1s2-fixture';
+
+const plugin = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+export type SeedChannel = {id: string; name: string; ids: string[]; unreadIDs: string[]; foldedIDs: string[]};
+type Fixture = {readscroll: ReadscrollRoom};
+export class ReadscrollRoom {
+  self = ''; handle = ''; sender = ''; senderHandle = '';
+  channels: SeedChannel[] = [];
+  constructor(readonly room: W6RealRoom) {}
+  async init() {
+    const human = await this.room.coreCall<any>('POST', '/v1/sessions/operator', {connector_protocol: 1, attach_human: true});
+    expect(human.status).toBe(201); this.handle = human.body.session_handle;
+    const snapshot = await this.room.coreCall<any>('GET', '/v1/snapshot', undefined, this.handle);
+    expect(snapshot.status).toBe(200); this.self = snapshot.body.caller.member_id;
+    const identity = {connector_protocol: 1, adapter_id: 'fixture.local', adapter_version: '1', subject_namespace: 'fixture', subject_value: 'readscroll-sender', display_name: 'Readscroll sender'};
+    expect((await this.room.coreCall('POST', '/v1/sessions/agent:join', {...identity, idempotency_key: 'readscroll-sender'})).status).toBe(200);
+    const agent = await this.room.coreCall<any>('POST', '/v1/sessions/agent', identity);
+    expect(agent.status).toBe(201); this.senderHandle = agent.body.session_handle; this.sender = agent.body.member.id;
+  }
+  async send(channelID: string, text: string, recipient = this.self) {
+    const response = await this.room.coreCall<any>('POST', '/v1/messages', {channel_id: channelID, recipient_member_ids: [recipient], priority: 'normal', content: {format: 'text/plain', text}}, this.senderHandle, {'Idempotency-Key': `readscroll-${++this.sent}`});
+    expect(response.status, 'real-room message fixture').toBe(201); return response.body.message;
+  }
+  private sent = 0;
+  async seed(name: string, total: number, unread: number, folded = 0) {
+    const created = await this.room.coreCall<any>('POST', '/v1/channels', {name, description: 'READSCROLL acceptance'}, this.handle, {'Idempotency-Key': `channel-${name}`});
+    expect(created.status).toBe(201);
+    const channel: SeedChannel = {...created.body, ids: [], unreadIDs: [], foldedIDs: []};
+    // Short channel has 12/14; medium starts at message 61 and has 46/166;
+    // sparse channel starts at message 61 and spreads 60 across all 7,441.
+    const indices = new Set(Array.from({length: unread}, (_, i) => total === 14 ? i + 2 : total === 166 ? 60 + i * 2 : 60 + Math.floor(i * (total - 61) / (unread - 1))));
+    const seen: string[] = [];
+    for (let i = 0; i < total; i++) {
+      const isUnread = indices.has(i), isFolded = isUnread && channel.foldedIDs.length < folded;
+      const text = `${name} message ${i + 1}` + (isFolded ? '\n' + Array.from({length: 28}, (_, j) => `Long message line ${j + 1}`).join('\n') : ' · short message');
+      const message = await this.send(channel.id, text);
+      channel.ids.push(message.id);
+      if (isUnread) {channel.unreadIDs.push(message.id); if (isFolded) channel.foldedIDs.push(message.id);} else seen.push(message.id);
+    }
+    for (let i = 0; i < seen.length; i += 100) expect((await this.room.coreCall('POST', `/v1/members/${this.self}/inbox:seen`, {ids: seen.slice(i, i + 100)}, this.handle)).status).toBe(200);
+    this.channels.push(channel);
+    expect((await this.summary()).channels.find((entry: any) => entry.channel_id === channel.id)?.unread).toBe(unread);
+    return channel;
+  }
+  async liveShape() {return {large: await this.seed('sparse-history', 7441, 60), medium: await this.seed('folded-history', 166, 46, 9), short: await this.seed('short-history', 14, 12)};}
+  async summary() {
+    const response = await this.room.coreCall<any>('GET', `/v1/members/${this.self}/unread`, undefined, this.handle);
+    expect(response.status).toBe(200); return response.body;
+  }
+  async count(channelID: string) {return (await this.summary()).channels.find((entry: any) => entry.channel_id === channelID)?.unread ?? 0;}
+  async open(page: Page) {return openRoom(page, this.room);}
+}
+export const test = base.extend<Fixture>({
+  readscroll: async ({}, use, info) => {
+    const room = new W6RealRoom(`rs-${info.project.name}-${info.testId.replace(/\W/g, '_')}`, plugin);
+    try {await room.start(plugin); const fixture = new ReadscrollRoom(room); await fixture.init(); await use(fixture);}
+    finally {await room.cleanup();}
+  }
+});
+export const rows = (page: Page) => page.locator('#message-scroller li[data-message-id]');
+export const pane = (page: Page) => page.locator('#message-scroller');
+export async function paint(page: Page) {await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));}
+export async function channel(page: Page, name: string) {
+  await navigation(page); await page.locator('.channel-button').filter({hasText: `# ${name}`}).click();
+  await expect(page.locator('#messages-heading')).toHaveText(`# ${name}`);
+}
+export async function menu(page: Page, name: string) {
+  await navigation(page); await page.getByRole('button', {name: `Actions for # ${name}`, exact: true}).click();
+  return page.getByRole('menuitem', {name: 'Mark all as read', exact: true});
+}
+export async function personal(page: Page) {await navigation(page); await page.getByRole('button', {name: 'For you', exact: true}).click(); await expect(page.locator('#messages-heading')).toHaveText('For you');}
+export async function automatic(page: Page, on: boolean) {
+  await page.getByRole('button', {name: 'Settings', exact: true}).click();
+  const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
+  await settings.getByRole('checkbox', {name: 'Mark messages as read on scroll', exact: true}).setChecked(on);
+  await settings.getByRole('button', {name: 'Close', exact: true}).click();
+}
+export async function topAligned(page: Page, id: string) {
+  const article = page.locator(`[data-message-id="${id}"] article`); await expect(article).toBeVisible();
+  await expect.poll(async () => Math.abs((await article.boundingBox())!.y - (await pane(page).boundingBox())!.y)).toBeLessThan(5);
+}
+export {expect, navigation};
