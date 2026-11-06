@@ -3,15 +3,48 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
-func TestNextModelResultRetryDoesNotRepeatSwitch(t *testing.T) {
+type reviewerNextModelRoom struct {
+	*nextModelRoom
+	failResult bool
+	idleModels []string
+	done       bool
+}
+
+func (r *reviewerNextModelRoom) PostCommandResult(ctx context.Context, id string, result teamup.WorkerCommandResult) error {
+	if r.failResult {
+		return errors.New("room temporarily unavailable")
+	}
+	if err := r.nextModelRoom.PostCommandResult(ctx, id, result); err != nil {
+		return err
+	}
+	if id == "change" {
+		r.done = true
+	}
+	return nil
+}
+
+func (r *reviewerNextModelRoom) PutWorkerReport(ctx context.Context, member string, body json.RawMessage) error {
+	var report teamup.WorkerReport
+	if err := json.Unmarshal(body, &report); err != nil {
+		return err
+	}
+	if report.State == "running" && value(report.SubState) == "idle" {
+		r.idleModels = append(r.idleModels, value(report.Model))
+	}
+	return r.nextModelRoom.PutWorkerReport(ctx, member, body)
+}
+
+func TestNextModelResultDeliveryHoldsNothing(t *testing.T) {
 	for _, refuse := range []bool{false, true} {
 		for _, retry := range []string{"heartbeat", "connect", "reopen"} {
 			t.Run(fmt.Sprintf("%s/refuse=%v", retry, refuse), func(t *testing.T) {
@@ -21,7 +54,14 @@ func TestNextModelResultRetryDoesNotRepeatSwitch(t *testing.T) {
 				app.refuse = refuse
 				c := modelCommand("change", "second")
 				mustEvent(t, a, ActorEvent{Command: &c})
-				mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
+				v := mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
+				wantPair := "second"
+				if refuse {
+					wantPair = "old"
+				}
+				if v.OperationID != "" || value(v.Worker.SubState) != "idle" || value(v.Worker.Model) != wantPair || len(r.idleModels) == 0 || r.idleModels[0] != wantPair {
+					t.Fatalf("commit/idle blocked by result delivery: %+v reports=%v", v, r.idleModels)
+				}
 				o, err := s.loadOutcome(context.Background(), "change")
 				wantOutcome := "done"
 				wantSets := []string{"second"}
@@ -51,23 +91,26 @@ func TestNextModelResultRetryDoesNotRepeatSwitch(t *testing.T) {
 					defer a.Close()
 					mustEvent(t, a, ActorEvent{Startup: &Startup{Purpose: "recovery", RestartPolicy: "last_state"}})
 				}
-				// Failed retries and repeated native Idle must not open the fence.
-				mustEvent(t, a, ActorEvent{Connected: true})
+				// A completed result holds neither startup nor later commands.
+				if retry == "reopen" {
+					v = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "reopen-nonce", RoomJoined: true, Reachable: true}})
+					if v.Worker.State != "running" {
+						t.Fatalf("startup blocked: %+v", v)
+					}
+				}
+				stop := cmd("stop", "stop")
+				v = mustEvent(t, a, ActorEvent{Command: &stop})
+				if v.Worker.State != "stopped" || app.stops != 1 {
+					t.Fatalf("result blocked Stop: %+v", v)
+				}
 				mustEvent(t, a, ActorEvent{Heartbeat: true})
-				mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
-				if r.idleBeforeDone {
-					t.Fatal("idle escaped before result recovery")
+				if r.done {
+					t.Fatal("unavailable result unexpectedly acknowledged")
 				}
 				r.failResult = false
-				v := mustEvent(t, a, ActorEvent{Heartbeat: retry == "heartbeat", Connected: retry != "heartbeat"})
-				if retry == "reopen" {
-					if v.Worker.State != "starting" || value(v.Worker.LaunchNonce) != "reopen-nonce" {
-						t.Fatalf("lost deferred startup: %+v", v)
-					}
-					v = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "reopen-nonce", RoomJoined: true, Reachable: true}})
-				}
-				if !r.done || r.idleBeforeDone || value(v.Worker.SubState) != "idle" || v.OperationID != "" {
-					t.Fatalf("result recovery failed: done=%v earlyIdle=%v view=%+v", r.done, r.idleBeforeDone, v)
+				mustEvent(t, a, ActorEvent{Heartbeat: retry == "heartbeat", Connected: retry != "heartbeat"})
+				if !r.done {
+					t.Fatal("result was not retried")
 				}
 				if _, err := s.loadOperation(context.Background(), "member"); !errors.Is(err, sql.ErrNoRows) {
 					t.Fatalf("completed journal retained: %v", err)
@@ -92,7 +135,7 @@ func TestNextModelResultRecoveryKeepsAnAppStartedTurnBusy(t *testing.T) {
 	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
 	r.failResult = false
 	v := mustEvent(t, a, ActorEvent{Heartbeat: true})
-	if value(v.Worker.SubState) != "busy" || !r.done || r.idleBeforeDone {
+	if value(v.Worker.SubState) != "busy" || !r.done {
 		t.Fatalf("recovery lost an app-started turn: %+v", v)
 	}
 	v = mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})

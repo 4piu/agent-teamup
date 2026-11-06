@@ -179,12 +179,9 @@ type Actor struct {
 	modelDeadline   time.Time
 	// A busy worker's validated model change is deliberately volatile and
 	// outside both the command queue and the operation journal (NEXTMODEL).
-	waitingModel        *teamup.HostCommand
-	applyingModel       *teamup.HostCommand
-	awaitingModelResult bool
-	modelResultBusy     bool
-	modelResultStartup  *Startup
-	resumeAfterJoin     bool
+	waitingModel    *teamup.HostCommand
+	applyingModel   *teamup.HostCommand
+	resumeAfterJoin bool
 	// system/host.md §10: restart_policy covers only what the restart
 	// interrupted. admittedAt holds when the room admitted each start or
 	// clear this actor was given; launched records that the app was started.
@@ -274,17 +271,6 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 		a.operation = &op
 		a.resuming = true
 		a.resumeAfterJoin = options.StartApp == nil && op.Kind == "change_model" && op.Commit.State != "committed"
-		if op.Kind == "change_model" {
-			if _, outcomeErr := s.loadOutcome(ctx, op.CommandID); outcomeErr == nil {
-				// Native work already ended. Only result admission and journal
-				// cleanup remain, even if the host stopped between them.
-				a.awaitingModelResult = true
-				a.resuming, a.resumeAfterJoin = false, false
-			} else if !errors.Is(outcomeErr, sql.ErrNoRows) {
-				cancel()
-				return nil, outcomeErr
-			}
-		}
 	}
 	go a.run(actorCtx)
 	return a, nil
@@ -461,11 +447,7 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		}
 		a.resuming = false
 	}
-	if e.Startup != nil && a.awaitingModelResult {
-		start := *e.Startup
-		a.modelResultStartup = &start
-	}
-	if e.Startup != nil && a.operation != nil && !a.awaitingModelResult {
+	if e.Startup != nil && a.operation != nil {
 		if err := a.startPending(ctx, *e.Startup); err != nil {
 			return err
 		}
@@ -619,7 +601,7 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 			// A failed Remove still owns a cleanup operation; duplicates never
 			// execute it. Only connect resumes that operation.
 			a.reportOutcome(ctx, o)
-			return a.finishAcknowledgedModelResult(ctx)
+			return nil
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -921,15 +903,6 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	if e.Kind == adapter.Idle || e.Kind == adapter.Busy {
 		if a.worker.State != "running" && e.Kind != adapter.Busy {
 			return nil
-		}
-		if a.awaitingModelResult {
-			a.modelResultBusy = e.Kind == adapter.Busy
-			if e.Kind == adapter.Idle {
-				if a.accountFree != nil {
-					a.accountFree()
-				}
-				return nil
-			}
 		}
 		if e.Kind == adapter.Idle && a.waitingModel != nil && a.operation == nil {
 			// Keep the room busy until the validated change has completed. Its
@@ -1291,16 +1264,6 @@ func (a *Actor) complete(ctx context.Context, outcome, text string, result json.
 	op := *a.operation
 	o := outcomeRecord{CommandID: op.CommandID, MemberID: op.MemberID, Outcome: outcome, Text: text, Result: result, RecordedAtUS: a.options.Now().UTC().UnixMicro()}
 	w := cloneWorker(a.worker)
-	if a.applyingModel != nil && a.applyingModel.ID == op.CommandID {
-		// Retain the completed journal as a durable idle fence until the room
-		// admits its result. Retries replay the result, never native steps.
-		if err := a.store.saveOutcome(ctx, o); err != nil {
-			return err
-		}
-		a.awaitingModelResult = true
-		a.reportOutcome(ctx, o)
-		return a.finishAcknowledgedModelResult(ctx)
-	}
 	if err := a.store.finish(ctx, &w, op, o, remove); err != nil {
 		return err
 	}
@@ -1312,44 +1275,15 @@ func (a *Actor) complete(ctx context.Context, outcome, text string, result json.
 		a.worker.LaunchNonce = nil
 	}
 	a.reportOutcome(ctx, o)
-	return nil
-}
-
-// finishAcknowledgedModelResult runs after result replay. A durable outcome
-// with an ACK proves room admission, including after an actor/host reopen.
-func (a *Actor) finishAcknowledgedModelResult(ctx context.Context) error {
-	if !a.awaitingModelResult {
-		return nil
+	if a.applyingModel != nil && a.applyingModel.ID == op.CommandID {
+		a.applyingModel = nil
+		a.modelDeadline = time.Time{}
+		if a.worker.State == "running" {
+			w := cloneWorker(a.worker)
+			w.SubState = stringPtr("idle")
+			return a.write(ctx, w, nil)
+		}
 	}
-	op := *a.operation
-	o, err := a.store.loadOutcome(ctx, op.CommandID)
-	if err != nil {
-		return err
-	}
-	if o.AckedAtUS == nil {
-		return nil
-	}
-	w := cloneWorker(a.worker)
-	if w.State == "running" && !a.modelResultBusy {
-		w.SubState = stringPtr("idle")
-	}
-	w.UpdatedAtUS = a.options.Now().UTC().UnixMicro()
-	if err := a.store.finish(ctx, &w, op, o, false); err != nil {
-		return err
-	}
-	a.awaitingModelResult = false
-	a.modelResultBusy = false
-	a.applyingModel = nil
-	a.modelDeadline = time.Time{}
-	a.operation = nil
-	a.worker = w
-	if start := a.modelResultStartup; start != nil {
-		a.modelResultStartup = nil
-		// Startup arrived while this completed command awaited admission.
-		// Launch the stored pair under that policy, without redoing a switch.
-		return a.handle(ctx, ActorEvent{Startup: start})
-	}
-	a.report(ctx)
 	return nil
 }
 func (a *Actor) removeOption() string {

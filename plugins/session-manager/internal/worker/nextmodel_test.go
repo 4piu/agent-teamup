@@ -99,7 +99,7 @@ func modelCommand(id, model string) teamup.HostCommand {
 	return c
 }
 
-func TestNextModelWaitsWithoutOperationAndReportsDoneBeforeIdle(t *testing.T) {
+func TestNextModelWaitsWithoutOperationAndCommitsPairBeforeIdle(t *testing.T) {
 	a, s, n, r := nextModelFixture(t)
 	c := modelCommand("change", "second")
 	v := mustEvent(t, a, ActorEvent{Command: &c})
@@ -125,15 +125,6 @@ func TestNextModelWaitsWithoutOperationAndReportsDoneBeforeIdle(t *testing.T) {
 	defer r.mu.Unlock()
 	if r.results[c.ID].Outcome != "done" {
 		t.Fatal(r.results)
-	}
-	done := false
-	for _, event := range r.order {
-		if event == "change:done" {
-			done = true
-		}
-		if event == "report:idle" && !done {
-			t.Fatalf("Idle preceded command completion: %v", r.order)
-		}
 	}
 	for _, report := range r.reports {
 		if value(report.SubState) == "idle" && value(report.Model) != "second" {
