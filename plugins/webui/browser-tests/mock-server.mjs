@@ -892,6 +892,12 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     roomStreams.add(response);
     return;
   }
+  if (request.method === "GET" && path === "/api/v1/diagnostics/storage") {
+    if (snapshot.caller.role !== "operator") return json(response, {error: {code: "forbidden", message: "operation is not authorized", details: {}}}, 403);
+    const attachments_bytes = [...attachmentFiles.values()].filter(item => !item.removed).reduce((total, item) => total + item.bytes.length, 0);
+    // Matches settings.Default's attachment warning threshold; measure the actual generated payloads.
+    return json(response, {attachments_bytes, attachments_warn_bytes: 5 * 1024 ** 3});
+  }
   if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins:workerRoom?.plugins ?? []});
   if (request.method === "GET" && path === "/api/v1/hosts") return json(response, {hosts:workerRoom?.hosts ?? []});
   // SCALEHOST R-7: the browser asks the connected host for fresh candidates.

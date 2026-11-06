@@ -1,4 +1,5 @@
 import {settleSeen} from "./seen-helpers";
+import {watchCatalogMailbox} from "./catalog-mailbox";
 import {seedDemoWorker} from "./worker-preconditions";
 import {expect, test, type Locator, type Page, type TestInfo} from "@playwright/test";
 import {mkdirSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
@@ -115,7 +116,19 @@ export const surfaces: Surface[] = [
   {id: "settings-access", scope: modalScope, open: (page) => settings(page, "Access")},
   {id: "settings-attachments", scope: modalScope, open: (page) => settings(page, "Attachments")},
   {id: "settings-plugins", scope: modalScope, open: (page) => settings(page, "Plugins")},
-  {id: "settings-diagnostics", scope: modalScope, open: (page) => settings(page, "Diagnostics")},
+  {id: "settings-diagnostics", scope: modalScope, open: async (page) => {
+    const storage = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/v1/diagnostics/storage"));
+    await settings(page, "Diagnostics");
+    const response = await storage;
+    expect(response.ok()).toBe(true);
+    const measure = await response.json();
+    const filesURL = new URL(response.url());
+    filesURL.pathname = filesURL.pathname.replace("/diagnostics/storage", "/attachments");
+    filesURL.search = "?order=size";
+    const files = await (await page.request.get(filesURL.href)).json();
+    expect(measure).toEqual({attachments_bytes: Number(files.total_bytes), attachments_warn_bytes: 5 * 1024 ** 3});
+    await expect(dialog(page, "Settings").getByRole("alert")).toHaveCount(0);
+  }},
   {id: "member-menu", scope: ".ui-popup", open: workerMenu},
   {id: "human-status-popover", scope: ".status-popover", open: async (page) => { if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click(); await page.getByRole("button", {name: "Your status", exact: true}).click(); await expect(page.locator(".status-popover")).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-remove-worker", scope: actionDialogScope, open: workerDialog("Remove from room")},
@@ -170,9 +183,8 @@ test.beforeEach(async ({page, request}) => {
     if (member?.runtime?.harness) member.runtime.harness = {...member.runtime.harness, id:"opencode", version:null};
   }
   await request.post(`${mock}/test/snapshot`, {data:room});
-  // A fixed clock, so "2 min" and "Mon 14:02" are the same in every run and the baselines hold.
+  // Seed a running clock: labels stay reproducible while elapsed-time throttles can settle.
   await page.clock.install({time: new Date("2026-10-12T12:30:00Z")});
-  await page.clock.setFixedTime(new Date("2026-10-12T12:30:00Z"));
 });
 
 /** Waits until no scroll position has moved for eight frames, so a smooth scroll into view cannot make a baseline differ. */
@@ -186,13 +198,46 @@ const settleScroll = (page: Page) => page.evaluate(() => new Promise<void>((reso
 const safe = (value: string) => value.replace(/[^a-z0-9-]+/gi, "-");
 for (const surface of surfaces) for (const theme of themes) {
   test(`${surface.id} ${theme}`, async ({page}, info: TestInfo) => {
+    const settleMailbox = watchCatalogMailbox(page);
     await openPaired(page);
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    if (surface.id === "dialog-new-channel") await page.evaluate(() => {
+      const events: unknown[] = [];
+      (window as Window & {catalogFocus?: unknown[]}).catalogFocus = events;
+      document.addEventListener("focusin", event => {
+        const target = event.target as HTMLElement;
+        events.push({tag: target.tagName, label: target.getAttribute("aria-label"), id: target.id,
+          text: target.textContent?.slice(0, 80), visible: target.matches(":focus-visible")});
+      });
+    });
     await surface.open(page);
     await settleSeen(page);
+    await settleMailbox(info);
     await page.waitForTimeout(250);
     await settleScroll(page);
+    let findings: Finding[] | undefined;
+    if (surface.id === "settings-access") {
+      // Axe uses timers too: finish its unchanged checks before pausing capture time.
+      findings = await runDetectors(page, surface.scope ?? "body");
+      // Only after mailbox timers settle, trigger Access's normal 10s refresh at
+      // a deterministic instant and capture two elapsed seconds after its reply.
+      const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/pairing-code") && response.ok());
+      await page.clock.pauseAt(new Date("2026-10-12T12:30:30Z"));
+      await refreshed;
+      await expect(page.locator(".pairing-code-expiry")).toHaveText("Expires in 10:00");
+      await page.clock.runFor(2000);
+      await expect(page.locator(".pairing-code-expiry")).toHaveText("Expires in 9:58");
+    }
+    if (surface.id === "dialog-new-channel") {
+      await expect(dialog(page, "New channel").getByRole("button", {name: "Close", exact: true})).toBeFocused();
+      await info.attach("catalog-dialog-focus", {body: JSON.stringify(await page.evaluate(() => {
+        const active = document.activeElement as HTMLElement;
+        return {tag: active.tagName, label: active.getAttribute("aria-label"), id: active.id,
+          visible: active.matches(":focus-visible"), insideDialog: Boolean(active.closest("dialog[open]")),
+          events: (window as Window & {catalogFocus?: unknown[]}).catalogFocus};
+      })), contentType: "application/json"});
+    }
     if (surface.id === "roster") await info.attach("mailbox-calls", {
       body: JSON.stringify(await (await page.request.get(`${mock}/test/mailbox-calls`)).json()), contentType: "application/json"
     });
@@ -210,7 +255,7 @@ for (const surface of surfaces) for (const theme of themes) {
     mkdirSync(`${out}/shots`, {recursive: true});
     mkdirSync(`${out}/findings`, {recursive: true});
     await page.screenshot({path: `${out}/shots/${tag}.png`});
-    const findings = await runDetectors(page, surface.scope ?? "body");
+    findings ??= await runDetectors(page, surface.scope ?? "body");
     writeFileSync(`${out}/findings/${tag}.json`, JSON.stringify({surface: surface.id, project: info.project.name, theme, findings}, null, 1));
     if (theme === "dark") await expect(page).toHaveScreenshot(`${surface.id}.png`);
   });
