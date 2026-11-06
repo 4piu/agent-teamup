@@ -511,6 +511,9 @@ button.danger:disabled { opacity: .6; }
 .channel-edit .icon { width: .9rem; height: .9rem; }
 .channel-row:hover .channel-edit, .channel-row:focus-within .channel-edit, .channel-row[data-current="true"] .channel-edit { opacity: 1; }
 .channel-row .ui-overflow-trigger { flex: none; }
+.channel-menu { display: contents; }
+.channel-row .channel-menu .ui-overflow-trigger { opacity: 0; }
+.channel-row:hover .channel-menu .ui-overflow-trigger, .channel-row:focus-within .channel-menu .ui-overflow-trigger, .channel-row[data-current="true"] .channel-menu .ui-overflow-trigger { opacity: 1; }
 @media (hover: none) { .channel-edit { opacity: 1; } .channel-row .ui-overflow-trigger { flex: none; } }
 .field-note { color: var(--muted-foreground); font-size: var(--text-xs); margin: 0; display: block; }
 .compact-form input, .compact-form textarea, .compact-form select { font-weight: 400; }

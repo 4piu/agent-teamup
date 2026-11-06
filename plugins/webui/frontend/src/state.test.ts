@@ -435,7 +435,7 @@ describe("RoomController synchronization", () => {
     await controller.start();
     expect(transport.requests).toEqual([
       "/api/v1/snapshot",
-      "/api/v1/messages?channel_id=chn_global&at_or_before_sequence=9&limit=40",
+      "/api/v1/messages?channel_id=chn_global&at_or_before_sequence=9&limit=100",
       "/api/v1/events?after_sequence=9",
       "/api/v1/workers/open-commands",
       "/api/v1/members/mem_human/unread"
@@ -650,7 +650,7 @@ describe("RoomController synchronization", () => {
     const controller = new RoomController(transport);
     await controller.start();
     await controller.selectChannel("chn_build");
-    expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_build&at_or_before_sequence=12&limit=40");
+    expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_build&at_or_before_sequence=12&limit=100");
     await controller.loadOlder();
     expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_build&at_or_before_sequence=6&limit=100");
     expect(controller.current().hasMore).toBe(false);
@@ -858,7 +858,7 @@ describe("RoomController synchronization", () => {
     await settle();
 
     expect(controller.current().selectedChannelID).toBe("chn_build");
-    expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_build&at_or_before_sequence=3&limit=40");
+    expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_build&at_or_before_sequence=3&limit=100");
     expect(transport.sources).toHaveLength(1);
     expect(transport.requests).toContain("/api/v1/events?after_sequence=1");
   });

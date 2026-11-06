@@ -15,10 +15,8 @@ export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
 
 export const messageWindowLimit = 300;
-/** READSCROLL R-7: a page of older or newer messages, and the messages after an open's target. */
+/** READSCROLL R-7: every page read: the latest page, older and newer pages, and the messages after an open's target. */
 const historyPageSize = 100;
-/** The latest page a channel opens at, as before. */
-const latestPageSize = 40;
 /** An open reads this many messages up to and including its target. */
 const openOlderSize = 60;
 const unreadIntervalMilliseconds = 1000;
@@ -496,7 +494,7 @@ export class RoomController {
 
   private async readOlder(selectedChannelID: string, olderCursor: number, request: number, stillCurrent: () => boolean): Promise<void> {
     try {
-      const page = await this.fetchHistory(selectedChannelID, olderCursor, historyPageSize);
+      const page = await this.fetchHistory(selectedChannelID, olderCursor);
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
       if (!stillCurrent()) { this.patch({loadingOlder: false}); return; }
       this.pagingError = undefined;
@@ -1029,7 +1027,7 @@ export class RoomController {
       attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
   }
 
-  private async fetchHistory(channelID: string, atOrBefore: number, limit = latestPageSize): Promise<MessagePage> {
+  private async fetchHistory(channelID: string, atOrBefore: number, limit = historyPageSize): Promise<MessagePage> {
     const query = new URLSearchParams({
       channel_id: channelID,
       at_or_before_sequence: String(atOrBefore),
