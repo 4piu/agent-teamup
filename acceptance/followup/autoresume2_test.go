@@ -450,32 +450,39 @@ func (p *a2Provider) lastRefused() time.Time {
 	return at
 }
 
-// a2CheckNoteAndMail checks the first request after the reset: the note, then the
-// mails, once each, and no other turn since.
+// a2CheckNoteAndMail checks the turns from the reset on: the note first, then the mails
+// in one batch after it, each taken once, and nothing else (AUTORESUME L-3, L-4).
 func a2CheckNoteAndMail(t *testing.T, p *a2Provider, reset time.Time, marks ...string) {
 	t.Helper()
 	post := p.after(reset.Add(-500 * time.Millisecond))
-	if len(post) != 1 {
-		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: %d turns reached the app from the reset on, want 1 (the note and the mails in one batch, each taken once)", len(post))
+	if len(post) != 2 {
+		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: %d turns reached the app from the reset on, want 2 (the note, then the three mails in one batch)", len(post))
 		return
 	}
-	body := post[0].Body
+	if !strings.Contains(post[0].Body, a2Note) {
+		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the first turn after the reset does not carry the note %q", a2Note)
+		return
+	}
+	for _, mk := range marks {
+		if strings.Contains(post[0].Body, mk) {
+			t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the mail %s is in the note's turn, want it in the batch after", mk)
+		}
+	}
+	body := post[1].Body
 	note := strings.LastIndex(body, a2Note)
-	if note < 0 {
-		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the turn after the reset does not carry the note %q", a2Note)
-		return
-	}
-	last := note
 	for _, mk := range marks {
 		i := strings.LastIndex(body, mk)
 		if i < 0 {
-			t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the mail %s is not in the batch after the reset", mk)
-		} else if i < last {
+			t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the mail %s is not in the batch after the note", mk)
+		} else if i < note {
 			t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the mail %s comes before the note", mk)
 		}
 		if n := strings.Count(body, mk); n != 1 {
-			t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the mail %s is taken %d times in that turn, want once", mk, n)
+			t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the mail %s appears %d times, want once", mk, n)
 		}
+	}
+	if n := strings.Count(body, a2Note); n != 1 {
+		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the note appears %d times in the batch's turn, want once (taken once)", n)
 	}
 }
 
@@ -648,13 +655,19 @@ func TestAutoresume2A3CodexPushedWindows(t *testing.T) {
 
 // A-4 (O-1, O-2; journey, failure): OpenCode refusals of each type.
 func a2OpenCodeRefusal(t *testing.T, kind string) {
-	r, provider := a2OpenCodeRoom(t, 60000)
+	// The retry interval is 60 s (the setting's minimum) only where the case is about it:
+	// L-1 caps a later reset at the interval, so the quota meter (90 s) needs the default.
+	retryMs := 0
+	if kind == "free-limit" {
+		retryMs = 60000
+	}
+	r, provider := a2OpenCodeRoom(t, retryMs)
 	m := r.create("a2-a4-" + kind)
 	var resetMeter time.Time
 	wantReset := func(refused time.Time) time.Time { return refused.Add(60 * time.Second) } // the retry interval
 	switch kind {
 	case "quota":
-		resetMeter = time.Now().Add(100 * time.Second).Truncate(time.Second)
+		resetMeter = time.Now().Add(90 * time.Second).Truncate(time.Second)
 		r.a2Write(r.wrapper, "usage-limits.json", map[string]any{"location": map[string]any{"directory": r.work}, "data": map[string]any{
 			"workspace": map[string]any{"id": "wrk_a2", "name": "Default", "usageURL": "https://opencode.ai/console/wrk_a2/activity/overview"},
 			"go": map[string]any{
@@ -667,7 +680,10 @@ func a2OpenCodeRefusal(t *testing.T, kind string) {
 		wantReset = func(refused time.Time) time.Time { return refused.Add(2 * time.Second) }
 	}
 	providerKind := map[string]string{"free-limit": "free", "quota": "quota", "rate-limit": "ratelimit"}[kind]
-	refuseUntil := time.Now().Add(110 * time.Second)
+	refuseUntil := time.Now().Add(45 * time.Second) // free again before the 60 s retry
+	if kind == "quota" {
+		refuseUntil = resetMeter
+	}
 	if kind == "rate-limit" {
 		refuseUntil = time.Now().Add(15 * time.Minute) // OpenCode retries ten times first; freed below
 	}
@@ -736,13 +752,24 @@ func a2OpenCodeRefusal(t *testing.T, kind string) {
 		return false
 	}, "the note reaching the app after the reset")
 	r.waitIdle(m, 90*time.Second)
-	for _, q := range provider.after(resumeAt.Add(-time.Second)) {
-		if !q.Refused && strings.Contains(q.Body, a2Note) {
-			if i, j := strings.LastIndex(q.Body, a2Note), strings.LastIndex(q.Body, mark); j < i {
-				t.Errorf("AUTORESUME2_PRODUCT_FAILURE: OpenCode %s: the held mail does not follow the note", kind)
-			}
-			break
+	// The note first; the held mail follows it, in that turn or a later one.
+	var noteAt, mailAt = -1, -1
+	for i, q := range provider.after(resumeAt.Add(-time.Second)) {
+		if q.Refused {
+			continue
 		}
+		if noteAt < 0 && strings.Contains(q.Body, a2Note) {
+			noteAt = i
+		}
+		if mailAt < 0 && strings.Contains(q.Body, mark) {
+			mailAt = i
+			if strings.LastIndex(q.Body, mark) < strings.LastIndex(q.Body, a2Note) {
+				t.Errorf("AUTORESUME2_PRODUCT_FAILURE: OpenCode %s: the held mail comes before the note", kind)
+			}
+		}
+	}
+	if noteAt < 0 || mailAt < noteAt {
+		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: OpenCode %s: the note and then the held mail reach the app: note at request %d, mail at %d", kind, noteAt, mailAt)
 	}
 }
 
