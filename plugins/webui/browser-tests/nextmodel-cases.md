@@ -2,12 +2,13 @@
 
 ## Changelog
 
+- 2026-11-06: wire all three app journeys and audit every post-release idle report; record the five-second normal mail delay.
 - 2026-11-06: A-1 journey and affected worker-card coverage, frozen base 34ad0d03.
 
 A-1 runs with a real scratch room, session-manager host, committed Web UI assets,
 and each of the fake Claude Code, Codex and OpenCode apps. The scratch operator
 holds coordinator permission for commands and browser pairing. A sender session
-sends normal addressed mail with the room's configured normal delay set to zero.
+sends normal addressed mail with the fixture's normal delay of five seconds.
 No real model or live room participates.
 
 1. Hold a managed worker's turn and confirm its real report is running/busy.
@@ -36,8 +37,10 @@ The browser driver exchanges atomic JSON signals with its companion harness:
 ready, submitted (command_id), released (harness), applied, verified (harness),
 and done. Any driver error writes failed.json and a screenshot. Companion waits
 must also check failed.json and process exit. Traces remain in the evidence
-folder. Harness native records establish ordering; a browser's asynchronous
-rendering alone cannot establish the command/idle event order.
+folder. A scratch-only SQLite audit trigger records the command state atomically at
+every post-release idle report, so a later heartbeat cannot hide an early idle.
+Native records establish the held and following turns' models; browser rendering
+alone cannot establish command/idle event order.
 
 Deadlines: 5 seconds for page observables unless stated otherwise, 35 seconds
 for model application (host operation bound is 30 seconds), and 60 seconds for
