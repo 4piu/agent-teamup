@@ -83,7 +83,7 @@ test("the jump-to-latest button appears whenever the reader is above the latest 
   await jump.click();
   // MB-10: latest retains the button while focused; leaving focus removes it.
   await expect(jump).toBeFocused();
-  await expect(jump).toHaveText("Jump to latest");
+  await expect(jump).toHaveAccessibleName("Jump to latest");
   await page.getByRole("textbox", {name:"Message", exact:true}).focus();
   await expect(jump).toHaveCount(0);
   await expect(page.getByRole("textbox", {name:"Message", exact:true})).toBeFocused();
