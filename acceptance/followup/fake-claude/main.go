@@ -146,7 +146,7 @@ func main() {
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 1<<16), 1<<20)
-	st := &turns{records: records, session: session, member: env["TEAMUP_MANAGED_MEMBER"], cwd: cwd, wake: make(chan struct{}, 1)}
+	st := &turns{model: model, records: records, session: session, member: env["TEAMUP_MANAGED_MEMBER"], cwd: cwd, wake: make(chan struct{}, 1)}
 	go st.run()
 	for scanner.Scan() {
 		var frame struct {
@@ -185,8 +185,19 @@ func main() {
 					applied["effort"] = nil
 				}
 				resp = map[string]any{"effective": map[string]any{}, "sources": []any{}, "applied": applied}
+			case "set_model":
+				// NEXTMODEL (AT-202): the native switch. Claude Code answers it mid-turn too
+				// and changes the setting for later calls (F-MODEL); a turn already open
+				// keeps the model it started on.
+				var sm struct {
+					Model string `json:"model"`
+				}
+				_ = json.Unmarshal(frame.Request, &sm)
+				if sm.Model != "" && switchModel(st, records, sm.Model) {
+					model = sm.Model
+				}
 			case "apply_flag_settings":
-				if req.Settings.Model != nil {
+				if req.Settings.Model != nil && switchModel(st, records, *req.Settings.Model) {
 					model = *req.Settings.Model
 				}
 				if req.Settings.EffortLevel != nil {
@@ -217,6 +228,31 @@ func main() {
 	}
 }
 
+// switchModel notes a model switch in records/set-model-<ns>.json and applies it to
+// later turns, unless records/set-model-mode holds "ignore": then the app answers
+// success and keeps its model, as an app that doesn't confirm (NEXTMODEL A-5).
+func switchModel(t *turns, records, model string) bool {
+	mode := ""
+	if raw, err := os.ReadFile(filepath.Join(records, "set-model-mode")); err == nil {
+		mode = strings.TrimSpace(string(raw))
+	}
+	t.mu.Lock()
+	open := t.running != nil
+	t.mu.Unlock()
+	_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("set-model-%d.json", time.Now().UnixNano())), []byte(fmt.Sprintf(`{"at_ms":%d,"model":%q,"mode":%q,"turn_open":%v}`, time.Now().UnixMilli(), model, mode, open)), 0o600)
+	if mode == "ignore" {
+		return false
+	}
+	t.setModel(model)
+	return true
+}
+
+func (t *turns) setModel(m string) {
+	t.mu.Lock()
+	t.model = m
+	t.mu.Unlock()
+}
+
 func (t *turns) idle() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -231,6 +267,7 @@ func (t *turns) idle() bool {
 type turns struct {
 	records, session string
 	member, cwd      string
+	model            string // the model the next turn runs on (NEXTMODEL)
 	mu               sync.Mutex
 	pending          []landed      // landed, not yet started
 	running          *landed       // the open turn
@@ -348,7 +385,21 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 	// turn that stays open for ten minutes, which only an interrupt ends; the
 	// marker (TOOLS) makes a stopped turn end aborted_tools, not aborted_streaming
 	// (CLAUDESTOP).
+	// NEXTMODEL: the turn runs on the model set when it starts, whatever is switched
+	// meanwhile (F-MODEL); records/turn-<n>.json notes it at start and at the end.
+	t.mu.Lock()
+	turnModel := t.model
+	t.mu.Unlock()
+	t.noteTurn(f, "start", turnModel)
+	// A frame carrying (HOLD) stays open until records/release (or release-<member>)
+	// appears, which is removed as the turn takes it, or until an interrupt (then it
+	// ends as (LONG) does). (NATIVEAFTER) makes the app start a turn of its own the
+	// moment this one ends; that turn stays open until records/release-native.
+	hold := strings.Contains(f.text, "(HOLD)")
 	seconds := 0
+	if hold {
+		seconds = 600
+	}
 	if m := busyRE.FindStringSubmatch(f.text); m != nil {
 		seconds, _ = strconv.Atoi(m[1])
 	}
@@ -356,8 +407,28 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 		seconds = 600
 	}
 	if seconds > 0 {
+		deadline := time.After(time.Duration(seconds) * time.Second)
+		released := make(chan struct{})
+		if hold {
+			go func() {
+				for {
+					for _, name := range []string{"release-" + t.member, "release"} {
+						if os.Remove(filepath.Join(t.records, name)) == nil {
+							close(released)
+							return
+						}
+					}
+					select {
+					case <-cancel:
+						return
+					case <-time.After(50 * time.Millisecond):
+					}
+				}
+			}()
+		}
 		select {
-		case <-time.After(time.Duration(seconds) * time.Second):
+		case <-released:
+		case <-deadline:
 			_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("turn-done-%d.json", time.Now().UnixNano())), []byte(fmt.Sprintf(`{"turn":"BUSY%d"}`, seconds)), 0o600)
 		case <-cancel:
 			reason := "aborted_streaming"
@@ -365,6 +436,7 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 				reason = "aborted_tools"
 			}
 			_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("turn-cancelled-%d.json", time.Now().UnixNano())), []byte(fmt.Sprintf(`{"uuid":%q,"terminal_reason":%q}`, f.uuid, reason)), 0o600)
+			t.noteTurn(f, "end", turnModel)
 			emit(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": reason, "session_id": t.session, "user_message_uuid": f.uuid})
 			emit(map[string]any{"type": "command_lifecycle", "state": "cancelled", "command_uuid": f.uuid, "session_id": t.session})
 			return
@@ -387,10 +459,65 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 		emit(map[string]any{"type": "result", "subtype": "error", "is_error": true, "result": "Please run /login", "session_id": t.session, "user_message_uuid": f.uuid})
 		return
 	}
-	emit(map[string]any{"type": "assistant", "session_id": t.session, "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "ok"}}}})
+	emit(map[string]any{"type": "assistant", "session_id": t.session, "message": map[string]any{"role": "assistant", "model": turnModel, "content": []map[string]any{{"type": "text", "text": "ok"}}}})
 	t.rateLimitEvent()
 	_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("result-%s-%d.json", t.member, time.Now().UnixNano())), []byte(fmt.Sprintf(`{"at_ms":%d,"uuid":%q}`, time.Now().UnixMilli(), f.uuid)), 0o600)
+	t.noteTurn(f, "end", turnModel)
+	if strings.Contains(f.text, "(NATIVEAFTER)") {
+		// The result and the app's own next turn's init go out together, so the host
+		// finds the app busy again before it can write a switch.
+		emitAll(
+			map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": t.session, "user_message_uuid": f.uuid},
+			map[string]any{"type": "system", "subtype": "init", "session_id": t.session, "model": turnModel, "cwd": t.cwd, "tools": []string{}},
+		)
+		t.nativeOwn()
+		return
+	}
 	emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": t.session, "user_message_uuid": f.uuid})
+}
+
+// noteTurn writes records/turn-<member>-<n>.json: the model a turn runs on, at its
+// start and at its end (NEXTMODEL).
+func (t *turns) noteTurn(f landed, phase, model string) {
+	_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("turn-%s-%s-%d.json", phase, t.member, time.Now().UnixNano())), []byte(fmt.Sprintf(`{"at_ms":%d,"phase":%q,"uuid":%q,"model":%q}`, time.Now().UnixMilli(), phase, f.uuid, model)), 0o600)
+}
+
+// nativeOwn is the turn the app starts itself after (NATIVEAFTER): open until
+// records/release-native appears, then ended by a result naming no user frame.
+func (t *turns) nativeOwn() {
+	cancel := make(chan struct{})
+	t.mu.Lock()
+	t.running, t.cancel = &landed{}, cancel
+	turnModel := t.model
+	t.mu.Unlock()
+	t.noteTurn(landed{}, "start", turnModel)
+	for {
+		if os.Remove(filepath.Join(t.records, "release-native")) == nil {
+			break
+		}
+		select {
+		case <-cancel:
+			emit(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_streaming", "session_id": t.session})
+			t.mu.Lock()
+			t.running, t.cancel = nil, nil
+			t.mu.Unlock()
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	t.noteTurn(landed{}, "end", turnModel)
+	emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": t.session})
+	t.mu.Lock()
+	t.running, t.cancel = nil, nil
+	t.mu.Unlock()
+}
+
+func emitAll(vs ...any) {
+	outMu.Lock()
+	defer outMu.Unlock()
+	for _, v := range vs {
+		_ = out.Encode(v)
+	}
 }
 
 type limitControl struct {
