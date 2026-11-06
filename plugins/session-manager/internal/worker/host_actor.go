@@ -177,6 +177,10 @@ type Actor struct {
 	appEvents       <-chan adapter.Event
 	reportRemoved   bool
 	modelDeadline   time.Time
+	// A busy worker's validated model change is deliberately volatile and
+	// outside both the command queue and the operation journal (NEXTMODEL).
+	waitingModel    *teamup.HostCommand
+	applyingModel   *teamup.HostCommand
 	resumeAfterJoin bool
 	// system/host.md §10: restart_policy covers only what the restart
 	// interrupted. admittedAt holds when the room admitted each start or
@@ -604,6 +608,9 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		if a.operation != nil && command.ID == a.operation.CommandID {
 			return nil
 		}
+		if a.waitingModel != nil && command.ID == a.waitingModel.ID {
+			return nil
+		}
 		for _, queued := range a.queue {
 			if queued.ID == command.ID {
 				return nil
@@ -711,6 +718,9 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	a.operation = op
 	if w.State != "running" {
 		a.dropQueued(a.leftRunningReason(w.State))
+		if err := a.failWaitingModel(ctx, "The model wasn't changed because the worker stopped before its turn ended."); err != nil {
+			return err
+		}
 	}
 	if changed {
 		a.report(ctx)
@@ -894,6 +904,20 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		if a.worker.State != "running" && e.Kind != adapter.Busy {
 			return nil
 		}
+		if e.Kind == adapter.Idle && a.waitingModel != nil && a.operation == nil {
+			// Keep the room busy until the validated change has completed. Its
+			// managed link cannot deliver the next message before then.
+			c := *a.waitingModel
+			if err := a.startCommand(ctx, c); err != nil {
+				return err
+			}
+			a.waitingModel = nil
+			a.applyingModel = &c
+			if a.accountFree != nil {
+				a.accountFree()
+			}
+			return nil
+		}
 		sub := "idle"
 		if e.Kind == adapter.Busy {
 			sub = "busy"
@@ -1048,6 +1072,11 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 	if c.ID == "" || !json.Valid(c.Args) {
 		return errors.New("invalid host command")
 	}
+	if c.Kind == "change_model" {
+		if err := a.failWaitingModel(ctx, "Replaced by a later model change."); err != nil {
+			return err
+		}
+	}
 	if c.Kind != "create" && c.Kind != "add_existing" {
 		reason := ""
 		if a.worker.State == "needs_you" {
@@ -1116,17 +1145,7 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 		if a.worker.Model != nil && *a.worker.Model == args.Model && equalEffort(a.worker.Effort, args.Effort) {
 			return a.recordCommandOutcome(ctx, c, "done", "")
 		}
-	}
-	op := operationRecord{MemberID: c.MemberID, CommandID: c.ID, Kind: c.Kind, Args: append(json.RawMessage(nil), c.Args...), Phase: "forward", Steps: []journalStep{}, Snapshot: json.RawMessage(`{}`), Commit: roomCommit{State: "none"}, StartedAtUS: a.options.Now().UTC().UnixMicro()}
-	if c.Kind == "clear" || c.Kind == "change_model" {
-		if c.Kind == "change_model" && a.options.ModelStep == nil {
-			var args struct {
-				Model  string  `json:"model"`
-				Effort *string `json:"effort"`
-			}
-			if err := json.Unmarshal(c.Args, &args); err != nil {
-				return err
-			}
+		if a.options.ModelStep == nil {
 			caps, err := a.capabilities(ctx)
 			if err != nil {
 				return a.recordRefusal(ctx, c, fmt.Sprintf("%s isn't available because its models couldn't be read.", a.options.AppName))
@@ -1135,6 +1154,20 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 				return a.recordRefusal(ctx, c, err.Error())
 			}
 		}
+		if value(a.worker.SubState) == "busy" {
+			c.Args = append(json.RawMessage(nil), c.Args...)
+			a.waitingModel = &c
+			return nil
+		}
+	}
+	return a.startCommand(ctx, c)
+}
+
+// startCommand starts an already admitted command. A held model change uses
+// this at Idle without repeating its admission-time capability read.
+func (a *Actor) startCommand(ctx context.Context, c teamup.HostCommand) error {
+	op := operationRecord{MemberID: c.MemberID, CommandID: c.ID, Kind: c.Kind, Args: append(json.RawMessage(nil), c.Args...), Phase: "forward", Steps: []journalStep{}, Snapshot: json.RawMessage(`{}`), Commit: roomCommit{State: "none"}, StartedAtUS: a.options.Now().UTC().UnixMicro()}
+	if c.Kind == "clear" || c.Kind == "change_model" {
 		snapshot := map[string]any{"model": a.worker.Model, "effort": a.worker.Effort}
 		if c.Kind == "clear" {
 			snapshot["subject"] = teamup.WorkerSubject{Namespace: value(a.worker.SubjectNamespace), Value: value(a.worker.SubjectValue)}
@@ -1169,6 +1202,17 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 	// effect can run before this write returns.
 	op.Steps = append(op.Steps, journalStep{Step: operationSteps[c.Kind][0], Status: "pending"})
 	return a.write(ctx, w, &op)
+}
+
+func (a *Actor) failWaitingModel(ctx context.Context, text string) error {
+	if a.waitingModel == nil {
+		return nil
+	}
+	if err := a.recordCommandOutcome(ctx, *a.waitingModel, "failed", text); err != nil {
+		return err
+	}
+	a.waitingModel = nil
+	return nil
 }
 func (a *Actor) recordRefusal(ctx context.Context, c teamup.HostCommand, text string) error {
 	return a.recordCommandOutcome(ctx, c, "refused", text)
@@ -1231,6 +1275,15 @@ func (a *Actor) complete(ctx context.Context, outcome, text string, result json.
 		a.worker.LaunchNonce = nil
 	}
 	a.reportOutcome(ctx, o)
+	if a.applyingModel != nil && a.applyingModel.ID == op.CommandID {
+		a.applyingModel = nil
+		a.modelDeadline = time.Time{}
+		if a.worker.State == "running" {
+			w := cloneWorker(a.worker)
+			w.SubState = stringPtr("idle")
+			return a.write(ctx, w, nil)
+		}
+	}
 	return nil
 }
 func (a *Actor) removeOption() string {

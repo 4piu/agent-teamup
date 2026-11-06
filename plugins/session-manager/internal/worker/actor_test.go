@@ -15,7 +15,7 @@ func TestCommandRefusalTable(t *testing.T) {
 	}{
 		{"starting", "", "", [6]string{"The worker is already starting.", "", starting, starting, starting, noTask}},
 		{"running", "idle", "", [6]string{"The worker is already running.", "", "", "", "", noTask}},
-		{"running", "busy", "", [6]string{"The worker is already running.", "", "The worker is busy. Clear it when it's idle.", "The worker is busy. Compact when it's idle.", "The worker is busy. Change the model when it's idle.", ""}},
+		{"running", "busy", "", [6]string{"The worker is already running.", "", "The worker is busy. Clear it when it's idle.", "The worker is busy. Compact when it's idle.", "", ""}},
 		{"recovering", "", "", [6]string{"The worker is reconnecting. Wait, or stop it first.", "", recovering, recovering, recovering, noTask}},
 		{"stopped", "", "", [6]string{"", "The worker is already stopped.", stopped, stopped, stopped, noTask}},
 		{"needs_you", "", "conversation_unavailable", [6]string{"", "", "", stopped, stopped, noTask}},

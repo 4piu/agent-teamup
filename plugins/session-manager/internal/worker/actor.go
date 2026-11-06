@@ -92,8 +92,6 @@ func commandRefusal(state, subState, reason, kind string) (string, error) {
 			return "The worker is busy. Clear it when it's idle.", nil
 		case "compact":
 			return "The worker is busy. Compact when it's idle.", nil
-		case "change_model":
-			return "The worker is busy. Change the model when it's idle.", nil
 		}
 	}
 	return "", nil

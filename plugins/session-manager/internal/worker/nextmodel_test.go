@@ -24,6 +24,34 @@ type nextModelApp struct {
 	reads            int
 }
 
+type nextModelRoom struct {
+	actorRoom
+	order []string
+}
+
+func (r *nextModelRoom) PutWorkerReport(ctx context.Context, member string, raw json.RawMessage) error {
+	if err := r.actorRoom.PutWorkerReport(ctx, member, raw); err != nil {
+		return err
+	}
+	var report teamup.WorkerReport
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.order = append(r.order, "report:"+value(report.SubState))
+	return nil
+}
+func (r *nextModelRoom) PostCommandResult(ctx context.Context, id string, result teamup.WorkerCommandResult) error {
+	if err := r.actorRoom.PostCommandResult(ctx, id, result); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.order = append(r.order, id+":"+result.Outcome)
+	return nil
+}
+
 func (n *nextModelApp) Capabilities(context.Context) (adapter.Capabilities, error) {
 	n.reads++
 	return adapter.Capabilities{ChangeModel: true, AbortTurn: true, RemoveOptions: []string{"keep"}, Models: []adapter.ModelChoice{{Model: "old"}, {Model: "second"}, {Model: "third"}}}, nil
@@ -34,7 +62,8 @@ func (n *nextModelApp) SetModel(_ context.Context, _ adapter.Subject, model stri
 		return &claude.ControllerError{DefiniteNoEffect: true, Cause: claude.ErrNotIdle}
 	}
 	n.sets = append(n.sets, model)
-	if n.refuse && model != "old" {
+	if n.refuse {
+		n.refuse = false
 		return errors.New("refused")
 	}
 	n.model = model
@@ -44,7 +73,7 @@ func (n *nextModelApp) ReadModel(context.Context, adapter.Subject) (string, *str
 	return n.model, nil, nil
 }
 
-func nextModelFixture(t *testing.T) (*Actor, *HostStore, *nextModelApp, *actorRoom) {
+func nextModelFixture(t *testing.T) (*Actor, *HostStore, *nextModelApp, *nextModelRoom) {
 	t.Helper()
 	s, _ := openActorStore(t)
 	w := sampleWorker()
@@ -53,7 +82,7 @@ func nextModelFixture(t *testing.T) (*Actor, *HostStore, *nextModelApp, *actorRo
 		t.Fatal(err)
 	}
 	n := &nextModelApp{actorApp: &actorApp{}, model: "old"}
-	r := &actorRoom{}
+	r := &nextModelRoom{}
 	a, err := NewActor(context.Background(), s, w.MemberID, n, r, ActorOptions{
 		Now: time.Now, Wait: func(context.Context, time.Duration) error { return nil },
 		AppName: "Claude Code", StartApp: func(context.Context, WorkerRecord) (string, error) { return "nonce", nil },
@@ -97,10 +126,96 @@ func TestNextModelWaitsWithoutOperationAndReportsDoneBeforeIdle(t *testing.T) {
 	if r.results[c.ID].Outcome != "done" {
 		t.Fatal(r.results)
 	}
+	done := false
+	for _, event := range r.order {
+		if event == "change:done" {
+			done = true
+		}
+		if event == "report:idle" && !done {
+			t.Fatalf("Idle preceded command completion: %v", r.order)
+		}
+	}
 	for _, report := range r.reports {
 		if value(report.SubState) == "idle" && value(report.Model) != "second" {
 			t.Fatal("old model reported idle", report)
 		}
+	}
+}
+
+func TestNextModelOtherCommandsAndAbnormalEnds(t *testing.T) {
+	for _, end := range []string{"stop", "remove", "exit", "limited", "needs_you"} {
+		t.Run(end, func(t *testing.T) {
+			a, s, n, _ := nextModelFixture(t)
+			c := modelCommand("change", "second")
+			mustEvent(t, a, ActorEvent{Command: &c})
+			limit := cmd("limit", "change_autocompact")
+			limit.Args = json.RawMessage(`{"autocompact":"auto"}`)
+			mustEvent(t, a, ActorEvent{Command: &limit})
+			if o, err := s.loadOutcome(context.Background(), "limit"); err != nil || o.Outcome != "done" {
+				t.Fatalf("autocompact blocked: %+v %v", o, err)
+			}
+			switch end {
+			case "stop", "remove":
+				c := cmd("end", end)
+				mustEvent(t, a, ActorEvent{Command: &c})
+				if o, err := s.loadOutcome(context.Background(), "end"); err != nil || o.Outcome != "done" {
+					t.Fatalf("%s blocked: %+v %v", end, o, err)
+				}
+			case "exit":
+				mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Exited}})
+			case "limited":
+				mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Limited}})
+			case "needs_you":
+				n.class = adapter.AuthRequired
+				mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Error, Err: errors.New("auth")}})
+			}
+			o, err := s.loadOutcome(context.Background(), "change")
+			if err != nil || o.Outcome != "failed" || o.Text != "The model wasn't changed because the worker stopped before its turn ended." || n.model != "old" || len(n.sets) != 0 {
+				t.Fatalf("end=%s got=%+v %v native=%+v", end, o, err, n)
+			}
+		})
+	}
+}
+
+func TestNextModelClaudeQueuedLandingIsNotTurnEnd(t *testing.T) {
+	a, s, n, _ := nextModelFixture(t)
+	c := modelCommand("change", "second")
+	mustEvent(t, a, ActorEvent{Command: &c})
+	// The actor owns this map; install the fixture before driving the next event.
+	// No timers or app event channel are active in this fixture.
+	a.queued = map[string]bool{"landing": true}
+	v := mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
+	if value(v.Worker.SubState) != "busy" || len(n.sets) != 0 {
+		t.Fatal("queued landing lost its busy fence", v)
+	}
+	if _, err := s.loadOutcome(context.Background(), "change"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("held change ended", err)
+	}
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Taken, RequestID: "landing"}})
+	v = mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
+	if value(v.Worker.Model) != "second" || value(v.Worker.SubState) != "idle" {
+		t.Fatal(v)
+	}
+}
+
+func TestNextModelWaitingIsLostOnHostRestart(t *testing.T) {
+	a, s, n, r := nextModelFixture(t)
+	c := modelCommand("change", "second")
+	mustEvent(t, a, ActorEvent{Command: &c})
+	a.Close()
+	// Room expiration owns the unknown result. The host has no operation to
+	// resume or outcome to replay and must retain the stored old pair.
+	b, err := NewActor(context.Background(), s, "member", n, r, ActorOptions{AppName: "Claude Code"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	v := mustEvent(t, b, ActorEvent{Connected: true})
+	if value(v.Worker.Model) != "old" || v.OperationID != "" || len(n.sets) != 0 {
+		t.Fatal(v)
+	}
+	if _, err := s.loadOutcome(context.Background(), "change"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("host invented outcome for lost waiting change", err)
 	}
 }
 

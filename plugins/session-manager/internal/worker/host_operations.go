@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
@@ -178,6 +179,18 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		return true, fmt.Errorf("unknown operation step %q", step)
 	}
 	if effectErr != nil {
+		if step == "set_model" && a.applyingModel != nil && errors.Is(effectErr, claude.ErrNotIdle) {
+			// Only snapshot ran. The definite no-effect refusal lets us drop
+			// this journal without a result and await the app-started turn.
+			if _, err := a.store.db.ExecContext(ctx, `DELETE FROM operation WHERE member_id=? AND command_id=?`, op.MemberID, op.CommandID); err != nil {
+				return true, err
+			}
+			a.waitingModel = a.applyingModel
+			a.applyingModel = nil
+			a.operation = nil
+			a.modelDeadline = time.Time{}
+			return false, nil
+		}
 		if step == "set_model" && a.options.ModelStep == nil {
 			op.Steps[index].Status = "done"
 			if err := a.write(ctx, w, &op); err != nil {

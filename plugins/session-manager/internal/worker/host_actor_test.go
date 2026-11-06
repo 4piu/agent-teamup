@@ -599,8 +599,10 @@ func TestActorCommandReferenceModel(t *testing.T) {
 					allowed = state != "stopped"
 				case "clear":
 					allowed = (state == "running" && sub == "idle") || (state == "needs_you" && reason == adapter.ConversationUnavailable)
-				case "compact", "change_model":
+				case "compact":
 					allowed = state == "running" && sub == "idle"
+				case "change_model":
+					allowed = state == "running"
 				case "stop_task":
 					allowed = state == "running" && sub == "busy"
 				}
@@ -630,6 +632,10 @@ func TestActorCommandReferenceModel(t *testing.T) {
 				want := "refused"
 				if allowed {
 					want = "done"
+				}
+				// NEXTMODEL's held command has no outcome until a later event.
+				if kind == "change_model" && allowed && sub == "busy" && value(v.Worker.Model) != "new-model" {
+					want = ""
 				}
 				if result.Outcome != want || v.OperationID != "" || v.Worker.State != state || value(v.Worker.SubState) != sub {
 					t.Fatalf("command seed=%d i=%d kind=%s got=%+v/%+v want=%s/%s/%s", seed, i, kind, result, v, want, state, sub)
