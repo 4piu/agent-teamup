@@ -12,8 +12,8 @@ import (
 
 // Pairing turns a one-time code into a trusted browser. The policy is fixed
 // by the owner: eight symbols, ten failed guesses per ten-minute window
-// across every caller and code, and a new code and window when the window
-// ends. Codes, windows and failure counts live only in this process.
+// across every caller and code. Each code lives for ten minutes from issue;
+// the failure windows advance independently. State lives only in this process.
 const (
 	pairingAlphabet    = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 	pairingCodeLength  = 8
@@ -22,10 +22,11 @@ const (
 )
 
 type pairingState struct {
-	windowStart time.Time
-	windowEnd   time.Time
+	windowStart   time.Time
+	windowEnd     time.Time
+	codeExpiresAt time.Time
 	// code is "" when entropy failed; pairing is then unavailable until the
-	// next window, and an expired code is never reused.
+	// next code expiry, and an expired code is never reused.
 	code     string
 	failures int
 }
@@ -79,30 +80,35 @@ func displayPairingCode(code string) string {
 
 // startPairingLocked opens the first window at startup.
 func (launcher *launcher) startPairingLocked(now time.Time) {
-	launcher.pairing = pairingState{windowStart: now, windowEnd: now.Add(launcher.options.PairingWindow)}
+	launcher.pairing = pairingState{windowStart: now, windowEnd: now.Add(launcher.options.PairingWindow), codeExpiresAt: now.Add(launcher.options.PairingWindow)}
 	launcher.pairing.code, _ = newPairingCode(launcher.options.Entropy)
 }
 
-// advancePairingLocked moves to the window containing now, if the current
-// one has ended: a new code and no failures. It reports whether it moved.
+// advancePairingLocked independently advances the fixed failure window and
+// renews an expired code. It reports whether either deadline was reached.
 func (launcher *launcher) advancePairingLocked(now time.Time) bool {
-	if now.Before(launcher.pairing.windowEnd) {
-		return false
-	}
+	changed := false
 	window := launcher.options.PairingWindow
-	elapsed := now.Sub(launcher.pairing.windowStart) / window
-	launcher.pairing.windowStart = launcher.pairing.windowStart.Add(elapsed * window)
-	launcher.pairing.windowEnd = launcher.pairing.windowStart.Add(window)
-	launcher.pairing.failures = 0
-	launcher.pairing.code, _ = newPairingCode(launcher.options.Entropy)
-	return true
+	if !now.Before(launcher.pairing.windowEnd) {
+		elapsed := now.Sub(launcher.pairing.windowStart) / window
+		launcher.pairing.windowStart = launcher.pairing.windowStart.Add(elapsed * window)
+		launcher.pairing.windowEnd = launcher.pairing.windowStart.Add(window)
+		launcher.pairing.failures = 0
+		changed = true
+	}
+	if !now.Before(launcher.pairing.codeExpiresAt) {
+		launcher.pairing.code, _ = newPairingCode(launcher.options.Entropy)
+		launcher.pairing.codeExpiresAt = now.Add(window)
+		changed = true
+	}
+	return changed
 }
 
 type pairingCodeView struct {
 	Code      *string   `json:"code"`
 	ExpiresAt time.Time `json:"expires_at"`
 	ResetAt   time.Time `json:"reset_at"`
-	// WindowMS is the window's length and RemainingMS what is left of it
+	// WindowMS is a code's lifetime and RemainingMS is time to its expiry
 	// (until reset when locked), both computed when served so a browser can
 	// count down without comparing clocks.
 	WindowMS          int64 `json:"window_ms"`
@@ -114,9 +120,12 @@ type pairingCodeView struct {
 
 func (launcher *launcher) pairingViewLocked(now time.Time) pairingCodeView {
 	state := launcher.pairing
-	view := pairingCodeView{ExpiresAt: state.windowEnd.UTC(), ResetAt: state.windowEnd.UTC(), FailedAttempts: state.failures,
-		WindowMS: launcher.options.PairingWindow.Milliseconds(), RemainingMS: max(state.windowEnd.Sub(now).Milliseconds(), 0),
+	view := pairingCodeView{ExpiresAt: state.codeExpiresAt.UTC(), ResetAt: state.windowEnd.UTC(), FailedAttempts: state.failures,
+		WindowMS: launcher.options.PairingWindow.Milliseconds(), RemainingMS: max(state.codeExpiresAt.Sub(now).Milliseconds(), 0),
 		AttemptsRemaining: max(pairingMaxFailures-state.failures, 0), Locked: state.failures >= pairingMaxFailures}
+	if view.Locked {
+		view.RemainingMS = max(state.windowEnd.Sub(now).Milliseconds(), 0)
+	}
 	if !view.Locked && state.code != "" {
 		code := displayPairingCode(state.code)
 		view.Code = &code
@@ -125,7 +134,7 @@ func (launcher *launcher) pairingViewLocked(now time.Time) pairingCodeView {
 }
 
 // servePairingCode shows the current code to an activated browser. Reading
-// it issues nothing and changes nothing but a due window.
+// it issues nothing unless the current code has expired, and advances due windows.
 func (launcher *launcher) servePairingCode(writer http.ResponseWriter, request *http.Request) {
 	grant, ok := launcher.authorizeBrowser(writer, request, false, true)
 	if !ok {
@@ -144,7 +153,7 @@ func (launcher *launcher) servePairingCode(writer http.ResponseWriter, request *
 }
 
 // pairBrowser trusts a new browser for the current code. In order, under the
-// auth mutex: a due window advances; an exhausted window refuses; a wrong
+// auth mutex: due windows and codes advance; an exhausted window refuses; a wrong
 // code, including a malformed one, uses a guess; a match prepares the next
 // code and the new client, commits the trust document, and only then
 // consumes the code and answers with the locator and cookie. A failed write
@@ -186,7 +195,7 @@ func (launcher *launcher) pairBrowser(writer http.ResponseWriter, request *http.
 		return
 	}
 	if state.code == "" {
-		// Entropy failed at the window start: there is no code to guess.
+		// Entropy failed when issuing the code: there is no code to guess.
 		launcher.authMu.Unlock()
 		if moved {
 			launcher.printPairingStatus(true)
@@ -228,6 +237,7 @@ func (launcher *launcher) pairBrowser(writer http.ResponseWriter, request *http.
 		return
 	}
 	launcher.pairing.code = successor
+	launcher.pairing.codeExpiresAt = now.Add(launcher.options.PairingWindow)
 	launcher.authMu.Unlock()
 	launcher.printPairingStatus(true)
 	launcher.setBrowserCookie(writer, client.ID+"."+credential, browserCookieMaxAge)
@@ -259,9 +269,9 @@ func (launcher *launcher) pairingStatus() string {
 	case state.failures >= pairingMaxFailures:
 		return fmt.Sprintf("Teamup Web UI: %s · pairing locked until %s", launcher.publicAddress, state.windowEnd.Local().Format("15:04:05"))
 	case state.code == "":
-		return fmt.Sprintf("Teamup Web UI: %s · pairing unavailable until %s", launcher.publicAddress, state.windowEnd.Local().Format("15:04:05"))
+		return fmt.Sprintf("Teamup Web UI: %s · pairing unavailable until %s", launcher.publicAddress, state.codeExpiresAt.Local().Format("15:04:05"))
 	default:
-		return fmt.Sprintf("Teamup Web UI: %s · pairing code %s (until %s)", launcher.publicAddress, displayPairingCode(state.code), state.windowEnd.Local().Format("15:04:05"))
+		return fmt.Sprintf("Teamup Web UI: %s · pairing code %s (until %s)", launcher.publicAddress, displayPairingCode(state.code), state.codeExpiresAt.Local().Format("15:04:05"))
 	}
 }
 
@@ -312,12 +322,16 @@ func (launcher *launcher) endStatus() {
 	launcher.statusShown, launcher.statusEnded = false, true
 }
 
-// pairingLoop renews the code at each window end, even with no trusted
-// browser, and prints the change. It ends with stop.
+// pairingLoop wakes at either deadline, even with no trusted browser,
+// and prints changes. It ends with stop.
 func (launcher *launcher) pairingLoop() {
 	for {
 		launcher.authMu.Lock()
-		wait := time.Until(launcher.pairing.windowEnd)
+		deadline := launcher.pairing.windowEnd
+		if launcher.pairing.codeExpiresAt.Before(deadline) {
+			deadline = launcher.pairing.codeExpiresAt
+		}
+		wait := deadline.Sub(launcher.options.Now())
 		launcher.authMu.Unlock()
 		timer := time.NewTimer(max(wait, 0))
 		select {
