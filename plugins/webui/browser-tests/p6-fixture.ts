@@ -71,7 +71,7 @@ export async function p6Fixture(page: Page) {
   return fixture;
 }
 export function p6Worker(state = "stopped", sub_state: string|null = null) {
-  return {adapter:"claude-stream-json", state, sub_state, reason:null, host_id:"svc_00000000000000000000000001", model:"model-a", effort:"high", autocompact:state === "stopped" ? null : "auto", context:null, quota:[], reported_at:new Date().toISOString()};
+  return {adapter:"claude-stream-json", state, sub_state, reason:null, host_id:"svc_00000000000000000000000001", model:"model-a", effort:"high", autocompact:state === "stopped" ? null : "auto", context:null, resumes_at:null, limits:[], reported_at:new Date().toISOString()};
 }
 export async function openP6Add(page: Page, mode: "create"|"add_existing" = "create") {
   await openPaired(page);

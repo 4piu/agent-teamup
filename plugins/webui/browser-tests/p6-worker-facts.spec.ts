@@ -26,29 +26,34 @@ test("P6 R-27/R-36: confirmed model wins over connector runtime and a pending re
     await expect(fact(page, card, "Model")).toContainText("confirmed/next-model");
     await expect(fact(page, card, "Model")).not.toContainText("high");
 });
-test("P6 R-37: quota shows each reported account and figure without links and marks stale rows", async ({ page, request }) => {
+test("AUTORESUME L-15/R-37: limits show each window without links and mark historical rows", async ({ page, request }) => {
     const now = new Date("2026-10-29T12:00:00Z");
     await page.clock.setFixedTime(now);
     const record = await current(request);
-    const quota = [{ account: "Primary account", figure: "37% used", as_of: new Date(now.getTime() - 14 * 60000).toISOString() }, { account: "Secondary account", figure: "$12 remaining", as_of: new Date(now.getTime() - 16 * 60000).toISOString() }];
-    await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: { ...record.worker, quota } } });
+    const limits = [
+        {bucket_id:"claude",bucket_label:null,slot:"primary",kind:"five_hour",window_minutes:300,used_percent:37,resets_at:new Date(now.getTime()+3600000).toISOString(),observed_at:new Date(now.getTime()-14*60000).toISOString(),source:"fixture.report",historical:false},
+        {bucket_id:"claude",bucket_label:null,slot:"primary",kind:"weekly",window_minutes:10080,used_percent:12,resets_at:new Date(now.getTime()+86400000).toISOString(),observed_at:new Date(now.getTime()-16*60000).toISOString(),source:"fixture.report",historical:true}
+    ];
+    await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: { ...record.worker, resumes_at:null, limits } } });
     await load(page);
     const card = await openMemberCard(page, personRow(page, name));
-    const first = fact(page, card, "Quota"), second = fact(page, card, "Quota 2");
-    await expect(first).toContainText("Primary account · 37% used · as of");
-    await expect(second).toContainText("Secondary account · $12 remaining · as of");
+    const first = fact(page, card, "5-hour limit"), second = fact(page, card, "Weekly limit");
+    await expect(first).toContainText("37% used, resets");
+    await expect(second).toContainText("12% used, resets");
+    await expect(first.getByRole("meter", {name:"5-hour limit",exact:true})).toHaveAttribute("aria-valuenow", "37");
+    await expect(second.getByRole("meter", {name:"Weekly limit",exact:true})).toHaveAttribute("aria-valuenow", "12");
     await expect(first).not.toHaveAttribute("data-historical", "true");
     await expect(second).toHaveAttribute("data-historical", "true");
     await expect(first.locator("a")).toHaveCount(0);
     await expect(second.locator("a")).toHaveCount(0);
 });
 for (const adapter of ["claude-stream-json", "codex-app-server", "copilot-acp", "opencode-service"] as const)
-    test(`P6 R-37: empty quota names ${adapter}'s app`, async ({ page, request }) => {
+    test(`AUTORESUME L-15/R-37: empty limits names ${adapter}'s app`, async ({ page, request }) => {
         const record = await current(request), app = { "claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode" }[adapter];
-        await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: { ...record.worker, adapter, quota: [] } } });
+        await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: { ...record.worker, adapter, resumes_at:null, limits: [] } } });
         await load(page);
         const card = await openMemberCard(page, personRow(page, name));
-        await expect(fact(page, card, "Quota")).toContainText(`not reported by ${app}`);
+        await expect(fact(page, card, "Limits")).toContainText(`not reported by ${app}`);
     });
 for (const kind of ["clear", "compact"] as const)
     test(`P6 R-28/R-36: ${kind} context changes only on a new member document`, async ({ page, request }) => {

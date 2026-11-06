@@ -184,7 +184,7 @@ async function finish(commandID: string, outcome="done", text="") {
   expect(result.status).toBe(204);
 }
 async function reportWorker(id: string, patch: Record<string,unknown>={}) {
-  const reply=await hostCall("PUT",`/v1/hosts/self/workers/${id}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model,effort:"medium",autocompact:"auto",context:{used_tokens:80000,window_tokens:200000},quota:[{account:"Primary account",figure:"37% used",as_of:new Date().toISOString()}],recovering_since:null,...patch});
+  const reply=await hostCall("PUT",`/v1/hosts/self/workers/${id}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model,effort:"medium",autocompact:"auto",context:{used_tokens:80000,window_tokens:200000},resumes_at:null,limits:[{bucket_id:"claude",bucket_label:null,slot:"primary",kind:"five_hour",window_minutes:300,used_percent:37,resets_at:null,observed_at:new Date().toISOString(),source:"fixture.report",historical:false}],recovering_since:null,...patch});
   expect(reply.status).toBe(204);
 }
 async function add(page: Page, mode: "create"|"add_existing", name: string, adapter="claude-stream-json") {
@@ -225,7 +225,7 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   let card=await openMemberCard(page,row);
   await expect(fact(card,"Model")).toContainText(`${model} · medium`);
   await expect(fact(card,"Context")).toContainText("40%");
-  await expect(fact(card,"Quota")).toContainText("Primary account · 37% used");
+  await expect(fact(card,"5-hour limit")).toContainText("37% used");
 
   await closeMemberCard(page);
   await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();

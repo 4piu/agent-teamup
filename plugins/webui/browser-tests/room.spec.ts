@@ -262,7 +262,7 @@ test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a 
   const snapshot=await(await request.get(`${mock}/test/snapshot`)).json();
   const worker=snapshot.members.find((member:{id:string})=>member.id==="mem_worker1");
   worker.display_name="Worker";
-  worker.worker={...worker.worker,adapter:"codex-app-server",state:"running",sub_state:"busy"};
+  worker.worker={...worker.worker,adapter:"codex-app-server",state:"running",sub_state:"busy",resumes_at:null,limits:[]};
   for(const members of [snapshot.members,snapshot.live.members])Object.assign(members.find((member:{id:string})=>member.id===worker.id),worker);
   await request.post(`${mock}/test/snapshot`,{data:snapshot});
   let refuse=true;const posts:Array<{kind:string;args:unknown;idempotency_key:string}>=[];
