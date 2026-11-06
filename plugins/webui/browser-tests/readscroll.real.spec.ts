@@ -1,3 +1,5 @@
+import {chromium} from '@playwright/test';
+import {spawn} from 'node:child_process';
 import {test, expect, channel, menu, personal, automatic, rows, pane, paint, topAligned, navigation} from './readscroll-fixture';
 
 test.setTimeout(240000);
@@ -133,19 +135,49 @@ for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} re
   expect(bodies[1]).toEqual(bodies[0]); await expect.poll(() => f.count(c.id)).toBe(1);
 });
 
-test('READSCROLL A-9: a genuinely background tab leaves live arrivals unread and focus checks immediately', async ({page, context, readscroll: f}) => {
-  const c = await f.seed('background', 0, 0); await f.open(page); await channel(page, c.name);
-  const other = await context.newPage();
+test('READSCROLL A-9: a genuinely background tab leaves live arrivals unread and focus checks immediately', async ({readscroll: f}, info) => {
+  // Chromium headless keeps every page focused even with focus emulation off.
+  // A private virtual display gives this case real browser focus transitions.
+  const display = spawn('Xvfb', ['-displayfd', '1', '-screen', '0', '1280x1024x24', '-nolisten', 'tcp'], {stdio: ['ignore', 'pipe', 'pipe']});
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
-    await other.goto('about:blank'); await other.bringToFront();
-    await expect.poll(() => page.evaluate(() => document.visibilityState !== 'visible' || !document.hasFocus())).toBe(true);
-    const sent = await f.send(c.id, 'Unread while away'); await expect(page.locator(`[data-message-id="${sent.id}"]`)).toHaveCount(1);
-    await other.waitForTimeout(1200); expect(await f.count(c.id)).toBe(1);
-    const writes: number[] = []; page.on('request', request => {if (new URL(request.url()).pathname.endsWith('/inbox:seen')) writes.push(Date.now());});
-    const start = Date.now(); await page.bringToFront();
-    await expect.poll(() => writes.length, {timeout: 950, intervals: [10, 25, 50]}).toBeGreaterThan(0);
-    expect(writes[0] - start, 'no one-second dwell on return').toBeLessThan(1000); await expect.poll(() => f.count(c.id)).toBe(0);
-  } finally {await other.close();}
+    const number = await new Promise<string>((done, reject) => {
+      const timer = setTimeout(() => reject(new Error('Private Xvfb did not initialize')), 5000);
+      display.once('error', error => {clearTimeout(timer); reject(error);});
+      display.stdout.once('data', data => {clearTimeout(timer); done(String(data).trim());});
+    });
+    expect(number).toMatch(/^\d+$/);
+    browser = await chromium.launch({headless: false, env: {...process.env, DISPLAY: `:${number}`}});
+    const options = info.project.use;
+    const context = await browser.newContext({viewport: options.viewport, isMobile: options.isMobile, hasTouch: options.hasTouch});
+    await context.tracing.start({screenshots: true, snapshots: true, sources: true});
+    const page = await context.newPage(); const c = await f.seed('background', 0, 0); await f.open(page); await channel(page, c.name);
+    const firstSession = await context.newCDPSession(page); await firstSession.send('Emulation.setFocusEmulationEnabled', {enabled: false});
+    const other = await context.newPage(); const otherSession = await context.newCDPSession(other); await otherSession.send('Emulation.setFocusEmulationEnabled', {enabled: false});
+    try {
+      await other.goto('about:blank'); await other.bringToFront();
+      await expect.poll(() => page.evaluate(() => !document.hasFocus())).toBe(true);
+      const sent = await f.send(c.id, 'Unread while away'); await expect(page.locator(`[data-message-id="${sent.id}"]`)).toHaveCount(1);
+      await other.waitForTimeout(1200); expect(await f.count(c.id)).toBe(1);
+      const writes: number[] = []; page.on('request', request => {if (new URL(request.url()).pathname.endsWith('/inbox:seen')) writes.push(Date.now());});
+      const start = Date.now(); await page.bringToFront();
+      await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+      await expect.poll(() => writes.length, {timeout: 950, intervals: [10, 25, 50]}).toBeGreaterThan(0);
+      expect(writes[0] - start, 'no one-second dwell on return').toBeLessThan(1000); await expect.poll(() => f.count(c.id)).toBe(0);
+    } finally {
+      await page.screenshot({path: info.outputPath('focus-return.png')});
+      await context.tracing.stop({path: info.outputPath('focus-trace.zip')});
+      await context.close();
+    }
+  } finally {
+    await browser?.close();
+    if (display.exitCode === null && display.signalCode === null) {
+      const exited = new Promise<void>(done => display.once('exit', () => done())); display.kill('SIGTERM');
+      await Promise.race([exited, new Promise<void>(done => setTimeout(done, 3000))]);
+      if (display.exitCode === null && display.signalCode === null) {display.kill('SIGKILL'); await exited;}
+    }
+    expect(display.exitCode !== null || display.signalCode !== null, 'private virtual display stopped').toBe(true);
+  }
 });
 
 // Supports A-10; the final-head 15-minute exploratory desktop/phone session is separate.
