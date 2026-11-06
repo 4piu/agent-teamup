@@ -141,7 +141,7 @@ test('READSCROLL A-7: next button and N follow sidebar order; composer N types; 
   await expect(page.getByRole('status').filter({hasText: 'No unread channels.'})).toBeVisible();
 });
 
-for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} refusal is visible and retry preserves the captured request`, async ({page, readscroll: f}) => {
+for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} refusal is visible and retry uses the current summary`, async ({page, readscroll: f}) => {
   const c = await f.seed('refusal', 14, 12); await f.open(page); await automatic(page, false);
   let fail = true; const bodies: any[] = [];
   await page.route(seenThrough, route => {bodies.push(route.request().postDataJSON()); return fail ? route.fulfill({status: 500, json: {error: {code: 'internal', message: 'Controlled refusal'}}}) : route.continue();});
@@ -150,9 +150,19 @@ for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} re
   const scope = kind === 'all' ? page.getByRole('dialog', {name: 'Mark all as read?', exact: true}) : page;
   const alert = scope.getByRole('alert').filter({hasText: kind === 'all' ? "Couldn't mark messages as read." : `Couldn't mark # ${c.name} as read.`});
   await expect(alert).toBeVisible(); expect(await f.count(c.id)).toBe(12); expect(bodies).toHaveLength(1);
-  await f.send(c.id, 'Arrives after refused snapshot'); fail = false;
+  // R-9/R-10 design reset: observe the summary received by this browser,
+  // rather than reading a newer cutoff only through the fixture's own session.
+  const refreshed = page.waitForResponse(async response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith(`/members/${f.self}/unread`) && response.status() === 200 && (await response.json()).total === 13;
+  });
+  await f.send(c.id, 'Arrives after refused snapshot');
+  const current = await (await refreshed).json(); await paint(page);
+  expect(current.through_sequence).toBeGreaterThan(bodies[0].through_sequence);
+  fail = false;
   await scope.getByRole('button', {name: 'Try again', exact: true}).click(); await expect.poll(() => bodies.length).toBe(2);
-  expect(bodies[1]).toEqual(bodies[0]); await expect.poll(() => f.count(c.id)).toBe(1);
+  expect(bodies[1]).toEqual({through_sequence: current.through_sequence, ...(kind === 'channel' ? {channel_id: c.id} : {})});
+  await expect.poll(() => f.count(c.id)).toBe(0);
 });
 
 test('READSCROLL A-9: a genuinely background tab leaves live arrivals unread and focus checks immediately', async ({readscroll: f}, info) => {
