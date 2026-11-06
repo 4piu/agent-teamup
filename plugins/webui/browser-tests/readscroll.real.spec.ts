@@ -141,7 +141,7 @@ test('READSCROLL A-7: next button and N follow sidebar order; composer N types; 
   await expect(page.getByRole('status').filter({hasText: 'No unread channels.'})).toBeVisible();
 });
 
-for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} refusal is visible and retry uses the current summary`, async ({page, readscroll: f}) => {
+for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} retry retains its action cutoff; a fresh action uses the current summary`, async ({page, readscroll: f}) => {
   const c = await f.seed('refusal', 14, 12); await f.open(page); await automatic(page, false);
   let fail = true; const bodies: any[] = [];
   await page.route(seenThrough, route => {bodies.push(route.request().postDataJSON()); return fail ? route.fulfill({status: 500, json: {error: {code: 'internal', message: 'Controlled refusal'}}}) : route.continue();});
@@ -160,8 +160,23 @@ for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} re
   const current = await (await refreshed).json(); await paint(page);
   expect(current.through_sequence).toBeGreaterThan(bodies[0].through_sequence);
   fail = false;
+  const afterRetry = page.waitForResponse(async response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith(`/members/${f.self}/unread`) && response.status() === 200 && (await response.json()).total === 1;
+  });
   await scope.getByRole('button', {name: 'Try again', exact: true}).click(); await expect.poll(() => bodies.length).toBe(2);
-  expect(bodies[1]).toEqual({through_sequence: current.through_sequence, ...(kind === 'channel' ? {channel_id: c.id} : {})});
+  expect(bodies[1]).toEqual(bodies[0]); await expect.poll(() => f.count(c.id)).toBe(1);
+  const fresh = await (await afterRetry).json(); await paint(page);
+  expect(fresh.through_sequence).toBeGreaterThan(bodies[0].through_sequence);
+  // The successful action is over. A separate click/confirmation captures afresh.
+  if (kind === 'channel') await (await menu(page, c.name)).click();
+  else {
+    await expect(scope).toHaveCount(0);
+    await page.getByRole('button', {name: 'Mark all as read', exact: true}).click();
+    await page.getByRole('dialog', {name: 'Mark all as read?', exact: true}).getByRole('button', {name: 'Mark all as read', exact: true}).click();
+  }
+  await expect.poll(() => bodies.length).toBe(3);
+  expect(bodies[2]).toEqual({through_sequence: fresh.through_sequence, ...(kind === 'channel' ? {channel_id: c.id} : {})});
   await expect.poll(() => f.count(c.id)).toBe(0);
 });
 
