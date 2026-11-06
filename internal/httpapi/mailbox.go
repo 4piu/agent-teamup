@@ -132,26 +132,32 @@ func (server *Server) markInboxSeenThrough(writer http.ResponseWriter, request *
 	if !ok {
 		return
 	}
-	var body struct {
-		ThroughSequence *int64          `json:"through_sequence"`
-		ChannelID       json.RawMessage `json:"channel_id"`
-	}
+	// Decode names separately: encoding/json matches struct fields without
+	// regard to case, whereas this route's closed wire schema does not.
+	var body map[string]json.RawMessage
 	if err := decodeStrict(request, &body); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	if body.ThroughSequence == nil || *body.ThroughSequence < 0 {
+	for name := range body {
+		if name != "through_sequence" && name != "channel_id" {
+			writeError(writer, invalidRequest(errors.New("unknown request field")))
+			return
+		}
+	}
+	var throughSequence *int64
+	if err := json.Unmarshal(body["through_sequence"], &throughSequence); err != nil || throughSequence == nil || *throughSequence < 0 {
 		writeError(writer, invalidRequest(errors.New("through_sequence must be a nonnegative integer")))
 		return
 	}
 	channelID := ""
-	if len(body.ChannelID) > 0 {
-		if err := json.Unmarshal(body.ChannelID, &channelID); err != nil || identity.Validate(channelID, "chn") != nil {
+	if value, present := body["channel_id"]; present {
+		if err := json.Unmarshal(value, &channelID); err != nil || identity.Validate(channelID, "chn") != nil {
 			writeError(writer, invalidRequest(errors.New("channel_id must be a channel ID")))
 			return
 		}
 	}
-	count, err := server.repository.MarkInboxSeenThrough(request.Context(), actor, memberID, *body.ThroughSequence, channelID)
+	count, err := server.repository.MarkInboxSeenThrough(request.Context(), actor, memberID, *throughSequence, channelID)
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
