@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -318,7 +319,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		publish(adapter.Event{Kind: k, Err: err})
 	}
 	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Limited: func(t claude.LimitedTurn) {
-		publish(adapter.Event{Kind: adapter.Limited, RequestID: t.RequestID, ResetAt: t.ResetAt, RawFrames: t.Frames})
+		publish(adapter.Event{Kind: adapter.Limited, RequestID: t.RequestID, ResetAt: t.ResetAt, RawFrames: t.Frames, TraceNote: t.TraceNote})
 	}, Usage: func(ws []claude.UsageWindow) {
 		now := time.Now().UTC()
 		out := make([]adapter.LimitWindow, len(ws))
@@ -333,10 +334,17 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			out[i] = adapter.LimitWindow{BucketID: "claude", Slot: w.Slot, Kind: kind, WindowMinutes: w.WindowMinutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, ObservedAt: now, Source: "claude.stream"}
 		}
 		publish(adapter.Event{Kind: adapter.Limits, Windows: out})
-	}, Transcript: func(id string) string { return a.transcriptPath(id, l.Folder) }, Taken: func(id string) { publish(adapter.Event{Kind: adapter.Taken, RequestID: id}) }})
+	}, Transcript: func(id string) string { return a.transcriptPath(id, l.Folder) }, Failed: func(err error, id, note string) {
+		publish(adapter.Event{Kind: adapter.Error, Err: err, RequestID: id, TraceNote: note})
+	}, Idle: func(id, note string) { publish(adapter.Event{Kind: adapter.Idle, RequestID: id, TraceNote: note}) }, Taken: func(id string) { publish(adapter.Event{Kind: adapter.Taken, RequestID: id}) }})
 	if err != nil {
 		cancel()
 		<-eventsDone
+		var unreadable *claude.TranscriptUnreadableError
+		if errors.As(err, &unreadable) {
+			log.Printf("Claude Code start refused: %v", err)
+			err = &adapter.UserActionError{Text: "Claude Code's conversation file couldn't be read. The details are in the host's log.", Err: err}
+		}
 		return nil, err
 	}
 	if err = ctx.Err(); err != nil {

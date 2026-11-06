@@ -87,6 +87,8 @@ type Controller struct {
 	limited            func(LimitedTurn)
 	usage              func([]UsageWindow)
 	transcript         func(string) string
+	idle               func(request, note string)
+	failed             func(err error, request, note string)
 	taken              func(string)
 }
 
@@ -196,9 +198,11 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
 		stderr:  &boundedBuffer{limit: maximumStderr},
-		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, transcript: options.Transcript, turn: newTurnRecord(),
+		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, transcript: options.Transcript, idle: options.Idle, failed: options.Failed, turn: newTurnRecord(),
 	}
-	c.baselineTranscript()
+	if err = c.baselineTranscript(); err != nil {
+		return nil, err
+	}
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -682,10 +686,21 @@ func (c *Controller) readLoop(reader io.Reader) {
 		}
 		if event.Type == "result" {
 			turn := c.endTurn(event)
-			found, reset := c.turnLimit(turn)
+			found, reset, note := c.turnLimit(turn)
 			if (turn.streamLimited || found) && c.limited != nil {
-				c.limited(LimitedTurn{RequestID: turn.request, ResetAt: reset, Frames: turn.frames})
+				c.limited(LimitedTurn{RequestID: turn.request, ResetAt: reset, Frames: turn.frames, TraceNote: note})
 				continue
+			}
+			if note != "" {
+				if event.IsError && !event.stopped() {
+					if c.failed != nil {
+						c.failed(c.NativeFailure(), turn.request, note)
+						continue
+					}
+				} else if c.idle != nil {
+					c.idle(turn.request, note)
+					continue
+				}
 			}
 		}
 		if c.observe != nil && event.Type == "result" {
@@ -730,36 +745,64 @@ func (c *Controller) endTurn(result streamEnvelope) endedTurn {
 
 // turnLimit reads the transcript bytes written since the previous turn ended
 // for this turn's usage-limit record, and moves the boundary to what it saw.
-func (c *Controller) turnLimit(turn endedTurn) (bool, time.Time) {
+// note is set when the file couldn't be judged: the turn has the stream alone.
+func (c *Controller) turnLimit(turn endedTurn) (found bool, reset time.Time, note string) {
 	if c.transcript == nil {
-		return false, time.Time{}
+		return false, time.Time{}, ""
 	}
 	c.mu.Lock()
 	id := c.sessionID
 	c.mu.Unlock()
 	scan := scanTranscript(c.transcript(id), turn.offset)
-	if scan.ok {
-		c.mu.Lock()
-		c.turn.offset, c.turn.offsetKnown = scan.boundary, true
-		c.mu.Unlock()
+	if scan.err != nil {
+		note = "the conversation file couldn't be judged for this turn, only Claude Code's own signal counts: " + scan.err.Error()
 	}
-	return scan.found, scan.reset
+	// The next read starts from the file's end as it is now. When even that
+	// can't be seen, the boundary is put beyond any file, so the next read
+	// is also judged by the stream alone and no record is carried forward.
+	boundary := int64(math.MaxInt64)
+	if scan.ok {
+		boundary = scan.boundary
+	}
+	c.mu.Lock()
+	c.turn.offset, c.turn.offsetKnown = boundary, true
+	c.mu.Unlock()
+	if scan.err != nil {
+		return false, time.Time{}, note
+	}
+	return scan.found, scan.reset, ""
 }
 
 // baselineTranscript fixes the first boundary: what the transcript holds
 // before the app has run is older than every turn of this process. Launch
 // calls it before it starts the app, so no turn of the app, whether a prompt
 // Teamup lands or one the app starts itself, can write a record first.
-func (c *Controller) baselineTranscript() {
+func (c *Controller) baselineTranscript() error {
 	if c.transcript == nil {
-		return
+		return nil
 	}
-	if scan := scanTranscript(c.transcript(c.sessionID), math.MaxInt64); scan.ok {
-		c.mu.Lock()
-		c.turn.offset, c.turn.offsetKnown = scan.boundary, true
-		c.mu.Unlock()
+	path := c.transcript(c.sessionID)
+	if path == "" {
+		return nil
 	}
+	size, err := transcriptEnd(path)
+	if err != nil {
+		return &TranscriptUnreadableError{Err: err}
+	}
+	c.mu.Lock()
+	c.turn.offset, c.turn.offsetKnown = size, true
+	c.mu.Unlock()
+	return nil
 }
+
+// TranscriptUnreadableError is a Launch refused because the end of the
+// conversation's transcript couldn't be read: history is never guessed (L-10).
+type TranscriptUnreadableError struct{ Err error }
+
+func (e *TranscriptUnreadableError) Error() string {
+	return "the conversation file couldn't be read: " + e.Err.Error()
+}
+func (e *TranscriptUnreadableError) Unwrap() error { return e.Err }
 
 // violate fails the stream for something Claude sent, and ends the process
 // that sent it.

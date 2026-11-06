@@ -64,6 +64,12 @@ type LaunchOptions struct {
 	// Transcript returns the path of the conversation's transcript file for
 	// a session ID, or "" when it is not known.
 	Transcript func(sessionID string) string
+	// Idle receives a turn that ended free of the limit but whose transcript
+	// couldn't be judged, in place of the Observe "idle" it would get; note
+	// says why (L-10).
+	Idle func(requestID, note string)
+	// Failed is the same for a turn that ended in an error result.
+	Failed func(err error, requestID, note string)
 }
 
 type Receipt struct {

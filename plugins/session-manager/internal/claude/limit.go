@@ -28,6 +28,8 @@ type LimitedTurn struct {
 	RequestID string
 	ResetAt   time.Time
 	Frames    []json.RawMessage
+	// TraceNote is why the transcript couldn't be judged, if so (L-10).
+	TraceNote string
 }
 
 // UsageWindow is one window of a rate_limit_event frame.
@@ -156,7 +158,33 @@ type transcriptScan struct {
 	found    bool
 	reset    time.Time
 	boundary int64 // the size observed: the next turn's records start here
-	ok       bool  // false when the file could not be observed
+	ok       bool  // false when the end of the file could not be observed
+	// err is why the file could not be judged: unreadable, or shorter than
+	// from. The turn then has the stream signal alone (L-10); boundary is
+	// still the file's end when ok.
+	err error
+}
+
+// errTranscriptShrank is the read of a transcript shorter than where the
+// last read ended.
+var errTranscriptShrank = errors.New("the conversation file is shorter than where it was last read")
+
+// transcriptEnd is the size of the transcript before the app starts; a
+// missing file is empty (L-10).
+func transcriptEnd(path string) (int64, error) {
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
 }
 
 // scanTranscript looks, in the bytes of the conversation transcript after
@@ -166,26 +194,40 @@ type transcriptScan struct {
 // bounds the read and is returned as the boundary, so a record appended
 // between this read and the next can't fall between them. A missing file is
 // empty. At most maximumTranscriptTail bytes are read, the newest. A file
-// smaller than from was rewritten; it's taken as having nothing new.
+// that can't be read, or is smaller than from, is never guessed at: err is
+// set and the turn is judged by the stream alone.
 func scanTranscript(path string, from int64) transcriptScan {
 	if path == "" {
 		return transcriptScan{}
 	}
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return transcriptScan{boundary: 0, ok: true}
+		scan := transcriptScan{boundary: 0, ok: true}
+		if from > 0 {
+			// Gone since it was last read: shorter than the last end.
+			scan.err = errTranscriptShrank
+		}
+		return scan
 	}
 	if err != nil {
-		return transcriptScan{}
+		// Unreadable; its end may still be seen.
+		if info, serr := os.Stat(path); serr == nil {
+			return transcriptScan{boundary: info.Size(), ok: true, err: err}
+		}
+		return transcriptScan{err: err}
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return transcriptScan{}
+		return transcriptScan{err: err}
 	}
 	size := info.Size()
 	scan := transcriptScan{boundary: size, ok: true}
-	if size <= from {
+	if size < from {
+		scan.err = errTranscriptShrank
+		return scan
+	}
+	if size == from {
 		return scan
 	}
 	start := from
@@ -194,7 +236,8 @@ func scanTranscript(path string, from int64) transcriptScan {
 	}
 	data, err := io.ReadAll(io.NewSectionReader(file, start, size-start))
 	if err != nil {
-		return transcriptScan{}
+		scan.err = err
+		return scan
 	}
 	if start > from {
 		// The tail cut the first line.

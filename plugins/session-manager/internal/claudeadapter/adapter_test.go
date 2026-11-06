@@ -283,3 +283,60 @@ func TestMaxCandidatesBoundsTheListAndSkippedFilesDoNotCount(t *testing.T) {
 		t.Fatal(len(got), err)
 	}
 }
+
+// A conversation file that can't be read refuses the start with the frozen
+// text, as a user-visible failure the worker recovers from (L-10, A-12).
+func TestClaudeStartRefusedWhenTranscriptUnreadable(t *testing.T) {
+	project, config := t.TempDir(), t.TempDir()
+	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
+	a := &Adapter{Executable: "/bin/true", Project: project, ConfigDir: config}
+	path := a.transcriptPath(subject.Value, project)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err := a.Start(context.Background(), adapter.Launch{Subject: subject, Folder: project, Template: map[string]json.RawMessage{}})
+	var action *adapter.UserActionError
+	if !errors.As(err, &action) || action.Text != "Claude Code's conversation file couldn't be read. The details are in the host's log." {
+		t.Fatalf("Start error = %v", err)
+	}
+	if a.Classify(err) != adapter.Recoverable {
+		t.Fatalf("class = %v, want Recoverable", a.Classify(err))
+	}
+}
+
+// A turn the transcript couldn't judge reaches the host as Idle or Limited
+// with the request and the note, nothing else changed (L-10, A-12).
+func TestClaudeTurnNoteReachesTheEvent(t *testing.T) {
+	var opts claude.LaunchOptions
+	project := t.TempDir()
+	a := &Adapter{Project: project, ConfigDir: t.TempDir(), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
+		opts = o
+		return &fakeNative{done: make(chan struct{})}, nil
+	}}
+	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
+	events, err := a.Start(context.Background(), adapter.Launch{Subject: subject, Folder: project, Template: map[string]json.RawMessage{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(context.Background(), subject)
+	opts.Idle("req-1", "unreadable")
+	opts.Limited(claude.LimitedTurn{RequestID: "req-2", TraceNote: "shorter"})
+	failure := errors.New("native failure")
+	opts.Failed(failure, "req-3", "unreadable")
+	for _, want := range []adapter.Event{{Kind: adapter.Idle, RequestID: "req-1", TraceNote: "unreadable"}, {Kind: adapter.Limited, RequestID: "req-2", TraceNote: "shorter"}, {Kind: adapter.Error, RequestID: "req-3", TraceNote: "unreadable", Err: failure}} {
+		select {
+		case got := <-events:
+			if got.Kind != want.Kind || got.RequestID != want.RequestID || got.TraceNote != want.TraceNote || got.Err != want.Err {
+				t.Fatalf("event = %+v, want %+v", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("no event")
+		}
+	}
+}
