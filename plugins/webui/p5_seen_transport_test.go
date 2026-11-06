@@ -24,3 +24,18 @@ func TestP5SeenIsAllowedPassiveAndRetiredMailboxRoutesAreRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestReadscrollSeenThroughIsAllowedAndCountsAsUse(t *testing.T) {
+	route := "/v1/members/mem_test/inbox:seen-through"
+	if stream, allowed := browserRouteAllowed(http.MethodPost, route, ""); stream || !allowed {
+		t.Fatal("seen-through must be admitted as an ordinary request")
+	}
+	if passiveBrowserWrite(http.MethodPost, route) {
+		t.Fatal("explicit mark-all click must count as use")
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+		if _, allowed := browserRouteAllowed(method, route, ""); allowed {
+			t.Fatalf("allowed %s seen-through", method)
+		}
+	}
+}

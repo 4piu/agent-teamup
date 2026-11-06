@@ -1076,7 +1076,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		if messageReactionsRoute(segments) || questionBatchActionRoute(segments) {
 			return false, true
 		}
-		if len(segments) == 3 && segments[0] == "members" && segments[2] == "inbox:seen" {
+		if len(segments) == 3 && segments[0] == "members" && (segments[2] == "inbox:seen" || segments[2] == "inbox:seen-through") {
 			return false, true
 		}
 		if len(segments) == 2 {

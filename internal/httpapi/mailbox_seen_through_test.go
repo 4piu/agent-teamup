@@ -15,6 +15,7 @@ func TestSeenThroughHTTP(t *testing.T) {
 	body := fmt.Sprintf(`{"through_sequence":%d,"channel_id":%q}`, first.Message.AcceptedSequence, f.channelID)
 	admitMailboxMessage(t, f, "through-later")
 	r := f.api.request(http.MethodPost, path, body, f.agentHandle, nil)
+	assertContractSchema(t, "/paths/~1v1~1members~1{member_id}~1inbox:seen-through/post/responses/200/content/application~1json/schema", r.Body.Bytes())
 	if r.Code != 200 || r.Body.String() != "{\"seen\":1}\n" {
 		t.Fatalf("mark=%d %s", r.Code, r.Body.String())
 	}
