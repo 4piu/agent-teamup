@@ -1050,13 +1050,13 @@ function ChannelRowEdit({name, current, administrator, unread, marking, onEdit, 
   const touch = useHoverNone();
   const narrow = useNarrow();
   const pencil = <IconButton className="channel-edit" icon="edit" label={administrator ? `Edit # ${name}` : `About # ${name}`} aria-haspopup="dialog" onClick={(event) => onEdit(event.currentTarget)} />;
-  if (touch && current && !unread) return pencil;
   // R-9: `Mark all as read` is in the row menu while the channel has unread messages (MB-7). A pointer device gets the menu on every row, beside the pencil.
   const items = [{id: "edit", label: administrator ? "Edit channel" : "Channel details", icon: "edit" as const},
     ...(unread ? [{id: "read", label: "Mark all as read", disabled: marking}] : [])];
   const choose = (id: string) => { if (id === "read") onMarkRead(); else onEdit(document.activeElement instanceof HTMLElement ? document.activeElement : undefined); };
   const menu = <OverflowActionsView touch narrow={narrow} label={`Actions for # ${name}`} items={items} onSelect={choose} />;
-  if (touch) return menu;
+  // Touch is unchanged except for the new item: the current row keeps its pencil (beside the menu while it has unread); other rows have the menu only.
+  if (touch) return current ? <>{pencil}{unread && menu}</> : menu;
   return <>{pencil}<span className="channel-menu">{menu}</span></>;
 }
 
