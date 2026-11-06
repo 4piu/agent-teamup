@@ -1,19 +1,17 @@
 import {expect, type Locator, type Page, type Request} from "@playwright/test";
 
-/** W5-3/R-28: actually read through a message in the channel; no load-based Seen. */
+/** READSCROLL R-1/R-2: pass the row's top, or reach the latest bottom. */
 export async function readMessageEnd(page: Page, row: Locator, pausedClock = false) {
   await page.bringToFront();
-  const expand = row.getByRole("button", {name: "Show more", exact: true});
-  if (await expand.isVisible()) await expand.click();
-  const id = await row.getAttribute("data-message-id");
-  const marker = row.locator(`span.seen-marker[data-seen-id="${id}"]`);
-  // Base-only fallback: a rejected Seen write can leave its footer empty.
-  const footer = row.locator("footer");
-  const end = await marker.count() ? marker : await footer.isVisible() ? footer : row.locator(".message-content");
-  await end.scrollIntoViewIfNeeded();
-  await expect(end).toBeInViewport();
-  if (pausedClock) await page.clock.runFor(1200);
-  else await page.waitForTimeout(1200);
+  await row.scrollIntoViewIfNeeded();
+  await row.evaluate(element => {
+    const scroller = document.querySelector<HTMLElement>("#message-scroller")!;
+    const article = element.querySelector("article") ?? element;
+    scroller.scrollTop += article.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 4;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  if (pausedClock) await page.clock.runFor(100);
+  else await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 }
 
 const pendingSeen = new WeakMap<Page, {requests: Set<Request>; lastSeenResponse: number}>();
@@ -31,7 +29,7 @@ export function watchSeen(page: Page) {
   page.on("requestfinished", request => pending.requests.delete(request));
   page.on("requestfailed", request => pending.requests.delete(request));
 }
-/** W5 settle ruling: >=1200ms after scroll/channel change and last Seen response; no unfinished Seen/mailbox read. */
+/** Writer/network settling (not a read dwell): >=1200ms after scroll/channel change and last Seen response; no unfinished Seen/mailbox read. */
 export async function settleSeen(page: Page) {
   expect(pendingSeen.has(page), "Seen tracking registered before navigation").toBe(true);
   await page.waitForTimeout(1200);

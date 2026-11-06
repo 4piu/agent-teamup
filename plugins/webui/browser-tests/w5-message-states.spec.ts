@@ -46,17 +46,15 @@ function seenRequests(page: Page) {
   });
   return calls;
 }
-// Use actual scroll geometry for dwell, not a fabricated IntersectionObserver.
-async function endInView(page: Page, id: string) {
+// READSCROLL R-1: actual row/scroller geometry, including folded rows.
+async function passTop(page: Page, id: string) {
   await page.bringToFront();
-  const marker = row(page, id).locator(`span.seen-marker[data-seen-id="${id}"]`);
-  await expect(marker).toHaveCount(1);
-  await expect(marker).toHaveAttribute("aria-hidden", "true");
-  await expect(marker).toHaveCSS("display", "block");
-  await expect(marker).toHaveCSS("height", "1px");
-  await expect(page.locator(`[data-message-id="${id}"]`)).toHaveCount(1);
-  await marker.scrollIntoViewIfNeeded();
-  await expect(marker).toBeInViewport();
+  await row(page, id).evaluate(element => {
+    const scroller = document.querySelector<HTMLElement>("#message-scroller")!;
+    const article = element.querySelector("article")!;
+    scroller.scrollTop += article.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 4;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
   expect(await page.evaluate(() => document.visibilityState === "visible" && document.hasFocus())).toBe(true);
 }
 async function visibility(page: Page, value: "visible" | "hidden") {
@@ -127,26 +125,23 @@ for (const count of [0, 1, 3]) test(`W5-T2 W5-2: footer counts ${count} seen, ex
   await page.keyboard.press("Escape"); await expect(trigger).toBeFocused();
 });
 
-test("W5-T3a W5-3: a 500 ms end dwell cancelled by scrolling does not mark Seen", async ({page, request}) => {
-  await seed(request, [message("msg_w5_dwell", {accepted_sequence: 160}),
+test("W5-T3a READSCROLL R-1: a row at the top stays unread until its top passes the scroller", async ({page, request}) => {
+  await seed(request, [message("msg_w5_scroll", {accepted_sequence: 160}),
     ...Array.from({length: 20}, (_, index) => message(`msg_w5_space_${index}`, {accepted_sequence: 161 + index, read_state: [receipt("human_self", at)]}))]);
   const calls = seenRequests(page); await load(page);
-  // Fail directly on the old Seen-on-load call before checking the new marker.
-  expect(calls.flat()).not.toContain("msg_w5_dwell");
-  await endInView(page, "msg_w5_dwell"); await page.waitForTimeout(500);
-  await page.locator("#message-scroller").evaluate(scroller => {scroller.scrollTop = scroller.scrollHeight;});
-  await expect(row(page, "msg_w5_dwell").locator(".seen-marker")).not.toBeInViewport();
-  await page.waitForTimeout(1200); expect(calls.flat()).not.toContain("msg_w5_dwell");
+  await row(page, "msg_w5_scroll").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1200); expect(calls.flat()).not.toContain("msg_w5_scroll");
+  await passTop(page, "msg_w5_scroll");
+  await expect.poll(() => calls.flat().filter(id => id === "msg_w5_scroll").length, {timeout: 950}).toBe(1);
 });
 
-test("W5-T3b W5-3: 1200 ms visible focused end dwell marks Seen exactly once", async ({page, request}) => {
+test("W5-T3b READSCROLL R-2/R-4: latest bottom marks Seen without dwell exactly once", async ({page, request}) => {
   await seed(request, [message("msg_w5_once")]); const calls = seenRequests(page); await load(page);
-  expect(calls.flat()).not.toContain("msg_w5_once"); await endInView(page, "msg_w5_once");
-  await page.waitForTimeout(1200); await expect.poll(() => calls.flat().filter(id => id === "msg_w5_once").length).toBe(1);
+  await expect.poll(() => calls.flat().filter(id => id === "msg_w5_once").length, {timeout: 950}).toBe(1);
   await page.waitForTimeout(1200); expect(calls.flat().filter(id => id === "msg_w5_once")).toHaveLength(1);
 });
 
-for (const pause of ["hidden", "blurred"] as const) test(`W5-T3c W5-3: ${pause} cancels dwell and resume needs a full second`, async ({page, request}) => {
+for (const pause of ["hidden", "blurred"] as const) test(`W5-T3c READSCROLL R-3: ${pause} prevents Seen and resume checks immediately`, async ({page, request}) => {
   await seed(request, [message("msg_w5_pause")]);
   if (pause === "hidden") await page.addInitScript(() => Object.defineProperty(document, "visibilityState", {configurable: true, get: () => "hidden"}));
   else await page.addInitScript(() => {Object.defineProperty(document, "hasFocus", {configurable: true, value: () => false});});
@@ -154,30 +149,33 @@ for (const pause of ["hidden", "blurred"] as const) test(`W5-T3c W5-3: ${pause} 
   expect(calls.flat()).not.toContain("msg_w5_pause");
   if (pause === "hidden") await visibility(page, "visible");
   else await page.evaluate(() => {Object.defineProperty(document, "hasFocus", {configurable: true, value: () => true}); window.dispatchEvent(new Event("focus"));});
-  await page.waitForTimeout(500); expect(calls.flat()).not.toContain("msg_w5_pause");
-  await page.waitForTimeout(700); await expect.poll(() => calls.flat().filter(id => id === "msg_w5_pause").length).toBe(1);
+  await expect.poll(() => calls.flat().filter(id => id === "msg_w5_pause").length, {timeout: 950}).toBe(1);
 });
 
-test("W5-T3d W5-3: a folded body never counts; expansion and its end dwell do", async ({page, request}) => {
+test("W5-T3d READSCROLL R-2: a folded body counts at the latest bottom without expansion", async ({page, request}) => {
   await seed(request, [message("msg_w5_fold", {content: {format: "text/plain", text: "Long body line\n".repeat(120)}})]);
   const calls = seenRequests(page); await load(page);
   await expect(row(page, "msg_w5_fold").getByRole("button", {name: "Show more", exact: true})).toBeVisible();
-  await page.waitForTimeout(2000); expect(calls.flat()).not.toContain("msg_w5_fold");
-  await expect(row(page, "msg_w5_fold").locator(".seen-marker")).toHaveCount(0);
-  await row(page, "msg_w5_fold").getByRole("button", {name: "Show more", exact: true}).click();
-  await endInView(page, "msg_w5_fold"); await page.waitForTimeout(1200);
-  await expect.poll(() => calls.flat().filter(id => id === "msg_w5_fold").length).toBe(1);
+  await expect.poll(() => calls.flat().filter(id => id === "msg_w5_fold").length, {timeout: 950}).toBe(1);
+  await expect(row(page, "msg_w5_fold").getByRole("button", {name: "Show more", exact: true})).toBeVisible();
 });
 
-test("W5-T3e W5-3: an expanded body taller than the viewport counts only at its end", async ({page, request}) => {
+test("W5-T3e READSCROLL R-1: an expanded tall body counts when its top passes, without reaching its end", async ({page, request}) => {
+  await page.addInitScript(() => Object.defineProperty(document, "hasFocus", {configurable: true, value: () => false}));
   await seed(request, [message("msg_w5_tall", {content: {format: "text/plain", text: "Tall body line\n".repeat(160)}})]);
   const calls = seenRequests(page); await load(page);
   await row(page, "msg_w5_tall").getByRole("button", {name: "Show more", exact: true}).click();
-  await row(page, "msg_w5_tall").locator("header").scrollIntoViewIfNeeded();
+  await row(page, "msg_w5_tall").evaluate(element => {
+    const scroller = document.querySelector<HTMLElement>("#message-scroller")!;
+    scroller.scrollTop += element.querySelector("article")!.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  });
   expect((await row(page, "msg_w5_tall").boundingBox())!.height).toBeGreaterThan(page.viewportSize()!.height);
+  await page.evaluate(() => {Object.defineProperty(document, "hasFocus", {configurable: true, value: () => true}); window.dispatchEvent(new Event("focus"));});
   await page.waitForTimeout(1200); expect(calls.flat()).not.toContain("msg_w5_tall");
-  await endInView(page, "msg_w5_tall"); await page.waitForTimeout(1200);
-  await expect.poll(() => calls.flat().filter(id => id === "msg_w5_tall").length).toBe(1);
+  await passTop(page, "msg_w5_tall");
+  const body = (await row(page, "msg_w5_tall").boundingBox())!, view = (await page.locator("#message-scroller").boundingBox())!;
+  expect(body.y + body.height).toBeGreaterThan(view.y + view.height);
+  await expect.poll(() => calls.flat().filter(id => id === "msg_w5_tall").length, {timeout: 950}).toBe(1);
 });
 
 test("W5-T3f W5-3: For you preview for three seconds never writes Seen", async ({page, request}) => {
@@ -188,7 +186,8 @@ test("W5-T3f W5-3: For you preview for three seconds never writes Seen", async (
   await page.waitForTimeout(3000); expect(calls.flat()).not.toContain("msg_w5_cross");
 });
 
-test("W5-T3g W5-3: reconnect and refetch without reading never write Seen", async ({page, request}) => {
+test("W5-T3g READSCROLL R-3: reconnect and refetch while not attending never write Seen", async ({page, request}) => {
+  await page.addInitScript(() => Object.defineProperty(document, "hasFocus", {configurable: true, value: () => false}));
   await seed(request, [message("msg_w5_reconnect", {content: {format: "text/plain", text: "Folded reconnect\n".repeat(120)}})]);
   const calls = seenRequests(page); await load(page);
   expect(calls.flat()).not.toContain("msg_w5_reconnect");
@@ -343,6 +342,7 @@ for (const leave of [false, true]) test(`W5-T10 W5-10: late inbox ${leave ? "can
 for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-again", "d-real-outage"] as const)
   test(`W5-T11 W5-11: ${arm} automatically resends only unsaved read marks`, async ({page, request}) => {
     const id = `msg_w5_resend_${arm}`;
+    await page.addInitScript(() => Object.defineProperty(document, "hasFocus", {configurable: true, value: () => false}));
     await seed(request, [message(id)]);
     // Record every notice transition, including a notice that appears only briefly.
     await page.addInitScript(() => {
@@ -365,8 +365,9 @@ for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-agai
       expect(reconnected).toBe(true);
       return route.continue();
     });
-    await load(page); await endInView(page, id);
+    await load(page);
     if (arm === "d-real-outage") await request.post(`${mock}/test/core-down`);
+    await page.evaluate(() => {Object.defineProperty(document, "hasFocus", {configurable: true, value: () => true}); window.dispatchEvent(new Event("focus"));});
     await expect.poll(() => attempt, {timeout: 5000}).toBe(1);
     const notice = page.getByText("Couldn't save your read marks.", {exact: true});
     if (arm === "a-network-then-save" || arm === "d-real-outage") await expect(notice).toHaveCount(0);

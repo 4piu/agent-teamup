@@ -69,12 +69,13 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   const message = row(page);
   await expect(message).toBeVisible();
 
-  // Attachments, the W5 end marker, reactions, then the receipt footer: frozen order.
+  await expect(message.locator(".seen-marker")).toHaveCount(0);
+  // Attachments, reactions, then the receipt footer; READSCROLL removes the end marker.
   expect(await message.locator(".message-main").evaluate((main) => {
     const children = [...main.children];
-    return [children.findIndex((node) => node.classList.contains("message-attachments")), children.findIndex((node) => node.classList.contains("seen-marker")),
+    return [children.findIndex((node) => node.classList.contains("message-attachments")),
       children.findIndex((node) => node.classList.contains("message-reactions")), children.findIndex((node) => node.tagName === "FOOTER")];
-  })).toEqual([2, 3, 4, 5]);
+  })).toEqual([2, 3, 4]);
   await expect(chip(page)).toHaveAttribute("aria-pressed", "false");
   await expect(chip(page)).toHaveAccessibleName("👍, 1 reaction; add your reaction");
   await expect(emptyRow(page).locator(".message-reactions")).toHaveCount(0);

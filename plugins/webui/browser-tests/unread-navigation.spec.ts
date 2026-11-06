@@ -19,9 +19,9 @@ const message = (sequence: number, unread = false, channelID = "chn_global") => 
   read_state: [p5Receipt("human_self", unread ? null : "2026-10-22T12:00:00Z")]
 });
 async function seed(request: APIRequestContext, unread = [3, 60], channelID = "chn_global") {
-  const history = Array.from({length: 80}, (_, index) => message(index + 1, unread.includes(index + 1), channelID));
+  const history = Array.from({length: 200}, (_, index) => message(index + 1, unread.includes(index + 1), channelID));
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: history.filter(item => unread.includes(item.accepted_sequence)),
-    has_more: false, next_after_sequence: 80, unseen_total: unread.length, unseen_urgent: 0}}});
+    has_more: false, next_after_sequence: 200, unseen_total: unread.length, unseen_urgent: 0}}});
 }
 const row = (page: Page, id = targetID) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
 const article = (page: Page, id = targetID) => row(page, id).locator("article");
@@ -47,8 +47,18 @@ test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
   await seed(request);
+  // R-6: the summary is unknown when the first page opens. Preserve the bar's
+  // existing navigation/retry oracles under that explicitly supported state.
+  let releaseLatest!: () => void;
+  let latest = new Promise<void>(done => {releaseLatest = done;});
+  page.on("framenavigated", frame => {if (frame === page.mainFrame()) latest = new Promise<void>(done => {releaseLatest = done;});});
+  page.on("response", response => {
+    const url = new URL(response.url());
+    if (messagesURL(url) && response.request().method() === "GET" && url.searchParams.get("limit") === "100" && !url.searchParams.has("after_sequence")) releaseLatest();
+  });
+  await page.route(unreadURL, async route => {await latest; await route.continue();});
   await openPaired(page);
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(40);
+  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(100);
   await expect(banner(page)).toBeVisible();
 });
 
@@ -65,13 +75,13 @@ test("the unread bar sits in the flow under the channel header and covers neithe
   expect(first.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
 });
 
-test("ordinary entry stays at latest; badge reveals an older exact boundary despite presentation ack", async ({page}) => {
-  await expect(article(page, "unread_80")).toBeInViewport();
+test("unread summary arriving after the latest page offers its captured older boundary", async ({page}) => {
+  await expect(article(page, "unread_200")).toBeInViewport();
   await expect(row(page)).toHaveCount(0);
   await expect(banner(page)).toContainText("2 unread messages");
   const draft = page.getByRole("textbox", {name: "Message", exact: true});
   await draft.fill("Keep this exact draft");
-  await messageAction(page, row(page, "unread_80"), "Reply");
+  await messageAction(page, row(page, "unread_200"), "Reply");
   const reply = await page.locator(".composer-reply").textContent();
   const recipients = await page.locator(".recipient-chips").textContent();
   const action = await badge(page);
@@ -146,10 +156,10 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
   await expect.poll(() => reads).toBe(1);
   await banner(page).click();
   expect(reads).toBe(1);
-  const history = Array.from({length: 80}, (_, index) => message(index + 1));
+  const history = Array.from({length: 200}, (_, index) => message(index + 1));
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false,
-    next_after_sequence: 80, unseen_total: 0, unseen_urgent: 0}}});
-  await request.post(`${mock}/test/append-message`, {data: {...message(81, true), id: "arrival_during_jump"}});
+    next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}});
+  await request.post(`${mock}/test/append-message`, {data: {...message(201, true), id: "arrival_during_jump"}});
   await expect(banner(page)).toContainText("2 unread messages");
   release();
   await expect(article(page)).toBeFocused();
@@ -170,7 +180,7 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
   const box = await article(page).boundingBox();
   const scrollerY = (await page.locator("#message-scroller").boundingBox())!.y;
   const relative = box!.y - scrollerY;
-  await request.post(`${mock}/test/append-message`, {data: {...message(82), id: "arrival_after_jump"}});
+  await request.post(`${mock}/test/append-message`, {data: {...message(202), id: "arrival_after_jump"}});
   await paint(page);
   await expect(article(page)).toBeInViewport();
   await expect.poll(async () => Math.abs((await article(page).boundingBox())!.y - box!.y)).toBeLessThan(4);
@@ -220,17 +230,17 @@ test("an arrival during held paging cannot erase the captured boundary even when
   };
   try {
     await banner(page).click(); await expect.poll(() => pages).toBe(1);
-    await request.post(`${mock}/test/append-message`, {data: {...message(81), id: "refresh_during_page"}});
+    await request.post(`${mock}/test/append-message`, {data: {...message(201), id: "refresh_during_page"}});
     await expect.poll(() => arrivalReads).toBe(1);
     await expect(row(page, "refresh_during_page")).toHaveCount(1);
     await expect(banner(page)).toContainText("2 unread messages");
     expect(pages).toBe(1); expect(cursors).toEqual([3]);
     await expect(row(page)).toHaveCount(0);
-    await exactRows(41, 80, true);
+    await exactRows(101, 200, true);
     release();
     await expect(article(page)).toBeFocused();
     await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
-    await exactRows(1, 23, false);
+    await exactRows(1, 103, false);
     await settleSeen(page);
     await channels(page);
     await page.locator(".channel-button").filter({hasText: "# ops"}).click();
@@ -270,14 +280,14 @@ test("an initial channel transport failure retries explicitly without reporting 
 test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repeats the whole open", async ({page, request}) => {
   const target = "a4b_ops_140";
   const history = [
-    ...Array.from({length: 80}, (_, i) => message(i + 1, [3, 60].includes(i + 1))),
+    ...Array.from({length: 200}, (_, i) => message(i + 1, [3, 60].includes(i + 1))),
     ...Array.from({length: 80}, (_, i) => ({...message(101 + i, i === 39, "chn_ops"), id: `a4b_ops_${101 + i}`}))
   ];
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: history.filter(m => m.read_state.some(r => r.seen_at === null)),
-    has_more: false, next_after_sequence: 180, unseen_total: 3, unseen_urgent: 0}}});
+    has_more: false, next_after_sequence: 200, unseen_total: 3, unseen_urgent: 0}}});
   await page.reload();
   await expect(page.locator("#messages-heading")).toHaveText("# global");
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(40);
+  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(100);
   const ids = () => page.locator("#message-scroller li[data-message-id]").evaluateAll(rows => rows.map(row => row.getAttribute("data-message-id")));
   const original = await ids();
   let fail = true, targetReads = 0, olderReads = 0, newerReads = 0;
@@ -286,7 +296,7 @@ test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repea
   });
   await page.route(messagesURL, route => {
     const query = new URL(route.request().url()).searchParams;
-    if (query.get("channel_id") !== "chn_ops" || query.get("limit") !== "20") return route.continue();
+    if (query.get("channel_id") !== "chn_ops" || !["60", "100"].includes(query.get("limit") ?? "")) return route.continue();
     if (query.get("after_sequence") === "140") newerReads++;
     if (query.get("at_or_before_sequence") === "140") {
       olderReads++;
@@ -323,8 +333,8 @@ test("paging failure retains an explicit retry without automatic loops and succe
   let fail = true, pages = 0;
   await page.route(messagesURL, async route => {
     const query = new URL(route.request().url()).searchParams;
-    const around = query.get("at_or_before_sequence") === "3" && query.get("limit") === "20";
-    const ordinary = query.get("at_or_before_sequence") === "40" && query.get("limit") === "40";
+    const around = query.get("at_or_before_sequence") === "3" && query.get("limit") === "60";
+    const ordinary = query.get("at_or_before_sequence") === "100" && query.get("limit") === "100";
     if (query.get("channel_id") === "chn_global" && (around || ordinary)) {
       if (around) pages++;
       if (fail) return route.fulfill({status: 503, json: {error: {code: "unavailable", message: "Paging unavailable"}}});
@@ -362,7 +372,7 @@ test("initial delayed inbox still captures the older target before any presentat
   await page.route(unreadURL, async route => { scans++; if (scans === 1) await held; await route.continue(); });
   await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), route => { acknowledgments++; return route.continue(); });
   await page.reload();
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(40);
+  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(100);
   expect(acknowledgments).toBe(0);
   release();
   await expect(banner(page)).toBeVisible();
@@ -376,10 +386,10 @@ test("reach hides the banner but retains the divider until explicit latest or le
   await banner(page).click(); await expect(article(page)).toBeFocused();
   await settleSeen(page);
   await expect(banner(page)).toHaveCount(0); await expect(page.locator(".unread-divider")).toHaveCount(1);
-  await page.getByRole("button", {name: "Jump to latest", exact: true}).click();
-  await expect(article(page, "unread_80")).toBeInViewport();
-  await expect(page.locator(".unread-divider")).toHaveCount(0);
   await readMessageEnd(page, row(page, "unread_60"));
+  await page.getByRole("button", {name: "Jump to latest", exact: true}).click();
+  await expect(article(page, "unread_200")).toBeInViewport();
+  await expect(page.locator(".unread-divider")).toHaveCount(0);
   await settleSeen(page);
   await channels(page); await page.getByRole("button", {name: "For you", exact: true}).click();
   await channels(page); await page.locator(".channel-button").filter({hasText: "# global"}).click();
@@ -408,7 +418,7 @@ for (const theme of ["light", "dark"]) {
     let fail = true, intercepted = 0;
     await page.route(messagesURL, route => {
       const cursor = Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence"));
-      if(cursor === 40 && fail){intercepted++;return route.fulfill({status:503,json:{error:{code:"unavailable"}}});}
+      if(cursor === 100 && fail){intercepted++;return route.fulfill({status:503,json:{error:{code:"unavailable"}}});}
       return route.continue();
     });
     const scroller = page.locator("#message-scroller");
@@ -418,7 +428,7 @@ for (const theme of ["light", "dark"]) {
     await expect.poll(() => intercepted).toBe(1);
     const close = page.getByRole("button", {name: "Dismiss history error", exact: true});
     await expect(close).toBeVisible();
-    const anchor = article(page, "unread_41");
+    const anchor = article(page, "unread_101");
     const y = (await anchor.boundingBox())!.y;
     await close.focus(); await page.keyboard.press("Enter");
     const retry = page.getByRole("button", {name: "Retry", exact: true});
@@ -447,7 +457,7 @@ for (const theme of ["light", "dark"]) {
     let failed = true, aroundAttempts = 0, historyAttempts = 0;
     await page.route(messagesURL, route => {
       const cursor = new URL(route.request().url()).searchParams.get("at_or_before_sequence");
-      if (cursor !== "3" && cursor !== "40") return route.continue();
+      if (cursor !== "3" && cursor !== "100") return route.continue();
       if (cursor === "3") aroundAttempts++; else historyAttempts++;
       return failed ? route.fulfill({status: 503, json: {error: {code: "unavailable"}}}) : route.continue();
     });
@@ -461,7 +471,7 @@ for (const theme of ["light", "dark"]) {
     const historyRetry = page.getByRole("button", {name: "Retry", exact: true});
     await expect(historyRetry).toBeVisible();
     await expect.poll(() => historyAttempts).toBe(1);
-    const anchor = article(page, "unread_41");
+    const anchor = article(page, "unread_101");
     const before = (await anchor.boundingBox())!.y;
     const relative = before - (await scroller.boundingBox())!.y;
     await historyRetry.click();
@@ -491,7 +501,7 @@ for (const theme of ["light", "dark"]) {
     let intercepted = 0;
     await page.route(messagesURL, route => {
       const cursor = Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence"));
-      if(cursor === 3 || cursor === 40){if (cursor === 3) intercepted++;return route.fulfill({status:503,json:{error:{code:"unavailable"}}});}
+      if(cursor === 3 || cursor === 100){if (cursor === 3) intercepted++;return route.fulfill({status:503,json:{error:{code:"unavailable"}}});}
       return route.continue();
     });
     await banner(page).click();
@@ -536,7 +546,7 @@ for (const theme of ["light", "dark"]) {
     const errors = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(errors.violations).toEqual([]);
     await page.unroute(targetMessageURL);
-    await seed(request, []); await page.reload(); await expect(row(page, "unread_80")).toBeVisible();
+    await seed(request, []); await page.reload(); await expect(row(page, "unread_200")).toBeVisible();
     await setTheme(); await expect(banner(page)).toHaveCount(0);
 
     const many = Array.from({length: 1201}, (_, index) => message(index + 3, true));

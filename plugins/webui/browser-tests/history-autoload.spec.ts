@@ -15,11 +15,11 @@ async function channel(page: Page, name: string) {
 }
 async function settings(page: Page) {
   await page.getByRole("button", {name: "Settings", exact: true}).click();
-  return page.getByRole("checkbox", {name: "Load older messages on scroll", exact: true});
+  return page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true});
 }
 const older = (url: string) => {
   const query = new URL(url).searchParams;
-  return query.get("channel_id") === "chn_global" && query.has("at_or_before_sequence") && Number(query.get("at_or_before_sequence")) <= 40;
+  return query.get("channel_id") === "chn_global" && query.has("at_or_before_sequence") && Number(query.get("at_or_before_sequence")) <= 100;
 };
 test.beforeEach(async ({request, page}) => {
   await page.addInitScript(() => {
@@ -34,8 +34,14 @@ test.beforeEach(async ({request, page}) => {
   });
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
+  // Keep two real pages under R-7's 100-message size, with no unread-open jump.
+  const {demoRoom} = await import("./demo-room.mjs");
+  const demo = demoRoom();
+  const history = Array.from({length: 200}, (_, index) => ({...demo.history[index % 80], id: `history_${index + 1}`, accepted_sequence: index + 1,
+    reply_to_message_id: null, read_state: demo.history[index % 80].read_state.map((receipt: {member_id: string}) => ({...receipt, seen_at: "2026-11-01T04:00:00Z"}))}));
+  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}});
   await openPaired(page);
-  await expect(rows(page)).toHaveCount(40);
+  await expect(rows(page)).toHaveCount(100);
 });
 
 test.afterEach(async ({page}, info) => {
@@ -63,7 +69,7 @@ test("default on loads one bounded page from actual scrolling and preserves anch
   await page.mouse.wheel(0, -1000);
   expect(calls).toBe(1);
   release();
-  await expect(rows(page)).toHaveCount(80);
+  await expect(rows(page)).toHaveCount(200);
   await expect.poll(async () => Math.abs((await page.locator(`[data-message-id="${id}"] article`).boundingBox())!.y - before)).toBeLessThan(4);
   await expect(draft).toHaveValue("Keep my draft");
   await expect(draft).toBeFocused();
@@ -77,15 +83,15 @@ test("persisted off keeps keyboard/manual paging and can be changed back on", as
   await expect(choice).toBeChecked();
   await choice.uncheck();
   await page.reload();
-  await expect(rows(page)).toHaveCount(40);
+  await expect(rows(page)).toHaveCount(100);
   await up(page); await paint(page);
-  await expect(rows(page)).toHaveCount(40);
+  await expect(rows(page)).toHaveCount(100);
   const button = page.getByRole("button", {name: "Load older messages", exact: true});
   await button.focus(); await page.keyboard.press("Enter");
-  await expect(rows(page)).toHaveCount(80);
+  await expect(rows(page)).toHaveCount(200);
   await expect(scroller(page)).toBeFocused();
   await expect(await settings(page)).not.toBeChecked();
-  await page.getByRole("checkbox", {name: "Load older messages on scroll", exact: true}).check();
+  await page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true}).check();
   await page.reload();
   await expect(await settings(page)).toBeChecked();
 });
@@ -95,14 +101,14 @@ test("a native keyboard Home pages while programmatic reposition after scrollend
   await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
   await paint(page);
   await page.evaluate(() => { (window as unknown as {historyEvents: unknown[]}).historyEvents.length = 0; });
-  await scroller(page).hover(); await page.mouse.wheel(0, -300); await paint(page);
+  await scroller(page).hover(); await page.mouse.wheel(0, -100); await paint(page);
   await expect.poll(() => page.evaluate(() =>
     (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents.at(-1)?.type)).toBe("scrollend");
   await scroller(page).evaluate(element => { element.scrollTop = 0; }); await paint(page);
   expect(calls).toBe(0);
-  await scroller(page).evaluate(element => { element.scrollTop = 200; }); await paint(page);
+  await scroller(page).evaluate(element => { element.scrollTop = element.clientHeight + 200; }); await paint(page);
   await scroller(page).focus(); await page.keyboard.press("Home");
-  await expect(rows(page)).toHaveCount(80);
+  await expect(rows(page)).toHaveCount(200);
   await expect(scroller(page)).toBeFocused();
   expect(calls).toBe(1);
 });
@@ -111,7 +117,7 @@ test("native touch scrolling reaches the history boundary", async ({page}, info)
   test.skip(info.project.name !== "phone", "native touch project");
   let calls = 0;
   await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
-  await scroller(page).evaluate(element => { element.scrollTop = 200; }); await paint(page);
+  await scroller(page).evaluate(element => { element.scrollTop = element.clientHeight + 200; }); await paint(page);
   expect(calls).toBe(0);
   const box = (await scroller(page).boundingBox())!;
   const session = await page.context().newCDPSession(page);
@@ -121,7 +127,7 @@ test("native touch scrolling reaches the history boundary", async ({page}, info)
     await paint(page);
   }
   await session.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
-  await expect(rows(page)).toHaveCount(80);
+  await expect(rows(page)).toHaveCount(200);
   expect(calls).toBe(1);
   const events = await page.evaluate(() => (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents);
   expect(events.some(event => event.type === "touchmove")).toBe(true);
@@ -130,7 +136,7 @@ test("native touch scrolling reaches the history boundary", async ({page}, info)
 test("multiple real wheel inputs toward the boundary issue only one page", async ({page}) => {
   let calls = 0;
   await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
-  await scroller(page).evaluate(element => { element.scrollTop = 450; }); await paint(page);
+  await scroller(page).evaluate(element => { element.scrollTop = element.clientHeight + 450; }); await paint(page);
   await scroller(page).hover();
   // IBF L-001 arm (b), spec09 §13: reach the boundary using bounded native input.
   // Initial anchor restoration can finish after the setup scroll; four deltas need not reach the top.
@@ -139,7 +145,7 @@ test("multiple real wheel inputs toward the boundary issue only one page", async
     await page.mouse.wheel(0, -200); await paint(page);
   }
   await expect.poll(() => calls).toBe(1); // F-ROUTE proof before the row-count oracle.
-  await expect(rows(page)).toHaveCount(80);
+  await expect(rows(page)).toHaveCount(200);
   expect(calls).toBe(1);
   const events = await page.evaluate(() => (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents);
   expect(events.filter(event => event.type === "wheel").length).toBeGreaterThan(1);
@@ -152,12 +158,12 @@ test("storage unavailable keeps the choice working within this tab", async ({pag
     Storage.prototype.setItem = () => { throw new Error("unavailable"); };
   });
   await openPaired(page);
-  await expect(rows(page)).toHaveCount(40);
+  await expect(rows(page)).toHaveCount(100);
   const choice = await settings(page);
   await expect(choice).toBeChecked(); await choice.uncheck(); await expect(choice).not.toBeChecked();
   await page.getByRole("button", {name: "Close", exact: true}).click();
   await up(page); await paint(page);
-  await expect(rows(page)).toHaveCount(40);
+  await expect(rows(page)).toHaveCount(100);
 });
 
 test("a failed page stops scroll/layout attempts until explicit Retry succeeds", async ({page}, info) => {
@@ -180,7 +186,7 @@ test("a failed page stops scroll/layout attempts until explicit Retry succeeds",
   expect(calls).toBe(1);
   failed = false;
   await page.getByRole("button", {name: "Retry", exact: true}).click();
-  await expect(rows(page)).toHaveCount(80);
+  await expect(rows(page)).toHaveCount(200);
   await expect(page.getByRole("alert").filter({hasText: "Couldn't load older messages."})).toHaveCount(0);
   expect(calls).toBe(2);
 });
@@ -198,7 +204,7 @@ test("a short fresh page does not crawl and an old-channel response cannot repla
   await expect(rows(page)).toHaveCount(1); await paint(page);
   await up(page); await paint(page);
   expect(calls).toBe(0);
-  await page.unroute(messagesURL); await page.reload(); await expect(rows(page)).toHaveCount(40);
+  await page.unroute(messagesURL); await page.reload(); await expect(rows(page)).toHaveCount(100);
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   await page.route(messagesURL, async route => {
     if (older(route.request().url())) { calls++; await held; }
@@ -214,7 +220,7 @@ test("a short fresh page does not crawl and an old-channel response cannot repla
 test("For you remount, resize and reconnect preserve browsing position without paging", async ({page, request}) => {
   let calls = 0;
   await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
-  await scroller(page).hover(); await page.mouse.wheel(0, -300); await paint(page);
+  await scroller(page).hover(); await page.mouse.wheel(0, -100); await paint(page);
   const anchor = await scroller(page).evaluate(element => {
     const top = element.getBoundingClientRect().top;
     const item = [...element.querySelectorAll<HTMLElement>("[data-message-id] article")].find(item => item.getBoundingClientRect().bottom > top)!;
@@ -280,7 +286,7 @@ for (const theme of ["light", "dark"]) {
     expect(result.violations).toEqual([]);
     failed = false;
     await page.getByRole("button", {name: "Retry", exact: true}).click();
-    await expect(rows(page)).toHaveCount(80);
+    await expect(rows(page)).toHaveCount(200);
     await expect(error).toHaveCount(0); await expect(close).toHaveCount(0);
     expect(calls).toBe(3);
   });

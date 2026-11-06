@@ -51,7 +51,7 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
     await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}});
     await request.post(`${mock}/test/attachments`, {data: {entries: [{...file, base64: Buffer.from("log").toString("base64")}]}});
     await openPaired(page); await expectPageConnected(page);
-    await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(40);
+    await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(80);
     let control: Locator, notice: Locator, overlay: Locator | undefined;
     if (origin === "Search") {
       const search = page.getByRole("combobox", {name: "Search messages"});
@@ -93,7 +93,7 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
     });
     await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => {
       const query = new URL(route.request().url()).searchParams;
-      if (query.get("channel_id") !== "chn_ops" || query.get("limit") !== "20") return route.continue();
+      if (query.get("channel_id") !== "chn_ops" || !["60", "100"].includes(query.get("limit") ?? "")) return route.continue();
       if (query.get("after_sequence") === "140") newerReads++;
       if (query.get("at_or_before_sequence") === "140") {
         olderReads++;
