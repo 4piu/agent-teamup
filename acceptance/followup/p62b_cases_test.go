@@ -54,6 +54,9 @@ const (
 	p62bSignInText      = "Sign in to Copilot on this machine, then press Start."
 )
 
+// p62bSectionHook lets another slice's cases add to the host section before the room starts.
+var p62bSectionHook func(section map[string]any)
+
 type p62bRoom struct {
 	*p62Room
 	copilot string // the owner's installed copilot
@@ -104,6 +107,9 @@ func newP62bRoom(t *testing.T) *p62bRoom {
 			t.Fatal(err)
 		}
 		f.env = env
+		if p62bSectionHook != nil {
+			p62bSectionHook(section)
+		}
 		section["copilot_binary"] = filepath.Join(wrap, "copilot")
 		templates["copilot-worker"] = map[string]any{"adapter": "copilot-acp", "sandbox": "danger-full-access"}
 		r = &p62bRoom{copilot: copilot, wrapDir: wrap, teeLog: filepath.Join(wrap, "acp.jsonl"), owned: map[string]bool{}}
