@@ -255,8 +255,24 @@ test("R-41: attachment limits load during loss and the file sends after reconnec
 });
 
 test("S5 A30: one page shares its lease and ordinary reload keeps the tab ID", async ({page}, info) => {
+  // BT-11/BT-13: one events stream, lease renewals, and no retired presence stream.
+  // Real room wake/admission coverage lives in ONESTREAM A-2, not this wire fixture.
+  await page.clock.install();
   const requests: {url: string; body: unknown}[] = [];
+  const activeEvents = new Set<import("@playwright/test").Request>();
+  const aliveResponses: {status:number; body:unknown; renewAfter:number}[] = [];
+  let presenceRequests = 0;
+  page.on("requestfinished", request => activeEvents.delete(request));
+  page.on("requestfailed", request => activeEvents.delete(request));
+  page.on("response", async response => {
+    if (new URL(response.url()).pathname.endsWith("browser-session:alive")) {
+      const answer = await response.json();
+      aliveResponses.push({status:response.status(), body:response.request().postDataJSON(), renewAfter:answer.renew_after_ms});
+    }
+  });
   page.on("request", request => {
+    if (request.url().includes("browser-presence")) presenceRequests++;
+    if (new URL(request.url()).pathname.endsWith("/api/v1/events")) activeEvents.add(request);
     if (/browser-presence|api\/v1\/events|browser-session:alive/.test(request.url())) {
       requests.push({url: request.url(), body: request.postData() ? request.postDataJSON() : null});
     }
@@ -264,14 +280,23 @@ test("S5 A30: one page shares its lease and ordinary reload keeps the tab ID", a
   await openPaired(page);
   await expect.poll(() => requests.filter(item => item.url.includes("browser-session:alive")).length).toBeGreaterThan(0);
   await expect.poll(() => requests.filter(item => item.url.includes("api/v1/events")).length).toBeGreaterThan(0);
-  const firstPresence = requests.find(item => item.url.includes("browser-presence"));
   const firstEvents = requests.find(item => item.url.includes("api/v1/events"));
   const firstAlive = requests.find(item => item.url.includes("browser-session:alive"));
   const tab = new URL(firstEvents!.url).searchParams.get("tab");
   expect(tab).toMatch(/^[0-9a-f]{32}$/);
-  expect(new URL(firstPresence!.url).searchParams.get("tab")).toBe(tab);
   expect(firstAlive!.body).toMatchObject({tab});
 
+  const firstLoadID = new URL(firstEvents!.url).searchParams.get("load");
+  await expect.poll(() => aliveResponses.length).toBe(1);
+  expect(aliveResponses[0]).toEqual({status:200, body:{tab,load:firstLoadID}, renewAfter:30000});
+  await expect.poll(() => activeEvents.size).toBe(1);
+  expect([...activeEvents][0].url()).toBe(firstEvents!.url);
+  await page.clock.fastForward(aliveResponses[0].renewAfter);
+  await expect.poll(() => aliveResponses.length).toBe(2);
+  expect(aliveResponses[1]).toEqual(aliveResponses[0]);
+  expect(activeEvents.size).toBe(1);
+  expect(presenceRequests).toBe(0);
+  const oldStream = [...activeEvents][0];
   requests.length = 0;
   await page.reload();
   await expect.poll(() => requests.filter(item => item.url.includes("browser-session:alive")).length).toBeGreaterThan(0);
@@ -279,22 +304,29 @@ test("S5 A30: one page shares its lease and ordinary reload keeps the tab ID", a
   const reloaded = new URL(requests.find(item => item.url.includes("api/v1/events"))!.url).searchParams.get("tab");
   expect(reloaded).toMatch(/^[0-9a-f]{32}$/);
   const reloadEvents = requests.find(item => item.url.includes("api/v1/events"))!;
-  const reloadPresence = requests.find(item => item.url.includes("browser-presence"))!;
   const reloadAlive = requests.find(item => item.url.includes("browser-session:alive"))!;
   await info.attach("s5-tab-lifetime.json", {body: JSON.stringify({first_tab: tab, reloaded_tab: reloaded,
     first_events_load: new URL(firstEvents!.url).searchParams.get("load"), reloaded_events_load: new URL(reloadEvents.url).searchParams.get("load"),
     first_alive: firstAlive!.body, reload_alive: reloadAlive.body}), contentType: "application/json"});
   // A30 is checked first: the old page must fail for recreating the tab ID.
   expect(reloaded, "A30 ordinary reload retains the same sessionStorage tab ID").toBe(tab);
-  expect(new URL(reloadPresence.url).searchParams.get("tab")).toBe(tab);
   // A31 preserves the separate per-load lifetime and exact lease body shape.
   const firstLoad = new URL(firstEvents!.url).searchParams.get("load");
   const reloadLoad = new URL(reloadEvents.url).searchParams.get("load");
   expect(firstLoad).toMatch(/^[0-9a-f]{32}$/);
   expect(reloadLoad).toMatch(/^[0-9a-f]{32}$/);
   expect(reloadLoad).not.toBe(firstLoad);
-  expect(new URL(firstPresence!.url).searchParams.get("load")).toBe(firstLoad);
-  expect(new URL(reloadPresence.url).searchParams.get("load")).toBe(reloadLoad);
   expect(firstAlive!.body).toEqual({tab, load: firstLoad});
   expect(reloadAlive.body).toEqual({tab, load: reloadLoad});
+  await expect.poll(() => aliveResponses.length).toBe(3);
+  expect(aliveResponses[2]).toEqual({status:200, body:{tab,load:reloadLoad}, renewAfter:30000});
+  await expect.poll(() => activeEvents.size).toBe(1);
+  expect(activeEvents.has(oldStream)).toBe(false);
+  expect([...activeEvents][0].url()).toBe(reloadEvents.url);
+  await page.clock.fastForward(aliveResponses[2].renewAfter);
+  await expect.poll(() => aliveResponses.length).toBe(4);
+  expect(aliveResponses[3]).toEqual(aliveResponses[2]);
+  expect(activeEvents.size).toBe(1);
+  expect(presenceRequests, "BT-11: no presence request on either load or renewal").toBe(0);
+  await info.attach("s5-lease-renewals.json", {body:JSON.stringify({aliveResponses,presenceRequests,activeStreams:[...activeEvents].map(request=>request.url())}),contentType:"application/json"});
 });

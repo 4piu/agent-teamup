@@ -185,9 +185,9 @@ test("a blank channel name asks for one, and a refused rename or Save keeps focu
   await details.getByRole("button", {name: "Save", exact: true}).click();
   await expect.poll(() => patches).toBe(2);
   await expect(details.getByRole("status")).toHaveText("Saved");
-  // Save left with its button; focus stays in the form, never on the page.
+  // P-10: disabling Save lent focus to this dialog; removing Save keeps it on the region itself.
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
-  await expect(details.locator(":focus")).toHaveCount(1);
+  await expect(details).toBeFocused();
 });
 
 test("archiving a channel leaves focus in the dialog that is still open, not on the page", async ({page}) => {
