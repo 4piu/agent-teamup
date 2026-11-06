@@ -289,7 +289,7 @@ test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a 
   await expect(dialog.getByRole("button",{name:"Cancel",exact:true})).toBeFocused();
   await dialog.getByRole("button",{name:"Pause room delivery",exact:true}).click();
   await expect(dialog.getByRole("alert")).toHaveCount(1);
-  await expect(dialog.getByRole("alert")).toContainText("The room refused to pause this worker.");
+  await expect(dialog.getByRole("alert")).toContainText("Someone changed this first. Refresh and try again.");
   await expect(dialog.getByRole("button",{name:"Pause room delivery",exact:true})).toBeEnabled();
   expect(posts).toHaveLength(0);
   refuse=false;await dialog.getByRole("button",{name:"Pause room delivery",exact:true}).click();
