@@ -199,3 +199,37 @@ test('READSCROLL A-10: desktop/phone controls fit; setting defaults on, persists
   await page.screenshot({path: info.outputPath(`mark-all-${info.project.name}.png`)});
   await page.keyboard.press('Escape'); expect(await f.count(c.id)).toBe(12);
 });
+
+// R-6's amended latest page is independent of an unread-centered open.
+test('READSCROLL A-4/A-5 delta: a read channel opens its latest 100 messages', async ({page, readscroll: f}) => {
+  const c = await f.seed('latest-page', 166, 0); await f.open(page);
+  const response = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return response.request().method() === 'GET' && messages(url) && url.searchParams.get('channel_id') === c.id && !url.searchParams.has('after_sequence');
+  });
+  await channel(page, c.name); const read = await response;
+  expect(new URL(read.url()).searchParams.get('limit'), 'R-6 latest-page request limit').toBe('100');
+  await expect(rows(page)).toHaveCount(100);
+  expect(await rows(page).evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.messageId))).toEqual(c.ids.slice(-100));
+});
+
+// The exploratory A-10 session also checks hover/focus, short labels and menus.
+test('READSCROLL A-10 delta: every channel has a row menu; mouse hover and keyboard focus reveal it beside the pencil', async ({page, readscroll: f}, info) => {
+  const unread = await f.seed('menu-unread', 14, 12), read = await f.seed('menu-read', 0, 0);
+  await f.open(page); await navigation(page);
+  for (const c of [unread, read]) {
+    const row = page.locator('.channel-row').filter({has: page.locator('.channel-button').filter({hasText: `# ${c.name}`})});
+    const trigger = row.getByRole('button', {name: `Actions for # ${c.name}`, exact: true});
+    if (!info.project.use.isMobile) {
+      await row.hover(); await expect(trigger).toBeVisible();
+      const pencil = row.getByRole('button', {name: `Edit # ${c.name}`, exact: true}); await expect(pencil).toBeVisible();
+      const a = (await trigger.boundingBox())!, b = (await pencil.boundingBox())!;
+      expect(a.x >= b.x + b.width - 1 || b.x >= a.x + a.width - 1, 'menu and existing pencil do not overlap').toBe(true);
+      await page.locator('#messages-heading').hover(); await row.locator('.channel-button').focus(); await expect(trigger).toBeVisible();
+    }
+    await trigger.click();
+    await expect(page.getByRole('menuitem', {name: 'Edit channel', exact: true})).toBeVisible();
+    await expect(page.getByRole('menuitem', {name: 'Mark all as read', exact: true})).toHaveCount(c.id === unread.id ? 1 : 0);
+    await page.keyboard.press('Escape');
+  }
+});
