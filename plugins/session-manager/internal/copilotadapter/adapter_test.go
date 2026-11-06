@@ -145,6 +145,19 @@ func TestACPHelper(t *testing.T) {
 		case "session/list":
 			reply(r.ID, map[string]any{"sessions": []any{}})
 		case "session/prompt":
+			if to := os.Getenv("P62B_APPEND_TO"); to != "" {
+				if from := os.Getenv("P62B_APPEND_DATA"); from != "" {
+					f, _ := os.OpenFile(to, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+					f.WriteString(from)
+					f.Close()
+				}
+				if os.Getenv("P62B_TRUNCATE") == "1" {
+					_ = os.Truncate(to, 1)
+				}
+				if os.Getenv("P62B_CHMOD") == "1" {
+					_ = os.Chmod(to, 0)
+				}
+			}
 			if os.Getenv("P62B_UPDATE") == "1" {
 				_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": ownedID, "update": map[string]any{"sessionUpdate": "usage_update"}}})
 			}

@@ -270,6 +270,7 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 	if a.busy {
 		return errors.New("Copilot is busy.")
 	}
+	mark := markLog(a.subject.Value)
 	task, err := a.native.StartPrompt(ctx, a.subject.Value, prompt, acp.PromptOptions{})
 	if err != nil {
 		return err
@@ -301,13 +302,18 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 		case <-task.Retired():
 		case <-n.Done():
 		}
+		var ended adapter.Event
+		if err == nil {
+			time.Sleep(logSettle)
+			ended = mark.judge(requestID)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.busy = false
 		if err != nil {
 			publish(adapter.Event{Kind: adapter.Error, Err: err})
 		} else {
-			publish(adapter.Event{Kind: adapter.Idle})
+			publish(ended)
 		}
 	}()
 	return nil

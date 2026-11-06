@@ -18,6 +18,9 @@ import (
 // refusal, and a Land that succeeds is preceded by the Idle event. AT224_U2_CYCLES sets
 // the cycles (default 200; the card's gate runs 20000 under -race).
 func TestIdleMeansNextLandIsAdmitted(t *testing.T) {
+	// The cycle test cares about admission, not the log: don't spend the settle wait on every cycle.
+	defer func(d time.Duration) { logSettle = d }(logSettle)
+	logSettle = 0
 	cycles := 200
 	if v := os.Getenv("AT224_U2_CYCLES"); v != "" {
 		n, err := strconv.Atoi(v)
