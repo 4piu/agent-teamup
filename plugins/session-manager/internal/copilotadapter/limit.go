@@ -71,7 +71,7 @@ func markLog(session string) sessionLog {
 // judge reports how the turn that just ended, with the given request, is
 // judged from the lines the log gained since the mark (G-2 to G-4).
 func (l sessionLog) judge(requestID string) adapter.Event {
-	idle := adapter.Event{Kind: adapter.Idle}
+	idle := adapter.Event{Kind: adapter.Idle, RequestID: requestID}
 	if !l.ok {
 		idle.TraceNote = unreadableLogNote
 		return idle
@@ -111,7 +111,10 @@ func (l sessionLog) judge(requestID string) adapter.Event {
 	if !found || message == "" {
 		return idle
 	}
-	for _, r := range errs {
+	// Every error tied to the turn is checked for a limit before any other
+	// error is put on record (G-2); the first other error gives the note.
+	var other *record
+	for i, r := range errs {
 		if r.Data.OriginatingMessage != message {
 			continue
 		}
@@ -119,6 +122,12 @@ func (l sessionLog) judge(requestID string) adapter.Event {
 		case "rate_limit", "quota":
 			return adapter.Event{Kind: adapter.Limited, RequestID: requestID, RawFrames: capTrace(lines)}
 		}
+		if other == nil {
+			other = &errs[i]
+		}
+	}
+	if other != nil {
+		r := *other
 		note := "Copilot reported an error: " + r.Data.ErrorType
 		if r.Data.ErrorCode != "" {
 			note += " · " + r.Data.ErrorCode
@@ -128,7 +137,6 @@ func (l sessionLog) judge(requestID string) adapter.Event {
 			note += " · HTTP " + strconv.Itoa(status)
 		}
 		idle.TraceNote = note
-		return idle
 	}
 	return idle
 }
@@ -138,9 +146,6 @@ func (l sessionLog) judge(requestID string) adapter.Event {
 func (l sessionLog) read() ([][]byte, error) {
 	f, err := os.Open(l.path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) && l.start == 0 {
-			return nil, nil
-		}
 		return nil, err
 	}
 	defer f.Close()
