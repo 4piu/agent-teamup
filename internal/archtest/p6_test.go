@@ -211,7 +211,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 				if filepath.Base(path) != "reply_deadlines.go" && strings.Contains(words, " worker_reports ") && strings.Contains(words, " select ") {
 					readsState := strings.Contains(words, " state ") || strings.Contains(value, "*")
 					displayProjection := fn != nil && fn.Name.Name == "projectWorker" && sql == "select adapter host_id state sub_state reason detail_json reported_at_us from worker_reports where member_id"
-					// IDLEHOLD H-1 authorizes this one count seam; worker state
+					// IDLEHOLD H-1 and AUTORESUME L-13 authorize this count seam; worker state
 					// remains unavailable to other room-side decisions.
 					idleHoldCount := filepath.ToSlash(filepath.Clean(path)) == "../chat/worker_holds.go" && fn != nil && fn.Name.Name == "WorkerHoldCount" && sql == idleholdCountSQL
 					if readsState && !displayProjection && !idleHoldCount {
@@ -385,7 +385,7 @@ func TestP6StructuralGuardMutations(t *testing.T) {
 	}
 }
 
-const idleholdCountSQL = "select count from worker_reports w join agent_members a on a member_id w member_id join members m on m member_id a member_id join plugin_service_current_sessions c on c service_id w host_id join plugin_service_sessions s on s session_id c session_id and s service_id c service_id join plugin_enablements e on e service_id s service_id where a control_mode managed and a retired_at_us is null and m status active and w state in starting running recovering and s server_instance_id and s status active and s expires_at_us and e enabled 1 and e revision s enablement_revision"
+const idleholdCountSQL = "select count from worker_reports w join agent_members a on a member_id w member_id join members m on m member_id a member_id join plugin_service_current_sessions c on c service_id w host_id join plugin_service_sessions s on s session_id c session_id and s service_id c service_id join plugin_enablements e on e service_id s service_id where a control_mode managed and a retired_at_us is null and m status active and w state in starting running recovering limited and s server_instance_id and s status active and s expires_at_us and e enabled 1 and e revision s enablement_revision"
 
 func TestP6WorkerHoldCountBoundary(t *testing.T) {
 	for _, tc := range []struct {
@@ -393,6 +393,8 @@ func TestP6WorkerHoldCountBoundary(t *testing.T) {
 		bad                         bool
 	}{
 		{"count seam", "../chat/worker_holds.go", "WorkerHoldCount", idleholdCountSQL, false},
+		{"missing limited state", "../chat/worker_holds.go", "WorkerHoldCount", strings.Replace(idleholdCountSQL, "recovering limited", "recovering", 1), true},
+		{"extra state", "../chat/worker_holds.go", "WorkerHoldCount", strings.Replace(idleholdCountSQL, "recovering limited", "recovering limited stopped", 1), true},
 		{"other file", "other.go", "WorkerHoldCount", idleholdCountSQL, true},
 		{"other function", "../chat/worker_holds.go", "other", idleholdCountSQL, true},
 		{"member projection", "../chat/worker_holds.go", "WorkerHoldCount", strings.Replace(idleholdCountSQL, "select count", "select member_id", 1), true},
