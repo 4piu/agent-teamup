@@ -66,8 +66,10 @@ test("W3b-2 R-42/D-R21: Claude idle omits Compact",async({page})=>{
  const {name}=await worker(page,claude);await exactActions(await openMenu(page,name),["Stop","Clear conversation","Change model","Change auto-compact limit"]);
 });
 test("W3b-3 R-42/R-43: Codex busy Stop current task cancel and exact command; Claude omits it",async({page})=>{
+ // R-42/R-52: both adapters offer change_model; busy status does not remove it.
+ for(const adapter of [codex,claude])expect(room.offers.find(offer=>offer.adapter===adapter)?.capabilities.change_model).toBe(true);
  const {name,member_id}=await worker(page,codex,{sub_state:"busy"});
- await exactActions(await openMenu(page,name),["Stop","Stop current task","Change auto-compact limit"]);
+ await exactActions(await openMenu(page,name),["Stop","Stop current task","Change model","Change auto-compact limit"]);
  await page.getByRole("menuitem",{name:"Stop current task",exact:true}).click();
  let dialog=page.getByRole("dialog",{name:`Stop current task for ${name}?`,exact:true});
  await expect(dialog.getByText("Codex stops what it's doing now. The conversation is kept.",{exact:true})).toBeVisible();
@@ -79,7 +81,15 @@ test("W3b-3 R-42/R-43: Codex busy Stop current task cancel and exact command; Cl
  expect(sent.input).toEqual({kind:"stop_task",args:{},idempotency_key:expect.any(String)});
  await room.finish(sent.body.command_id);await expect(dialog).toHaveCount(0);
  const other=await room.create(`W3b Claude busy ${++serial}`);await room.report(other.member_id,{sub_state:"busy"});
+ await exactActions(await openMenu(page,`W3b Claude busy ${serial}`),["Stop","Change model","Change auto-compact limit"]);
+ // R-42/R-52: removing the adapter offer removes Change model for both busy workers.
+ await page.keyboard.press("Escape");
+ await room.setOffers(room.offers.map(offer=>({...offer,capabilities:{...offer.capabilities,change_model:false}})));
+ await room.load(page);
+ await exactActions(await openMenu(page,name),["Stop","Stop current task","Change auto-compact limit"]);
+ await page.keyboard.press("Escape");
  await exactActions(await openMenu(page,`W3b Claude busy ${serial}`),["Stop","Change auto-compact limit"]);
+
 });
 test("W3b-4 R-24/R-42: Compact title, body, cancel and exact command",async({page})=>{
  const {name,member_id}=await worker(page);let dialog=await choose(page,name,"Compact");

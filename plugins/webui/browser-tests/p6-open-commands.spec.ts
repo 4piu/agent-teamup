@@ -9,7 +9,7 @@ type OpenItem = {
     command: ReturnType<typeof p6Command>;
     member_name: string;
 };
-const command = (kind: string, id = 1, created = new Date().toISOString()): OpenItem => ({ command: { ...p6Command(kind, {}, `cmd_${String(id).padStart(26, "0")}`), member_id: member, created_at: created }, member_name: name });
+const command = (kind: string, id = 1, created = new Date().toISOString()): OpenItem => ({ command: { ...p6Command(kind, kind === "change_model" ? {model:"model-b", effort:"high"} : {}, `cmd_${String(id).padStart(26, "0")}`), member_id: member, created_at: created }, member_name: name });
 async function wire(page: Page, initial: OpenItem[]) {
     const state = { items: initial, reads: [] as Array<string | null> };
     await page.route(url => url.pathname.endsWith("/api/v1/workers/open-commands"), route => {
@@ -26,7 +26,18 @@ async function load(page: Page) { await openPaired(page); await expect(page.loca
 async function reload(page: Page) { await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected"); if (page.viewportSize()!.width < 640 && !await page.locator("#roster-panel").isVisible())
     await page.getByRole("button", { name: "Members", exact: true }).click(); }
 async function hint(page: Page, id: string) { expect((await page.request.post(`${mock}/test/p6-event`, { data: { event_type: "worker.command", resource_type: "member", resource_id: member, correlation_id: id } })).ok()).toBe(true); }
-test.beforeEach(async ({ request }) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
+test.beforeEach(async ({ request }) => {
+    await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
+    // R-22: these pending-command cases start with a running, busy worker.
+    const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+    expect(snapshot.members.find((item: {id:string}) => item.id === member).worker).toMatchObject({state:"running", sub_state:"busy"});
+});
+async function busyModel(card: ReturnType<typeof personRow>) {
+    // R-22/M-7: the newest busy model command names its requested pair, without age.
+    await expect(card.getByText("Model changes to model-b · high after this turn", {exact:true})).toBeVisible();
+    await expect(card.getByText("Changing model…", {exact:true})).toHaveCount(0);
+    await expect(card.getByText(/^Waiting for the host/)).toHaveCount(0);
+}
 test.afterEach(async ({ request }) => { await request.post(`${mock}/test/reset`); });
 for (const kind of ["create", "add_existing", "change_model", "start", "stop", "clear", "compact", "stop_task"]) {
     test(`P6 R-47: ${kind} pending status is read from the page and survives reload`, async ({ page }) => {
@@ -38,12 +49,12 @@ for (const kind of ["create", "add_existing", "change_model", "start", "stop", "
             if (kind === "create" || kind === "add_existing")
                 await expect(card.getByText(`Creating ${name}…`, { exact: true })).toBeVisible();
             else if (kind === "change_model")
-                await expect(card.getByText("Changing model…", { exact: true })).toBeVisible();
+                await busyModel(card);
             else {
                 await expect(card.getByText(/^Creating .*…$/)).toHaveCount(0);
                 await expect(card.getByText("Changing model…", { exact: true })).toHaveCount(0);
             }
-            await expect(card.getByText(/^Waiting for the host · \d+[smh]$/)).toBeVisible();
+            if (kind !== "change_model") await expect(card.getByText(/^Waiting for the host · \d+[smh]$/)).toBeVisible();
             await closeMemberCard(page);
             if (!pass) {
                 const before = state.reads.length;
@@ -62,7 +73,7 @@ test("P6 R-47: reads all pages, shows the newest pending command, and removes a 
     expect(state.reads).toContain(items[49].command.command_id);
     expect(state.reads).toContain(items[99].command.command_id);
     let card = await openMemberCard(page, personRow(page, name));
-    await expect(card.getByText("Changing model…", { exact: true })).toBeVisible();
+    await busyModel(card);
     await expect(card.getByText(`Creating ${name}…`, { exact: true })).toHaveCount(0);
     await closeMemberCard(page);
     state.items = [items[1]];
@@ -78,13 +89,20 @@ test("P6 R-47: reads all pages, shows the newest pending command, and removes a 
     card = await openMemberCard(page, personRow(page, name));
     await expect(card.getByText(/^Waiting for the host/)).toHaveCount(0);
     await expect(card.getByText(/^Creating /)).toHaveCount(0);
+    await expect(card.getByText(/^Model changes to/)).toHaveCount(0);
 });
-test("P6 R-13/R-47: pending age floors whole seconds, minutes and hours and ticks without another command read", async ({ page }) => {
+test("P6 R-13/R-47: pending age floors whole seconds, minutes and hours and ticks without another command read", async ({ page, request }) => {
+    // R-22: non-busy pending model changes retain both ordinary status and age.
+    const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+    for (const members of [snapshot.members, snapshot.live.members]) members.find((item: {id:string}) => item.id === member).worker.sub_state = "idle";
+    expect((await request.post(`${mock}/test/snapshot`, {data:snapshot})).ok()).toBe(true);
     const now = new Date("2026-10-29T12:00:00Z");
     await page.clock.setFixedTime(now);
     const state = await wire(page, [command("change_model", 1, now.toISOString())]);
     await load(page);
     const card = await openMemberCard(page, personRow(page, name));
+    await expect(card.getByText("Changing model…", {exact:true})).toBeVisible();
+    await expect(card.getByText(/^Model changes to/)).toHaveCount(0);
     const reads = state.reads.length;
     for (const [seconds, label] of [[0, "0s"], [59, "59s"], [60, "1m"], [3599, "59m"], [3600, "1h"], [108000, "30h"]] as const) {
         await page.clock.setFixedTime(new Date(now.getTime() + seconds * 1000));
@@ -132,5 +150,5 @@ test("P6 R-47: reconnect re-reads open commands without a worker.command hint", 
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", { timeout: 15000 });
     await expect.poll(() => state.reads.length).toBeGreaterThan(before);
     const card = await openMemberCard(page, personRow(page, name));
-    await expect(card.getByText("Changing model…", { exact: true })).toBeVisible();
+    await busyModel(card);
 });

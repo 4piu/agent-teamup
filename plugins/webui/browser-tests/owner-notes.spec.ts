@@ -81,7 +81,12 @@ test("the jump-to-latest button appears whenever the reader is above the latest 
   await page.locator("#message-scroller").evaluate((element) => { element.scrollTop = 0; });
   await expect(jump).toBeVisible();
   await jump.click();
+  // MB-10: latest retains the button while focused; leaving focus removes it.
+  await expect(jump).toBeFocused();
+  await expect(jump).toHaveText("Jump to latest");
+  await page.getByRole("textbox", {name:"Message", exact:true}).focus();
   await expect(jump).toHaveCount(0);
+  await expect(page.getByRole("textbox", {name:"Message", exact:true})).toBeFocused();
 });
 
 test("recipients are chips plus one picker; priority offers Low, Normal and Urgent; the text box is plain", async ({page, request}) => {
@@ -150,8 +155,9 @@ test("an agent's actions: Message prefills the composer; Pause explains and conf
 });
 
 test("a refused member action names core's reason and can be dismissed", async ({page}) => {
-  // Owner, 2026-10-14: Pause failed with only "Teamup request failed (400)",
-  // and the error could not be dismissed (rule 23).
+  // R-51: an unlisted refusal uses shared text; the raw reason stays in the console.
+  const consoleMessages: string[] = [];
+  page.on("console", message => consoleMessages.push(message.text()));
   await page.route(url => /\/api\/v1\/workers\/mem_claude\/commands$/.test(url.pathname), route => {
     if(route.request().method()!=="POST")return route.continue();
     return route.fulfill({status:400,json:{error:{code:"invalid_request",message:"expected_revision is stale"}}});
@@ -161,11 +167,12 @@ test("a refused member action names core's reason and can be dismissed", async (
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
   await person.getByRole("button", {name: "Actions for Claude 98d7fe32"}).click();
   await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
-  // A4: a refusal keeps the confirmation open with core's reason as its one Alert; Cancel is the way out and leaves nothing behind.
+  // A4/R-51: one shared Alert remains dismissible through Cancel.
   const confirm = page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"});
   await confirm.getByRole("button", {name: "Pause room delivery"}).click();
   await expect(confirm.getByRole("alert")).toHaveCount(1);
-  await expect(confirm.getByRole("alert")).toContainText("expected_revision is stale");
+  await expect(confirm.getByRole("alert")).toHaveText("The room didn't accept this. Check what you entered and try again.");
+  await expect.poll(() => consoleMessages.join("\n")).toContain("expected_revision is stale");
   await expect(confirm.getByRole("button", {name: "Pause room delivery"})).toBeEnabled();
   await confirm.getByRole("button", {name: "Cancel"}).click();
   await expect(confirm).toHaveCount(0);
