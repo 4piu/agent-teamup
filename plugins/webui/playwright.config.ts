@@ -3,7 +3,8 @@ const port=Number(process.env.TEAMUP_MOCK_PORT??4179),origin=`http://127.0.0.1:$
 
 export default defineConfig({
   testDir: "./browser-tests",
-  testIgnore: ["real-room.spec.ts", "qa-real.spec.ts", "catalog.spec.ts", "p6-workers.real.spec.ts", "pagescale-soak.spec.ts", "pagepaths.spec.ts"],
+  outputDir: process.env.TEAMUP_BROWSER_OUTPUT_DIR ? `${process.env.TEAMUP_BROWSER_OUTPUT_DIR}/artifacts` : undefined,
+  testIgnore: ["real-room.spec.ts", "qa-real.spec.ts", "catalog.spec.ts", "p6-workers.real.spec.ts", "pagescale-soak.spec.ts", "pagepaths.spec.ts", "scaledisk-notice.real.spec.ts"],
   timeout: 30_000,
   expect: {timeout: 5_000},
   fullyParallel: false,

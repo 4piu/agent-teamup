@@ -96,8 +96,8 @@ test("Enter does not leave a delayed search that resets already loaded older res
 });
 
 test("an old response during the debounce cannot publish old results", async ({page}) => {
-  await open(page);
   await page.clock.install();
+  await open(page);
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   let release!: () => void;
   let received!: () => void;

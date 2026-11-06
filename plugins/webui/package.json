@@ -10,9 +10,9 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "test": "node frontend/tools/run-unit-tests.mjs",
-    "test:browser": "playwright test",
+    "test:browser": "node browser-tests/run-browser-container.mjs browser",
     "test:browser:real": "playwright test --config playwright.real.config.ts",
-    "test:browser:catalog": "playwright test --config playwright.catalog.config.ts",
+    "test:browser:catalog": "node browser-tests/run-browser-container.mjs catalog",
     "gen:emoji": "node frontend/tools/emoji-data.mjs"
   },
   "dependencies": {

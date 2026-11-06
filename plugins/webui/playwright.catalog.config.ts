@@ -6,6 +6,7 @@ const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4188);
 const origin = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir: "./browser-tests",
+  outputDir: process.env.TEAMUP_BROWSER_OUTPUT_DIR ? `${process.env.TEAMUP_BROWSER_OUTPUT_DIR}/artifacts` : undefined,
   testMatch: "catalog.spec.ts",
   timeout: 60_000,
   expect: {timeout: 5_000, toHaveScreenshot: {animations: "disabled", caret: "hide", maxDiffPixelRatio: 0.01}},

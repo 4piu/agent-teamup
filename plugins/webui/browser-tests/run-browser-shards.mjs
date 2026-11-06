@@ -85,7 +85,8 @@ function rememberProcesses(shards) {
   const records = readdirSync('/proc').filter(name => /^\d+$/.test(name)).map(processRecord).filter(Boolean);
   for (const shard of shards) {
     const parents = new Set([...shard.owned.values()].filter(sameProcess).map(value => value.pid));
-    if (shard.child?.pid) parents.add(shard.child.pid);
+    const activeChild = shard.child?.pid && shard.child.exitCode === null && shard.child.signalCode === null;
+    if (activeChild) parents.add(shard.child.pid);
     let changed;
     do {
       changed = false;
@@ -93,7 +94,7 @@ function rememberProcesses(shards) {
         parents.add(record.pid); shard.owned.set(record.pid, record); changed = true;
       }
     } while (changed);
-    if (shard.child?.pid) {
+    if (activeChild) {
       const record = processRecord(shard.child.pid);
       if (record) shard.owned.set(record.pid, record);
     }
@@ -121,35 +122,65 @@ async function reservePort(port = 0) {
   return {port: server.address().port, release: () => new Promise(done => server.close(done))};
 }
 
-async function launch(shard, count, config, extra, blobs, stopping) {
-  await shard.reservation.release();
-  shard.reservation = undefined;
+async function launch(shard, count, steps, extra, blobs, stopping) {
+  if (shard.reservation) {await shard.reservation.release(); shard.reservation = undefined;}
   if (stopping()) {shard.stopped = 'interrupted before starting'; return;}
   const browserPath = process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), '.cache/ms-playwright');
   const home = join(shard.output, 'home');
   const folders = {HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), XDG_RUNTIME_DIR: join(home, 'runtime'), TMPDIR: join(home, 'tmp')};
   for (const path of Object.values(folders)) mkdirSync(path, {recursive: true, mode: 0o700});
-  const args = [playwright, 'test', '--config', config, ...extra, `--shard=${shard.index}/${count}`, '--reporter', `${script},blob`];
-  const env = {...process.env, ...folders, PLAYWRIGHT_BROWSERS_PATH: browserPath,
+  const real = {TEAMUP_W6_SCRATCH_ROOT: join(process.env.TEAMUP_W6_SCRATCH_ROOT, `${shard.phase ?? 'default'}-s${shard.index}`), TEAMUP_W6_EVIDENCE_ROOT: join(shard.output, 'real-evidence')};
+  for (const path of [real.TEAMUP_W6_SCRATCH_ROOT, real.TEAMUP_W6_EVIDENCE_ROOT].filter(Boolean)) mkdirSync(path, {recursive: true, mode: 0o700});
+  const baseEnv = {...process.env, ...folders, ...real, PLAYWRIGHT_BROWSERS_PATH: browserPath,
     TEAMUP_MOCK_PORT: String(shard.port), TEAMUP_BROWSER_SHARDS: String(count),
-    TEAMUP_BROWSER_SHARD_INDEX: String(shard.index), TEAMUP_BROWSER_OUTPUT_DIR: shard.output,
-    PLAYWRIGHT_BLOB_OUTPUT_FILE: join(blobs, `shard-${shard.index}.zip`)};
-  shard.child = spawn(process.execPath, args, {cwd: plugin, env, detached: true, stdio: ['ignore', 'pipe', 'pipe']});
-  const prefix = chunk => process.stdout.write(`[shard ${shard.index}] ${chunk}`);
-  shard.child.stdout.on('data', prefix); shard.child.stderr.on('data', prefix);
-  writeFileSync(join(shard.output, 'process.json'), JSON.stringify({pid: shard.child.pid, port: shard.port, home, command: [process.execPath, ...args]}, null, 2));
-  await new Promise(done => {
-    shard.child.once('error', error => {shard.stopped = error.message; done();});
-    shard.child.once('close', (code, signal) => {shard.code = code; shard.signal = signal; done();});
-  });
-  if (shard.signal) shard.stopped = `signal ${shard.signal}`;
-  const manifest = join(shard.output, 'cases.json');
-  if (existsSync(manifest)) {
-    shard.report = JSON.parse(readFileSync(manifest, 'utf8'));
-    if (shard.report.status === 'timedout') shard.stopped = 'timed out';
-    else if (shard.report.status === 'interrupted') shard.stopped ??= 'interrupted';
-    else if (shard.code !== 0 && shard.report.status !== 'failed') shard.stopped ??= `exit code ${shard.code}`;
-  } else shard.stopped ??= `exit code ${shard.code ?? 'unknown'} without a complete report`;
+    TEAMUP_BROWSER_SHARD_INDEX: String(shard.index)};
+  shard.code = 0;
+  shard.report = {status: 'passed', duration: 0, cases: []};
+  shard.configResults = [];
+  for (const [index, step] of steps.entries()) {
+    if (stopping()) {shard.stopped ??= 'runner interrupted'; break;}
+    const output = index === 0 ? shard.output : join(shard.output, step.name);
+    mkdirSync(output, {recursive: true});
+    // A filter may select only the other config; reject a globally empty
+    // selection after all shard reports are collected instead of per config.
+    const args = [playwright, 'test', '--config', step.config, ...extra, ...(step.filters ?? []), '--pass-with-no-tests', `--shard=${shard.index}/${count}`, '--reporter', `${script},blob`];
+    const env = {...baseEnv, TEAMUP_BROWSER_OUTPUT_DIR: output, PLAYWRIGHT_BLOB_OUTPUT_FILE: join(blobs, `shard-${shard.index}-${step.name}.zip`)};
+    let command = process.execPath, commandArgs = args, container;
+    shard.child = spawn(command, commandArgs, {cwd: plugin, env, detached: true, stdio: ['ignore', 'pipe', 'pipe']});
+    const prefix = chunk => process.stdout.write(`[shard ${shard.index}/${step.name}] ${chunk}`);
+    shard.child.stdout.on('data', prefix); shard.child.stderr.on('data', prefix);
+    const processInfo = {pid: shard.child.pid, port: shard.port, home, config: step.config, container, command: [command, ...commandArgs]};
+    shard.configResults.push(processInfo);
+    writeFileSync(join(shard.output, 'process.json'), JSON.stringify({...processInfo, configs: shard.configResults}, null, 2));
+    let code, signal;
+    await new Promise(done => {
+      shard.child.once('error', error => {shard.stopped = error.message; done();});
+      shard.child.once('close', (value, stoppedBy) => {code = value; signal = stoppedBy; done();});
+    });
+    Object.assign(processInfo, {code, signal});
+    if (code !== 0) shard.code = 1;
+    if (signal) {shard.signal = signal; shard.stopped = `signal ${signal}`;}
+    const manifest = join(output, 'cases.json');
+    if (existsSync(manifest)) {
+      const report = JSON.parse(readFileSync(manifest, 'utf8'));
+      shard.report.cases.push(...report.cases); shard.report.duration += report.duration;
+      if (report.status === 'timedout') shard.stopped = 'timed out';
+      else if (report.status === 'interrupted') shard.stopped ??= 'interrupted';
+      else if (code !== 0 && report.status !== 'failed') shard.stopped ??= `exit code ${code}`;
+    } else shard.stopped ??= `exit code ${code ?? 'unknown'} without a complete report`;
+    if (shard.stopped) break;
+  }
+  shard.report.status = shard.stopped ? 'interrupted' : shard.code ? 'failed' : 'passed';
+  writeFileSync(join(shard.output, 'cases.json'), JSON.stringify(shard.report, null, 2));
+}
+
+function selectsDesktop(extra) {
+  const projects = [];
+  for (let index = 0; index < extra.length; index++) {
+    if (extra[index].startsWith('--project=')) projects.push(extra[index].slice('--project='.length));
+    else if (extra[index] === '--project') projects.push(extra[++index] ?? '');
+  }
+  return !projects.length || projects.some(pattern => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test('desktop'));
 }
 
 async function mergeReports(blobs, output, stopping, running) {
@@ -167,15 +198,18 @@ async function main() {
   if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16) {console.error(settingError); return 2;}
   const count = Number(raw), [suite = 'browser', ...extra] = process.argv.slice(2);
   const config = suite === 'catalog' ? 'playwright.catalog.config.ts' : 'playwright.config.ts';
+  const steps = [{name: suite, config}];
   if (!['browser', 'catalog'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
   // Distribution, output and reporter switches belong to the runner. Other
   // Playwright filters/options pass through to every shard without rewriting.
   if (extra.some(arg => /^--(?:shard|output|reporter|config)(?:=|$)/.test(arg))) throw new Error('Shard, config, output and reporter options are owned by the browser runner.');
   let interrupted = false;
-  const shards = [], merging = {owned: new Map()};
+  process.umask(0o077);
+  const shards = [], sidecars = [], merging = {owned: new Map()};
+  const allShards = () => [...shards, ...sidecars];
   const stop = () => {
-    interrupted = true; rememberProcesses([...shards, merging]);
-    for (const shard of [...shards, merging]) signalOwned(shard, 'SIGTERM');
+    interrupted = true; rememberProcesses([...allShards(), merging]);
+    for (const shard of [...allShards(), merging]) signalOwned(shard, 'SIGTERM');
   };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
   const started = Date.now();
@@ -200,35 +234,44 @@ async function main() {
       shard.port = shard.reservation.port;
     }
     console.log(`Starting ${count} ${suite} shard(s): ${shards.map(s => `${s.index}=127.0.0.1:${s.port}`).join(', ')}.`);
-    sampler = setInterval(() => rememberProcesses(shards), 500);
-    await Promise.all(shards.map(shard => launch(shard, count, config, extra, blobs, () => interrupted)));
+    sampler = setInterval(() => rememberProcesses(allShards()), 500);
+    await Promise.all(shards.map(shard => launch(shard, count, steps, extra, blobs, () => interrupted)));
+    // SCALEDISK shares a real-room fixture: run its three desktop cases once,
+    // after the default shard barrier, preserving its separate config/oracle.
+    if (suite === 'browser' && selectsDesktop(extra) && !interrupted) {
+      const sidecar = {index: 1, phase: 'scaledisk', port: shards[0].port, output: join(root, 'scaledisk'), owned: new Map()};
+      sidecars.push(sidecar);
+      rmSync(sidecar.output, {recursive: true, force: true}); mkdirSync(sidecar.output, {recursive: true});
+      await launch(sidecar, 1, [{name: 'scaledisk', config: 'browser-tests/playwright.scaledisk.config.ts'}], extra, blobs, () => interrupted);
+    }
     merged = await mergeReports(blobs, output, () => interrupted, merging);
   } catch (error) {failure = error.message; console.error(failure);}
   finally {
     clearInterval(sampler);
-    for (const shard of shards) if (shard.reservation) await shard.reservation.release();
-    const leftovers = await cleanProcesses([...shards, merging]);
+    for (const shard of allShards()) if (shard.reservation) await shard.reservation.release();
+    const leftovers = await cleanProcesses([...allShards(), merging]);
     if (leftovers.length) failure = `Cleanup could not stop PIDs ${leftovers.map(p => p.pid).join(', ')}.`;
     try {
       if (!memoryBefore) throw new Error('No before-case browser-container memory snapshot.');
       memory = memorySummary(memoryBefore, memorySnapshot());
       if (memory.setupFailure) setupFailure = memory.reasons.join(' ');
     } catch (error) {setupFailure = `Memory recording failed: ${error.message}`;}
-    const cases = shards.flatMap(shard => shard.report?.cases ?? []);
+    const cases = allShards().flatMap(shard => shard.report?.cases ?? []);
+    if (!cases.length && !failure && !interrupted) failure = 'No tests found.';
     const duplicates = cases.filter((test, index) => cases.findIndex(other => other.id === test.id) !== index);
     if (duplicates.length) failure = 'Duplicate case IDs in shard reports.';
     const failed = cases.filter(test => test.outcome === 'unexpected');
-    const passed = !interrupted && !failure && merged && shards.length === count && shards.every(s => s.code === 0 && !s.stopped) && !failed.length;
+    const passed = !interrupted && !failure && merged && shards.length === count && allShards().every(s => s.code === 0 && !s.stopped) && !failed.length;
     const status = setupFailure ? 'setup-failure' : passed ? 'passed' : 'failed';
     const summary = {status, verdict: setupFailure ? null : status, setupFailure, memory, suite, shards: count, startedAt: new Date(started).toISOString(), wallMilliseconds: Date.now() - started, resources, interrupted, merged, failure,
-      shardResults: shards.map(s => ({shard: s.index, port: s.port, pid: s.child?.pid, code: s.code, signal: s.signal, stopped: s.stopped, trackedPIDs: [...s.owned.values()]})), cases, cleanup: {remainingPIDs: leftovers.map(p => p.pid)}};
+      shardResults: allShards().map(s => ({shard: s.index, phase: s.phase ?? suite, port: s.port, pid: s.child?.pid, code: s.code, signal: s.signal, stopped: s.stopped, configs: s.configResults, trackedPIDs: [...s.owned.values()]})), cases, cleanup: {remainingPIDs: leftovers.map(p => p.pid)}};
     if (output) {mkdirSync(output, {recursive: true}); writeFileSync(join(output, 'manifest.json'), JSON.stringify(summary, null, 2));}
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
     console.log(`Browser suite status: ${status}${setupFailure ? ` (no verdict: ${setupFailure})` : ''}.`);
     if (memory) console.log(`Browser-container memory: peak=${memory.peakBytes} bytes; cap=${memory.capBytes} bytes; oom_kill delta=${memory.oomKillDelta}; margin=${(memory.marginFraction * 100).toFixed(2)}%.`);
     console.log(`Browser suite wall time: ${(summary.wallMilliseconds / 1000).toFixed(2)}s.`);
     for (const test of failed) console.error(`Failed: ${test.title.filter(Boolean).join(' › ')} [shard ${test.shard}].`);
-    for (const shard of shards) if (shard.stopped || failure || interrupted) console.error(`Shard ${shard.index} stopped: ${shard.stopped ?? failure ?? 'runner interrupted'}.`);
+    for (const shard of allShards()) if (shard.stopped || failure || interrupted) console.error(`Shard ${shard.index} stopped: ${shard.stopped ?? failure ?? 'runner interrupted'}.`);
     return setupFailure ? 2 : passed ? 0 : 1;
   }
 }

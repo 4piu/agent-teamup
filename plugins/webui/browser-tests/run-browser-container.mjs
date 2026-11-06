@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+import {execFileSync, spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statfsSync, writeFileSync} from 'node:fs';
+import {loadavg} from 'node:os';
+import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const plugin = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repo = resolve(plugin, '../..');
+const output = join(plugin, 'test-results');
+const delay = ms => new Promise(done => setTimeout(done, ms));
+const settingError = 'TEAMUP_BROWSER_SHARDS must be a whole number from 1 to 16.';
+const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '4';
+if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16) {console.error(settingError); process.exit(2);}
+const [suite = 'browser', ...extra] = process.argv.slice(2);
+if (!['browser', 'catalog'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
+if (extra.some(arg => /^--(?:shard|output|reporter|config)(?:=|$)/.test(arg))) throw new Error('Shard, config, output and reporter options are owned by the browser runner.');
+process.umask(0o077);
+mkdirSync(output, {recursive: true});
+const samples = [];
+function resources() {
+  const disk = statfsSync(output);
+  const match = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(readFileSync('/proc/meminfo', 'utf8'));
+  if (!match) throw new Error('MemAvailable is unavailable.');
+  const value = {at: new Date().toISOString(), disk: disk.bavail * disk.bsize, load: loadavg()[0], memory: Number(match[1]) * 1024};
+  samples.push(value);
+  return value;
+}
+const enough = value => value.disk >= 5_000_000_000 && value.load < 12 && value.memory >= 4_000_000_000;
+let stopped = false, child, scratch, container, floorFailure, timer;
+const stop = () => {
+  stopped = true;
+  if (container) {try {execFileSync('docker', ['stop', '--time', '10', container], {stdio: 'ignore', timeout: 15000});} catch {}}
+  if (child?.exitCode === null) child.kill('SIGTERM');
+};
+process.on('SIGINT', stop); process.on('SIGTERM', stop);
+const run = (command, args, options = {}) => new Promise((done, reject) => {
+  if (stopped) return reject(new Error('Runner interrupted.'));
+  child = spawn(command, args, {cwd: plugin, stdio: 'inherit', ...options});
+  child.once('error', reject);
+  child.once('close', (code, signal) => done({code, signal}));
+});
+let code = 1, failure, command, imageID, head;
+try {
+  const previous = new Map();
+  for (;;) {
+    const value = resources();
+    console.log(`Resources: disk=${value.disk} bytes free; load=${value.load}; memory=${value.memory} bytes available.`);
+    if (enough(value)) break;
+    const waits = [['disk', value.disk, value.disk >= 5_000_000_000], ['load', value.load, value.load < 12], ['memory', value.memory, value.memory >= 4_000_000_000]];
+    for (const [name, amount, okay] of waits) if (!okay && previous.get(name) !== amount) {console.log(`Waiting for ${name}: ${amount}.`); previous.set(name, amount);}
+    for (let tick = 0; tick < 30 && !stopped; tick++) await delay(1000);
+    if (stopped) throw new Error('Interrupted before starting.');
+  }
+  rmSync(join(output, 'merged'), {recursive: true, force: true});
+  const version = JSON.parse(readFileSync(join(plugin, 'node_modules/@playwright/test/package.json'), 'utf8')).version;
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Unpinned Playwright version: ${version}`);
+  imageID = execFileSync('docker', ['image', 'inspect', '--format', '{{.Id}}', `mcr.microsoft.com/playwright:v${version}-noble`], {encoding: 'utf8'}).trim();
+  head = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repo, encoding: 'utf8'}).trim();
+  scratch = mkdtempSync('/var/tmp/teamup-browser-');
+  for (const folder of ['inputs', 'inputs/session-manager', 'home', 'tmp', 'config', 'cache', 'data', 'state', 'runtime', 'rooms']) mkdirSync(join(scratch, folder), {recursive: true, mode: 0o700});
+  timer = setInterval(() => {
+    try {const value = resources(); if (!enough(value)) {floorFailure = value; stop();}}
+    catch (error) {failure = `Resource recording failed: ${error.message}`; stop();}
+  }, 5000);
+  if (suite === 'browser') {
+    const result = await run('python3', [join(plugin, 'browser-tests/prepare-browser-inputs.py'), repo, scratch]);
+    if (result.code !== 0) throw new Error(`Fixture build failed: ${result.code ?? result.signal}.`);
+  }
+  const env = {HOME: '/s/home', TMPDIR: '/s/tmp', XDG_CONFIG_HOME: '/s/config', XDG_CACHE_HOME: '/s/cache', XDG_DATA_HOME: '/s/data', XDG_STATE_HOME: '/s/state', XDG_RUNTIME_DIR: '/s/runtime', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright', TEAMUP_BROWSER_SHARDS: raw,
+    TEAMUP_W6_MANAGER_BIN: '/inputs/teamup', TEAMUP_W6_CORE_BIN: '/inputs/teamup-core', TEAMUP_W6_WEBUI_BIN: '/inputs/teamup-webui', TEAMUP_W3_HOST_BIN: '/inputs/teamup-fu-fixture-service', TEAMUP_W6_SESSION_MANAGER_BUNDLE: '/inputs/session-manager', TEAMUP_W6_PRODUCT_PLUGIN_ROOT: '/w/plugins/webui', TEAMUP_W6_PRODUCT_HEAD: head, TEAMUP_W6_SCRATCH_ROOT: '/s/rooms',
+    PLAINWORDS_CLOCK_BIN: '/inputs/clock-webui', PLAINWORDS_MISSING_BIN: '/inputs/missing-webui', PLAINWORDS_HOST_DRIVER: '/inputs/plainwords-host-test'};
+  if (process.env.TEAMUP_MOCK_PORT !== undefined) env.TEAMUP_MOCK_PORT = process.env.TEAMUP_MOCK_PORT;
+  container = `teamup-browser-${randomUUID()}`;
+  command = ['run', '--rm', '--init', '--name', container, '--network', 'host', '--cpus', '4', '--memory', process.env.TEAMUP_BROWSER_MEMORY ?? '8g', '--shm-size', '1g', '--user', `${process.getuid()}:${process.getgid()}`,
+    '-v', `${repo}:/w:ro`, '-v', `${realpathSync(join(plugin, 'node_modules'))}:/w/plugins/webui/node_modules:ro`, '-v', `${output}:/w/plugins/webui/test-results`, '-v', `${scratch}/inputs:/inputs:ro`, '-v', `${scratch}:/s`, '-w', '/w/plugins/webui',
+    ...Object.entries(env).flatMap(([name, value]) => ['-e', `${name}=${value}`]), imageID, 'node', 'browser-tests/run-browser-shards.mjs', suite, ...extra];
+  const result = await run('docker', command);
+  code = result.code ?? 1;
+  const report = join(output, 'merged/manifest.json');
+  if (!existsSync(report) || !JSON.parse(readFileSync(report, 'utf8')).memory) failure = 'Browser-container memory summary is missing; no verdict.';
+} catch (error) {failure ??= error.message; console.error(failure);}
+finally {
+  clearInterval(timer);
+  let remainingContainer = false;
+  if (container) {
+    try {execFileSync('docker', ['rm', '-f', container], {stdio: 'ignore', timeout: 15000});} catch {}
+    try {remainingContainer = !!execFileSync('docker', ['ps', '-aq', '--filter', `name=^/${container}$`], {encoding: 'utf8'}).trim();} catch {remainingContainer = true;}
+  }
+  if (remainingContainer) failure = `Cleanup could not remove ${container}.`;
+  if (scratch && !remainingContainer) rmSync(scratch, {recursive: true, force: true});
+  if (floorFailure || failure) {
+    code = 2;
+    const manifest = join(output, 'merged/manifest.json');
+    const summary = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : {};
+    Object.assign(summary, {status: 'setup-failure', verdict: null, setupFailure: failure ?? 'Host resource floor failed.', hostFloorFailure: floorFailure});
+    mkdirSync(dirname(manifest), {recursive: true}); writeFileSync(manifest, JSON.stringify(summary, null, 2));
+    console.error(`Browser suite setup-failure: ${summary.setupFailure}; no verdict.`);
+  }
+  writeFileSync(join(output, 'container-run.json'), JSON.stringify({head, suite, imageID, command, code, failure, floorFailure, stopped, resources: samples, cleanup: {remainingContainer, scratchRetained: remainingContainer ? scratch : null}}, null, 2));
+  process.off('SIGINT', stop); process.off('SIGTERM', stop);
+}
+process.exitCode = code;

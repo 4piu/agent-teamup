@@ -13,7 +13,7 @@ import {openMemberCard, personRow} from "./member-card-helpers";
 
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4188);
 const mock = `http://127.0.0.1:${port}`;
-const out = "test-results/catalog";
+const out = process.env.TEAMUP_BROWSER_OUTPUT_DIR ? `${process.env.TEAMUP_BROWSER_OUTPUT_DIR}/catalog` : "test-results/catalog";
 const themes = ["dark", "light"] as const;
 const worker = "opencode-worker a1b2c3";
 
