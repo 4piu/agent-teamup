@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -123,4 +125,36 @@ func (server *Server) markInboxSeen(writer http.ResponseWriter, request *http.Re
 		documents = append(documents, seenItemDocument{ID: item.ID, State: item.State, SeenAt: formatOptionalTimePointer(item.SeenAt)})
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"items": documents})
+}
+
+func (server *Server) markInboxSeenThrough(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
+	memberID, ok := actingMember(writer, request, snapshot)
+	if !ok {
+		return
+	}
+	var body struct {
+		ThroughSequence *int64          `json:"through_sequence"`
+		ChannelID       json.RawMessage `json:"channel_id"`
+	}
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if body.ThroughSequence == nil || *body.ThroughSequence < 0 {
+		writeError(writer, invalidRequest(errors.New("through_sequence must be a nonnegative integer")))
+		return
+	}
+	channelID := ""
+	if len(body.ChannelID) > 0 {
+		if err := json.Unmarshal(body.ChannelID, &channelID); err != nil || identity.Validate(channelID, "chn") != nil {
+			writeError(writer, invalidRequest(errors.New("channel_id must be a channel ID")))
+			return
+		}
+	}
+	count, err := server.repository.MarkInboxSeenThrough(request.Context(), actor, memberID, *body.ThroughSequence, channelID)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"seen": count})
 }

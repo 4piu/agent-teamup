@@ -320,6 +320,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members/{member_id}/messages:summary", server.authenticated(server.getOwnMessagesSummary))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
 	mux.HandleFunc("GET /v1/members/{member_id}/unread", server.authenticated(server.getUnread))
+	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen-through", server.authenticatedFinishNoQuery(server.markInboxSeenThrough))
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen", server.authenticatedFinishNoQuery(server.markInboxSeen))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
 	mux.HandleFunc("GET /v1/diagnostics/storage", server.authenticatedNoQuery(server.storageDiagnostics))
@@ -453,7 +454,7 @@ func drainFinalizingRoute(request *http.Request) bool {
 	switch request.Method {
 	case http.MethodPost:
 		return path == "/v1/session:heartbeat" ||
-			(strings.HasPrefix(path, "/v1/members/") && strings.HasSuffix(path, "/inbox:seen")) ||
+			(strings.HasPrefix(path, "/v1/members/") && (strings.HasSuffix(path, "/inbox:seen") || strings.HasSuffix(path, "/inbox:seen-through"))) ||
 			(strings.HasPrefix(path, "/v1/service-commands/") && strings.HasSuffix(path, ":report-result"))
 	case http.MethodPut:
 		return path == "/v1/session/agent-status"
