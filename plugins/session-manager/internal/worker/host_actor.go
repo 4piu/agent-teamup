@@ -881,13 +881,12 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	if e.Kind == adapter.Idle && a.app.ID() == "claude-stream-json" && len(a.queued) > 0 {
 		// The result still ends a turn for same-account peers (AUTORESUME L-7).
 		// Its queued landing keeps only this worker busy.
-		if a.worker.State == "running" && value(a.worker.SubState) == "busy" && a.accountFree != nil {
+		if a.worker.State == "running" && a.accountFree != nil {
 			a.accountFree()
 		}
 		return nil
 	}
 	if e.Kind == adapter.Idle || e.Kind == adapter.Busy {
-		endedTurn := a.worker.State == "running" && value(a.worker.SubState) == "busy"
 		if a.worker.State != "running" && e.Kind != adapter.Busy {
 			return nil
 		}
@@ -903,7 +902,8 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		if err := a.write(ctx, w, a.operation); err != nil {
 			return err
 		}
-		if e.Kind == adapter.Idle && endedTurn && a.accountFree != nil {
+		// A native self-start can complete without a preceding Busy callback.
+		if e.Kind == adapter.Idle && a.accountFree != nil {
 			a.accountFree()
 		}
 		return nil
