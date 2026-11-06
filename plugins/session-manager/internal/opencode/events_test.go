@@ -32,7 +32,7 @@ data: {"id":"evt_8","type":"session.inbox.enqueued","data":{"inboxID":"msg_x","s
 
 `
 
-func TestEventStreamYieldsOnlyPromptAndRunEvents(t *testing.T) {
+func TestEventStreamYieldsPromptRunAndSessionFrames(t *testing.T) {
 	var got []ExecutionEvent
 	err := readEvents(context.Background(), strings.NewReader("data: {\"type\":\"server.connected\"}\n\n"+eventStream), nil, func(event ExecutionEvent) { got = append(got, event) })
 	if err == nil || !strings.Contains(err.Error(), "ended") {
@@ -45,14 +45,17 @@ func TestEventStreamYieldsOnlyPromptAndRunEvents(t *testing.T) {
 			t.Fatalf("event %d session = %q", i, event.SessionID)
 		}
 	}
-	if strings.Join(kinds, ",") != "enqueued,started,interrupted,failed,succeeded" {
+	if strings.Join(kinds, ",") != "enqueued,started,frame,interrupted,failed,succeeded" {
 		t.Fatalf("kinds = %v", kinds)
 	}
 	if got[0].InboxID != "msg_clientaaaaaaaaaaaaaaaaaaaa08" || got[0].Text != "Teamup: 2 unread (1 priority)" || got[0].Delivery != "steer" {
 		t.Fatalf("enqueued = %+v", got[0])
 	}
-	if got[2].Reason != "user" || !strings.HasPrefix(got[3].Error, "provider.invalid-request: fake harness error") {
-		t.Fatalf("terminals = %+v %+v", got[2], got[3])
+	if got[3].Reason != "user" || !strings.HasPrefix(got[4].Error, "provider.invalid-request: fake harness error") {
+		t.Fatalf("terminals = %+v %+v", got[3], got[4])
+	}
+	if !strings.Contains(string(got[2].Raw), `"type":"session.step.started"`) || !strings.Contains(string(got[3].Raw), `"reason":"user"`) {
+		t.Fatalf("raw frames = %s %s", got[2].Raw, got[3].Raw)
 	}
 	if got[1].At.UnixMilli() != 1792279138125 {
 		t.Fatalf("at = %v", got[1].At)
@@ -92,7 +95,7 @@ func TestStreamReadinessPrecedesEventsAndIsOnce(t *testing.T) {
 		}
 		handled++
 	})
-	if err == nil || ready != 1 || handled != 10 {
+	if err == nil || ready != 1 || handled != 12 {
 		t.Fatal(ready, handled, err)
 	}
 	ready = 0
@@ -112,6 +115,20 @@ data: {"id":"evt_10","type":"session.inbox.delivered","data":{"sessionID":"ses_e
 	var got []ExecutionEvent
 	_ = readEvents(context.Background(), strings.NewReader("data: {\"type\":\"server.connected\"}\n\n"+stream), nil, func(event ExecutionEvent) { got = append(got, event) })
 	if len(got) != 1 || got[0].Kind != EventDelivered || got[0].SessionID != "ses_eb3d" || got[0].InboxID != "msg_taken" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// The frames are OpenCode 2.2.5's own (F-LIMIT2), redacted to short IDs.
+func TestFailureCarriesItsTypeAndRetryAfter(t *testing.T) {
+	stream := `data: {"id":"evt_1","created":1793936224212,"type":"session.execution.failed","data":{"sessionID":"ses_a","error":{"type":"provider.rate-limit","message":"F-LIMIT2 synthetic rate limit","status":429,"retryAfterMs":2000}}}
+
+data: {"id":"evt_2","created":1793936141009,"type":"session.execution.failed","data":{"sessionID":"ses_a","error":{"type":"provider.free-limit","message":"Free usage limit reached."}}}
+
+`
+	var got []ExecutionEvent
+	_ = readEvents(context.Background(), strings.NewReader("data: {\"type\":\"server.connected\"}\n\n"+stream), nil, func(event ExecutionEvent) { got = append(got, event) })
+	if len(got) != 2 || got[0].ErrorType != "provider.rate-limit" || got[0].RetryAfterMs != 2000 || got[0].At.UnixMilli() != 1793936224212 || got[1].ErrorType != "provider.free-limit" || got[1].RetryAfterMs != 0 {
 		t.Fatalf("got %+v", got)
 	}
 }

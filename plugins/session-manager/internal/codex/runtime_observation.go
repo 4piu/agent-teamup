@@ -176,22 +176,37 @@ func parseRuntimeEvent(method string, raw json.RawMessage, at time.Time) (Runtim
 		patch.Plan = &RuntimePlan{Name: name, ObservedAt: at, Source: "codex.app_server.account_updated"}
 		return patch, problems
 	}
-	bucket, dup, e := runtimeObject(values["rateLimits"])
-	if e != nil || dups["rateLimits"] || dup["limitId"] || dup["limitName"] {
+	if dups["rateLimits"] {
 		bad()
 		return patch, problems
+	}
+	patch.Limits, problems = parseRateLimitBucket(values["rateLimits"], at, "codex.app_server.account_rate_limits_updated")
+	return patch, problems
+}
+
+// parseRateLimitBucket reads the windows of one native rate-limit bucket
+// ({limitId, limitName, primary, secondary, ...}); a bad window is dropped
+// and reported without losing its siblings.
+func parseRateLimitBucket(raw json.RawMessage, at time.Time, source string) ([]RuntimeLimitWindow, []error) {
+	var windows []RuntimeLimitWindow
+	var problems []error
+	bad := func() { problems = append(problems, errors.New("invalid native account observation item")) }
+	bucket, dup, e := runtimeObject(raw)
+	if e != nil || dup["limitId"] || dup["limitName"] {
+		bad()
+		return nil, problems
 	}
 	id, ok := nativeString(bucket["limitId"])
 	if !ok || !runtimeText(id, 128) {
 		bad()
-		return patch, problems
+		return nil, problems
 	}
 	var label *string
 	if v, exists := bucket["limitName"]; exists && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 		s, valid := nativeString(v)
 		if dup["limitName"] || !valid || !runtimeText(s, 256) {
 			bad()
-			return patch, problems
+			return nil, problems
 		}
 		label = &s
 	}
@@ -225,9 +240,9 @@ func parseRuntimeEvent(method string, raw json.RawMessage, at time.Time) (Runtim
 			}
 			reset = &stamp
 		}
-		patch.Limits = append(patch.Limits, RuntimeLimitWindow{BucketID: id, BucketLabel: label, Slot: slot, Kind: runtimeKind(minutes), WindowMinutes: minutes, UsedPercent: float64(percent), ResetsAt: reset, ObservedAt: at, Source: "codex.app_server.account_rate_limits_updated"})
+		windows = append(windows, RuntimeLimitWindow{BucketID: id, BucketLabel: label, Slot: slot, Kind: runtimeKind(minutes), WindowMinutes: minutes, UsedPercent: float64(percent), ResetsAt: reset, ObservedAt: at, Source: source})
 	}
-	return patch, problems
+	return windows, problems
 }
 
 // admitRuntime admits whole items in stable order, never evicting an existing

@@ -20,6 +20,8 @@ const (
 	EventSucceeded   = "succeeded"
 	EventFailed      = "failed"
 	EventInterrupted = "interrupted"
+	// EventFrame is any other frame of a session; only Raw and At are set.
+	EventFrame = "frame"
 )
 
 const maximumEventLine = 4 << 20
@@ -36,7 +38,11 @@ type ExecutionEvent struct {
 	Error     string
 	ErrorType string
 	Reason    string
-	At        time.Time
+	// RetryAfterMs is a failure's retry-after, zero when absent.
+	RetryAfterMs int64
+	At           time.Time
+	// Raw is the frame as the stream sent it.
+	Raw json.RawMessage
 }
 
 // WatchExecutions follows the owned server's event stream (`/api/event`) and
@@ -175,17 +181,19 @@ func parseExecutionEvent(raw []byte) (ExecutionEvent, bool) {
 	case "session.execution.failed":
 		event.Kind = EventFailed
 		var failure struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
+			Type         string `json:"type"`
+			Message      string `json:"message"`
+			RetryAfterMs int64  `json:"retryAfterMs"`
 		}
 		if json.Unmarshal(envelope.Data.Error, &failure) == nil {
-			event.ErrorType = failure.Type
+			event.ErrorType, event.RetryAfterMs = failure.Type, failure.RetryAfterMs
 			event.Error = strings.TrimSpace(failure.Type + ": " + failure.Message)
 		}
 	case "session.execution.interrupted":
 		event.Kind, event.Reason = EventInterrupted, envelope.Data.Reason
 	default:
-		return ExecutionEvent{}, false
+		event.Kind = EventFrame
 	}
+	event.Raw = append(json.RawMessage(nil), raw...)
 	return event, true
 }

@@ -16,7 +16,6 @@ import (
 )
 
 var errSignIn = errors.New("OpenCode sign-in is required.")
-var errQuotaExhausted = errors.New("OpenCode quota is used up. Start again after it resets.")
 var errConversationUnavailable = errors.New("The conversation can't be opened. Clear it to start a new one, or remove the worker.")
 var eventOpenTimeout = 10 * time.Second
 var errEventOpen = errors.New("OpenCode's event stream didn't open.")
@@ -33,6 +32,7 @@ type Native interface {
 	Compact(context.Context, string) error
 	Interrupt(context.Context, string) (bool, error)
 	DeleteSession(context.Context, string) error
+	ReadUsage(context.Context) (opencode.Usage, error)
 	WatchExecutions(context.Context, func(), func(opencode.ExecutionEvent)) error
 	Close(context.Context) error
 	Done() <-chan struct{}
@@ -53,6 +53,13 @@ type Adapter struct {
 	// landings maps an inbox message ID to the landing's request ID until a
 	// turn takes it (guarded by mu).
 	landings map[string]string
+	// The execution in progress (guarded by mu): whether one is open, the
+	// request whose landing started it, a landing delivered before the
+	// execution opened, and its frames.
+	executing       bool
+	executionAsk    string
+	deliveredAhead  string
+	executionFrames turnTrace
 }
 
 var _ adapter.Adapter = (*Adapter)(nil)
@@ -292,36 +299,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			if e.SessionID != l.Subject.Value {
 				return
 			}
-			var kind adapter.EventKind
-			switch e.Kind {
-			case opencode.EventDelivered:
-				a.mu.Lock()
-				if id, ok := a.landings[e.InboxID]; ok {
-					delete(a.landings, e.InboxID)
-					publish(adapter.Event{Kind: adapter.Taken, RequestID: id})
-				}
-				a.mu.Unlock()
-				return
-			case opencode.EventStarted:
-				kind = adapter.Busy
-			case opencode.EventFailed:
-				kind = adapter.Idle
-				if e.ErrorType == "provider.quota" {
-					kind = adapter.Error
-				}
-			case opencode.EventSucceeded, opencode.EventInterrupted:
-				kind = adapter.Idle
-			default:
-				return
-			}
-			a.mu.Lock()
-			a.busy = kind == adapter.Busy
-			event := adapter.Event{Kind: kind}
-			if kind == adapter.Error {
-				event.Err = errQuotaExhausted
-			}
-			publish(event)
-			a.mu.Unlock()
+			a.observe(n, publish, e)
 		})
 	}()
 	timer := time.NewTimer(eventOpenTimeout)
@@ -449,6 +427,8 @@ func (a *Adapter) Stop(ctx context.Context, _ adapter.Subject) error {
 	a.mu.Lock()
 	a.busy = false
 	a.landings = nil
+	a.executing, a.executionAsk, a.deliveredAhead = false, "", ""
+	a.executionFrames = turnTrace{}
 	a.mu.Unlock()
 	return err
 }
@@ -512,9 +492,6 @@ func (a *Adapter) ArchiveSession(context.Context, adapter.Subject) error {
 	return adapter.ErrUnsupported
 }
 func (a *Adapter) Classify(err error) adapter.Class {
-	if errors.Is(err, errQuotaExhausted) {
-		return adapter.QuotaExhausted
-	}
 	if errors.Is(err, errSignIn) {
 		return adapter.AuthRequired
 	}
@@ -522,4 +499,111 @@ func (a *Adapter) Classify(err error) adapter.Class {
 		return adapter.ConversationUnavailable
 	}
 	return adapter.Recoverable
+}
+
+// usageReadTimeout bounds the usage read made when a turn is refused (O-2).
+const usageReadTimeout = 5 * time.Second
+
+// observe turns one event of the session into the adapter's events.
+func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.ExecutionEvent) {
+	a.mu.Lock()
+	if e.Kind == opencode.EventStarted {
+		a.executing, a.executionAsk, a.executionFrames = true, a.deliveredAhead, turnTrace{}
+		a.deliveredAhead = ""
+	}
+	if a.executing && e.Raw != nil {
+		a.executionFrames.add(e.Raw)
+	}
+	var kind adapter.EventKind
+	switch e.Kind {
+	case opencode.EventDelivered:
+		if id, ok := a.landings[e.InboxID]; ok {
+			delete(a.landings, e.InboxID)
+			switch {
+			case !a.executing:
+				a.deliveredAhead = id
+			case a.executionAsk == "":
+				a.executionAsk = id
+			}
+			publish(adapter.Event{Kind: adapter.Taken, RequestID: id})
+		}
+		a.mu.Unlock()
+		return
+	case opencode.EventStarted:
+		kind = adapter.Busy
+	case opencode.EventFailed, opencode.EventSucceeded, opencode.EventInterrupted:
+		kind = adapter.Idle
+	default:
+		a.mu.Unlock()
+		return
+	}
+	if kind == adapter.Busy {
+		a.busy = true
+		publish(adapter.Event{Kind: kind})
+		a.mu.Unlock()
+		return
+	}
+	request, frames := a.executionAsk, a.executionFrames.take()
+	a.executing, a.executionAsk = false, ""
+	if e.Kind != opencode.EventFailed || !limitFailure(e.ErrorType) {
+		a.busy = false
+		publish(adapter.Event{Kind: kind})
+		a.mu.Unlock()
+		return
+	}
+	// The account read waits on the network, so it runs without the lock; the
+	// worker stays busy meanwhile and takes no landing.
+	a.mu.Unlock()
+	event := adapter.Event{Kind: adapter.Limited, RequestID: request, RawFrames: frames}
+	if e.ErrorType == "provider.rate-limit" {
+		if e.RetryAfterMs > 0 {
+			event.ResetAt = e.At.Add(time.Duration(e.RetryAfterMs) * time.Millisecond)
+		}
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), usageReadTimeout)
+		usage, err := n.ReadUsage(ctx)
+		cancel()
+		if err != nil {
+			event.TraceNote = "the account usage read failed: " + err.Error()
+		}
+		for _, meter := range usage.Go {
+			if meter.Limited && meter.ResetsAt.After(event.ResetAt) {
+				event.ResetAt = meter.ResetsAt
+			}
+		}
+	}
+	a.mu.Lock()
+	a.busy = false
+	publish(event)
+	a.mu.Unlock()
+}
+
+// limitFailure reports whether an execution failure type is the account's
+// allowance or a provider still refusing after OpenCode's own retries (O-1).
+func limitFailure(errorType string) bool {
+	return errorType == "provider.free-limit" || errorType == "provider.quota" || errorType == "provider.rate-limit"
+}
+
+// maximumTurnTrace bounds the frames kept for one execution (AUTORESUME L-11):
+// the oldest are dropped first.
+const maximumTurnTrace = 256 << 10
+
+// turnTrace keeps the event-stream frames of the execution in progress.
+type turnTrace struct {
+	frames []json.RawMessage
+	size   int
+}
+
+func (t *turnTrace) add(frame json.RawMessage) {
+	t.frames = append(t.frames, frame)
+	t.size += len(frame)
+	for t.size > maximumTurnTrace && len(t.frames) > 0 {
+		t.size -= len(t.frames[0])
+		t.frames = t.frames[1:]
+	}
+}
+func (t *turnTrace) take() []json.RawMessage {
+	out := t.frames
+	t.frames, t.size = nil, 0
+	return out
 }

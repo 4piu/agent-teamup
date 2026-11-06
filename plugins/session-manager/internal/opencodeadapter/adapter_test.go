@@ -30,6 +30,9 @@ type fakeNative struct {
 	mcpCalls                                    int
 	created                                     opencode.CreateOptions
 	watching                                    chan struct{}
+	usage                                       opencode.Usage
+	usageErr                                    error
+	usageReads                                  int
 }
 
 func newFake() *fakeNative {
@@ -95,6 +98,10 @@ func (f *fakeNative) WatchExecutions(ctx context.Context, ready func(), handle f
 			handle(e)
 		}
 	}
+}
+func (f *fakeNative) ReadUsage(context.Context) (opencode.Usage, error) {
+	f.usageReads++
+	return f.usage, f.usageErr
 }
 func (f *fakeNative) Close(context.Context) error {
 	f.closes++

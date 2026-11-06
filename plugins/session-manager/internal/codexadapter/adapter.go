@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ type Native interface {
 	Read(context.Context, string, bool) (codex.Thread, error)
 	StartTurn(context.Context, string, string, string) (codex.Turn, error)
 	WaitTurnTerminal(context.Context, string, string) (codex.Turn, error)
+	ReadRateLimits(context.Context) (codex.RateLimitsRead, error)
 	NotificationCursor() uint64
 	WaitNotificationAfter(context.Context, uint64) (codex.Notification, error)
 	Interrupt(context.Context, string, string) (codex.InterruptReceipt, error)
@@ -51,6 +53,8 @@ type Adapter struct {
 	observerDone, relayDone <-chan struct{}
 	mu                      sync.Mutex // activeTurn is shared with the notification observer.
 	activeTurn              string
+	// requests maps a turn to the landed request that opened it; guarded by mu.
+	requests map[string]string
 }
 
 var _ adapter.Adapter = (*Adapter)(nil)
@@ -257,6 +261,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	a.native, a.subject, a.events, a.cancel, a.relayDone = n, l.Subject, events, cancel, relayDone
 	a.mu.Lock()
 	a.activeTurn = ""
+	a.requests = nil
 	initial := adapter.Idle
 	if thread.Status.Type == "active" {
 		initial = adapter.Busy
@@ -299,6 +304,8 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 		}
 	}()
 	defer func() { cancel(); <-readerDone }()
+	var trace turnTrace
+	buckets := &limitBuckets{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -320,6 +327,26 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 				return
 			}
 			event := observed.event
+			if event.Method == "account/rateLimits/updated" {
+				// A push whose windows are both null reports nothing (X-4).
+				if windows := codex.ParseRateLimitsPush(event.Params, time.Now().UTC()); len(windows) > 0 {
+					publish(adapter.Event{Kind: adapter.Limits, Windows: buckets.replace(windows)})
+				}
+				trace.add(event)
+				continue
+			}
+			var header struct {
+				ThreadID string `json:"threadId"`
+				TurnID   string `json:"turnId"`
+			}
+			_ = json.Unmarshal(event.Params, &header)
+			if header.ThreadID != "" && header.ThreadID != thread {
+				continue
+			}
+			if event.Method == "turn/started" {
+				trace.reset()
+			}
+			trace.add(event)
 			if event.Method == "item/started" {
 				// Codex took a landed prompt into a turn (host.md §8). Other
 				// items, and user messages Teamup didn't land, carry no clientId we sent.
@@ -331,6 +358,16 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 					} `json:"item"`
 				}
 				if json.Unmarshal(event.Params, &item) == nil && item.ThreadID == thread && item.Item.Type == "userMessage" && item.Item.ClientID != "" {
+					if header.TurnID != "" {
+						a.mu.Lock()
+						if a.requests == nil {
+							a.requests = map[string]string{}
+						}
+						if _, known := a.requests[header.TurnID]; !known {
+							a.requests[header.TurnID] = item.Item.ClientID
+						}
+						a.mu.Unlock()
+					}
 					publish(adapter.Event{Kind: adapter.Taken, RequestID: item.Item.ClientID})
 				}
 				continue
@@ -351,16 +388,129 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 			}
 			a.mu.Lock()
 			kind := adapter.Idle
+			request := ""
 			if event.Method == "turn/started" {
 				a.activeTurn = value.Turn.ID
 				kind = adapter.Busy
 			} else {
 				a.activeTurn = ""
+				request = a.requests[value.Turn.ID]
+				delete(a.requests, value.Turn.ID)
 			}
 			a.mu.Unlock()
+			if kind == adapter.Idle && value.Turn.Status == "failed" {
+				if _, name := value.Turn.FailureInfo(); name == codex.UsageLimitExceeded {
+					a.publishLimited(ctx, n, publish, buckets, request, trace.take())
+					continue
+				}
+			}
 			publish(adapter.Event{Kind: kind})
 		}
 	}
+}
+
+// readTimeout bounds the account read made when a turn is refused (X-2).
+const readTimeout = 5 * time.Second
+
+// publishLimited reports a turn refused for the usage limit (X-1): the account
+// is read once for the window that refused it (X-2) and its windows are
+// reported before the turn.
+func (a *Adapter) publishLimited(ctx context.Context, n Native, publish func(adapter.Event), buckets *limitBuckets, request string, frames []json.RawMessage) {
+	event := adapter.Event{Kind: adapter.Limited, RequestID: request, RawFrames: frames}
+	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
+	read, err := n.ReadRateLimits(readCtx)
+	cancel()
+	if err != nil {
+		event.TraceNote = "the account usage read failed: " + err.Error()
+	} else {
+		for _, w := range read.Windows {
+			if w.UsedPercent == 100 && w.ResetsAt != nil && w.ResetsAt.After(event.ResetAt) {
+				event.ResetAt = *w.ResetsAt
+			}
+		}
+		if len(read.Windows) > 0 {
+			publish(adapter.Event{Kind: adapter.Limits, Windows: buckets.replace(read.Windows)})
+		}
+	}
+	publish(event)
+}
+
+// limitBuckets keeps the last windows of each bucket, so one bucket's push
+// does not drop another's windows from the full set a Limits event carries.
+type limitBuckets struct {
+	byBucket map[string][]adapter.LimitWindow
+}
+
+func newLimitWindows(windows []codex.RuntimeLimitWindow) map[string][]adapter.LimitWindow {
+	out := map[string][]adapter.LimitWindow{}
+	for _, w := range windows {
+		label := ""
+		if w.BucketLabel != nil {
+			label = *w.BucketLabel
+		}
+		var reset time.Time
+		if w.ResetsAt != nil {
+			reset = *w.ResetsAt
+		}
+		out[w.BucketID] = append(out[w.BucketID], adapter.LimitWindow{BucketID: w.BucketID, BucketLabel: label, Slot: w.Slot, Kind: w.Kind, WindowMinutes: int(w.WindowMinutes), UsedPercent: w.UsedPercent, ResetsAt: reset, ObservedAt: w.ObservedAt, Source: "codex.app_server"})
+	}
+	return out
+}
+func (b *limitBuckets) full() []adapter.LimitWindow {
+	ids := make([]string, 0, len(b.byBucket))
+	for id := range b.byBucket {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []adapter.LimitWindow
+	for _, id := range ids {
+		out = append(out, b.byBucket[id]...)
+	}
+	return out
+}
+
+// replace sets the windows of the buckets a push or an account read names.
+func (b *limitBuckets) replace(windows []codex.RuntimeLimitWindow) []adapter.LimitWindow {
+	if b.byBucket == nil {
+		b.byBucket = map[string][]adapter.LimitWindow{}
+	}
+	for id, ws := range newLimitWindows(windows) {
+		b.byBucket[id] = ws
+	}
+	return b.full()
+}
+
+// maximumTurnTrace bounds the frames kept for one turn (AUTORESUME L-11): the
+// oldest are dropped first.
+const maximumTurnTrace = 256 << 10
+
+// turnTrace keeps the app-server notifications of the turn in progress, from
+// its turn/started on, as the frames the app sent.
+type turnTrace struct {
+	frames []json.RawMessage
+	size   int
+}
+
+func (t *turnTrace) reset() { t.frames, t.size = nil, 0 }
+func (t *turnTrace) add(n codex.Notification) {
+	frame, err := json.Marshal(struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}{n.Method, n.Params})
+	if err != nil {
+		return
+	}
+	t.frames = append(t.frames, frame)
+	t.size += len(frame)
+	for t.size > maximumTurnTrace && len(t.frames) > 0 {
+		t.size -= len(t.frames[0])
+		t.frames = t.frames[1:]
+	}
+}
+func (t *turnTrace) take() []json.RawMessage {
+	out := t.frames
+	t.reset()
+	return out
 }
 func (a *Adapter) Attach(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
 	if a.running() && a.subject == l.Subject {
@@ -394,6 +544,10 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 	}
 	// Set immediately: a second landing cannot slip ahead of turn/started.
 	a.activeTurn = turn.ID
+	if a.requests == nil {
+		a.requests = map[string]string{}
+	}
+	a.requests[turn.ID] = requestID
 	return nil
 }
 func (a *Adapter) Stop(ctx context.Context, _ adapter.Subject) error {
@@ -414,6 +568,7 @@ func (a *Adapter) Stop(ctx context.Context, _ adapter.Subject) error {
 	a.events = nil
 	a.mu.Lock()
 	a.activeTurn = ""
+	a.requests = nil
 	a.mu.Unlock()
 	return nativeMessage(err)
 }
