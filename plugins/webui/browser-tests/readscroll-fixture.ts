@@ -89,6 +89,11 @@ export async function automatic(page: Page, on: boolean) {
 }
 export async function topAligned(page: Page, id: string) {
   const article = page.locator(`[data-message-id="${id}"] article`); await expect(article).toBeVisible();
-  await expect.poll(async () => Math.abs((await article.boundingBox())!.y - (await pane(page).boundingBox())!.y)).toBeLessThan(5);
+  // R-6: visible scroll padding, with at most 4px of layout rounding; never above the scroller.
+  await expect.poll(async () => {
+    const offset = (await article.boundingBox())!.y - (await pane(page).boundingBox())!.y;
+    const padding = await pane(page).evaluate(element => parseFloat(getComputedStyle(element).scrollPaddingTop));
+    return Math.max(-offset, offset - padding - 4);
+  }).toBeLessThanOrEqual(0);
 }
 export {expect, navigation};

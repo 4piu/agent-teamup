@@ -137,7 +137,9 @@ test('READSCROLL A-7: next button and N follow sidebar order; composer N types; 
   await channel(page, a.name); await pane(page).focus(); await page.keyboard.press('n'); await expect(page.locator('#messages-heading')).toHaveText(`# ${target.name}`);
   const composer = page.getByRole('textbox', {name: 'Message', exact: true}); await composer.fill(''); await composer.press('n'); await expect(composer).toHaveValue('n');
   const summary = await f.summary(); expect((await f.room.coreCall('POST', `/v1/members/${f.self}/inbox:seen-through`, {through_sequence: summary.through_sequence}, f.handle)).status).toBe(200);
-  await expect.poll(async () => (await f.summary()).total).toBe(0); await pane(page).focus(); await page.keyboard.press('N');
+  await expect.poll(async () => (await f.summary()).total).toBe(0);
+  await expect(page.locator('.channel-unread-action')).toHaveCount(0); await paint(page);
+  await pane(page).focus(); await page.keyboard.press('N');
   await expect(page.getByRole('status').filter({hasText: 'No unread channels.'})).toBeVisible();
 });
 

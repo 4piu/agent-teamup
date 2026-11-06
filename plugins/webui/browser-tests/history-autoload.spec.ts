@@ -7,7 +7,15 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const rows = (page: Page) => page.locator("#message-scroller li[data-message-id]");
 const scroller = (page: Page) => page.locator("#message-scroller");
 const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-async function up(page: Page) { await scroller(page).hover(); await page.mouse.wheel(0, -10000); }
+async function up(page: Page) {
+  await scroller(page).hover();
+  // Reach the boundary with native input even when the 100-row window is taller than one delta.
+  const steps = Math.ceil(await scroller(page).evaluate(element => element.scrollHeight) / 10000) + 2;
+  for (let step = 0; step < steps; step++) {
+    await page.mouse.wheel(0, -10000); await paint(page);
+    if (await scroller(page).evaluate(element => element.scrollTop <= 64)) break;
+  }
+}
 async function channel(page: Page, name: string) {
   const toggle = page.getByRole("button", {name: "Channels", exact: true});
   if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
