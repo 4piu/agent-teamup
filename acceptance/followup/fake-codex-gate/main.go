@@ -319,7 +319,7 @@ func (g *gateState) serverFrame(payload []byte) bool {
 	if json.Unmarshal(payload, &m) != nil {
 		return false
 	}
-	if m.Method == "account/rateLimits/updated" || m.Method == "turn/completed" {
+	if m.Method == "account/rateLimits/updated" || m.Method == "turn/completed" || m.Method == "thread/tokenUsage/updated" {
 		// AUTORESUME2: what the app reported, so a case can tell a set-up failure from a product one.
 		shown := payload
 		if len(shown) > 6000 {

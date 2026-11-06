@@ -459,7 +459,19 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 		emit(map[string]any{"type": "result", "subtype": "error", "is_error": true, "result": "Please run /login", "session_id": t.session, "user_message_uuid": f.uuid})
 		return
 	}
-	emit(map[string]any{"type": "assistant", "session_id": t.session, "message": map[string]any{"role": "assistant", "model": turnModel, "content": []map[string]any{{"type": "text", "text": "ok"}}}})
+	assistant := map[string]any{"role": "assistant", "model": turnModel, "content": []map[string]any{{"type": "text", "text": "ok"}}}
+	// CONTEXTUSE A-3: a message carrying (CTXUSE) gets F-CONTEXT's usage shapes
+	// (Claude Code 2.1.302): the root assistant frame's usage and, on the result,
+	// the model's contextWindow in modelUsage.
+	ctxUse := strings.Contains(f.text, "(CTXUSE)")
+	if ctxUse {
+		assistant["usage"] = map[string]any{"input_tokens": 2, "cache_creation_input_tokens": 9034, "cache_read_input_tokens": 10836, "output_tokens": 4}
+	}
+	frame := map[string]any{"type": "assistant", "session_id": t.session, "message": assistant}
+	if ctxUse {
+		frame["parent_tool_use_id"] = nil
+	}
+	emit(frame)
 	t.rateLimitEvent()
 	_ = os.WriteFile(filepath.Join(t.records, fmt.Sprintf("result-%s-%d.json", t.member, time.Now().UnixNano())), []byte(fmt.Sprintf(`{"at_ms":%d,"uuid":%q}`, time.Now().UnixMilli(), f.uuid)), 0o600)
 	t.noteTurn(f, "end", turnModel)
@@ -473,7 +485,11 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 		t.nativeOwn()
 		return
 	}
-	emit(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": t.session, "user_message_uuid": f.uuid})
+	result := map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": t.session, "user_message_uuid": f.uuid}
+	if ctxUse {
+		result["modelUsage"] = map[string]any{turnModel: map[string]any{"inputTokens": 2, "outputTokens": 4, "cacheReadInputTokens": 10836, "cacheCreationInputTokens": 9034, "contextWindow": 1000000, "maxOutputTokens": 128000}}
+	}
+	emit(result)
 }
 
 // noteTurn writes records/turn-<member>-<n>.json: the model a turn runs on, at its

@@ -1,0 +1,313 @@
+//go:build acceptance && p62a
+
+package followup
+
+// CONTEXTUSE (AT-301, implementation/2026-11-06-contextuse-managed-workers-
+// report-context-contract-claude.md §Acceptance A-3; A-1, A-2 and A-4 are the
+// developer's units). The real core and session-manager host in a scratch room,
+// one test per app on that app's model-free route where one exists:
+//   - Claude Code: fake-claude, which answers a message carrying (CTXUSE) with
+//     F-CONTEXT's usage shapes (a root assistant frame's usage, the result's
+//     modelUsage contextWindow).
+//   - Codex: the real app-server behind fake-codex-gate. The worker's onboarding
+//     turn is its one real model call (owner standing permission, AGENTS 7); the
+//     gate records the app's own thread/tokenUsage/updated frames, which are the
+//     oracle.
+//   - OpenCode: the real server behind fake-opencode-gate and the loopback
+//     provider of HOSTFIX, reporting input_tokens 1234 and a 200000 window.
+//   - Copilot: the owner's installed copilot behind the recording wrapper, on
+//     F-LIMIT3's offline provider route; the wrapper's recorded usage_update
+//     frames are the oracle.
+// Oracle for each: GET /v1/members/{id} worker.context equals the app's numbers,
+// `teamup members` shows the worker's model, "idle" and the same percentage, and
+// after a host restart Codex and OpenCode show the value again before any turn
+// while Claude and Copilot show none. The page card's Context fact (one
+// screenshot per app) is taken in the acceptance run, not here.
+//
+// Run: go test -tags 'acceptance p62a' -count=1 -timeout 60m -run '^TestContextuse' -v ./acceptance/followup
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+type ctxValue struct {
+	Used   int64
+	Window *int64
+}
+
+// contextOf is worker.context of the member's document; ok is false for null.
+func (r *p62Room) contextOf(member string) (v ctxValue, ok bool) {
+	r.f.t.Helper()
+	_, _, w := r.worker(member)
+	raw := strings.TrimSpace(string(w["context"]))
+	if raw == "" || raw == "null" {
+		return ctxValue{}, false
+	}
+	var c struct {
+		Used   int64  `json:"used_tokens"`
+		Window *int64 `json:"window_tokens"`
+	}
+	if err := json.Unmarshal(w["context"], &c); err != nil {
+		r.f.t.Fatalf("worker.context is not {used_tokens, window_tokens}: %s", raw)
+	}
+	return ctxValue{Used: c.Used, Window: c.Window}, true
+}
+
+func (v ctxValue) String() string {
+	if v.Window == nil {
+		return fmt.Sprintf("used=%d window=null", v.Used)
+	}
+	return fmt.Sprintf("used=%d window=%d", v.Used, *v.Window)
+}
+
+// percent is how `teamup members` writes a value with a window.
+func (v ctxValue) percent() string {
+	return fmt.Sprintf("%.0f%%", float64(v.Used)/float64(*v.Window)*100)
+}
+
+// waitContext waits for the member's worker.context to equal want.
+func (r *p62Room) waitContext(t *testing.T, member string, want ctxValue, within time.Duration, what string) {
+	t.Helper()
+	var got ctxValue
+	var ok bool
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if got, ok = r.contextOf(member); ok && got.Used == want.Used && got.Window != nil && want.Window != nil && *got.Window == *want.Window {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if !ok {
+		t.Errorf("%s: worker.context is null after %s, want %s", what, within, want)
+		return
+	}
+	t.Errorf("%s: worker.context is %s, want %s", what, got, want)
+}
+
+// membersRow is the `teamup members` row of name, split into its columns.
+func (r *p62Room) membersRow(t *testing.T, name string) []string {
+	t.Helper()
+	out, errOut, code := r.f.run("chat", "members")
+	if code != 0 {
+		t.Fatalf("teamup chat members exited %d\n%s%s", code, out, errOut)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, name+" ") {
+			return regexp.MustCompile(`\s{2,}`).Split(strings.TrimSpace(line), -1)
+		}
+	}
+	t.Fatalf("teamup chat members has no row for %s:\n%s", name, out)
+	return nil
+}
+
+// checkRow: ACTIVITY idle, MODEL the worker's model (and /effort), CONTEXT the percentage.
+func (r *p62Room) checkRow(t *testing.T, member, name string, want ctxValue, what string) {
+	t.Helper()
+	_, _, w := r.worker(member)
+	var model, effort string
+	_ = json.Unmarshal(w["model"], &model)
+	_ = json.Unmarshal(w["effort"], &effort)
+	wantModel := model
+	if effort != "" {
+		wantModel += "/" + effort
+	}
+	if model == "" {
+		wantModel = "-"
+	}
+	// Columns: NAME KIND STATE PRESENCE ACTIVITY MODEL CONTEXT LIMITS BRANCH SUBAGENTS LAST ONLINE.
+	row := r.membersRow(t, name)
+	if len(row) < 7 {
+		t.Errorf("%s: teamup members row has %d columns: %q", what, len(row), row)
+		return
+	}
+	if row[4] != "idle" {
+		t.Errorf("C-6 %s: ACTIVITY = %q, want %q", what, row[4], "idle")
+	}
+	if row[5] != wantModel {
+		t.Errorf("C-6 %s: MODEL = %q, want %q", what, row[5], wantModel)
+	}
+	if row[6] != want.percent() {
+		t.Errorf("C-6 %s: CONTEXT = %q, want %q", what, row[6], want.percent())
+	}
+}
+
+// restartHost stops the host and starts it again, and waits for the worker idle.
+func (r *p62Room) restartHost(t *testing.T, member string) {
+	t.Helper()
+	r.f.must("plugin", "disable", sessionManagerID, "--yes", "--json")
+	r.f.must("plugin", "enable", sessionManagerID, "--json")
+	r.waitIdle(member, 180*time.Second)
+}
+
+// createFake makes a worker of a template whose app is a fixture (Claude Code).
+func (r *p62Room) createFake(name, template, model, effort string) string {
+	r.f.t.Helper()
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "ctx-c-" + name, "args": map[string]any{
+		"host": r.hostID, "template": template, "folder": r.work, "model": model, "effort": effort,
+		"display_name": name, "description": "", "autocompact": "auto"}})
+	if res.Status != http.StatusCreated {
+		r.f.t.Fatalf("create %s = %d %s, want 201", name, res.Status, res.Body)
+	}
+	var c struct {
+		MemberID string `json:"member_id"`
+		Command  p62Cmd `json:"command"`
+	}
+	res.decode(r.f.t, &c)
+	if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 120*time.Second); cmd.State != "done" {
+		r.f.t.Fatalf("create %s ends done: %+v", name, cmd)
+	}
+	r.waitIdle(c.MemberID, 60*time.Second)
+	return c.MemberID
+}
+
+func ptr(n int64) *int64 { return &n }
+
+// ---- Claude Code ------------------------------------------------------------
+
+// A-3, Claude Code (C-1, C-5, C-6): used 2 + 9034 + 10836 = 19872 of 1000000 after
+// the turn; no value after a restart until the next turn.
+func TestContextuseA3ClaudeCode(t *testing.T) {
+	r := newP62Room(t)
+	m := r.createFake("ctx-claude", "claude-worker", "sonnet", "medium")
+	if v, ok := r.contextOf(m); ok {
+		t.Fatalf("fixture precondition: no context before the first turn, got %s", v)
+	}
+	results := func() int {
+		files, _ := filepath.Glob(filepath.Join(r.claudeDir, "records", "result-"+m+"-*.json"))
+		return len(files)
+	}
+	before := results()
+	r.say(m, "(CTXUSE) one turn with F-CONTEXT's usage shapes")
+	r.f.waitFor(60*time.Second, func() bool { return results() > before }, "the fake app finishes the turn")
+	want := ctxValue{Used: 2 + 9034 + 10836, Window: ptr(1000000)}
+	r.waitContext(t, m, want, 15*time.Second, "C-1 after the turn")
+	r.waitIdle(m, 30*time.Second)
+	r.checkRow(t, m, "ctx-claude", want, "after the turn")
+
+	r.restartHost(t, m)
+	time.Sleep(5 * time.Second)
+	if v, ok := r.contextOf(m); ok {
+		t.Errorf("C-5 after a restart, before any turn: worker.context = %s, want null", v)
+	}
+}
+
+// ---- Codex ------------------------------------------------------------------
+
+// gateUsage is the newest thread/tokenUsage/updated frame the gate saw: used = last.totalTokens.
+func gateUsage(dir string) (v ctxValue, ok bool) {
+	for _, rec := range gateRecords(dir) {
+		if rec.str("event") != "server_notification" || rec.str("method") != "thread/tokenUsage/updated" {
+			continue
+		}
+		var f struct {
+			Params struct {
+				TokenUsage struct {
+					Last struct {
+						TotalTokens int64 `json:"totalTokens"`
+					} `json:"last"`
+					Window *int64 `json:"modelContextWindow"`
+				} `json:"tokenUsage"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(rec.str("frame")), &f) == nil && f.Params.TokenUsage.Window != nil {
+			v, ok = ctxValue{Used: f.Params.TokenUsage.Last.TotalTokens, Window: f.Params.TokenUsage.Window}, true
+		}
+	}
+	return v, ok
+}
+
+// A-3, Codex (C-2, C-5, C-6): the value is the app's own last.totalTokens of
+// modelContextWindow after the onboarding turn, and is there again after a restart
+// before any turn (Codex re-sends the frame on thread/resume).
+func TestContextuseA3Codex(t *testing.T) {
+	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
+		for _, name := range []string{"gate-on", "no-withhold"} {
+			touch(t, room.wrapper, name)
+		}
+	}
+	defer func() { p62RoomHook = nil }()
+	r := newP62Room(t)
+	m := r.createCodex("ctx-codex", "auto")
+	want, ok := gateUsage(r.wrapper)
+	if !ok {
+		t.Fatalf("CONTEXTUSE_SETUP_FAILURE: the gate recorded no thread/tokenUsage/updated frame for the onboarding turn")
+	}
+	t.Logf("the app's frame: %s", want)
+	r.waitContext(t, m, want, 15*time.Second, "C-2 after the onboarding turn")
+	r.checkRow(t, m, "ctx-codex", want, "after the turn")
+
+	r.restartHost(t, m)
+	r.waitContext(t, m, want, 30*time.Second, "C-2 after a restart, before any turn")
+	r.checkRow(t, m, "ctx-codex", want, "after the restart")
+}
+
+// ---- OpenCode ---------------------------------------------------------------
+
+// A-3, OpenCode (C-3, C-5, C-6): used 1234 (the provider's input_tokens) of the
+// model's 200000 limit.context after the setup turn, and again after a restart.
+func TestContextuseA3OpenCode(t *testing.T) {
+	hostfixOCInput = "1234"
+	defer func() { hostfixOCInput = "1" }()
+	r := hostfixOpenCodeRoom(t)
+	m := r.create("ctx-opencode")
+	want := ctxValue{Used: 1234, Window: ptr(200000)}
+	r.waitContext(t, m, want, 30*time.Second, "C-3 after the setup turn")
+	r.checkRow(t, m, "ctx-opencode", want, "after the turn")
+
+	r.restartHost(t, m)
+	r.waitContext(t, m, want, 30*time.Second, "C-3 after a restart, before any turn")
+}
+
+// ---- Copilot ----------------------------------------------------------------
+
+// teeUsage is the newest usage_update frame Copilot sent the host: used of size.
+func (r *p62bRoom) teeUsage() (v ctxValue, ok bool) {
+	for _, l := range r.records() {
+		if l.Ev != "from" || !strings.Contains(l.Line, `"usage_update"`) {
+			continue
+		}
+		var f struct {
+			Params struct {
+				Update struct {
+					Kind string `json:"sessionUpdate"`
+					Used int64  `json:"used"`
+					Size int64  `json:"size"`
+				} `json:"update"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(l.Line), &f) == nil && f.Params.Update.Kind == "usage_update" && f.Params.Update.Size > 0 {
+			v, ok = ctxValue{Used: f.Params.Update.Used, Window: ptr(f.Params.Update.Size)}, true
+		}
+	}
+	return v, ok
+}
+
+// A-3, Copilot (C-4, C-5, C-6): the worker's value is the newest usage_update
+// {used, size} Copilot sent; after a restart none until the next turn.
+func TestContextuseA3Copilot(t *testing.T) {
+	r, _ := clRetryRoom(t)
+	m, id := r.createCP("ctx-copilot")
+	r.post(m, "(CTXUSE-CP) one turn")
+	r.clEnded(id, "(CTXUSE-CP)")
+	want, ok := r.teeUsage()
+	if !ok {
+		t.Fatalf("CONTEXTUSE_SETUP_FAILURE: Copilot sent no usage_update on the offline route; the wrapper recorded none")
+	}
+	t.Logf("the app's frame: %s", want)
+	r.waitContext(t, m, want, 15*time.Second, "C-4 after the turn")
+	r.waitIdle(m, 30*time.Second)
+	r.checkRow(t, m, "ctx-copilot", want, "after the turn")
+
+	r.restartHost(t, m)
+	time.Sleep(5 * time.Second)
+	if v, ok := r.contextOf(m); ok {
+		t.Errorf("C-5 after a restart, before any turn: worker.context = %s, want null", v)
+	}
+}

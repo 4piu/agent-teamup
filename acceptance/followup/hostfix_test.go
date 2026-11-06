@@ -311,6 +311,9 @@ func TestHostfixA3AutocompactNeedsNoNativeCall(t *testing.T) {
 
 // ---- OpenCode ---------------------------------------------------------------
 
+// hostfixOCInput is the loopback provider's reported input_tokens (JSON number text).
+var hostfixOCInput = "1"
+
 type hostfixOC struct {
 	*p62Room
 	wrapper string
@@ -330,7 +333,7 @@ func hostfixOpenCodeRoom(t *testing.T) *hostfixOC {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, ev := range []struct{ kind, data string }{
-			{"message_start", `{"type":"message_start","message":{"id":"msg_hostfix","type":"message","role":"assistant","model":"claude-haiku-4-5-20251001","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}}`},
+			{"message_start", `{"type":"message_start","message":{"id":"msg_hostfix","type":"message","role":"assistant","model":"claude-haiku-4-5-20251001","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":` + hostfixOCInput + `,"output_tokens":1}}}`},
 			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
 			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}}`},
 			{"content_block_stop", `{"type":"content_block_stop","index":0}`},
