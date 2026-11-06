@@ -4,8 +4,8 @@ package followup
 
 import (
 	"database/sql"
-	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -110,41 +110,95 @@ func TestDismissworkerA4RemoveDeleteOnClaudeCode(t *testing.T) {
 	}
 }
 
-// A-5 (D-3, D-1): the host is down while a managed member is dismissed. When it
-// starts again, its row is removed, the app is gone, and the D-1 line is written.
-func TestDismissworkerA5MemberDismissedWhileHostDown(t *testing.T) {
-	h := newP6RealHost(t)
-	db := h.dwStore(t)
-	member, pid := h.dwCreate(t, "dw-a5")
-	other, otherPID := h.dwCreate(t, "dw-a5-other")
-	if dwRows(t, db, member) != 1 {
-		t.Fatal("fixture precondition: worker has a host row")
+// dwBaseCommit is main when AT-294 was frozen: the host that made Nov 4's orphan.
+const dwBaseCommit = "0fbbf3bc"
+
+// dwBaseBundle builds the session-manager host of dwBaseCommit from git and
+// returns a plugin bundle folder around it (the candidate's bundle layout).
+func (h *p6RealHost) dwBaseBundle(t *testing.T) string {
+	t.Helper()
+	f := h.f
+	src := filepath.Join(f.root, "base-src")
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		t.Fatal(err)
 	}
+	archive := exec.Command("sh", "-c", "git archive "+dwBaseCommit+" | tar -x -C "+src)
+	archive.Dir = f.repoRoot()
+	if out, err := archive.CombinedOutput(); err != nil {
+		t.Fatalf("fixture precondition: export the base source %s: %v\n%s", dwBaseCommit, err, out)
+	}
+	bundle := filepath.Join(f.root, "base-bundle")
+	if out, err := exec.Command("cp", "-r", filepath.Join(f.root, "manager-bundle"), bundle).CombinedOutput(); err != nil {
+		t.Fatalf("fixture precondition: copy the bundle layout: %v\n%s", err, out)
+	}
+	build := exec.Command("go", "build", "-o", filepath.Join(bundle, "teamup-session-manager"), "./cmd/teamup-session-manager")
+	build.Dir = filepath.Join(src, "plugins", "session-manager")
+	build.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("fixture precondition: build the base host: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("cp", filepath.Join(src, "plugins", "session-manager", "manifest.json"), filepath.Join(bundle, "manifest.json")).CombinedOutput(); err != nil {
+		t.Fatalf("fixture precondition: base manifest: %v\n%s", err, out)
+	}
+	return bundle
+}
+
+func (h *p6RealHost) dwSelectHost(t *testing.T, bundle string) {
+	t.Helper()
 	h.f.must("plugin", "disable", sessionManagerID, "--yes", "--json")
-	var doc struct {
-		Revision int `json:"revision"`
+	if err := execIn(h.f, filepath.Join(h.f.root, "teamup-entry"), "install", bundle); err != nil {
+		t.Fatalf("fixture precondition: select the host bundle %s: %v", bundle, err)
 	}
-	h.f.do(http.MethodGet, "/v1/members/"+member, h.owner, nil).decode(t, &doc)
-	if d := h.f.do(http.MethodPost, "/v1/members/"+member+":dismiss", h.owner, map[string]any{"expected_revision": doc.Revision, "confirm": true, "idempotency_key": "dw-a5-dismiss", "options": map[string]any{"delete_native_session": false}}); d.Status != http.StatusOK {
-		t.Fatalf("fixture precondition: dismiss while the host is down = %d %s", d.Status, d.Body)
+	h.f.must("plugin", "enable", sessionManagerID, "--json")
+}
+
+// A-5 (D-3, D-1): an orphan carried across an install. The base host makes
+// Nov 4's orphan (remove {delete} refused, member dismissed, row stays); the
+// candidate host, started afterwards, must remove it and say so once.
+func TestDismissworkerA5OrphanCarriedAcrossInstall(t *testing.T) {
+	h := newP6RealHost(t)
+	candidate := filepath.Join(h.f.root, "manager-bundle")
+	base := h.dwBaseBundle(t)
+	h.dwSelectHost(t, base)
+	h.f.waitFor(45*time.Second, func() bool {
+		return len(sqliteFiles(filepath.Join(h.f.teamup(), "data", "host"))) > 0
+	}, "the base host's store")
+	db := h.dwStore(t)
+	member, _ := h.dwCreate(t, "dw-a5")
+	other, _ := h.dwCreate(t, "dw-a5-other")
+	out, errOut, code := h.f.run("worker", "remove", member, "--yes", "--conversation", "delete", "--json")
+	if code != 0 {
+		t.Fatalf("fixture precondition: remove admitted: exit %d\n%s%s", code, out, errOut)
+	}
+	var receipt struct {
+		CommandID string `json:"command_id"`
+	}
+	(apiResult{Status: 200, Body: []byte(out)}).decode(t, &receipt)
+	if cmd := h.waitCommand(member, receipt.CommandID, 60*time.Second); cmd.State != "refused" {
+		t.Fatalf("fixture precondition: the base host refuses remove {delete} on Claude Code (Nov 4's shape): got %q", cmd.State)
+	}
+	for _, m := range h.f.members(h.owner) {
+		if m.ID == member && m.Membership != "dismissed" {
+			t.Fatalf("fixture precondition: the member is dismissed, got %q", m.Membership)
+		}
 	}
 	if dwRows(t, db, member) != 1 {
-		t.Fatal("fixture precondition: the host was down, so its row is still there")
+		t.Fatal("fixture precondition: the orphan's host row stays")
 	}
-	t.Logf("before restart: app pid %d alive=%v", pid, dwAlive(pid))
-	h.f.must("plugin", "enable", sessionManagerID, "--json")
+
+	h.dwSelectHost(t, candidate)
 	line := "Worker " + member + " removed: the room no longer has this member."
 	hostLog := func() string {
 		data, _ := os.ReadFile(filepath.Join(h.f.teamup(), "logs", "plugins", sessionManagerID+".stderr.log"))
 		return string(data)
 	}
-	// Within one heartbeat of the connect (the heartbeat is 30 s; 45 s allows the connect).
-	h.f.waitFor(45*time.Second, func() bool { return dwRows(t, db, member) == 0 }, "host row removed after the host starts")
-	if n := dwRows(t, db, member); n != 0 {
-		t.Errorf("D-3/D-1: host store still has %d row(s) for the dismissed member", n)
+	// Within one heartbeat (30 s) of the connect; 45 s allows the start and connect.
+	deadline := time.Now().Add(45 * time.Second)
+	for dwRows(t, db, member) != 0 && time.Now().Before(deadline) {
+		time.Sleep(500 * time.Millisecond)
 	}
-	if dwAlive(pid) {
-		t.Errorf("D-3/D-1: the dismissed member's app (pid %d) is still running", pid)
+	if n := dwRows(t, db, member); n != 0 {
+		t.Errorf("D-3/D-1: the candidate host left %d row(s) for the dismissed member", n)
 	}
 	if got := strings.Count(hostLog(), line); got != 1 {
 		t.Errorf("D-1: host log holds %q %d times, want once", line, got)
@@ -152,5 +206,4 @@ func TestDismissworkerA5MemberDismissedWhileHostDown(t *testing.T) {
 	if dwRows(t, db, other) != 1 {
 		t.Errorf("D-3: the other worker's row was touched")
 	}
-	_ = otherPID
 }
