@@ -135,44 +135,33 @@ func nmBrowser(t *testing.T, f *fixture, values map[string]any) (string, func(st
 	return signals, wait, signal
 }
 
-// The room timestamps command completion and each received worker report.
-// Check the same committed fields used by the page, after the first idle.
-func nmPageOrder(t *testing.T, f *fixture, owner, member, command string) {
+// Result delivery and the idle report are independent (design review e1ad9d4).
+// Both must eventually complete; no timing comparison is made between them.
+func nmPageCompletion(t *testing.T, f *fixture, owner, member, command string) {
 	t.Helper()
 	var c struct {
-		State    string `json:"state"`
-		Finished string `json:"finished_at"`
+		State string `json:"state"`
 	}
-	f.do("GET", "/v1/workers/"+member+"/commands/"+command, owner, nil).decode(t, &c)
+	f.waitFor(60*time.Second, func() bool {
+		f.do("GET", "/v1/workers/"+member+"/commands/"+command, owner, nil).decode(t, &c)
+		return c.State != "pending"
+	}, "eventual model command result")
 	var m struct {
 		Worker struct {
-			State    string `json:"state"`
-			Sub      string `json:"sub_state"`
-			Reported string `json:"reported_at"`
+			State string `json:"state"`
+			Sub   string `json:"sub_state"`
 		} `json:"worker"`
 	}
 	f.do("GET", "/v1/members/"+member, owner, nil).decode(t, &m)
 	if c.State != "done" || m.Worker.State != "running" || m.Worker.Sub != "idle" {
 		t.Fatalf("completion/idle: %+v %+v", c, m)
 	}
-	done, e := time.Parse(time.RFC3339Nano, c.Finished)
-	if e != nil {
-		t.Fatal(e)
-	}
-	reported, e := time.Parse(time.RFC3339Nano, m.Worker.Reported)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if done.After(reported) {
-		t.Fatalf("command completed after idle report: %s > %s", c.Finished, m.Worker.Reported)
-	}
-	t.Logf("command %s done %s <= idle report %s", command, c.Finished, m.Worker.Reported)
 }
 
-// Observe the command state in the same transaction as every post-release idle
-// write. A later heartbeat cannot hide an earlier idle published while pending.
+// Capture the first idle report atomically, so a later heartbeat cannot hide
+// an idle report with the old pair. The audit never reads command-result state.
 // These audit objects exist only in this disposable scratch room.
-func nmAuditIdle(t *testing.T, f *fixture, member, command string) func() {
+func nmAuditIdle(t *testing.T, f *fixture, member, model string, effort any) func() {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.teamup(), "data/room.sqlite3")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -180,8 +169,8 @@ func nmAuditIdle(t *testing.T, f *fixture, member, command string) func() {
 	}
 	t.Cleanup(func() { db.Close() })
 	statements := []string{
-		`CREATE TABLE nm_page_idle_audit (seq INTEGER PRIMARY KEY, member TEXT, command TEXT, outcome TEXT, reported INTEGER)`,
-		`CREATE TRIGGER nm_page_idle_update AFTER UPDATE ON worker_reports WHEN NEW.state='running' AND NEW.sub_state='idle' BEGIN INSERT INTO nm_page_idle_audit(member,command,outcome,reported) SELECT NEW.member_id,command_id,state,NEW.reported_at_us FROM worker_commands WHERE member_id=NEW.member_id AND kind='change_model'; END`,
+		`CREATE TABLE nm_page_idle_audit (seq INTEGER PRIMARY KEY, member TEXT, detail TEXT, reported INTEGER)`,
+		`CREATE TRIGGER nm_page_idle_update AFTER UPDATE ON worker_reports WHEN NEW.state='running' AND NEW.sub_state='idle' BEGIN INSERT INTO nm_page_idle_audit(member,detail,reported) VALUES(NEW.member_id,NEW.detail_json,NEW.reported_at_us); END`,
 	}
 	for _, statement := range statements {
 		if _, err = db.Exec(statement); err != nil {
@@ -190,30 +179,24 @@ func nmAuditIdle(t *testing.T, f *fixture, member, command string) func() {
 	}
 	return func() {
 		t.Helper()
-		rows, err := db.Query(`SELECT outcome,reported FROM nm_page_idle_audit WHERE member=? AND command=? ORDER BY seq`, member, command)
-		if err != nil {
+		var raw string
+		var at int64
+		if err := db.QueryRow(`SELECT detail,reported FROM nm_page_idle_audit WHERE member=? ORDER BY seq LIMIT 1`, member).Scan(&raw, &at); err != nil {
+			t.Fatalf("first idle report missing: %v", err)
+		}
+		var pair struct {
+			Model  string `json:"model"`
+			Effort any    `json:"effort"`
+		}
+		if err := json.Unmarshal([]byte(raw), &pair); err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
-		var observations []map[string]any
-		for rows.Next() {
-			var state string
-			var at int64
-			if err := rows.Scan(&state, &at); err != nil {
-				t.Fatal(err)
-			}
-			observations = append(observations, map[string]any{"state": state, "reported_at_us": at})
-			if state != "done" {
-				t.Errorf("idle report published while command %s was %s", command, state)
-			}
+		if pair.Model != model || pair.Effort != effort {
+			t.Errorf("first idle pair %s/%v, want %s/%v", pair.Model, pair.Effort, model, effort)
 		}
-		if err := rows.Err(); err != nil {
+		evidence, _ := json.Marshal(map[string]any{"model": pair.Model, "effort": pair.Effort, "reported_at_us": at})
+		if err := os.WriteFile(filepath.Join(f.root, "nm-first-idle-pair.json"), evidence, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if len(observations) == 0 {
-			t.Error("no idle report observed after release")
-		}
-		raw, _ := json.Marshal(observations)
-		os.WriteFile(filepath.Join(f.root, "nm-idle-order.json"), raw, 0600)
 	}
 }

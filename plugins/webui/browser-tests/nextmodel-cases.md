@@ -2,6 +2,7 @@
 
 ## Changelog
 
+- 2026-11-06: follow design review e1ad9d4: first idle carries the new pair; result completion has no ordering against idle.
 - 2026-11-06: wire all three app journeys and audit every post-release idle report; record the five-second normal mail delay.
 - 2026-11-06: A-1 journey and affected worker-card coverage, frozen base 34ad0d03.
 
@@ -21,8 +22,8 @@ No real model or live room participates.
 4. Before release, the companion harness reads the native held-turn records:
    the change has created neither another turn nor a landing; the held turn's
    remaining output uses its starting pair.
-5. Release the held turn. Observe the command done before the first idle report,
-   with the new pair committed. The waiting line disappears and History says
+5. Release the held turn. Observe the first idle report carrying the new committed pair, and the command
+   eventually done, without comparing their timing. The waiting line disappears and History says
    Change model · Done. Send one addressed message and verify its native turn
    runs on the new pair.
 
@@ -37,14 +38,15 @@ The browser driver exchanges atomic JSON signals with its companion harness:
 ready, submitted (command_id), released (harness), applied, verified (harness),
 and done. Any driver error writes failed.json and a screenshot. Companion waits
 must also check failed.json and process exit. Traces remain in the evidence
-folder. A scratch-only SQLite audit trigger records the command state atomically at
-every post-release idle report, so a later heartbeat cannot hide an early idle.
-Native records establish the held and following turns' models; browser rendering
-alone cannot establish command/idle event order.
+folder. A scratch-only SQLite audit trigger records the reported pair atomically at
+the first post-release idle report, so a later heartbeat cannot hide an old pair.
+Native records establish the held and following turns' models. Command result
+delivery holds nothing and has no timing oracle against idle.
 
 Deadlines: 5 seconds for page observables unless stated otherwise, 35 seconds
-for model application (host operation bound is 30 seconds), and 60 seconds for
-each companion signal. A failed precondition is recorded separately from a
+for model application (host operation bound is 30 seconds), 60 seconds for
+result delivery, 120 seconds for the final native-message verification signal,
+and 65 seconds for browser signals. A failed precondition is recorded separately from a
 product failure. No unexplained product failure is retried.
 
 Cleanup: stop the scratch browser, launcher, room and host/app process groups;

@@ -14,8 +14,8 @@ function signal(stage, value = {}) {
   fs.writeFileSync(`${target}.tmp`, JSON.stringify({stage, at:Date.now(), ...value}), {mode:0o600});
   fs.renameSync(`${target}.tmp`, target);
 }
-async function waitSignal(stage) {
-  await expect.poll(() => fs.existsSync(path.join(signals, `${stage}.json`)), {timeout:60000, message:`real-room harness ${stage}`}).toBe(true);
+async function waitSignal(stage, timeout = 60000) {
+  await expect.poll(() => fs.existsSync(path.join(signals, `${stage}.json`)), {timeout, message:`real-room harness ${stage}`}).toBe(true);
 }
 const browser = await chromium.launch({headless:true});
 const context = await browser.newContext({viewport:viewport === 'phone' ? {width:390,height:844} : {width:1280,height:900}, ...(viewport === 'phone' ? {isMobile:true,hasTouch:true} : {})});
@@ -65,11 +65,12 @@ try {
   await expect(fact.locator('dd')).toHaveText(pair(model, effort), {timeout:35000});
   await expect(row.locator('.person-badge')).toHaveText('Idle');
   await expect(card.getByText(`Model changes to ${pair(model, effort)} after this turn`, {exact:true})).toHaveCount(0);
-  await card.getByRole('button', {name:'History',exact:true}).click();
-  await expect(card).toContainText('Change model · Done');
   signal('applied', {command_id:command.command_id});
+  await card.getByRole('button', {name:'History',exact:true}).click();
+  // Result delivery may complete after Idle; e1ad9d4 defines no relative order.
+  await expect(card).toContainText('Change model · Done', {timeout:60000});
   // Companion sends one addressed message only after the committed pair/Idle.
-  await waitSignal('verified');
+  await waitSignal('verified', 120000);
   signal('done');
   console.log(JSON.stringify({case:'A-1',viewport,member,command_id:command.command_id,verdict:'PASS'}));
 } catch (error) {
