@@ -110,7 +110,7 @@ func TestReadLoopReportsLimitedInsteadOfIdle(t *testing.T) {
 	run := func(transcript string) (kinds []string, limited []LimitedTurn, windows [][]UsageWindow) {
 		c := runtimeController()
 		c.managed = true
-		c.turnSince = time.Date(2026, 10, 28, 11, 0, 0, 0, time.UTC)
+		c.turn.since = time.Date(2026, 10, 28, 11, 0, 0, 0, time.UTC)
 		c.observe = func(kind string, _ error) { kinds = append(kinds, kind) }
 		c.limited = func(l LimitedTurn) { limited = append(limited, l) }
 		c.usage = func(w []UsageWindow) { windows = append(windows, w) }
@@ -142,7 +142,7 @@ func TestStreamRateLimitFrameIsLimitedWithoutTranscript(t *testing.T) {
 	var limited []LimitedTurn
 	c := runtimeController()
 	c.managed = true
-	c.turnSince = time.Now()
+	c.turn.since = time.Now()
 	c.limited = func(l LimitedTurn) { limited = append(limited, l) }
 	c.readLoop(strings.NewReader(strings.Join([]string{
 		`{"type":"system","subtype":"init","session_id":"` + id + `"}`,
@@ -163,15 +163,15 @@ func TestTranscriptLimitSevenDayShape(t *testing.T) {
 	}
 }
 
-// The turn's record starts at the landing and carries the landed request.
-func TestLimitedTurnStartsAtLandingAndNamesRequest(t *testing.T) {
+// The turn's record starts at the app's started marker for the landed prompt,
+// not at the landing, and names that prompt's request.
+func TestLimitedTurnStartsAtStartedMarkerAndNamesRequest(t *testing.T) {
 	const request = "11111111-1111-4111-8111-111111111111"
 	got := make(chan LimitedTurn, 1)
 	// Written after the landing, as the app would.
 	transcript := writeTranscript(t, strings.Replace(fiveHourRecord(t), "2026-10-28T11:05:38.680Z", time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano), 1))
 	p := newPipedClaude(t, func(c *Controller) {
 		c.managed = true
-		c.turnSince = time.Date(2026, 10, 28, 11, 0, 0, 0, time.UTC)
 		c.transcript = func(string) string { return transcript }
 		c.limited = func(l LimitedTurn) { got <- l }
 	})
@@ -179,20 +179,21 @@ func TestLimitedTurnStartsAtLandingAndNamesRequest(t *testing.T) {
 	if _, err := p.answers.Write([]byte(before + "\n")); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.trace.frames) >= 2 })
+	waitFor(t, func() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.turn.trace.frames) >= 2 })
 	landed := make(chan error, 1)
 	go func() { landed <- p.Land(context.Background(), request, "mail") }()
 	waitFor(t, func() bool { return len(p.drain(t)) > 0 })
-	result := `{"type":"result","session_id":"` + scriptedSession + `","is_error":false}`
-	if _, err := p.answers.Write([]byte(result + "\n")); err != nil {
+	if err := <-landed; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-landed; err != nil {
+	started := `{"type":"command_lifecycle","command_uuid":"` + request + `","session_id":"` + scriptedSession + `","state":"started"}`
+	result := `{"type":"result","user_message_uuid":"` + request + `","session_id":"` + scriptedSession + `","is_error":false}`
+	if _, err := p.answers.Write([]byte(started + "\n" + result + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case turn := <-got:
-		if turn.RequestID != request || len(turn.Frames) != 1 || string(turn.Frames[0]) != result {
+		if turn.RequestID != request || len(turn.Frames) != 2 || string(turn.Frames[0]) != started || string(turn.Frames[1]) != result {
 			t.Fatalf("turn = request %q, %d frames", turn.RequestID, len(turn.Frames))
 		}
 	case <-time.After(2 * time.Second):

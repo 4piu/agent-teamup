@@ -42,18 +42,9 @@ type delivery struct {
 
 type Controller struct {
 	cmd *exec.Cmd
-	// The turn in progress, guarded by mu: its raw frames from the landing
-	// (or, for a turn Claude started itself, from the previous result), the
-	// landed request, when it began, and whether the stream showed the limit.
-	trace       turnTrace
-	turnRequest string
-	// landed holds the prompts landed and not yet taken into a turn, so a
-	// prompt queued behind a running turn names its own turn when Claude
-	// takes it.
-	landed        map[string]bool
-	turnSince     time.Time
-	streamLimited bool
-	stdin         io.WriteCloser
+	// turn is the record of the turn in progress (limit.go), guarded by mu.
+	turn  turnRecord
+	stdin io.WriteCloser
 	// writeSlot admits one writer at a time to stdin. It is a one-slot
 	// semaphore rather than a mutex so a control request can stop waiting
 	// for it when its context ends (writeControl in configuration.go).
@@ -205,7 +196,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
 		stderr:  &boundedBuffer{limit: maximumStderr},
-		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, transcript: options.Transcript, turnSince: time.Now(),
+		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, transcript: options.Transcript, turn: newTurnRecord(),
 	}
 	if err = cmd.Start(); err != nil {
 		return nil, err
@@ -689,7 +680,7 @@ func (c *Controller) readLoop(reader io.Reader) {
 			return
 		}
 		if event.Type == "result" {
-			turn := c.endTurn()
+			turn := c.endTurn(event)
 			found, reset := c.turnLimit(turn.since)
 			if (turn.streamLimited || found) && c.limited != nil {
 				c.limited(LimitedTurn{RequestID: turn.request, ResetAt: reset, Frames: turn.frames})
@@ -721,29 +712,19 @@ func (c *Controller) readLoop(reader io.Reader) {
 func (c *Controller) traceFrame(event streamEnvelope, frame []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.trace.add(frame)
+	limited := false
 	if event.Type == "assistant" {
 		var code string
-		if json.Unmarshal(event.Error, &code) == nil && code == "rate_limit" {
-			c.streamLimited = true
-		}
+		limited = json.Unmarshal(event.Error, &code) == nil && code == "rate_limit"
 	}
-}
-
-type endedTurn struct {
-	frames        []json.RawMessage
-	request       string
-	since         time.Time
-	streamLimited bool
+	c.turn.add(frame, limited)
 }
 
 // endTurn takes the finished turn's record and starts the next one.
-func (c *Controller) endTurn() endedTurn {
+func (c *Controller) endTurn(result streamEnvelope) endedTurn {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	turn := endedTurn{frames: c.trace.take(), request: c.turnRequest, since: c.turnSince, streamLimited: c.streamLimited}
-	c.turnRequest, c.turnSince, c.streamLimited = "", time.Now(), false
-	return turn
+	return c.turn.end(result.UserMessageUUID)
 }
 
 // turnLimit reads the transcript for this turn's usage-limit record.
@@ -807,10 +788,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 			// Claude took a queued prompt into a turn (SEEN-1).
 			if event.State == "started" && canonicalID.MatchString(event.CommandUUID) {
 				taken = event.CommandUUID
-				if c.landed[taken] {
-					delete(c.landed, taken)
-					c.turnRequest = taken
-				}
+				c.turn.start(taken)
 			}
 			break
 		}

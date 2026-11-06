@@ -32,23 +32,31 @@ func TestReviewerLimitedQueuedTurnNamesItsRequest(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			lifecycle := func(id, state string) {
+				t.Helper()
+				write(fmt.Sprintf(`{"type":"command_lifecycle","command_uuid":%q,"session_id":%q,"state":%q}`, id, scriptedSession, state))
+			}
 			land := func(id string) {
 				t.Helper()
 				if err := p.Land(context.Background(), id, "mail"); err != nil {
 					t.Fatal(err)
 				}
 				p.drain(t)
+				lifecycle(id, "queued")
 			}
 			started := func(id string) {
 				write(`{"type":"command_lifecycle","command_uuid":"` + id + `","session_id":"` + scriptedSession + `","state":"started"}`)
 			}
-			result := `{"type":"result","session_id":"` + scriptedSession + `","is_error":false}`
+			resultOf := func(id string) string {
+				return `{"type":"result","user_message_uuid":"` + id + `","session_id":"` + scriptedSession + `","is_error":false}`
+			}
 			land(first)
 			started(first)
 			if queued {
 				land(second)
 			}
-			write(result)
+			write(resultOf(first))
+			lifecycle(first, "completed")
 			select {
 			case <-idle:
 			case <-time.After(time.Second):
@@ -59,7 +67,8 @@ func TestReviewerLimitedQueuedTurnNamesItsRequest(t *testing.T) {
 			}
 			started(second)
 			write(`{"type":"assistant","error":"rate_limit","session_id":"` + scriptedSession + `","message":{}}`)
-			write(result)
+			write(resultOf(second))
+			lifecycle(second, "completed")
 			select {
 			case turn := <-got:
 				if turn.RequestID != second {

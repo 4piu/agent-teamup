@@ -37,6 +37,90 @@ type UsageWindow struct {
 	ResetsAt      time.Time
 }
 
+// turnRecord is the identity and raw record of the turn in progress. A turn is
+// read from the app's own markers, never from the order of Teamup's landings
+// (AUTORESUME L-11): it begins at the app's command_lifecycle started for a
+// landed prompt and ends at the result. It is one small state machine:
+//
+//	land(X)    Teamup wrote prompt X. X waits in pending, with no turn: a
+//	           prompt in the app's queue has none. Nothing else changes.
+//	start(X)   the app took a prompt into a turn. If no turn is running, one
+//	           begins here with a fresh record (the started frame is its first
+//	           frame): its request is X when X is pending, none when the app
+//	           started it itself. While a turn runs, a start is a queued
+//	           prompt joining it and changes nothing.
+//	add(frame) a stream frame belongs to the turn in progress.
+//	end(r)     the result: the turn's record is handed out and the next turn
+//	           starts empty; pending prompts stay pending. The turn names the
+//	           prompt its result's user_message_uuid carries; a result with
+//	           none ends a turn the app started itself, which names no request.
+//
+// A landing therefore never touches a turn's identity, frames or limit flag.
+type turnRecord struct {
+	trace         turnTrace
+	pending       map[string]bool
+	started       bool
+	request       string
+	since         time.Time
+	streamLimited bool
+}
+
+type endedTurn struct {
+	frames        []json.RawMessage
+	request       string
+	since         time.Time
+	streamLimited bool
+}
+
+func newTurnRecord() turnRecord {
+	return turnRecord{pending: map[string]bool{}, since: time.Now()}
+}
+
+func (t *turnRecord) add(frame []byte, rateLimited bool) {
+	t.trace.add(frame)
+	if rateLimited {
+		t.streamLimited = true
+	}
+}
+
+func (t *turnRecord) land(id string) {
+	if t.pending == nil {
+		t.pending = map[string]bool{}
+	}
+	t.pending[id] = true
+}
+
+// unland undoes land for a prompt whose write failed.
+func (t *turnRecord) unland(id string) { delete(t.pending, id) }
+
+// start follows add of the started frame itself.
+func (t *turnRecord) start(id string) {
+	pending := t.pending[id]
+	delete(t.pending, id)
+	if t.started {
+		return
+	}
+	t.started = true
+	t.trace.keepLast()
+	t.since, t.streamLimited, t.request = time.Now(), false, ""
+	if pending {
+		t.request = id
+	}
+}
+
+func (t *turnRecord) end(resultFor messageIDField) endedTurn {
+	request := ""
+	if resultFor.present && resultFor.value != nil {
+		if id := *resultFor.value; id == t.request || t.pending[id] {
+			request = id
+			delete(t.pending, id)
+		}
+	}
+	turn := endedTurn{frames: t.trace.take(), request: request, since: t.since, streamLimited: t.streamLimited}
+	t.started, t.request, t.since, t.streamLimited = false, "", time.Now(), false
+	return turn
+}
+
 // turnTrace keeps the stream frames of the turn in progress.
 type turnTrace struct {
 	frames [][]byte
@@ -49,6 +133,14 @@ func (t *turnTrace) add(frame []byte) {
 	for t.size > maximumTurnTrace && len(t.frames) > 0 {
 		t.size -= len(t.frames[0])
 		t.frames = t.frames[1:]
+	}
+}
+
+// keepLast drops every frame but the newest.
+func (t *turnTrace) keepLast() {
+	if len(t.frames) > 1 {
+		t.frames = t.frames[len(t.frames)-1:]
+		t.size = len(t.frames[0])
 	}
 }
 
