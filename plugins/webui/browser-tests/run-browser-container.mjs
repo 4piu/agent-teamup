@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {execFileSync, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statfsSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync} from 'node:fs';
 import {loadavg} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -29,15 +29,57 @@ function resources() {
 }
 const enough = value => value.disk >= 5_000_000_000 && value.load < 12 && value.memory >= 4_000_000_000;
 let stopped = false, child, scratch, container, floorFailure, timer;
+const owned = new Map();
+function processRecord(pid) {
+  try {
+    const raw = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const fields = raw.slice(raw.lastIndexOf(')') + 2).split(' ');
+    return {pid: Number(pid), ppid: Number(fields[1]), group: Number(fields[2]), start: fields[19], state: fields[0]};
+  } catch {return undefined;}
+}
+const sameIdentity = record => processRecord(record.pid)?.start === record.start;
+const alive = record => {const now = processRecord(record.pid); return now?.start === record.start && now.state !== 'Z';};
+function rememberOwned() {
+  const records = readdirSync('/proc').filter(name => /^\d+$/.test(name)).map(processRecord).filter(Boolean);
+  // An identified group member anchors the detached group even if another
+  // descendant has been reparented. A recycled PID never anchors ownership.
+  const anchors = [...owned.values()].filter(sameIdentity);
+  const parents = new Set(anchors.map(record => record.pid));
+  const groups = new Set(anchors.map(record => record.group));
+  let changed;
+  do {
+    changed = false;
+    for (const record of records) if ((parents.has(record.ppid) || groups.has(record.group)) && owned.get(record.pid)?.start !== record.start) {
+      owned.set(record.pid, record); parents.add(record.pid); changed = true;
+    }
+  } while (changed);
+}
+function signalOwned(signal) {
+  for (const record of [...owned.values()].reverse()) if (alive(record)) {
+    try {process.kill(record.pid, signal);} catch (error) {if (error.code !== 'ESRCH') throw error;}
+  }
+}
+async function joinOwned() {
+  rememberOwned(); signalOwned('SIGTERM');
+  for (let tick = 0; tick < 20 && [...owned.values()].some(alive); tick++) {await delay(100); rememberOwned(); signalOwned('SIGTERM');}
+  signalOwned('SIGKILL');
+  for (let tick = 0; tick < 20 && [...owned.values()].some(alive); tick++) {await delay(100); rememberOwned(); signalOwned('SIGKILL');}
+  return [...owned.values()].filter(alive).map(record => record.pid);
+}
+const ownershipTimer = setInterval(rememberOwned, 100);
 const stop = () => {
   stopped = true;
+  // Snapshot before terminating Python, while ancestry is still observable.
+  rememberOwned(); signalOwned('SIGTERM');
   if (container) {try {execFileSync('docker', ['stop', '--time', '10', container], {stdio: 'ignore', timeout: 15000});} catch {}}
-  if (child?.exitCode === null) child.kill('SIGTERM');
 };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
 const run = (command, args, options = {}) => new Promise((done, reject) => {
   if (stopped) return reject(new Error('Runner interrupted.'));
-  child = spawn(command, args, {cwd: plugin, stdio: 'inherit', ...options});
+  child = spawn(command, args, {cwd: plugin, stdio: 'inherit', ...options, detached: true});
+  const record = child.pid && processRecord(child.pid);
+  if (record) owned.set(record.pid, record);
+  rememberOwned();
   child.once('error', reject);
   child.once('close', (code, signal) => done({code, signal}));
 });
@@ -83,13 +125,16 @@ try {
 } catch (error) {failure ??= error.message; console.error(failure);}
 finally {
   clearInterval(timer);
+  const remainingPIDs = await joinOwned();
+  clearInterval(ownershipTimer);
+  if (remainingPIDs.length) failure = `Cleanup could not stop PIDs ${remainingPIDs.join(', ')}.`;
   let remainingContainer = false;
   if (container) {
     try {execFileSync('docker', ['rm', '-f', container], {stdio: 'ignore', timeout: 15000});} catch {}
     try {remainingContainer = !!execFileSync('docker', ['ps', '-aq', '--filter', `name=^/${container}$`], {encoding: 'utf8'}).trim();} catch {remainingContainer = true;}
   }
   if (remainingContainer) failure = `Cleanup could not remove ${container}.`;
-  if (scratch && !remainingContainer) rmSync(scratch, {recursive: true, force: true});
+  if (scratch && !remainingContainer && !remainingPIDs.length) rmSync(scratch, {recursive: true, force: true});
   if (floorFailure || failure) {
     code = 2;
     const manifest = join(output, 'merged/manifest.json');
@@ -98,7 +143,7 @@ finally {
     mkdirSync(dirname(manifest), {recursive: true}); writeFileSync(manifest, JSON.stringify(summary, null, 2));
     console.error(`Browser suite setup-failure: ${summary.setupFailure}; no verdict.`);
   }
-  writeFileSync(join(output, 'container-run.json'), JSON.stringify({head, suite, imageID, command, code, failure, floorFailure, stopped, resources: samples, cleanup: {remainingContainer, scratchRetained: remainingContainer ? scratch : null}}, null, 2));
+  writeFileSync(join(output, 'container-run.json'), JSON.stringify({head, suite, imageID, command, code, failure, floorFailure, stopped, resources: samples, cleanup: {remainingContainer, remainingPIDs, scratchRetained: remainingContainer || remainingPIDs.length ? scratch : null}}, null, 2));
   process.off('SIGINT', stop); process.off('SIGTERM', stop);
 }
 process.exitCode = code;

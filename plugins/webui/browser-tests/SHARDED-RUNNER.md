@@ -1,6 +1,6 @@
 # Sharded browser runner
 
-Changelog: 2026-11-06 — commit the launch/build/setup paths, add the AT-296 memory gate and result-detail selection; restore SHARDS as in-flight work.
+Changelog: 2026-11-06 — join PID/start-time-checked host preparation descendants before scratch cleanup (Rex P2-1); commit the launch/build/setup paths, add the AT-296 memory gate and result-detail selection; restore SHARDS as in-flight work.
 
 Run `npm run test:browser` or `npm run test:browser:catalog` from `plugins/webui`. Prerequisites are Node/npm dependencies from the lockfile, Python 3, Go, Docker and the locally available `mcr.microsoft.com/playwright:v<installed-playwright-version>-noble` image. The launcher records and runs the resolved image ID. All browser engines use that image, including WebKit. No source overlay is required.
 
