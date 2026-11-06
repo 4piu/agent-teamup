@@ -1,6 +1,8 @@
 # Catalog baseline mapping
 
-Changelog: 2026-11-06 — AT-297 classifies and retakes eight dark catalog references on the pinned container route, with settled summaries and deterministic Access countdown.
+Changelog: 2026-11-06 — AT-297 part2 classifies72 further dark keys, preserves worker-limit scene coverage through the current report, and retakes from candidate actuals.
+
+2026-11-06 — AT-297 classifies and retakes eight dark catalog references on the pinned container route, with settled summaries and deterministic Access countdown.
 
 All scenes and the 1% screenshot tolerance remain unchanged. Retakes use the stable actual PNG emitted by the unchanged screenshot assertion, rather than the earlier pre-detector preview shot. Reference rendering uses the runner's pinned Playwright container for both viewports. Exact-base investigation established all eight differences already at product base2afeaf92 on that route; room-global expected/actual/diff images equal current-main control. No interval page regression was found. The worker1 avatar artwork is pixel-identical in the three desktop pairs; only its vertical position moved with layout.
 
@@ -18,5 +20,89 @@ The old references predate the unread-summary reader. MB-7 now uses the full sum
 | phone-390 / dialog-new-channel | **Page rule:** P-8 focuses header Close. Focus capture observes Close inside the open dialog, :focus-visible=false, after pointer activation; the old Name ring is stale. A focused-Close assertion protects the rule. **Route:** typography and field/button extents/positions. |
 
 Source classification: aaded838 introduced the required summary source after the65c5b3c6 golden era; d75544dc introduced the required storage read. Source-derived distinctions were checked against retained base/current traces and screenshots. Generated-PNG length is observed; no unverified compression-library version cause is asserted.
+
+
+## Part2: 72 additional keys
+
+Alice’s expanded AT-297 ruling classifies each old reference against exact-main control. The candidate’s72 screenshot-only failures are the same72 on main; no candidate-only failing key. All72 expected/actual/diff pairs were reviewed by eye:20 rendering-only,52 content. No pair exceeds10% (maximum6.85%). Every rendering-only key is listed as **route** below; source-backed content includes its rule or tester setup disposition. Scenes and1% tolerance are unchanged; no case is dropped.
+
+References use the stable screenshot-assertion actuals from exact34da328f with settled summaries/clock, not the frozen-clock main-control actuals. Seventy actuals carry from that full catalog. The two member-card-worker actuals are fresh after the L-15 setup correction: this scene’s existing runtime.limits windows (five_hour42%,weekly71%, same identities/reset/observation metadata) are supplied through worker.limits in both snapshot/live members before connection. Managed bars read that report. Permanent visible meter assertions protect42%/71% in both themes/viewports. No empty-card reference was accepted. The correction is scoped to this scene so the other fixtures and surfaces stay as captured.
+
+Additional source classification: R-52/R-42 explain the busy worker’s Change model action and its ordinary model icon; identical3964 emoji codepoint/name pairs, source blobs and category order establish font-route artwork/tofu differences. No exact font-version cause is claimed. L-15 establishes the fixture omission rather than a product defect. Other content follows MB-7/8/8a, CO-18, P-8 and the part1 setup proofs. Retained external evidence: logs/AT297/classification-72/{sheet.html,sheet.json,classification.md}, uma-source/additional-content.md, part2/{retake-manifest.json,limits-before,limits-after}. Manifest old/new hashes bind every reference to its stable assertion actual. Independent review must sample≥10 route pairs and every pair>10% (none here).
+
+| Dark key | Per-key disposition |
+|---|---|
+| desktop-1440 / room-long-channel | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same long-channel message/divider/Seen receipt; composer wrapping and channel-name clipping follow route width. |
+| desktop-1440 / room-for-you | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same For you message list and timestamps; route wrapping/clipping. |
+| desktop-1440 / room-mentions | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same mention identity, text and timestamp; route wrapping. |
+| desktop-1440 / room-questions | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same Needs your answer 1 / Answered tabs and question batch; tab row fits beside heading after width change. |
+| desktop-1440 / question-detail | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same two questions/options, empty inputs and Submit answers; route geometry. |
+| desktop-1440 / room-long-message | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8); same long-message text and Show more clamp. |
+| desktop-1440 / room-urgent-and-low | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8); attachment 36.2→36.3 KB (CO-18); same priority/reaction/receipt content. |
+| desktop-1440 / room-receipts-popover | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8); same eight receipt members/statuses; route wrapping. |
+| desktop-1440 / room-message-actions | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8); attachment 36.2→36.3 KB (CO-18); same action icons. |
+| desktop-1440 / emoji-picker | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8). Emoji artwork/fallback boxes are route rendering: all3964 codepoint/name pairs and categories agree across host/main traces; literal U+1FAE0/U+1FAEB unchanged. |
+| desktop-1440 / reaction-detail | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8); same thumbs-up, two members and Close; route position. |
+| desktop-1440 / room-eight-recipients | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8); same eight recipients/priority/reactions; ordinary footer clipping (W5-2). |
+| desktop-1440 / composer-urgent | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8); same Urgent composer and question batch; preceding Seen footer exposed by route clipping (W5-2). |
+| desktop-1440 / recipient-picker | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same 13 recipients and search focus; truncation follows route width. |
+| desktop-1440 / search-results | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same dashboard query, one result and one attachment; ordinary footer/background clipping follows route. |
+| desktop-1440 / roster | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8); same roster members; preceding Seen footer exposed by route (W5-2). |
+| desktop-1440 / member-card-worker | **content** — Visible sidebar unread counts differ under MB-7. L-15 moved managed limits to worker.limits. Old fixture leaves that empty while runtime.limits retains42%/71%. Scene-only setup now supplies the same two windows through worker.limits in snapshot/live. Both meters42/71 pass in desktop/phone, dark/light; corrected stable assertion actual replaces empty-card actual. |
+| desktop-1440 / member-card-historical | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same historical member, last-seen/observed time and Delivery Active; route wrapping. |
+| desktop-1440 / member-card-human-long | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same long human name and Online/Busy status; route wrapping. |
+| desktop-1440 / settings-general | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same settings values and fields; route position/clipping. |
+| desktop-1440 / settings-access | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Main countdown 9:57 versus expected 9:58; candidate uses proved post-settlement deterministic 9:58 capture (setup-proof.md). Same trusted-browser values. |
+| desktop-1440 / settings-attachments | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Total and row 36.2→36.3 KB from actual generated payload (CO-18); same file identity. |
+| desktop-1440 / settings-plugins | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same plugin states/actions; route layout. |
+| desktop-1440 / settings-diagnostics | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Main adds This no longer exists alert from missing nominal storage fixture 404 (§18.4); candidate healthy schema-shaped fixture removes it (setup-proof.md). |
+| desktop-1440 / member-menu | **content** — Visible sidebar unread counts differ under MB-7. R-52/R-42: retained trace shows running/busy worker, matching host, opencode-service change_model:true. Change model is required; accompanying model chip-outline/pins icon is its ordinary icon (not a separate gear capability). Old reference is stale. |
+| desktop-1440 / human-status-popover | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same Available/Busy/Away options and 10-minute idle setting; route position. |
+| desktop-1440 / dialog-remove-worker | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same removal copy, Conversation Keep selection and buttons; route layout. |
+| desktop-1440 / dialog-dismiss-member | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same removal/history copy and buttons; route layout. |
+| desktop-1440 / dialog-change-model | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same model selection, focused select and idle state; route width. |
+| desktop-1440 / dialog-add-agent | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same template/app/model/effort/auto-compact/folder and empty fields; Description becomes visible through route clipping. |
+| desktop-1440 / dialog-add-existing | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same template/conversation/auto-compact and empty fields; route clipping. |
+| desktop-1440 / dialog-channel-details | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Attachment total/row 36.2→36.3 KB (CO-18); same channel/instruction/revision/update text. |
+| desktop-1440 / dialog-archive-channel | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same channel, archive warning and membership list; route wrapping/clipping. |
+| desktop-1440 / dialog-delete-channel | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same channel, deletion warning and membership list; route wrapping/clipping. |
+| desktop-1440 / dialog-restart-confirmation | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Same working worker, not-connected count 1, restart copy and buttons; route layout. |
+| desktop-1440 / state-disconnected | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Captured unread bar 3→15 (MB-8); same reconnecting alert/offline state; route clipping. |
+| desktop-1440 / dialog-new-channel | **content** — Visible sidebar unread counts differ (MB-7 full summary: global 15 and webui 2 versus old bounded-inbox badges). Old Name focus ring absent; current header Close is visible and initially focused without focus-visible ring (P-8; original-eight focus proof). Same form fields. |
+| phone-390 / room-global | **content** — Captured unread bar 3→15 (MB-8); same question batch/options/receipts; route wrapping. |
+| phone-390 / room-long-channel | **route** — Same channel title, question badge 1, divider, first message and Seen receipt; route wrapping/clipping only. |
+| phone-390 / room-for-you | **route** — Same For you text/list/timestamps and attachment label; route wrapping/clipping only. |
+| phone-390 / room-mentions | **route** — Same mention identity/text/time; route wrapping only. |
+| phone-390 / room-questions | **route** — Same Needs your answer 1 / Answered and question batch; route layout only. |
+| phone-390 / question-detail | **route** — Same questions/options/empty fields and Submit answers; route glyph/geometry only. |
+| phone-390 / room-long-message | **content** — Captured unread bar 3→15 (MB-8); same clamped text/Show more; route layout. |
+| phone-390 / room-urgent-and-low | **content** — Captured unread bar 3→15 (MB-8); same Urgent/Low, reactions 2/1 and receipt content. |
+| phone-390 / room-receipts-popover | **content** — Captured unread bar 3→15 (MB-8) behind popover; same eight members/statuses; route wrapping. |
+| phone-390 / room-message-actions | **content** — Captured unread bar 3→15 (MB-8); same Reply/Reply all/Add reaction/Copy text actions/icons. |
+| phone-390 / emoji-picker | **content** — Captured unread bar 3→15 (MB-8). Emoji artwork/fallback boxes are route font rendering:3964 identical codepoint/name pairs, unchanged category; no replacement character supplied. |
+| phone-390 / reaction-detail | **content** — Captured unread bar 3→15 (MB-8); same thumbs-up/two members/Close. |
+| phone-390 / room-eight-recipients | **content** — Captured unread bar 3→15 (MB-8); same recipient identities/priority/reactions; route truncation. |
+| phone-390 / composer-urgent | **content** — Captured unread bar 3→15 (MB-8); same Urgent composer and question batch. |
+| phone-390 / recipient-picker | **route** — Same 13 recipients, search focus and member identities; route truncation only; unread badges/bar covered. |
+| phone-390 / search-results | **route** — Same dashboard query, one result/attachment and timestamp; route height exposes ordinary background text only. |
+| phone-390 / roster | **route** — Same roster members/status/task text and avatar artwork; route wrapping/clipping only. |
+| phone-390 / member-card-worker | **content** — L-15 moved managed limits to worker.limits. Old fixture leaves that empty while runtime.limits retains42%/71%. Scene-only setup now supplies the same two windows through worker.limits in snapshot/live. Both meters42/71 pass in desktop/phone, dark/light; corrected stable assertion actual replaces empty-card actual. |
+| phone-390 / member-card-historical | **route** — Same historical member/time/activity/delivery fields; route sheet height only. |
+| phone-390 / member-card-human-long | **route** — Same long human name and Online/Busy; route wrapping/sheet height only. |
+| phone-390 / settings-general | **route** — Same settings values; lower field and clipped tab labels exposed by route geometry only. |
+| phone-390 / settings-attachments | **content** — Total and row 36.2→36.3 KB (CO-18); same file/count/time; route typography. |
+| phone-390 / settings-plugins | **route** — Same plugin states/actions; clipped tab labels follow route width only. |
+| phone-390 / member-menu | **content** — R-52/R-42: retained trace shows running/busy worker, matching host, opencode-service change_model:true. Change model is required; accompanying model chip-outline/pins icon is its ordinary icon (not a separate gear capability). Old reference is stale. |
+| phone-390 / human-status-popover | **content** — Sidebar global badge 2→15 and new webui 2 (MB-7); same status options/idle setting. |
+| phone-390 / dialog-remove-worker | **route** — Same worker-removal copy, Conversation Keep and buttons; same background roster; route wrapping only. |
+| phone-390 / dialog-dismiss-member | **route** — Same member-removal/history copy/buttons and background roster; route geometry only. |
+| phone-390 / dialog-change-model | **route** — Same model selection/focus and change-model copy; title fits after route width change. |
+| phone-390 / dialog-add-agent | **route** — Same template/app/model/effort/auto-compact/folder and empty inputs; Description label exposed by route clipping only. |
+| phone-390 / dialog-add-existing | **route** — Same template/conversation/auto-compact/empty fields; sheet position/clipping only. |
+| phone-390 / dialog-channel-details | **content** — Attachment total/row 36.2→36.3 KB (CO-18); same channel/instruction/revision/update content. |
+| phone-390 / dialog-archive-channel | **route** — Same archive warning/channel/membership list; route wrapping and clipping only. |
+| phone-390 / dialog-delete-channel | **route** — Same delete warning/channel/membership list; route wrapping and clipping only. |
+| phone-390 / dialog-restart-confirmation | **route** — Same restart copy/working worker/not-connected count 1/plugin state; route wrapping only. |
+| phone-390 / state-disconnected | **content** — Captured unread bar 3→15 (MB-8); same reconnecting alert/offline composer state; route wrapping. |
 
 Cleanup: no runtime artifacts belong in this mapping. Run evidence is retained outside the repository until installation smoke; the delivery PM owns landing and final worktree cleanup.

@@ -198,6 +198,16 @@ const settleScroll = (page: Page) => page.evaluate(() => new Promise<void>((reso
 const safe = (value: string) => value.replace(/[^a-z0-9-]+/gi, "-");
 for (const surface of surfaces) for (const theme of themes) {
   test(`${surface.id} ${theme}`, async ({page}, info: TestInfo) => {
+    if (surface.id === "member-card-worker") {
+      // L-15 moved managed usage facts to worker.limits. Preserve this scene's
+      // two existing windows rather than taking a reference of missing bars.
+      const room = await (await page.request.get(`${mock}/test/snapshot`)).json();
+      for (const list of [room.members, room.live.members]) {
+        const member = list.find((m:{id:string}) => m.id === "mem_worker1");
+        member.worker.limits = member.runtime.limits;
+      }
+      await page.request.post(`${mock}/test/snapshot`, {data:room});
+    }
     const settleMailbox = watchCatalogMailbox(page);
     await openPaired(page);
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
@@ -212,6 +222,12 @@ for (const surface of surfaces) for (const theme of themes) {
       });
     });
     await surface.open(page);
+    if (surface.id === "member-card-worker") {
+      // L-15: this scene shows the same two usage windows through worker.limits.
+      const profile = page.locator(".member-card, .member-sheet");
+      await expect(profile.getByRole("meter", {name: "5-hour limit", exact: true})).toHaveAttribute("aria-valuenow", "42");
+      await expect(profile.getByRole("meter", {name: "Weekly limit", exact: true})).toHaveAttribute("aria-valuenow", "71");
+    }
     await settleSeen(page);
     await settleMailbox(info);
     await page.waitForTimeout(250);
