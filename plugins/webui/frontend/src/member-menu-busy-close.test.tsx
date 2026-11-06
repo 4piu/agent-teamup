@@ -14,7 +14,7 @@ vi.mock("./worker-ui", async importOriginal => ({
     <button type="button" onClick={() => onModel("second")}>Choose second</button>,
 }));
 
-it.each([false, true])("M-7 busy submission closes on admission (opened busy=%s)", async openedBusy => {
+it.each([false, true])("busy submission closes on admission (opened busy=%s)", async openedBusy => {
   const pending = {command_id: "change", member_id: "mem_a", kind: "change_model", args: {model: "second", effort: null}, state: "pending", result_text: null, created_at: "2026-11-06T04:00:00Z", finished_at: null, sender: {kind: "operator", member_id: null}} as WorkerCommand;
   const fetchJSON = vi.fn().mockResolvedValue(pending);
   const controller = new RoomController({fetchJSON, later: () => 1, cancelLater: () => {}} as unknown as RoomTransport);
