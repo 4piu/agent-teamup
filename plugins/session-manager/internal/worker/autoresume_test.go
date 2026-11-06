@@ -496,3 +496,31 @@ func TestLimitedTryNowFinishesBeforeRetryAndStop(t *testing.T) {
 		t.Fatal(app.notes)
 	}
 }
+
+func TestTurnTraceNotePreservesLifecycle(t *testing.T) {
+	for _, kind := range []adapter.EventKind{adapter.Idle, adapter.Limited} {
+		for _, note := range []string{"", "conversation file: permission denied"} {
+			t.Run(fmt.Sprintf("kind=%d/note=%t", kind, note != ""), func(t *testing.T) {
+				var traces []string
+				a, _, _, _, _ := autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
+					o.TraceNote = func(requestID, text string) { traces = append(traces, requestID+":"+text) }
+				})
+				v := mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: kind, RequestID: "request", TraceNote: note}})
+				if note == "" {
+					if len(traces) != 0 {
+						t.Fatalf("empty note traced: %v", traces)
+					}
+				} else if len(traces) != 1 || traces[0] != "request:"+note {
+					t.Fatalf("trace = %v, want request diagnostic", traces)
+				}
+				if kind == adapter.Idle {
+					if v.Worker.State != "running" || value(v.Worker.SubState) != "idle" || v.Worker.Reason != nil || v.Worker.RecoveringSinceUS != nil {
+						t.Fatalf("Idle diagnostic changed lifecycle: %+v", v.Worker)
+					}
+				} else if v.Worker.State != "limited" {
+					t.Fatalf("Limited diagnostic changed lifecycle: %+v", v.Worker)
+				}
+			})
+		}
+	}
+}

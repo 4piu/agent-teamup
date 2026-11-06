@@ -26,6 +26,7 @@ type ActorOptions struct {
 	RecoveryWarning    func() time.Duration
 	LimitRetryInterval func() time.Duration
 	TraceLimited       func(string, []json.RawMessage)
+	TraceNote          func(requestID, note string)
 	AppName            string
 	CapabilityRefusal  func(string) string
 	StartApp           func(context.Context, WorkerRecord) (string, error)
@@ -830,6 +831,9 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 // stopLiveProcess distinguishes connector loss from a process that already
 // exited, while preserving the existing pre-join/operation/recovery rows.
 func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLiveProcess bool) error {
+	if (e.Kind == adapter.Idle || e.Kind == adapter.Limited) && e.TraceNote != "" && a.options.TraceNote != nil {
+		a.options.TraceNote(e.RequestID, e.TraceNote)
+	}
 	if e.Kind == adapter.Limits {
 		a.limits = limitWindows(e.Windows)
 		a.report(ctx)

@@ -151,3 +151,17 @@ func (t *deliveryTrace) limited(member, request string, frames []json.RawMessage
 		}
 	}
 }
+
+// turnNote records a diagnostic independently of the turn's lifecycle outcome.
+func (t *deliveryTrace) turnNote(member, request, note string) {
+	if note == "" {
+		return
+	}
+	raw, err := json.Marshal(struct {
+		Request string `json:"request_id"`
+		Note    string `json:"note"`
+	}{request, note})
+	if err == nil {
+		t.line(member, "turn_note %s", raw)
+	}
+}

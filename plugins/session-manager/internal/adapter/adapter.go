@@ -56,6 +56,9 @@ const (
 )
 
 type Event struct {
+	// TraceNote on Idle or Limited describes how the turn was judged; the host
+	// traces it with worker/request identity without changing lifecycle behavior.
+	TraceNote string
 	Kind      EventKind
 	Err       error
 	RequestID string
