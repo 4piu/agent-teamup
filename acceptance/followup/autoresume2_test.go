@@ -204,6 +204,7 @@ func a2CodexRoom(t *testing.T, retryMs int) (*p62Room, *a2Provider) {
 	defer func() { p62RoomHook = nil }()
 	r := newP62Room(t)
 	a2QuickMail(t, r)
+	a2Beat(t, r)
 	return r, provider
 }
 
@@ -264,7 +265,27 @@ func a2OpenCodeRoom(t *testing.T, retryMs int) (*hostfixOC, *a2Provider) {
 	defer func() { p62RoomHook = nil }()
 	base := newP62Room(t)
 	a2QuickMail(t, base)
+	a2Beat(t, base)
 	return &hostfixOC{p62Room: base, wrapper: wrapper}, provider
+}
+
+// a2Beat renews the owner's and the sender's sessions (90 s lease) while a long wait runs.
+func a2Beat(t *testing.T, r *p62Room) {
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(20 * time.Second):
+				_ = r.f.heartbeat(r.owner)
+				_ = r.f.heartbeat(r.person)
+			}
+		}
+	}()
+	t.Cleanup(func() { close(done); <-stopped })
 }
 
 // a2QuickMail sets the normal mail delay short, as the other real-app cases do.
@@ -751,6 +772,15 @@ func a2OpenCodeRefusal(t *testing.T, kind string) {
 		}
 		return false
 	}, "the note reaching the app after the reset")
+	// The mail follows the note in the same turn or the next one (the worker may show idle between).
+	r.f.waitFor(90*time.Second, func() bool {
+		for _, q := range provider.after(resumeAt.Add(-time.Second)) {
+			if !q.Refused && strings.Contains(q.Body, mark) {
+				return true
+			}
+		}
+		return false
+	}, "the held mail reaching the app after the note")
 	r.waitIdle(m, 90*time.Second)
 	// The note first; the held mail follows it, in that turn or a later one.
 	var noteAt, mailAt = -1, -1
