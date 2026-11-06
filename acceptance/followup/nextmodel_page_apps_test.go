@@ -3,6 +3,9 @@
 package followup
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +13,10 @@ import (
 
 func nmPageApp(t *testing.T, r *p62Room, p *nmProvider, member, name, oldModel, oldEffort, model string, effort any, oldUpstream, newUpstream, viewport string) {
 	t.Helper()
+	t.Cleanup(func() {
+		raw, _ := json.MarshalIndent(p.requests(), "", "  ")
+		_ = os.WriteFile(filepath.Join(r.f.root, "nm-page-provider-requests.json"), raw, 0600)
+	})
 	nmQuickMail(t, r)
 	p.arm("nextmodel page hold")
 	before := len(p.requests())
@@ -24,17 +31,26 @@ func nmPageApp(t *testing.T, r *p62Room, p *nmProvider, member, name, oldModel, 
 	if r.command(member, c).State != "pending" {
 		t.Fatal("held change no longer pending")
 	}
-	if n := len(p.requests()) - before; n != 1 {
-		t.Fatalf("change woke app: %d requests", n)
+	// OpenCode can issue a second request for this same held turn (its title).
+	// Every held-turn request must still use the old model.
+	for _, q := range p.requests()[before:] {
+		if q.Model != oldUpstream {
+			t.Fatalf("held-turn request changed model before release: %+v", q)
+		}
 	}
 	checkFirstIdle := nmAuditIdle(t, r.f, member, model, effort)
+	letAt := time.Now()
 	p.let()
 	signal("released")
 	wait("applied")
 	checkFirstIdle()
 	nmPageCompletion(t, r.f, r.owner, member, c)
-	if n := len(p.requests()) - before; n != 1 {
-		t.Fatalf("change started its own turn: %d requests", n)
+	// Match the native journey oracle: a wake would request inference after
+	// release, before the next addressed message. Pre-release title work is not a turn.
+	for _, q := range p.requests()[before:] {
+		if time.UnixMilli(q.AtMs).After(letAt) {
+			t.Fatalf("change started its own turn after release: %+v", q)
+		}
 	}
 	after := len(p.requests())
 	r.f.post(r.person, r.channel, member, "nextmodel page plain", nil)
