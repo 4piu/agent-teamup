@@ -114,6 +114,8 @@ type Notification struct {
 	Sequence uint64
 	Method   string
 	Params   json.RawMessage
+	// Raw is the whole message as the app server sent it, envelope included.
+	Raw json.RawMessage
 }
 
 // ModelOption is one bounded, validated choice from the live Codex account's

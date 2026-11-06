@@ -700,7 +700,7 @@ func (c *Controller) readLoop() {
 		c.observeRuntime(header.Method, header.Params, receivedAt)
 		c.mu.Lock()
 		c.notificationSequence++
-		notification := Notification{Sequence: c.notificationSequence, Method: header.Method, Params: append(json.RawMessage(nil), header.Params...)}
+		notification := Notification{Sequence: c.notificationSequence, Method: header.Method, Params: append(json.RawMessage(nil), header.Params...), Raw: append(json.RawMessage(nil), line...)}
 		if len(c.notificationHistory) == maximumNotifications {
 			copy(c.notificationHistory, c.notificationHistory[1:])
 			c.notificationHistory[maximumNotifications-1] = notification

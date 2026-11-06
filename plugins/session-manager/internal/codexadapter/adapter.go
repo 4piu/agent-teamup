@@ -500,12 +500,16 @@ type turnTrace struct {
 
 func (t *turnTrace) reset() { t.frames, t.size = nil, 0 }
 func (t *turnTrace) add(n codex.Notification) {
-	frame, err := json.Marshal(struct {
-		Method string          `json:"method"`
-		Params json.RawMessage `json:"params"`
-	}{n.Method, n.Params})
-	if err != nil {
-		return
+	frame := n.Raw
+	if len(frame) == 0 {
+		var err error
+		frame, err = json.Marshal(struct {
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}{n.Method, n.Params})
+		if err != nil {
+			return
+		}
 	}
 	t.frames = append(t.frames, frame)
 	t.size += len(frame)
