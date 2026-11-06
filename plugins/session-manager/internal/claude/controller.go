@@ -198,6 +198,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		stderr:  &boundedBuffer{limit: maximumStderr},
 		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, transcript: options.Transcript, turn: newTurnRecord(),
 	}
+	c.baselineTranscript()
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -679,9 +680,6 @@ func (c *Controller) readLoop(reader io.Reader) {
 			c.violate(err)
 			return
 		}
-		if event.Type == "system" && event.Subtype == "init" {
-			c.markTranscript()
-		}
 		if event.Type == "result" {
 			turn := c.endTurn(event)
 			found, reset := c.turnLimit(turn)
@@ -748,23 +746,17 @@ func (c *Controller) turnLimit(turn endedTurn) (bool, time.Time) {
 	return scan.found, scan.reset
 }
 
-// markTranscript fixes the first boundary when the app first says init: what
-// the transcript holds then is older than every turn of this process.
-func (c *Controller) markTranscript() {
+// baselineTranscript fixes the first boundary: what the transcript holds
+// before the app has run is older than every turn of this process. Launch
+// calls it before it starts the app, so no turn of the app, whether a prompt
+// Teamup lands or one the app starts itself, can write a record first.
+func (c *Controller) baselineTranscript() {
 	if c.transcript == nil {
 		return
 	}
-	c.mu.Lock()
-	known, id := c.turn.offsetKnown, c.sessionID
-	c.mu.Unlock()
-	if known {
-		return
-	}
-	if scan := scanTranscript(c.transcript(id), math.MaxInt64); scan.ok {
+	if scan := scanTranscript(c.transcript(c.sessionID), math.MaxInt64); scan.ok {
 		c.mu.Lock()
-		if !c.turn.offsetKnown {
-			c.turn.offset, c.turn.offsetKnown = scan.boundary, true
-		}
+		c.turn.offset, c.turn.offsetKnown = scan.boundary, true
 		c.mu.Unlock()
 	}
 }
