@@ -38,14 +38,16 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 	if index < 0 {
 		if len(op.Steps) == len(steps) {
 			var result json.RawMessage
+			var text string
 			if op.Kind == "remove" {
+				text = a.removeResultText()
 				conversation := map[string]string{"keep": "kept", "archive": "archived", "delete": "deleted"}[a.removeOption()]
 				result, _ = json.Marshal(struct {
 					Type         string `json:"type"`
 					Conversation string `json:"conversation"`
 				}{"remove", conversation})
 			}
-			if err := a.complete(ctx, "done", "", result, op.Kind == "remove"); err != nil {
+			if err := a.complete(ctx, "done", text, result, op.Kind == "remove"); err != nil {
 				return false, err
 			}
 			if limitedStart {
@@ -274,6 +276,10 @@ func (a *Actor) remoteStep(ctx context.Context, index int) (bool, error) {
 }
 func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 	op := a.operation
+	if a.dismissalPending() {
+		a.waitingConnect = true
+		return true, nil
+	}
 	if op.Kind == "remove" {
 		text := a.failureText(err)
 		raw, _ := json.Marshal(struct {

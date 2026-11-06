@@ -197,6 +197,9 @@ func TestDismissWorkerA3StartupChecksEveryWorker(t *testing.T) {
 	if err = h.Connect(ctx, teamup.HostCapabilityReport{}); err != nil {
 		t.Fatal(err)
 	}
+	if err = h.Startup(ctx, "server_start", "off", 0); err != nil {
+		t.Fatal(err)
+	}
 	room.countMu.Lock()
 	counts := room.counts
 	room.countMu.Unlock()
@@ -215,5 +218,98 @@ func TestDismissWorkerA3StartupChecksEveryWorker(t *testing.T) {
 	apps["kept"].mu.Unlock()
 	if stops != 0 {
 		t.Errorf("remaining worker stopped %d times", stops)
+	}
+}
+
+func TestDismissWorkerCleanupSurvivesHostRestart(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openActorStore(t)
+	w := sampleWorker()
+	w.State = "running"
+	w.RunSwitch = "run"
+	w.SubState = stringPtr("idle")
+	w.LaunchNonce = stringPtr("nonce")
+	if err := s.save(ctx, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	room := &dismissRoom{dismissed: w.MemberID}
+	app := &dismissApp{id: w.Adapter, options: []string{"keep"}}
+	app.err = errors.New("stop failed")
+	var logs []string
+	options := ActorOptions{AppName: "Claude Code", Log: func(s string) { logs = append(logs, s) }}
+	a, err := NewActor(ctx, s, w.MemberID, app, room, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustEvent(t, a, ActorEvent{Connected: true})
+	a.Close()
+	nextApp := &dismissApp{id: w.Adapter, options: []string{"keep"}}
+	a, err = NewActor(ctx, s, w.MemberID, nextApp, room, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	mustEvent(t, a, ActorEvent{Startup: &Startup{Purpose: "server_start", RestartPolicy: "on"}})
+	mustEvent(t, a, ActorEvent{Heartbeat: true})
+	nextApp.mu.Lock()
+	stops := nextApp.stops
+	nextApp.mu.Unlock()
+	if stops != 0 {
+		t.Errorf("retried before connect: %d", stops)
+	}
+	mustEvent(t, a, ActorEvent{Connected: true})
+	mustEvent(t, a, ActorEvent{Startup: &Startup{Purpose: "server_start", RestartPolicy: "on"}})
+	if _, err = s.loadWorker(ctx, w.MemberID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("row survived restart cleanup: %v", err)
+	}
+	if !reflect.DeepEqual(logs, []string{"Worker member removed: the room no longer has this member."}) {
+		t.Errorf("logs=%q", logs)
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if len(room.results) != 0 {
+		t.Errorf("unsolicited results: %v", room.results)
+	}
+}
+
+// A pending stop can fail during restart resolution. It must not prevent the
+// first membership check, or a dismissed worker could remain stuck forever.
+func TestDismissWorkerStartupReportsBeforeFailedResume(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openActorStore(t)
+	w := sampleWorker()
+	w.State = "running"
+	w.RunSwitch = "run"
+	w.SubState = stringPtr("idle")
+	op := operationRecord{MemberID: w.MemberID, CommandID: "cmd_interrupted_stop", Kind: "stop", Args: []byte(`{}`), Snapshot: []byte(`{}`), Phase: "forward", Commit: roomCommit{State: "committed"}, Steps: []journalStep{{Step: "stop_app", Status: "pending"}}}
+	if err := s.save(ctx, &w, &op); err != nil {
+		t.Fatal(err)
+	}
+	room := &dismissRoom{dismissed: w.MemberID}
+	app := &dismissApp{id: w.Adapter, options: []string{"keep"}}
+	app.err = errors.New("stop failed")
+	a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "Claude Code"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	_, _ = a.Handle(ctx, ActorEvent{Connected: true})
+	room.countMu.Lock()
+	reports := room.counts[w.MemberID]
+	room.countMu.Unlock()
+	if reports != 1 {
+		t.Fatalf("membership reports=%d, want 1 even if resume fails", reports)
+	}
+	app.mu.Lock()
+	app.err = nil
+	app.mu.Unlock()
+	mustEvent(t, a, ActorEvent{Connected: true})
+	if _, err = s.loadWorker(ctx, w.MemberID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("worker survived interrupted operation: %v", err)
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if len(room.results) != 0 {
+		t.Errorf("unsolicited results: %v", room.results)
 	}
 }

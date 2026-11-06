@@ -280,6 +280,10 @@ func (h *Host) Heartbeat(ctx context.Context) error {
 
 func (h *Host) Startup(ctx context.Context, purpose, policy string, serverStartedAtUS int64) error {
 	for _, id := range h.bootMembers {
+		// Connect may already have retired a dismissed worker.
+		if h.actors[id] == nil {
+			continue
+		}
 		if err := h.Event(ctx, id, ActorEvent{Startup: &Startup{Purpose: purpose, RestartPolicy: policy, ServerStartedAtUS: serverStartedAtUS}}); err != nil {
 			return err
 		}

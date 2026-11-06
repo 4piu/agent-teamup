@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -429,6 +430,40 @@ func (a *Actor) run(ctx context.Context) {
 	}
 }
 func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
+	if a.reportRemoved && a.worker.State == "removed" && a.operation == nil {
+		return nil
+	}
+	// A room dismissal owns the actor from discovery until cleanup completes.
+	// Its durable remove journal also prevents startup/recovery from relaunching it.
+	if a.dismissalPending() {
+		a.reportRemoved = true
+		if !e.Connected {
+			return nil
+		}
+		return a.advanceDismissal(ctx)
+	}
+	// Check membership before resuming an interrupted native operation. A
+	// failed resume must not prevent the startup report for this worker.
+	if e.Connected {
+		a.report(ctx)
+		if a.reportRemoved && a.worker.State != "removed" {
+			if err := a.beginDismissal(ctx); err != nil {
+				return err
+			}
+			return a.advanceDismissal(ctx)
+		}
+	}
+	err := a.handleEvent(ctx, e)
+	if a.reportRemoved && a.worker.State != "removed" {
+		if cleanupErr := a.beginDismissal(ctx); cleanupErr != nil {
+			return errors.Join(err, cleanupErr)
+		}
+		return errors.Join(err, a.advanceDismissal(ctx))
+	}
+	return err
+}
+
+func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 	if e.accountFree != nil {
 		a.accountFree = e.accountFree
 	}
@@ -628,7 +663,6 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		if err := a.reportOutcomes(ctx); err != nil {
 			return err
 		}
-		a.report(ctx)
 	} else if e.Heartbeat {
 		if a.reportPending {
 			a.report(ctx)
@@ -636,6 +670,9 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		if err := a.reportOutcomes(ctx); err != nil {
 			return err
 		}
+	}
+	if a.reportRemoved {
+		return nil
 	}
 	if e.RecoveryTick && a.worker.RunSwitch == "run" && a.worker.State == "recovering" && (a.operation == nil || a.resumeAfterJoin) {
 		nonce, err := a.startApp(ctx, cloneWorker(a.worker))
@@ -664,6 +701,9 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		a.waitingConnect = false
 	}
 	for {
+		if a.reportRemoved {
+			return nil
+		}
 		if a.operation == nil {
 			if len(a.queue) == 0 {
 				return nil
@@ -1110,27 +1150,6 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 			return a.recordRefusal(ctx, c, refusal)
 		}
 	}
-	if c.Kind == "remove" {
-		var args struct {
-			Conversation string `json:"conversation"`
-		}
-		if err := json.Unmarshal(c.Args, &args); err != nil {
-			return err
-		}
-		if args.Conversation == "" {
-			args.Conversation = "keep"
-		}
-		supported := false
-		for _, option := range a.app.Static().RemoveOptions {
-			if option == args.Conversation {
-				supported = true
-				break
-			}
-		}
-		if !supported {
-			return a.recordRefusal(ctx, c, fmt.Sprintf("%s can't %s a conversation from Teamup.", a.options.AppName, args.Conversation))
-		}
-	}
 	if c.Kind == "change_autocompact" {
 		return a.changeAutocompact(ctx, c)
 	}
@@ -1264,7 +1283,11 @@ func (a *Actor) complete(ctx context.Context, outcome, text string, result json.
 	op := *a.operation
 	o := outcomeRecord{CommandID: op.CommandID, MemberID: op.MemberID, Outcome: outcome, Text: text, Result: result, RecordedAtUS: a.options.Now().UTC().UnixMicro()}
 	w := cloneWorker(a.worker)
-	if err := a.store.finish(ctx, &w, op, o, remove); err != nil {
+	if a.dismissalPending() {
+		if _, err := a.store.db.ExecContext(ctx, `DELETE FROM workers WHERE member_id=?`, op.MemberID); err != nil {
+			return err
+		}
+	} else if err := a.store.finish(ctx, &w, op, o, remove); err != nil {
 		return err
 	}
 	a.operation = nil
@@ -1274,7 +1297,9 @@ func (a *Actor) complete(ctx context.Context, outcome, text string, result json.
 		a.worker.RecoveringSinceUS = nil
 		a.worker.LaunchNonce = nil
 	}
-	a.reportOutcome(ctx, o)
+	if op.CommandID != dismissalID(op.MemberID) {
+		a.reportOutcome(ctx, o)
+	}
 	if a.applyingModel != nil && a.applyingModel.ID == op.CommandID {
 		a.applyingModel = nil
 		a.modelDeadline = time.Time{}
@@ -1294,7 +1319,21 @@ func (a *Actor) removeOption() string {
 	if args.Conversation == "" {
 		return "keep"
 	}
+	if !slices.Contains(a.app.Static().RemoveOptions, args.Conversation) {
+		return "keep"
+	}
 	return args.Conversation
+}
+
+func (a *Actor) removeResultText() string {
+	var args struct {
+		Conversation string `json:"conversation"`
+	}
+	_ = json.Unmarshal(a.operation.Snapshot, &args)
+	if args.Conversation != "" && args.Conversation != a.removeOption() {
+		return fmt.Sprintf("%s can't %s a conversation from Teamup; it was kept.", a.options.AppName, args.Conversation)
+	}
+	return ""
 }
 func undoSentence(kind, app string, s journalStep) string {
 	phrase := map[string]string{"create_conversation": "removing the new conversation", "set_model": "restoring the previous model", "reserve": "removing the worker's record"}[s.Step]
