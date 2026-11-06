@@ -313,3 +313,63 @@ func TestDismissWorkerStartupReportsBeforeFailedResume(t *testing.T) {
 		t.Errorf("unsolicited results: %v", room.results)
 	}
 }
+
+func TestDismissWorkerA1FetchedRemoveOwnsCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		id, name, option, conversation string
+		supported                      []string
+		nativeDeletes                  int
+		text                           string
+	}{
+		{"codex-app-server", "Codex", "delete", "deleted", []string{"keep", "archive", "delete"}, 1, ""},
+		{"claude-stream-json", "Claude Code", "delete", "kept", []string{"keep"}, 0, "Claude Code can't delete a conversation from Teamup; it was kept."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := openActorStore(t)
+			w := sampleWorker()
+			w.Adapter = tc.id
+			w.State = "running"
+			w.RunSwitch = "run"
+			w.SubState = stringPtr("idle")
+			if err := s.save(ctx, &w, nil); err != nil {
+				t.Fatal(err)
+			}
+			room := &dismissRoom{dismissed: w.MemberID}
+			c := cmd("cmd_pending_remove", "remove")
+			c.Args = json.RawMessage(fmt.Sprintf(`{"conversation":%q}`, tc.option))
+			room.commands = []teamup.HostCommand{c}
+			app := &dismissApp{id: tc.id, options: tc.supported}
+			var logs []string
+			h, err := NewHost(ctx, s, room, func(ctx context.Context, w WorkerRecord) (*Actor, error) {
+				return newActor(ctx, s, w, app, room, ActorOptions{AppName: tc.name, Log: func(s string) { logs = append(logs, s) }})
+			}, func(context.Context, teamup.HostCommand) (WorkerRecord, error) {
+				t.Fatal("unexpected reserve")
+				return WorkerRecord{}, nil
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			if err = h.Connect(ctx, teamup.HostCapabilityReport{}); err != nil {
+				t.Fatal(err)
+			}
+			room.mu.Lock()
+			result := room.results[c.ID]
+			room.mu.Unlock()
+			want := fmt.Sprintf(`{"type":"remove","conversation":%q}`, tc.conversation)
+			if result.Outcome != "done" || string(result.Result) != want || result.Text != tc.text {
+				t.Errorf("explicit removal result=%+v body=%s", result, result.Result)
+			}
+			if app.deletes != tc.nativeDeletes {
+				t.Errorf("native DeleteSession calls=%d, want %d", app.deletes, tc.nativeDeletes)
+			}
+			if len(logs) != 0 {
+				t.Errorf("D-1 acted despite known remove: %q", logs)
+			}
+			if _, err = s.loadWorker(ctx, w.MemberID); !errors.Is(err, sql.ErrNoRows) {
+				t.Errorf("worker row remains: %v", err)
+			}
+		})
+	}
+}
