@@ -89,11 +89,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     card = await openMemberCard(page, person);
     await expect(modelFact()).toContainText("opencode/canonical · high");
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-    expect((await new AxeBuilder({page}).include(".member-card, .member-sheet").withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".member-card, .member-sheet").withTags(tags).analyze()).violations).toEqual([]);
     const width = testInfo.project.name === "phone" ? "390" : "desktop";
     await card.screenshot({path:testInfo.outputPath(`confirmed-card-${colorScheme}-${width}.png`)});
     await closeMemberCard(page);
-    expect((await new AxeBuilder({page}).include("#roster-panel").withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include("#roster-panel").withTags(tags).analyze()).violations).toEqual([]);
     await person.screenshot({path:testInfo.outputPath(`confirmed-model-${colorScheme}-${width}.png`)});
     await page.screenshot({path:testInfo.outputPath(`confirmed-model-${colorScheme}-${width}-full.png`),fullPage:true});
   });

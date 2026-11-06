@@ -257,7 +257,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await (await actionControl(page, message, "Copy text")).focus();
     await openPeople(page);
     await page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"}).getByRole("button", {name: /^Actions for/}).click();
-    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze();
+    const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });
 }

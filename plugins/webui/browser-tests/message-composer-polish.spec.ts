@@ -191,7 +191,7 @@ for (const theme of ["light", "dark"] as const) {
     await picker.click();await expect(page.getByRole("dialog",{name:"Add recipient",exact:true}).locator('[data-recipient-id="mem_codex"]')).toHaveCount(1);await page.keyboard.press("Escape");
     const code = row(page).getByRole("button",{name:"Copy code"}).first();await code.focus();
     await expect(code).toBeFocused();await expect(code).toBeInViewport();
-    const violations = (await new AxeBuilder({page}).include(".composer").include('[data-message-id="polish_message"]').options({resultTypes: ["violations"]}).analyze()).violations;
+    const violations = (await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".composer").include('[data-message-id="polish_message"]').analyze()).violations;
     expect(violations).toEqual([]);
 
   });

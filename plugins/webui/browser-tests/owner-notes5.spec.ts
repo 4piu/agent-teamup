@@ -311,10 +311,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
     for (const tab of ["General", "Access", "Plugins", "Diagnostics"]) {
       await panel.getByRole("tab", {name: tab, exact: true}).click();
-      expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+      expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
     }
     await panel.getByRole("button", {name: "Close", exact: true}).click();
     await rename(page);
-    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
   });
 }

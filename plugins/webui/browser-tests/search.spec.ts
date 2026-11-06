@@ -214,6 +214,6 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     expect(await panel(page).evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
 
-    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   });
 }

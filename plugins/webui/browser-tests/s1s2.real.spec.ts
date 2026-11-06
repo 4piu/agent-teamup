@@ -12,7 +12,7 @@ test("SH-1 S1-1: shell has no region or aria-allowed-role violations", async ({p
   await openRoom(page, room);
   for (const drawer of info.project.name === "phone" ? ["Channels", "Members"] as const : [null]) {
     if (drawer) await page.getByRole("button", {name: drawer, exact: true}).click();
-    const results = await new AxeBuilder({page}).withRules(["region", "aria-allowed-role"]).options({resultTypes: ["violations"]}).analyze();
+    const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withRules(["region", "aria-allowed-role"]).analyze();
     await info.attach(`SH-1-${drawer ?? "desktop"}.json`, {body: JSON.stringify(results), contentType: "application/json"});
     expect.soft(results.violations, `S1-1 ${drawer ?? "both desktop panels"}`).toEqual([]);
     if (drawer) await page.locator(drawer === "Channels" ? "#channel-panel" : "#roster-panel").getByRole("button", {name: "Close", exact: true}).click();

@@ -533,7 +533,7 @@ for (const theme of ["light", "dark"]) {
     await banner(page).focus(); await page.keyboard.press("Enter");
     await expect(page.getByRole("alert")).toContainText("Unread message is gone.");
 
-    const errors = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze();
+    const errors = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(errors.violations).toEqual([]);
     await page.unroute(targetMessageURL);
     await seed(request, []); await page.reload(); await expect(row(page, "unread_80")).toBeVisible();
@@ -553,7 +553,7 @@ for (const theme of ["light", "dark"]) {
     const action = page.getByRole("button", {name: new RegExp("^Jump to first unread in # A channel")});
     await expect(action).toBeVisible();
     await setTheme();
-    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze();
+    const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });
 }

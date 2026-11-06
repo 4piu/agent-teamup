@@ -123,15 +123,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme}); await people(page);
     const card = await openProfile(page, personRow(page, name));
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-    expect((await new AxeBuilder({page}).include(".member-card, .member-sheet").withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".member-card, .member-sheet").withTags(tags).analyze()).violations).toEqual([]);
     await closeMemberCard(page);
     const panel = await diagnostics(page);
     await panel.evaluate(element => element.querySelectorAll("details").forEach(details => {details.open = true;}));
-    expect((await new AxeBuilder({page}).include(".details-panel").withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".details-panel").withTags(tags).analyze()).violations).toEqual([]);
     await panel.getByRole("button", {name:"Close", exact:true}).click();
     if (!await personRow(page, name).isVisible()) await page.getByRole("button", {name:"Members", exact:true}).click();
     await page.getByRole("button", {name:"Add agent", exact:true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
     await expect(page.getByRole("dialog", {name:"Create agent", exact:true})).toBeVisible();
-    expect((await new AxeBuilder({page}).include('[role="dialog"]').withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include('[role="dialog"]').withTags(tags).analyze()).violations).toEqual([]);
   });
 }

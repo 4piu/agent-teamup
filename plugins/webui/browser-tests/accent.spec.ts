@@ -156,7 +156,7 @@ for (const [label, id] of presets) for (const colorScheme of ["light", "dark"] a
     await panel.getByRole("textbox", {name: "Room instructions", exact: true}).fill("Accent check");
     await expect(panel.getByRole("group", {name: "Room instructions", exact: true}).getByRole("button", {name: "Save", exact: true})).toBeVisible();
     await page.screenshot({path: info.outputPath(`appearance-${id}-${colorScheme}-${info.project.name}.png`)});
-    expect((await new AxeBuilder({page}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze()).violations.filter((violation) => violation.id === "color-contrast")).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations.filter((violation) => violation.id === "color-contrast")).toEqual([]);
     await panel.getByRole("button", {name: "Close", exact: true}).click();
     if (info.project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
     await expect(page.locator(".channel-row[data-current=\"true\"]")).toBeVisible();

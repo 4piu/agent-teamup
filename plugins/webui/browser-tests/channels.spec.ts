@@ -250,11 +250,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await openChannel(page, "webui");
     const details = await openDetails(page);
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
     await details.getByRole("button", {name: "Close"}).click();
     if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
     await page.getByRole("button", {name: "New channel"}).click();
     await expect(page.getByRole("dialog", {name: "New channel"})).toBeVisible();
-    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
   });
 }

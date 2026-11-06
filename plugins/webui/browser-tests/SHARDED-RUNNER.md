@@ -1,6 +1,6 @@
 # Sharded browser runner
 
-Changelog: 2026-11-06 — join PID/start-time-checked host preparation descendants before scratch cleanup (Rex P2-1); commit the launch/build/setup paths, add the AT-296 memory gate and result-detail selection; restore SHARDS as in-flight work.
+Changelog: 2026-11-06 — place axe resultTypes options before rule/tag selection (the installed API replaces options); join PID/start-time-checked host preparation descendants before scratch cleanup (Rex P2-1); commit the launch/build/setup paths, add the AT-296 memory gate and result-detail selection; restore SHARDS as in-flight work.
 
 Run `npm run test:browser` or `npm run test:browser:catalog` from `plugins/webui`. Prerequisites are Node/npm dependencies from the lockfile, Python 3, Go, Docker and the locally available `mcr.microsoft.com/playwright:v<installed-playwright-version>-noble` image. The launcher records and runs the resolved image ID. All browser engines use that image, including WebKit. No source overlay is required.
 
@@ -15,3 +15,5 @@ Every run reads `memory.max`, `memory.peak` and `memory.events` before cases and
 The host launcher checks load below 12, at least 4 GB available RAM and 5 GB free disk before starting, waits with 30-second resource rechecks, then monitors every five seconds throughout build/run. A failed floor stops the owned run and records a setup failure. Alice's revised AT-296 ruling permits an explicit lower shard count or different cap to meet the margin, preserving all cases, audit scope and assertions. Record method, cap, peak and wall time; a setup failure is not a verdict or acceptance round.
 
 Axe calls retain their original rules, tags, scopes and assertions and request detailed violations only. The reaction-error contrast audit in `reactions.spec.ts` also retains detailed `incomplete` results because it asserts that axe evaluated the text and buttons. No case consumes passes. Unrequested categories retain rule summaries and one representative node. In the installed axe pair, `resultTypes` reduces final report detail; it does not reduce raw `runPartial` serialization, transport or helper parsing. No memory-saving claim follows from this option alone.
+
+Run `node browser-tests/check-axe-options.mjs <baseline-head> [candidate-head]` to compare all current62 audit builder configurations with a recorded baseline using the installed AxeBuilder, without a browser. It requires the baseline in local Git history and verifies runOnly/scopes as well as allowed result detail. Missing lexical variable values use identical sentinel inputs in both configurations; original expressions are otherwise unchanged.

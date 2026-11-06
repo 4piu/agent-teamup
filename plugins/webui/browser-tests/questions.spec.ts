@@ -359,7 +359,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         answers: [{question_id: "q1", choice_ids: ["a"], text: ""}, {question_id: "q2", choice_ids: ["x"], text: ""}, {question_id: "q3", choice_ids: [], text: "done"}]})]);
     await load(page);
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-    const check = async (name: string) => expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations, name).toEqual([]);
+    const check = async (name: string) => expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations, name).toEqual([]);
     await expect(inline(page)).toBeVisible();
     await check("inline");
     await openQuestions(page);

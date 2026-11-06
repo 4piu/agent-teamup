@@ -131,7 +131,7 @@ test("the image overlay fills the screen, zooms and pans, resets, and returns fo
   await viewer.getByRole("button", {name: "Fit", exact: true}).click();
   await expect(viewer.locator("img")).toHaveAttribute("style", /translate\(0px, 0px\) scale\(1\)/);
   await expect(viewer.getByRole("link", {name: "Download screen.png", exact: true})).toHaveAttribute("download", "screen.png");
-  expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
 
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
@@ -168,7 +168,7 @@ for (const colorScheme of ["light", "dark"] as const) test(`new controls fit and
   await search(page).press("Enter");
   await expect(page.getByRole("dialog", {name: "Search messages", exact: true})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-  expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
 
 });
 

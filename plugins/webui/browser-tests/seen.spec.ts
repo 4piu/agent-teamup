@@ -41,7 +41,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await request.post(`${mock}/test/append-message`, {data: message([p5Receipt("mem_codex", at)])});
     await openPaired(page);
     await expect(page.locator('#message-scroller li[data-message-id="msg_seen"]').getByRole("button", {name: "Seen by Codex 01a0b89d; show who"})).toBeVisible();
-    const results = await new AxeBuilder({page}).include("#message-scroller").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze();
+    const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include("#message-scroller").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });
 }

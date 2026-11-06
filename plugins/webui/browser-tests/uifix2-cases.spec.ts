@@ -97,7 +97,7 @@ test("A-3 Markdown tables are focusable scroll areas without a region role or na
   }
   await areas.first().focus();
   await expect(areas.first()).toBeFocused();
-  const axe = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).options({resultTypes: ["violations"]}).analyze();
+  const axe = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
   expect(axe.violations.filter(v => /landmark|region/.test(v.id)), "no duplicate-region finding").toEqual([]);
 });
 
