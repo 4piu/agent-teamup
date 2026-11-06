@@ -143,6 +143,7 @@ function events(request, response, event, value, quiet = false) {
   response.flushHeaders();
   if (!quiet) response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
   response.cookieHeader = request.headers.cookie ?? "";
+  response.eventURL = request.url;
   const heartbeat = setInterval(() => {
     if (!response.destroyed && !response.writableEnded) response.write(": heartbeat\n\n");
   }, 1000);
@@ -203,6 +204,8 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     }
     return json(response, {project_id: project.project_id, public_prefix: project.public_prefix, path: project.path, code: project.code, calls: authCalls, view: authView(project, "")});
   }
+  // Read-only browser-test observation: actual open responses, including reload teardown.
+  if (url.pathname === "/test/event-streams" && request.method === "GET") return json(response, {urls:[...roomStreams].filter(stream=>!stream.destroyed&&!stream.writableEnded).map(stream=>stream.eventURL)});
   if (url.pathname === "/test/reset" && request.method === "POST") {fixtureClock = undefined;for (const project of authProjects.values()) for (const client of project.clients) for (const stream of client.streams) stream.end();authProjects = new Map();authCalls = [];authCounter = 0;}
   let fixtureRoom = false;
   if (url.pathname.startsWith("/test/room/")) {fixtureRoom = true;url.pathname = "/test-launch/" + url.pathname.slice("/test/room/".length);}

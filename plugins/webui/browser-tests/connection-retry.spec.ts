@@ -259,11 +259,11 @@ test("S5 A30: one page shares its lease and ordinary reload keeps the tab ID", a
   // Real room wake/admission coverage lives in ONESTREAM A-2, not this wire fixture.
   await page.clock.install();
   const requests: {url: string; body: unknown}[] = [];
-  const activeEvents = new Set<import("@playwright/test").Request>();
+  // Browser requestfinished/requestfailed does not reliably retire an SSE on reload.
+  // Observe open server responses instead of treating a request history as concurrency.
+  const activeEvents = async () => (await (await page.request.get(`${mock}/test/event-streams`)).json()).urls as string[];
   const aliveResponses: {status:number; body:unknown; renewAfter:number}[] = [];
   let presenceRequests = 0;
-  page.on("requestfinished", request => activeEvents.delete(request));
-  page.on("requestfailed", request => activeEvents.delete(request));
   page.on("response", async response => {
     if (new URL(response.url()).pathname.endsWith("browser-session:alive")) {
       const answer = await response.json();
@@ -272,7 +272,6 @@ test("S5 A30: one page shares its lease and ordinary reload keeps the tab ID", a
   });
   page.on("request", request => {
     if (request.url().includes("browser-presence")) presenceRequests++;
-    if (new URL(request.url()).pathname.endsWith("/api/v1/events")) activeEvents.add(request);
     if (/browser-presence|api\/v1\/events|browser-session:alive/.test(request.url())) {
       requests.push({url: request.url(), body: request.postData() ? request.postDataJSON() : null});
     }
@@ -289,14 +288,12 @@ test("S5 A30: one page shares its lease and ordinary reload keeps the tab ID", a
   const firstLoadID = new URL(firstEvents!.url).searchParams.get("load");
   await expect.poll(() => aliveResponses.length).toBe(1);
   expect(aliveResponses[0]).toEqual({status:200, body:{tab,load:firstLoadID}, renewAfter:30000});
-  await expect.poll(() => activeEvents.size).toBe(1);
-  expect([...activeEvents][0].url()).toBe(firstEvents!.url);
+  await expect.poll(activeEvents).toEqual([new URL(firstEvents!.url).pathname+new URL(firstEvents!.url).search]);
   await page.clock.fastForward(aliveResponses[0].renewAfter);
   await expect.poll(() => aliveResponses.length).toBe(2);
   expect(aliveResponses[1]).toEqual(aliveResponses[0]);
-  expect(activeEvents.size).toBe(1);
+  await expect.poll(activeEvents).toEqual([new URL(firstEvents!.url).pathname+new URL(firstEvents!.url).search]);
   expect(presenceRequests).toBe(0);
-  const oldStream = [...activeEvents][0];
   requests.length = 0;
   await page.reload();
   await expect.poll(() => requests.filter(item => item.url.includes("browser-session:alive")).length).toBeGreaterThan(0);
@@ -320,13 +317,11 @@ test("S5 A30: one page shares its lease and ordinary reload keeps the tab ID", a
   expect(reloadAlive.body).toEqual({tab, load: reloadLoad});
   await expect.poll(() => aliveResponses.length).toBe(3);
   expect(aliveResponses[2]).toEqual({status:200, body:{tab,load:reloadLoad}, renewAfter:30000});
-  await expect.poll(() => activeEvents.size).toBe(1);
-  expect(activeEvents.has(oldStream)).toBe(false);
-  expect([...activeEvents][0].url()).toBe(reloadEvents.url);
+  await expect.poll(activeEvents).toEqual([new URL(reloadEvents.url).pathname+new URL(reloadEvents.url).search]);
   await page.clock.fastForward(aliveResponses[2].renewAfter);
   await expect.poll(() => aliveResponses.length).toBe(4);
   expect(aliveResponses[3]).toEqual(aliveResponses[2]);
-  expect(activeEvents.size).toBe(1);
+  await expect.poll(activeEvents).toEqual([new URL(reloadEvents.url).pathname+new URL(reloadEvents.url).search]);
   expect(presenceRequests, "BT-11: no presence request on either load or renewal").toBe(0);
-  await info.attach("s5-lease-renewals.json", {body:JSON.stringify({aliveResponses,presenceRequests,activeStreams:[...activeEvents].map(request=>request.url())}),contentType:"application/json"});
+  await info.attach("s5-lease-renewals.json", {body:JSON.stringify({aliveResponses,presenceRequests,activeStreams:await activeEvents()}),contentType:"application/json"});
 });
