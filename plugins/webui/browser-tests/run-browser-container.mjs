@@ -28,7 +28,7 @@ function resources() {
   return value;
 }
 const enough = value => value.disk >= 5_000_000_000 && value.load < 12 && value.memory >= 4_000_000_000;
-let stopped = false, child, scratch, container, floorFailure, timer;
+let stopped = false, child, scratch, container, floorFailure, timer, stoppingHosts;
 const owned = new Map();
 function processRecord(pid) {
   try {
@@ -71,6 +71,7 @@ const stop = () => {
   stopped = true;
   // Snapshot before terminating Python, while ancestry is still observable.
   rememberOwned(); signalOwned('SIGTERM');
+  stoppingHosts ??= joinOwned();
   if (container) {try {execFileSync('docker', ['stop', '--time', '10', container], {stdio: 'ignore', timeout: 15000});} catch {}}
 };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
@@ -125,7 +126,7 @@ try {
 } catch (error) {failure ??= error.message; console.error(failure);}
 finally {
   clearInterval(timer);
-  const remainingPIDs = await joinOwned();
+  const remainingPIDs = await (stoppingHosts ?? joinOwned());
   clearInterval(ownershipTimer);
   if (remainingPIDs.length) failure = `Cleanup could not stop PIDs ${remainingPIDs.join(', ')}.`;
   let remainingContainer = false;
