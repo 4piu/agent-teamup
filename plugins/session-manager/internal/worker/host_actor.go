@@ -831,7 +831,7 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 // stopLiveProcess distinguishes connector loss from a process that already
 // exited, while preserving the existing pre-join/operation/recovery rows.
 func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLiveProcess bool) error {
-	if (e.Kind == adapter.Idle || e.Kind == adapter.Limited) && e.TraceNote != "" && a.options.TraceNote != nil {
+	if (e.Kind == adapter.Idle || e.Kind == adapter.Limited || e.Kind == adapter.Error) && e.TraceNote != "" && a.options.TraceNote != nil {
 		a.options.TraceNote(e.RequestID, e.TraceNote)
 	}
 	if e.Kind == adapter.Limits {
