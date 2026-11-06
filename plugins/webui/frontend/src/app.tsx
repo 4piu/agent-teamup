@@ -1,3 +1,4 @@
+import {refocusAfterSend} from "./compose-focus";
 import {RecipientPicker} from "./recipient-picker";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
@@ -537,12 +538,15 @@ export function App({controller, browserAccess}: AppProps) {
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
     } finally {
       // CO-25 names its target. While the Send button was busy, focus may have been lent to the form (KEEPPLACE P-10); that is not the person's choice.
-      if (focusedInComposer) requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement === null || document.activeElement === form) composerRef.current?.focus(); });
+      if (focusedInComposer) requestAnimationFrame(() => { if (refocusAfterSend(form, document, true)) composerRef.current?.focus(); });
     }
   };
 
   const retryMessage = async (channelID: string) => {
     const submittedVersion = submittedDraftVersions.current.get(channelID);
+    // CO-25 covers the Retry answer as it covers the first Send.
+    const form = composerRef.current?.form;
+    const focusedInComposer = Boolean(form?.contains(document.activeElement));
     try {
       const {message} = await controller.retryUncertainMessage(channelID);
       submittedDraftVersions.current.delete(channelID);
@@ -553,6 +557,7 @@ export function App({controller, browserAccess}: AppProps) {
         setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined);
       }
     } catch (error) { setComposeError(failureText(error)); }
+    finally { if (form && focusedInComposer) requestAnimationFrame(() => { if (refocusAfterSend(form, document, true)) composerRef.current?.focus(); }); }
   };
 
   const messageMember = (target: Member) => { markAddressing(); setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
@@ -768,7 +773,7 @@ export function App({controller, browserAccess}: AppProps) {
           <Button variant="outline" type="button" disabled={composeLocked} onClick={() => { markDraft(); setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
         </div>}
         {!composeLocked&&mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}
-        <Textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission !== undefined && !terminalComposer} readOnly={terminalComposer} value={content}
+        <Textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked} value={content}
           aria-expanded={mentionOpen||undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
           onSelect={event=>{if (composeLocked) return; const token=mentionTrigger(content,event.currentTarget.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
           onBlur={()=>setMentionOpen(false)} onChange={(event) => { if (composeLocked) return; const next=event.target.value;markDraft(); setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); if (!next.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}

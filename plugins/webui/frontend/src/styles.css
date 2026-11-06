@@ -102,7 +102,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .reaction-detail-button { width: 1.75rem; border-left: 0; border-radius: 0 var(--radius-xl) var(--radius-xl) 0; padding: 0; color: var(--muted-foreground); }
 .reaction-more { border-radius: var(--radius-xl); padding: var(--space-0_5) var(--space-2); }
 .reaction-chip:disabled { cursor: not-allowed; opacity: .65; }
-.reaction-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5); color: var(--destructive); font-size: var(--text-xs); margin: var(--space-1) 0 0; }
+.reaction-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5); color: var(--reaction-error-ink); font-size: var(--text-xs); margin: var(--space-1) 0 0; }
+.reaction-error button { color: inherit; }
 .reaction-dialog { width: min(32rem, calc(100vw - 1rem)); }
 .reaction-dialog h3 { font-size: var(--text-sm); margin: var(--space-1_5) 0; }
 .reaction-dialog-current { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-1_5); }

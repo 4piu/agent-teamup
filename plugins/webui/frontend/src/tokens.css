@@ -60,6 +60,7 @@
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.985 0 0);
+  --reaction-error-ink: oklch(0.45 0.2 27);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   /* Semantic colours stay ours: they carry meaning, not brand. */
@@ -95,6 +96,7 @@
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
     --destructive-foreground: oklch(0.145 0 0);
+    --reaction-error-ink: oklch(0.8 0.13 22);
     --border: oklch(1 0 0 / 14%);
     --input: oklch(1 0 0 / 18%);
     --success: #8fe0b0;
@@ -127,6 +129,7 @@
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --destructive-foreground: oklch(0.145 0 0);
+  --reaction-error-ink: oklch(0.8 0.13 22);
   --border: oklch(1 0 0 / 14%);
   --input: oklch(1 0 0 / 18%);
   --success: #8fe0b0;
