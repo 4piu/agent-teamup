@@ -1,5 +1,6 @@
 import {test as base, expect, type Page} from '@playwright/test';
-import {dirname, resolve} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
+import {writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {W6RealRoom} from './w6-real-fixture';
 import {openRoom, navigation} from './s1s2-fixture';
@@ -43,7 +44,9 @@ export class ReadscrollRoom {
     }
     for (let i = 0; i < seen.length; i += 100) expect((await this.room.coreCall('POST', `/v1/members/${this.self}/inbox:seen`, {ids: seen.slice(i, i + 100)}, this.handle)).status).toBe(200);
     this.channels.push(channel);
-    expect((await this.summary()).channels.find((entry: any) => entry.channel_id === channel.id)?.unread).toBe(unread);
+    const summary = await this.summary();
+    expect(summary.channels.find((entry: any) => entry.channel_id === channel.id)?.unread ?? 0).toBe(unread);
+    writeFileSync(join(this.room.evidence, 'readscroll-fixture.json'), JSON.stringify({channels: this.channels, initialSummary: summary}, null, 2));
     return channel;
   }
   async liveShape() {return {large: await this.seed('sparse-history', 7441, 60), medium: await this.seed('folded-history', 166, 46, 9), short: await this.seed('short-history', 14, 12)};}

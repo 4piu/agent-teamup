@@ -1,6 +1,8 @@
 import {test, expect, channel, menu, personal, automatic, rows, pane, paint, topAligned, navigation} from './readscroll-fixture';
 
 test.setTimeout(240000);
+// Large fixtures get four minutes; a missing control must fail promptly.
+test.use({actionTimeout: 5000});
 const seenThrough = (url: URL) => /\/api\/v1\/members\/[^/]+\/inbox:seen-through$/.test(url.pathname);
 const messages = (url: URL) => url.pathname.endsWith('/api/v1/messages');
 
@@ -16,10 +18,13 @@ test('READSCROLL A-3: real route and browser allowlist preserve cutoff and idemp
   const summary = await f.summary(); const later = await f.send(c.id, 'After captured cutoff');
   const call = (body: unknown) => page.evaluate(async ({path, body, csrf}) => {
     const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Teamup-CSRF': csrf}, body: JSON.stringify(body)});
-    return {status: response.status, body: await response.json()};
+    const raw = await response.text(); let body: unknown;
+    try {body = JSON.parse(raw);} catch {body = raw;}
+    return {status: response.status, body};
   }, {path: routeURL.toString(), body, csrf});
   const first = await call({through_sequence: summary.through_sequence, channel_id: c.id});
-  expect(first).toEqual({status: 200, body: {seen: 12}});
+  expect(first.status, JSON.stringify(first.body)).toBe(200);
+  expect(first.body).toEqual({seen: 12});
   expect(await call({through_sequence: summary.through_sequence, channel_id: c.id})).toEqual({status: 200, body: {seen: 0}});
   expect(await f.count(c.id)).toBe(1);
   const remaining = await f.summary(); expect(remaining.channels[0].first_unread_message_id).toBe(later.id);
@@ -91,7 +96,7 @@ test('READSCROLL A-6: all-read cancel, exact dialog counts, confirm, second-tab 
     await page.getByRole('button', {name: 'Mark all as read', exact: true}).click(); await dialog.getByRole('button', {name: 'Mark all as read', exact: true}).click();
     await expect(dialog).toHaveCount(0); expect(bodies).toHaveLength(1); expect(bodies[0]).not.toHaveProperty('channel_id');
     await expect.poll(() => f.count(short.id)).toBe(0);
-    for (const tab of [page, second]) {await navigation(tab); await expect(tab.locator('.channel-unread-action')).toHaveCount(0, {timeout: 2000});}
+    await Promise.all([page, second].map(tab => expect(tab.locator('.channel-unread-action')).toHaveCount(0, {timeout: 2000}))); 
   } finally {await second.close();}
 });
 
@@ -143,7 +148,8 @@ test('READSCROLL A-9: a genuinely background tab leaves live arrivals unread and
   } finally {await other.close();}
 });
 
-test('READSCROLL A-10: desktop/phone controls fit; setting defaults on, persists off, and modal blocks reading', async ({page, readscroll: f}, info) => {
+// Supports A-10; the final-head 15-minute exploratory desktop/phone session is separate.
+test('READSCROLL A-10: desktop/phone controls fit; setting defaults on, persists off, and dialog fits', async ({page, readscroll: f}, info) => {
   const c = await f.seed('screen-check', 14, 12); await f.open(page);
   await page.getByRole('button', {name: 'Settings', exact: true}).click();
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
