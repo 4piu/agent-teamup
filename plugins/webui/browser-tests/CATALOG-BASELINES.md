@@ -1,6 +1,8 @@
 # Catalog baseline mapping
 
-Changelog: 2026-11-06 — AT-297 part2 classifies72 further dark keys, preserves worker-limit scene coverage through the current report, and retakes from candidate actuals.
+Changelog: 2026-11-06 — reviewer P3: row62 documents the settled global badge14, preserving its PNG/assertions and distinguishing initial15.
+
+2026-11-06 — AT-297 part2 classifies72 further dark keys, preserves worker-limit scene coverage through the current report, and retakes from candidate actuals.
 
 2026-11-06 — AT-297 classifies and retakes eight dark catalog references on the pinned container route, with settled summaries and deterministic Access countdown.
 
@@ -93,7 +95,7 @@ Additional source classification: R-52/R-42 explain the busy worker’s Change m
 | phone-390 / settings-attachments | **content** — Total and row 36.2→36.3 KB (CO-18); same file/count/time; route typography. |
 | phone-390 / settings-plugins | **route** — Same plugin states/actions; clipped tab labels follow route width only. |
 | phone-390 / member-menu | **content** — R-52/R-42: retained trace shows running/busy worker, matching host, opencode-service change_model:true. Change model is required; accompanying model chip-outline/pins icon is its ordinary icon (not a separate gear capability). Old reference is stale. |
-| phone-390 / human-status-popover | **content** — Sidebar global badge 2→15 and new webui 2 (MB-7); same status options/idle setting. |
+| phone-390 / human-status-popover | **content** — Settled candidate sidebar global badge 2→14 and new webui 2 (MB-7; summary through213 after Seen, initial through212 was15); same status options/idle setting. The retained main-control triptych shows the initial15, not the candidate reference. |
 | phone-390 / dialog-remove-worker | **route** — Same worker-removal copy, Conversation Keep and buttons; same background roster; route wrapping only. |
 | phone-390 / dialog-dismiss-member | **route** — Same member-removal/history copy/buttons and background roster; route geometry only. |
 | phone-390 / dialog-change-model | **route** — Same model selection/focus and change-model copy; title fits after route width change. |
