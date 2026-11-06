@@ -125,6 +125,19 @@ func (g *gate) record(kind string, fields map[string]any) {
 
 func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/experimental/usage/limits":
+		// AUTORESUME2 O-2: the model-free usage read is answered from usage-limits.json
+		// beside this executable, or fails (usage-limits-fail); each read is recorded.
+		g.record("usage_read", map[string]any{"query": r.URL.RawQuery})
+		if g.flag("usage-limits-fail") {
+			http.Error(w, "fixture: the usage read failed", http.StatusInternalServerError)
+			return
+		}
+		if body, err := os.ReadFile(filepath.Join(g.dir, "usage-limits.json")); err == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+			return
+		}
 	case r.Method == http.MethodPost && modelPath.MatchString(r.URL.Path):
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))

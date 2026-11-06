@@ -319,6 +319,14 @@ func (g *gateState) serverFrame(payload []byte) bool {
 	if json.Unmarshal(payload, &m) != nil {
 		return false
 	}
+	if m.Method == "account/rateLimits/updated" || m.Method == "turn/completed" {
+		// AUTORESUME2: what the app reported, so a case can tell a set-up failure from a product one.
+		shown := payload
+		if len(shown) > 6000 {
+			shown = shown[:6000]
+		}
+		go g.record("server_notification", map[string]any{"method": m.Method, "frame": string(shown)})
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if method := g.reads[string(m.ID)]; m.Method == "" && method != "" {
@@ -405,6 +413,20 @@ func (g *gateState) hostfix(payload []byte) (answers [][]byte, drop bool) {
 		}
 	}
 	switch {
+	case m.Method == "account/rateLimits/read" && (g.flag("rate-limits-read-fail") || g.flag("rate-limits-read.json")):
+		// AUTORESUME2 X-2: the model-free account read is answered here, from
+		// rate-limits-read.json beside this executable, or fails (rate-limits-read-fail).
+		g.record("account_rate_limits_read", map[string]any{"params": json.RawMessage(rawParams(payload))})
+		if g.flag("rate-limits-read-fail") {
+			failed, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "error": map[string]any{"code": -32603, "message": "fixture: the account read failed"}})
+			return [][]byte{failed}, true
+		}
+		body, err := os.ReadFile(filepath.Join(g.dir, "rate-limits-read.json"))
+		if err != nil {
+			return nil, false
+		}
+		answer, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "result": json.RawMessage(body)})
+		return [][]byte{answer}, true
 	case m.Method == "turn/start" && g.flag("no-model"):
 		var raw [16]byte
 		_, _ = rand.Read(raw[:])
@@ -426,4 +448,15 @@ func (g *gateState) hostfix(payload []byte) (answers [][]byte, drop bool) {
 		return nil, true
 	}
 	return nil, false
+}
+
+// rawParams is the params member of a JSON-RPC frame, for the record.
+func rawParams(payload []byte) []byte {
+	var f struct {
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(payload, &f) != nil || len(f.Params) == 0 {
+		return []byte("null")
+	}
+	return f.Params
 }
