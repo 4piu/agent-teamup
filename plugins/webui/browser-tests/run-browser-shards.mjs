@@ -194,7 +194,7 @@ async function mergeReports(blobs, output, stopping, running) {
 }
 
 async function main() {
-  const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '4';
+  const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '2';
   if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16) {console.error(settingError); return 2;}
   const count = Number(raw), [suite = 'browser', ...extra] = process.argv.slice(2);
   const config = suite === 'catalog' ? 'playwright.catalog.config.ts' : 'playwright.config.ts';

@@ -11,7 +11,7 @@ const repo = resolve(plugin, '../..');
 const output = join(plugin, 'test-results');
 const delay = ms => new Promise(done => setTimeout(done, ms));
 const settingError = 'TEAMUP_BROWSER_SHARDS must be a whole number from 1 to 16.';
-const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '4';
+const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '2';
 if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16) {console.error(settingError); process.exit(2);}
 const [suite = 'browser', ...extra] = process.argv.slice(2);
 if (!['browser', 'catalog'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
@@ -116,7 +116,7 @@ try {
     PLAINWORDS_CLOCK_BIN: '/inputs/clock-webui', PLAINWORDS_MISSING_BIN: '/inputs/missing-webui', PLAINWORDS_HOST_DRIVER: '/inputs/plainwords-host-test'};
   if (process.env.TEAMUP_MOCK_PORT !== undefined) env.TEAMUP_MOCK_PORT = process.env.TEAMUP_MOCK_PORT;
   container = `teamup-browser-${randomUUID()}`;
-  command = ['run', '--rm', '--init', '--name', container, '--network', 'host', '--cpus', '4', '--memory', process.env.TEAMUP_BROWSER_MEMORY ?? '8g', '--shm-size', '1g', '--user', `${process.getuid()}:${process.getgid()}`,
+  command = ['run', '--rm', '--init', '--name', container, '--network', 'host', '--cpus', '4', '--memory', process.env.TEAMUP_BROWSER_MEMORY ?? '10g', '--shm-size', '1g', '--user', `${process.getuid()}:${process.getgid()}`,
     '-v', `${repo}:/w:ro`, '-v', `${realpathSync(join(plugin, 'node_modules'))}:/w/plugins/webui/node_modules:ro`, '-v', `${output}:/w/plugins/webui/test-results`, '-v', `${scratch}/inputs:/inputs:ro`, '-v', `${scratch}:/s`, '-w', '/w/plugins/webui',
     ...Object.entries(env).flatMap(([name, value]) => ['-e', `${name}=${value}`]), imageID, 'node', 'browser-tests/run-browser-shards.mjs', suite, ...extra];
   const result = await run('docker', command);
