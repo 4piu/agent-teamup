@@ -436,7 +436,25 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		a.pendingRemove = e.PendingList.RemoveKnown
 	}
 	if a.reportRemoved && a.worker.State == "removed" && a.operation == nil {
-		return nil
+		// A terminal worker still owns durable command outcomes. Permit their
+		// replay and reconciliation without processing lifecycle observations
+		// such as Startup, which could recreate the deleted worker row.
+		if e.Command != nil {
+			if e.Command.MemberID != a.worker.MemberID {
+				return errors.New("command addressed to another worker")
+			}
+			// Duplicates replay below; new commands get the ordinary removed
+			// refusal without entering a queue that can no longer execute.
+			if _, err := a.store.loadOutcome(ctx, e.Command.ID); errors.Is(err, sql.ErrNoRows) {
+				return a.recordRefusal(ctx, *e.Command, "The worker was removed.")
+			} else if err != nil {
+				return err
+			}
+		}
+		return a.handleEvent(ctx, ActorEvent{
+			Command: e.Command, PendingList: e.PendingList,
+			Connected: e.Connected, Heartbeat: e.Heartbeat,
+		})
 	}
 	// A room dismissal owns the actor from discovery until cleanup completes.
 	// Its durable remove journal also prevents startup/recovery from relaunching it.

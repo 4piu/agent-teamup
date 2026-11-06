@@ -453,3 +453,36 @@ func TestDismissWorkerA1FetchedRemoveDuringReport(t *testing.T) {
 		t.Errorf("D-1 preempted a known remove: %q", logs)
 	}
 }
+
+func TestDismissWorkerRemovedActorRejectsNewCommands(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	s, _ := openActorStore(t)
+	w := sampleWorker()
+	if err := s.save(ctx, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	room := &dismissRoom{dismissed: w.MemberID}
+	app := &dismissApp{id: w.Adapter, options: []string{"keep"}}
+	a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "Claude Code"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err = a.Handle(ctx, ActorEvent{Connected: true}); err != nil {
+		t.Fatal(err)
+	}
+	c := cmd("cmd_start_after_removal", "start")
+	if _, err = a.Handle(ctx, ActorEvent{Command: &c}); err != nil {
+		t.Fatal(err)
+	}
+	room.mu.Lock()
+	result := room.results[c.ID]
+	room.mu.Unlock()
+	if result.Outcome != "refused" || result.Text != "The worker was removed." {
+		t.Errorf("result=%+v", result)
+	}
+	if _, err = s.loadWorker(ctx, w.MemberID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("removed worker recreated: %v", err)
+	}
+}
