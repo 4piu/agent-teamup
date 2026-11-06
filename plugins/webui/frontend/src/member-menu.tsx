@@ -127,7 +127,7 @@ export function ChangeModelForm({ member, controller, onDone }: {
     if (adapter)
         retained.current = adapter;
     const choices = adapter ?? retained.current;
-    const [whileBusy] = useState(() => worker?.state === "running" && worker.sub_state === "busy");
+    const whileBusy = worker?.state === "running" && worker.sub_state === "busy";
     const [model, setModel] = useState(worker?.model ?? ""), [effort, setEffort] = useState(worker?.effort ?? "");
     if (!choices)
         return <p role="status">Host offline</p>;

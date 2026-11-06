@@ -97,8 +97,9 @@ export function WorkerCommandForm({ memberID, kind, args, controller, onDone, la
     } | undefined>(undefined);
     const alive = useRef(true);
     useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-    useEffect(() => { if (command?.state === "done" || closeOnAdmission && command?.state === "pending")
-        onDone(); }, [command?.state, onDone, closeOnAdmission]);
+    const closeAtSubmit = useRef(false);
+    useEffect(() => { if (command?.state === "done" || closeAtSubmit.current && command?.state === "pending")
+        onDone(); }, [command?.state, onDone]);
     const terminal = kind !== "remove" && (command?.state === "refused" || command?.state === "failed");
     async function submit() {
         if (busy || command && !terminal || disabled && !uncertain)
@@ -106,6 +107,7 @@ export function WorkerCommandForm({ memberID, kind, args, controller, onDone, la
         if (!uncertain)
             request.current = { key: crypto.randomUUID(), args: structuredClone(args) };
         const sent = request.current!;
+        closeAtSubmit.current = Boolean(closeOnAdmission);
         setBusy(true);
         setError(undefined);
         try {
