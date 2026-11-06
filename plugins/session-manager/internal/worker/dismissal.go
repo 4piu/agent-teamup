@@ -71,5 +71,18 @@ func (a *Actor) removeCommandKnown() bool {
 			return true
 		}
 	}
+	// A fetch can arrive while this actor waits for native or room I/O.
+	// Account for that mailbox notice before acting on the eventual 409.
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	for _, input := range a.inbox {
+		e := input.event
+		if e.PendingList != nil && e.PendingList.RemoveKnown {
+			return true
+		}
+		if e.Command != nil && e.Command.Kind == "remove" {
+			return true
+		}
+	}
 	return false
 }
