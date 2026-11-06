@@ -18,7 +18,8 @@ describe.each([allOffer, noOffer])("W3b D-R21 worker action table %j", offer => 
     ] as const)("report %j offline=%s", (report, offline, actions) => {
         const expected: string[] = [...actions];
         if (report && !offline) {
-            if (report.state === "running" && report.sub_state === "busy" && offer.stop_task) expected.push("stop_task");
+            if (report.state === "running" && report.sub_state === "busy" && offer.stop_task) expected.push("stop_task")
+            if (report.state === "running" && report.sub_state === "busy" && offer.change_model) expected.push("change_model");
             if (report.state === "running" && report.sub_state === "idle") {
                 if (offer.compact) expected.push("compact");
                 if (offer.change_model) expected.push("change_model");

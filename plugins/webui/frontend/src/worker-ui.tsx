@@ -41,10 +41,14 @@ export function useWorkerCommand(controller: RoomController, submitted: WorkerCo
 export const commandAge = (created: string, now = Date.now()) => { const seconds = Math.max(0, Math.floor((now - Date.parse(created)) / 1000)); return seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`; };
 export const newestPendingCommand = (items: OpenCommand[], member: string) => items.find(item => item.command.member_id === member && item.command.state === "pending");
 /** A page projection of the room's open set, independent of a dialog admission. */
-export function PendingWorkerStatus({item}: {item: OpenCommand}) {
+export function PendingWorkerStatus({item, busy = false}: {item: OpenCommand; busy?: boolean}) {
     const [, tick] = useState(0);
     useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 1000); return () => window.clearInterval(timer); }, []);
     const {command, member_name} = item;
+    if (command.kind === "change_model" && busy) {
+        const {model, effort} = command.args as {model?: string; effort?: string | null};
+        return <div className="worker-command-status" role="status"><p>Model changes to {model}{effort ? ` · ${effort}` : ""} after this turn</p></div>;
+    }
     const kindLine = command.kind === "create" || command.kind === "add_existing" ? `Creating ${member_name}…` : command.kind === "change_model" ? "Changing model…" : undefined;
     return <div className="worker-command-status" role="status">{kindLine && <p>{kindLine}</p>}<p>Waiting for the host · {commandAge(command.created_at)}</p></div>;
 }
@@ -71,7 +75,7 @@ export function WorkerCommandStatus({ command, removing, creating }: {
     return <p role="status">{removing && <>Removing {removing}… </>}{creating && <>Creating {creating}… </>}{command.kind === "change_model" && <>Changing model… </>}Waiting for the host · {commandAge(command.created_at)}</p>;
 }
 /** One admission per deliberate action. A lost admission retries its identical frozen args and key. */
-export function WorkerCommandForm({ memberID, kind, args, controller, onDone, label, disabled, children, removing }: {
+export function WorkerCommandForm({ memberID, kind, args, controller, onDone, label, disabled, children, removing, closeOnAdmission }: {
     memberID: string;
     kind: WorkerKind;
     args: Record<string, unknown>;
@@ -81,6 +85,8 @@ export function WorkerCommandForm({ memberID, kind, args, controller, onDone, la
     disabled?: boolean;
     children?: ReactNode;
     removing?: string;
+    /** Close as soon as the room admits the command, instead of when it is done. */
+    closeOnAdmission?: boolean;
 }) {
     const [submitted, setSubmitted] = useState<WorkerCommand>();
     const command = useWorkerCommand(controller, submitted);
@@ -91,8 +97,8 @@ export function WorkerCommandForm({ memberID, kind, args, controller, onDone, la
     } | undefined>(undefined);
     const alive = useRef(true);
     useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-    useEffect(() => { if (command?.state === "done")
-        onDone(); }, [command?.state, onDone]);
+    useEffect(() => { if (command?.state === "done" || closeOnAdmission && command?.state === "pending")
+        onDone(); }, [command?.state, onDone, closeOnAdmission]);
     const terminal = kind !== "remove" && (command?.state === "refused" || command?.state === "failed");
     async function submit() {
         if (busy || command && !terminal || disabled && !uncertain)

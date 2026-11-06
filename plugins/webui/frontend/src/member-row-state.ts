@@ -23,7 +23,7 @@ export function workerActions(member: Member, hostOffline: boolean, offer: Adapt
     let actions: ReturnType<typeof workerActions>;
     switch (member.worker.state) {
         case "starting": case "recovering": actions = ["stop"]; break;
-        case "running": actions = member.worker.sub_state === "busy" ? ["stop", ...(offer.stop_task ? ["stop_task" as const] : [])] : ["stop", "clear", ...(offer.compact ? ["compact" as const] : []), ...(offer.change_model ? ["change_model" as const] : [])]; break;
+        case "running": actions = member.worker.sub_state === "busy" ? ["stop", ...(offer.stop_task ? ["stop_task" as const] : []), ...(offer.change_model ? ["change_model" as const] : [])] : ["stop", "clear", ...(offer.compact ? ["compact" as const] : []), ...(offer.change_model ? ["change_model" as const] : [])]; break;
         case "limited": actions = ["start", "stop"]; break;
         case "stopped": actions = ["start"]; break;
         case "needs_you": actions = ["start", "stop", "clear"]; break;

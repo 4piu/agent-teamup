@@ -32,7 +32,7 @@ export function BoundMemberCard({member, controller, titleID, onClose, part = "a
   useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
   const pending = newestPendingCommand(workers.openCommands, member.id);
   return <>{part !== "rest" && <MemberCardHeader member={member} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
-    {part !== "header" && <>{pending && <PendingWorkerStatus item={pending}/>}<MemberCardBody member={member} />{isManaged(member) && <WorkerCardCommands key={member.id} member={member} controller={controller}/>}</>}</>;
+    {part !== "header" && <>{pending && <PendingWorkerStatus item={pending} busy={member.worker?.state === "running" && member.worker.sub_state === "busy"}/>}<MemberCardBody member={member} />{isManaged(member) && <WorkerCardCommands key={member.id} member={member} controller={controller}/>}</>}</>;
 }
 
 const commandKinds: Record<string, string> = {create: "Create", add_existing: "Add existing conversation", pause: "Pause room delivery", resume: "Resume room delivery", start: "Start", stop: "Stop", clear: "Clear conversation", compact: "Compact", change_model: "Change model", change_autocompact: "Change auto-compact limit", stop_task: "Stop current task", remove: "Remove from room"};

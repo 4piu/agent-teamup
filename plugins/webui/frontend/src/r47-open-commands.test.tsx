@@ -67,3 +67,14 @@ it("R-47 projects newest pending status onto row and profile, and removes finish
  fetchJSON.mockResolvedValue({items:[],has_more:false});await act(async()=>controller.workers.refreshOpen());
  expect(element.textContent).not.toContain("Changing model…");expect(element.textContent).not.toContain("Removing Removed name:");
 });
+
+it("M-7 the busy waiting line names the pair, with and without effort, and has no age",async()=>{
+ const element=document.createElement("div"),root=createRoot(element);cleanup=()=>act(()=>root.unmount());
+ const item=(args:Record<string,unknown>):OpenCommand=>({...entry("wcmd_m"),command:{...command("wcmd_m"),args}});
+ await act(async()=>root.render(<PendingWorkerStatus item={item({model:"gpt-6.1-sol",effort:"high"})} busy/>));
+ expect(element.textContent).toBe("Model changes to gpt-6.1-sol · high after this turn");
+ await act(async()=>root.render(<PendingWorkerStatus item={item({model:"big",effort:null})} busy/>));
+ expect(element.textContent).toBe("Model changes to big after this turn");
+ await act(async()=>root.render(<PendingWorkerStatus item={item({model:"big",effort:null})}/>));
+ expect(element.textContent).toMatch(/^Changing model…Waiting for the host · /);
+});

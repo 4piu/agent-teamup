@@ -186,3 +186,15 @@ it.each(["forbidden", "no_host", "host_not_connected", "host_offline", "name_tak
 it.each(["invalid_request", "internal_error", "future_code"])("PLAINWORDS P-3 maps unreviewed %s",code=>{
  expect(workerFailure(new HTTPError(400,{error:{code,message:"internal value is invalid"}}))).toBe("The room didn't accept this. Check what you entered and try again.");
 });
+
+it("M-7 a busy-worker form closes once the room admits the command; an idle one waits for done", async () => {
+    const pending = { ...command, kind: "change_model" as const, state: "pending" as const, result_text: null, finished_at: null };
+    for (const [closeOnAdmission, calls] of [[true, 1], [false, 0]] as const) {
+        const fetchJSON = vi.fn().mockResolvedValue(pending), controller = new RoomController({ fetchJSON } as unknown as RoomTransport), element = document.createElement("div"), root = createRoot(element), onDone = vi.fn();
+        document.body.append(element);
+        await act(async () => root.render(<WorkerCommandForm memberID="mem_a" kind="change_model" args={{ model: "m", effort: null }} controller={controller} onDone={onDone} label="Change model" closeOnAdmission={closeOnAdmission}/>));
+        await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+        expect(onDone).toHaveBeenCalledTimes(calls);
+        act(() => root.unmount()); controller.stop(); element.remove();
+    }
+});

@@ -37,7 +37,7 @@ export function MemberRow({member, controller, room, channelName, preload, reord
         <MemberMenu member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id)} onMessage={onMessage} onRemove={onRemove} />
       </div>
       <small><MemberPresence member={member}/></small>
-      {pending && <PendingWorkerStatus item={pending}/>}
+      {pending && <PendingWorkerStatus item={pending} busy={member.worker?.state === "running" && member.worker.sub_state === "busy"}/>}
       {fact && !offline && <p className="person-fact" data-kind={fact.kind} data-warn={fact.warn || undefined} data-stale={fact.stale || undefined}>
         <span className="person-fact-text" title={fact.text}>{fact.text}</span>
         {fact.at && <><span className="person-fact-dot" aria-hidden="true">·</span><Time className="person-fact-time" value={fact.at} /></>}
