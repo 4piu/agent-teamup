@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"os"
@@ -46,21 +47,27 @@ type UsageWindow struct {
 // a result ends or begins a turn, so no landing, start marker or ordering of
 // them can change the record.
 type turnRecord struct {
-	trace         turnTrace
-	pending       map[string]bool
-	since         time.Time
+	trace   turnTrace
+	pending map[string]bool
+	// offset is the transcript's size when the previous turn ended (or when
+	// the app first said init): this turn's records are the bytes after it.
+	// It is a byte position, never a time, so records and turn boundaries in
+	// one clock tick cannot be confused. offsetKnown is false until set.
+	offset        int64
+	offsetKnown   bool
 	streamLimited bool
 }
 
 type endedTurn struct {
 	frames        []json.RawMessage
 	request       string
-	since         time.Time
+	offset        int64
+	offsetKnown   bool
 	streamLimited bool
 }
 
 func newTurnRecord() turnRecord {
-	return turnRecord{pending: map[string]bool{}, since: time.Now()}
+	return turnRecord{pending: map[string]bool{}}
 }
 
 func (t *turnRecord) add(frame []byte, rateLimited bool) {
@@ -86,8 +93,8 @@ func (t *turnRecord) end(resultFor messageIDField) endedTurn {
 		request = *resultFor.value
 		delete(t.pending, request)
 	}
-	turn := endedTurn{frames: t.trace.take(), request: request, since: t.since, streamLimited: t.streamLimited}
-	t.since, t.streamLimited = time.Now(), false
+	turn := endedTurn{frames: t.trace.take(), request: request, offset: t.offset, offsetKnown: t.offsetKnown, streamLimited: t.streamLimited}
+	t.streamLimited = false
 	return turn
 }
 
@@ -144,43 +151,65 @@ func usageWindows(raw json.RawMessage) []UsageWindow {
 	return out
 }
 
-// transcriptLimit looks in the end of the conversation transcript for the
-// app's synthetic usage-limit record written since the turn began (L-10). The
-// reset is the record's rate_limit_info.resetsAt, else its quotaLimits
-// resetsAt, else zero.
-func transcriptLimit(path string, since time.Time) (found bool, reset time.Time) {
+// transcriptScan is what one look at the transcript found.
+type transcriptScan struct {
+	found    bool
+	reset    time.Time
+	boundary int64 // the size observed: the next turn's records start here
+	ok       bool  // false when the file could not be observed
+}
+
+// scanTranscript looks, in the bytes of the conversation transcript after
+// from, for the app's synthetic usage-limit record (L-10). The reset is the
+// newest such record's rate_limit_info.resetsAt, else its quotaLimits
+// resetsAt, else zero. The file is observed once: its size at that moment
+// bounds the read and is returned as the boundary, so a record appended
+// between this read and the next can't fall between them. A missing file is
+// empty. At most maximumTranscriptTail bytes are read, the newest. A file
+// smaller than from was rewritten; it's taken as having nothing new.
+func scanTranscript(path string, from int64) transcriptScan {
 	if path == "" {
-		return false, time.Time{}
+		return transcriptScan{}
 	}
 	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return transcriptScan{boundary: 0, ok: true}
+	}
 	if err != nil {
-		return false, time.Time{}
+		return transcriptScan{}
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return false, time.Time{}
+		return transcriptScan{}
 	}
-	offset := max(0, info.Size()-maximumTranscriptTail)
-	data, err := io.ReadAll(io.NewSectionReader(file, offset, info.Size()-offset))
+	size := info.Size()
+	scan := transcriptScan{boundary: size, ok: true}
+	if size <= from {
+		return scan
+	}
+	start := from
+	if size-start > maximumTranscriptTail {
+		start = size - maximumTranscriptTail
+	}
+	data, err := io.ReadAll(io.NewSectionReader(file, start, size-start))
 	if err != nil {
-		return false, time.Time{}
+		return transcriptScan{}
 	}
-	if offset > 0 {
-		// The first line may be partial.
+	if start > from {
+		// The tail cut the first line.
 		if i := bytes.IndexByte(data, '\n'); i >= 0 {
 			data = data[i+1:]
 		} else {
-			return false, time.Time{}
+			return scan
 		}
 	}
 	lines := bytes.Split(data, []byte{'\n'})
 	for i := len(lines) - 1; i >= 0; i-- {
 		var record struct {
-			Type      string    `json:"type"`
-			Error     string    `json:"error"`
-			Timestamp time.Time `json:"timestamp"`
-			Params    struct {
+			Type   string `json:"type"`
+			Error  string `json:"error"`
+			Params struct {
 				Info struct {
 					ResetsAt int64 `json:"resetsAt"`
 				} `json:"rate_limit_info"`
@@ -189,24 +218,18 @@ func transcriptLimit(path string, since time.Time) (found bool, reset time.Time)
 				ResetsAt int64 `json:"resetsAt"`
 			} `json:"quotaLimits"`
 		}
-		if json.Unmarshal(lines[i], &record) != nil {
-			continue
-		}
-		// Record timestamps have millisecond precision.
-		if !record.Timestamp.IsZero() && record.Timestamp.Before(since.Truncate(time.Millisecond)) {
-			return false, time.Time{}
-		}
-		if record.Type != "assistant" || record.Error != "rate_limit" {
+		if json.Unmarshal(lines[i], &record) != nil || record.Type != "assistant" || record.Error != "rate_limit" {
 			continue
 		}
 		epoch := record.Params.Info.ResetsAt
 		if epoch <= 0 {
 			epoch = record.Quota.ResetsAt
 		}
+		scan.found = true
 		if epoch > 0 {
-			reset = time.Unix(epoch, 0).UTC()
+			scan.reset = time.Unix(epoch, 0).UTC()
 		}
-		return true, reset
+		return scan
 	}
-	return false, time.Time{}
+	return scan
 }

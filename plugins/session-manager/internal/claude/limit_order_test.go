@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -57,7 +59,16 @@ func TestLimitedTurnIdentityInEveryOrder(t *testing.T) {
 		id := func(turn int) string {
 			return strings.Repeat(fmt.Sprint(turn+1), 8) + "-1111-4111-8111-111111111111"
 		}
+		type variant struct{ mode, signal string }
+		var variants []variant
 		for _, mode := range []string{"all", "only0", "only1", "only2", "only3"} {
+			variants = append(variants, variant{mode, "stream"})
+		}
+		// The limit is also shown the way the app records it: a transcript
+		// record only, every record carrying one timestamp.
+		variants = append(variants, variant{"all", "transcript"}, variant{"only1", "transcript"})
+		for _, v := range variants {
+			mode, signal := v.mode, v.signal
 			limits := func(turn int) bool { return mode == "all" || mode == fmt.Sprintf("only%d", turn) }
 			var chain []step
 			for turn := 0; turn < 4; turn++ {
@@ -85,10 +96,12 @@ func TestLimitedTurnIdentityInEveryOrder(t *testing.T) {
 				}
 			}
 			walk(0, 0, nil)
-			counts[mode] += len(sequences)
+			if signal == "stream" {
+				counts[mode] += len(sequences)
+			}
 			for _, order := range sequences {
 				var name strings.Builder
-				fmt.Fprintf(&name, "N%d-%s-", position, mode)
+				fmt.Fprintf(&name, "N%d-%s-%s-", position, mode, signal)
 				for _, s := range order {
 					fmt.Fprintf(&name, "%s%d ", s.kind[:1], s.turn)
 				}
@@ -96,8 +109,13 @@ func TestLimitedTurnIdentityInEveryOrder(t *testing.T) {
 					t.Parallel()
 					var mu sync.Mutex
 					var got []LimitedTurn
+					transcript := filepath.Join(t.TempDir(), "session.jsonl")
+					if err := os.WriteFile(transcript, nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
 					p := newPipedClaude(t, func(c *Controller) {
 						c.managed = true
+						c.transcript = func(string) string { return transcript }
 						c.limited = func(l LimitedTurn) { mu.Lock(); got = append(got, l); mu.Unlock() }
 					})
 					// expected accumulates, from the input alone, every frame the app
@@ -128,8 +146,12 @@ func TestLimitedTurnIdentityInEveryOrder(t *testing.T) {
 							return false
 						})
 					}
+					record := strings.Replace(fiveHourRecord(t), "2026-10-28T11:05:38.680Z", "2026-11-06T01:37:34.585Z", 1)
 					assistant := func(turn int, limit bool) string {
-						if limit {
+						if limit && signal == "transcript" {
+							appendTranscript(t, transcript, record)
+						}
+						if limit && signal == "stream" {
 							return fmt.Sprintf(`{"type":"assistant","error":"rate_limit","session_id":"%s","message":{"id":"turn-%d"}}`, scriptedSession, turn)
 						}
 						return fmt.Sprintf(`{"type":"assistant","session_id":"%s","message":{"id":"turn-%d"}}`, scriptedSession, turn)

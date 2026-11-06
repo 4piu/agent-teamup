@@ -679,9 +679,12 @@ func (c *Controller) readLoop(reader io.Reader) {
 			c.violate(err)
 			return
 		}
+		if event.Type == "system" && event.Subtype == "init" {
+			c.markTranscript()
+		}
 		if event.Type == "result" {
 			turn := c.endTurn(event)
-			found, reset := c.turnLimit(turn.since)
+			found, reset := c.turnLimit(turn)
 			if (turn.streamLimited || found) && c.limited != nil {
 				c.limited(LimitedTurn{RequestID: turn.request, ResetAt: reset, Frames: turn.frames})
 				continue
@@ -727,15 +730,43 @@ func (c *Controller) endTurn(result streamEnvelope) endedTurn {
 	return c.turn.end(result.UserMessageUUID)
 }
 
-// turnLimit reads the transcript for this turn's usage-limit record.
-func (c *Controller) turnLimit(since time.Time) (bool, time.Time) {
+// turnLimit reads the transcript bytes written since the previous turn ended
+// for this turn's usage-limit record, and moves the boundary to what it saw.
+func (c *Controller) turnLimit(turn endedTurn) (bool, time.Time) {
 	if c.transcript == nil {
 		return false, time.Time{}
 	}
 	c.mu.Lock()
 	id := c.sessionID
 	c.mu.Unlock()
-	return transcriptLimit(c.transcript(id), since)
+	scan := scanTranscript(c.transcript(id), turn.offset)
+	if scan.ok {
+		c.mu.Lock()
+		c.turn.offset, c.turn.offsetKnown = scan.boundary, true
+		c.mu.Unlock()
+	}
+	return scan.found, scan.reset
+}
+
+// markTranscript fixes the first boundary when the app first says init: what
+// the transcript holds then is older than every turn of this process.
+func (c *Controller) markTranscript() {
+	if c.transcript == nil {
+		return
+	}
+	c.mu.Lock()
+	known, id := c.turn.offsetKnown, c.sessionID
+	c.mu.Unlock()
+	if known {
+		return
+	}
+	if scan := scanTranscript(c.transcript(id), math.MaxInt64); scan.ok {
+		c.mu.Lock()
+		if !c.turn.offsetKnown {
+			c.turn.offset, c.turn.offsetKnown = scan.boundary, true
+		}
+		c.mu.Unlock()
+	}
 }
 
 // violate fails the stream for something Claude sent, and ends the process

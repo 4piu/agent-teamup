@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -32,9 +33,9 @@ func writeTranscript(t *testing.T, lines ...string) string {
 
 func TestTranscriptLimitReadsRecordedFiveHourRecord(t *testing.T) {
 	path := writeTranscript(t, `{"type":"user","timestamp":"2026-10-28T11:05:38.377Z"}`, fiveHourRecord(t))
-	found, reset := transcriptLimit(path, time.Date(2026, 10, 28, 11, 5, 0, 0, time.UTC))
-	if !found || !reset.Equal(time.Unix(1793188800, 0)) {
-		t.Fatalf("found=%v reset=%v", found, reset)
+	scan := scanTranscript(path, 0)
+	if !scan.found || !scan.reset.Equal(time.Unix(1793188800, 0)) {
+		t.Fatalf("scan = %+v", scan)
 	}
 }
 
@@ -44,24 +45,88 @@ func TestTranscriptLimitFallsBackToQuotaLimitsThenZero(t *testing.T) {
 	if noParams == record {
 		t.Fatal("test edit did not apply")
 	}
-	found, reset := transcriptLimit(writeTranscript(t, noParams), time.Time{})
-	if !found || !reset.Equal(time.Unix(1793188800, 0)) {
-		t.Fatalf("quotaLimits fallback: found=%v reset=%v", found, reset)
+	scan := scanTranscript(writeTranscript(t, noParams), 0)
+	if !scan.found || !scan.reset.Equal(time.Unix(1793188800, 0)) {
+		t.Fatalf("quotaLimits fallback: %+v", scan)
 	}
 	none := strings.Replace(noParams, `"quotaLimits":{"status":"rejected","resetsAt":1793188800,`, `"quotaLimits":{"status":"rejected",`, 1)
-	found, reset = transcriptLimit(writeTranscript(t, none), time.Time{})
-	if !found || !reset.IsZero() {
-		t.Fatalf("no reset: found=%v reset=%v", found, reset)
+	scan = scanTranscript(writeTranscript(t, none), 0)
+	if !scan.found || !scan.reset.IsZero() {
+		t.Fatalf("no reset: %+v", scan)
 	}
 }
 
-func TestTranscriptLimitIgnoresEarlierTurnsAndOtherRecords(t *testing.T) {
-	path := writeTranscript(t, fiveHourRecord(t), `{"type":"assistant","timestamp":"2026-10-28T13:00:00.000Z","message":{"content":[]}}`)
-	if found, _ := transcriptLimit(path, time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)); found {
-		t.Fatal("an earlier turn's limit record was taken for this turn")
+// A turn's records are the bytes after the boundary, whatever their
+// timestamps say: two records stamped alike are told apart by position.
+func TestTranscriptScanReadsOnlyAfterTheBoundary(t *testing.T) {
+	record := fiveHourRecord(t)
+	path := writeTranscript(t, `{"type":"user"}`, record)
+	first := scanTranscript(path, 0)
+	if !first.found || !first.ok {
+		t.Fatalf("first scan = %+v", first)
 	}
-	if found, _ := transcriptLimit(filepath.Join(t.TempDir(), "missing.jsonl"), time.Time{}); found {
-		t.Fatal("a missing transcript reported a limit")
+	if again := scanTranscript(path, first.boundary); again.found || again.boundary != first.boundary {
+		t.Fatalf("an earlier turn's record was taken for the next turn: %+v", again)
+	}
+	appendTranscript(t, path, `{"type":"assistant","message":{"content":[]}}`)
+	if free := scanTranscript(path, first.boundary); free.found {
+		t.Fatalf("a free turn's record was taken for a limit: %+v", free)
+	}
+	// The same record, same timestamp, appended again: found again.
+	appendTranscript(t, path, record)
+	second := scanTranscript(path, first.boundary)
+	if !second.found || second.boundary <= first.boundary {
+		t.Fatalf("second scan = %+v", second)
+	}
+	if third := scanTranscript(path, second.boundary); third.found {
+		t.Fatalf("third scan = %+v", third)
+	}
+}
+
+func appendTranscript(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if _, err := file.WriteString(strings.Join(lines, "\n") + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTranscriptScanEdges(t *testing.T) {
+	record := fiveHourRecord(t)
+	// A transcript that doesn't exist yet is empty, and records that appear
+	// later are all after the boundary.
+	path := filepath.Join(t.TempDir(), "later.jsonl")
+	absent := scanTranscript(path, 0)
+	if absent.found || !absent.ok || absent.boundary != 0 {
+		t.Fatalf("absent = %+v", absent)
+	}
+	if err := os.WriteFile(path, []byte(record+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if later := scanTranscript(path, absent.boundary); !later.found {
+		t.Fatalf("a record in a transcript that appeared later was missed: %+v", later)
+	}
+	// An unnamed transcript can't be observed.
+	if none := scanTranscript("", 0); none.ok || none.found {
+		t.Fatalf("no path = %+v", none)
+	}
+	// A file smaller than the boundary was rewritten: nothing new.
+	short := writeTranscript(t, `{"type":"user"}`)
+	if shrunk := scanTranscript(short, 1<<20); shrunk.found {
+		t.Fatalf("shrunk = %+v", shrunk)
+	}
+	// Only the newest bytes are read, from a line boundary.
+	big := writeTranscript(t, record, `{"type":"x","pad":"`+strings.Repeat("a", maximumTranscriptTail)+`"}`, record)
+	if got := scanTranscript(big, 0); !got.found {
+		t.Fatalf("a record in the newest bytes was missed: %+v", got)
+	}
+	old := writeTranscript(t, record, `{"type":"x","pad":"`+strings.Repeat("a", maximumTranscriptTail)+`"}`)
+	if got := scanTranscript(old, 0); got.found {
+		t.Fatalf("a record older than the bounded tail was read: %+v", got)
 	}
 }
 
@@ -110,7 +175,7 @@ func TestReadLoopReportsLimitedInsteadOfIdle(t *testing.T) {
 	run := func(transcript string) (kinds []string, limited []LimitedTurn, windows [][]UsageWindow) {
 		c := runtimeController()
 		c.managed = true
-		c.turn.since = time.Date(2026, 10, 28, 11, 0, 0, 0, time.UTC)
+		c.turn.offsetKnown = true
 		c.observe = func(kind string, _ error) { kinds = append(kinds, kind) }
 		c.limited = func(l LimitedTurn) { limited = append(limited, l) }
 		c.usage = func(w []UsageWindow) { windows = append(windows, w) }
@@ -142,7 +207,7 @@ func TestStreamRateLimitFrameIsLimitedWithoutTranscript(t *testing.T) {
 	var limited []LimitedTurn
 	c := runtimeController()
 	c.managed = true
-	c.turn.since = time.Now()
+	c.turn.offsetKnown = true
 	c.limited = func(l LimitedTurn) { limited = append(limited, l) }
 	c.readLoop(strings.NewReader(strings.Join([]string{
 		`{"type":"system","subtype":"init","session_id":"` + id + `"}`,
@@ -157,9 +222,9 @@ func TestStreamRateLimitFrameIsLimitedWithoutTranscript(t *testing.T) {
 // resetsAt 1793793600), in the full record shape of the five-hour record.
 func TestTranscriptLimitSevenDayShape(t *testing.T) {
 	record := strings.NewReplacer("1793188800", "1793793600", `"five_hour"`, `"seven_day"`, "2026-10-28T11:05:38.680Z", "2026-11-02T14:33:01.324Z").Replace(fiveHourRecord(t))
-	found, reset := transcriptLimit(writeTranscript(t, record), time.Date(2026, 11, 2, 14, 30, 0, 0, time.UTC))
-	if !found || !reset.Equal(time.Unix(1793793600, 0)) {
-		t.Fatalf("found=%v reset=%v", found, reset)
+	scan := scanTranscript(writeTranscript(t, record), 0)
+	if !scan.found || !scan.reset.Equal(time.Unix(1793793600, 0)) {
+		t.Fatalf("scan = %+v", scan)
 	}
 }
 
@@ -168,8 +233,12 @@ func TestTranscriptLimitSevenDayShape(t *testing.T) {
 func TestLimitedTurnRunsFromTheProcessStartAndNamesRequest(t *testing.T) {
 	const request = "11111111-1111-4111-8111-111111111111"
 	got := make(chan LimitedTurn, 1)
-	// Written after the landing, as the app would.
-	transcript := writeTranscript(t, strings.Replace(fiveHourRecord(t), "2026-10-28T11:05:38.680Z", time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano), 1))
+	// The transcript exists, empty, when the app says init; the record is
+	// written after the landing, as the app would.
+	transcript := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(transcript, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	p := newPipedClaude(t, func(c *Controller) {
 		c.managed = true
 		c.transcript = func(string) string { return transcript }
@@ -188,6 +257,7 @@ func TestLimitedTurnRunsFromTheProcessStartAndNamesRequest(t *testing.T) {
 	}
 	started := `{"type":"command_lifecycle","command_uuid":"` + request + `","session_id":"` + scriptedSession + `","state":"started"}`
 	result := `{"type":"result","user_message_uuid":"` + request + `","session_id":"` + scriptedSession + `","is_error":false}`
+	appendTranscript(t, transcript, fiveHourRecord(t))
 	if _, err := p.answers.Write([]byte(started + "\n" + result + "\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -201,18 +271,95 @@ func TestLimitedTurnRunsFromTheProcessStartAndNamesRequest(t *testing.T) {
 	}
 }
 
-// Record timestamps have millisecond precision, so a record written in the
-// same millisecond as a later-resolved turn start belongs to the turn; one
-// from the millisecond before doesn't.
-func TestTranscriptLimitMillisecondBoundary(t *testing.T) {
-	at := func(stamp string) string {
-		return strings.Replace(fiveHourRecord(t), "2026-10-28T11:05:38.680Z", stamp, 1)
+// The AT-291 acceptance failure: a refused turn and the free turn that follows
+// it, with every transcript record carrying one and the same timestamp (the
+// refusal and the turn's end fall in one millisecond when the app answers
+// fast). The free turns are not limited; the refused ones are.
+func TestFreeTurnAfterRefusalIsNotLimitedWhateverTheTimestamps(t *testing.T) {
+	ids := []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"}
+	// The transcript already holds a refusal when the app starts (an older
+	// process's), so the first turn is free.
+	refused := []bool{false, true, true, false}
+	record := strings.Replace(fiveHourRecord(t), "2026-10-28T11:05:38.680Z", "2026-11-06T01:37:34.585Z", 1)
+	transcript := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(transcript, []byte(`{"type":"user"}`+"\n"+record+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	since := time.Date(2026, 10, 28, 11, 5, 38, 680_500_000, time.UTC)
-	if found, _ := transcriptLimit(writeTranscript(t, at("2026-10-28T11:05:38.680Z")), since); !found {
-		t.Fatal("a record in the landing's millisecond was excluded")
+	var mu sync.Mutex
+	var got []string
+	idle := make(chan struct{}, 4)
+	p := newPipedClaude(t, func(c *Controller) {
+		c.managed = true
+		c.transcript = func(string) string { return transcript }
+		c.limited = func(l LimitedTurn) {
+			mu.Lock()
+			got = append(got, "limited:"+l.RequestID)
+			mu.Unlock()
+			idle <- struct{}{}
+		}
+		c.observe = func(kind string, _ error) {
+			if kind == "idle" {
+				mu.Lock()
+				got = append(got, "idle")
+				mu.Unlock()
+				idle <- struct{}{}
+			}
+		}
+	})
+	for i, id := range ids {
+		if err := p.Land(context.Background(), id, "mail"); err != nil {
+			t.Fatal(err)
+		}
+		p.drain(t)
+		if refused[i] {
+			appendTranscript(t, transcript, record)
+		}
+		if _, err := p.answers.Write([]byte(`{"type":"result","user_message_uuid":"` + id + `","session_id":"` + scriptedSession + `","is_error":false}` + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-idle:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("turn %d did not end", i)
+		}
 	}
-	if found, _ := transcriptLimit(writeTranscript(t, at("2026-10-28T11:05:38.679Z")), since); found {
-		t.Fatal("a record from the previous millisecond was taken for this turn")
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"idle", "limited:" + ids[1], "limited:" + ids[2], "idle"}
+	for i := range want {
+		if i >= len(got) || got[i] != want[i] {
+			t.Fatalf("turn results = %v, want %v", got, want)
+		}
+	}
+}
+
+// A second system init (the recorded app-started path writes one) must not
+// move the boundary past the records of the turn in progress.
+func TestRepeatedInitKeepsTheTurnsRecords(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	transcript := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(transcript, []byte(fiveHourRecord(t)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan LimitedTurn, 1)
+	p := newPipedClaude(t, func(c *Controller) {
+		c.managed = true
+		c.transcript = func(string) string { return transcript }
+		c.limited = func(l LimitedTurn) { got <- l }
+	})
+	if err := p.Land(context.Background(), id, "mail"); err != nil {
+		t.Fatal(err)
+	}
+	p.drain(t)
+	appendTranscript(t, transcript, fiveHourRecord(t))
+	init := `{"type":"system","subtype":"init","session_id":"` + scriptedSession + `"}`
+	result := `{"type":"result","user_message_uuid":"` + id + `","session_id":"` + scriptedSession + `","is_error":false}`
+	if _, err := p.answers.Write([]byte(init + "\n" + result + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-got:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a repeated init discarded the turn's limit record")
 	}
 }
