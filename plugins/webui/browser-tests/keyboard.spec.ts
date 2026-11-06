@@ -4,6 +4,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {touchDevice} from "./message-actions";
 import {latestBeforeUnread, seedLongDemo} from "./readscroll-test-setup";
+import {topAligned} from "./readscroll-fixture";
 
 // Phase 6 of the Web UI polish plan: a keyboard-only walk of the whole page
 // at every viewport. Each Tab stop must be on screen, not hidden under
@@ -198,10 +199,10 @@ test("landscape focus keeps the captured unread action in place even after the l
   expect(exactReads).toBe(0); expect(olderReads).toBe(0);
 });
 
-test("reading focus does not survive For you remount or channel navigation", async ({page, request}) => {
+test("passive For you remount keeps the unread bar without reading focus; explicit channel entry focuses its unread target", async ({page, request}) => {
   await page.setViewportSize({width: 1280, height: 360});
   // b3758db: returning to global recaptures an unread message never loaded/Seen.
-  const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=100`)).json()).messages;
+  const history = await seedLongDemo(request); await latestBeforeUnread(page);
   const unread = {...history.find((item: {id: string}) => item.id === "msg_000"), read_state: [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]};
   expect(unread.id).toBe("msg_000");
   expect((await request.post(`${mock}/test/mailbox`, {data: {history: history.map((item: {id: string}) => item.id === unread.id ? unread : item), inbox: {messages: [unread], has_more: false, next_after_sequence: 1, unseen_total: 1, unseen_urgent: 1}}})).ok()).toBe(true);
@@ -222,8 +223,9 @@ test("reading focus does not survive For you remount or channel navigation", asy
   await expect(page.locator("#messages-heading")).toHaveText("# ops");
   await page.locator(".channel-button").filter({hasText: "# global"}).click();
   await expect(page.locator("#messages-heading")).toHaveText("# global");
-  expect(await scroller.evaluate(element => element.contains(document.activeElement))).toBe(false);
-  await expect(banner).toBeVisible();
+  await expect(page.locator(`#message-scroller li[data-message-id="${unread.id}"] article`)).toBeFocused();
+  await topAligned(page, unread.id);
+  await expect(banner).toHaveCount(0);
 });
 
 test("remote removal of focused channel content restores the captured unread action", async ({page, request}, info) => {

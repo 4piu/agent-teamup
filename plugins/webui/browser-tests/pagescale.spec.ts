@@ -1,6 +1,7 @@
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 import {arrive, expectConnected, mock, paint, readLog, rows, scroller, seedBusyRoom, type Seeded} from "./pagescale-helpers";
+import {topAligned} from "./readscroll-fixture";
 
 // Spec PAGESCALE acceptance A-3..A-6 (page.md MB-11 window, PS-1..PS-6, PS-9).
 // The soak cases A-1, A-2 and A-7 are in pagescale-soak.spec.ts. Desktop only:
@@ -103,7 +104,7 @@ test("A-4 Jump to latest from A-3's position, and the person's own send 600 mess
   expect(await rows(page).count()).toBeLessThanOrEqual(WINDOW);
 });
 
-test("A-5 an unread entry whose first unread is 500 messages back loads, centres and focuses the target within 300 shown", async ({page, request}) => {
+test("A-5 an unread entry whose first unread is 500 messages back loads, top-aligns and focuses the target within 300 shown", async ({page, request}) => {
   test.setTimeout(120_000);
   const room = await seedBusyRoom(request);
   await bulk(request, room, 600, {unseen_for_human: [100, 101, 102], recipients: ["human_self"], clear: true});
@@ -118,8 +119,7 @@ test("A-5 an unread entry whose first unread is 500 messages back loads, centres
   const target = rowOf(page, 100);
   await expect(target, "the target is loaded").toBeVisible({timeout: 30_000});
   await paint(page);
-  const [box, view] = await Promise.all([target.boundingBox(), scroller(page).boundingBox()]);
-  expect(Math.abs((box!.y + box!.height / 2) - (view!.y + view!.height / 2)), "the target is centred in the message list").toBeLessThan(view!.height * 0.25);
+  await topAligned(page, "msg_bulk_100");
   expect(await page.evaluate(() => document.activeElement?.closest("li[data-message-id]")?.getAttribute("data-message-id")), "the target is focused").toBe("msg_bulk_100");
   expect(await rows(page).count()).toBeLessThanOrEqual(WINDOW);
 });

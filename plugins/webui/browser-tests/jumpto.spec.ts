@@ -1,6 +1,7 @@
 import {expect,test} from '@playwright/test';
 import {attachmentAction,attachments,seed,start,revealWithin,marker,trace,since,historyReads,messageReads,rows,shownIDs,mock,paint,openDrawer,control} from './pagepaths-helpers';
 import {observeArrivalFrames,awaitArrivalFrames} from './arrival-frame-observer';
+import {topAligned} from './readscroll-fixture';
 
 // JUMPTO 41186bd: real browser uses committed shipping assets and the shared
 // room-API fixture. Both desktop and phone projects exercise each journey.
@@ -39,7 +40,7 @@ test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gap
  await page.getByRole('button',{name:/^Jump to latest/}).click();await expect(page.locator('[data-message-id="msg_path_0_6500"]')).toBeVisible();
  await control(request,{arrivals:1});await awaitArrivalFrames(page,[`msg_live_path_${next}`]);
 });
-test('JUMPTO A-3 first unread 2000 messages back is centred and focused without changing its badge until Seen',async({page,request})=>{
+test('JUMPTO A-3 first unread 2000 messages back is top-aligned and focused without changing its badge until Seen',async({page,request})=>{
  test.setTimeout(60000);await seed(request,true);
  // Mark a target and two neighbours unread, all far from the initially shown latest.
  for(const n of[4500,4501,4502])await request.post(`${mock}/test/update-read-state`,{data:{id:`msg_path_0_${n}`,read_state:[{member_id:'human_self',seen_at:null,reply_state:null,replied_at:null}]}});
@@ -48,7 +49,7 @@ test('JUMPTO A-3 first unread 2000 messages back is centred and focused without 
  try{
  await start(page);await openDrawer(page);const action=page.getByRole('button',{name:/^Jump to first unread in # global: 3 unread messages/});await expect(action).toBeVisible();
  await revealWithin(page,action,'msg_path_0_4500');await openDrawer(page);await expect(action).toBeVisible();
- const geometry=await page.evaluate(()=>{const a=document.querySelector('[data-message-id="msg_path_0_4500"]')!.getBoundingClientRect(),b=document.querySelector('#message-scroller')!.getBoundingClientRect();return {delta:Math.abs(a.top+a.height/2-b.top-b.height/2),height:b.height};});expect(geometry.delta).toBeLessThan(geometry.height*.25);
+ await topAligned(page,'msg_path_0_4500');
  }finally{releaseSeen();}
 });
 test('JUMPTO A-4 target 404 and page 500 leave the original window intact with visible refusal',async({page,request})=>{
