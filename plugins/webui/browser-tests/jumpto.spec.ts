@@ -5,7 +5,7 @@ import {observeArrivalFrames,awaitArrivalFrames} from './arrival-frame-observer'
 // JUMPTO 41186bd: real browser uses committed shipping assets and the shared
 // room-API fixture. Both desktop and phone projects exercise each journey.
 test.afterEach(async({request})=>{await request.post(`${mock}/test/reset`);});
-for(const [label,n]of [['oldest',1],['50 pages',4500],['2 pages',6420]]as const){
+for(const [label,n]of [['oldest',1],['20 pages',4500],['2 pages',6250]]as const){
  test(`JUMPTO A-1 ${label}: attachment jump is three reads, parallel pages, focused within 2s`,async({page,request})=>{
   test.setTimeout(60000);await seed(request,true);await start(page);await attachments(page);
   // Hold the two bounded page requests until both have started. A serial
@@ -13,7 +13,7 @@ for(const [label,n]of [['oldest',1],['50 pages',4500],['2 pages',6420]]as const)
   let starts=0,release!:()=>void;const both=new Promise<void>(resolve=>{release=resolve;});
   await page.route('**/api/v1/messages?**',async route=>{
    const q=new URL(route.request().url()).searchParams;
-   const matches=q.get('limit')==='20'&&(q.get('at_or_before_sequence')===String(100+n)||q.get('after_sequence')===String(100+n));
+   const matches=q.get('limit')==='60'&&q.get('at_or_before_sequence')===String(100+n)||q.get('limit')==='100'&&q.get('after_sequence')===String(100+n);
    if(matches){starts++;if(starts===2)release();await Promise.race([both,new Promise(done=>setTimeout(done,2500))]);}
    await route.continue();
   });
@@ -23,9 +23,9 @@ for(const [label,n]of [['oldest',1],['50 pages',4500],['2 pages',6420]]as const)
   expect(reads).toHaveLength(3);expect(messageReads(reads).map(r=>r.path)).toEqual([`/api/v1/messages/msg_path_0_${n}`]);
   const pages=historyReads(reads);expect(pages).toHaveLength(2);expect(starts,'both bounded pages started before either was released').toBe(2);
   const older=pages.find(r=>new URLSearchParams(r.query).has('at_or_before_sequence'))!,newer=pages.find(r=>new URLSearchParams(r.query).has('after_sequence'))!;
-  expect(new URLSearchParams(older.query).get('limit')).toBe('20');expect(new URLSearchParams(newer.query).get('limit')).toBe('20');
+  expect(new URLSearchParams(older.query).get('limit')).toBe('60');expect(new URLSearchParams(newer.query).get('limit')).toBe('100');
   expect(new URLSearchParams(older.query).get('at_or_before_sequence')).toBe(String(100+n));expect(new URLSearchParams(newer.query).get('after_sequence')).toBe(String(100+n));
-  expect(await rows(page).count()).toBeLessThanOrEqual(40);
+  expect(await rows(page).count()).toBeLessThanOrEqual(160);
  });
 }
 test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gaps or duplicates',async({page,request})=>{
@@ -33,7 +33,8 @@ test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gap
  for(let i=0;i<3;i++){
   const old=await shownIDs(page);const button=page.getByRole('button',{name:'Load newer messages',exact:true});await button.scrollIntoViewIfNeeded();await button.click();
   await expect.poll(()=>rows(page).count()).toBeGreaterThan(old.length);
-  const ids=await shownIDs(page);const numbers=ids.map(id=>Number(id.split('_').at(-1)));expect(new Set(ids).size).toBe(ids.length);expect(numbers).toEqual(Array.from({length:numbers.length},(_,j)=>numbers[0]+j));expect(ids.slice(0,old.length)).toEqual(old);
+  const ids=await shownIDs(page);const numbers=ids.map(id=>Number(id.split('_').at(-1)));expect(new Set(ids).size).toBe(ids.length);expect(numbers).toEqual(Array.from({length:numbers.length},(_,j)=>numbers[0]+j));
+  const retained=old.slice(Math.max(0,old.length+100-300));expect(ids).toHaveLength(Math.min(300,old.length+100));expect(ids.slice(0,retained.length)).toEqual(retained);
  }
  await page.getByRole('button',{name:/^Jump to latest/}).click();await expect(page.locator('[data-message-id="msg_path_0_6500"]')).toBeVisible();
  await control(request,{arrivals:1});await awaitArrivalFrames(page,[`msg_live_path_${next}`]);

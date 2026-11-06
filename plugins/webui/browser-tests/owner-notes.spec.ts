@@ -6,6 +6,7 @@ import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
 import {actionControl, touchDevice} from "./message-actions";
+import {latestBeforeUnread, seedLongDemo} from "./readscroll-test-setup";
 
 // The owner's notes from testing the polished Web UI (2026-10-13): icons with
 // tooltips, a floating connection notice, a plain composer with a recipient
@@ -63,7 +64,8 @@ test("a reply quotes the original's sender and text and links to it", async ({pa
   await expect(original).toHaveAttribute("data-highlight", "true");
 });
 
-test("a reply to a message older than the loaded history loads back to it", async ({page}) => {
+test("a reply to a message older than the loaded history loads back to it", async ({page, request}) => {
+  await seedLongDemo(request, 140); await latestBeforeUnread(page);
   await loadDemo(page);
   // msg_040 replies to msg_039, which is older than the first page: its
   // preview is read from the room, and the link loads back to it.

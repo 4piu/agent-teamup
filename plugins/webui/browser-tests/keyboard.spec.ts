@@ -3,6 +3,7 @@ const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {touchDevice} from "./message-actions";
+import {latestBeforeUnread, seedLongDemo} from "./readscroll-test-setup";
 
 // Phase 6 of the Web UI polish plan: a keyboard-only walk of the whole page
 // at every viewport. Each Tab stop must be on screen, not hidden under
@@ -45,8 +46,9 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 
 // Presses Tab until the target holds focus, using keys only; fails if it is
 // not reached within the bound (an unreachable control, or a lost focus).
-// The bound grew with the receipts: each message has one more Tab stop, "Seen by", than before (contract UI-2 §2).
-async function tabTo(page: Page, target: ReturnType<Page["locator"]>, bound = 320) {
+// Bound the walk by the rendered controls, including the larger latest page.
+async function tabTo(page: Page, target: ReturnType<Page["locator"]>) {
+  const bound = await page.locator('button,input,select,textarea,a[href],[tabindex]').count() + 2;
   const element = await target.elementHandle();
   for (let index = 0; index < bound; index++) {
     if (await element!.evaluate((node) => node === document.activeElement)) return;
@@ -55,8 +57,9 @@ async function tabTo(page: Page, target: ReturnType<Page["locator"]>, bound = 32
   throw new Error(`not reached with ${bound} Tab presses: ${target}`);
 }
 
-test("native Tab focus leaves the in-flow unread bar in place, before deferred scroll-handler delivery", async ({page}, info) => {
+test("native Tab focus leaves the in-flow unread bar in place, before deferred scroll-handler delivery", async ({page, request}, info) => {
   await page.setViewportSize({width: 833, height: 700});
+  await seedLongDemo(request); await latestBeforeUnread(page);
   await loadDemo(page);
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   await expect(banner).toBeVisible();
@@ -66,7 +69,7 @@ test("native Tab focus leaves the in-flow unread bar in place, before deferred s
   expect(await scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
   let olderReads = 0;
   await page.route(messagesURL, route => {
-    if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) <= 40) olderReads++;
+    if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) <= 100) olderReads++;
     return route.continue();
   });
   await page.evaluate(() => {
@@ -225,11 +228,11 @@ test("reading focus does not survive For you remount or channel navigation", asy
 
 test("remote removal of focused channel content restores the captured unread action", async ({page, request}, info) => {
   await page.setViewportSize({width: 640, height: 360});
-  const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=100`)).json()).messages;
-  expect(history).toHaveLength(80);
-  const original = {...history[0], id: "ops_original", channel_id: "chn_ops", accepted_sequence: 100,
+  const history = await seedLongDemo(request); await latestBeforeUnread(page);
+  expect(history).toHaveLength(200);
+  const original = {...history[0], id: "ops_original", channel_id: "chn_ops", accepted_sequence: 201,
     recipient_member_ids: [], read_state: [], content: {format: "text/plain", text: "Original ops message"}};
-  const reply = {...original, id: "ops_reply", accepted_sequence: 101, reply_to_message_id: original.id,
+  const reply = {...original, id: "ops_reply", accepted_sequence: 202, reply_to_message_id: original.id,
     content: {format: "text/plain", text: "A reply in ops"}};
   // P5 R-33/R-34: the unread entry and loaded history share a null Seen fact.
   const unread = {...history[0], read_state: [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]};
@@ -239,6 +242,8 @@ test("remote removal of focused channel content restores the captured unread act
     : item.read_state.map((receipt: {member_id: string; seen_at: string | null}) => receipt.member_id === "human_self"
       ? {...receipt, seen_at: receipt.seen_at ?? "2026-10-22T12:00:00Z"} : receipt);
   await request.post(`${mock}/test/mailbox`, {data: {history: [...history, original, reply], inbox}});
+  const setupSnapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  await request.post(`${mock}/test/snapshot?notify=0`, {data: {...setupSnapshot, through_sequence: 202}});
   await loadDemo(page);
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   await expect(banner).toContainText("1 unread message");
@@ -252,7 +257,7 @@ test("remote removal of focused channel content restores the captured unread act
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox}});
   await request.post(`${mock}/test/snapshot?notify=0`, {data: snapshot});
   await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.deleted",resource_type:"channel",resource_id:"chn_ops"}});
-  await request.post(`${mock}/test/append-message`, {data: {...history[0], id: "remote_channel_removed", accepted_sequence: 201,
+  await request.post(`${mock}/test/append-message`, {data: {...history[0], id: "remote_channel_removed", accepted_sequence: 203,
     recipient_member_ids: [], read_state: [], reply_to_message_id: null, content: {format: "text/plain", text: "Ops channel was removed"}}});
   await expect(page.locator("#messages-heading")).toHaveText("# global");
   await expect(quote).toHaveCount(0);
@@ -375,7 +380,8 @@ for (const size of sizes) {
     const first = await page.evaluateHandle(() => document.activeElement!);
     let returnedToFirst = false;
     let bodyStops = 0;
-    for (let index = 0; index < 400; index++) {
+    const bound = await page.locator('button,input,select,textarea,a[href],[tabindex]').count() + 2;
+    for (let index = 0; index < bound; index++) {
       if (index > 0) {
         await page.keyboard.press("Tab");
         if (await first.evaluate((node) => node === document.activeElement)) { returnedToFirst = true; break; }

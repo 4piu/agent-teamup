@@ -51,7 +51,7 @@ test('KEEPPLACE A-3b successful Mentions retry hands focus on when shared notice
 
 test('KEEPPLACE A-4 newer paging lends focus to pane and keeps it when final button leaves',async({page,room,agent},info)=>{
  test.setTimeout(90000);const session=await room.coreCall<any>('POST','/v1/sessions/operator',{connector_protocol:1,attach_human:true});expect(session.status).toBe(201);const handle=session.body.session_handle;const snapshot=await room.coreCall<any>('GET','/v1/snapshot',undefined,handle);const channel=snapshot.body.channels.find((v:any)=>v.global);let first='';
- for(let i=0;i<85;i++){const r=await room.coreCall<any>('POST','/v1/messages',{channel_id:channel.id,recipient_member_ids:[agent.id],priority:'normal',content:{format:'text/plain',text:`KEEPPLACE history ${i}`}},handle,{'Idempotency-Key':`keepplace-${i}`});expect(r.status).toBe(201);if(!i)first=r.body.message.id;}
+ for(let i=0;i<201;i++){const r=await room.coreCall<any>('POST','/v1/messages',{channel_id:channel.id,recipient_member_ids:[agent.id],priority:'normal',content:{format:'text/plain',text:`KEEPPLACE history ${i}`}},handle,{'Idempotency-Key':`keepplace-${i}`});expect(r.status).toBe(201);if(!i)first=r.body.message.id;}
  await openRoom(page,room);const search=page.getByRole('combobox',{name:'Search messages',exact:true});await search.fill('KEEPPLACE history 0');await search.press('Enter');const result=page.locator('.search-result').filter({hasText:'KEEPPLACE history 0'}).first();await result.locator('.ui-list-primary').click();
  await expect(page.getByRole('button',{name:'Load newer messages',exact:true})).toBeVisible();const pane=page.locator('#message-scroller');let reads=0;
  for(let i=0;i<5&&await page.getByRole('button',{name:'Load newer messages',exact:true}).count();i++){
