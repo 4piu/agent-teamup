@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -30,9 +31,10 @@ func (a *dismissApp) ArchiveSession(context.Context, adapter.Subject) error { a.
 
 type dismissRoom struct {
 	hostRoom
-	countMu   sync.Mutex
-	counts    map[string]int
-	dismissed string
+	countMu    sync.Mutex
+	counts     map[string]int
+	dismissed  string
+	reportHook func()
 }
 
 func (r *dismissRoom) PutWorkerReport(ctx context.Context, member string, body json.RawMessage) error {
@@ -44,6 +46,9 @@ func (r *dismissRoom) PutWorkerReport(ctx context.Context, member string, body j
 	r.countMu.Unlock()
 	if err := r.actorRoom.PutWorkerReport(ctx, member, body); err != nil {
 		return err
+	}
+	if r.reportHook != nil {
+		r.reportHook()
 	}
 	if member == r.dismissed {
 		return &teamup.ResponseError{Status: 409, Code: "member_removed"}
@@ -371,5 +376,80 @@ func TestDismissWorkerA1FetchedRemoveOwnsCleanup(t *testing.T) {
 				t.Errorf("worker row remains: %v", err)
 			}
 		})
+	}
+}
+
+// The host can fetch the remove while this actor is still waiting for a
+// report's response. Its queued mailbox notice already counts as host knowledge.
+func TestDismissWorkerA1FetchedRemoveDuringReport(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	s, _ := openActorStore(t)
+	w := sampleWorker()
+	w.Adapter = "codex-app-server"
+	w.State = "running"
+	w.RunSwitch = "run"
+	w.SubState = stringPtr("idle")
+	if err := s.save(ctx, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var blockOnce, releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	room := &dismissRoom{dismissed: w.MemberID, reportHook: func() {
+		blockOnce.Do(func() {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		})
+	}}
+	app := &dismissApp{id: w.Adapter, options: []string{"keep", "delete"}}
+	var logs []string
+	a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "Codex", Log: func(s string) { logs = append(logs, s) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	defer unblock()
+	first, err := a.post(ctx, ActorEvent{Context: &teamup.WorkerContext{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	c := cmd("cmd_pending_during_report", "remove")
+	c.Args = []byte(`{"conversation":"delete"}`)
+	fetched, err := a.post(ctx, ActorEvent{PendingList: &PendingList{RemoveKnown: true, IDs: map[string]bool{c.ID: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := a.post(ctx, ActorEvent{Command: &c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	for _, receipt := range []<-chan actorReply{first, fetched, command} {
+		select {
+		case r := <-receipt:
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	room.mu.Lock()
+	result := room.results[c.ID]
+	room.mu.Unlock()
+	if result.Outcome != "done" || string(result.Result) != `{"type":"remove","conversation":"deleted"}` || app.deletes != 1 {
+		t.Errorf("result=%+v delete calls=%d", result, app.deletes)
+	}
+	if len(logs) != 0 {
+		t.Errorf("D-1 preempted a known remove: %q", logs)
 	}
 }
