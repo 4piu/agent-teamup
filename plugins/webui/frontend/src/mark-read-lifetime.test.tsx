@@ -157,8 +157,8 @@ it.each([false, true])("replacing a failed channel action uses a fresh cutoff (e
   document.body.append(host); const root = createRoot(host);
   function View() {
     const mark = useChannelMarkRead(id => controller.captureMarkRequest(id), request => controller.sendMarkRequest(request));
-    return <><button onClick={() => void mark.run("chn_global")}>Mark global</button><button onClick={() => void mark.run("chn_build")}>Mark build</button>
-      <ChannelMarkReadNotice state={mark.state} label="# global" retry={() => void mark.run(mark.state!.channelID)} dismiss={mark.dismiss}/></>;
+    return <><button onClick={() => void mark.start("chn_global")}>Mark global</button><button onClick={() => void mark.start("chn_build")}>Mark build</button>
+      <ChannelMarkReadNotice state={mark.state} label="# global" retry={() => void mark.retry()} dismiss={mark.dismiss}/></>;
   }
   const click = async (label: string) => act(async () => { [...host.querySelectorAll("button")].find(element => element.textContent === label)!.click(); await settle(); });
   try {

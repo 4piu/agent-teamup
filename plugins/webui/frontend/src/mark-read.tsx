@@ -29,20 +29,33 @@ export interface ChannelMarkRead { channelID: string; sending: boolean; reason?:
  */
 export function useChannelMarkRead(capture: (channelID: string) => MarkRequest, send: (request: MarkRequest) => Promise<void>) {
   const [state, setState] = useState<ChannelMarkRead>();
-  const current = useRef<{request: MarkRequest; state: ChannelMarkRead}>(undefined);
-  const settle = (action: {request: MarkRequest; state: ChannelMarkRead} | undefined) => { current.current = action; setState(action?.state); };
-  const run = async (channelID: string) => {
-    if (current.current?.state.sending) return;
-    const retry = current.current?.state.channelID === channelID && current.current.state.reason !== undefined;
-    let request: MarkRequest;
-    try { request = retry ? current.current!.request : capture(channelID); }
-    catch (error) { settle({request: {through: 0, channelID}, state: {channelID, sending: false, reason: failureText(error)}}); return; }
-    const action = {request, state: {channelID, sending: true} as ChannelMarkRead};
+  type Action = {request: MarkRequest; state: ChannelMarkRead};
+  const current = useRef<Action>(undefined);
+  const settle = (action: Action | undefined) => { current.current = action; setState(action?.state); };
+  const send1 = async (channelID: string, request: MarkRequest) => {
+    const action: Action = {request, state: {channelID, sending: true}};
     settle(action);
     try { await send(request); if (current.current === action) settle(undefined); }
     catch (error) { if (current.current === action) settle({request, state: {channelID, sending: false, reason: failureText(error)}}); }
   };
-  return {state, run, dismiss: () => settle(undefined)};
+  return {
+    state,
+    /** A new action: it captures the current summary and replaces any failed action. */
+    start: async (channelID: string) => {
+      if (current.current?.state.sending) return;
+      let request: MarkRequest;
+      try { request = capture(channelID); }
+      catch (error) { settle({request: {through: 0, channelID}, state: {channelID, sending: false, reason: failureText(error)}}); return; }
+      await send1(channelID, request);
+    },
+    /** Try again on the failed action's notice: resends exactly the request it captured. */
+    retry: async () => {
+      const failed = current.current;
+      if (!failed || failed.state.sending || failed.state.reason === undefined) return;
+      await send1(failed.state.channelID, failed.request);
+    },
+    dismiss: () => settle(undefined)
+  };
 }
 
 export function ChannelMarkReadNotice({state, label, retry, dismiss}: {state: ChannelMarkRead | undefined; label: string; retry: () => void; dismiss: () => void}) {

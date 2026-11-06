@@ -686,7 +686,7 @@ export function App({controller, browserAccess}: AppProps) {
             onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</Button>}
           {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
           <ChannelRowEdit name={channel.name} current={view === "channel" && channel.id === selected?.id} administrator={Boolean(permissions?.roomAdministration)}
-            unread={(room.inbox?.byChannel[channel.id] ?? 0) > 0} marking={channelRead.state?.sending === true && channelRead.state.channelID === channel.id} onMarkRead={() => void channelRead.run(channel.id)}
+            unread={(room.inbox?.byChannel[channel.id] ?? 0) > 0} marking={channelRead.state?.sending === true && channelRead.state.channelID === channel.id} onMarkRead={() => void channelRead.start(channel.id)}
             onEdit={(opener) => { setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
         </li>)}
       </ul>}
@@ -715,7 +715,7 @@ export function App({controller, browserAccess}: AppProps) {
       </div>
 
       <NoticeStack notices={notices} />
-      <ChannelMarkReadNotice state={channelRead.state} label={channelLabel(channelRead.state?.channelID ?? "")} retry={() => void channelRead.run(channelRead.state!.channelID)} dismiss={channelRead.dismiss} />
+      <ChannelMarkReadNotice state={channelRead.state} label={channelLabel(channelRead.state?.channelID ?? "")} retry={() => void channelRead.retry()} dismiss={channelRead.dismiss} />
       <p className="visually-hidden" role="status" aria-live="polite">{readStatus}</p>
       {view !== "channel" && unreadErrorBar}
       {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} unread={room.inbox?.unreadTotal ?? 0} onMarkAll={() => setMarkEverything(true)} />
