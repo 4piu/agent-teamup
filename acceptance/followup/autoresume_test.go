@@ -413,7 +413,14 @@ func TestAutoresumeA5HostRestart(t *testing.T) {
 	if n := len(r.launches()); n != launches+1 {
 		t.Errorf("AUTORESUME_PRODUCT_FAILURE: %d app launches at the reset, want %d (one start)", n, launches+1)
 	}
-	r.waitIdle(m, 30*time.Second)
+	r.owner = r.f.operator() // the session sat unused while the file records were awaited
+	deadline := time.Now().Add(30 * time.Second)
+	for !r.llWorker(m).idle() {
+		if time.Now().After(deadline) {
+			t.Fatalf("AUTORESUME_PRODUCT_FAILURE: the worker is not running and idle 30 s after the note: %s", r.f.do(http.MethodGet, "/v1/members/"+m, r.owner, nil).Body)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 // A-6 (L-5; failure): the app exits while the worker is limited. The worker never shows
