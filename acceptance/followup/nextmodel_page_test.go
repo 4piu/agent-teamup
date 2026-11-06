@@ -91,7 +91,7 @@ func nmBrowser(t *testing.T, f *fixture, values map[string]any) (string, func(st
 	t.Cleanup(func() {
 		select {
 		case <-done:
-		default:
+		case <-time.After(3 * time.Second):
 			syscall.Kill(-node.Process.Pid, syscall.SIGTERM)
 			select {
 			case <-done:
