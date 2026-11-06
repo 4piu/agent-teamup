@@ -13,18 +13,28 @@ import (
 //
 // Four turns run one at a time: the prompts A, B and C that Teamup lands, and
 // one turn the app starts itself (N), placed at each of the four positions
-// among them. A turn is the chain started → result, with a limit frame
-// between them on the turns that hit the limit. The chain of all turns is
-// strictly sequential. Teamup lands A, B, C in that order, each landing before
-// its own turn starts and otherwise at any point: before the turn before it,
-// while that turn runs (before or after its limit frame), or in the gap after
-// it. All such orders are enumerated, for every turn limited ("all", 245
-// orderings) and for each turn limited alone with the others free (550
-// orderings in all, the count of an independent enumeration). Each limited
-// turn must come out Limited with exactly its own request ID (none for N) and
-// exactly its own frames, in order, from its started to its result; a free turn
-// must not be Limited.
+// among them. A landed turn is the app's lifecycle started frame, an optional
+// limit frame and its result (which names the prompt); N is the recorded
+// app-started shape, driven unchanged from F-STOP native-resume-stdout.jsonl
+// lines 22-32 (testdata/native-resume-app-turn.md): task frames and a system
+// init, no started marker, a result without user_message_uuid, with the
+// synthetic limit frame inserted before the result where the turn is limited. After each result the app writes the prompt's completed
+// lifecycle frame, and after each landing its queued frame. The chain of
+// turns is strictly sequential. Teamup lands A, B, C in that order, each
+// landing before its own turn starts and otherwise at any point: before the
+// turn before it, while that turn runs (before or after its limit frame), or
+// in the gap after it. All such orders are enumerated, for every turn limited
+// ("all", 245 orderings) and for each turn limited alone with the others free
+// (550 orderings in all, the count of an independent enumeration). Each
+// limited turn must come out Limited with its exact request ID (none for N)
+// and exactly the frames written after the previous result up to its own, in
+// order; a free turn must not be Limited.
 func TestLimitedTurnIdentityInEveryOrder(t *testing.T) {
+	// The recorded app-started turn, driven unchanged (testdata/native-resume-app-turn.md).
+	native := recording(t, "native-resume-app-turn.jsonl")
+	for i := range native {
+		native[i] = strings.ReplaceAll(native[i], "6a6a6978-3311-4c17-8972-05a17a43a64a", scriptedSession)
+	}
 	type step struct {
 		kind string // "land", "start", "limit", "result"
 		turn int    // index in the chain; for "land" the landed prompt's turn
@@ -91,14 +101,12 @@ func TestLimitedTurnIdentityInEveryOrder(t *testing.T) {
 						c.limited = func(l LimitedTurn) { mu.Lock(); got = append(got, l); mu.Unlock() }
 					})
 					// expected accumulates, from the input alone, every frame the app
-					// wrote between a turn's started and its result.
+					// wrote after the previous result (the process's own init first).
 					expected := map[int][]string{}
-					running := -1
+					current := []string{`{"type":"system","subtype":"init","session_id":"` + scriptedSession + `"}`}
 					write := func(frame string) {
 						t.Helper()
-						if running >= 0 {
-							expected[running] = append(expected[running], frame)
-						}
+						current = append(current, frame)
 						if _, err := p.answers.Write([]byte(frame + "\n")); err != nil {
 							t.Fatal(err)
 						}
@@ -133,16 +141,23 @@ func TestLimitedTurnIdentityInEveryOrder(t *testing.T) {
 								t.Fatal(err)
 							}
 							p.drain(t)
+							write(`{"type":"command_lifecycle","command_uuid":"` + id(s.turn) + `","session_id":"` + scriptedSession + `","state":"queued"}`)
 						case "start":
-							command := id(s.turn)
 							if kinds[s.turn] == "N" {
-								command = "99999999-9999-4999-8999-999999999999"
+								for _, frame := range native[:len(native)-1] {
+									write(frame)
+								}
+							} else {
+								write(`{"type":"command_lifecycle","command_uuid":"` + id(s.turn) + `","session_id":"` + scriptedSession + `","state":"started"}`)
 							}
-							running = s.turn
-							write(`{"type":"command_lifecycle","command_uuid":"` + command + `","session_id":"` + scriptedSession + `","state":"started"}`)
 						case "limit":
 							write(assistant(s.turn, true))
 						case "result":
+							if kinds[s.turn] == "N" {
+								write(native[len(native)-1])
+								expected[s.turn], current = current, nil
+								break
+							}
 							if !limits(s.turn) {
 								write(assistant(s.turn, false))
 							}
@@ -151,7 +166,8 @@ func TestLimitedTurnIdentityInEveryOrder(t *testing.T) {
 								result = `{"type":"result","user_message_uuid":"` + id(s.turn) + `","session_id":"` + scriptedSession + `","is_error":false}`
 							}
 							write(result)
-							running = -1
+							expected[s.turn], current = current, nil
+							write(`{"type":"command_lifecycle","command_uuid":"` + id(s.turn) + `","session_id":"` + scriptedSession + `","state":"completed"}`)
 						}
 						settle()
 					}
@@ -209,33 +225,24 @@ func TestTurnRecordTransitions(t *testing.T) {
 	r := newTurnRecord()
 	r.land("a")
 	r.land("b")
-	if r.started || r.request != "" {
-		t.Fatal("a landing began a turn")
-	}
 	r.add([]byte(`{"type":"x"}`), false)
-	r.start("a")
 	r.add([]byte(`{"type":"y"}`), true)
 	r.land("c")
-	r.start("b") // a queued prompt joining the running turn changes nothing
-	if r.request != "a" || r.pending["b"] || !r.pending["c"] || !r.streamLimited {
-		t.Fatalf("request=%q pending=%v limited=%v", r.request, r.pending, r.streamLimited)
+	end := r.end(uuidOf("a"))
+	if end.request != "a" || len(end.frames) != 2 || !end.streamLimited || r.pending["a"] || !r.pending["b"] || !r.pending["c"] {
+		t.Fatalf("end = %+v pending=%v", end, r.pending)
 	}
-	if end := r.end(uuidOf("a")); end.request != "a" || r.started || len(end.frames) != 2 {
-		t.Fatalf("end = %+v started=%v", end, r.started)
-	}
-	r.start("c")
-	if end := r.end(uuidOf("c")); end.request != "c" || end.streamLimited {
+	// The next turn starts empty, and a result naming a queued prompt names it.
+	r.add([]byte(`{"type":"z"}`), false)
+	if end := r.end(uuidOf("c")); end.request != "c" || len(end.frames) != 1 || end.streamLimited {
 		t.Fatalf("queued prompt's turn = %+v", end)
 	}
-	r.start("native")
-	if end := r.end(messageIDField{}); end.request != "" {
-		t.Fatalf("a turn the app started itself named %q", end.request)
-	}
-	// A result naming no prompt of this turn names no request.
-	r.land("e")
-	r.start("e")
+	// A result without user_message_uuid, or naming no landed prompt, names no request.
 	if end := r.end(messageIDField{}); end.request != "" {
 		t.Fatalf("a result without user_message_uuid named %q", end.request)
+	}
+	if end := r.end(uuidOf("never-landed")); end.request != "" {
+		t.Fatalf("a result naming no landed prompt named %q", end.request)
 	}
 	r.land("d")
 	r.unland("d")

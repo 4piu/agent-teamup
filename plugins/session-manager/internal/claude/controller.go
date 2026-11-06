@@ -788,7 +788,6 @@ func (c *Controller) accept(event streamEnvelope) error {
 			// Claude took a queued prompt into a turn (SEEN-1).
 			if event.State == "started" && canonicalID.MatchString(event.CommandUUID) {
 				taken = event.CommandUUID
-				c.turn.start(taken)
 			}
 			break
 		}

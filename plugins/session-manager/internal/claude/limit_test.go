@@ -163,9 +163,9 @@ func TestTranscriptLimitSevenDayShape(t *testing.T) {
 	}
 }
 
-// The turn's record starts at the app's started marker for the landed prompt,
-// not at the landing, and names that prompt's request.
-func TestLimitedTurnStartsAtStartedMarkerAndNamesRequest(t *testing.T) {
+// With no earlier result, the turn's record runs from the process start (L-11),
+// not from the landing or a start marker, and names the prompt its result names.
+func TestLimitedTurnRunsFromTheProcessStartAndNamesRequest(t *testing.T) {
 	const request = "11111111-1111-4111-8111-111111111111"
 	got := make(chan LimitedTurn, 1)
 	// Written after the landing, as the app would.
@@ -193,7 +193,7 @@ func TestLimitedTurnStartsAtStartedMarkerAndNamesRequest(t *testing.T) {
 	}
 	select {
 	case turn := <-got:
-		if turn.RequestID != request || len(turn.Frames) != 2 || string(turn.Frames[0]) != started || string(turn.Frames[1]) != result {
+		if turn.RequestID != request || len(turn.Frames) != 4 || string(turn.Frames[0]) != `{"type":"system","subtype":"init","session_id":"`+scriptedSession+`"}` || string(turn.Frames[1]) != before || string(turn.Frames[2]) != started || string(turn.Frames[3]) != result {
 			t.Fatalf("turn = request %q, %d frames", turn.RequestID, len(turn.Frames))
 		}
 	case <-time.After(2 * time.Second):
