@@ -33,7 +33,8 @@ test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gap
  test.setTimeout(60000);await seed(request,true);const next=6601;await observeArrivalFrames(page,[`msg_live_path_${next}`]);await start(page);await attachments(page);await revealWithin(page,attachmentAction(page,1),'msg_path_0_1');
  for(let i=0;i<3;i++){
   const old=await shownIDs(page);const button=page.getByRole('button',{name:'Load newer messages',exact:true});await button.scrollIntoViewIfNeeded();await button.click();
-  await expect.poll(()=>rows(page).count()).toBeGreaterThan(old.length);
+  const nextLast=Number(old.at(-1)!.split('_').at(-1))+100;
+  await expect.poll(async()=>(await shownIDs(page)).at(-1)).toBe(`msg_path_0_${nextLast}`);
   const ids=await shownIDs(page);const numbers=ids.map(id=>Number(id.split('_').at(-1)));expect(new Set(ids).size).toBe(ids.length);expect(numbers).toEqual(Array.from({length:numbers.length},(_,j)=>numbers[0]+j));
   const retained=old.slice(Math.max(0,old.length+100-300));expect(ids).toHaveLength(Math.min(300,old.length+100));expect(ids.slice(0,retained.length)).toEqual(retained);
  }

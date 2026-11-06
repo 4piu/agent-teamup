@@ -17,7 +17,7 @@ export function pagepathsRoom(room, jumpOnly = false) {
     // Place unread in another channel so opening the latest doesn't change the
     // summary before the initial badge/first-target oracle is observed.
     if(!jumpOnly && c>=1 && c<=5) {m.recipient_member_ids=['human_self'];m.read_state=[{member_id:'human_self',seen_at:null,reply_state:null,replied_at:null}];}
-    if(c===0 && (!jumpOnly?n<=10000:[1,4500,6420,6500].includes(n))) {
+    if(c===0 && (!jumpOnly?n<=10000:[1,4500,6250,6500].includes(n))) {
       const a={id:`att_path_${n}`,file_name:`path-${n}.log`,media_type:'text/plain',size_bytes:10001-n,sha256:'a'.repeat(64),removed:false,message_id:m.id,channel_id:m.channel_id,sender_member_id:m.sender_member_id,created_at:m.created_at,accepted_sequence:m.accepted_sequence,base64:Buffer.from('path log').toString('base64')};
       attachments.push(a);m.attachments=[{...a}];
     }
