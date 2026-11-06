@@ -32,6 +32,33 @@ const chip = (page: Page) => row(page).getByRole("button", {name: /^👍, /});
 test.beforeEach(async ({request}) => seed(request));
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
+// SENDFOCUS A-3 / F-2: leave the existing capture("error") oracle unchanged.
+for (const theme of ["light", "dark"] as const) for (const state of ["plain", "hovered", "focused"] as const) {
+  if (theme === "light" && state === "plain") continue; // existing capture("error")
+  test(`SENDFOCUS A-3 reaction failure contrast in ${theme}, ${state} row`, async ({page}, info) => {
+    test.skip(info.project.name !== "desktop", "The existing capture oracle uses desktop for axe; phone send arms run separately.");
+    await load(page);
+    await settleSeen(page);
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await chip(page).click(); // fixture admits the reaction but loses its first answer
+    const message = row(page);
+    await expect(message.getByRole("alert")).toContainText("Couldn't add 👍");
+    const box = page.getByRole("textbox", {name: "Message", exact: true});
+    await box.focus();
+    await box.hover();
+    if (state === "hovered") await message.hover();
+    if (state === "focused") await message.getByRole("button", {name: "Retry", exact: true}).focus();
+    const article = message.locator("article");
+    expect(await article.evaluate(element => ({hovered: element.matches(":hover"), focused: element.matches(":focus-within")})))
+      .toEqual({hovered: state === "hovered", focused: state === "focused"});
+    await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined))));
+    const result = await new AxeBuilder({page}).include('[data-message-id="msg_reactions"] .reaction-error').withRules(["color-contrast"]).analyze();
+    await info.attach("reaction-error-contrast.json", {body: JSON.stringify(result, null, 2), contentType: "application/json"});
+    expect(result.incomplete, "axe must evaluate the failure text and buttons").toEqual([]);
+    expect(result.violations.filter(value => value.impact === "serious" || value.impact === "critical")).toEqual([]);
+  });
+}
+
 test("reactions remain local, ordered, retryable, live, paged, accessible, and archived read-only", async ({page, request}, testInfo) => {
   test.setTimeout(120_000);
   const apiMutations: string[] = [];
