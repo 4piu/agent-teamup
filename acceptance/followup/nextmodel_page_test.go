@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && (p6one || p62a)
 
 package followup
 
@@ -132,4 +132,38 @@ func nmBrowser(t *testing.T, f *fixture, values map[string]any) (string, func(st
 		}
 	}
 	return signals, wait, signal
+}
+
+// The room timestamps command completion and each received worker report.
+// Check the same committed fields used by the page, after the first idle.
+func nmPageOrder(t *testing.T, f *fixture, owner, member, command string) {
+	t.Helper()
+	var c struct {
+		State    string `json:"state"`
+		Finished string `json:"finished_at"`
+	}
+	f.do("GET", "/v1/workers/"+member+"/commands/"+command, owner, nil).decode(t, &c)
+	var m struct {
+		Worker struct {
+			State    string `json:"state"`
+			Sub      string `json:"sub_state"`
+			Reported string `json:"reported_at"`
+		} `json:"worker"`
+	}
+	f.do("GET", "/v1/members/"+member, owner, nil).decode(t, &m)
+	if c.State != "done" || m.Worker.State != "running" || m.Worker.Sub != "idle" {
+		t.Fatalf("completion/idle: %+v %+v", c, m)
+	}
+	done, e := time.Parse(time.RFC3339Nano, c.Finished)
+	if e != nil {
+		t.Fatal(e)
+	}
+	reported, e := time.Parse(time.RFC3339Nano, m.Worker.Reported)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if done.After(reported) {
+		t.Fatalf("command completed after idle report: %s > %s", c.Finished, m.Worker.Reported)
+	}
+	t.Logf("command %s done %s <= idle report %s", command, c.Finished, m.Worker.Reported)
 }
