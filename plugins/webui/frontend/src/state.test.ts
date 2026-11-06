@@ -1773,6 +1773,23 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     expect(bodies).toHaveLength(2);expect(bodies[0]).toBe(bodies[1]);
   });
 
+  it("READSCROLL R-9 Try again sends the failed request's cutoff, not the newer summary's; forgetting it takes the newer one", async () => {
+    const transport=new FakeTransport();
+    transport.responses=[snapshot(5),history()];
+    const summary=(through:number)=>({through_sequence:through,total:1,urgent:0,channels:[{channel_id:"chn_global",unread:1,first_unread_message_id:"msg_2",first_unread_sequence:2}]});
+    transport.inboxResponses=[summary(7)];
+    transport.seenThroughResponses=[new Error("lost")];
+    const controller=new RoomController(transport);await controller.start();await settle();
+    await expect(controller.markChannelRead("chn_global")).rejects.toThrow("lost");
+    transport.inboxResponses=[summary(8)];
+    await controller.refreshInbox();
+    await controller.markChannelRead("chn_global");
+    controller.forgetMarkRead("chn_global");
+    await controller.markChannelRead("chn_global");
+    const through=transport.calls.filter(c=>c.path.endsWith("/inbox:seen-through")).map(c=>(JSON.parse(String(c.init?.body)) as {through_sequence:number}).through_sequence);
+    expect(through).toEqual([7,7,8]);
+  });
+
   it("shows the unread badges and first-unread targets from the unread summary, in one read", async () => {
     const transport=new FakeTransport();
     transport.responses=[snapshot(5),history()];

@@ -23,7 +23,7 @@ export function markEverythingText(total: number, channels: number): string {
 export interface ChannelMarkRead { channelID: string; sending: boolean; reason?: string }
 
 /** R-9: one channel's mark-as-read, with the retained failure that Try again resends. The same request is idempotent. */
-export function useChannelMarkRead(send: (channelID: string) => Promise<void>) {
+export function useChannelMarkRead(send: (channelID: string) => Promise<void>, forget?: (channelID: string) => void) {
   const [state, setState] = useState<ChannelMarkRead>();
   const latest = useRef(state);
   const run = async (channelID: string) => {
@@ -33,7 +33,7 @@ export function useChannelMarkRead(send: (channelID: string) => Promise<void>) {
     catch (error) { latest.current = {channelID, sending: false, reason: failureText(error)}; }
     setState(latest.current);
   };
-  return {state, run, dismiss: () => { latest.current = undefined; setState(undefined); }};
+  return {state, run, dismiss: () => { if (latest.current) forget?.(latest.current.channelID); latest.current = undefined; setState(undefined); }};
 }
 
 export function ChannelMarkReadNotice({state, label, retry, dismiss}: {state: ChannelMarkRead | undefined; label: string; retry: () => void; dismiss: () => void}) {

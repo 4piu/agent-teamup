@@ -12,9 +12,6 @@ export interface ReadView {
   atBottom: boolean;
 }
 
-/** A row aligned to the scroller's top by scrollIntoView can differ by a fraction of a pixel; that is not scrolled past. */
-const topSlack = 1;
-
 /**
  * R-1 and R-2: the unread messages that are read now, in window order. A message whose top edge is above the scroller's
  * top edge has been scrolled past; at the bottom of a window that reaches the latest, everything is read. Folded messages
@@ -22,7 +19,7 @@ const topSlack = 1;
  */
 export function readDue(view: ReadView): string[] {
   const everything = view.reachesLatest && view.atBottom;
-  return view.rows.filter(row => row.unread && (everything || row.top < view.scrollerTop - topSlack)).map(row => row.id);
+  return view.rows.filter(row => row.unread && (everything || row.top < view.scrollerTop)).map(row => row.id);
 }
 
 /** What the model needs from the browser; injected so the logic runs without a DOM. */
@@ -117,6 +114,12 @@ export function useReadOnScroll(options: {scroller: React.RefObject<HTMLElement 
     window.addEventListener("resize", check);
     document.addEventListener("visibilitychange", attend);
     window.addEventListener("focus", attend);
+    // A modal dialog closing (or focus coming back inside the document) makes the tab attended again without a window event (R-3).
+    let attended = documentAttending();
+    const transition = () => { const now = documentAttending(); if (now && !attended) next.attend(); attended = now; };
+    const attendance = new MutationObserver(transition);
+    attendance.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["open", "aria-modal", "inert"]});
+    document.addEventListener("focusin", transition);
     next.check();
     return () => {
       root.removeEventListener("scroll", check);
@@ -124,6 +127,8 @@ export function useReadOnScroll(options: {scroller: React.RefObject<HTMLElement 
       document.removeEventListener("visibilitychange", attend);
       window.removeEventListener("focus", attend);
       mutations.disconnect();
+      attendance.disconnect();
+      document.removeEventListener("focusin", transition);
       next.dispose();
       if (model.current === next) model.current = undefined;
     };

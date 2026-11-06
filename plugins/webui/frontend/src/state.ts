@@ -1673,14 +1673,24 @@ export class RoomController {
     await this.sendSeenThrough(undefined);
   }
 
+  /** A failed request keeps its cutoff, by channel ("" for everything), so Try again sends the same request (R-9, R-10). */
+  private readonly failedMarks = new Map<string, number>();
+
+  /** The failed request is dropped: the next action captures the current summary. */
+  forgetMarkRead(channelID?: string): void { this.failedMarks.delete(channelID ?? ""); }
+
   private async sendSeenThrough(channelID: string | undefined): Promise<void> {
-    const memberID = this.state.snapshot?.caller.member_id, through = this.state.inbox?.throughSequence;
+    const memberID = this.state.snapshot?.caller.member_id, key = channelID ?? "";
+    const through = this.failedMarks.get(key) ?? this.state.inbox?.throughSequence;
     if (!memberID || through === undefined) throw new Error("The unread messages haven't loaded yet.");
     const body: {through_sequence: number; channel_id?: string} = {through_sequence: through};
     if (channelID !== undefined) body.channel_id = channelID;
-    await this.transport.fetchJSON<{seen: number}>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox:seen-through`, {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
-    });
+    try {
+      await this.transport.fetchJSON<{seen: number}>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox:seen-through`, {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+      });
+    } catch (error) { this.failedMarks.set(key, through); throw error; }
+    this.failedMarks.delete(key);
     this.markLoadedRead(memberID, through, channelID);
     this.scheduleUnreadRead();
   }

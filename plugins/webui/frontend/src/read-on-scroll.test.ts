@@ -6,7 +6,7 @@ const view = (tops: Array<[string, number, boolean?]>, extra: Partial<ReadView> 
 
 describe("READSCROLL R-1, R-2 which messages are read", () => {
   it("reads the unread messages whose top is above the scroller's top, in window order", () => {
-    expect(readDue(view([["a", 10], ["b", 50, false], ["c", 99], ["d", 100], ["e", 300]]))).toEqual(["a"]);
+    expect(readDue(view([["a", 10], ["b", 50, false], ["c", 99.5], ["d", 100], ["e", 300]]))).toEqual(["a", "c"]);
     expect(readDue(view([["a", 10], ["b", 40], ["c", 160]]))).toEqual(["a", "b"]);
   });
   it("treats a folded message like any other: it is a row", () => {
